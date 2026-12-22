@@ -151,13 +151,12 @@ transparency log.
   anchor themselves; pin mismatches hard-fail).
 - **No pin for an invented member:** Before an admin's change wraps a key for a
   member whom the client has not met, the client asks the server who they are. It
-  asks only about somebody whom a current, verified policy of the organization
-  names, and pins the answer only if it is the identity that the policy commits
-  to
+  asks only about somebody named in a current policy that it has verified, and pins
+  the answer only if it is the identity that the policy commits to
   ([`user_identity_step.rs`](../../packages/core/crates/tearleads-engine/src/sync/user_identity_step.rs)).
-  Any other answer pins nothing and records a security incident that names the
-  user. The change works again as soon as the server answers truthfully. Somebody
-  whom only a shared folder names is checked by what the folder says, see below.
+  Any other answer pins nothing and records a security incident. The change works
+  again as soon as the server answers truthfully. Somebody whom only a shared
+  folder names is checked by what the folder says, see below.
 - **No group key for an invented identity:** An `observed` pin can still be
   wrong: it may be older than that check, or belong to a signer whom the client
   accepted on first sight. The function that wraps a group's or an organization's

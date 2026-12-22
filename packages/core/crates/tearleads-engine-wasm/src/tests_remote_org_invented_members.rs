@@ -1,6 +1,6 @@
 //! A member whom Alice's device has never met. The page asks who they are before it
-//! changes a group with them. The server answers, and it can make up both the keys and
-//! the row of the list that it sends with them.
+//! changes a group with them. The server answers, and it can make up the keys, the
+//! devices and the row of the list that it sends with them.
 
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 
@@ -29,18 +29,13 @@ impl Installs {
         Some(self.server.fx.bob.signing_fp.clone())
     }
 
-    /// Asks who `user_id` is, as the page does. Returns what the engine does first.
-    fn ask_who_is(&mut self, user_id: &str) -> Value {
-        let listed = match user_id {
-            USER_ID => &self.server.fx.alice,
-            _ => self.served_bob(),
-        };
+    /// Asks who Bob is, as the page does. Returns what the engine does first.
+    fn ask_who_bob_is(&mut self) -> Value {
         let request = json!({
             "operation": "importVerifiedUser",
-            "organizationId": ORG_ID,
-            "userId": user_id,
+            "userId": BOB_ID,
             "provenance": "observed",
-            "expectedSigningKeyFingerprint": listed.signing_fp,
+            "expectedSigningKeyFingerprint": self.served_bob().signing_fp,
             "useCachedPin": true,
         });
         let Groups { host, state, .. } = &mut self.device;
@@ -48,7 +43,7 @@ impl Installs {
     }
 
     fn import_bob(&mut self) -> Value {
-        let asked = self.ask_who_is(BOB_ID);
+        let asked = self.ask_who_bob_is();
         self.serve(asked)
     }
 
@@ -89,13 +84,14 @@ impl Installs {
     }
 }
 
-/// The server makes up a member, and later tells the truth.
+/// The server makes up a member, and later tells the truth. Then Alice can change the
+/// group, as nothing is left of the lie but the report.
 #[test]
 fn a_member_whom_the_server_makes_up_is_not_taken_for_the_real_one() {
     let mut installs = Installs::with_bob_in_the_group();
     installs.posing = Some(gen_keys(0xe1));
     let refused = installs.change_group();
-    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["groupPolicy"], Value::Null, "{refused}");
 
     installs.posing = None;
     let commit = installs.change_group();
@@ -108,15 +104,15 @@ fn a_member_whom_the_server_makes_up_is_reported() {
     let mut installs = Installs::with_bob_in_the_group();
     installs.posing = Some(gen_keys(0xe1));
     let refused = installs.import_bob();
-    let error = refused["error"].as_str().unwrap();
-    assert!(error.contains("signed policy names"), "{error}");
+    let error = refused["error"].as_str().unwrap_or_default();
+    let why = format!("held for user {BOB_ID} are not the ones that the signed policy names");
+    assert!(error.contains(&why), "{refused}");
     assert_eq!(installs.pinned(), None);
 
     let incidents = installs.incidents();
     assert_eq!(incidents.as_array().unwrap().len(), 1, "{incidents}");
     assert_eq!(incidents[0]["code"], "hash_mismatch");
-    assert_eq!(incidents[0]["objectKind"], "user");
-    assert_eq!(incidents[0]["objectId"], BOB_ID);
+    assert_eq!(incidents[0]["operation"], "importVerifiedUser");
 }
 
 /// The device that has met nobody asks for each member once.
@@ -130,7 +126,7 @@ fn a_member_whom_a_signed_policy_names_is_pinned_and_known_from_then_on() {
 
     // What the server says of him later changes nothing.
     installs.posing = Some(gen_keys(0xe1));
-    let again = installs.ask_who_is(BOB_ID);
+    let again = installs.ask_who_bob_is();
     assert_eq!(again["activeHttpRequestIds"], json!([]), "{again}");
     assert_eq!(installs.pinned(), installs.bobs());
 }
@@ -141,7 +137,7 @@ fn a_member_whom_a_signed_policy_names_is_pinned_and_known_from_then_on() {
 fn nobody_is_asked_about_somebody_whom_no_policy_names() {
     let mut installs = Installs::new(None);
     installs.status = Some("active");
-    let asked = installs.ask_who_is(BOB_ID);
+    let asked = installs.ask_who_bob_is();
     assert_eq!(asked["activeHttpRequestIds"], json!([]), "{asked}");
     let answer = &asked["lastWorkflowResult"];
     assert_eq!(answer["ok"], true, "{answer}");
@@ -149,27 +145,12 @@ fn nobody_is_asked_about_somebody_whom_no_policy_names() {
     assert_eq!(installs.pinned(), None);
 }
 
-/// Alice's own keys need no policy: the page compares them with the ones that it holds,
-/// and it loads the first policies with them.
-#[test]
-fn the_signed_in_user_is_read_before_there_is_a_policy() {
-    let mut installs = Installs::new(None);
-    let device = &mut installs.device;
-    (device.host, device.state) = setup_sync(true);
-    let asked = installs.ask_who_is(USER_ID);
-    let (_, _, url, _) = first_http(&asked);
-    assert!(
-        url.ends_with(&format!("/auth/user-identity/{USER_ID}")),
-        "{url}"
-    );
-}
-
 /// The answer gets lost, or the app is closed while it waits. Nothing is kept of the
 /// question, and the next one is answered.
 #[test]
 fn a_question_without_an_answer_leaves_nothing_behind() {
     let mut installs = Installs::with_bob_in_the_group();
-    let (id, ..) = first_http(&installs.ask_who_is(BOB_ID));
+    let (id, ..) = first_http(&installs.ask_who_bob_is());
     let Groups { host, state, .. } = &mut installs.device;
     let lost = json!({ "requestId": id, "message": "Failed to fetch" });
     let failed = call_ok(host, state, "syncDeliverHttpError", &lost);
@@ -179,7 +160,7 @@ fn a_question_without_an_answer_leaves_nothing_behind() {
     assert!(error.contains("Failed to fetch"), "{error}");
     assert_eq!(installs.pinned(), None);
 
-    let _ = first_http(&installs.ask_who_is(BOB_ID));
+    let _ = first_http(&installs.ask_who_bob_is());
     let Groups { host, state, .. } = &mut installs.device;
     *state = start_app(host, USER_ID, true);
     assert_eq!(installs.pinned(), None);

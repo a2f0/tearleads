@@ -6,7 +6,7 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 pub use super::principal_policy_journal::{
     PrincipalMutationJournalRow, PrincipalPolicyBundleReference, claim_principal_mutation_journal,
     clear_principal_mutation_journal, find_indexed_bundle_heads, get_principal_mutation_journal,
-    index_principal_policy_bundle_references,
+    get_signed_member_identity, index_principal_policy_bundle_references,
 };
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, run_in_savepoint,

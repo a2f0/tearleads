@@ -121,8 +121,6 @@ pub(crate) enum OrgWorkflowSpec {
     },
     LoadPolicyHistoryPage(Box<PolicyHistoryPageRead>),
     ImportVerifiedUser {
-        /// Whose policies say who an `observed` user is.
-        organization_id: Option<String>,
         user_id: String,
         provenance: IdentityPinProvenance,
         expected_signing_key_fingerprint: Option<String>,

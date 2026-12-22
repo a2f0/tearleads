@@ -158,7 +158,6 @@ export async function resolveTargetsForUsers(
       cache: env.targetCache,
       client: env.client,
       expectedSigningKeyFingerprint: expectedFp,
-      organizationId: env.organizationId,
       useCachedPin: true,
       userId: uid,
     });

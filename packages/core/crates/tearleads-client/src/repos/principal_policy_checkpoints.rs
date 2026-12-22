@@ -97,38 +97,6 @@ pub fn list_principal_policy_checkpoints<S: StoragePort + ?Sized>(
     res.rows.iter().map(checkpoint_from_row).collect()
 }
 
-/// The identity that the stored policies of `organization_id` name for `user_id`: the
-/// `identityBundleFingerprint` of their member entries. `None` if there is no entry, or
-/// if two of them differ. A policy is stored once this device has verified it.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn get_signed_member_identity<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    user_id: &str,
-) -> Result<Option<String>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT DISTINCT member.value->>'identityBundleFingerprint' AS identity
-           FROM "principal_policy_checkpoints" AS owned
-           JOIN "principal_policy_bundles" AS held
-             ON held.principal_type = owned.principal_type
-            AND held.principal_id = owned.principal_id
-            AND held.is_current = 1
-           JOIN json_each(held.current_projection_json) AS member
-           WHERE owned.organization_id = ?1 AND member.value->>'userId' = ?2"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-        ],
-    )?;
-    let [named] = res.rows.as_slice() else {
-        return Ok(None);
-    };
-    req_text(named, "principal_policy_bundles", "identity").map(Some)
-}
-
 fn checkpoint_from_row(row: &SqlRow) -> Result<PrincipalPolicyCheckpoint, RepoError> {
     let version = opt_i64(row, "principal_policy_checkpoints", "version")?;
     let state_hash = opt_text(row, "principal_policy_checkpoints", "state_hash")?;

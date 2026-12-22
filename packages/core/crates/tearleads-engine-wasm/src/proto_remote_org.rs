@@ -280,7 +280,6 @@ fn decode_import_verified_user(
         "expectedBundleFingerprint",
     )?;
     Ok(OrgWorkflowSpec::ImportVerifiedUser {
-        organization_id: opt_string(req.organization_id.as_deref(), "organizationId")?,
         user_id,
         provenance,
         expected_signing_key_fingerprint,

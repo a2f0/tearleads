@@ -3,9 +3,6 @@
 use std::collections::BTreeSet;
 
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::checkpoints::{
-    get_signed_member_identity, pin_principal_policy_owner,
-};
 use tearleads_client::repos::principal_history::{
     COMPLETED_STAGE_LIMIT, PrincipalHistoryEntry, PrincipalHistoryPrefix,
     PrincipalHistoryProofNode, PrincipalHistoryRootDelta, PrincipalHistoryStage,
@@ -23,8 +20,9 @@ use tearleads_client::repos::principal_policy::{
     claim_principal_mutation_journal, clear_principal_mutation_journal,
     delete_principal_policy_caches_by_ids, delete_principal_policy_caches_for_principals,
     find_indexed_bundle_heads, get_current_principal_policy_bundle, get_principal_mutation_journal,
-    list_all_principal_policy_bundles, load_current_and_retained_bundles,
-    retain_principal_policy_bundle, save_current_principal_policy_bundle,
+    get_signed_member_identity, list_all_principal_policy_bundles,
+    load_current_and_retained_bundles, retain_principal_policy_bundle,
+    save_current_principal_policy_bundle,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -152,14 +150,8 @@ fn principal_policy_bundles_references_and_mutation_journal() {
     );
 }
 
-/// Stores the policy of a group with `members`, each a user and their identity.
-fn store_group(
-    db: &mut NativeSqliteConnection,
-    org: &str,
-    group: &str,
-    version: i64,
-    members: &[[&str; 2]],
-) {
+/// Stores a policy of `group` with `members`, each a user and their identity.
+fn store_group(db: &mut NativeSqliteConnection, group: &str, version: i64, members: &[[&str; 2]]) {
     let mut bundle = sample_policy_bundle(&format!("{group}-{version}"), "fp");
     group.clone_into(&mut bundle.principal_id);
     let entry = |[user, identity]: &[&str; 2]| {
@@ -171,45 +163,23 @@ fn store_group(
         save_current_principal_policy_bundle(db, &bundle, version, Some(version - 1), None, &[])
             .unwrap()
     );
-    let _ = pin_principal_policy_owner(db, "group", group, org).unwrap();
 }
 
-/// A policy speaks for its own organization, and an older one no longer speaks at all.
 #[test]
-fn the_current_policies_of_an_organization_say_who_a_member_is() {
+fn the_current_policies_say_who_a_member_is() {
     let mut db = open_db();
-    store_group(
-        &mut db,
-        "org-1",
-        "members",
-        1,
-        &[["ann", "a1"], ["bob", "b1"]],
-    );
-    store_group(
-        &mut db,
-        "org-1",
-        "admins",
-        1,
-        &[["ann", "a1"], ["eve", "e1"]],
-    );
-    store_group(
-        &mut db,
-        "org-2",
-        "others",
-        1,
-        &[["eve", "e2"], ["fay", "f1"]],
-    );
-    let mut named = |org: &str, user: &str| get_signed_member_identity(&mut db, org, user).unwrap();
-    assert_eq!(named("org-1", "ann").as_deref(), Some("a1"));
-    assert_eq!(named("org-1", "bob").as_deref(), Some("b1"));
-    assert_eq!(named("org-1", "eve").as_deref(), Some("e1"));
-    assert_eq!(named("org-1", "fay"), None);
-    assert_eq!(named("org-3", "ann"), None);
+    store_group(&mut db, "members", 1, &[["ann", "a1"], ["bob", "b1"]]);
+    store_group(&mut db, "admins", 1, &[["ann", "a1"], ["eve", "e1"]]);
+    let mut named = |user: &str| get_signed_member_identity(&mut db, user).unwrap();
+    assert_eq!(named("ann").as_deref(), Some("a1"));
+    assert_eq!(named("eve").as_deref(), Some("e1"));
+    assert_eq!(named("fay"), None);
 
-    // Two groups that differ about a member leave nobody to believe.
-    store_group(&mut db, "org-1", "admins", 2, &[["ann", "a2"]]);
-    let mut named = |user: &str| get_signed_member_identity(&mut db, "org-1", user).unwrap();
+    // Two policies that differ leave nobody to believe, and an old one says nothing.
+    store_group(&mut db, "admins", 2, &[["ann", "a2"]]);
+    let mut named = |user: &str| get_signed_member_identity(&mut db, user).unwrap();
     assert_eq!(named("ann"), None);
+    assert_eq!(named("bob").as_deref(), Some("b1"));
     assert_eq!(named("eve"), None);
 }
 

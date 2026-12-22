@@ -59,12 +59,6 @@ impl UserIdentityReadStep {
             )
         }
     }
-
-    /// Whose identity this reads.
-    #[must_use]
-    pub fn user_id(&self) -> &str {
-        &self.user_id
-    }
 }
 
 impl VerifiedReadStep for UserIdentityReadStep {

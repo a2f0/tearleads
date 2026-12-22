@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import * as remoteWorkflow from "../engineRemoteWorkflow";
+import { resolveUncachedGrantUserTargets } from "./engineOrgContainerRemat";
 import {
   type OrgMutationEnv,
   resolveTargetsForUsers,
@@ -11,31 +12,28 @@ afterEach(() => {
 
 const KEY = "AAAA";
 
-interface ImportRequest {
-  readonly organizationId?: string;
+interface UserRequest {
   readonly userId?: string;
 }
 
-/** The engine knows Alice and Bob. No signed policy says who Eve is. */
+/** Signed policies say who Alice and Bob are, and none says who Eve is. */
 function setup() {
-  const imports: ImportRequest[] = [];
   const reads: Array<string | undefined> = [];
   spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
     async (_client, input) => {
-      const request = input as ImportRequest;
-      imports.push(request);
-      if (request.userId === "user-eve") return { found: false };
+      const { userId } = input as UserRequest;
+      if (userId === "user-eve") return { found: false };
       return {
         encapsulationKeyFingerprint: "enc-fp",
         encapsulationPublicKey: KEY,
-        signingKeyFingerprint: `fp-${request.userId}`,
+        signingKeyFingerprint: `fp-${userId}`,
         signingPublicKey: KEY,
       };
     },
   );
   spyOn(remoteWorkflow, "runEngineRemoteAuthWorkflow").mockImplementation(
     async (_client, input) => {
-      reads.push((input as ImportRequest).userId);
+      reads.push((input as UserRequest).userId);
       return {
         devices: [],
         headKeyEpoch: 1,
@@ -48,8 +46,14 @@ function setup() {
   );
   const env = {
     apiBaseUrl: "https://api.example.test",
-    client: {},
-    organizationId: "org-1",
+    client: {
+      dispatch: async () => ({
+        kind: "orgReadModel",
+        readModel: {
+          grants: [{ subjectId: "user-eve", subjectType: "user" }],
+        },
+      }),
+    },
     readModel: {
       directoryUsers: [
         { signingKeyFingerprint: "fp-user-bob", userId: "user-bob" },
@@ -60,21 +64,8 @@ function setup() {
     targetCache: new Map(),
     userId: "user-alice",
   } as unknown as OrgMutationEnv;
-  return { env, imports, reads };
+  return { env, reads };
 }
-
-test("the engine is told whose signed policies have to name a member", async () => {
-  const { env, imports } = setup();
-  const targets = await resolveTargetsForUsers(env, ["user-alice", "user-bob"]);
-  expect(targets.map((target) => target.userId)).toEqual([
-    "user-alice",
-    "user-bob",
-  ]);
-  expect(imports.map((request) => request.organizationId)).toEqual([
-    "org-1",
-    "org-1",
-  ]);
-});
 
 test("somebody whom no signed policy names is not wrapped a key for", async () => {
   const { env, reads } = setup();
@@ -85,6 +76,7 @@ test("somebody whom no signed policy names is not wrapped a key for", async () =
   // A folder may be shared with them. Then the engine reads them itself.
   const known = await resolveTargetsForUsers(env, everyone, "known");
   expect(known.map((target) => target.userId)).toEqual(["user-bob"]);
+  await resolveUncachedGrantUserTargets(env);
   expect(reads).toEqual(["user-bob"]);
   expect(env.targetCache.has("user-eve")).toBe(false);
 });

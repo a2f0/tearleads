@@ -24,6 +24,26 @@ impl RngPort for Same {
     }
 }
 
+/// The devices of whoever has `keys`, as the server lists them, and the hash of their
+/// state. The first device keeps `epoch_secret`.
+fn first_device(keys: &TestKeys, epoch_secret: u8) -> (Value, String) {
+    let root = RootKeyMaterial {
+        signing_public_key: keys.verify_key.clone(),
+        signing_secret_key: Zeroizing::new(keys.sign_key.clone()),
+        recovery_public_key: keys.encap_key.clone(),
+        recovery_secret_key: Zeroizing::new(keys.decap_key.clone()),
+    };
+    let rng = &mut Same(epoch_secret);
+    let crypto = &PureRustBulkCrypto;
+    let first = author_genesis_device_state(crypto, rng, BOB_ID, &root, None, None, NOW_ISO);
+    let first = first.unwrap().bundle;
+    let listed = json!({
+        "head": { "userId": BOB_ID, "version": 1, "stateHash": first.state_hash },
+        "links": [first.bundle_json["link"]],
+    });
+    (listed, first.state_hash)
+}
+
 /// Alice's device, and the server with what another admin has done since.
 struct Installs {
     device: Groups,
@@ -31,7 +51,7 @@ struct Installs {
     /// What the server lists of Bob's devices, and the key that they have.
     bobs_devices: Value,
     bobs_key: Value,
-    /// Whose keys the server passes off as Bob's.
+    /// Whose keys and devices the server passes off as Bob's.
     posing: Option<TestKeys>,
     /// Whether the server lists Bob as active, as disabled, or not at all.
     status: Option<&'static str>,
@@ -52,29 +72,17 @@ impl Installs {
         // The other admin makes other keys than the founder did.
         server.host.start_rng_at(3_000_000);
         let bob = &mut server.fx.bob;
-        let root = RootKeyMaterial {
-            signing_public_key: bob.verify_key.clone(),
-            signing_secret_key: Zeroizing::new(bob.sign_key.clone()),
-            recovery_public_key: bob.encap_key.clone(),
-            recovery_secret_key: Zeroizing::new(bob.decap_key.clone()),
-        };
         let mut keys = gen_keys(0x99);
-        let rng = &mut Same(keys.epoch_secret[0]);
-        let crypto = &PureRustBulkCrypto;
-        let first = author_genesis_device_state(crypto, rng, BOB_ID, &root, None, None, NOW_ISO);
-        let first = first.unwrap().bundle;
-        bob.device_hash.clone_from(&first.state_hash);
-        keys.device_hash.clone_from(&first.state_hash);
+        let (bobs_devices, device_hash) = first_device(bob, keys.epoch_secret[0]);
+        bob.device_hash.clone_from(&device_hash);
+        keys.device_hash.clone_from(&device_hash);
         bob.verify_as(&server.host, BOB_ID);
         server.fx.alice.verify_as(&server.host, USER_ID);
         server.directory_hash = newest(&server, ORG_ID);
         let mut installs = Self {
             device: Groups::new(),
             server,
-            bobs_devices: json!({
-                "head": { "userId": BOB_ID, "version": 1, "stateHash": first.state_hash },
-                "links": [first.bundle_json["link"]],
-            }),
+            bobs_devices,
             bobs_key: target_json(BOB_ID, &keys),
             posing: None,
             status: None,
@@ -87,7 +95,7 @@ impl Installs {
         }
         installs.device = downloaded(&installs.server);
         let device = &mut installs.device;
-        device.fx.bob.device_hash.clone_from(&first.state_hash);
+        device.fx.bob.device_hash = device_hash;
         device.fx.alice.verify_as(&device.host, USER_ID);
         installs.read_list();
         assert_eq!(installs.listed().is_some(), status.is_some());
@@ -208,7 +216,10 @@ impl Installs {
                     "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&bob.encap_key)),
                 })
             } else if url.contains("/auth/device-states/") {
-                self.bobs_devices.clone()
+                let made_up = |keys| first_device(keys, 0xe5).0;
+                self.posing
+                    .as_ref()
+                    .map_or_else(|| self.bobs_devices.clone(), made_up)
             } else if is_list {
                 self.list()
             } else {

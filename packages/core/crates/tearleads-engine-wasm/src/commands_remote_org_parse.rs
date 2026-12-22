@@ -140,7 +140,6 @@ fn parse_import_verified_user(params: &Value) -> Result<OrgWorkflowSpec, (&'stat
         )
     })?;
     Ok(OrgWorkflowSpec::ImportVerifiedUser {
-        organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
         user_id: req_str(params, "userId")?.to_owned(),
         provenance,
         expected_signing_key_fingerprint: opt_str(params, "expectedSigningKeyFingerprint")?
