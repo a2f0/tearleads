@@ -270,27 +270,16 @@ local work from shared folders with inaccessible parents.
 
 ## Durable principal-history recovery
 
-Standalone document and container workflow constructors accept
-`withPrincipalHistoryProtection: PrincipalHistoryProtectionLease`. This private
-input binds the view's `principalPolicies` service, which derived document and
-store adapters share; the lease never appears on runtime views. The host owns
-key cleanup and must invalidate the lease when its authority or local storage
-changes. Authority loaders take exact heads, including cached citations. See
-[recovery](../principals/principal-history-recovery.md) for offline reads and
-the key-custody contract.
+The Rust engine reads and verifies principal histories.
+[`PolicyHistoryReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs)
+verifies one principal's history, and
+[`PolicyHistoryPageReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs)
+reads a page of an organization's history together with the groups that its signed
+directories name. See [recovery](../principals/principal-history-recovery.md) for
+offline reads and key custody.
 
-[`fetch_and_verify_projection_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
-resolves compact projection sources into verified historical authorization
-selections. Standalone hosts provide private local protection, the projection's
-manifest references, trusted identity resolution, and a lifetime predicate.
-Attach it through the policy warmer's `resolveProjectionHistory` capability and
-return the same lifetime predicate with the selections. Projection verification
-rechecks that lifetime and the latest local pins at final admission. Recovery
-never advances current-policy checkpoints or creates current key material.
-Terminal [purge verification](../../sync/document-purge-verification.md) uses
-`historicalProof: true` to defer currency enforcement until all signed artifacts
-have authenticated; this option alone is not permission to admit a selection.
-Only the complete purge commit admits its public observations together with
+In a terminal [purge verification](../../sync/document-purge-verification.md),
+only the complete purge commit admits its public observations together with
 local document teardown, under the original lifetime guard. Requests to
 `RemoteDocumentService.purgeRemoteDocument` and deletion handlers accept
 `warmReferencedPrincipalPolicies` and `stillCurrent` for that purpose. For a

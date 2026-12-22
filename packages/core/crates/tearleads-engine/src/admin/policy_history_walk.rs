@@ -203,21 +203,14 @@ fn record_verified_page_entries(
 pub(super) fn parse_policy_page(
     body: &Value,
     expected_after: u64,
-    known_current_state: Option<&Value>,
 ) -> Result<VerifiedPageSlice, SyncError> {
     let ctx = "principal_policy_page";
     let root = req_obj(body, ctx)?;
-    let current_state = match root.get("currentState") {
-        Some(Value::Null) => known_current_state.cloned().ok_or_else(|| {
-            SyncError::protocol("currentState was null without a client-held known state")
-        })?,
-        Some(v) if v.is_object() => v.clone(),
-        _ => {
-            return Err(SyncError::protocol(
-                "principal_policy_page missing currentState",
-            ));
-        }
-    };
+    let current_state = root
+        .get("currentState")
+        .filter(|v| v.is_object())
+        .cloned()
+        .ok_or_else(|| SyncError::protocol("principal_policy_page missing currentState"))?;
     let current_projection = root
         .get("currentProjection")
         .filter(|v| v.is_array())

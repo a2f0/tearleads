@@ -58,10 +58,7 @@ pub(crate) fn prepare_load_policy_history(
         principal_type,
         principal_id,
         pinned_state_hash,
-        grant,
-        known_current_state,
         signers,
-        stage_id,
     } = spec
     else {
         return Err(SyncError::Protocol(
@@ -73,15 +70,9 @@ pub(crate) fn prepare_load_policy_history(
         organization_id,
         principal_type,
         principal_id,
-        source: match grant {
-            Some(grant) => PolicyHistorySource::Projection {
-                grant,
-                known_current_state,
-            },
-            None => PolicyHistorySource::Principal {
-                pinned_state_hash,
-                stage_id,
-            },
+        source: PolicyHistorySource::Principal {
+            pinned_state_hash,
+            stage_id: None,
         },
         signers: merge_trusted_signers(signers, executor),
         external_authority: None,
