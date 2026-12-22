@@ -50,7 +50,10 @@ pub(super) enum RefusedMoveEvent {
 }
 
 fn is_terminal_structural_limit(code: Option<&str>) -> bool {
-    matches!(code, Some("path_too_deep" | "carried_rekey_limit_reached"))
+    matches!(
+        code,
+        Some("path_too_deep" | "carried_rekey_limit_reached" | "container_cycle")
+    )
 }
 
 /// Classifies a `container.move` intent into its closed [`RefusedMoveState`].

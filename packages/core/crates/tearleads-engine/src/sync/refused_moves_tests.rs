@@ -408,7 +408,11 @@ fn structural_limits_classify_park_and_never_wake() {
         );
     }
 
-    for code in ["path_too_deep", "carried_rekey_limit_reached"] {
+    for code in [
+        "path_too_deep",
+        "carried_rekey_limit_reached",
+        "container_cycle",
+    ] {
         let mut world = World::new();
         seed_moved_child(&mut world, "ctr-root", "ctr-dest", 82);
         let parked = park_move(&mut world, LocalIntentSyncStatus::Denied, code, "limit");

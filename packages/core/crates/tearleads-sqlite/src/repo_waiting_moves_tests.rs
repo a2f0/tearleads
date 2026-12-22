@@ -164,6 +164,11 @@ fn a_move_waits_for_no_folder_that_lies_in_the_moved_one() {
         let found = move_waits_for_target(&mut conn, folder, target).unwrap();
         assert_eq!(found, expected, "{folder} into {target}");
     }
+
+    // The creation of the target is still to be settled first.
+    let created = move_of(LocalIntentLane::ContainerCreate, "inner");
+    upsert_local_intent(&mut conn, &created).unwrap();
+    assert!(move_waits_for_target(&mut conn, "project", "inner").unwrap());
 }
 
 #[test]
