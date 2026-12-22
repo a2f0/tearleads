@@ -131,8 +131,9 @@ fn fill_chain(
     let mut rng = HostRng::new(newest);
     let mut known = read_chain(newest, server, &root);
     let (public_key, _) = ml_kem1024_keygen(&[0x43; 64]).unwrap();
-    let held = decode_key_epoch_secrets(&enrollment(newest).key_epoch_secrets).unwrap();
-    let mut secrets: Vec<[u8; 32]> = held.iter().map(|secret| **secret).collect();
+    let sealed = enrollment(newest).key_epoch_secrets;
+    let opened = decode_key_epoch_secrets(&sealed).unwrap();
+    let mut secrets: Vec<[u8; 32]> = opened.iter().map(|secret| **secret).collect();
     let mut leaving = vec![removed];
     while !leaving.is_empty() {
         let listed = known.chain.devices.len();
