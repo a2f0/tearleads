@@ -411,7 +411,11 @@ where
             drop_superseded_move(ports.exec, ports.storage, intent, &source_proj, now_iso)
         }
         Ok(MoveAttempt::Circular(source_proj)) => {
-            revert_circular_move(&mut ports, &organization_id, intent, *source_proj, now_iso)
+            match revert_circular_move(&mut ports, &organization_id, intent, *source_proj, now_iso)
+            {
+                Ok(outcome) => Ok(outcome),
+                Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
+            }
         }
         Err(failed) => handle_move_replay_error(
             ports.storage,

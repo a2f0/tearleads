@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::local_sync_notices::list_local_sync_notices;
 use tearleads_core::canonical::StringMap;
 
@@ -185,9 +185,11 @@ fn a_circle_in_kept_copies_is_read_from_the_server_first() {
     circle.assert_taken_back();
 }
 
-/// The folder moves once more between the reads of the two folders, which the second one shows.
-#[test]
-fn a_circle_goes_back_to_where_the_folder_is_by_now() {
+/// The folder moves once more between the reads of the two folders, which the second one
+/// shows. The server shows its new place `times` times, and refuses to after that.
+fn replay_with_a_later_move(
+    times: usize,
+) -> (Circle, Result<ContainerMoveReplayOutcome, SyncError>) {
     let mut circle = Circle::new("ctr-other");
     let alice = &circle.world.alice;
     let shelf = make_root_plan(&mut TestRng(93), "org-1", "ctr-shelf", alice).writer_projection;
@@ -199,23 +201,51 @@ fn a_circle_goes_back_to_where_the_folder_is_by_now() {
     seed_container(db, "ctr-shelf", "org-1", None, true);
 
     let was_dest_read = Cell::new(false);
+    let shown = Cell::new(0);
     let intent = move_intent(&mut circle.world);
     let served = |id: &Value| match id.as_str() {
         Some("ctr-dest") => {
             was_dest_read.set(true);
             &dest
         }
-        _ if was_dest_read.get() => &moved,
+        _ if was_dest_read.get() => {
+            shown.set(shown.get() + 1);
+            &moved
+        }
         _ => &circle.child,
     };
     let outcome = replay_with(&mut circle.world, &mut circle.exec, &intent, |req| {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let asked = body["containerIds"].as_array().unwrap().iter();
-        encode_container_query_response(&asked.map(served).collect::<Vec<_>>())
+        let answer = encode_container_query_response(&asked.map(served).collect::<Vec<_>>());
+        if shown.get() > times {
+            return status_resp(403, &json!({ "error": "no" }));
+        }
+        answer
     });
+    assert!(
+        shown.get() > 1,
+        "the folder is read again to take the move back"
+    );
+    (circle, outcome)
+}
+
+#[test]
+fn a_circle_goes_back_to_where_the_folder_is_by_now() {
+    let (mut circle, outcome) = replay_with_a_later_move(usize::MAX);
     assert_eq!(outcome.unwrap(), ContainerMoveReplayOutcome::Reverted);
     assert_eq!(circle.parent_of("ctr-child").as_deref(), Some("ctr-shelf"));
     circle.assert_told_once();
+}
+
+/// The lane goes on with other moves, and this one names its reason.
+#[test]
+fn a_circle_is_parked_if_the_folder_cannot_be_read_again() {
+    let (mut circle, outcome) = replay_with_a_later_move(1);
+    assert_eq!(outcome.unwrap(), ContainerMoveReplayOutcome::Parked);
+    let parked = move_intent(&mut circle.world);
+    assert_eq!(parked.sync_status, LocalIntentSyncStatus::Denied);
+    assert_eq!(parked.failure_code.as_deref(), Some("move_access_denied"));
 }
 
 #[test]

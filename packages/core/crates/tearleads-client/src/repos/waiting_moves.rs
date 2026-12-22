@@ -250,8 +250,9 @@ pub fn container_waits_for_move<S: StoragePort + ?Sized>(
 /// move of it or of a folder above it is not. Until then the members of its old place
 /// could read what arrives in it.
 ///
-/// Waiting changes wait only for folders above their own place on this device, so they
-/// cannot wait for each other in a circle.
+/// Waiting changes wait only for folders above their own place on this device. Folders
+/// that lie in each other could wait for each other for good, so that a move asks
+/// [`move_waits_for_target`].
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -261,6 +262,34 @@ pub fn container_takes_nothing_yet<S: StoragePort + ?Sized>(
 ) -> Result<bool, RepoError> {
     let own = "i.lane = 'container.create' AND i.subject_id = ?1";
     waits_for_move(storage, "SELECT ?2", own, container_id, container_id)
+}
+
+/// Whether a move of `container_id` has to wait until `target_id` takes something.
+///
+/// It does not if the target lies inside the folder itself, as after somebody else has moved
+/// it there. No other change opens that circle, and until then both folders are hidden.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn move_waits_for_target<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    target_id: &str,
+) -> Result<bool, RepoError> {
+    let inside = exec_sql(
+        storage,
+        r#"WITH RECURSIVE above(id) AS (
+             SELECT ?2
+             UNION
+             SELECT c.parent_id FROM "containers" c JOIN above a ON c.id = a.id
+           )
+           SELECT 1 AS inside FROM above WHERE id = ?1"#,
+        vec![
+            SqlValue::Text(container_id.to_owned()),
+            SqlValue::Text(target_id.to_owned()),
+        ],
+    )?;
+    Ok(inside.rows.is_empty() && container_takes_nothing_yet(storage, target_id)?)
 }
 
 /// An active `document.link` holds nothing, whether it waits or was refused. It only gives

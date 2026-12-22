@@ -11,7 +11,7 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::waiting_moves::{
     RefusedFolderMoves, container_takes_nothing_yet, container_waits_for_move,
-    document_waits_for_move,
+    document_waits_for_move, move_waits_for_target,
 };
 
 use crate::NativeSqliteConnection;
@@ -145,6 +145,25 @@ fn a_folder_takes_nothing_until_it_is_created() {
         assert_eq!(found, expected, "{folder}");
     }
     assert!(!container_waits_for_move(&mut conn, "project").unwrap());
+}
+
+#[test]
+fn a_move_waits_for_no_folder_that_lies_in_the_moved_one() {
+    let mut conn = device();
+    for folder in ["project", "other"] {
+        let moved = move_of(LocalIntentLane::ContainerMove, folder);
+        upsert_local_intent(&mut conn, &moved).unwrap();
+    }
+    for (folder, target, expected) in [
+        ("other", "root", false),
+        ("other", "inner", true),
+        ("inner", "other", true),
+        ("project", "inner", false),
+        ("project", "project", false),
+    ] {
+        let found = move_waits_for_target(&mut conn, folder, target).unwrap();
+        assert_eq!(found, expected, "{folder} into {target}");
+    }
 }
 
 #[test]
