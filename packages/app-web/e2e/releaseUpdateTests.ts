@@ -52,7 +52,10 @@ async function loseFirstEngineRequest(page: Page): Promise<void> {
   }, LOST_REQUEST_PATH);
 }
 
-/** Opens the tab that holds the engine, and names that engine. */
+/**
+ * Opens the tab that holds the engine, and names that engine. The first service
+ * worker takes charge while the page starts, so this request can get lost too.
+ */
 async function openTabWithEngine(
   page: Page,
   site: ProductionSite,
@@ -60,7 +63,9 @@ async function openTabWithEngine(
   await page.goto(site.origin);
   await expect(menuButton(page)).toBeVisible();
   await waitForServiceWorker(page);
-  await expect.poll(() => enginePaths(page)).toHaveLength(1);
+  await expect
+    .poll(() => enginePaths(page), { timeout: ENGINE_AFTER_LOST_REQUEST_MS })
+    .toHaveLength(1);
   return enginePaths(page);
 }
 
