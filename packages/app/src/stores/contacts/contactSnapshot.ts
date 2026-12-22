@@ -80,6 +80,7 @@ export function sameContactEntry(
     left.id === right.id &&
     left.documentId === right.documentId &&
     left.syncing === right.syncing &&
+    left.hasPendingLocalWrites === right.hasPendingLocalWrites &&
     sameContactRows(left.rows, right.rows) &&
     (left.canWrite !== false) === (right.canWrite !== false) &&
     left.firstName === right.firstName &&

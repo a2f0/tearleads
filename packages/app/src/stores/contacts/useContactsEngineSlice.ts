@@ -34,6 +34,9 @@ export function mapEngineContactsToEntries(
       documentId: contact.documentId,
       encapsulationPublicKey: contact.encapsulationPublicKey,
       firstName: contact.firstName.trim(),
+      ...(hydrated?.hasPendingLocalWrites !== undefined
+        ? { hasPendingLocalWrites: hydrated.hasPendingLocalWrites }
+        : {}),
       id: contact.localId,
       isSelf: contact.isSelf,
       lastName: contact.lastName.trim(),

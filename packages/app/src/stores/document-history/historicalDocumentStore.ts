@@ -6,7 +6,8 @@ import type {
 
 /**
  * The snapshot a document shows at a past version: the version's content with
- * the live document's identity and access, and every write gate closed.
+ * the live document's identity, access and sync state, and every write gate
+ * closed.
  *
  * A past attachment keeps its bytes only while the live document still holds
  * the same bytes in the same slot; detached bytes are not retained. The live
@@ -46,11 +47,12 @@ export function historicalDocumentSnapshot(
     documentKind: view.documentKind,
     effectiveAccessLevel: live.effectiveAccessLevel,
     fieldValidationIssues: view.fieldValidationIssues,
+    hasPendingLocalWrites: live.hasPendingLocalWrites,
     icon: live.icon,
     ready: true,
     rows: view.rows,
     structuredFields: view.structuredFields,
-    syncing: false,
+    syncing: live.syncing,
     text: view.text,
     title: view.title,
   };

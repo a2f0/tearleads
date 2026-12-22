@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
 import { resolveReadyEngineClientForIdentity } from "../../providers/engine/resolveReadyEngineClientForIdentity";
 import {
@@ -68,15 +68,16 @@ export function useAttributionRequest({
 
   // Re-fetch after each sync cycle completes: a sync can pull in rows written by
   // peers the current segment set does not yet cover, whose server attribution
-  // is now available.
-  const [syncCompletions, setSyncCompletions] = useState(0);
-  const wasSyncing = useRef(syncing);
-  useEffect(() => {
-    if (wasSyncing.current && !syncing) {
-      setSyncCompletions((count) => count + 1);
-    }
-    wasSyncing.current = syncing;
-  }, [syncing]);
+  // is now available. This runs while rendering, so that no frame shows what
+  // was read before the sync as if it were the answer for the state after it.
+  const [sync, setSync] = useState({ completions: 0, syncing });
+  if (sync.syncing !== syncing) {
+    setSync({
+      completions: sync.completions + (syncing ? 0 : 1),
+      syncing,
+    });
+  }
+  const syncCompletions = sync.completions;
 
   const canFetch = shouldFetchAttribution({
     dbReady,

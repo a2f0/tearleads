@@ -127,7 +127,7 @@ test("phone tracker table stacks the measured values over the muted rest", () =>
   expect(
     lines?.[1]?.classList.contains("mini-app-compact-table-line--muted"),
   ).toBe(true);
-  expect(view.queryByText("2026-07-16 08:30 by you")).toBeNull();
+  expect(view.queryByText(/08:30(?:,| by)/u)).toBeNull();
   expect(view.getByRole("button", { name: "Entry 1 actions" })).toBeTruthy();
 });
 

@@ -34,6 +34,7 @@ export function documentFixture(documentId: string | null = "contact-1") {
     documentKind: "contact",
     effectiveAccessLevel: "write",
     fieldValidationIssues: [],
+    hasPendingLocalWrites: false,
     icon: null,
     ready: true,
     rows: [

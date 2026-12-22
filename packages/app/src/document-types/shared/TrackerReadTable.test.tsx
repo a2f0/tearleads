@@ -1,6 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import {
+  provenWriter,
+  rowWritersByPeer,
+  UNKNOWN_WRITER,
+  UNPROVEN_WRITER,
+} from "../../../test/helpers/rowWriters";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
+import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { BloodPressureFields } from "../blood-pressure/BloodPressure";
 import type { BloodPressureReadingRow } from "../blood-pressure/bloodPressureReadings";
 
@@ -61,9 +68,7 @@ const readings: BloodPressureReadingRow[] = [
 ];
 
 function renderReadTable(params?: {
-  resolveRowWriter?:
-    | ((updatedByPeer: string | null) => string | null)
-    | undefined;
+  resolveRowWriter?: RowWriterResolver | undefined;
   rows?: BloodPressureReadingRow[];
 }) {
   return render(
@@ -185,7 +190,9 @@ test("read mode heads an empty tracker with its columns and an empty row", () =>
 });
 
 test("the columns menu switches the attribution column on and off", () => {
-  const view = renderReadTable();
+  const view = renderReadTable({
+    resolveRowWriter: () => provenWriter("user-alice"),
+  });
 
   // Off by default: a byline is the widest and least-scanned column, so the
   // table opens without it and the reader turns it on.
@@ -204,7 +211,7 @@ test("the columns menu switches the attribution column on and off", () => {
 test("the attribution column prefers the verified writer over the self-attested one", () => {
   const view = renderReadTable({
     // Peer 9 verifies user-bob over the row's self-attested user-alice.
-    resolveRowWriter: (peer) => (peer === "9" ? "user-bob" : null),
+    resolveRowWriter: rowWritersByPeer({ "9": "user-bob" }),
     rows: [
       makeReading({
         diastolic: "80",
@@ -222,13 +229,41 @@ test("the attribution column prefers the verified writer over the self-attested 
   expect(view.queryByText("2026-07-16 08:30 by you")).toBeNull();
 });
 
-test("the attribution column falls back to the self-attested author", () => {
-  // r1's updatedBy is user-alice, the local author, so it reads as "you".
-  const view = renderReadTable({ resolveRowWriter: () => null });
-  toggleColumn(view, "Updated");
+test.each(
+  ["user-alice", "user-bob"].flatMap((updatedBy) => [
+    { says: " by user-eve", updatedBy, writer: provenWriter("user-eve") },
+    { says: "", updatedBy, writer: UNKNOWN_WRITER },
+    { says: ", writer not verified", updatedBy, writer: UNPROVEN_WRITER },
+  ]),
+)(
+  "the attribution never repeats the name that a reading carries: %o",
+  ({ says, updatedBy, writer }) => {
+    const at = "2026-07-16T08:30:00.000Z";
+    const view = renderReadTable({
+      resolveRowWriter: () => writer,
+      rows: [
+        makeReading({
+          createdAt: at,
+          createdBy: updatedBy,
+          createdByPeer: "9",
+          id: "r1",
+          systolic: "120",
+          updatedAt: at,
+          updatedBy,
+          updatedByPeer: "9",
+        }),
+      ],
+    });
+    toggleColumn(view, "Updated");
+    fireEvent.click(
+      view.getByRole("button", { name: "Reading 1 attribution" }),
+    );
 
-  expect(view.getByText("2026-07-16 08:30 by you")).toBeTruthy();
-});
+    // The column, and the dialog's lines for the creation and the last change.
+    expect(view.getAllByText(`2026-07-16 08:30${says}`)).toHaveLength(3);
+    expect(view.queryByText(/by you|user-bob/u)).toBeNull();
+  },
+);
 
 test("hiding the sorted column returns to the default order, and un-hiding restores it", () => {
   // Pulse ordering deliberately disagrees with document order, so the fallback

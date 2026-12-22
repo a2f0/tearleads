@@ -5,6 +5,7 @@ import { CopyMyIdentityLinkButton } from "../../components/identity/CopyMyIdenti
 import { IdentityLinkSignIn } from "../../components/identity/IdentityLinkSignIn";
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
 import { isContactAddressRow } from "../../document-types/contact/contactAddressModel";
+import { serverCopyOf } from "../../stores/documents/serverCopy";
 import { useRowWritersForDocument } from "../../stores/documents/useDocumentRowWriters";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { ContactsContextMenuLayer } from "./context-menu/ContactsContextMenu";
@@ -44,7 +45,9 @@ function ContactsDetailRoute({
     return release;
   }, [selectedStore]);
   const resolveAddressWriter = useRowWritersForDocument({
+    currentAuthorId: model.currentUserId,
     documentId: selected?.documentId ?? null,
+    serverCopy: serverCopyOf(selected ?? {}),
     enabled:
       model.route === "selection" &&
       selected?.rows?.some(isContactAddressRow) === true,

@@ -8,6 +8,7 @@ import {
   heldAttributionResult,
 } from "./attributionReadMachine";
 import { useDocument } from "./DocumentsProvider";
+import type { ServerCopy } from "./serverCopy";
 import {
   useAttributionRead,
   useAttributionRequest,
@@ -15,53 +16,98 @@ import {
 
 type AttributionSegments = DocumentEditAttributionResponse["segments"];
 
-// A stable empty set so the "no attribution" case does not churn the resolver
-// identity on every render.
+// A stable empty set so the "no attribution" case does not churn a reader's
+// memos on every render.
 const NO_SEGMENTS: AttributionSegments = [];
 
-// Resolves a row's Loro peer id to a server-verified signed uploader, not proof
-// of original authorship. Unknown/conflicting peers and unavailable attribution
-// (offline, unsynced, unauthenticated, local-only) resolve to null; this resolver
-// never substitutes a row's self-attested `updatedBy`.
-export type RowWriterResolver = (updatedByPeer: string | null) => string | null;
+/**
+ * Who wrote a row or a cell, as far as signatures show it.
+ *
+ * - `proven`: the server-verified signed uploader, which is not proof of the
+ *   original authorship; or the reader, in a document that was never sent.
+ * - `unknown`: not known yet. The signatures are not read (offline, signed out,
+ *   loading, truncated), or changes are still on their way to or from the server.
+ * - `unproven`: the server has the whole document and all signatures are read,
+ *   but the peer has none, or has those of several identities.
+ */
+export type RowWriter =
+  | { readonly status: "proven"; readonly userId: string }
+  | { readonly status: "unknown" }
+  | { readonly status: "unproven" };
+
+const UNKNOWN_WRITER: RowWriter = { status: "unknown" };
+const UNPROVEN_WRITER: RowWriter = { status: "unproven" };
+
+// Resolves a row's Loro peer id to its writer. `claimedUserId` is the writer
+// that the row itself names. Any writer of the document can set it, so it counts
+// only as `createUnsentRowWriterResolver` says.
+export type RowWriterResolver = (
+  peer: string | null,
+  claimedUserId?: string,
+) => RowWriter;
 
 // A truncated interval list can drop some of a peer's segments, which would let
 // writerByPeerId resolve a peer that actually spans conflicting identities to a
 // single (wrong) writer — the SDK's own attribution consumers refuse truncated
-// data for exactly this reason. Use the segments only when the response is
-// complete.
+// data for exactly this reason. Null when there is no complete response.
 export function selectAttributionSegments(
   response: DocumentEditAttributionResponse | null,
-): AttributionSegments {
+): AttributionSegments | null {
   if (!response || response.truncated) {
-    return NO_SEGMENTS;
+    return null;
   }
   return response.segments;
 }
 
-// Build the peer -> verified-writer resolver from a set of attribution segments.
-// Pure, so the resolution rules are testable without the SDK context: a peer
-// whose ops span conflicting identities maps to null in `writerByPeerId`, and an
-// unknown peer is absent from the map — both collapse to "unresolved" here, as
-// does a null peer (a row Loro never recorded an editor for).
+// Build the peer -> writer resolver from a complete set of attribution segments,
+// or null when none is read. Pure, so the resolution rules are testable without
+// the SDK context: a peer whose ops span conflicting identities maps to null in
+// `writerByPeerId`, and an unknown peer is absent from the map. Neither is
+// proven, nor is a null peer (a row Loro never recorded an editor for), but only
+// a complete server copy makes that a finding.
 export function createRowWriterResolver(
-  segments: AttributionSegments,
+  segments: AttributionSegments | null,
+  serverCopy: ServerCopy,
 ): RowWriterResolver {
+  if (segments === null) {
+    return () => UNKNOWN_WRITER;
+  }
   const writerByPeer = writerByPeerId(segments);
-  return (updatedByPeer) => {
-    if (updatedByPeer === null) {
-      return null;
-    }
-    return writerByPeer.get(updatedByPeer)?.writerUserId ?? null;
+  const unresolved =
+    serverCopy === "complete" ? UNPROVEN_WRITER : UNKNOWN_WRITER;
+  return (peer) => {
+    const writer = peer === null ? null : writerByPeer.get(peer);
+    return writer
+      ? { status: "proven", userId: writer.writerUserId }
+      : unresolved;
   };
+}
+
+// The server has no signatures for a document that it does not have, and this
+// account signs all of it when it is sent. Until then a row that names this
+// account is its own. Any other name, and a row written signed out (""), stays
+// unknown.
+export function createUnsentRowWriterResolver(
+  currentAuthorId: string | null,
+): RowWriterResolver {
+  return (_peer, claimedUserId) =>
+    claimedUserId && claimedUserId === currentAuthorId
+      ? { status: "proven", userId: claimedUserId }
+      : UNKNOWN_WRITER;
 }
 
 // Fetch the open document's edit-attribution segments (reusing the existing
 // attribution request — no new endpoint) and expose a peer -> verified-writer
 // resolver. `enabled` lets a caller skip the fetch when the result is unused.
 export function useDocumentRowWriters(enabled: boolean): RowWriterResolver {
-  const { documentId, syncing } = useDocument();
-  return useRowWritersForDocument({ documentId, syncing, enabled });
+  const { currentAuthorId, documentId, serverCopy, syncing } = useDocument();
+  return useRowWritersForDocument({
+    currentAuthorId,
+    documentId,
+    enabled,
+    serverCopy,
+    syncing,
+  });
 }
 
 // The open document's complete edit-attribution segments, for callers that
@@ -74,12 +120,14 @@ export function useDocumentAttributionSegments(
   enabled: boolean,
 ): AttributionSegments {
   const { documentId, syncing } = useDocument();
-  return useAttributionSegmentsForDocument({
-    documentId,
-    enabled,
-    holdAcrossRefresh: true,
-    syncing,
-  });
+  return (
+    useAttributionSegmentsForDocument({
+      documentId,
+      enabled,
+      holdAcrossRefresh: true,
+      syncing,
+    }) ?? NO_SEGMENTS
+  );
 }
 
 // Contacts and other hosts can request attribution without a DocumentProvider.
@@ -89,15 +137,24 @@ export function useDocumentAttributionSegments(
 // writers stay fail-closed (`currentAttributionResult`) while a post-sync
 // refresh is in flight.
 export function useRowWritersForDocument(input: {
+  currentAuthorId: string | null;
   documentId: string | null;
+  serverCopy: ServerCopy;
   syncing: boolean;
   enabled: boolean;
 }): RowWriterResolver {
+  const { currentAuthorId, serverCopy } = input;
   const segments = useAttributionSegmentsForDocument({
     ...input,
     holdAcrossRefresh: false,
   });
-  return useMemo(() => createRowWriterResolver(segments), [segments]);
+  return useMemo(
+    () =>
+      serverCopy === "none"
+        ? createUnsentRowWriterResolver(currentAuthorId)
+        : createRowWriterResolver(segments, serverCopy),
+    [currentAuthorId, serverCopy, segments],
+  );
 }
 
 function useAttributionSegmentsForDocument(input: {
@@ -105,25 +162,27 @@ function useAttributionSegmentsForDocument(input: {
   syncing: boolean;
   enabled: boolean;
   holdAcrossRefresh: boolean;
-}): AttributionSegments {
+}): AttributionSegments | null {
   const { containerContents } = useTearleads();
+  const { holdAcrossRefresh } = input;
   const request = useAttributionRequest(input);
   const load = useCallback(
-    ({ documentId }: AttributionReadRequest) =>
-      containerContents.loadDocumentEditAttribution(documentId).then(
-        (response) =>
-          selectAttributionSegments(
-            response?.documentId === documentId ? response : null,
-          ),
-        // Settle failed refreshes to NO_SEGMENTS so a rejection clears prior
-        // attribution fail-closed and later refreshes cannot resurrect it.
-        () => NO_SEGMENTS,
-      ),
-    [containerContents],
+    async ({ documentId }: AttributionReadRequest) => {
+      const response = await containerContents
+        .loadDocumentEditAttribution(documentId)
+        .catch(() => null);
+      const segments = selectAttributionSegments(
+        response?.documentId === documentId ? response : null,
+      );
+      // Settle a failed refresh of held segments to NO_SEGMENTS, so that it
+      // clears prior attribution fail-closed and later refreshes cannot
+      // resurrect it.
+      return segments ?? (holdAcrossRefresh ? NO_SEGMENTS : null);
+    },
+    [containerContents, holdAcrossRefresh],
   );
   const state = useAttributionRead(request, load);
-  const segments = input.holdAcrossRefresh
+  return holdAcrossRefresh
     ? heldAttributionResult(state, request)
     : currentAttributionResult(state, request);
-  return segments ?? NO_SEGMENTS;
 }

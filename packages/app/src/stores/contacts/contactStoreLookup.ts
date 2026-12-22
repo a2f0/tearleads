@@ -70,6 +70,7 @@ export function contactEntryFromDocumentStore(
       canWrite: snapshot.canWrite,
       rows: snapshot.rows,
       documentId: snapshot.documentId,
+      hasPendingLocalWrites: snapshot.hasPendingLocalWrites,
       syncing: snapshot.syncing,
     },
   );

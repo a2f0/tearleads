@@ -15,6 +15,8 @@ export interface ContactEntry {
   birthday?: string | undefined;
   canWrite?: boolean | undefined;
   documentId?: string | null | undefined;
+  // Like `rows` and `syncing`, only known while the contact is open.
+  hasPendingLocalWrites?: boolean | undefined;
   rows?: ReadonlyArray<DocumentRow> | undefined;
   syncing?: boolean | undefined;
   encapsulationPublicKey: string | null;
@@ -69,6 +71,7 @@ export function contactFieldsToEntry(
     avatar?: DocumentAvatarRef | null | undefined;
     canWrite?: boolean | undefined;
     documentId?: string | null | undefined;
+    hasPendingLocalWrites?: boolean | undefined;
     rows?: ReadonlyArray<DocumentRow> | undefined;
     syncing?: boolean | undefined;
   } = {},
@@ -85,6 +88,7 @@ export function contactFieldsToEntry(
     ...(birthday.length > 0 ? { birthday } : {}),
     canWrite: options.canWrite ?? true,
     documentId: options.documentId,
+    hasPendingLocalWrites: options.hasPendingLocalWrites,
     rows: options.rows,
     syncing: options.syncing,
     encapsulationPublicKey:

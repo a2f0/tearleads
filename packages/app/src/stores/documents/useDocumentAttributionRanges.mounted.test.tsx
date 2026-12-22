@@ -1,18 +1,15 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
-import {
-  createDomainScope,
-  type DocumentAttributionRangesInput,
-  type DocumentAttributionRangesPage,
-  type Tearleads,
+import { afterEach, expect, mock, test } from "bun:test";
+import type {
+  DocumentAttributionRangesInput,
+  DocumentAttributionRangesPage,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import * as Runtime from "../../providers/sdk/TearleadsProvider";
+import { mockAttributionRuntime } from "./attribution.testUtils";
 import { useAttributionRangesForDocument } from "./useDocumentAttributionRanges";
 
-const restorers: Array<() => void> = [];
 afterEach(() => {
   cleanup();
-  for (const restore of restorers.splice(0)) restore();
+  mock.restore();
 });
 
 function page(
@@ -44,38 +41,18 @@ function page(
 }
 
 function setup() {
-  const runtime = {
-    auth: {
-      authToken: "test-session",
-      isAuthenticated: true,
-      organizationId: "org-1",
-      userId: "reader-1",
-    },
-    crypto: { signingFingerprint: "reader-fp-1" },
-    infra: { dbId: "db-1" as string | null, dbStatus: "ready" as string },
-    state: { online: true, domainScope: createDomainScope() },
-  };
   const requests: Array<{
     input: DocumentAttributionRangesInput;
     reject: (reason: Error) => void;
     resolve: (value: DocumentAttributionRangesPage) => void;
   }> = [];
-  const sdkSpy = spyOn(Runtime, "useTearleads").mockReturnValue({
-    containerContents: {
-      loadDocumentAttributionRanges(input: DocumentAttributionRangesInput) {
-        const pending = Promise.withResolvers<DocumentAttributionRangesPage>();
-        requests.push({ input, ...pending });
-        return pending.promise;
-      },
+  const { runtime } = mockAttributionRuntime({
+    loadDocumentAttributionRanges(input: DocumentAttributionRangesInput) {
+      const pending = Promise.withResolvers<DocumentAttributionRangesPage>();
+      requests.push({ input, ...pending });
+      return pending.promise;
     },
-  } as unknown as Tearleads);
-  const runtimeSpy = spyOn(Runtime, "useTearleadsRuntime").mockImplementation(
-    () => runtime as unknown as Runtime.RuntimeSnapshot,
-  );
-  restorers.push(
-    () => sdkSpy.mockRestore(),
-    () => runtimeSpy.mockRestore(),
-  );
+  });
   const input = {
     documentId: "doc-1" as string | null,
     enabled: true,

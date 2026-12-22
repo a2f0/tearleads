@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import {
+  provenWriter,
+  UNKNOWN_WRITER,
+  UNPROVEN_WRITER,
+} from "../../../test/helpers/rowWriters";
+import {
   createRowWriterResolver,
+  createUnsentRowWriterResolver,
   selectAttributionSegments,
 } from "./useDocumentRowWriters";
 
@@ -40,46 +46,68 @@ test("selectAttributionSegments drops a truncated response", () => {
       segments: [segment("7", "user-alice", "fp-alice")],
       truncated: true,
     }),
-  ).toEqual([]);
+  ).toBeNull();
 });
 
-test("selectAttributionSegments treats a null response as no segments", () => {
-  expect(selectAttributionSegments(null)).toEqual([]);
+test("selectAttributionSegments has nothing for a null response", () => {
+  expect(selectAttributionSegments(null)).toBeNull();
 });
 
-test("resolves a peer to its server-verified writer", () => {
-  const resolve = createRowWriterResolver([
-    segment("7", "user-alice", "fp-alice"),
-  ]);
+const ALICE_AT_7 = [segment("7", "user-alice", "fp-alice")];
+const NO_SIGNATURES: typeof ALICE_AT_7 = [];
+const TWO_SIGNERS_AT_7 = [
+  ...ALICE_AT_7,
+  { ...segment("7", "user-bob", "fp-bob"), startCounter: 5, endCounter: 9 },
+];
 
-  expect(resolve("7")).toBe("user-alice");
+test.each(["complete", "unsettled"] as const)(
+  "resolves a peer to its server-verified writer, the server copy being %s",
+  (serverCopy) => {
+    const resolve = createRowWriterResolver(ALICE_AT_7, serverCopy);
+
+    expect(resolve("7")).toEqual(provenWriter("user-alice"));
+    // The name in the row does not matter.
+    expect(resolve("7", "user-bob")).toEqual(provenWriter("user-alice"));
+  },
+);
+
+test.each([
+  { peer: "9", segments: ALICE_AT_7, why: "a peer without a signature" },
+  { peer: null, segments: ALICE_AT_7, why: "a row without a peer" },
+  { peer: "7", segments: TWO_SIGNERS_AT_7, why: "a peer with two signers" },
+  { peer: "7", segments: NO_SIGNATURES, why: "a document without signatures" },
+])(
+  "$why is unproven only when the server has all changes",
+  ({ peer, segments }) => {
+    const complete = createRowWriterResolver(segments, "complete");
+    expect(complete(peer)).toEqual(UNPROVEN_WRITER);
+    // Nor does the name in the row stand in for a signature.
+    expect(complete(peer, "user-alice")).toEqual(UNPROVEN_WRITER);
+
+    const unsettled = createRowWriterResolver(segments, "unsettled");
+    expect(unsettled(peer, "user-alice")).toEqual(UNKNOWN_WRITER);
+  },
+);
+
+test("nothing is unproven while no signatures are read", () => {
+  const resolve = createRowWriterResolver(null, "complete");
+
+  expect(resolve("7", "user-alice")).toEqual(UNKNOWN_WRITER);
+  expect(resolve(null)).toEqual(UNKNOWN_WRITER);
 });
 
-test("returns null for a peer absent from the segments", () => {
-  const resolve = createRowWriterResolver([
-    segment("7", "user-alice", "fp-alice"),
-  ]);
+test("an unsent document proves only the rows of the account that reads it", () => {
+  const resolve = createUnsentRowWriterResolver("user-alice");
 
-  expect(resolve("9")).toBeNull();
+  expect(resolve("7", "user-alice")).toEqual(provenWriter("user-alice"));
+  expect(resolve("7", "user-bob")).toEqual(UNKNOWN_WRITER);
+  expect(resolve("7", "")).toEqual(UNKNOWN_WRITER);
+  expect(resolve("7")).toEqual(UNKNOWN_WRITER);
 });
 
-test("returns null for a null peer", () => {
-  const resolve = createRowWriterResolver([
-    segment("7", "user-alice", "fp-alice"),
-  ]);
+test("an unsent document proves no name while nobody is signed in", () => {
+  const resolve = createUnsentRowWriterResolver(null);
 
-  expect(resolve(null)).toBeNull();
-});
-
-test("returns null for a peer spanning conflicting signing identities", () => {
-  const resolve = createRowWriterResolver([
-    {
-      ...segment("7", "user-alice", "fp-alice"),
-      startCounter: 0,
-      endCounter: 5,
-    },
-    { ...segment("7", "user-bob", "fp-bob"), startCounter: 5, endCounter: 9 },
-  ]);
-
-  expect(resolve("7")).toBeNull();
+  expect(resolve("7", "user-alice")).toEqual(UNKNOWN_WRITER);
+  expect(resolve("7", "")).toEqual(UNKNOWN_WRITER);
 });

@@ -29,6 +29,7 @@ const LIVE: DocumentSnapshot = {
   documentKind: "note",
   effectiveAccessLevel: "admin",
   fieldValidationIssues: [],
+  hasPendingLocalWrites: true,
   icon: null,
   ready: true,
   rows: [],
@@ -61,18 +62,19 @@ test("a past version shows its own content and never accepts writes", () => {
     documentKind: "contact",
     ready: true,
     structuredFields: { firstName: "Ada" },
-    syncing: false,
     text: "past text",
     title: "Ada",
   });
   expect(snapshot.attachmentStatusBySlotId).toEqual({});
 });
 
-test("a past version keeps the live document's identity and access", () => {
+test("a past version keeps the live document's identity, access and sync state", () => {
   expect(historicalDocumentSnapshot(LIVE, PAST)).toMatchObject({
     currentAuthorId: "user-1",
     documentId: "remote-1",
     effectiveAccessLevel: "admin",
+    hasPendingLocalWrites: true,
+    syncing: true,
   });
 });
 

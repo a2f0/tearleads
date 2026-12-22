@@ -157,9 +157,18 @@ Each view reads Loro metadata at the granularity that container provides:
   [row storage](../packages/core/crates/tearleads-engine/src/editing/session_ops.rs),
   [row writers](../packages/app/src/stores/documents/useDocumentRowWriters.ts)).
   Rows read `createdByPeer` from `@createdAt` and `updatedByPeer` from
-  `@updatedAt` (never the self-attested `@updatedBy` string). A peer resolves
-  to a writer only if every attribution segment for that peer names the same
-  signing identity; any ambiguous or unknown peer stays `null`.
+  `@updatedAt` (never the self-attested `@updatedBy` string). A row's writer is
+  in one of three states, and none of them repeats a name that nothing proves:
+  - **Proven**: every attribution segment for the peer names the same signing
+    identity. The page shows that writer. While the server has no copy of the
+    document, a row that names the reading account counts as its own, because
+    this account signs the whole document when it is sent.
+  - **Not known yet**: the segments are not read (offline, signed out, loading,
+    truncated), or changes are still on their way to or from the server. The
+    page shows only the time.
+  - **Not proven**: the server has every change that the page shows and all
+    segments are read, but the peer has none, or those of several identities.
+    The page says that the writer is not verified.
 - **Document history stops**: `documents.openHistory` replays the durable local
   oplog as ordered stops, each carrying its `peerId`, counter range, and
   self-reported `committedAt`

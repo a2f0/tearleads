@@ -1,0 +1,86 @@
+import { spyOn } from "bun:test";
+import { createDomainScope, type Tearleads } from "@tearleads/client-sdk";
+import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
+import { act } from "@testing-library/react";
+import * as Runtime from "../../providers/sdk/TearleadsProvider";
+
+type AttributionResponse = DocumentEditAttributionResponse | null;
+
+/**
+ * A signed-in reader whose SDK reads attribution through `containerContents`.
+ * `mock.restore()` ends it.
+ */
+export function mockAttributionRuntime(containerContents: object) {
+  const runtime = {
+    auth: {
+      authToken: "test-session",
+      isAuthenticated: true,
+      organizationId: "org-1",
+      userId: "reader-1",
+    },
+    crypto: { signingFingerprint: "reader-fp-1" },
+    infra: { dbId: "db-1" as string | null, dbStatus: "ready" as string },
+    state: { online: true, domainScope: createDomainScope() },
+  };
+  const sdkSpy = spyOn(Runtime, "useTearleads").mockReturnValue({
+    containerContents,
+  } as unknown as Tearleads);
+  spyOn(Runtime, "useTearleadsRuntime").mockImplementation(
+    () => runtime as unknown as Runtime.RuntimeSnapshot,
+  );
+  return {
+    replaceClient: () => {
+      sdkSpy.mockReturnValue({
+        containerContents: { ...containerContents },
+      } as unknown as Tearleads);
+    },
+    runtime,
+  };
+}
+
+/** A complete response in which peer 7 has one signed uploader. */
+export function attributionResponse(documentId: string, writerUserId: string) {
+  return {
+    attributionRevision: 1,
+    documentId,
+    segments: [
+      {
+        authorityKind: "direct" as const,
+        peerId: "7",
+        startCounter: 0,
+        endCounter: 5,
+        writerUserId,
+        writerKeyFingerprint: `fp-${writerUserId}`,
+      },
+    ],
+  };
+}
+
+/** The same reader, with every read of the compact attribution held open. */
+export function holdAttributionReads() {
+  const requests: Array<{
+    documentId: string;
+    resolve: (value: AttributionResponse) => void;
+    reject: (reason: Error) => void;
+  }> = [];
+  const mocked = mockAttributionRuntime({
+    loadDocumentEditAttribution(documentId: string) {
+      const pending = Promise.withResolvers<AttributionResponse>();
+      requests.push({ documentId, ...pending });
+      return pending.promise;
+    },
+  });
+  function request(index: number) {
+    const found = requests[index];
+    if (!found) throw new Error(`Missing request ${index}`);
+    return found;
+  }
+  return {
+    ...mocked,
+    complete: (index: number, value: AttributionResponse) =>
+      act(async () => request(index).resolve(value)),
+    fail: (index: number) =>
+      act(async () => request(index).reject(new Error("unavailable"))),
+    requests,
+  };
+}

@@ -1,7 +1,7 @@
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { formatRowByline } from "./rowAttribution";
 import type { TrackerReadColumn } from "./TrackerReadTable";
-import type { TrackerRow } from "./trackerRows";
+import { resolveTrackerRowWriter, type TrackerRow } from "./trackerRows";
 import {
   compareTrackerText,
   formatTrackerMeasuredAt,
@@ -104,8 +104,8 @@ export function trackerNotesColumn<
  * Who last edited the entry, and when — the byline the entry cards carried on
  * their own line, as a column the table can order by.
  *
- * Prefers the server-verified writer of the row's last edit, falling back to its
- * self-attested author when attribution has not synced.
+ * Names the proven writer of the row's last edit, never the name that the row
+ * carries. When it is certain that nothing proves one, it says so.
  *
  * The widest column and the one readers scan least, so it starts switched off and
  * sits out the two-line phone fold entirely — squeezed onto a phone line it
@@ -122,9 +122,11 @@ export function trackerUpdatedColumn<
     cell: (row) => {
       const byline = formatRowByline({
         at: row.entry.updatedAt,
-        by:
-          context.resolveRowWriter?.(row.entry.updatedByPeer) ??
+        by: resolveTrackerRowWriter(
+          row.entry.updatedByPeer,
           row.entry.updatedBy,
+          context.resolveRowWriter,
+        ),
         currentAuthorId: context.currentAuthorId,
       });
       return {
