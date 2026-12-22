@@ -69,6 +69,7 @@ impl PageGroups {
 }
 
 /// What a change to a group is described with.
+#[derive(Clone, Copy)]
 enum GroupDetails<'a> {
     /// The directory dropped the group, whose own policy did not change.
     Dropped,

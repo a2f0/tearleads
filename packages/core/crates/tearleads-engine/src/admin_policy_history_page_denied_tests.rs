@@ -44,11 +44,12 @@ fn a_deleted_group_leaves_out_only_its_own_details() {
         assert_eq!(team["changes"], Value::Null);
         assert_eq!(team["grantChanges"], Value::Null);
     }
-    // The other groups on the page lose nothing.
-    for (version, group_id) in [(1, ADMINS), (1, MEMBERS), (5, OTHER_TEAM)] {
+    // The other groups on the page lose nothing. A group that is not built in starts
+    // without members.
+    for (version, group_id, members) in [(1, ADMINS, 1), (1, MEMBERS, 1), (5, OTHER_TEAM, 0)] {
         let change = group_change(entry(version), group_id);
         assert_eq!(change["changeType"], "created");
-        assert_eq!(change["changes"].as_array().unwrap().len(), 1);
+        assert_eq!(change["changes"].as_array().unwrap().len(), members);
         assert_eq!(change["grantChanges"], json!([]));
     }
 }
