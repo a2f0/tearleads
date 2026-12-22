@@ -294,6 +294,9 @@ fn own_placement_sql() -> String {
 
 /// `ids` are the subject in `own`, what `folders` starts at, and a folder below which no
 /// move counts. `UNION` drops folders that were seen before, so a cycle ends the walk.
+///
+/// The target of a cancelled move is where the server has the folder. That can lie in a
+/// circle while this device still shows the folder elsewhere, so the walk goes both ways.
 fn waits_for_move<S: StoragePort + ?Sized>(
     storage: &mut S,
     folders: &str,
@@ -307,6 +310,11 @@ fn waits_for_move<S: StoragePort + ?Sized>(
                  {folders}
                  UNION
                  SELECT c.parent_id FROM "containers" c JOIN above a ON c.id = a.id
+                 UNION
+                 SELECT m.target_container_id FROM "local_intents" m
+                 JOIN above a ON m.subject_id = a.id
+                 WHERE m.lane = 'container.move' AND m.sync_status <> 'synced'
+                   AND m.hold_kind = '{CANCELLED_HOLD_KIND}'
                )
                SELECT 1 AS waits FROM "local_intents" i
                WHERE i.sync_status <> 'synced'

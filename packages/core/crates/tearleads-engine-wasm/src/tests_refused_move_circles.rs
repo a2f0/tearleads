@@ -58,6 +58,24 @@ fn a_move_goes_back_if_the_listing_comes_together_with_it() {
     assert_eq!(world.parent_of(DEST).as_deref(), Some(FOLDER));
 }
 
+/// The user takes a folder out of another one, and puts the other one into it. The first move
+/// cannot be taken back before the second one, which would be waiting for it.
+#[test]
+fn a_folder_that_changed_places_with_the_one_above_it_goes_back() {
+    let mut world = World::new();
+    world.serve_in_each_other(&[OTHER, FOLDER, DEST]);
+    was_listed_in(&world, FOLDER, OTHER);
+    world.move_folder(FOLDER, DEST);
+    world.move_folder(OTHER, FOLDER);
+
+    assert_eq!(world.run(), NOTHING);
+
+    assert_eq!(world.queued_move(OTHER), None);
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(OTHER).as_deref(), Some(ROOT_ID));
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(OTHER));
+}
+
 /// Each target lies in the folder that the other move takes away, so that both
 /// would wait for the other one.
 #[test]
