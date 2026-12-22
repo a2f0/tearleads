@@ -13,7 +13,9 @@ use tearleads_engine::admin::group_commit::{
 use tearleads_engine::admin::group_metadata::seal_group_name;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::metadata_container::current_metadata_container;
-use tearleads_engine::admin::org_read_model::apply_committed_read_model_delta;
+use tearleads_engine::admin::org_read_model::{
+    apply_committed_read_model_delta, reconcile_organization_read_model,
+};
 use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalSigningKeypair, JournalSubmitOutcome,
     submit_journaled_principal_mutation,
@@ -80,7 +82,7 @@ pub(crate) fn submit_group_commit<H: EngineHostCallbacks>(
     )
 }
 
-/// Reports a commit the server refused, or may not have seen.
+/// Reports a commit that was refused, or that the server may not have seen.
 fn encode_uncommitted(
     outcome: &'static str,
     spec: &GroupCommitSpec,
@@ -190,7 +192,8 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
 
 /// Authors, submits and stores one group commit. If it fails because a user or
 /// another group is out of date, reads that one and authors it again: nothing of
-/// the failed attempt was committed.
+/// the failed attempt was committed. If the members have changed, it reads only who
+/// they are now, because another commit might not be what the admin wants.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
@@ -211,6 +214,19 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
                 Ok(CommitAttempt::Refused(err)) => {
                     let report = encode_uncommitted("initial_refusal", spec, &err, false);
                     (err, Some(report))
+                }
+                Err(err @ SyncError::MembersChanged) => {
+                    // The admin decides again, by the list as it is now.
+                    let (organization_id, user_id) =
+                        (&spec.scope.organization_id, &spec.scope.user_id);
+                    let _ = reconcile_organization_read_model(
+                        storage,
+                        client,
+                        organization_id,
+                        user_id,
+                        now_iso,
+                    )?;
+                    return Ok(encode_uncommitted("initial_refusal", spec, &err, false));
                 }
                 Err(err) => (err, None),
             };

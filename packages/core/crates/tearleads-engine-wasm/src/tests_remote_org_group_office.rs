@@ -1,6 +1,7 @@
 //! An organization that people join and leave, with every state of the container
 //! that its group names are sealed for.
 
+use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_commit::{
@@ -17,6 +18,7 @@ use super::super::names::{cached_group, metadata_folder};
 use super::super::*;
 use crate::commands_remote_org_groups::request_of;
 use crate::commands_remote_org_remat_plan::speculative_share_projection;
+use crate::tests_query_ops::exec_sql;
 
 const CAROL_ID: &str = "77777777-7777-4777-8777-777777777777";
 
@@ -107,7 +109,21 @@ impl Office {
 
     pub(super) fn remove(&mut self, signer: usize, person: usize, group_id: &str) {
         let user_id = self.id(person);
+        if group_id == MEMBER_GRP {
+            self.list_as_disabled(&user_id);
+        }
         self.change(signer, group_id, &GroupCommitChange::RemoveUser { user_id });
+    }
+
+    /// The other device has read that somebody was removed from the organization.
+    fn list_as_disabled(&self, user_id: &str) {
+        let sql = r#"INSERT OR REPLACE INTO "organization_read_model_directory_users"
+                 (organization_id, user_id, sort_order, signing_key_fingerprint,
+                  encapsulation_key_fingerprint, is_personal_organization_owner,
+                  created_at, status, joined_at, updated_at)
+               VALUES (?1, ?2, 0, 'none', 'none', 0, ?3, 'disabled', ?3, ?3)"#;
+        let bindings = [ORG_ID, user_id, NOW_ISO].map(|it| SqlValue::Text(it.to_owned()));
+        exec_sql(&self.elsewhere, sql, bindings.to_vec());
     }
 
     /// The other device commits `change`.

@@ -62,7 +62,7 @@ pub(super) const TRASH: &str = "ctr-trash";
 /// A folder in the Trash, and one in that.
 pub(super) const SUB: &str = "ctr-sub";
 pub(super) const DEEP: &str = "ctr-deep";
-const NOTE: &str = "loc-note";
+pub(super) const NOTE: &str = "loc-note";
 const NOW: &str = "2026-04-03T00:00:00.000Z";
 const CLOCK: FixedClock = FixedClock(1_775_200_000_000);
 

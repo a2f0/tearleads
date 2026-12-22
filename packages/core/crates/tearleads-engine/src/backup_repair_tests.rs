@@ -207,3 +207,47 @@ fn restoring_backup_drops_container_signed_places() {
         "legacy backup container_signed_places rows must be dropped on restore"
     );
 }
+
+/// The history of a restored note can need a file that was not needed when the backup
+/// was made, or before the restore.
+#[test]
+fn a_restore_leaves_no_file_to_be_deleted() {
+    use tearleads_client::backup::table::{BackupRow, BackupSqlValue, BackupTable};
+    use tearleads_client::repos::unused_files::{
+        list_orphan_blob_reclaims, queue_orphan_blob_reclaims,
+    };
+
+    use crate::backup::database::{read_backup_database, restore_backup_database};
+
+    const QUEUE: &str = "document_orphan_blob_reclaims";
+    let dir = TempTestDir::new("backup-unused-files");
+    let mut src = open_chacha_db(&dir, "src.db", 0x68);
+    let mut dst = open_chacha_db(&dir, "dst.db", 0x69);
+    queue_orphan_blob_reclaims(&mut src, &["blob-of-the-backup".to_owned()]).unwrap();
+    queue_orphan_blob_reclaims(&mut dst, &["blob-of-this-device".to_owned()]).unwrap();
+
+    let mut saved = read_backup_database(&mut src).unwrap();
+    assert!(saved.tables.iter().all(|table| table.name != QUEUE));
+    // A backup of an earlier build holds the queue.
+    let field = BackupSqlValue::String("blob-of-the-backup".to_owned());
+    saved.tables.push(BackupTable {
+        name: QUEUE.to_owned(),
+        sql: format!(r#"CREATE TABLE "{QUEUE}" ("storage_key" TEXT NOT NULL PRIMARY KEY)"#),
+        columns: vec!["storage_key".to_owned()],
+        rows: vec![BackupRow {
+            fields: vec![("storage_key".to_owned(), field)],
+        }],
+    });
+    let _ = restore_backup_database(
+        &mut dst,
+        &saved.tables,
+        &saved.indexes,
+        "peer-salt",
+        1_781_518_830_000,
+        "2026-06-15T10:00:00.000Z",
+    )
+    .unwrap();
+
+    let queued = list_orphan_blob_reclaims(&mut dst, None, 10).unwrap();
+    assert_eq!(queued, Vec::<String>::new());
+}

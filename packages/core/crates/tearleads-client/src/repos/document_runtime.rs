@@ -1,6 +1,6 @@
 //! Repositories for `document_intent_link_targets`,
-//! `document_orphan_blob_reclaims`, `document_recorded_attachment_slots`, and
-//! re-exported Loro window/isolation helpers.
+//! `document_recorded_attachment_slots`, and re-exported Loro window/isolation
+//! helpers.
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -192,91 +192,6 @@ pub fn rekey_intent_link_targets<S: StoragePort + ?Sized>(
         ],
     )?;
     Ok(res.rows_affected)
-}
-
-/// Queues orphan blob `storage_key`s in `document_orphan_blob_reclaims` (`INSERT OR IGNORE`).
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn queue_orphan_blob_reclaims<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    storage_keys: &[String],
-) -> Result<(), RepoError> {
-    if storage_keys.is_empty() {
-        return Ok(());
-    }
-    run_in_savepoint(storage, "queue_orphan_blobs", |tx| {
-        for key in storage_keys {
-            if key.is_empty() {
-                continue;
-            }
-            let _ = exec_sql(
-                tx,
-                r#"INSERT OR IGNORE INTO "document_orphan_blob_reclaims" (storage_key) VALUES (?1)"#,
-                vec![SqlValue::Text(key.clone())],
-            )?;
-        }
-        Ok(())
-    })
-}
-
-/// Lists queued `document_orphan_blob_reclaims`, ordered by `storage_key ASC`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_orphan_blob_reclaims<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    limit: i64,
-) -> Result<Vec<String>, RepoError> {
-    if limit <= 0 {
-        return Ok(Vec::new());
-    }
-    let res = exec_sql(
-        storage,
-        r#"SELECT storage_key FROM "document_orphan_blob_reclaims"
-           ORDER BY storage_key ASC LIMIT ?1"#,
-        vec![SqlValue::Integer(limit)],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, "document_orphan_blob_reclaims", "storage_key"))
-        .collect()
-}
-
-/// Returns `true` if `storage_key` is still referenced by either
-/// `document_pending_attachments` or `document_attachment_blob_projection`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn is_blob_storage_key_referenced<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    storage_key: &str,
-) -> Result<bool, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT 1 FROM "document_pending_attachments" WHERE storage_key = ?1
-           UNION ALL
-           SELECT 1 FROM "document_attachment_blob_projection" WHERE storage_key = ?1
-           LIMIT 1"#,
-        vec![SqlValue::Text(storage_key.to_owned())],
-    )?;
-    Ok(!res.rows.is_empty())
-}
-
-/// Acknowledges (deletes) one reclaimed `storage_key` from `document_orphan_blob_reclaims`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn acknowledge_orphan_blob_reclaim<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    storage_key: &str,
-) -> Result<bool, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"DELETE FROM "document_orphan_blob_reclaims" WHERE storage_key = ?1"#,
-        vec![SqlValue::Text(storage_key.to_owned())],
-    )?;
-    Ok(res.rows_affected > 0)
 }
 
 /// Records attachment slot sightings in `document_recorded_attachment_slots`

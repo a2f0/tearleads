@@ -54,6 +54,8 @@ mod repo_typed_places_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_unchanged_writes_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_unused_files_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_verdicts_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_waiting_moves_tests;

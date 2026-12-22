@@ -11,6 +11,7 @@ use tearleads_client::repos::documents::delete_document_local_records;
 use tearleads_client::repos::listed_places::list_folders_in_doubt;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::delete_container_search_entry;
+use tearleads_client::repos::unused_files::delete_synced_document_records;
 use tearleads_core::canonical::StringSet;
 
 use crate::materializer::delete_document_projections;
@@ -183,7 +184,8 @@ pub(super) fn collect_documents_in_containers<S: StoragePort + ?Sized>(
 }
 
 /// Removes all local rows and projections for `local_id` while preserving
-/// immutable `document_purge_checkpoints` and `access_manifest_checkpoints`.
+/// immutable `document_purge_checkpoints` and `access_manifest_checkpoints`. The
+/// files that only this document was downloaded with are queued for deletion.
 ///
 /// # Errors
 /// Returns [`SyncError`] on SQLite failure.
@@ -193,7 +195,7 @@ pub fn purge_local_document_rows<S: StoragePort + ?Sized>(
 ) -> Result<(), SyncError> {
     run_in_savepoint(storage, "purge_local_doc", |tx| {
         delete_document_projections(tx, local_id)?;
-        let _ = delete_document_local_records(tx, "documents", local_id)?;
+        let _ = delete_synced_document_records(tx, "documents", local_id)?;
         Ok(())
     })?;
     Ok(())

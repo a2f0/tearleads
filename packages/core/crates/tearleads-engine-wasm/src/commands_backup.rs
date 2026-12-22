@@ -31,27 +31,6 @@ pub(crate) const MAX_BACKUP_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
 pub(crate) type HostEncryptedBlobStore<'a, H> =
     EncryptedBlobStore<HostBlobStore<'a, H>, PureRustBulkCrypto, HostRng<'a, H>>;
 
-pub(crate) fn write_blob_with_encryption<H: EngineHostCallbacks>(
-    host: &H,
-    enc: &InstalledBlobEncryption,
-    storage_key: &str,
-    bytes: &[u8],
-) -> Result<(), (&'static str, String)> {
-    if bytes.len() > MAX_BACKUP_ARCHIVE_BYTES {
-        return Err((
-            "resource_exhausted",
-            format!(
-                "blob payload ({} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit",
-                bytes.len()
-            ),
-        ));
-    }
-    let mut blobs = enc.open_store(host)?;
-    blobs
-        .write_blob(storage_key, bytes)
-        .map_err(crate::cmd_errors::blob_err)
-}
-
 pub(crate) fn read_blob_with_encryption<H: EngineHostCallbacks>(
     host: &H,
     enc: &InstalledBlobEncryption,
@@ -261,7 +240,6 @@ mod json_cmds {
     use super::{
         BackupExportInput, MAX_BACKUP_ARCHIVE_BYTES, delete_blob_with_encryption,
         export_backup_core, inspect_backup_core, read_blob_with_encryption, restore_backup_core,
-        write_blob_with_encryption,
     };
     use crate::commands::{opt_str, req_str};
     use crate::host_bridge::EngineHostCallbacks;
@@ -355,7 +333,7 @@ mod json_cmds {
 
     pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
         host: &H,
-        state: &WasmEngineState,
+        state: &mut WasmEngineState,
         params: &Value,
     ) -> Result<Value, (&'static str, String)> {
         let storage_key = req_str(params, "storageKey")?;
@@ -363,7 +341,7 @@ mod json_cmds {
         let byte_length = bytes.len();
         let res = state
             .resolve_blob_encryption(params)
-            .and_then(|enc| write_blob_with_encryption(host, &enc, storage_key, &bytes));
+            .and_then(|enc| state.stored_files.store(host, &enc, storage_key, &bytes));
         bytes.zeroize();
         res?;
         Ok(json!({ "storageKey": storage_key, "byteLength": byte_length }))

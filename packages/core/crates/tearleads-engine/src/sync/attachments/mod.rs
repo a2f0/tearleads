@@ -8,6 +8,7 @@ mod keys;
 mod local_files;
 mod parts;
 mod sign;
+mod unused_files;
 mod upload;
 mod upload_bind;
 mod upload_stage;
@@ -65,6 +66,7 @@ pub use self::sign::{
     SignedAttachmentAccessEvent, sign_blob_attachment_bind_event,
     sign_blob_attachment_detach_event, sign_blob_attachment_write_header,
 };
+pub use self::unused_files::{delete_unused_files, queue_file_before_storing};
 pub(crate) use self::upload::stale_access_exhausted;
 pub use self::upload::{
     AttachmentAccessMaterial, AttachmentUploadInput, AttachmentUploadOutcome,

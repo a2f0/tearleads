@@ -135,6 +135,7 @@ fn classify_sync_error_handles_transient_and_refusal_variants() {
         Some(SyncRefusalCode::ServerRejected)
     );
     assert!(!SyncError::EmptyDeviceChain.is_transient_failure());
+    assert!(SyncError::MembersChanged.is_transient_failure());
     assert!(!SyncError::EmptyDeviceChain.is_transport_failure());
     assert!(
         !SyncError::EmptyDeviceChain

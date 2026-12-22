@@ -12,6 +12,10 @@ use crate::sync_http_slots::MEMBERSHIPS_READ_MODEL;
 use crate::sync_memberships::load_org_pauses_from_storage;
 use crate::sync_runtime::WasmSyncRuntime;
 
+#[path = "sync_unused_files.rs"]
+mod sync_unused_files;
+pub(crate) use sync_unused_files::UnusedFilesSchedule;
+
 impl WasmSyncRuntime {
     pub(crate) fn pump_effects<H: EngineHostCallbacks>(
         &mut self,
@@ -47,6 +51,7 @@ impl WasmSyncRuntime {
         } else if self.admits_background(BackgroundPass::Discovery, None, now_ms) {
             self.try_admit_discovery_lane(host, now_ms, effects);
         }
+        self.delete_unused_files_if_due(host, sync_deps.stored_files, now_ms);
         self.reconcile_wakeup_timer(now_ms, effects);
     }
 

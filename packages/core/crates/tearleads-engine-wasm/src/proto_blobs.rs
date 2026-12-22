@@ -17,9 +17,7 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_viewmodels::slice::SliceId;
 
-use crate::commands_backup::{
-    delete_blob_with_encryption, read_blob_with_encryption, write_blob_with_encryption,
-};
+use crate::commands_backup::{delete_blob_with_encryption, read_blob_with_encryption};
 use crate::commands_blob_info::{BlobInfoQueryInput, col_i64, opt_text, query_blob_info_rows};
 use crate::commands_thumbnails::{list_blobs_needing_thumbnails_core, record_blob_thumbnail_core};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -88,7 +86,9 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
             request.encryption.as_ref(),
         )?;
         let byte_length = u64::try_from(request.data.len()).unwrap_or(u64::MAX);
-        write_blob_with_encryption(self.host, &enc, storage_key, &request.data)
+        self.state
+            .stored_files
+            .store(self.host, &enc, storage_key, &request.data)
             .map_err(EngineProtoError::from_cmd_err)?;
         Ok(WriteBlobResponse {
             storage_key: storage_key.to_owned(),

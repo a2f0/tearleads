@@ -10,7 +10,8 @@ use tearleads_client::repos::checkpoints::{
     list_principal_policy_checkpoints,
 };
 use tearleads_client::repos::identity_pins::{
-    VerifiedUserIdentity, list_user_device_chain_heads, list_verified_user_identities,
+    IdentityPinProvenance, VerifiedUserIdentity, list_user_device_chain_heads,
+    list_verified_user_identities,
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
@@ -270,6 +271,22 @@ impl RecipientCheckpoints {
             return Ok(());
         }
         Err(another_identity(&member.user_id))
+    }
+
+    /// Whether this device proved by itself that the user has this identity: it is
+    /// their own account, or an identity link named it. What the server says of a user,
+    /// or another member, is no such proof.
+    pub(crate) fn has_proved(&self, user_id: &str, identity_bundle_fingerprint: &str) -> bool {
+        match &self.identities {
+            Identities::Verified(identities) => identities.iter().any(|identity| {
+                identity.user_id == user_id
+                    && identity.provenance >= IdentityPinProvenance::Link
+                    && bundle_fingerprint(identity).as_deref() == Some(identity_bundle_fingerprint)
+            }),
+            Identities::NotLoaded => false,
+            #[cfg(test)]
+            Identities::Unchecked => true,
+        }
     }
 
     /// Adds an identity that this process registered or signed in with itself, so
