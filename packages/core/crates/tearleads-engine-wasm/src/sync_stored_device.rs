@@ -75,12 +75,7 @@ impl<'a> DeviceChangeSigner<'a> {
 
     pub(crate) fn actor(&self) -> DeviceMutationActor<'_> {
         match self {
-            Self::Enrolled(device, root_key) => DeviceMutationActor::Device {
-                device_id: &device.1.device_id,
-                signing_secret_key: &device.1.signing_secret_key,
-                encapsulation_secret_key: &device.1.encapsulation_secret_key,
-                root_key: *root_key,
-            },
+            Self::Enrolled(device, root_key) => DeviceMutationActor::device(&device.1, *root_key),
             Self::Offered(actor) => *actor,
         }
     }

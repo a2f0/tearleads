@@ -18,7 +18,7 @@ use super::device_enrollment::{
 pub use super::device_field_update::{
     DeviceFieldUpdate, UpdateUserDeviceFieldOutcome, update_user_device_field,
 };
-use super::device_keys::{DeviceStateSigner, UserDeviceDescriptor};
+use super::device_keys::{DeviceStateSigner, GeneratedDeviceKeys, UserDeviceDescriptor};
 use super::device_list_read::{DeviceListRead, DeviceListReadStep};
 pub(crate) use super::device_management_ops::persist_chain_head_and_enrollment;
 pub use super::device_management_ops::{remove_user_device, rotate_user_device_key_epoch};
@@ -61,6 +61,17 @@ impl std::fmt::Debug for DeviceMutationActor<'_> {
 }
 
 impl<'a> DeviceMutationActor<'a> {
+    /// The device that holds `keys`, and the root key if this install has it.
+    #[must_use]
+    pub fn device(keys: &'a GeneratedDeviceKeys, root_key: Option<&'a RootKeyMaterial>) -> Self {
+        Self::Device {
+            device_id: &keys.device_id,
+            signing_secret_key: &keys.signing_secret_key,
+            encapsulation_secret_key: &keys.encapsulation_secret_key,
+            root_key,
+        }
+    }
+
     /// The key that signs the next state of `chain`. For a device, [`require_chain`]
     /// has found it active there.
     pub(crate) fn state_signer(

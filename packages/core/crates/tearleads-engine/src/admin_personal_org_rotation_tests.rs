@@ -227,12 +227,7 @@ pub(crate) fn remove_device(
         ALICE,
         &root.signing_public_key,
         &root.recovery_public_key,
-        DeviceMutationActor::Device {
-            device_id: &keys.device_id,
-            signing_secret_key: &keys.signing_secret_key,
-            encapsulation_secret_key: &keys.encapsulation_secret_key,
-            root_key: None,
-        },
+        DeviceMutationActor::device(&keys, None),
         device_id,
         NOW_ISO,
     )
