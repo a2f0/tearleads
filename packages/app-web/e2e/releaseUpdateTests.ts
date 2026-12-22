@@ -58,9 +58,14 @@ async function openTabWithEngine(
   site: ProductionSite,
 ): Promise<string[]> {
   await page.goto(site.origin);
-  await expect(menuButton(page)).toBeVisible();
+  // The engine starts once there is an identity. The menu can show before the
+  // prompts for one do, and only an assertion on a locator answers those, so
+  // it is made again until the engine is there.
+  await expect(async () => {
+    await expect(menuButton(page)).toBeVisible();
+    expect(enginePaths(page)).toHaveLength(1);
+  }).toPass();
   await waitForServiceWorker(page);
-  await expect.poll(() => enginePaths(page)).toHaveLength(1);
   return enginePaths(page);
 }
 
