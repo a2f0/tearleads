@@ -108,23 +108,34 @@ fn an_organization_that_a_folder_left_cannot_list_it_again() {
 
 /// It would lock the user out of all their folders for good.
 #[test]
-fn an_organization_cannot_replace_itself() {
+fn an_organization_that_was_left_replaces_none() {
     let (_dir, mut db, _clock) = open_test_db("left-organization-itself", 0x67);
     seed_ctr(&mut db, "held", None, "read", true, None);
-    let input = RemoteResetInput {
-        organization_id: "org-1".to_owned(),
-        replacement: Some(RemoteResetReplacement {
+    record_superseded_container_binding(&mut db, "org-0", "org-0", T0).unwrap();
+    record_superseded_container_binding(&mut db, "left-root", "org-2", T0).unwrap();
+    for (organization, root) in [
+        ("org-1", "new-root"),
+        ("org-0", "new-root"),
+        ("org-2", "left-root"),
+    ] {
+        let input = RemoteResetInput {
             organization_id: "org-1".to_owned(),
-            root_container_id: "new-root".to_owned(),
-            id_derivation_secret: Zeroizing::new([0x55; 32]),
-        }),
-    };
+            replacement: Some(RemoteResetReplacement {
+                organization_id: organization.to_owned(),
+                root_container_id: root.to_owned(),
+                id_derivation_secret: Zeroizing::new([0x55; 32]),
+            }),
+        };
 
-    let refused = clear_remote_sync_state(&mut db, &mut TestRng(83), &input, T1).unwrap_err();
+        let refused = clear_remote_sync_state(&mut db, &mut TestRng(83), &input, T1).unwrap_err();
 
-    assert!(refused.to_string().contains("cannot replace itself"));
-    assert!(!is_container_binding_superseded(&mut db, "held", "org-1").unwrap());
-    assert_eq!(organization_of(&mut db, "held").as_deref(), Some("org-1"));
+        assert!(
+            refused.to_string().contains("that was left"),
+            "{organization}"
+        );
+        assert!(!is_container_binding_superseded(&mut db, "held", "org-1").unwrap());
+        assert_eq!(organization_of(&mut db, "held").as_deref(), Some("org-1"));
+    }
 }
 
 #[test]

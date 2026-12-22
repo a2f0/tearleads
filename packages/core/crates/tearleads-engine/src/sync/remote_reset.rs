@@ -2,7 +2,9 @@
 //! replacement rebind (`clear_remote_sync_state`), porting `remoteReset.ts`.
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::containers::record_superseded_container_binding;
+use tearleads_client::repos::containers::{
+    is_container_binding_superseded, record_superseded_container_binding,
+};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::remote_reset_clear::clear_derived_remote_tables;
@@ -32,9 +34,9 @@ use crate::sync::SyncError;
 /// `document_purge_checkpoints`, `trusted_user_identity_pins`) survive reset.
 ///
 /// # Errors
-/// Returns [`SyncError`] if the organization is to replace itself, on invalid principal
-/// cache ownership, ID collision with another organization, CRDT decode failure, RNG
-/// failure, or storage error.
+/// Returns [`SyncError`] if the replacement is the organization itself or one that this
+/// device has left, on invalid principal cache ownership, ID collision with another
+/// organization, CRDT decode failure, RNG failure, or storage error.
 pub fn clear_remote_sync_state<S, R>(
     storage: &mut S,
     rng: &mut R,
@@ -45,10 +47,15 @@ where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let replacement = input.replacement.as_ref();
-    if replacement.is_some_and(|new| new.organization_id == input.organization_id) {
-        // All its folders would count as left, and could never be listed again.
-        return Err(SyncError::protocol("an organization cannot replace itself"));
+    if let Some(new) = input.replacement.as_ref() {
+        // All folders of the replacement would count as left, and could never be listed again.
+        let is_itself = new.organization_id == input.organization_id;
+        let (root, organization) = (&new.root_container_id, &new.organization_id);
+        if is_itself || is_container_binding_superseded(storage, root, organization)? {
+            return Err(SyncError::protocol(
+                "the replacement is an organization that was left",
+            ));
+        }
     }
     run_sync_savepoint(storage, "clear_remote_sync_state", |tx| {
         let snapshot = load_remote_sync_state_snapshot(tx, &input.organization_id)?;
