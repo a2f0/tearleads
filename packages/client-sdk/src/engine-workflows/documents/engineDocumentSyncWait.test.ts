@@ -42,6 +42,9 @@ function createSyncingEngine(initialText: string) {
   };
 
   let onSyncRequested: (() => void) | null = null;
+  const sliceListeners = new Set<() => void>();
+  /** Reads of the open note that wait for `answer`, oldest first. */
+  let heldReads: Array<() => void> | null = null;
 
   const client: EngineClient = {
     close: async () => undefined,
@@ -54,6 +57,11 @@ function createSyncingEngine(initialText: string) {
         case "openDocumentSession":
           openCount += 1;
           isOpen = true;
+          if (heldReads) {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            heldReads.push(resolve);
+            await promise;
+          }
           return {
             kind: "documentSessionSnapshot",
             snapshot: {
@@ -108,10 +116,11 @@ function createSyncingEngine(initialText: string) {
     getRevisions: async () => [],
     getSnapshot: (slice) => ({
       error: null,
-      revision: null,
+      revision: 1,
       slice,
-      state: null,
-      status: "loading",
+      // Only whether it names a document counts here.
+      state: { document: {} } as never,
+      status: "ready",
     }),
     onEngineRestart: () => () => undefined,
     onSyncError: () => () => undefined,
@@ -124,7 +133,12 @@ function createSyncingEngine(initialText: string) {
     refreshSlice: async () => {
       throw new Error("not used");
     },
-    subscribe: () => () => undefined,
+    subscribe: (_slice, listener) => {
+      sliceListeners.add(listener);
+      return () => {
+        sliceListeners.delete(listener);
+      };
+    },
     terminateNow: () => undefined,
   };
 
@@ -134,6 +148,14 @@ function createSyncingEngine(initialText: string) {
       diskText = nextText;
       pendingDocSync = false;
       emitSyncStatus();
+    },
+    changeNote() {
+      for (const listener of [...sliceListeners]) listener();
+    },
+    holdReads() {
+      const reads: Array<() => void> = [];
+      heldReads = reads;
+      return reads;
     },
     get closeCount() {
       return closeCount;
@@ -258,4 +280,45 @@ test("retained requestRemoteSyncAndWait refreshes snapshot without closing the r
   await flushMicrotasks();
   expect(fake.isOpen).toBe(false);
   expect(fake.closeCount).toBe(1);
+});
+
+/** Has a change event read the note again while the forced read is under way. */
+async function forceSyncWithOvertakingRead() {
+  const { fake, store } = openSyncStore();
+  const release = store.retainSession();
+  expect(await store.ensureInitialized()).toBe(true);
+  const syncPromise = store.requestRemoteSyncAndWait(
+    new AbortController().signal,
+  );
+  await flushMicrotasks();
+  const reads = fake.holdReads();
+  fake.completeRemoteSync("written without Bob");
+  await flushMicrotasks();
+  expect(reads).toHaveLength(1);
+  // The change event of the same sync comes after the status.
+  fake.changeNote();
+  await flushMicrotasks();
+  expect(reads).toHaveLength(2);
+  const shownWhenDone = syncPromise.then(() => store.getSnapshot().text);
+  return { fake, reads, release, shownWhenDone, store };
+}
+
+test("requestRemoteSyncAndWait shows the synced text although a change event reads the note again", async () => {
+  const { reads, release, shownWhenDone } = await forceSyncWithOvertakingRead();
+  // The second read is never answered, and the wait does not depend on it.
+  reads[0]?.();
+  expect(await shownWhenDone).toBe("written without Bob");
+  release();
+});
+
+test("an older read does not replace what a newer one has shown", async () => {
+  const { fake, reads, release, shownWhenDone, store } =
+    await forceSyncWithOvertakingRead();
+  reads[1]?.();
+  await flushMicrotasks();
+  expect(store.getSnapshot().text).toBe("written without Bob");
+  fake.completeRemoteSync("text of a read that comes too late");
+  reads[0]?.();
+  expect(await shownWhenDone).toBe("written without Bob");
+  release();
 });

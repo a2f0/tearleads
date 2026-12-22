@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import type { Device } from "./device";
-import { readText } from "./documentReads";
+import { readDocument, readText } from "./documentReads";
+import { reportOldText } from "./oldTextReport";
 import { trace } from "./trace";
 import type { SharedDocument, World } from "./world";
 
@@ -48,6 +49,35 @@ export async function expectNoLeak(
   );
 }
 
+/** Reads `document` on a device that may read it, and expects the latest text. */
+async function expectLatestText(
+  world: World,
+  document: SharedDocument,
+  device: Device,
+): Promise<void> {
+  const readAt = performance.now();
+  const store = await readDocument(device, world.documentRef(document));
+  const text = store?.getSnapshot().text ?? null;
+  trace(`${device.label} canRead=true read=${text}`);
+  const mayShowOwn =
+    text !== null &&
+    world.refusedEditsOn(device, document.documentId).has(text) &&
+    !world.model.canWrite(device.userId, document.documentId);
+  const expected = world.model.latestText(document.documentId);
+  if (text === expected || mayShowOwn) return;
+  throw new Error(
+    await reportOldText({
+      device,
+      document,
+      expected,
+      readAt,
+      store,
+      text,
+      world,
+    }),
+  );
+}
+
 /**
  * Reads `document` on every device of every user and compares each result
  * with the model: a current reader sees the latest text, and anyone else
@@ -58,26 +88,16 @@ export async function expectAccess(
   world: World,
   document: SharedDocument,
 ): Promise<void> {
-  const latest = world.model.latestText(document.documentId);
   for (const user of world.allUsers) {
     const canRead = world.model.canRead(user.userId, document.documentId);
     for (const device of user.devices) {
-      const text = await readText(device, world.documentRef(document));
-      trace(`${device.label} canRead=${canRead} read=${text}`);
-      const own =
-        text !== null &&
-        world.refusedEditsOn(device, document.documentId).has(text);
       if (canRead) {
-        expect({ device: device.label, text }).toEqual({
-          device: device.label,
-          text:
-            own && !world.model.canWrite(user.userId, document.documentId)
-              ? text
-              : latest,
-        });
-      } else {
-        assertNoLeak(world, document, device, text);
+        await expectLatestText(world, document, device);
+        continue;
       }
+      const text = await readText(device, world.documentRef(document));
+      trace(`${device.label} canRead=false read=${text}`);
+      assertNoLeak(world, document, device, text);
     }
   }
 }

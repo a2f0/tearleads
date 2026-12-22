@@ -1,11 +1,7 @@
-import type {
-  EngineDocumentSessionSnapshot,
-  EngineWasmSyncStatus,
-} from "@tearleads/core/engine-wasm";
+import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
 import { subscribeEngineSliceUpdates } from "../engineSliceUpdates";
 import { isEngineSyncReady } from "../engineSyncStatus";
-import { buildOpenSessionParams } from "./engineDocumentOpen";
 import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
 
 export function attachEngineDocumentSubscriptions(
@@ -13,15 +9,13 @@ export function attachEngineDocumentSubscriptions(
   localId: string,
   state: EngineDocumentStoreState,
   on: {
-    readonly applySessionSnapshot: (
-      session: EngineDocumentSessionSnapshot,
-    ) => void;
     readonly emit: () => void;
     readonly onSynced: () => void;
     readonly onSyncReady: () => void;
+    readonly refreshOpenSnapshot: () => Promise<void>;
   },
 ): void {
-  const { applySessionSnapshot, emit, onSynced, onSyncReady } = on;
+  const { emit, onSynced, onSyncReady, refreshOpenSnapshot } = on;
   if (!state.unsubscribeSyncStatus) {
     let active = true;
     const applySyncStatus = (status: {
@@ -75,26 +69,7 @@ export function attachEngineDocumentSubscriptions(
       client,
       "document-session",
       (sliceState) => {
-        if (state.sessionState.status !== "open") return;
-        if (sliceState.document === null) return;
-        const activeSessionId = state.sessionState.sessionId;
-        const refreshSeq = ++state.sliceRefreshSeq;
-        void client
-          .dispatch({
-            method: "openDocumentSession",
-            params: buildOpenSessionParams(localId, state, false),
-          })
-          .then((res) => {
-            if (
-              res.kind === "documentSessionSnapshot" &&
-              refreshSeq === state.sliceRefreshSeq &&
-              state.sessionState.status === "open" &&
-              state.sessionState.sessionId === activeSessionId
-            ) {
-              applySessionSnapshot(res.snapshot);
-            }
-          })
-          .catch(() => undefined);
+        if (sliceState.document !== null) void refreshOpenSnapshot();
       },
       { localId },
     );
