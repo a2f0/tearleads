@@ -21,6 +21,9 @@ use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_root, start_sync,
 };
 
+#[path = "tests_remote_device_actor.rs"]
+mod device_actor;
+
 pub(crate) fn enrollment(host: &NativeCallbackHost) -> UserDeviceEnrollment {
     let mut storage = HostStoragePort::new(host);
     get_user_device_enrollment(&mut storage, "https://api.tearleads.test", TEST_USER_ID)

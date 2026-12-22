@@ -25,7 +25,8 @@ use crate::tests_remote_unanswered_enrollment::{
 };
 use crate::tests_remote_unanswered_rotation::pending;
 
-fn phrase_root_keys() -> RootKeys {
+/// The root keys that [`VALID_TEST_PHRASE`] recovers.
+pub(crate) fn phrase_root_keys() -> RootKeys {
     let parsed = read_seed_phrase(VALID_TEST_PHRASE).unwrap();
     let derived = derive_identity_key_pairs(&parsed.entropy).unwrap();
     RootKeys {
@@ -50,7 +51,7 @@ fn read_rotation_marker(host: &NativeCallbackHost) -> Option<i64> {
     get_pending_personal_org_rotation(&mut storage, ENROLL_ORIGIN, TEST_USER_ID).unwrap()
 }
 
-fn start_recovery(
+pub(crate) fn start_recovery(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     remove_other_devices: bool,

@@ -21,7 +21,8 @@ pub(crate) use crate::commands_remote_auth_parse_json::{
 #[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
 
-/// Owned signing/unwrap actor for device-chain mutations (secrets zeroized on drop).
+/// What the page offers to sign a change to the user's devices with (secrets
+/// zeroized on drop). `DeviceChangeSigner` decides whether it is used.
 pub(crate) enum OwnedDeviceActor {
     Root(RootKeyMaterial),
     Device {
@@ -99,7 +100,7 @@ pub(crate) enum AuthWorkflowSpec {
         user_id: String,
         root_signing_public_key: Vec<u8>,
         root_recovery_public_key: Vec<u8>,
-        actor: Option<OwnedDeviceActor>,
+        actor: OwnedDeviceActor,
         label: Option<String>,
     },
     RecoverWithSeedPhrase {

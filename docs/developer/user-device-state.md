@@ -401,12 +401,12 @@ against the checkpoint the install holds:
 
 - `list()`, `rename(deviceId, label)`, and `remove(deviceId)` inspect active
   devices, update sealed labels, and revoke a device (advancing the key epoch
-  and retrying on commit races).
+  and retrying on commit races). See
+  [who signs](user-device-pairing.md#changing-the-users-devices).
 - `startPairing()`, `inspectPairing()`, `approvePairing()`, `pollPairing()`,
   `finishPairing()`, `cancelPairing()`, and `recoverWithSeedPhrase()` handle
-  seedless public-key pairing and explicit cold recovery (see
-  [user-device-pairing.md](user-device-pairing.md) and
-  [user-device-descriptors.md](user-device-descriptors.md)).
+  seedless public-key [pairing](user-device-pairing.md) and explicit cold
+  recovery (see also [descriptors](user-device-descriptors.md)).
 
 After the commit the remover stores the new epoch's secret and head, or forgets
 its keys if it removed itself; seedless paired/recovered log out likewise tries

@@ -342,7 +342,7 @@ The host executes each effect asynchronously and delivers results back via
   host must sign in interactively.
 - **One-shot sensitive workflow claims (`TakeRemoteWorkflowResult`)**: Remote
   workflows that yield secrets (`secret`, `otpauthUri`, `recoveryCodes`,
-  `deviceToken`, `containerKekBase64`, `metadataDocumentDekBase64`) redact those
+  `deviceToken`) redact those
   fields from broadcast `SyncStatus.last_workflow_result`. Callers MUST supply a
   random `claim_token` nonce (16–256 chars, `[(zeroize) = true]`) on the
   initiating RPC and retrieve the unredacted payload exactly once via

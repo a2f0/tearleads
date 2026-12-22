@@ -142,6 +142,26 @@ compares the enrollment with its checkpoint of the user's device list, and reads
 the list from the API if it has moved on. A device that is no longer in the list
 signs nothing, and its stored keys are erased.
 
+## Changing the user's devices
+
+The engine picks who signs a change to the user's devices: a new name or
+description, a removal, a new key epoch, or the approval of a pairing. It goes by
+what the install has stored about its own device
+([`sync_stored_device.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_stored_device.rs)).
+An enrolled device signs. The root key signs only where no device was ever
+enrolled, for example before a first enrollment is finished. The page passes on
+the root key if it holds one, and has no other say.
+
+The engine refuses before it sends anything if the device was removed
+(`device_removed`), if the enrollment that follows a removal is not finished
+(`enrollment_required`), or if the record cannot be read
+(`device_unreadable`). An install that has not heard of its removal finds out as
+it reads the device list, and signs nothing either. The same holds for the group
+keys that an install rotates after a removal.
+
+This is a rule for the client. The API accepts a device list that the root key
+signed from anyone who holds that key.
+
 ## Logging out
 
 A paired or recovered install's log out always destroys its local data. Its

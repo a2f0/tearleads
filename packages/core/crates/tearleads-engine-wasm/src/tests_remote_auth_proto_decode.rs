@@ -404,7 +404,7 @@ fn typed_decoder_preserves_device_state_list_and_approve_fields() {
     assert!(matches!(
         approve_root,
         AuthWorkflowSpec::ApproveDevicePairing {
-            actor: Some(OwnedDeviceActor::Root(_)),
+            actor: OwnedDeviceActor::Root(_),
             label: Some(ref lbl),
             ..
         } if lbl == "New Tablet"

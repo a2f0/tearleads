@@ -3,7 +3,8 @@
 //! `PUT /auth/device-state`.
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
-use tearleads_core::keying::device::progress::UserDeviceChain;
+use tearleads_client::repos::device_enrollments::get_user_device_enrollment;
+use tearleads_core::keying::device::progress::{ChainDevice, UserDeviceChain};
 use tearleads_core::keying::limits::{
     MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION, MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
     MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES,
@@ -25,7 +26,7 @@ use super::is_stale_device_chain_head_key_error;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::verified_read::run_verified_read;
-use crate::sync::{SyncError, f64_to_u64};
+use crate::sync::{OwnDeviceFault, SyncError, f64_to_u64};
 
 /// Signing and unwrapping actor for device-chain mutations.
 #[derive(Clone, Copy)]
@@ -228,12 +229,15 @@ where
     run_verified_read(&mut step, storage, client, now_iso)
 }
 
+/// Reads the chain that `actor` is about to extend. Fails if the chain says that
+/// this install's own device was removed.
 pub(crate) fn require_chain<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     user_id: &str,
     root_signing_public_key: &[u8],
     root_recovery_public_key: &[u8],
+    actor: DeviceMutationActor<'_>,
     now_iso: &str,
 ) -> Result<VerifiedDeviceChainSnapshot, SyncError>
 where
@@ -241,7 +245,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    fetch_optional_verified_device_chain(
+    let snap = fetch_optional_verified_device_chain(
         storage,
         client,
         user_id,
@@ -249,7 +253,21 @@ where
         root_recovery_public_key,
         now_iso,
     )?
-    .ok_or_else(|| SyncError::protocol("user has no committed device chain yet"))
+    .ok_or_else(|| SyncError::protocol("user has no committed device chain yet"))?;
+    let own_device = match actor {
+        DeviceMutationActor::Device { device_id, .. } => Some(device_id.to_owned()),
+        // An enrollment whose answer was lost can have put a device on the chain.
+        DeviceMutationActor::Root(_) => {
+            get_user_device_enrollment(storage, client.api_origin(), user_id)?
+                .map(|row| row.device_id)
+        }
+    };
+    let was_removed =
+        |device: &ChainDevice| !device.active && own_device.as_ref() == Some(&device.device_id);
+    if snap.chain.devices.iter().any(was_removed) {
+        return Err(OwnDeviceFault::Removed.into());
+    }
+    Ok(snap)
 }
 
 pub(crate) fn enforce_actor_headroom(

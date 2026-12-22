@@ -48,7 +48,6 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
     expect(() =>
       buildRemoteContainerMutationRequest({
         ...BASE_CREDS,
-        claimToken: CLAIM,
         knownKeks: { "ep-bad": "!!!not-base64!!!" },
         operation: "revoke",
         projection: {},
@@ -74,7 +73,6 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
 
       const badCmPromise = asyncHost.remoteContainerMutation({
         ...BASE_CREDS,
-        claimToken: CLAIM,
         knownKeks: { "ep-bad": "!!!invalid!!!" },
         operation: "revoke",
         projection: {},

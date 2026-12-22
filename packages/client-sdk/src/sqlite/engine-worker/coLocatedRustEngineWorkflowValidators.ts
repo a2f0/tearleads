@@ -67,7 +67,6 @@ function isPosInt(value: unknown): boolean {
 
 const CLAIM_TOKEN_ASCII_PATTERN = /^[!-~]{16,256}$/;
 
-const SECRET_CONTAINER_OPS = new Set<string>(["revoke"]);
 const SECRET_AUTH_OPS = new Set<string>([
   "login",
   "startDevicePairing",
@@ -369,8 +368,7 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
   ],
   [
     "remoteContainerMutation",
-    (obj) =>
-      validateRemoteOpInput(obj, REMOTE_CONTAINER_OPS, SECRET_CONTAINER_OPS),
+    (obj) => validateRemoteOpInput(obj, REMOTE_CONTAINER_OPS),
   ],
   [
     "remoteAuthWorkflow",

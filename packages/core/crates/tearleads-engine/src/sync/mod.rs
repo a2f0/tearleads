@@ -426,7 +426,7 @@ use tearleads_core::canonical::canonicalize_json;
 use tearleads_core::keying::KeyingRefusal;
 use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
-pub use self::error::SyncError;
+pub use self::error::{OwnDeviceFault, SyncError};
 mod primitives;
 /// Refused folder moves: what wakes them, and what makes them out of date.
 pub mod refused_moves;

@@ -87,15 +87,23 @@ fn register_genesis_device(
     .unwrap();
 }
 
-/// Enrolls the root device of [`TEST_USER_ID`] with `server`.
-pub(crate) fn enroll_root(
+/// An install that no device was enrolled on yet. Each makes device keys of its own.
+pub(crate) fn new_install(
+    server: &mut MockAuthServer,
+    authenticated: bool,
+) -> (NativeCallbackHost, WasmEngineState) {
+    let (host, state) = setup_host(TEST_USER_ID, authenticated);
+    host.start_rng_at(1 + server.installs * 1_000_000);
+    server.installs += 1;
+    (host, state)
+}
+
+/// An install that has signed in with the root key, and has no device yet.
+pub(crate) fn signed_in_install(
     server: &mut MockAuthServer,
     keys: &RootKeys,
 ) -> (NativeCallbackHost, WasmEngineState) {
-    let (host, mut state) = setup_host(TEST_USER_ID, true);
-    // Each install makes device keys of its own.
-    host.start_rng_at(1 + server.installs * 1_000_000);
-    server.installs += 1;
+    let (host, mut state) = new_install(server, true);
     let _ = call_ok(
         &host,
         &mut state,
@@ -108,6 +116,15 @@ pub(crate) fn enroll_root(
             "provenance": "self"
         }),
     );
+    (host, state)
+}
+
+/// Enrolls the root device of [`TEST_USER_ID`] with `server`.
+pub(crate) fn enroll_root(
+    server: &mut MockAuthServer,
+    keys: &RootKeys,
+) -> (NativeCallbackHost, WasmEngineState) {
+    let (host, mut state) = signed_in_install(server, keys);
     if server.links.is_empty() {
         register_genesis_device(&host, server, keys);
     } else {

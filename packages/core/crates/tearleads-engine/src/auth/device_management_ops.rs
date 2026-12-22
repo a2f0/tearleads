@@ -66,6 +66,7 @@ where
             user_id,
             root_signing_public_key,
             root_recovery_public_key,
+            actor,
             now_iso,
         )?;
         enforce_actor_headroom(&snap.chain, actor, true, false)?;
@@ -181,6 +182,7 @@ where
             user_id,
             root_signing_public_key,
             root_recovery_public_key,
+            actor,
             now_iso,
         )?;
         enforce_actor_headroom(&snap.chain, actor, true, false)?;

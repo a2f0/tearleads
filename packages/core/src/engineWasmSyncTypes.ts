@@ -212,9 +212,8 @@ export type EngineWasmSyncWorkflowResult =
       readonly data: Readonly<Record<string, unknown>>;
       /**
        * `true` when secret fields (`secret`, `otpauthUri`, `recoveryCodes`,
-       * `deviceToken`, `containerKekBase64`, `metadataDocumentDekBase64`, etc.)
-       * were stripped from broadcast status and stashed for one-shot retrieval
-       * via `takeRemoteWorkflowResult(requestId)`.
+       * `deviceToken`, etc.) were stripped from broadcast status and stashed for
+       * one-shot retrieval via `takeRemoteWorkflowResult(requestId)`.
        */
       readonly sensitiveResultAvailable?: boolean;
     }

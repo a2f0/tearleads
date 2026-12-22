@@ -288,10 +288,11 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
     }
     let cfg = runtime.engine.config().clone();
     let mut storage = HostStoragePort::new(host);
-    let enrolled = match read_stored_device(&mut storage, &cfg)? {
+    let stored = read_stored_device(&mut storage, &cfg.api_origin, &cfg.user_id);
+    let enrolled = match stored.map_err(crate::cmd_errors::sync_err)? {
         StoredDevice::Enrolled(device) => Some(*device),
         // Until a device is enrolled here, the page signs with its own key.
-        StoredDevice::Absent | StoredDevice::Pending => None,
+        StoredDevice::Absent | StoredDevice::Pending | StoredDevice::Replacing => None,
         StoredDevice::Removed => {
             runtime.executor = None;
             return Err((
@@ -407,14 +408,16 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
 ) {
     let cfg = runtime.engine.config().clone();
     let mut storage = HostStoragePort::new(host);
-    let (row, keys) = match read_stored_device(&mut storage, &cfg) {
+    let (row, keys) = match read_stored_device(&mut storage, &cfg.api_origin, &cfg.user_id) {
         Ok(StoredDevice::Enrolled(device)) => *device,
         Ok(StoredDevice::Removed) => {
             runtime.executor = None;
             return;
         }
         // There are no newer keys to take over.
-        Ok(StoredDevice::Absent | StoredDevice::Pending) | Err(_) => return,
+        Ok(StoredDevice::Absent | StoredDevice::Pending | StoredDevice::Replacing) | Err(_) => {
+            return;
+        }
     };
     let Some(executor) = runtime.executor.as_mut() else {
         return;

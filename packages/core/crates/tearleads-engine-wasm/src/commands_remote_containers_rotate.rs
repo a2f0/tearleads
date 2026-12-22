@@ -1,7 +1,6 @@
 //! The revoke handler and the ack and rotation JSON encoders.
 
 use serde_json::Value;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::mutations::{
@@ -62,7 +61,6 @@ pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
         encode_rotation_result(
             &rot.ack,
             &rot.container_key_epoch_id,
-            &rot.container_kek,
             &rot.writer_projection,
         ),
         MUTATION_SLICES.to_vec(),
@@ -73,7 +71,6 @@ pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
 pub(crate) fn encode_rotation_result(
     ack: &ContainerRotationAck,
     container_key_epoch_id: &str,
-    container_kek: &[u8; 32],
     writer_projection: &Value,
 ) -> Value {
     let carried: Vec<Value> = ack.carried_rekeys.iter().map(encode_mutation_ack).collect();
@@ -81,7 +78,6 @@ pub(crate) fn encode_rotation_result(
         "primaryAck": encode_mutation_ack(&ack.primary),
         "carriedRekeyAcks": carried,
         "containerKeyEpochId": container_key_epoch_id,
-        "containerKekBase64": encode_canonical_base64(container_kek),
         "writerProjection": writer_projection,
     }
 }

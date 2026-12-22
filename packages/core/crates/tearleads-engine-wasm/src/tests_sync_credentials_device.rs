@@ -4,14 +4,11 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
-use tearleads_core::identity::{derive_identity_key_pairs, read_seed_phrase};
-use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{NativeCallbackHost, save_test_device_enrollment};
-use crate::tests_live_sync_fixtures::{call_cmd, call_ok};
-use crate::tests_remote_auth_edge::VALID_TEST_PHRASE;
+use crate::tests_live_sync_fixtures::call_cmd;
 use crate::tests_remote_org_removed_device::{
     create_organization, enrollment, go_live, remove_from_a_phone,
 };
@@ -19,7 +16,8 @@ use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_device, enroll_root, setup_host,
     start_sync,
 };
-use crate::tests_remote_pairing_recovery::{CLAIM_TOKEN, PairingApprovalSpec, pair_device};
+use crate::tests_remote_pairing_recovery::{PairingApprovalSpec, pair_device};
+use crate::tests_remote_unanswered_recovery::{phrase_root_keys, start_recovery};
 
 /// What the page calls this install as long as it signs with the root key.
 const ROOT_SIGNER: &str = "dev-test";
@@ -48,7 +46,7 @@ fn install_root_key(
     )
 }
 
-fn run_sql(host: &NativeCallbackHost, sql: &str) {
+pub(crate) fn run_sql(host: &NativeCallbackHost, sql: &str) {
     let query = SqlQuery {
         sql: sql.to_owned(),
         bindings: vec![],
@@ -61,7 +59,7 @@ fn is_live(state: &WasmEngineState) -> bool {
 }
 
 /// An install whose device another one removed, and that has noticed.
-fn removed_install(
+pub(crate) fn removed_install(
     server: &mut MockAuthServer,
     keys: &RootKeys,
 ) -> (NativeCallbackHost, WasmEngineState) {
@@ -126,25 +124,12 @@ fn a_removed_install_that_is_paired_again_goes_live() {
 
 #[test]
 fn a_removed_install_that_is_recovered_with_the_seed_phrase_goes_live() {
-    let entropy = read_seed_phrase(VALID_TEST_PHRASE).unwrap().entropy;
-    let root = derive_identity_key_pairs(&entropy).unwrap();
-    let keys = RootKeys {
-        verify: encode_canonical_base64(&root.signing_public_key),
-        sign: encode_canonical_base64(&root.signing_secret_key),
-        encap: encode_canonical_base64(&root.encapsulation_public_key),
-        decap: encode_canonical_base64(&root.encapsulation_secret_key),
-    };
+    let keys = phrase_root_keys();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let (host, mut state) = removed_install(&mut server, &keys);
     let removed_id = enrollment(&host).device_id;
 
-    let spec = json!({
-        "operation": "recoverWithSeedPhrase",
-        "seedPhrase": VALID_TEST_PHRASE,
-        "label": "Recovered",
-        "claimToken": CLAIM_TOKEN,
-    });
-    let started = call_ok(&host, &mut state, "remoteAuthWorkflow", &spec);
+    let started = start_recovery(&host, &mut state, false);
     let done = drive_workflow(&host, &mut state, &mut server, started);
     let recovered = &done["lastWorkflowResult"];
     assert_eq!(recovered["data"]["status"], "recovered", "{recovered}");

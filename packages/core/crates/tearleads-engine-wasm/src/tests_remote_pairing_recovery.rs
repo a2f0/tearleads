@@ -52,15 +52,15 @@ fn pair_new_device(
     (init_host, init_state)
 }
 
-/// Pairs the install `init_host`, which may have had a device before.
-pub(super) fn pair_device(
+/// Starts to pair the install `init_host`, up to where `approver_host` can approve
+/// it. Returns the id of the pairing.
+pub(super) fn start_inspected_pairing(
     init_host: &NativeCallbackHost,
     init_state: &mut WasmEngineState,
     approver_host: &NativeCallbackHost,
     approver_state: &mut WasmEngineState,
     server: &mut MockAuthServer,
-    spec: &PairingApprovalSpec<'_>,
-) {
+) -> String {
     let started_raw = call_ok(
         init_host,
         init_state,
@@ -96,7 +96,20 @@ pub(super) fn pair_device(
         inspected["lastWorkflowResult"]["data"]["descriptor"]["platform"],
         "web"
     );
+    pair_id
+}
 
+/// Pairs the install `init_host`, which may have had a device before.
+pub(super) fn pair_device(
+    init_host: &NativeCallbackHost,
+    init_state: &mut WasmEngineState,
+    approver_host: &NativeCallbackHost,
+    approver_state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    spec: &PairingApprovalSpec<'_>,
+) {
+    let pair_id =
+        start_inspected_pairing(init_host, init_state, approver_host, approver_state, server);
     let app_raw = call_ok(
         approver_host,
         approver_state,

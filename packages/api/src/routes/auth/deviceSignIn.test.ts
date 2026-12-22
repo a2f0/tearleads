@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import {
   authChallengeSigningBytes,
+  authorUserDeviceState,
   generateUserDeviceKeys,
   sign,
   toFingerprint,
@@ -153,4 +154,48 @@ test("removing a device ends its sessions and its sign-ins", async () => {
     (await (await fetchUserDeviceChain(alice.userId, laptopToken)).json()).head
       .version,
   ).toBe(3);
+});
+
+test("a device changes the user's devices with its own key, itself included", async () => {
+  const tablet = generateUserDeviceKeys();
+  const paired = await chain.apply({ add: [tablet], signer: laptop });
+  expect((await commitUserDeviceState(paired.bundle, laptopToken)).status).toBe(
+    200,
+  );
+
+  // A session that the root key opened takes what a device signed, too.
+  for (const token of [laptopToken, alice.token]) {
+    for (const { deviceId } of [laptop, tablet]) {
+      for (const change of [
+        { updateDeviceLabels: { [deviceId]: `Named ${token.slice(-4)}` } },
+        {
+          updateDeviceDescriptors: {
+            [deviceId]: { os: `OS ${token.slice(-4)}`, platform: "web" },
+          },
+        },
+      ] as const) {
+        const changed = await authorUserDeviceState({
+          addDevices: [],
+          identity: chain.identity,
+          keyEpochSecrets: chain.secrets,
+          progress: chain.progress,
+          removeDeviceIds: [],
+          signedAt: chain.nextSignedAt(),
+          signer: chain.signerFor(laptop),
+          ...change,
+        });
+        const committed = await commitUserDeviceState(changed.bundle, token);
+        expect(committed.status).toBe(200);
+        chain.progress = changed.progress;
+      }
+    }
+  }
+
+  const left = await chain.apply({ remove: [laptop], signer: laptop });
+  expect((await commitUserDeviceState(left.bundle, laptopToken)).status).toBe(
+    200,
+  );
+  expect((await sessions(laptopToken)).status).toBe(401);
+  expect((await deviceSignIn(laptop)).status).toBe(404);
+  expect((await deviceSignIn(tablet)).status).toBe(200);
 });

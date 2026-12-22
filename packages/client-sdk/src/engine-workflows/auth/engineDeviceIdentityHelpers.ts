@@ -53,11 +53,16 @@ export function resolveRootPublicKeys(identity: Tearleads["identity"]): {
   return null;
 }
 
-export function resolveMutationActor(
+/**
+ * What this install can offer to sign a change to the user's devices with. The
+ * engine decides: the device that is enrolled here signs, and the root key only
+ * where none ever was.
+ */
+export function offerDeviceActor(
   identity: Tearleads["identity"],
-): EngineRemoteDeviceActorInput | null {
+): EngineRemoteDeviceActorInput {
   const rootKeys = buildRootKeysFromIdentity(identity);
-  return rootKeys ? { kind: "root", ...rootKeys } : null;
+  return rootKeys ? { kind: "root", ...rootKeys } : { kind: "enrolledDevice" };
 }
 
 export function extractApprovedRootIdentity(
