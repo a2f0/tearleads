@@ -30,6 +30,7 @@ use tearleads_core::canonical::StringSet;
 use super::SyncError;
 use super::container_restorations::containers_batch_entry::LatePages;
 pub use super::container_restorations::containers_batch_entry::ParentLaneBatchEntry;
+use super::container_restorations::containers_fence::drop_left_folders;
 use super::containers_apply::PageApplication;
 use super::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
 pub use super::containers_docs::{
@@ -113,7 +114,7 @@ where
     };
     outcome.pages_fetched += 1;
 
-    match first {
+    match drop_left_folders(storage, first)? {
         ContainerParentLaneResult::Failure {
             lane_id: resp_lane,
             failure,
@@ -398,6 +399,7 @@ where
     let mut by_lane = tearleads_core::canonical::StringMap::new();
     let mut batch_live_root_ids = StringSet::new();
     for res in results {
+        let res = drop_left_folders(storage, res)?;
         let key = match &res {
             ContainerParentLaneResult::IdsPage { lane_id, items, .. } => {
                 if lane_id == ROOT_MEMBERSHIP_LANE_ID && validate_root_ids_page_items(items).is_ok()

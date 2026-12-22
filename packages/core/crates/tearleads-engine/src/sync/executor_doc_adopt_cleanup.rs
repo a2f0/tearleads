@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
     REFUTED_FOLDER_ROLE_REFUSAL_CODE, clear_document_create_targets, delete_document_local_records,
@@ -435,6 +436,11 @@ pub(super) fn discard_unedited_auto_self_contact_duplicate<S: StoragePort + ?Siz
     Ok(true)
 }
 
+/// Drops the copy of a document that a listing made before the document's own create was
+/// known to have arrived. Reports whether it did.
+///
+/// A copy that holds something unsent stays: edits, or files that wait for their upload.
+/// Edits are sent first, so files can wait alone.
 pub(super) fn discard_unedited_discovery_shell<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -447,6 +453,7 @@ pub(super) fn discard_unedited_discovery_shell<S: StoragePort + ?Sized>(
     if existing_remote.local_id == local_id
         || existing_remote.local_id != document_id
         || has_queued_history_updates(storage, app_kind, &existing_remote.local_id)?
+        || !list_pending_attachments(storage, &existing_remote.local_id)?.is_empty()
     {
         return Ok(false);
     }
