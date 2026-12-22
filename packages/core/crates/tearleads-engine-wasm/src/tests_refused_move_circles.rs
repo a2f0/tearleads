@@ -105,9 +105,8 @@ fn was_signed_in(world: &World, folder: &str, parent: &str) {
     save_signed_place(&mut storage, folder, Some(parent), "[]").unwrap();
 }
 
-/// The listing alone frees nothing, so the signed head has to wake the move.
-#[test]
-fn a_cancelled_move_goes_back_once_a_signed_head_has_freed_its_way() {
+/// `FOLDER` is to go back to `ELSEWHERE`, which lies in it.
+fn world_of_a_blocked_way_back() -> World {
     let mut world = World::new();
     was_signed_in(&world, ELSEWHERE, FOLDER);
     world.serve_in_each_other(&[ELSEWHERE, FOLDER]);
@@ -121,11 +120,30 @@ fn a_cancelled_move_goes_back_once_a_signed_head_has_freed_its_way() {
         since: waiting.updated_at.clone(),
     };
     upsert_local_intent(&mut HostStoragePort::new(world.host()), &waiting).unwrap();
+    world
+}
+
+/// The listing alone frees nothing, so the signed head has to wake the move.
+#[test]
+fn a_cancelled_move_goes_back_once_a_signed_head_has_freed_its_way() {
+    let mut world = world_of_a_blocked_way_back();
 
     let moves = world.list(vec![listed(ELSEWHERE, ROOT_ID, "admin")]);
 
     assert_eq!(moves, NOTHING);
     assert_eq!(world.parent_of(ELSEWHERE).as_deref(), Some(ROOT_ID));
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+}
+
+/// The sync of a note reads the heads of its folders, too.
+#[test]
+fn a_cancelled_move_goes_back_whatever_the_signed_head_was_read_for() {
+    let mut world = world_of_a_blocked_way_back();
+    was_signed_in(&world, ELSEWHERE, ROOT_ID);
+
+    assert_eq!(world.run(), NOTHING);
+
     assert_eq!(world.queued_move(FOLDER), None);
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
 }

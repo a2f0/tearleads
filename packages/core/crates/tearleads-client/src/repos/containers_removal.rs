@@ -239,14 +239,16 @@ fn delete_container_rows_and_roles<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     remember_container_organizations(tx, id_rows)?;
     let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, id_rows)?;
-    let _ = tx.exec_many(
+    // What listings said of them. The next listing is compared with the signed place anew.
+    for sql in [
         r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
-        id_rows,
-    )?;
+        r#"DELETE FROM "container_listed_places" WHERE id = ?1"#,
+    ] {
+        let _ = tx.exec_many(sql, id_rows)?;
+    }
     if clear_refuted_roles {
         for sql in [
             r#"DELETE FROM "container_signed_places" WHERE id = ?1"#,
-            r#"DELETE FROM "container_listed_places" WHERE id = ?1"#,
             r#"DELETE FROM "refuted_container_roles" WHERE container_id = ?1"#,
         ] {
             let _ = tx.exec_many(sql, id_rows)?;

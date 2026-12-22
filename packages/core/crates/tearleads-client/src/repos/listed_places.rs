@@ -9,6 +9,8 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text};
 
+const LISTED: &str = "container_listed_places";
+
 /// Compares where a listing shows a folder with its signed place, and keeps a difference.
 /// Returns the signed parent if there is one.
 ///
@@ -20,7 +22,8 @@ pub fn compare_listed_place<S: StoragePort + ?Sized>(
     listed_parent_id: Option<&str>,
 ) -> Result<Option<Option<String>>, RepoError> {
     let sql = "SELECT id,parent_id FROM container_signed_places WHERE id=?1";
-    let Some((_, signed)) = read_places(storage, sql, Some(container_id))?.pop() else {
+    let signed = read_places(storage, "container_signed_places", sql, Some(container_id))?.pop();
+    let Some((_, signed)) = signed else {
         return Ok(None);
     };
     if signed.as_deref() == listed_parent_id {
@@ -64,7 +67,7 @@ pub fn find_listed_place<S: StoragePort + ?Sized>(
     container_id: &str,
 ) -> Result<Option<Option<String>>, RepoError> {
     let sql = "SELECT id,parent_id FROM container_listed_places WHERE id=?1";
-    let found = read_places(storage, sql, Some(container_id))?.pop();
+    let found = read_places(storage, LISTED, sql, Some(container_id))?.pop();
     Ok(found.map(|(_, parent_id)| parent_id))
 }
 
@@ -73,7 +76,9 @@ pub(super) fn list_listed_places<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<StringMap<Option<String>>, RepoError> {
     let sql = "SELECT id,parent_id FROM container_listed_places";
-    Ok(StringMap::from_iter(read_places(storage, sql, None)?))
+    Ok(StringMap::from_iter(read_places(
+        storage, LISTED, sql, None,
+    )?))
 }
 
 /// The folders that were listed outside their signed places, with all folders in them.
@@ -86,16 +91,16 @@ pub fn list_folders_in_doubt<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<StringSet, RepoError> {
     let sql = "WITH RECURSIVE d(id) AS (SELECT id FROM container_listed_places UNION SELECT c.id FROM containers c JOIN d ON c.parent_id=d.id) SELECT id,NULL parent_id FROM d";
-    let found = read_places(storage, sql, None)?;
+    let found = read_places(storage, LISTED, sql, None)?;
     Ok(StringSet::from_iter(found.into_iter().map(|(id, _)| id)))
 }
 
 fn read_places<S: StoragePort + ?Sized>(
     storage: &mut S,
+    table: &'static str,
     sql: &str,
     container_id: Option<&str>,
 ) -> Result<Vec<(String, Option<String>)>, RepoError> {
-    let table = "container_listed_places";
     let place = |row: &SqlRow| {
         Ok((
             req_text(row, table, "id")?,

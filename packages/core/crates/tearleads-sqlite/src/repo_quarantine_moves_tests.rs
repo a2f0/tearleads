@@ -17,7 +17,9 @@ use tearleads_client::repos::intents::{
     CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus,
     upsert_local_intent,
 };
-use tearleads_client::repos::listed_places::{compare_listed_place, find_listed_place};
+use tearleads_client::repos::listed_places::{
+    compare_listed_place, find_listed_place, list_folders_in_doubt,
+};
 use tearleads_client::repos::typed_places::save_signed_place;
 
 use crate::NativeSqliteConnection;
@@ -217,6 +219,33 @@ fn quarantine_leaves_a_folder_that_was_listed_outside_the_removed_ones() {
         delete_containers_cascade(&mut db, &["moved"]).unwrap();
         assert_eq!(find_listed_place(&mut db, "moved").unwrap(), None);
     }
+}
+
+/// Nothing would settle the doubt any more, and what is in doubt cannot be deleted for good.
+#[test]
+fn quarantine_leaves_no_doubt_about_what_was_in_a_removed_folder() {
+    let mut db = open_db();
+    seed_folders(
+        &mut db,
+        &[
+            ("old", None, true),
+            ("moved", Some("old"), true),
+            ("inside", Some("moved"), true),
+        ],
+    );
+    save_signed_place(&mut db, "moved", Some("old"), "[]").unwrap();
+    let _ = compare_listed_place(&mut db, "moved", Some("new")).unwrap();
+    assert!(list_folders_in_doubt(&mut db).unwrap().contains("inside"));
+
+    let preserved = StringSet::from_iter(["inside".to_owned()]);
+    let _ =
+        quarantine_containers_discovery_preserving(&mut db, &[("moved", T1)], &preserved).unwrap();
+
+    assert!(get_container(&mut db, "inside").unwrap().is_some());
+    assert!(!list_folders_in_doubt(&mut db).unwrap().contains("inside"));
+    // The next listing is compared with the signed place again.
+    let signed = compare_listed_place(&mut db, "moved", Some("new")).unwrap();
+    assert_eq!(signed, Some(Some("old".to_owned())));
 }
 
 #[test]
