@@ -33,10 +33,10 @@ import {
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
-  waitForPersistedPaneLocalIdentity,
 } from "../../../../test/helpers/paneTestUtils";
+import { renderPersistedLifecyclePane } from "../../../../test/helpers/persistedLifecyclePane";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
-import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
+import type { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 import { WRONG_KEYS_GUIDANCE } from "../../../components/security-incidents/securityIncidentGuidance";
 import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../../../components/shared/DestroyKeyPackageConfirmationDialog";
 import {
@@ -249,17 +249,11 @@ test("a device that remembers wrong keys gets out of it as the advice says", asy
   await waitForPersonalBootstrap(1);
   const bobId = getPaneUserId(bob.pane);
 
-  const storage = createWasmPersistedPaneStorage();
-  const namespace = `wrong-identity-${crypto.randomUUID()}`;
-  const hostConfig = createTestHostConfig({
-    autoProvisionIdentity: true,
-    localIdentityNamespace: namespace,
-  }).withOverrides(storage.hostOverrides());
-  const before = renderLifecyclePane(hostConfig);
-  await waitForSinglePaneProvisioning(before.pane);
-  await waitForPersonalBootstrap(2);
-  await waitForLifecycleConnection(before.sdk(), 1, before.engineClient);
-  await waitForPersistedPaneLocalIdentity(namespace);
+  const {
+    hostConfig,
+    install: before,
+    storage,
+  } = await renderPersistedLifecyclePane("wrong-identity", 2);
   const aliceId = getPaneUserId(before.pane);
   await createGroupAndAddPeer(before.pane, GROUP, bobId);
   const recoveryKey = await readPaneRecoveryKey(before.pane);
