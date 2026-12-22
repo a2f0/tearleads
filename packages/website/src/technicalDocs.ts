@@ -186,7 +186,15 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
     slug: "security-guarantees/boundaries",
     source: "docs/security-guarantees/boundaries.md",
     title: "Security guarantees: boundaries",
-    summary: "Known gaps, disclosure scenarios, and the invariant summary.",
+    summary: "Known gaps and information-disclosure scenarios.",
+    parent: "security-guarantees",
+  },
+  {
+    slug: "security-guarantees/invariants",
+    source: "docs/security-guarantees/invariants.md",
+    title: "Security guarantees: invariants",
+    summary:
+      "The invariants in short, and what would strengthen the security boundary.",
     parent: "security-guarantees",
   },
   {
