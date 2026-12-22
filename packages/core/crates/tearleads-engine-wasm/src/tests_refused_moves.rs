@@ -22,7 +22,7 @@ use crate::tests_live_sync_fixtures::{
 };
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_remote_mutations_fixtures::{
-    behind_its_parent, build_doc_create_ack, build_move_ack, encode_projection_query_body,
+    behind_its_parent, build_doc_create_ack, build_move_ack, served,
 };
 
 const NOTE: &str = "moved-note";
@@ -62,7 +62,7 @@ impl Device {
         let team = inside(TEAM, (OFFICE, &office));
         let owner = (&actor.author, &actor.target, &actor.kem_sk);
         let team = behind_its_parent(&host, &office, &team, owner, &StringMap::new());
-        let mut folders = StringMap::from([(TEAM.to_owned(), encode_projection_query_body(&team))]);
+        let mut folders = StringMap::from([(TEAM.to_owned(), served(&team))]);
         let mut stuck = Value::Null;
         for id in [ARCHIVE, STUCK, OTHER, EMPTY] {
             let folder = inside(id, (ROOT_ID, &root));

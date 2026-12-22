@@ -10,7 +10,7 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_mutations_fixtures::{
     ActorFixture, build_root_projection, build_share_ack, build_share_command_params,
-    encode_projection_query_body, folder_below_a_group,
+    folder_below_a_group, served,
 };
 
 fn call_ok(
@@ -216,7 +216,7 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
         &mut state,
         retry_proj_req_id,
         200,
-        &encode_projection_query_body(&root_proj),
+        &served(&root_proj),
     );
     let (req3_id, url3, body3) = first_send_http_with_body(&step3);
     assert!(url3.ends_with("/containers/ctr-root/share"));
@@ -271,7 +271,7 @@ fn a_folder_that_only_the_page_has_loaded_is_shared() {
         let asked = call_ok(&host, &mut state, "syncQueryContainerProjections", &query);
         let (id, url, _) = first_send_http_with_body(&asked);
         assert!(url.ends_with("/writer-projections/query"), "{url}");
-        let served = encode_projection_query_body(&folder);
+        let served = served(&folder);
         let answered = deliver_json(&host, &mut state, id, 200, &served);
         let loaded = &answered["result"]["lastWorkflowResult"]["results"][0]["projection"];
 

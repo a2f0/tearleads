@@ -35,7 +35,9 @@ use super::mutations::author::{
 };
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::projections_citations::HeldProjectionCitations;
+use super::recipient_checkpoints::Recipient;
 use super::refuted_roles::ensure_destination_role_unchanged;
+use super::step_projection_checkpoints::document_projection_is_current;
 use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
 
@@ -462,18 +464,25 @@ where
         if !change.is_wanted_for(ports.storage, ports.client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
-        if let Some(outcome) = post_and_commit_link_set(
-            ports,
-            &path,
-            document_id,
-            sub,
-            conflicts + 1 < MAX_LINK_SET_ATTEMPTS,
-            now_iso,
-        )? {
-            return Ok(outcome);
+        let is_last = conflicts + 1 == MAX_LINK_SET_ATTEMPTS;
+        // A read may also have shown a later state of a folder that the document stays in.
+        // The document's key was then wrapped for a folder key that somebody removed since
+        // still has.
+        if document_projection_is_current(ports.storage, &doc_proj)? {
+            let sent = post_and_commit_link_set(ports, &path, document_id, sub, !is_last, now_iso)?;
+            if let Some(outcome) = sent {
+                return Ok(outcome);
+            }
+        } else if is_last {
+            let folder = Recipient::Folder(target_container_id.to_owned());
+            return Err(SyncError::RecipientBehind(folder));
         }
         conflicts += 1;
         evidence = evidence.max(Evidence::Served);
         evict_link_set_projections(ports.exec, document_id, target_container_id);
     }
 }
+
+#[cfg(test)]
+#[path = "document_link_set_overtaken_tests.rs"]
+mod overtaken_tests;
