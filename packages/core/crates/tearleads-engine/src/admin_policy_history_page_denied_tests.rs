@@ -96,8 +96,13 @@ fn a_refused_policy_of_a_built_in_group_is_lost_access() {
     for group_id in [ADMINS, MEMBERS] {
         let mut world = World::with_team();
         let read = world.read(None);
-        let bob = world.org.bob.addition();
-        world.commit_to(group_id, "add-bob", &bob);
+        // Bob is in Members from the start.
+        let joins = if group_id == ADMINS {
+            world.org.bob.addition()
+        } else {
+            world.org.carol.addition()
+        };
+        world.commit_to(group_id, "join", &joins);
         let mut server = world.server();
         let own_policy = format!("/principals/group/{group_id}/policy");
         server.denied = Some(own_policy.clone());
