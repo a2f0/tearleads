@@ -280,11 +280,18 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
     })
 }
 
-/// Refuses to move a folder into itself or a folder inside it.
-pub(super) fn assert_move_is_not_circular(
+/// Refuses to move a root or system folder, and any folder into itself or a
+/// folder inside it.
+pub(super) fn assert_move_is_possible(
     leaf: &super::plan_helpers::ProjectionLeaf<'_>,
     dest: &super::plan_helpers::ProjectionLeaf<'_>,
 ) -> Result<(), SyncError> {
+    if leaf.parent_id.is_none() || leaf.system_slot.is_some() {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::InvalidShape,
+            "root and system containers cannot move",
+        )));
+    }
     let is_inside = dest.path.iter().any(|b| {
         b.get("state")
             .and_then(|s| s.get("containerId"))
@@ -301,12 +308,7 @@ fn validate_move_invariants(
     leaf: &super::plan_helpers::ProjectionLeaf<'_>,
     dest: &super::plan_helpers::ProjectionLeaf<'_>,
 ) -> Result<(), SyncError> {
-    if leaf.parent_id.is_none() || leaf.system_slot.is_some() {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            "root and system containers cannot move",
-        )));
-    }
+    assert_move_is_possible(leaf, dest)?;
     if dest.path.len() >= MAX_CONTAINER_PATH_LENGTH {
         return Err(SyncError::ContainerPathTooDeep);
     }
@@ -316,7 +318,7 @@ fn validate_move_invariants(
             "container.move destination parent must belong to the same organization",
         )));
     }
-    assert_move_is_not_circular(leaf, dest)
+    Ok(())
 }
 
 fn collect_path_pins(path: &[Value]) -> Result<Vec<(String, String, u64, String)>, SyncError> {

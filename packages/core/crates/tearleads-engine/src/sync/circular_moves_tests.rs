@@ -2,6 +2,8 @@
 //! and its folder goes back to where the server has it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::Cell;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::containers::get_container;
@@ -13,13 +15,15 @@ use tearleads_core::canonical::StringMap;
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::SyncError;
 use crate::sync::mutations::ContainerMoveReplayOutcome;
-use crate::sync_container_stale_projection_helpers::{NOW, World, folder_in};
-use crate::sync_container_test_helpers::{signer_keys_for, status_resp};
+use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_stale_projection_helpers::{NOW, Op, World, folder_in, run};
+use crate::sync_container_test_helpers::{make_root_plan, signer_keys_for, status_resp};
 use crate::test_support::{TestRng, seed_container};
 
 use super::executor::DefaultSyncLaneExecutor;
 use super::refused_moves_tests::{move_intent, replay_once, replay_with, seed_moved_child};
 use super::step_projection_checkpoints::accept_container_projection;
+use super::step_repair_carried::step_repair_carried_founder_tests::moved_by;
 use super::step_repair_stale_tests::lane_of;
 
 /// `ctr-child` waits to be moved into `ctr-dest`, and the server already has
@@ -179,4 +183,66 @@ fn a_circle_in_kept_copies_is_read_from_the_server_first() {
 
     assert_eq!(circle.replay(), ContainerMoveReplayOutcome::Reverted);
     circle.assert_taken_back();
+}
+
+/// The folder moves once more between the reads of the two folders, which the second one shows.
+#[test]
+fn a_circle_goes_back_to_where_the_folder_is_by_now() {
+    let mut circle = Circle::new("ctr-other");
+    let alice = &circle.world.alice;
+    let shelf = make_root_plan(&mut TestRng(93), "org-1", "ctr-shelf", alice).writer_projection;
+    let moved = moved_by(alice, &circle.child, &shelf);
+    let dest = folder_in(&mut TestRng(94), &moved, "ctr-dest", alice);
+    let signers = &circle.exec.signer_public_keys;
+    let (db, author) = (&mut circle.world.db, &circle.world.alice.author);
+    accept_container_projection(db, &shelf, author, signers, &StringMap::new(), NOW).unwrap();
+    seed_container(db, "ctr-shelf", "org-1", None, true);
+
+    let was_dest_read = Cell::new(false);
+    let intent = move_intent(&mut circle.world);
+    let served = |id: &Value| match id.as_str() {
+        Some("ctr-dest") => {
+            was_dest_read.set(true);
+            &dest
+        }
+        _ if was_dest_read.get() => &moved,
+        _ => &circle.child,
+    };
+    let outcome = replay_with(&mut circle.world, &mut circle.exec, &intent, |req| {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let asked = body["containerIds"].as_array().unwrap().iter();
+        encode_container_query_response(&asked.map(served).collect::<Vec<_>>())
+    });
+    assert_eq!(outcome.unwrap(), ContainerMoveReplayOutcome::Reverted);
+    assert_eq!(circle.parent_of("ctr-child").as_deref(), Some("ctr-shelf"));
+    circle.assert_told_once();
+}
+
+#[test]
+fn a_circle_is_not_parked_if_its_notice_cannot_be_stored() {
+    let mut circle = Circle::new("ctr-root");
+    let full = SqlQuery {
+        sql: "CREATE TRIGGER full BEFORE INSERT ON local_sync_notices
+              BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+            .to_owned(),
+        bindings: Vec::new(),
+    };
+    let _ = circle.world.db.exec(&full).unwrap();
+    let intent = move_intent(&mut circle.world);
+    let served = [&circle.child, &circle.dest];
+    let failed = replay_with(&mut circle.world, &mut circle.exec, &intent, |_| {
+        encode_container_query_response(&served)
+    });
+    assert!(failed.is_err(), "{failed:?}");
+    assert!(!is_cancelled(&move_intent(&mut circle.world)));
+}
+
+/// Every folder of a root lies inside it, but that is not why it cannot move.
+#[test]
+fn a_root_folder_is_refused_as_one_that_never_moves() {
+    let mut world = World::new();
+    let root = world.current.clone();
+    let inside = folder_in(&mut TestRng(95), &root, "ctr-inside", &world.alice);
+    let refused = run(&mut world, Op::Move(&root, &inside), &[], None).result;
+    assert!(matches!(refused, Err(SyncError::Keying(_))), "{refused:?}");
 }

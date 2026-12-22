@@ -13,7 +13,7 @@ use super::super::{SyncError, validate_path_segment};
 use super::ancestor_repair::{fetch_single_container_projection, projection_for_wrapping};
 use super::plan_helpers::read_projection_leaf;
 use super::plan_move_recite::{
-    AppliedContainerMove, MovePlanOutcome, assert_move_is_not_circular, build_container_move_plan,
+    AppliedContainerMove, MovePlanOutcome, assert_move_is_possible, build_container_move_plan,
 };
 use super::stale_levels::StaleLevels;
 use super::workflows::{
@@ -142,7 +142,7 @@ where
     // No answer of the user about the folder's place would make a circle possible.
     let check_place = |storage: &mut S, src: &Value, dst: &Value| -> Result<(), SyncError> {
         let leaf = read_projection_leaf(src)?;
-        assert_move_is_not_circular(&leaf, &read_projection_leaf(dst)?)?;
+        assert_move_is_possible(&leaf, &read_projection_leaf(dst)?)?;
         if !check_child_place {
             return Ok(());
         }

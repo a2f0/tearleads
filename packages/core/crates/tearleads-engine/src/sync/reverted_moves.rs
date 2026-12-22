@@ -2,7 +2,7 @@
 //! shown where the server has it, and a notice says why.
 
 use serde_json::Value;
-use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas,
@@ -14,9 +14,12 @@ use tearleads_client::repos::intents::{
 use super::SyncError;
 use super::cancelled_moves::abandon_or_park_for_verified_parent;
 use super::document_write::random_uuid_v4;
+use super::executor_trust::fetch_and_verify_container_projection;
 use super::mutations::move_intent_replay::ContainerMoveReplayOutcome;
 use super::mutations::{CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP};
 use super::refused_moves::{is_woken, set_status};
+use super::step_projection_checkpoints::container_projection_is_current;
+use super::step_recipient_refresh::MutationPorts;
 
 /// Two folders were moved into each other. Found on this device: the server
 /// refuses such a move only as one that cites outdated folders.
@@ -83,21 +86,39 @@ fn reverted_move_notice<R: RngPort + ?Sized>(
 
 /// Shows the folder of a move into itself where its verified `projection` has
 /// it, wherever this device moved it from. Left in place, the circle would hide
-/// both folders.
-pub(super) fn revert_circular_move<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-    storage: &mut S,
-    rng: &mut R,
+/// both folders. Reading the destination can have shown that the folder has
+/// moved on since, so that it is read again.
+pub(super) fn revert_circular_move<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     organization_id: &str,
     intent: &LocalIntentRecord,
-    projection: &Value,
+    mut projection: Value,
     now_iso: &str,
-) -> Result<ContainerMoveReplayOutcome, SyncError> {
+) -> Result<ContainerMoveReplayOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    if !container_projection_is_current(ports.storage, &projection)? {
+        projection = fetch_and_verify_container_projection(
+            ports.exec,
+            ports.storage,
+            ports.client,
+            ports.held,
+            &intent.subject_id,
+            now_iso,
+        )?;
+    }
+    ports.exec.clear_prefetched_doc_caches();
     let refusal = structural_move_refusal_message(CODE_CONTAINER_CYCLE);
-    let notice = reverted_move_notice(rng, organization_id, intent, refusal, now_iso)?;
+    let notice = reverted_move_notice(ports.rng, organization_id, intent, refusal, now_iso)?;
     abandon_or_park_for_verified_parent(
-        storage,
+        ports.storage,
         intent,
-        projection,
+        &projection,
         ContainerMoveReplayOutcome::Reverted,
         Some(&notice),
         now_iso,

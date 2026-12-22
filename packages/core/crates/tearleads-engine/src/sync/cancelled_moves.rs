@@ -184,21 +184,22 @@ pub(super) fn abandon_or_park_for_verified_parent<S: StoragePort + ?Sized>(
             Err(RepoError::InvalidInput(why)) => {
                 let code =
                     classify_reparent_block_code(storage, &intent.subject_id, parent_id, &why)?;
-                let parked = park_cancelled_container_move_for_parent_cas(
-                    storage,
-                    &ParkCancelledMoveForParentCas {
-                        subject_id: &intent.subject_id,
-                        expected_id: &intent.id,
-                        expected_updated_at: &intent.updated_at,
-                        server_parent_id: parent_id,
-                        failure_code: code,
-                        last_error: &why,
-                        now_iso,
-                    },
-                )?;
-                if parked && let Some(notice) = notice {
-                    record_local_sync_notice(storage, notice)?;
-                }
+                let park = ParkCancelledMoveForParentCas {
+                    subject_id: &intent.subject_id,
+                    expected_id: &intent.id,
+                    expected_updated_at: &intent.updated_at,
+                    server_parent_id: parent_id,
+                    failure_code: code,
+                    last_error: &why,
+                    now_iso,
+                };
+                run_in_savepoint(storage, "park_cancelled_move", |tx| {
+                    let parked = park_cancelled_container_move_for_parent_cas(tx, &park)?;
+                    if parked && let Some(notice) = notice {
+                        record_local_sync_notice(tx, notice)?;
+                    }
+                    Ok::<_, RepoError>(())
+                })?;
                 let parent_container_ids =
                     collect_local_crawl_ancestors(storage, projection, &intent.subject_id)?;
                 return Ok(ContainerMoveReplayOutcome::ParentCrawlNeeded {

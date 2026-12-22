@@ -411,15 +411,7 @@ where
             drop_superseded_move(ports.exec, ports.storage, intent, &source_proj, now_iso)
         }
         Ok(MoveAttempt::Circular(source_proj)) => {
-            ports.exec.clear_prefetched_doc_caches();
-            revert_circular_move(
-                ports.storage,
-                ports.rng,
-                &organization_id,
-                intent,
-                &source_proj,
-                now_iso,
-            )
+            revert_circular_move(&mut ports, &organization_id, intent, *source_proj, now_iso)
         }
         Err(failed) => handle_move_replay_error(
             ports.storage,

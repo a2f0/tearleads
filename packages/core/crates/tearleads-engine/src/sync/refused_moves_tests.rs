@@ -369,8 +369,13 @@ fn structural_limits_classify_park_and_never_wake() {
         classify_sync_error(&SyncError::ContainerCarriedRekeyLimit),
         Some(SyncRefusalCode::CarriedRekeyLimitReached)
     );
+    assert_eq!(
+        classify_sync_error(&SyncError::ContainerMoveCycle),
+        Some(SyncRefusalCode::ContainerCycle)
+    );
     for (err, expected) in [
         (SyncError::ContainerPathTooDeep, "path_too_deep"),
+        (SyncError::ContainerMoveCycle, "container_cycle"),
         (
             SyncError::ContainerCarriedRekeyLimit,
             "carried_rekey_limit_reached",
