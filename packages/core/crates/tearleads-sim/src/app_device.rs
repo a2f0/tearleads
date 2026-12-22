@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tearleads_client::ports::{ClockPort, RngPort};
+#[cfg(test)]
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::device_enrollments::{
     UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -180,6 +182,20 @@ impl AppDevice {
         let database = app.engine.host.database()?;
         get_user_device_enrollment(database, SIM_API_ORIGIN, &self.user.user_id)?
             .ok_or_else(|| SimError::Internal(format!("{} is not enrolled", self.name)))
+    }
+
+    /// Makes the stored copy of a folder's name unreadable, as a damaged file does.
+    #[cfg(test)]
+    pub(crate) fn damage_folder_name(&mut self, folder_id: &str) -> Result<(), SimError> {
+        let app = self.app.as_mut().ok_or_else(closed)?;
+        let damaged = app.engine.host.database()?.exec(&SqlQuery {
+            sql: "UPDATE document_history_checkpoints SET snapshot = 'AAAA'
+                  WHERE app_kind = 'container-metadata' AND local_id = ?1"
+                .to_owned(),
+            bindings: vec![SqlValue::Text(folder_id.to_owned())],
+        })?;
+        assert_eq!(damaged.rows_affected, 1, "{folder_id} has a stored name");
+        Ok(())
     }
 
     /// Name of the device, which is also its ID in the server's request log.

@@ -33,7 +33,9 @@ what the device has sent:
   local id is the same in every database, and a folder that is renamed before its
   metadata was read;
 - when a folder is created. One of the app's own folders has the same id in every
-  database, and removing it leaves its metadata record behind.
+  database, and removing it leaves its metadata record behind;
+- when a folder's stored name does not open and is read again from its signed
+  history. Changes that were lost with it may have used up numbers.
 
 Otherwise, a record that exists keeps its salt, or goes on without one. Queued
 updates are sent as they were written, under the peer id they carry.
@@ -137,8 +139,7 @@ committed operations again on a fresh peer. So each record also keeps a
 committed version (`documents.committed_version`,
 `DocumentRecord.committedVersion`): per peer, the highest counter a sync
 settlement showed the server to hold. No queued update lowers what it says.
-Three writes raise it, each merging and keeping the higher counter on each
-peer:
+Four writes raise it, and none of them lowers a counter on any peer:
 
 - a pull served an update and the pass accepted it: the update's span and the
   causal closure of its verified dependencies (both direct
@@ -151,10 +152,12 @@ peer:
   seed counts the same way;
 - a rebase or a relay is installed: what the device knew when it planned the
   recovery. The one update the install queues may start below operations that
-  were known committed only for being outside the queue.
+  were known committed only for being outside the queue;
+- a damaged folder name is replaced by its signed history: all of that history.
+  It is not replaced if the history lacks anything that the version names.
 
 The first two run in the transaction that settles the sync response, and the
-third in the install's. No other write touches the column: an ordinary save, a
+others in the install's. No other write touches the column: an ordinary save, a
 queue change, and a rotation leave it as it is, and it survives a reload.
 
 A folder's create seed and a registration's first updates are committed by

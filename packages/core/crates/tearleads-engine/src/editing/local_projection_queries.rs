@@ -9,7 +9,7 @@ use tearleads_client::repos::documents::{get_document, list_document_container_l
 use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_core::canonical::StringSet;
 
-use crate::crdt::empty_version_vector;
+use crate::crdt::{EngineCrdtError, empty_version_vector};
 use crate::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use crate::sync::SyncError;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
@@ -176,6 +176,29 @@ pub(super) fn read_container_metadata_fields(
     let icon = read_s("icon");
     let primary_document_id = read_s("primaryDocumentId");
     (name, icon, primary_document_id)
+}
+
+/// Writes the name and icon that the user sees on `folder` where `doc` has others.
+pub(crate) fn write_shown_metadata(
+    doc: &LoroDoc,
+    folder: &ContainerRecord,
+) -> Result<(), EngineCrdtError> {
+    let map = doc.get_map(CONTAINER_METADATA_MAP_KEY);
+    let (name, icon, _) = read_container_metadata_fields(doc, "");
+    if let Some(shown) = folder.display_name.as_deref()
+        && !shown.trim().is_empty()
+        && shown != name
+    {
+        map.insert("name", shown)?;
+    }
+    if folder.icon != icon {
+        match folder.icon.as_deref() {
+            Some(shown) => map.insert("icon", shown)?,
+            None => map.delete("icon")?,
+        }
+    }
+    doc.commit();
+    Ok(())
 }
 
 fn read_primary_document_id_from_storage<S: StoragePort + ?Sized>(

@@ -30,7 +30,7 @@ use super::tail_settlement::reconstruct_document_from_storage;
 
 #[derive(Default)]
 pub(super) struct VerifyScratchState {
-    signed: LoroDoc,
+    pub(super) signed: LoroDoc,
     credited: Vec<CreditedHistoryUpdate>,
     served_update_count: usize,
     void_update_count: usize,
