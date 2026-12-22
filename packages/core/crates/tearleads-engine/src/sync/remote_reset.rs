@@ -112,9 +112,7 @@ where
         let target_org_id = input
             .replacement
             .as_ref()
-            .map_or(input.organization_id.as_str(), |r| {
-                r.organization_id.as_str()
-            });
+            .map_or(&input.organization_id, |r| &r.organization_id);
         let merged_container_meta = reset_document_server_identity(
             tx,
             rng,
