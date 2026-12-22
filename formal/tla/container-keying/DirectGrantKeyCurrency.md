@@ -1,21 +1,21 @@
 # Direct grant key currency
 
-[`DirectGrantKeyCurrency.tla`](./DirectGrantKeyCurrency.tla) models a rule that
-is **not implemented yet**
-([#4262](https://github.com/a2f0/tearleads/issues/4262)): what happens to a
-folder that is shared directly with a user after that user removes a device. It
-decides which rules a client may apply before any code is written. The seams
-below are the code of today that each part describes or will extend.
+[`DirectGrantKeyCurrency.tla`](./DirectGrantKeyCurrency.tla) models what happens
+to a folder that is shared directly with a user after that user removes a device
+([#4262](https://github.com/a2f0/tearleads/issues/4262)). The administrator's part
+is implemented. The new key before a write is **not implemented yet**: the seam
+of `RekeyBeforeWrite` is the code that it will extend.
 
 A removal gives the user a new key, and the removed device keeps the earlier
 ones. Groups follow: an administrator's device gives each of the user's groups a
 new key, and with it every folder that the group can open. A folder shared with
-the user by name keeps its key, wrapped for the user's old one, until something
-else replaces it. So the removed device can open the keys of documents that are
-written there afterwards, if it gets hold of the ciphertext. The API ends its
-sessions, so that takes a server that gives the data away. The scenario
+the user by name keeps its key, wrapped for the user's old one, until an
+administrator's device or something else replaces it. Until then the removed
+device can open the keys of documents that are written there afterwards, if it
+gets hold of the ciphertext. The API ends its sessions, so that takes a server
+that gives the data away. The scenario
 [`deviceRemovalDirectShare`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalDirectShare.test.ts)
-shows it with real keys.
+shows with real keys that this ends.
 
 The model has a folder `top`, shared directly with the user, and a folder `leaf`
 in it. The device `capable` may write in both, so it can give `top` a new key.
@@ -29,8 +29,8 @@ only `leaf`.
 | `Hear` | [`sync_user_device_chain`](../../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs) verifies the user's devices; the API already names the newest key in the organization's directory ([`runStampMemberKeyEpochChangeWorkflow`](../../../packages/api/src/workflows/organizations/memberKeyEpochChange.ts)), which the client does not read yet |
 | `RekeyTop` | [`build_container_rekey_plan`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_rekey.rs), which wraps for the current key of each person ([`refresh_user_device_heads`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_kek_rotate.rs)); [`assertUserRecipientKeysCurrent`](../../../packages/api/src/workflows/containers/mutations/shared/containerKek.ts) refuses an earlier one |
 | `RekeyBeforeWrite` / `OwesRekey` | [`StaleLevels`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/stale_levels.rs) finds the folders that need a new key before a write; it compares groups and parent folders, not people |
-| `LookAtDirectGrants` | [`rotate_stale_shared_org_groups`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation.rs), which looks at the wraps of group members only |
-| `RekeyRefused` | [`KeyLookState`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation.rs) records the same outcome for a group, such as a member whom nothing signed vouches for |
+| `LookAtDirectGrants` | [`renew_directly_shared_folders`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs), which reads the folders that the organization's directory lists for a user with a new key. The directory is not signed, so the model assumes that it names the folder |
+| `RekeyRefused` | [`DirectFolder`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs), such as for a reader whom nothing signed vouches for. The folder keeps its key, and a later look tries again |
 | `RepairLeaf` / `LeafCurrent` | [`for_wrapping`](../../../packages/core/crates/tearleads-engine/src/sync/folder_key_currency.rs) and [`assertContainerKekParentEdgesCurrent`](../../../packages/api/src/access/shared/internal/containerKekTargets.ts), as in [InaccessibleIntermediateRepair](./InaccessibleIntermediateRepair.md) |
 | `HonestReadsAvailable` | [`loadUserRecipientKeysForContainerKek`](../../../packages/api/src/workflows/containers/writerProjection/kek.ts) accepts a wrap for a key that the user had earlier |
 
@@ -72,7 +72,7 @@ explores 2,364 generated and 546 distinct states.
 
 Each control flips one constant in
 [`protocolDirectGrantKeyCurrencyNegativeControls.ts`](../../../scripts/protocol/protocolDirectGrantKeyCurrencyNegativeControls.ts).
-The first two together are the state of `main`:
+The first is the state of `main`:
 
 - `RekeyBeforeWrite = FALSE` violates `NoAvoidableExposure`.
 - `LookAtDirectGrants = FALSE` violates `KeyLookEndsExposure`.

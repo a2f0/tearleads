@@ -13,12 +13,14 @@ import { until } from "../harness/until";
 import type { Folder, SharedDocument, User } from "../harness/world";
 import { World } from "../harness/world";
 
+type DirectWrap = Awaited<ReturnType<typeof readDirectWrap>>;
+
 /** What the API holds once every rotation that a removal causes has run. */
 interface AfterRemoval {
-  /** The key of a document that was created after the removal. */
-  readonly newDocumentKey: Uint8Array;
-  /** Opens the current folder key, and with it the document's, or throws. */
-  readonly openNewDocumentWith: (userKey: Uint8Array) => Promise<Uint8Array>;
+  /** The folder key that opens what is written now, wrapped for the user by name. */
+  readonly folderWrap: DirectWrap;
+  /** Names the removed phone's key. */
+  readonly removedPhoneFingerprint: string;
   /** The user key that the removed phone still holds. */
   readonly removedPhoneKey: Uint8Array;
 }
@@ -62,21 +64,13 @@ async function readDirectWrap(device: Device, folder: Folder, user: User) {
   };
 }
 
-/**
- * Opens the key of `document` as the holder of `userKey` could with nothing but
- * what the API stores: first the folder's key, then the document's.
- */
+/** Opens the key of `document` with the folder's key, as the API stores it. */
 async function openDocumentKey(
   device: Device,
   folder: Folder,
   document: SharedDocument,
-  user: User,
-  userKey: Uint8Array,
+  containerKek: Uint8Array,
 ): Promise<Uint8Array> {
-  const containerKek = await unwrapDek(
-    [await readDirectWrap(device, folder, user)],
-    userKey,
-  );
   const { apiClient } = device.sdk.containerContents.workflowRuntime();
   apiClient.evictDocumentWriterProjection(document.documentId);
   const projection = await apiClient.getDocumentWriterProjection(
@@ -101,7 +95,7 @@ async function openDocumentKey(
   });
 }
 
-test("after a device removal the groups are rotated, and the surviving device reads a folder shared directly with its user", async () => {
+test("after a device removal an administrator gives new keys to the groups and to a folder shared directly with the user", async () => {
   const current = await World.create();
   world = current;
   const alice = await current.register("alice");
@@ -129,6 +123,9 @@ test("after a device removal the groups are rotated, and the surviving device re
   );
 
   const removedPhoneKey = newestUserKey(phone);
+  const wrapBefore = await readDirectWrap(aliceDevice, folder, bob);
+  // The phone's key opens the folder, so what it cannot open later has changed.
+  await unwrapDek([wrapBefore], removedPhoneKey);
   const phoneId = (await phone.sdk.session.listSessions()).find(
     (session) => session.isCurrent,
   )?.deviceId;
@@ -143,14 +140,21 @@ test("after a device removal the groups are rotated, and the surviving device re
   const survivingKey = newestUserKey(laptop);
   expect(survivingKey).not.toEqual(removedPhoneKey);
 
-  // Alice's install looks at the members' keys and rotates Members to Bob's new
-  // one. That is every rotation the removal causes in her organization.
+  // Alice's install looks at the members' keys. It rotates Members to Bob's new one,
+  // and then gives the folder a new key too.
   await aliceDevice.idle();
   letADayPassSinceKeyLooks(aliceDevice);
   const admin = await current.restartDevice(alice, aliceDevice);
   await until(
     async () => (await readMemberKeyEpoch(admin, membersId, bob.userId)) === 2,
     "alice to rotate Members to Bob's new key",
+    90_000,
+  );
+  await until(
+    async () =>
+      (await readDirectWrap(admin, folder, bob)).keyFingerprint !==
+      wrapBefore.keyFingerprint,
+    "alice to wrap the folder for Bob's new key",
     90_000,
   );
   await admin.idle();
@@ -162,29 +166,26 @@ test("after a device removal the groups are rotated, and the surviving device re
     "the laptop to read what was written after the removal",
   );
 
-  const openNewDocumentWith = (userKey: Uint8Array) =>
-    openDocumentKey(admin, folder, newDocument, bob, userKey);
-  // Bob's laptop keeps his earlier key too, so one of its keys opens the document.
-  const opened = await Promise.allSettled(
-    laptop.heldSecrets().userEncryptionSecretKeys.map(openNewDocumentWith),
-  );
-  const [newDocumentKey] = opened.flatMap((result) =>
-    result.status === "fulfilled" ? [result.value] : [],
-  );
-  if (!newDocumentKey) throw new Error("no key of Bob's opens the document");
+  // The surviving device's key opens the folder, and the folder's key the document.
+  const folderWrap = await readDirectWrap(admin, folder, bob);
+  const containerKek = await unwrapDek([folderWrap], survivingKey);
+  await openDocumentKey(admin, folder, newDocument, containerKek);
 
   expectNoSecurityIncidents(current);
-  afterRemoval = { newDocumentKey, openNewDocumentWith, removedPhoneKey };
+  afterRemoval = {
+    folderWrap,
+    removedPhoneFingerprint: wrapBefore.keyFingerprint,
+    removedPhoneKey,
+  };
 }, 300_000);
 
-// https://github.com/a2f0/tearleads/issues/4262: nothing gives a folder that is
-// shared directly with a user a new key when that user removes a device, so the
-// removed device's key goes on opening it. The test above checks everything up to
-// this, and fails if any of it does. Without its result this one ends without an
-// error, which counts as a failure here.
-test.failing("a removed device's key opens nothing written afterwards in a folder shared directly with its user", async () => {
-  if (!afterRemoval) return;
-  const { newDocumentKey, openNewDocumentWith, removedPhoneKey } = afterRemoval;
-  const opened = await openNewDocumentWith(removedPhoneKey).catch(() => null);
-  expect(opened).not.toEqual(newDocumentKey);
+// The phone ignores whom the wrap names and tries its key. Only that may fail here:
+// everything it needs was read above.
+test("a removed device's key opens nothing written afterwards in a folder shared directly with its user", async () => {
+  if (!afterRemoval) throw new Error("the removal above did not finish");
+  const { folderWrap, removedPhoneFingerprint, removedPhoneKey } = afterRemoval;
+  const relabeled = { ...folderWrap, keyFingerprint: removedPhoneFingerprint };
+  await expect(unwrapDek([relabeled], removedPhoneKey)).rejects.toMatchObject({
+    name: "OperationError",
+  });
 });

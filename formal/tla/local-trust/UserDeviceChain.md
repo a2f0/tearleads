@@ -70,9 +70,9 @@ the checkpoint.
 - Sealed keyrings and reading earlier key epochs are not modeled.
 - `RemovedDevicesCannotOpenNewUserWraps` is about wraps made after the removal.
   A folder shared directly with the user keeps the wrap it had, which the
-  removed device can open;
+  removed device can open, until somebody gives the folder a new key;
   [DirectGrantKeyCurrency](../container-keying/DirectGrantKeyCurrency.md) models
-  what may be done about it.
+  who does.
 - `StartSignIn` and `FinishSignIn` model a sign-in challenge that overlaps a
   concurrent device removal; `WrapToUser` models user-targeted key wraps;
   `StartPairing` and `ApprovePairing` model out-of-band public-key pairing
