@@ -39,6 +39,7 @@ import {
 } from "../../../../test/helpers/msw/server";
 import { organizationSwitcherOptions } from "../../../../test/helpers/organizationSwitcherOptions";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 import type { PaneSide } from "../dual-pane";
 
 interface AuthenticatedSessionResponse {
@@ -295,12 +296,8 @@ test(
     const peerPane = getPaneRoot(view, "right");
 
     await waitForDualPaneProvisioning(founderPane, peerPane);
-    await act(async () => {
-      await waitForAppTestRuntimeToSettle({
-        apiQuietMs: POST_SHARE_NETWORK_IDLE_QUIET_MS,
-        timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-      });
-    });
+    // The peer's late upload of its own contact would count as a fanout.
+    await waitForPersonalBootstrap(2);
 
     const peerUserId = getPaneUserId(peerPane);
     const founderSession = readAuthenticatedSession(getPaneUserId(founderPane));

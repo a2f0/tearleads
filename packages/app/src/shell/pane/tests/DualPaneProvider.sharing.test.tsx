@@ -54,6 +54,7 @@ import {
   profileProxiedApiRequests,
 } from "../../../../test/helpers/proxiedApiRequestBudget";
 import { documentSyncIntentCounts } from "../../../../test/helpers/proxiedApiRequestMetrics";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 const UNNAMED_CONTACT_TITLE = "Untitled contact";
 
@@ -283,6 +284,8 @@ test(
     const rightPane = getPaneRoot(view, "right");
 
     await waitForDualPaneProvisioning(leftPane, rightPane);
+    // The budget below has no room for a late upload of a pane's own contact.
+    await waitForPersonalBootstrap(2);
     await importPeerIntoRoster(leftPane, getPaneUserId(rightPane));
     const testRequestStartIndex = listProxiedApiRequests().length;
     let requestPhaseStartIndex = testRequestStartIndex;
