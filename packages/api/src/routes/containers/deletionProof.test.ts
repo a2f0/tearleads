@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { accessEvents, accessManifests } from "@tearleads/api-shared/schema";
 import {
-  makeVerifiedAccessEvent,
+  accessEvents,
+  accessManifests,
+  principalMembershipProjection,
+} from "@tearleads/api-shared/schema";
+import {
   readKeyingCanonicalJson,
   verifyContainerDeleteEvent,
+  verifySignedAccessEvent,
 } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import {
@@ -30,7 +34,7 @@ import {
   queryContainerProjectionItem,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { getStoredAccessEventByObjectType } from "../../access/read/accessManifestStore";
+import { readProjectionAccessEvent } from "../../keyingProjectionRecords";
 import { routeApp } from "../../routeApp";
 import { withRequestTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import { runQueryContainerWriterProjectionsWorkflow } from "../../workflows/containers/queryWriterProjections";
@@ -88,20 +92,19 @@ test("an admin who came after the deletion gets a proof that verifies", async ()
       proof.policyEvidence.groups.map(({ head }) => head.principalId),
     ).toContain(groupId);
 
-    const stored = await getStoredAccessEventByObjectType({
-      eventType: "container.delete",
-      executor: db,
-      objectId: containerId,
-      objectKind: "container",
+    const signed = await verifySignedAccessEvent({
+      body: readKeyingCanonicalJson(proof.body, "served body"),
+      event: readProjectionAccessEvent(
+        proof.event,
+        "served event",
+        (message) => new Error(message),
+      ),
+      signerPublicKey: owner.signing.signingPublicKey,
     });
-    invariant(stored, "expected the stored event");
+    invariant(signed.ok, "expected the admin's signature");
     const verified = await verifyContainerDeleteEvent({
       authorizingContainerPath: proof.path.map(asVerifiedContainerManifest),
-      event: makeVerifiedAccessEvent({
-        body: readKeyingCanonicalJson(proof.body, "served body"),
-        event: stored.event,
-        eventHash: stored.eventHash,
-      }),
+      event: signed.value,
       expectedContainerId: containerId,
       principalPolicies: await loadPrincipalPoliciesForContainerPath(
         proof.path,
@@ -128,11 +131,33 @@ test("the histories of a proof are read as an organization member", async () => 
   }
 });
 
-test("nobody else learns that a proof exists", async () => {
-  const { containerId, organizationId, owner } = await signedDeletion();
+/** A signed deletion, a member who is no admin, and somebody from elsewhere. */
+async function deletionAmongOthers() {
+  const fixture = await signedDeletion();
   const member = await registeredUser();
-  await joinOrg(organizationId, owner, member);
-  const outsider = await registeredUser();
+  await joinOrg(fixture.organizationId, fixture.owner, member);
+  return { ...fixture, member, outsider: await registeredUser() };
+}
+
+test("a damaged member list tells nobody else of a proof", async () => {
+  const { containerId, member, outsider, owner } = await deletionAmongOthers();
+  await db
+    .update(principalMembershipProjection)
+    .set({ role: "admin" })
+    .where(eq(principalMembershipProjection.userId, member.userId));
+  for (const user of [member, outsider]) {
+    expect(await servedDeletion(containerId, user)).toBeUndefined();
+  }
+  const item = await queryContainerProjectionItem(
+    containerId,
+    owner.token,
+    PROOFS,
+  );
+  expect(item).toMatchObject({ failure: { status: 409 } });
+});
+
+test("nobody else learns that a proof exists", async () => {
+  const { containerId, member, outsider, owner } = await deletionAmongOthers();
   for (const user of [member, outsider]) {
     expect(await servedDeletion(containerId, user)).toBeUndefined();
   }

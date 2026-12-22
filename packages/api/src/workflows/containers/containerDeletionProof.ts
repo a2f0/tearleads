@@ -9,7 +9,10 @@ import { getStoredAccessEventByObjectType } from "../../access/read/accessManife
 import { OrganizationTwoFactorRequiredError } from "../../utils/requestTwoFactorStanding";
 import { DocumentWriterProjectionError } from "../documents/writerProjectionError";
 import { loadDocumentPurgeAuthorizationMaterial } from "../documents/writerProjectionPurgeProof";
-import { requireDirectOrganizationAccess } from "../organizations/access";
+import {
+  requireDirectOrganizationAccess,
+  requireOrganizationAccessCandidate,
+} from "../organizations/access";
 import { OrganizationManagerError } from "../organizations/errors";
 import { projectionPolicyReferences } from "../principals/projectionPolicyReferences";
 import { PrincipalPolicyError } from "../principals/shared";
@@ -22,7 +25,11 @@ async function isOrganizationAdmin(input: {
   readonly userId: string;
 }): Promise<boolean> {
   try {
-    await requireDirectOrganizationAccess({ ...input, requireAdmin: true });
+    const admin = { ...input, requireAdmin: true };
+    // The full check reads signed histories, which may be long or damaged. Only
+    // somebody listed as an admin may cause that, or see how it ends.
+    await requireOrganizationAccessCandidate(admin);
+    await requireDirectOrganizationAccess(admin);
     return true;
   } catch (error) {
     if (
