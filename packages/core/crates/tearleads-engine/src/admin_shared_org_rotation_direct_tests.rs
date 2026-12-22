@@ -8,7 +8,10 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use crate::admin::shared_org_rotation::KeyLookState;
 use crate::admin::shared_org_rotation_refusals::{KeyHolder, KeyRefusal};
 use crate::admin_roster_vouching_fixtures::RosterUser;
-use crate::admin_shared_org_rotation_direct_fixtures::{CarolWithTwoDevices, FOLDER, OTHER_FOLDER};
+use crate::admin_shared_org_rotation_carol_fixtures::{
+    CarolWithTwoDevices, after_a_removal, after_a_removal_with_dave,
+};
+use crate::admin_shared_org_rotation_direct_fixtures::{FOLDER, OTHER_FOLDER};
 use crate::admin_shared_org_rotation_fixtures::{
     BOB, CAROL, DAVE, Failure, MEMBER_GRP, Member, SharedOrg,
 };
@@ -16,18 +19,6 @@ use crate::admin_shared_org_rotation_folder_fixtures::actor;
 use crate::test_support::TestRng;
 
 const REKEY: &str = "/containers/77777777-7777-4777-8777-777777777771/rekey";
-
-/// Carol has removed her phone, and nobody has looked since.
-fn after_a_removal(rng: &mut TestRng, folders: &[&str]) -> (CarolWithTwoDevices, SharedOrg) {
-    let mut carol = CarolWithTwoDevices::create(rng);
-    let mut org = carol.organization(rng);
-    for id in folders {
-        org.add_direct_folder(rng, id, &[&carol.carol]);
-    }
-    let devices = carol.remove_phone(rng);
-    org.http.show_devices(CAROL, &devices);
-    (carol, org)
-}
 
 fn kept_folders(refusals: &[KeyRefusal]) -> Vec<&str> {
     refusals.iter().filter_map(KeyRefusal::folder_id).collect()
@@ -300,16 +291,7 @@ fn a_new_key_is_wrapped_only_for_people_somebody_vouches_for() {
         [(true, false), (false, false), (true, true), (false, true)]
     {
         let mut rng = TestRng(161);
-        let mut carol = CarolWithTwoDevices::create(&mut rng);
-        let dave = RosterUser::create(&mut rng, DAVE);
-        let by_link = Some(IdentityPinProvenance::Link);
-        let by_sight = Some(IdentityPinProvenance::Observed);
-        let members = [(&carol.carol, by_link), (&dave, by_sight)];
-        let mut org = SharedOrg::create(&mut rng, &members.map(|(user, pin)| Member { user, pin }));
-        let devices = carol.remove_phone(&mut rng);
-        org.http.show_devices(CAROL, &devices);
-        // No group is outdated afterwards, so nothing else looks at who Dave is.
-        assert_eq!(org.rotate_all(&mut rng), [MEMBER_GRP]);
+        let (carol, dave, mut org) = after_a_removal_with_dave(&mut rng);
         if !alice_is_verified {
             org.forget_that_alice_is_verified();
         }

@@ -17,7 +17,7 @@ use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ALICE, CAROL, MEMBER_GRP, NOW_ISO, ORG_ID, RosterUser,
 };
-use crate::admin_shared_org_rotation_direct_fixtures::add_a_tablet;
+use crate::admin_shared_org_rotation_carol_fixtures::add_a_tablet;
 use crate::admin_shared_org_rotation_fixtures::{ADMIN_GRP, Failure, Member, SharedOrg};
 use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;

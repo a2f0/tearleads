@@ -199,9 +199,12 @@ impl UnfinishedKeyLook {
         let _ = self.chains.insert(user_id.to_owned(), Arc::new(chain));
     }
 
-    /// Has the keys of `people` read again.
+    /// Has the keys of `people` read again. This look reads nobody again whom it refused, and
+    /// what it knows of them says which groups are current.
     pub(super) fn forget_chains_of(&mut self, people: &StringSet) {
-        self.chains.retain(|user_id, _| !people.contains(user_id));
+        let refused = &self.refused;
+        self.chains
+            .retain(|user_id, _| !people.contains(user_id) || refused.contains_key(user_id));
     }
 
     /// Leaves a member out, whose key must not be used.

@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, list_user_device_chain_heads,
@@ -16,7 +17,10 @@ use tearleads_core::canonical::StringSet;
 use crate::admin::shared_org_rotation::{KeyLookState, ROTATION_OPERATION};
 use crate::admin::shared_org_rotation_refusals::encode_key_refusals;
 use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID, RosterUser};
-use crate::admin_shared_org_rotation_direct_fixtures::{CarolWithTwoDevices, FOLDER};
+use crate::admin_shared_org_rotation_carol_fixtures::{
+    CarolWithTwoDevices, after_a_removal, after_a_removal_with_dave,
+};
+use crate::admin_shared_org_rotation_direct_fixtures::{FOLDER, OTHER_FOLDER};
 use crate::admin_shared_org_rotation_fixtures::{
     ADMIN_GRP, ALICE, CAROL, CommitFate, DAVE, Failure, MEMBER_GRP, Member, ORIGIN, SharedOrg,
 };
@@ -129,6 +133,43 @@ fn a_folder_of_a_refused_member_is_not_passed_over() {
             .collect();
         assert_eq!(of_folders, [(FOLDER, CAROL)], "{case}");
     }
+}
+
+/// Bob's install cannot use its copy of a folder below the renewed one. The look has to end
+/// all the same, or Bob would never be told what it refused.
+#[test]
+fn a_damaged_copy_below_a_new_key_does_not_stop_the_look() {
+    let mut rng = TestRng(173);
+    let (_, mut org) = after_a_removal(&mut rng, &[FOLDER]);
+    org.hold_folder_below(FOLDER, OTHER_FOLDER);
+    let damage = SqlQuery {
+        sql: r#"UPDATE "verified_access_manifest_bundles" SET bundle_json = '{' WHERE object_id = ?1"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(OTHER_FOLDER.to_owned())],
+    };
+    let _ = org.bob_device.db.exec(&damage).unwrap();
+
+    assert_eq!(org.rotate_all(&mut rng), [MEMBER_GRP]);
+    assert_eq!(org.http.renewed_folders, [FOLDER]);
+}
+
+/// Dave shares a folder with Carol, and one below it that does not name him. Nobody vouches
+/// for him, so both keep their keys. His own key is current, and nothing is wrong with
+/// `Members`.
+#[test]
+fn a_group_is_not_blamed_for_the_folders_of_a_refused_member() {
+    let mut rng = TestRng(172);
+    let (carol, dave, mut org) = after_a_removal_with_dave(&mut rng);
+    org.forget_that_alice_is_verified();
+    let dave = actor(&dave);
+    org.add_direct_folder_of(&mut rng, &dave, FOLDER, &[&carol.carol]);
+    org.add_direct_folder_below(&dave, FOLDER, OTHER_FOLDER, &[&carol.carol]);
+
+    let (_, refusals) = org.rotate_what_is_possible(&mut rng);
+    let of_groups: Vec<_> = refusals.iter().filter_map(|it| it.group_id()).collect();
+    assert_eq!(of_groups, [""; 0], "{refusals:?}");
+    let of_folders: Vec<_> = refusals.iter().filter_map(|it| it.folder_id()).collect();
+    assert_eq!(of_folders, [FOLDER, OTHER_FOLDER]);
 }
 
 /// Dave's pin, the newest device list of his that was verified, and the key that

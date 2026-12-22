@@ -59,25 +59,31 @@ pub(super) fn check_organization(
     Ok(())
 }
 
+fn levels_above(folder: &Value) -> &[Value] {
+    let path = folder.get("path").and_then(Value::as_array);
+    path.and_then(|levels| levels.split_last())
+        .map_or(&[], |(_, above)| above)
+}
+
+fn ids_of<'a>(levels: impl Iterator<Item = &'a Value>) -> Vec<String> {
+    levels
+        .filter_map(|level| level.pointer("/state/containerId")?.as_str())
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(super) fn folders_above(folder: &Value) -> Vec<String> {
+    ids_of(levels_above(folder).iter())
+}
+
 /// The folders above `before` that have changed in `after`, a later copy of the same folder.
 pub(super) fn changed_above(before: &Value, after: &Value) -> Vec<String> {
-    let above = |folder: &Value| {
-        let path = folder.get("path").and_then(Value::as_array);
-        let mut levels = path.cloned().unwrap_or_default();
-        let _ = levels.pop();
-        levels
-    };
-    let known = above(before);
+    let known = levels_above(before);
     let is_known = |level: &Value| {
         let hash = level.get("manifestHash");
         known.iter().any(|old| old.get("manifestHash") == hash)
     };
-    above(after)
-        .iter()
-        .filter(|level| !is_known(level))
-        .filter_map(|level| level.pointer("/state/containerId")?.as_str())
-        .map(str::to_owned)
-        .collect()
+    ids_of(levels_above(after).iter().filter(|level| !is_known(level)))
 }
 
 #[cfg(test)]
@@ -100,5 +106,6 @@ mod tests {
         );
         let both = changed_above(&before, &folder(["f", "e", "d"]));
         assert_eq!(both, ["folder-0", "folder-1"]);
+        assert_eq!(folders_above(&before), ["folder-0", "folder-1"]);
     }
 }
