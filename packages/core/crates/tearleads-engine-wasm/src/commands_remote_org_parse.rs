@@ -3,6 +3,7 @@
 //! `updateOrgProfile`, `updateRosterEntry`,
 //! `setRosterTwoFactorRequired`, `loadPolicyHistory`, `importVerifiedUser`).
 
+#[cfg(test)]
 use serde_json::Value;
 #[cfg(test)]
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
@@ -155,25 +156,37 @@ fn parse_import_verified_user(params: &Value) -> Result<OrgWorkflowSpec, (&'stat
     })
 }
 
-#[cfg(test)]
-#[inline(never)]
-fn parse_provision_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let native_subscription_restore = opt_bool(params, "nativeSubscriptionRestore", false)?;
-    #[cfg(not(feature = "billing"))]
-    if native_subscription_restore {
-        return Err((
-            "invalid_params",
-            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
-        ));
-    }
-    let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
-    #[cfg(feature = "billing")]
-    if native_subscription_restore && replaces_organization_id.is_some() {
+#[cfg(all(test, feature = "billing"))]
+fn parse_native_restore(params: &Value) -> Result<bool, (&'static str, String)> {
+    let restores = opt_bool(params, "nativeSubscriptionRestore", false)?;
+    if restores && opt_str(params, "replacesOrganizationId")?.is_some() {
         return Err((
             "invalid_params",
             "nativeSubscriptionRestore cannot be combined with replacesOrganizationId".to_owned(),
         ));
     }
+    Ok(restores)
+}
+
+#[cfg(all(test, not(feature = "billing")))]
+fn refuse_native_restore(params: &Value) -> Result<(), (&'static str, String)> {
+    if opt_bool(params, "nativeSubscriptionRestore", false)? {
+        return Err((
+            "invalid_params",
+            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[inline(never)]
+fn parse_provision_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    #[cfg(not(feature = "billing"))]
+    refuse_native_restore(params)?;
+    #[cfg(feature = "billing")]
+    let native_subscription_restore = parse_native_restore(params)?;
+    let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
     Ok(OrgWorkflowSpec::ProvisionOrganization {
         user_id: req_str(params, "userId")?.to_owned(),
         organization_profile_name: opt_str(params, "organizationProfileName")?.map(str::to_owned),
@@ -194,24 +207,10 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
             "createOrganization requires 'finalizeReplacement'".to_owned(),
         ));
     }
-    let native_subscription_restore = opt_bool(params, "nativeSubscriptionRestore", false)?;
     #[cfg(not(feature = "billing"))]
-    if native_subscription_restore {
-        return Err((
-            "invalid_params",
-            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
-        ));
-    }
-    let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
+    refuse_native_restore(params)?;
     #[cfg(feature = "billing")]
-    if native_subscription_restore {
-        if replaces_organization_id.is_some() {
-            return Err((
-                "invalid_params",
-                "nativeSubscriptionRestore cannot be combined with replacesOrganizationId"
-                    .to_owned(),
-            ));
-        }
+    if parse_native_restore(params)? {
         return Ok(OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
             user_id: req_str(params, "userId")?.to_owned(),
             organization_id: req_str(params, "organizationId")?.to_owned(),
@@ -225,14 +224,14 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
     } else {
         None
     };
-    let replaces_organization_id = replaces_organization_id.ok_or_else(|| {
+    let replaced = opt_str(params, "replacesOrganizationId")?.ok_or_else(|| {
         (
             "invalid_params",
             "finalizeReplacement requires 'replacesOrganizationId'".to_owned(),
         )
     })?;
     Ok(OrgWorkflowSpec::FinalizeOrganizationReplacement {
-        replaces_organization_id,
+        replaces_organization_id: replaced.to_owned(),
         user_id: req_str(params, "userId")?.to_owned(),
         signer_public_key,
     })

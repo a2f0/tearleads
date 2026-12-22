@@ -251,8 +251,24 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         OrgWorkflowSpec::GroupCommit(inner) => {
             execute_group_commit(storage, client, rng, held, executor, inner, now_iso)
         }
-        OrgWorkflowSpec::FinalizeOrganizationReplacement { .. } => {
-            exec_finalize_replacement(storage, client, held, executor, spec, now_iso)
+        OrgWorkflowSpec::FinalizeOrganizationReplacement {
+            replaces_organization_id,
+            user_id,
+            signer_public_key,
+        } => {
+            let author = executor.as_deref().map(DefaultSyncLaneExecutor::author);
+            let resp = finalize_organization_replacement(
+                storage,
+                client,
+                replaces_organization_id,
+                user_id,
+                signer_public_key
+                    .as_deref()
+                    .or_else(|| author.map(|author| author.signer_public_key.as_slice()))
+                    .unwrap_or(&[]),
+                now_iso,
+            )?;
+            Ok(forget_replaced_organization(&resp, held, executor))
         }
         #[cfg(feature = "billing")]
         OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
@@ -291,49 +307,20 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
 }
 
 #[inline(never)]
-fn exec_finalize_replacement<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+fn forget_replaced_organization(
+    resp: &CreateOrganizationResponse,
     held: &mut HeldProjectionCitations,
     executor: Option<&mut DefaultSyncLaneExecutor>,
-    spec: &OrgWorkflowSpec,
-    now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let OrgWorkflowSpec::FinalizeOrganizationReplacement {
-        replaces_organization_id,
-        user_id,
-        signer_public_key,
-    } = spec
-    else {
-        return Err(SyncError::Protocol(
-            "expected FinalizeOrganizationReplacement spec".to_owned(),
-        ));
-    };
-    let resolved_signer_pk = signer_public_key
-        .as_deref()
-        .or_else(|| {
-            executor
-                .as_deref()
-                .map(|exec| exec.author().signer_public_key.as_slice())
-        })
-        .unwrap_or(&[]);
-    let resp = finalize_organization_replacement(
-        storage,
-        client,
-        replaces_organization_id,
-        user_id,
-        resolved_signer_pk,
-        now_iso,
-    )?;
+) -> (Value, Vec<&'static str>) {
     *held = HeldProjectionCitations::default();
     if let Some(exec) = executor {
         exec.clear_prefetched_doc_caches();
     }
-    let mut obj = encode_create_org_response(&resp);
+    let mut obj = encode_create_org_response(resp);
     if let Some(m) = obj.as_object_mut() {
         m.insert("outcome".to_owned(), Value::String("finalized".to_owned()));
     }
-    Ok((obj, vec!["org-manager", "explorer", "system-monitor"]))
+    (obj, vec!["org-manager", "explorer", "system-monitor"])
 }
 
 #[cfg(feature = "billing")]

@@ -16,7 +16,7 @@ use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::{FaultySqlHost, NativeCallbackHost};
-use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http};
 use crate::tests_remote_org_removed_device::{enrollment, remove_from_a_phone};
 use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root, start_sync,
