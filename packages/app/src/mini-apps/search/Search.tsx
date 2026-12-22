@@ -252,7 +252,7 @@ function SearchContent() {
       />
       <div
         className="search-panel mini-app-panel"
-        onTouchMove={keyboardDismiss.onTouchMove}
+        {...keyboardDismiss.touchHandlers}
         ref={panelRef}
         {...escapeClear.panelProps}
       >

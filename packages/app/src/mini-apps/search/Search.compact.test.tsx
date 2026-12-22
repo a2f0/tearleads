@@ -233,7 +233,7 @@ function KeyboardHarness(props: {
   });
   return (
     <section data-keyboard={props.keyboard}>
-      <div onTouchMove={dismiss.onTouchMove}>
+      <div {...dismiss.touchHandlers}>
         <div className="search-toolbar">
           <SearchQueryInput
             ariaLabel="Search documents"
@@ -248,6 +248,13 @@ function KeyboardHarness(props: {
       </div>
     </section>
   );
+}
+
+function dragUp(element: Element, distance: number): void {
+  fireEvent.touchStart(element, { touches: [{ clientX: 50, clientY: 300 }] });
+  fireEvent.touchMove(element, {
+    touches: [{ clientX: 50, clientY: 300 - distance }],
+  });
 }
 
 test("the Search key and a drag on the results put the software keyboard away", () => {
@@ -265,9 +272,12 @@ test("the Search key and a drag on the results put the software keyboard away", 
 
   // Dragging the caret through the query is still typing.
   input.focus();
-  fireEvent.touchMove(input);
+  dragUp(input, 60);
   expect(document.activeElement).toBe(input);
-  fireEvent.touchMove(view.getByTestId("results"));
+  // A tap on a result wobbles, and must not move the result it is on.
+  dragUp(view.getByTestId("results"), 4);
+  expect(document.activeElement).toBe(input);
+  dragUp(view.getByTestId("results"), 60);
   expect(document.activeElement).not.toBe(input);
 });
 
@@ -280,7 +290,7 @@ test("a hardware keyboard keeps focus in the query", () => {
 
   input.focus();
   fireEvent.keyDown(input, { key: "Enter" });
-  fireEvent.touchMove(view.getByTestId("results"));
+  dragUp(view.getByTestId("results"), 60);
   expect(submitted).toBe(1);
   expect(document.activeElement).toBe(input);
 });
