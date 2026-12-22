@@ -147,23 +147,16 @@ fn is_outdated<S: StoragePort + ?Sized>(
     trust: &ResolvedRotationTrust,
     projection: &Value,
 ) -> Result<bool, SyncError> {
-    let organization_id = ctx.author.organization_id.as_str();
     ctx.accept(storage, projection).map_err(|err| {
         explain_refused_folder(
             storage,
             err,
             projection,
-            organization_id,
+            &ctx.author.organization_id,
             ctx.group_policies,
             &trust.unreadable_groups,
         )
     })?;
-    let owner = leaf_state(projection).and_then(|state| state.get("organizationId")?.as_str());
-    if owner != Some(organization_id) {
-        return Err(SyncError::protocol(
-            "the server lists a folder of another organization",
-        ));
-    }
     Ok(has_outdated_member(&wrapped_people(projection)?, trust))
 }
 

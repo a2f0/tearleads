@@ -4,6 +4,9 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpResponse, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
 use tearleads_client::repos::device_enrollments::get_user_device_enrollment;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_core::hash::sha256_bytes;
@@ -123,8 +126,29 @@ impl SharedOrg {
         id: &str,
         readers: &[&RosterUser],
     ) {
-        let root = make_root_plan(rng, ORG_ID, id, &actor(&self.alice));
+        self.add_direct_folder_of(rng, ORG_ID, id, readers);
+    }
+
+    /// The same with a folder of `organization_id`, which Bob's install has seen there.
+    pub(crate) fn add_direct_folder_of(
+        &mut self,
+        rng: &mut TestRng,
+        organization_id: &str,
+        id: &str,
+        readers: &[&RosterUser],
+    ) {
+        let root = make_root_plan(rng, organization_id, id, &actor(&self.alice));
         let folder = self.share_by_name(&root.writer_projection, readers);
+        let head = folder["path"].as_array().unwrap().last().unwrap();
+        let seen = AccessManifestCheckpoint {
+            object_kind: "container".to_owned(),
+            organization_id: organization_id.to_owned(),
+            object_id: id.to_owned(),
+            epoch: head["state"]["epoch"].as_i64().unwrap(),
+            manifest_hash: head["manifestHash"].as_str().unwrap().to_owned(),
+            updated_at: NOW_ISO.to_owned(),
+        };
+        let _ = advance_access_manifest_checkpoint(&mut self.bob_device.db, &seen).unwrap();
         self.http.folders.push(folder);
         self.list_folder(id, 0, readers);
     }
@@ -147,7 +171,9 @@ impl SharedOrg {
     }
 
     fn share_by_name(&self, folder: &Value, readers: &[&RosterUser]) -> Value {
-        let alice = actor(&self.alice);
+        let mut alice = actor(&self.alice);
+        let owner = leaf_state(folder)["organizationId"].as_str().unwrap();
+        alice.author.organization_id = owner.to_owned();
         let mut rng = SplitMixRng(29);
         let mut share = |folder: &Value, user: &RosterUser, level: &str| {
             share_container_at(&mut rng, folder, &alice, &actor(user), level, NOW_ISO).0

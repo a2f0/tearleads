@@ -251,3 +251,23 @@ fn what_the_server_lists_gives_nobody_a_key() {
     assert_eq!(kept_folders(&refusals), [FOLDER]);
     assert_eq!(org.http.renewed_folders, [""; 0]);
 }
+
+/// Bob may change a folder that Alice shares with Carol in another organization. The server
+/// lists it as one of this organization, whose groups and members are not the folder's.
+#[test]
+fn a_folder_of_another_organization_keeps_its_key() {
+    let mut rng = TestRng(160);
+    let (carol, mut org) = after_a_removal(&mut rng, &[OTHER_FOLDER]);
+    let elsewhere = "99999999-9999-4999-8999-999999999991";
+    org.add_direct_folder_of(&mut rng, elsewhere, FOLDER, &[&carol.carol]);
+
+    let (_, refusals) = org.rotate_what_is_possible(&mut rng);
+    assert_eq!(kept_folders(&refusals), [FOLDER]);
+    assert_eq!(org.http.renewed_folders, [OTHER_FOLDER]);
+    let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+    assert!(
+        incidents
+            .iter()
+            .any(|it| it.object_id.as_deref() == Some(FOLDER))
+    );
+}
