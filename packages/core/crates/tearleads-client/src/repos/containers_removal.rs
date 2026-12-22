@@ -11,15 +11,15 @@
 //!   deletions, removing `container.create` / `container.move` intents too.
 
 use crate::ports::{SqlValue, StoragePort};
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 
 use super::container_access::{
     list_document_ids_linked_to_containers, recompute_documents_effective_access_for_server_ids,
 };
 use super::container_organization::remember_container_organizations;
 use super::containers::{TombstoneReason, record_container_tombstone};
-use super::intents::CANCELLED_HOLD_KIND;
-use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
+use super::containers_removal_walk::collect_quarantine_entries;
+use super::{RepoError, exec_sql, run_in_savepoint};
 
 /// Result of a discovery-quarantine savepoint (`quarantine_containers_discovery_preserving`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,109 +29,6 @@ pub struct DiscoveryQuarantineOutcome {
     /// Number of ordinary linked `documents` rows whose `effective_access_level`
     /// was recomputed after unlinking the quarantined containers.
     pub updated_document_count: usize,
-}
-
-/// Maps each container with an unsynced `container.move` intent to its
-/// server-known origin parent so quarantining an optimistic move destination
-/// never cascades into a folder the server still keeps outside that subtree.
-/// Local-only `container.create` intents are excluded so quarantined creates
-/// still flow through `reconcile_quarantined_creates_in_tx` into Recovery Folders.
-fn load_unsynced_move_origin_parents<S: StoragePort + ?Sized>(
-    tx: &mut S,
-) -> Result<StringMap<String>, RepoError> {
-    let res = exec_sql(
-        tx,
-        r#"SELECT subject_id,
-                  CASE
-                    WHEN hold_kind = ?1 AND target_container_id <> ''
-                      THEN target_container_id
-                    ELSE source_container_id
-                  END AS origin_parent_id
-           FROM "local_intents"
-           WHERE lane = 'container.move'
-             AND sync_status <> 'synced'
-             AND (
-               (source_container_id IS NOT NULL AND source_container_id <> '')
-               OR (hold_kind = ?1 AND target_container_id <> '')
-             )
-           ORDER BY created_at ASC, id ASC"#,
-        vec![SqlValue::Text(CANCELLED_HOLD_KIND.to_owned())],
-    )?;
-    let mut origins = StringMap::new();
-    for row in &res.rows {
-        let subject_id = req_text(row, "local_intents", "subject_id")?;
-        if origins.contains_key(&subject_id) {
-            continue;
-        }
-        if let Some(origin) =
-            opt_text(row, "local_intents", "origin_parent_id")?.filter(|s| !s.is_empty())
-        {
-            let _ = origins.insert(subject_id, origin);
-        }
-    }
-    Ok(origins)
-}
-
-fn collect_quarantine_entries<'a, S: StoragePort + ?Sized>(
-    tx: &mut S,
-    removals: &[(&'a str, &'a str)],
-    preserved_ids: &StringSet,
-) -> Result<Vec<(String, &'a str)>, RepoError> {
-    let move_origins = load_unsynced_move_origin_parents(tx)?;
-    let mut edges: Vec<(String, String, &'a str)> = Vec::new();
-    let mut quarantined = StringSet::new();
-    let mut entries: Vec<(String, &'a str)> = Vec::new();
-
-    for &(root_id, updated_at) in removals {
-        if !quarantined.insert(root_id.to_owned()) {
-            continue;
-        }
-        entries.push((root_id.to_owned(), updated_at));
-        let res = exec_sql(
-            tx,
-            r#"WITH RECURSIVE subtree(id, fenced_by) AS (
-                 SELECT ?1, NULL
-                 UNION
-                 SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
-               )
-               SELECT id, fenced_by FROM subtree"#,
-            vec![SqlValue::Text(root_id.to_owned())],
-        )?;
-        for row in &res.rows {
-            if let Some(parent) = opt_text(row, "containers", "fenced_by")? {
-                edges.push((parent, req_text(row, "containers", "id")?, updated_at));
-            }
-        }
-    }
-
-    // Prune preserved containers and folders only placed under a removed
-    // destination by an unsynced move whose origin parent survives outside the
-    // quarantined set. Iterates to a fixpoint so moves entirely inside the
-    // quarantined subtree (origin also quarantined) still cascade cleanly.
-    loop {
-        let mut changed = false;
-        for (parent, child, updated_at) in &edges {
-            if !quarantined.contains(parent)
-                || quarantined.contains(child)
-                || preserved_ids.contains(child)
-            {
-                continue;
-            }
-            if move_origins
-                .get(child)
-                .is_some_and(|origin| !quarantined.contains(origin))
-            {
-                continue;
-            }
-            let _ = quarantined.insert(child.clone());
-            entries.push((child.clone(), *updated_at));
-            changed = true;
-        }
-        if !changed {
-            break;
-        }
-    }
-    Ok(entries)
 }
 
 /// Quarantines containers named by an unsigned discovery hint (parent-lane
@@ -162,7 +59,8 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
 /// containers returned alongside an ancestor's tombstone on the same discovery
 /// page or paired sweep) unless that container is also explicitly named in
 /// `removals`. Also stops cascading across optimistic local move edges whose
-/// origin parent is not quarantined.
+/// origin parent is not quarantined, and at folders that a listing has shown in
+/// another one that is not.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
@@ -227,19 +125,20 @@ fn delete_container_rows_and_roles<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     remember_container_organizations(tx, id_rows)?;
     let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, id_rows)?;
-    let _ = tx.exec_many(
+    // What listings said of them. The next listing is compared with the signed place anew.
+    for sql in [
         r#"DELETE FROM "container_role_claims" WHERE container_id = ?1"#,
-        id_rows,
-    )?;
+        r#"DELETE FROM "container_listed_places" WHERE id = ?1"#,
+    ] {
+        let _ = tx.exec_many(sql, id_rows)?;
+    }
     if clear_refuted_roles {
-        let _ = tx.exec_many(
+        for sql in [
             r#"DELETE FROM "container_signed_places" WHERE id = ?1"#,
-            id_rows,
-        )?;
-        let _ = tx.exec_many(
             r#"DELETE FROM "refuted_container_roles" WHERE container_id = ?1"#,
-            id_rows,
-        )?;
+        ] {
+            let _ = tx.exec_many(sql, id_rows)?;
+        }
     }
     Ok(())
 }

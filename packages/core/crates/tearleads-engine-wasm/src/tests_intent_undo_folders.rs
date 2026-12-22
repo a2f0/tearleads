@@ -394,7 +394,7 @@ fn a_cancelled_folder_move_whose_server_parent_is_missing_locally_stays_parked_a
 }
 
 #[test]
-fn a_cancelled_folder_move_with_local_cycle_conflict_stays_parked() {
+fn a_cancelled_folder_move_is_settled_although_its_folder_was_listed_around_the_parent() {
     use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
     let (host, mut state, mut batch) = folder_that_the_server_has_in_team();
     let _ = cancel_moved(&host, &mut state);
@@ -411,12 +411,11 @@ fn a_cancelled_folder_move_with_local_cycle_conflict_stays_parked() {
             .unwrap();
     }
     batch["results"].as_array_mut().unwrap().truncate(1);
-    let (step, next) = answer_the_read_step(&host, &mut state, &batch);
-    assert_parked_for_crawl(&host, next, Some("container_cycle"));
-
-    let listed = listed_under_root(TEAM, "30000000-0000-4000-8000-0000000000a2");
-    settle_cancelled_after_parent_crawl(&host, &mut state, step, &listed, &batch);
+    // The signed path of the folder also says where its parent is.
+    let _ = answer_the_read_step(&host, &mut state, &batch);
     assert_settled_under(&host, TEAM);
+    let team = get_container(&mut HostStoragePort::new(&host), TEAM).unwrap();
+    assert_eq!(team.unwrap().parent_id.as_deref(), Some(ROOT_ID));
 }
 
 #[test]

@@ -3,7 +3,9 @@
 use loro::LoroDoc;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::is_container_binding_superseded;
+use tearleads_client::repos::listed_places::compare_listed_place;
 use tearleads_client::repos::local_sync_notices::record_folders_left_out;
+use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::unused_files::queue_orphan_blob_reclaims;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -56,6 +58,11 @@ fn make_meta_updates(name: &str, icon: Option<&str>) -> (String, String) {
     (upd, encode_version_vector(&doc))
 }
 
+fn texts(values: &[&str]) -> Vec<SqlValue> {
+    let text = |value: &&str| SqlValue::Text((*value).to_owned());
+    values.iter().map(text).collect()
+}
+
 fn exec(db: &mut tearleads_sqlite::NativeSqliteConnection, sql: &str, bindings: Vec<SqlValue>) {
     db.exec(&SqlQuery {
         sql: sql.to_owned(),
@@ -87,34 +94,20 @@ fn seed_containers_and_metadata(db: &mut tearleads_sqlite::NativeSqliteConnectio
         db,
         r#"INSERT INTO "containers" ("id", "parent_id", "organization_id", "display_name", "server_created_at", "local_created_at", "local_updated_at")
            VALUES (?1, NULL, ?2, 'Root', ?3, ?3, ?3), (?4, ?1, ?2, 'Projects', ?3, ?3, ?3)"#,
-        vec![
-            SqlValue::Text(OLD_ROOT.to_owned()),
-            SqlValue::Text(OLD_ORG.to_owned()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-            SqlValue::Text(OLD_CHILD.to_owned()),
-        ],
+        texts(&[OLD_ROOT, OLD_ORG, NOW_ISO, OLD_CHILD]),
     );
     let (meta_upd, meta_vv) = make_meta_updates("Projects", Some("lucide:folder"));
     exec(
         db,
         r#"INSERT INTO "documents" ("app_kind", "local_id", "document_id", "snapshot_end_version", "updated_at")
            VALUES ('container-metadata', ?1, 'meta-srv-1', ?2, ?3)"#,
-        vec![
-            SqlValue::Text(OLD_CHILD.to_owned()),
-            SqlValue::Text(meta_vv.clone()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[OLD_CHILD, &meta_vv, NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "document_history_checkpoints" ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
            VALUES ('container-metadata', ?1, ?2, ?3, 'rev-meta', ?4)"#,
-        vec![
-            SqlValue::Text(OLD_CHILD.to_owned()),
-            SqlValue::Text(meta_upd),
-            SqlValue::Text(meta_vv),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[OLD_CHILD, &meta_upd, &meta_vv, NOW_ISO]),
     );
 }
 
@@ -124,48 +117,31 @@ fn seed_documents_and_attachments(db: &mut tearleads_sqlite::NativeSqliteConnect
         db,
         r#"INSERT INTO "documents" ("app_kind", "local_id", "document_id", "committed_version", "snapshot_end_version", "updated_at")
            VALUES ('documents', 'doc-local-1', 'doc-srv-1', ?1, ?1, ?2)"#,
-        vec![
-            SqlValue::Text(note_vv.clone()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[&note_vv, NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "document_history_checkpoints" ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
            VALUES ('documents', 'doc-local-1', ?1, ?2, 'rev-1', ?3)"#,
-        vec![
-            SqlValue::Text(note_snap),
-            SqlValue::Text(note_vv),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[&note_snap, &note_vv, NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "document_projection" ("local_id", "document_id", "container_id", "organization_id", "document_kind", "title", "updated_at")
            VALUES ('doc-local-1', 'doc-srv-1', ?1, ?2, 'note', 'My Note', ?3)"#,
-        vec![
-            SqlValue::Text(OLD_CHILD.to_owned()),
-            SqlValue::Text(OLD_ORG.to_owned()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[OLD_CHILD, OLD_ORG, NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "document_attachment_blob_projection" ("local_id", "slot_id", "blob_id", "storage_key", "mime_type", "byte_length", "content_sha256", "updated_at")
            VALUES ('doc-local-1', 'slot-live', 'blob-1', 'sk-live', 'image/png', 128, ?1, ?2)"#,
-        vec![
-            SqlValue::Text("a".repeat(64)),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[&"a".repeat(64), NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "document_pending_attachments" ("local_id", "slot_id", "name", "mime_type", "storage_key", "byte_length", "content_sha256", "created_at")
            VALUES ('doc-local-1', 'slot-dropped', 'gone.png', 'image/png', 'sk-dropped', 64, ?1, ?2)"#,
-        vec![
-            SqlValue::Text("b".repeat(64)),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[&"b".repeat(64), NOW_ISO]),
     );
 }
 
@@ -176,62 +152,37 @@ fn seed_self_contact_and_checkpoints(db: &mut tearleads_sqlite::NativeSqliteConn
         db,
         r#"INSERT INTO "documents" ("app_kind", "local_id", "document_id", "snapshot_end_version", "updated_at")
            VALUES ('documents', ?1, NULL, ?2, ?3)"#,
-        vec![
-            SqlValue::Text(sc_local.to_owned()),
-            SqlValue::Text(sc_vv.clone()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[sc_local, &sc_vv, NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "document_history_checkpoints" ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
            VALUES ('documents', ?1, ?2, ?3, 'rev-sc', ?4)"#,
-        vec![
-            SqlValue::Text(sc_local.to_owned()),
-            SqlValue::Text(sc_snap),
-            SqlValue::Text(sc_vv),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[sc_local, &sc_snap, &sc_vv, NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "document_projection" ("local_id", "document_id", "container_id", "organization_id", "document_kind", "title", "updated_at")
            VALUES (?1, NULL, ?2, ?3, 'contact', 'Me', ?4)"#,
-        vec![
-            SqlValue::Text(sc_local.to_owned()),
-            SqlValue::Text(OLD_CHILD.to_owned()),
-            SqlValue::Text(OLD_ORG.to_owned()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[sc_local, OLD_CHILD, OLD_ORG, NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "principal_policy_checkpoints" ("principal_type", "principal_id", "organization_id", "version", "state_hash", "updated_at")
            VALUES ('organization', ?1, ?1, 1, ?2, ?3)"#,
-        vec![
-            SqlValue::Text(OLD_ORG.to_owned()),
-            SqlValue::Text("c".repeat(64)),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[OLD_ORG, &"c".repeat(64), NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "principal_policy_bundles" ("principal_type", "principal_id", "state_hash", "is_current", "current_state_json", "current_payload_json", "current_projection_json", "current_grants_json", "current_member_envelopes_json", "previous_states_json", "updated_at")
            VALUES ('organization', ?1, ?2, 1, '{}', '{}', '[]', '[]', '{}', '[]', ?3)"#,
-        vec![
-            SqlValue::Text(OLD_ORG.to_owned()),
-            SqlValue::Text("c".repeat(64)),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[OLD_ORG, &"c".repeat(64), NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "container_sync_watermarks" ("lane_kind", "lane_id", "updated_at")
            VALUES ('container_parent', 'root', ?1), ('container_documents', ?2, ?1)"#,
-        vec![
-            SqlValue::Text(NOW_ISO.to_owned()),
-            SqlValue::Text(OLD_CHILD.to_owned()),
-        ],
+        texts(&[NOW_ISO, OLD_CHILD]),
     );
 }
 
@@ -263,44 +214,26 @@ fn seed_pre_hydrated_replacement(
         db,
         r#"INSERT INTO "containers" ("id", "parent_id", "organization_id", "display_name", "local_created_at", "local_updated_at")
            VALUES (?1, ?2, ?3, 'Hydrated Projects', ?4, ?4)"#,
-        vec![
-            SqlValue::Text(rep_child.clone()),
-            SqlValue::Text(NEW_ROOT.to_owned()),
-            SqlValue::Text(NEW_ORG.to_owned()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[&rep_child, NEW_ROOT, NEW_ORG, NOW_ISO]),
     );
     let (hyd_snap, hyd_vv) = make_note_snapshot("Hydrated Note", "From device 1", None);
     exec(
         db,
         r#"INSERT INTO "documents" ("app_kind", "local_id", "document_id", "snapshot_end_version", "updated_at")
            VALUES ('documents', 'hyd-local-1', ?1, ?2, ?3)"#,
-        vec![
-            SqlValue::Text(rep_doc.clone()),
-            SqlValue::Text(hyd_vv.clone()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[&rep_doc, &hyd_vv, NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "document_history_checkpoints" ("app_kind", "local_id", "snapshot", "end_version_vector", "revision", "updated_at")
            VALUES ('documents', 'hyd-local-1', ?1, ?2, 'rev-hyd', ?3)"#,
-        vec![
-            SqlValue::Text(hyd_snap),
-            SqlValue::Text(hyd_vv),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[&hyd_snap, &hyd_vv, NOW_ISO]),
     );
     exec(
         db,
         r#"INSERT INTO "document_projection" ("local_id", "document_id", "container_id", "organization_id", "document_kind", "title", "updated_at")
            VALUES ('hyd-local-1', ?1, ?2, ?3, 'note', 'Hydrated Note', ?4)"#,
-        vec![
-            SqlValue::Text(rep_doc),
-            SqlValue::Text(rep_child),
-            SqlValue::Text(NEW_ORG.to_owned()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-        ],
+        texts(&[&rep_doc, &rep_child, NEW_ORG, NOW_ISO]),
     );
 }
 
@@ -322,6 +255,13 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
         ] {
             exec(&mut db, insert, vec![SqlValue::Text(removed.to_owned())]);
         }
+    }
+    let lost_folder = r#"INSERT INTO "container_sync_watermarks" (lane_kind, lane_id, watermark_id) VALUES ('container_organization', 'gone', ?1)"#;
+    let old_org = vec![SqlValue::Text(OLD_ORG.to_owned())];
+    exec(&mut db, lost_folder, old_org);
+    for folder in [OLD_CHILD, "gone", "ctr-elsewhere"] {
+        save_signed_place(&mut db, folder, None, "[]").unwrap();
+        let _ = compare_listed_place(&mut db, folder, Some("listed")).unwrap();
     }
     let mut rng = TestRng(81);
     let secret = Zeroizing::new([0x55_u8; 32]);
@@ -348,8 +288,13 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     assert_eq!(res.queued_container_create_count, 2);
     assert_eq!(res.queued_document_update_count, 3);
     assert_eq!(res.queued_attachment_upload_count, 1);
-    for table in ["container_hydration_tombstones", "container_restorations"] {
-        let left = format!(r#"SELECT group_concat("container_id") AS ids FROM "{table}""#);
+    for (table, id) in [
+        ("container_hydration_tombstones", "container_id"),
+        ("container_restorations", "container_id"),
+        ("container_signed_places", "id"),
+        ("container_listed_places", "id"),
+    ] {
+        let left = format!(r#"SELECT group_concat("{id}") AS ids FROM "{table}""#);
         let left = query_val(&mut db, &left, Vec::new(), "ids");
         assert_eq!(left, SqlValue::Text("ctr-elsewhere".to_owned()), "{table}");
     }

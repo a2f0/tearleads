@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test";
+import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
-import { heldSummary, type SharedDocument } from "../harness/world";
+import {
+  type Folder,
+  heldSummary,
+  type SharedDocument,
+} from "../harness/world";
 import {
   committedLinks,
   moveDocument,
@@ -20,6 +25,12 @@ import {
 } from "./trashPurgePlacement.testUtils";
 
 const setUpTrash = trashWorlds();
+
+type ContainerTree = Awaited<ReturnType<Device["tree"]>>;
+
+function parentOf(tree: ContainerTree, { id }: Folder) {
+  return tree.getSnapshot().nodes.find((node) => node.id === id)?.parentId;
+}
 
 /** A folder in the Trash, and a document that is both in it and in Home. */
 async function setUpLinkedDocument() {
@@ -115,28 +126,31 @@ test("a folder that another device restored keeps its documents", async () => {
   const outer = await world.createFolder(alice, trash, "Outer");
   const inner = await world.createFolder(alice, outer, "Inner");
   const document = await world.createDocument(alice, inner, "restored");
-  const phone = await openPhone(setup, [document]);
-  const release = withholdMoves(phone);
+  // Inner is still in Outer; only its Trash further up is gone. Each attempt has a
+  // phone of its own, since the first head that a phone reads shows it Outer in Home.
+  const attempts = [];
+  for (const purge of [
+    (tree: ContainerTree) => tree.purgeContainer(inner.id),
+    (tree: ContainerTree) => tree.purgeContainer(outer.id),
+    (tree: ContainerTree) => tree.emptyTrash(trash.id),
+  ]) {
+    const phone = await openPhone(setup, [document]);
+    attempts.push({ phone, purge, release: withholdMoves(phone) });
+  }
   await world.moveFolder(alice, outer, home);
 
-  // Inner is still in Outer; only its Trash further up is gone.
-  const tree = await phone.tree();
-  for (const purge of [
-    () => tree.purgeContainer(inner.id),
-    () => tree.purgeContainer(outer.id),
-    () => tree.emptyTrash(trash.id),
-  ]) {
-    expect(await requestsOf(phone, purge)).toEqual({
+  for (const { phone, purge, release } of attempts) {
+    const tree = await phone.tree();
+    expect(parentOf(tree, outer)).toBe(trash.id);
+    expect(await requestsOf(phone, () => purge(tree))).toEqual({
       requests: [HEAD_READ],
       result: false,
     });
+    expect(parentOf(tree, outer)).toBe(home.id);
+    release();
+    expect(await readText(phone, world.documentRef(document))).toBe("restored");
   }
-  release();
-  for (const device of [phone, laptop]) {
-    expect(await readText(device, world.documentRef(document))).toBe(
-      "restored",
-    );
-  }
+  expect(await readText(laptop, world.documentRef(document))).toBe("restored");
   expectNoSecurityIncidents(world);
 }, 240_000);
 
@@ -145,20 +159,28 @@ test("an empty folder that another device restored is not deleted", async () => 
   const { alice, home, laptop, trash, world } = setup;
   const folder = await world.createFolder(alice, trash, "Restored");
   const inner = await world.createFolder(alice, folder, "Inner");
-  const phone = await openPhone(setup, []);
-  await phone.holdFolder(inner.id);
-  withholdMoves(phone);
+  const attempts = [];
+  for (const purge of [
+    (tree: ContainerTree) => tree.purgeContainer(folder.id),
+    (tree: ContainerTree) => tree.emptyTrash(trash.id),
+  ]) {
+    const phone = await openPhone(setup, []);
+    await phone.holdFolder(inner.id);
+    withholdMoves(phone);
+    attempts.push({ phone, purge });
+  }
   await world.moveFolder(alice, folder, home);
 
-  const tree = await phone.tree();
-  expect(await tree.purgeContainer(folder.id)).toBe(false);
-  expect(await tree.emptyTrash(trash.id)).toBe(false);
+  for (const { phone, purge } of attempts) {
+    const tree = await phone.tree();
+    expect(parentOf(tree, folder)).toBe(trash.id);
+    expect(await purge(tree)).toBe(false);
+  }
   const laptopTree = await laptop.tree();
   expect(await laptopTree.refresh()).toBe(true);
-  const { nodes } = laptopTree.getSnapshot();
-  expect(nodes.find(({ id }) => id === folder.id)?.parentId).toBe(home.id);
+  expect(parentOf(laptopTree, folder)).toBe(home.id);
   // The API would delete Inner: it is still below the folder selected here.
-  expect(nodes.find(({ id }) => id === inner.id)?.parentId).toBe(folder.id);
+  expect(parentOf(laptopTree, inner)).toBe(folder.id);
   expectNoSecurityIncidents(world);
 }, 240_000);
 
