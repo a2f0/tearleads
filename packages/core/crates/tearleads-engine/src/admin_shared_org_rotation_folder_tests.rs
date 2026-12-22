@@ -129,6 +129,23 @@ fn a_folder_below_that_names_an_unread_group_is_no_incident() {
     assert!(incidents.is_empty(), "{incidents:?}");
 }
 
+/// Carol changed the folder last, on a tablet that is newer than what Bob's install has
+/// read of her devices. She cannot read the folder above it, which needs a new key.
+#[test]
+fn a_folder_below_that_a_new_device_signed_gets_its_key() {
+    let mut rng = TestRng(137);
+    let mut folders = OrgWithFolders::create(&mut rng);
+    folders.carol_adds_a_tablet(&mut rng);
+    folders.add_folder_that_carol_changed(&mut rng, FOLDER, EditorsMayWrite::InTheFolder);
+    let parent = folders.share_the_parent_with_alice();
+    let mut org = folders.org;
+    org.renew_founders_key(&mut rng);
+
+    let (_, refusals) = org.rotate_what_is_possible(&mut rng);
+    assert_eq!(org.http.renewed_folders, [parent, FOLDER], "{refusals:?}");
+    assert_eq!(org.http.folder_epoch(parent, ALICE), 2);
+}
+
 /// This install knows that `Editors` belongs to another organization, so the
 /// directory and the folder contradict what it verified before — both when
 /// Carol signed the folder (access check) and when Alice signed it

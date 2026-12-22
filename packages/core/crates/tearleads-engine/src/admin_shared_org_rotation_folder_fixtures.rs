@@ -17,7 +17,9 @@ use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ALICE, CAROL, MEMBER_GRP, NOW_ISO, ORG_ID, RosterUser,
 };
+use crate::admin_shared_org_rotation_direct_fixtures::add_a_tablet;
 use crate::admin_shared_org_rotation_fixtures::{ADMIN_GRP, Failure, Member, SharedOrg};
+use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
 use crate::sync::mutations::carried_rekeys::ancestor_projection;
@@ -53,6 +55,9 @@ pub(crate) enum EditorsMayWrite {
 pub(crate) struct OrgWithFolders {
     pub(crate) org: SharedOrg,
     carol: RosterUser,
+    carols_devices: StatefulDeviceChainHttp,
+    /// The device on which she changes folders.
+    carols_signer: UserActor,
     editors: GroupPrincipalPolicyRef,
     members: GroupPrincipalPolicyRef,
     grants: Vec<PrincipalGrantEntry>,
@@ -100,7 +105,7 @@ fn group_ref(
 
 impl OrgWithFolders {
     pub(crate) fn create(rng: &mut TestRng) -> Self {
-        let carol = RosterUser::create(rng, CAROL);
+        let (carol, device) = RosterUser::create_with_device(rng, CAROL);
         let member = Member {
             user: &carol,
             pin: Some(IdentityPinProvenance::Link),
@@ -128,6 +133,8 @@ impl OrgWithFolders {
         org.add_group(rng, &founded);
         Self {
             org,
+            carols_devices: device.chain,
+            carols_signer: actor(&carol),
             carol,
             editors,
             members,
@@ -192,6 +199,14 @@ impl OrgWithFolders {
     pub(crate) fn hide_editors(&mut self) {
         let path = format!("/principals/group/{EDITORS_GRP}/policy");
         self.org.http.fail(&path, Failure::Status(403), usize::MAX);
+    }
+
+    /// Carol adds a tablet and changes folders on it from now on. The server shows her
+    /// devices from before that once.
+    pub(crate) fn carol_adds_a_tablet(&mut self, rng: &mut TestRng) {
+        let ([before, after], tablet) = add_a_tablet(rng, &self.carol, &mut self.carols_devices);
+        self.org.http.replace_devices(CAROL, &before, &after);
+        self.carols_signer = tablet;
     }
 
     /// The folder above the first one is shared with Alice by name, and has the first one in
@@ -259,7 +274,7 @@ impl OrgWithFolders {
         if !carol_changes_it {
             return child.writer_projection;
         }
-        let carol = actor(&self.carol);
+        let carol = &self.carols_signer;
         // Given to her directly, so that nobody here needs the secret key of the group.
         let known_keks = StringMap::from([
             (root.container_key_epoch_id, root.container_kek),

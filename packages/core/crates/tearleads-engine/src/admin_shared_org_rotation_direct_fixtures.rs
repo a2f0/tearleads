@@ -297,6 +297,25 @@ impl SharedOrg {
     }
 }
 
+/// Carol's devices before and after she adds a tablet, and the tablet, which makes folders
+/// for her first key.
+pub(crate) fn add_a_tablet(
+    rng: &mut TestRng,
+    carol: &RosterUser,
+    chain: &mut StatefulDeviceChainHttp,
+) -> ([StatefulDeviceChainHttp; 2], UserActor) {
+    let before = chain.clone();
+    let mut tablet = CarolWithTwoDevices::enroll(rng, carol, chain, "tablet");
+    let (device_id, public_key, secret_key, _) = CarolWithTwoDevices::keys_of(&mut tablet);
+    let mut on_the_tablet = actor(carol);
+    let author = &mut on_the_tablet.author;
+    let own_id = carol.device_id.as_str();
+    author.signer_device_id = author.signer_device_id.replace(own_id, &device_id);
+    author.signer_public_key = public_key;
+    author.signer_secret_key = Zeroizing::new(secret_key);
+    ([before, chain.clone()], on_the_tablet)
+}
+
 /// Carol, who has a phone and a laptop and removes the phone.
 pub(crate) struct CarolWithTwoDevices {
     pub(crate) carol: RosterUser,
@@ -345,22 +364,12 @@ impl CarolWithTwoDevices {
         }
     }
 
-    /// Her devices before and after she adds a tablet, and the tablet, which makes folders
-    /// for her first key.
+    /// [`add_a_tablet`] with the devices that she has now.
     pub(crate) fn add_a_tablet(
         &mut self,
         rng: &mut TestRng,
     ) -> ([StatefulDeviceChainHttp; 2], UserActor) {
-        let before = self.laptop.chain.clone();
-        let mut tablet = Self::enroll(rng, &self.carol, &mut self.laptop.chain, "tablet");
-        let (device_id, public_key, secret_key, _) = Self::keys_of(&mut tablet);
-        let mut on_the_tablet = actor(&self.carol);
-        let author = &mut on_the_tablet.author;
-        let own_id = &self.carol.device_id;
-        author.signer_device_id = author.signer_device_id.replace(own_id.as_str(), &device_id);
-        author.signer_public_key = public_key;
-        author.signer_secret_key = Zeroizing::new(secret_key);
-        ([before, self.laptop.chain.clone()], on_the_tablet)
+        add_a_tablet(rng, &self.carol, &mut self.laptop.chain)
     }
 
     /// An organization that she is in. Bob's install has verified her through a link.
