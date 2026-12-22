@@ -33,6 +33,9 @@ mod identity_tests;
 #[path = "folder_key_link_access_tests.rs"]
 mod link_access_tests;
 #[cfg(test)]
+#[path = "folder_key_link_group_tests.rs"]
+mod link_group_tests;
+#[cfg(test)]
 #[path = "folder_key_move_tests.rs"]
 mod move_tests;
 #[cfg(test)]
