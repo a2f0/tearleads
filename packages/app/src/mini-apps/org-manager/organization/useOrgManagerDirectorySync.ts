@@ -1,4 +1,7 @@
-import type { Tearleads } from "@tearleads/client-sdk";
+import type {
+  OrganizationDirectoryAndGroups,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import {
   type Dispatch,
   type SetStateAction,
@@ -17,9 +20,11 @@ import {
   initialDirectoryCatchUp,
   transitionDirectoryCatchUp,
 } from "./directoryCatchUpMachine";
+import { useOrgManagerGroupNameRetry } from "./useOrgManagerGroupNameRetry";
 
 interface OrgManagerDirectorySyncInput {
   readonly canLoadAuthenticatedOrgData: boolean;
+  readonly groups: OrganizationDirectoryAndGroups["groups"];
   readonly organizationId: string | null;
   readonly mutating: boolean;
   readonly online: boolean;
@@ -179,6 +184,20 @@ export function useOrgManagerDirectorySync(
     catchUpAwaiting: catchUp.status === "awaiting",
     mutating: input.mutating,
     refreshDirectoryAndGroupsRef,
+  });
+
+  useOrgManagerGroupNameRetry({
+    engineClient: input.canLoadAuthenticatedOrgData ? engineClient : null,
+    groups: input.groups,
+    // As for a new engine revision: this pass must not end the remote one.
+    paused: input.mutating || catchUp.status === "awaiting",
+    readAgain: () =>
+      void refreshDirectoryAndGroupsRef.current({
+        clearError: false,
+        localOnly: true,
+        manageLoading: false,
+      }),
+    scopeKey: input.scopeKey,
   });
 
   const remoteReadyRef = useRef(false);

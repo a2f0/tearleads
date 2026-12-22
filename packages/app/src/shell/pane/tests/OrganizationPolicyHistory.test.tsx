@@ -40,8 +40,8 @@ async function openSection(pane: HTMLElement, name: string) {
   await click(within(pane).getAllByRole("button", { name })[0]);
 }
 
-/** Opens the page of a built-in group, or of the only one that is not. */
-async function openGroup(pane: HTMLElement, status: "Built-in" | "Custom") {
+/** Opens a group's page from the list, once the list shows its name. */
+async function openGroup(pane: HTMLElement, name: string) {
   await openSection(pane, "Groups");
   const row = await waitFor(
     () => {
@@ -49,13 +49,8 @@ async function openGroup(pane: HTMLElement, status: "Built-in" | "Custom") {
       const found = within(table)
         .getAllByRole("row")
         .slice(1)
-        .find(
-          (candidate) =>
-            (within(candidate).queryByText("Built-in")
-              ? "Built-in"
-              : "Custom") === status,
-        );
-      if (!found) throw new Error(`Expected a ${status} group.`);
+        .find((candidate) => within(candidate).queryByText(name));
+      if (!found) throw new Error(`Expected the group ${name}.`);
       return found;
     },
     { timeout: 20_000 },
@@ -89,7 +84,7 @@ test(
     expect(within(pane).getByText("Group created: Admins")).toBeTruthy();
     expect(within(pane).getAllByText(/^Group created: /u)).toHaveLength(2);
 
-    await openGroup(pane, "Built-in");
+    await openGroup(pane, "Admins");
     await readHistory(pane, 1);
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
@@ -122,7 +117,7 @@ test(
     expect(within(recovered).getByText("Version 1")).toBeTruthy();
 
     // Team's states cite Admins.
-    await openGroup(recovered, "Custom");
+    await openGroup(recovered, "Team");
     await readHistory(recovered, 1);
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,

@@ -50,22 +50,33 @@ function nextGroupNameRetry(
   }
 }
 
-/** Calls `read` when names are due and the page is visible, until `stop`. */
-export function createGroupNameRetry(read: () => void): {
+export interface GroupNameRetry {
+  /** Reads what is due, once `isPaused` has stopped holding it back. */
+  readonly resume: () => void;
   readonly send: (event: GroupNameRetryEvent) => void;
   readonly stop: () => void;
-} {
+}
+
+/**
+ * Calls `read` when names are due, the page is visible and `isPaused` does not
+ * hold it back, until `stop`.
+ */
+export function createGroupNameRetry(
+  read: () => void,
+  isPaused: () => boolean = () => false,
+): GroupNameRetry {
   let state = INITIAL_GROUP_NAME_RETRY;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const readIfDue = () => {
     clearTimeout(timer);
-    if (state.status !== "due" || document.hidden) return;
+    if (state.status !== "due" || document.hidden || isPaused()) return;
     const waitMs = state.retryAt - Date.now();
     if (waitMs > 0) timer = setTimeout(readIfDue, waitMs);
     else read();
   };
   document.addEventListener("visibilitychange", readIfDue);
   return {
+    resume: readIfDue,
     send: (event) => {
       state = nextGroupNameRetry(state, event);
       readIfDue();

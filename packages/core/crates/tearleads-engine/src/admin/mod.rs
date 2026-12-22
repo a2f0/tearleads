@@ -65,6 +65,7 @@ pub mod policy_history_directory;
 /// Organization display policy history, directory payload hash verification, and diffs.
 pub mod policy_history_org;
 mod policy_history_page;
+mod policy_history_page_held;
 /// Resumable read of one page of policy history for display.
 pub mod policy_history_page_step;
 pub(crate) mod policy_history_persist;

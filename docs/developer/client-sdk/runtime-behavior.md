@@ -255,7 +255,9 @@ current organization members, including non-admin members.
 
 `OrganizationPolicyHistoryEntry.groupChanges` describes group creation,
 deletion, membership, grants, and key rotation; `null` means the server gave no
-answer about the groups. The exported
+answer about the groups. The server keeps the own history of a deleted group to
+itself. If a page needs it, the `changes` and `grantChanges` of that group are
+`null`, and the other groups on the page keep theirs. The exported
 [`OrganizationPolicyGroupChange`](../../../packages/client-sdk/src/workflows/organizations/policyHistory/policyHistoryTypes.ts)
 and `OrganizationPolicyGrantChange` types describe those details. They are
 derived on every read and not persisted; only the verified group histories behind

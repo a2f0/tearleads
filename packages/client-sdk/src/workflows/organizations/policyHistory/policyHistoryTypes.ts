@@ -69,6 +69,8 @@ export interface OrganizationPolicyGroupChange {
   readonly version: number;
   readonly previousKeyEpoch: number | null;
   readonly keyEpoch: number;
-  readonly changes: OrganizationPrincipalMemberChange[];
-  readonly grantChanges: OrganizationPolicyGrantChange[];
+  /** Null if the group was deleted and the server withholds its history. */
+  readonly changes: OrganizationPrincipalMemberChange[] | null;
+  /** Null together with `changes`. */
+  readonly grantChanges: OrganizationPolicyGrantChange[] | null;
 }

@@ -18,7 +18,7 @@ use crate::sync::SyncError;
 use crate::sync::verified_read::is_rollback_refusal;
 use crate::test_support::TempTestDir;
 
-fn versions(page: &Value) -> Vec<u64> {
+pub(crate) fn versions(page: &Value) -> Vec<u64> {
     let entries = page["entries"].as_array().unwrap();
     entries
         .iter()
@@ -26,7 +26,7 @@ fn versions(page: &Value) -> Vec<u64> {
         .collect()
 }
 
-fn group_change<'a>(entry: &'a Value, group_id: &str) -> &'a Value {
+pub(crate) fn group_change<'a>(entry: &'a Value, group_id: &str) -> &'a Value {
     let changes = entry["groupChanges"].as_array().unwrap();
     changes
         .iter()
@@ -387,25 +387,6 @@ fn a_head_that_the_organization_does_not_know_is_refused() {
             .contains("conflicts with the organization's policy"),
         "{refused}"
     );
-}
-
-#[test]
-fn a_deleted_group_past_its_cited_head_leaves_out_group_details() {
-    let mut world = World::with_team();
-    world.commit("delete", &GroupCommitChange::Delete);
-    let mut server = world.server();
-    let dir = TempTestDir::new("history-page-deleted");
-    let mut device = new_device(&dir);
-    server.sync_checkpoint(&mut device, TEAM);
-
-    // This page names Team from before that checkpoint, and the server answers
-    // for a deleted group only up to the heads that a page names.
-    let page = server.read(&mut device, world.read(Some(4))).unwrap();
-    assert!(server.asked.last().unwrap().contains(TEAM));
-    assert_eq!(versions(&page), [3, 2, 1]);
-    for entry in page["entries"].as_array().unwrap() {
-        assert_eq!(entry["groupChanges"], Value::Null);
-    }
 }
 
 #[test]

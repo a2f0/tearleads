@@ -289,6 +289,7 @@ export {
 export { commitEngineGroupContainerGrant } from "./org/engineGroupGrantCommit";
 export {
   cacheEngineCustomGroupName,
+  engineGroupNameRetryDelay,
   hydrateEngineCustomGroupNames,
 } from "./org/engineGroupNameHydration";
 export { listEngineLocalOrganizations } from "./org/engineLocalOrganizations";
