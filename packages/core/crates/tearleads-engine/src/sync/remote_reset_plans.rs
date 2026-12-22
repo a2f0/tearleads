@@ -4,6 +4,7 @@
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::typed_places::keep_places_of_all_unsent_work;
+use tearleads_client::repos::unused_files::write_row_naming_file;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -391,13 +392,14 @@ where
         let target_local_id = effective_doc_targets
             .and_then(|m| m.get(&att.local_id))
             .map_or(att.local_id.as_str(), String::as_str);
-        tx.exec(&SqlQuery {
-            sql: r#"INSERT OR IGNORE INTO "document_pending_attachments"
-                    ("local_id", "slot_id", "name", "mime_type", "storage_key",
-                     "byte_length", "content_sha256", "created_at")
-                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#
-                .to_owned(),
-            bindings: vec![
+        write_row_naming_file(
+            tx,
+            &att.storage_key,
+            r#"INSERT OR IGNORE INTO "document_pending_attachments"
+               ("local_id", "slot_id", "name", "mime_type", "storage_key",
+                "byte_length", "content_sha256", "created_at")
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            vec![
                 SqlValue::Text(target_local_id.to_owned()),
                 SqlValue::Text(att.slot_id.clone()),
                 SqlValue::Text(att.name.clone()),
@@ -409,7 +411,7 @@ where
                 SqlValue::Text(att.content_sha256.clone()),
                 SqlValue::Text(now_iso.to_owned()),
             ],
-        })?;
+        )?;
         tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "document_attachment_blob_projection"
                     WHERE "local_id" = ?1 AND "slot_id" = ?2"#

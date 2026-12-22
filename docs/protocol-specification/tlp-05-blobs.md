@@ -240,8 +240,8 @@ replace a slot, binds and detaches carry `documentVersionVector` (and optional
   ciphertext, and decrypted plaintext against the current authenticated
   document entry before committing inside a guarded SQLite transaction (while
   document intent is current and the durable slot still names the observed
-  copy; replaced bytes enter the orphan reclaim queue). An older valid binding
-  with different content **MUST** remain unavailable and **MUST NOT** replace
+  copy; the replaced file is deleted unless another row names it). An older valid
+  binding with different content **MUST** remain unavailable and **MUST NOT** replace
   bytes already held locally; a digest mismatch alone is not tampering evidence
   because a newer document edit may arrive before its blob upload.
 

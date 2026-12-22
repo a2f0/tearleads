@@ -19,9 +19,9 @@ afterwards. **Read** means it comes from the code alone.
 - Six losses matter for security. Folder listings are believed without a
   signature ([1](#1-folder-listings-are-believed)), also about which folder is
   Trash ([14](#14-the-listing-says-which-folder-is-trash)). With the same
-  listings a dishonest server can put a folder back into an organization it left
+  listings a dishonest server could put a folder back into an organization it left
   ([17](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again)),
-  or bring back a folder the user lost (18, fixed since).
+  or bring back a folder the user lost (18), both fixed since.
   Removed devices keep their keys
   ([2](#2-nothing-rotates-keys-after-a-device-removal)). Nobody checks who
   signed a leave request ([16](#16-leave-requests-are-not-checked)).
@@ -52,12 +52,12 @@ afterwards. **Read** means it comes from the code alone.
 | 9 | Trying a failed device enrolment again | Run | Fixed by B7d |
 | 10 | Telling the app that billing blocks sync | Run | Fixed by B11 |
 | 11 | Leaving rejected updates out of attribution | Run | Fixed by B13 |
-| 12 | Deleting attachment bytes nothing names | Read | B14 |
+| 12 | Deleting attachment bytes nothing names | Run | Fixed by B14, with [limits](../../sync/orphan-and-container-recovery.md#attachment-files-that-nothing-uses) |
 | 13 | Smaller ones | Read | see the entry, and [three more](engine-uncalled-functions.md#found-while-commands-were-removed) |
 | 14 | Checking a listed folder's role and name | Run | Fixed by B17, except for a false role stored before it |
 | 15 | Checking a listed folder's access level | Read | none yet; B12 leaves it out on purpose |
 | 16 | Checking a leave request | Run for an old request, read for a made-up one | B18 |
-| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Read | Team B, after B17 |
+| 17 | [Refusing a folder in an organization it left](engine-uncalled-functions.md#an-organization-that-a-folder-left-can-list-it-again) | Run | Fixed: such a row is dropped |
 | 18 | Checking a folder that comes back | Read | Fixed: [its signed state decides](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences) |
 | 19 | [Isolating a document that crashes the app](engine-uncalled-functions.md#a-document-that-crashes-the-app-is-opened-again-and-again) | Read | none, listed only |
 | 20 | Restoring a store subscription | Read | Fixed by B19 |
@@ -315,17 +315,16 @@ reported `voidUpdateCount: 0`.
 
 ### 12. Attachment bytes stay after their document is gone
 
-Before, a queue and a daily sweep deleted attachment files that no document
-named. The queue still has one writer, Rebuild Sync State
-([`remote_reset_clear.rs:173`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)),
-and no reader. The encrypted file stays on the device until log-out when somebody
-else purges the document, when a folder is deleted with its documents, when a
-duplicate is adopted, and when an attachment is removed. Deleting a document
-yourself does remove its files. A dishonest server gains nothing.
-[TLP-05](../../protocol-specification/tlp-05-blobs.md) still promises the queue.
+**Fixed** (B14): the engine deletes queued files while it is idle
+([`sync_unused_files.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_unused_files.rs)).
+Queued are a document's downloaded files when sync deletes its local copy, and a
+new file until an edit attaches it. A replaced, removed or given-up file can be
+the only copy that a document's history can restore, so it stays, with
+[some others](../../sync/orphan-and-container-recovery.md#attachment-files-that-nothing-uses).
 
-**Fix:** drain the queue in the engine, and queue the file wherever rows that
-name it are deleted.
+Before (`5eb6eb47f`), nothing read the queue. The encrypted file stayed until
+log-out when somebody else purged the document, when a folder was deleted with
+its documents, and when a duplicate was adopted.
 
 ### 13. Smaller ones
 
@@ -336,7 +335,7 @@ name it are deleted.
 | The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
 | Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | Read it from the engine |
 | The names of custom groups while offline. They are kept in memory only ([`engineGroupNameHydration.ts:22`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts)), and `save_org_group_display_names` ([`org_read_model.rs:241`](../../../packages/core/crates/tearleads-client/src/repos/org_read_model.rs)) has no caller | After a restart without a network, the group is called "Group name unavailable" | Save the names. Team B, late |
-| Linking a stored file to its imported document. The app writes the bytes first and attaches them in a second step ([`engineDocumentStoreOps.ts:68`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreOps.ts)), and nothing records in between which document they belong to. The document itself, which used to stay unsent, now goes out after two minutes ([`held_births.rs`](../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)) | If the app closes between the two steps, the document arrives without its file, and nothing says so. The user's own file is untouched and can be imported again. The stored bytes stay on the device for good | Record the document and the key before the bytes are written, and say in the document that it has no file |
+| Linking a stored file to its imported document. The app writes the bytes first and attaches them in a second step ([`engineDocumentStoreOps.ts:68`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreOps.ts)), and nothing records in between which document they belong to. The document itself, which used to stay unsent, now goes out after two minutes ([`held_births.rs`](../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)) | If the app closes between the two steps, the document arrives without its file, and nothing says so. The user's own file is untouched and can be imported again. The next session deletes the stored bytes (entry 12) | Record the document and the key before the bytes are written, and say in the document that it has no file |
 | Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. [The list](engine-uncalled-functions.md#folders-below-a-changed-folder-are-not-signed-again) has each place | Nothing. A dishonest server can show the older evidence beside those folders for longer | Team A. Call `recite_held_pinned_descendants` there too |
 | Wiping a database that cannot be decrypted. #3970 removed this on purpose | The open fails and shows an error | Correct [the Sentry runbook](../operations/sentry.md), which still describes the wipe |
 

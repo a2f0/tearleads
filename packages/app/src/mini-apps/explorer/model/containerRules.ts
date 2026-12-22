@@ -1,3 +1,4 @@
+import { isContainerUnderTrash } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import {
   type BuiltInSystemContainer,
   CONTACTS_CONTAINER_NAME,
@@ -211,6 +212,43 @@ export function canRenameContainerByRules(
   container: ContainerRulesNode | undefined,
 ): boolean {
   return allowedByContainerRule(context, container, "protectFromRename");
+}
+
+// "Delete Forever" is offered for a user folder that has been moved into
+// trash (the root or a subfolder of it). The trash folder itself is a system
+// container and is excluded by the system-slot guard, leaving only the user
+// folders nested under trash — which is exactly what should be purgeable. A
+// non-empty folder is still purgeable (the cascade tears it down), so there
+// is no has-children gate here. The menu and its confirmation dialog both ask
+// this, since the folder can leave trash in between.
+export function canPurgeContainerByRules(
+  context: ExplorerContainerRulesContext,
+  nodes: ReadonlyArray<ContainerNode>,
+  container: ContainerNode | undefined,
+): boolean {
+  return (
+    container !== undefined &&
+    container.parentId !== null &&
+    (container.systemSlot ?? null) === null &&
+    canAdminContainerNode(container) &&
+    isContainerUnderTrash(nodes, container.id, context)
+  );
+}
+
+// Bulk emptying permanently purges containers and documents, which requires
+// admin access on the active organization's Trash.
+export function canEmptyTrashContainerByRules(
+  context: ExplorerContainerRulesContext,
+  container: ContainerNode | undefined,
+): boolean {
+  return (
+    container !== undefined &&
+    (!container.organizationId ||
+      container.organizationId === context.currentOrganizationId) &&
+    context.trashSystemSlot !== null &&
+    container.systemSlot === context.trashSystemSlot &&
+    canAdminContainerNode(container)
+  );
 }
 
 // Files may be uploaded into a container unless it is a protected system folder

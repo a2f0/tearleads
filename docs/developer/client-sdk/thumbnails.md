@@ -72,7 +72,8 @@ already drawn are kept and still read. A source the renderer refuses, or
 whose type gets no thumbnail, is recorded as unrenderable and not tried again;
 a renderer or store that throws leaves no record, so the next pass tries
 again.
-Reclaiming an orphaned attachment deletes its thumbnails with it.
+They stay on the device until log-out, also when the engine deletes the
+attachment as [a file that nothing uses](../../sync/orphan-and-container-recovery.md#attachment-files-that-nothing-uses).
 
 ## Logs and profiling
 

@@ -6,6 +6,18 @@ use crate::crdt::document_shape::DocumentAttachment;
 use super::super::step_machine_attach_security_tests::seed_loro_doc;
 use super::*;
 
+/// Recovers `bytes`, which `label.pdf` had in the slot of the note.
+pub(super) fn recovery_of_label(bytes: &[u8]) -> RecoverDetachedAttachmentsStepMachine {
+    let slot = RecoverDetachedTargetSlot {
+        slot_id: "slot-1".to_owned(),
+        name: "label.pdf".to_owned(),
+        mime_type: None,
+        byte_length: u64::try_from(bytes.len()).unwrap(),
+        content_sha256: hex_lower(&sha256_bytes(bytes)),
+    };
+    RecoverDetachedAttachmentsStepMachine::new("local-1", "doc-1", vec![slot])
+}
+
 #[test]
 fn a_replaced_file_is_fetched_and_the_rows_of_the_newer_one_stay() {
     let mut h = RecoveryHarness::new(0x44);
@@ -37,17 +49,7 @@ fn a_replaced_file_is_fetched_and_the_rows_of_the_newer_one_stay() {
     upsert_attachment_blob_projection(&mut h.db, &newer).unwrap();
     let old_key = format!("blob-local-{old_sha}");
     h.blobs.write_blob(&old_key, old).unwrap();
-    let mut machine = RecoverDetachedAttachmentsStepMachine::new(
-        "local-1",
-        "doc-1",
-        vec![RecoverDetachedTargetSlot {
-            slot_id: "slot-1".to_owned(),
-            name: "label.pdf".to_owned(),
-            mime_type: None,
-            byte_length: u64::try_from(old.len()).unwrap(),
-            content_sha256: old_sha,
-        }],
-    );
+    let mut machine = recovery_of_label(old);
 
     let res = h
         .drive(&mut machine, |req| {

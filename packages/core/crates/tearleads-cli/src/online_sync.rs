@@ -161,14 +161,19 @@ where
 
     let Some(include_blobs) = params.mode.backup_include_blobs() else {
         return Ok(OnlineSyncSummary {
-            organization_count: bootstrap.synced_org_count,
+            organization_count: bootstrap.synced_org_ids.len(),
             container_count: bootstrap.verified_containers.len(),
-            document_count: 0,
-            hydrated_blob_count: 0,
             skipped_paused_organization_ids: selected.skipped_paused_organization_ids,
             refused_items: normalize_refused_items(bootstrap.refused_items),
+            ..OnlineSyncSummary::default()
         });
     };
+
+    check_deadline(deadline, "checking recorded deletions")?;
+    let (session, org_ids) = (&mut bootstrap.session, &bootstrap.synced_org_ids);
+    tracer.span("check recorded deletions", || {
+        session.check_doubtful_deletions(store.db_mut(), client, rng, org_ids, params.now_iso)
+    })?;
 
     check_deadline(deadline, "discovering documents")?;
     let discovered = tracer.span("discover documents", || {
@@ -220,7 +225,7 @@ where
     refused_items.extend(doc_out.refused_items);
 
     Ok(OnlineSyncSummary {
-        organization_count: bootstrap.synced_org_count,
+        organization_count: bootstrap.synced_org_ids.len(),
         container_count: bootstrap.verified_containers.len(),
         document_count: doc_out.synced_docs,
         hydrated_blob_count: doc_out.hydrated_blobs,
@@ -241,7 +246,7 @@ struct BootstrapContainersInput<'a> {
 struct BootstrapContainersOutcome {
     session: CliSyncSession,
     verified_containers: Vec<ContainerRecord>,
-    synced_org_count: usize,
+    synced_org_ids: BTreeSet<String>,
     refused_items: Vec<RefusedSyncItem>,
 }
 
@@ -309,7 +314,7 @@ where
         return Ok(BootstrapContainersOutcome {
             session,
             verified_containers: Vec::new(),
-            synced_org_count: 0,
+            synced_org_ids: target_org_ids,
             refused_items,
         });
     }
@@ -354,7 +359,7 @@ where
     Ok(BootstrapContainersOutcome {
         session,
         verified_containers,
-        synced_org_count: target_org_ids.len(),
+        synced_org_ids: target_org_ids,
         refused_items,
     })
 }

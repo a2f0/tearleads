@@ -17,6 +17,7 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
+use crate::sync_background::UnusedFilesSchedule;
 use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
@@ -108,9 +109,10 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) cancelled_workflow_results: Vec<Value>,
     /// Standing of the installed session and its automatic replacement.
     pub(crate) session_renewal: SessionRenewal,
-    /// Once-per-launch refused-folder-move wake state for this session lifetime
-    /// (reset on logout so a fresh sign-in wakes once).
+    /// Reset on logout, so that a fresh sign-in wakes once.
     pub(crate) launch_move_wake: LaunchMoveWakeState,
+    /// When unused attachment files are deleted next.
+    pub(crate) unused_files: UnusedFilesSchedule,
 }
 
 impl WasmSyncRuntime {
@@ -150,6 +152,7 @@ impl WasmSyncRuntime {
             cancelled_workflow_results: Vec::new(),
             session_renewal: SessionRenewal::default(),
             launch_move_wake: LaunchMoveWakeState::Pending,
+            unused_files: UnusedFilesSchedule::default(),
         }
     }
 

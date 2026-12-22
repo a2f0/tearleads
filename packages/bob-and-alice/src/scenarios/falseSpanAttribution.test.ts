@@ -11,7 +11,12 @@ import {
   encodeVersionVectorCounters,
   mergeVersionVectors,
 } from "../harness/versionVectors";
-import { type SharedDocument, type User, World } from "../harness/world";
+import {
+  primary,
+  type SharedDocument,
+  type User,
+  World,
+} from "../harness/world";
 
 // The scenario moves the clock two minutes on with `setSystemTime` and
 // checks what the engine then dates. The WASM host reads `Date.now()`;
@@ -202,6 +207,10 @@ test("a reader credits no void update with another writer's later edit", async (
         status === 409 && errorCode === "document_sync_peer_owned",
     ),
   ).toBe(true);
+  // Her device keeps trying. Once Bob's other device has committed the claimed
+  // operations, any writer may assert them again, so the API would store her
+  // update after all, as a second void one.
+  primary(alice).setOnline(false);
 
   // Bob's other device, on its own peer, makes the same claim. The API
   // stores it, since Bob owns the peer, and every reader voids it.

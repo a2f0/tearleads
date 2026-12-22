@@ -82,12 +82,11 @@ async function settle(page: Page): Promise<void> {
 }
 
 /** The view's list frame, once its headings are on screen. */
-async function openList(
+async function shownList(
   page: Page,
   host: Host,
   view: ListView,
 ): Promise<Locator> {
-  await page.goto(`/app/${view.route}`);
   const scope =
     host === "window"
       ? page
@@ -103,15 +102,17 @@ async function openList(
   return frame;
 }
 
-function measureList(frame: Locator, host: Host): Promise<ListFit> {
+/** Measures the list, or returns null if the view took it off the page meanwhile. */
+function readList(frame: Locator, host: Host): Promise<ListFit | null> {
   return frame.evaluate(
     (element, { probeInset, surfaceSelector }) => {
       const surface = element.closest(surfaceSelector);
       const root = element.closest(".mini-app-root");
       const heading = element.querySelector("thead tr");
       const leading = heading?.firstElementChild;
-      if (!surface || !root || !heading || !leading) {
-        throw new Error("Expected a framed list with headings in a mini-app.");
+      if (!element.isConnected || !heading || !leading) return null;
+      if (!surface || !root) {
+        throw new Error("Expected a framed list in a mini-app.");
       }
       let overflow = element.scrollWidth - element.clientWidth;
       for (
@@ -152,6 +153,24 @@ function measureList(frame: Locator, host: Host): Promise<ListFit> {
   );
 }
 
+/*
+ * A view that is still loading can draw its list anew after the headings were
+ * seen, so a list that is gone by the time it is measured is waited for again.
+ * The test's own timeout ends this.
+ */
+async function measureList(
+  page: Page,
+  host: Host,
+  view: ListView,
+): Promise<ListFit> {
+  await page.goto(`/app/${view.route}`);
+  let fit: ListFit | null = null;
+  while (!fit) {
+    fit = await readList(await shownList(page, host, view), host);
+  }
+  return fit;
+}
+
 for (const host of ["tablet", "phone", "window"] as const) {
   test(`view lists run to the edges in the ${host} layout`, async ({
     page,
@@ -170,7 +189,7 @@ for (const host of ["tablet", "phone", "window"] as const) {
     }
 
     for (const view of VIEWS) {
-      const fit = await measureList(await openList(page, host, view), host);
+      const fit = await measureList(page, host, view);
       const label = `${view.route} (${host})`;
       expect(fit.headingLeft, label).toBeCloseTo(fit.surfaceLeft, 0);
       expect(fit.headingRight, label).toBeCloseTo(fit.surfaceRight, 0);

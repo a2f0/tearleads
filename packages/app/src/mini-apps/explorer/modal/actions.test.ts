@@ -1,18 +1,28 @@
 import { expect, test } from "bun:test";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
+import { createExplorerContainerRulesContext } from "../model/containerRules";
 import {
   type ExplorerModalSubmitParams,
   submitExplorerModalAction,
 } from "./actions";
 
 const containerNode: ContainerNode = {
+  effectiveAccessLevel: "admin",
   id: "container-1",
   kind: "container",
   name: "Container",
   organizationId: "organization-1",
-  parentId: "root-container",
+  parentId: "trash-container",
   syncState: syncedContainerDocumentObjectSyncState,
+};
+
+const trashNode: ContainerNode = {
+  ...containerNode,
+  id: "trash-container",
+  name: "Trash",
+  parentId: "root-container",
+  systemSlot: "trash-slot",
 };
 
 function createDeferred<T>() {
@@ -38,12 +48,19 @@ function createSubmitParams(
     modalState: null,
     moveContainer: async () => null,
     moveDocument: async () => null,
-    nodes: [containerNode],
+    nodes: [trashNode, containerNode],
     online: true,
     peerUserId: null,
     startContainerPurge: () => undefined,
     startEmptyTrash: () => undefined,
     renameContainer: async () => null,
+    rulesContext: createExplorerContainerRulesContext({
+      contactsContainerId: null,
+      contactsSystemSlot: null,
+      currentOrganizationId: "organization-1",
+      selfContactIdentity: { status: "pending" },
+      trashSystemSlot: "trash-slot",
+    }),
     setBackgroundActionError: () => undefined,
     setModalError: () => undefined,
     setSelectedId: () => undefined,
@@ -139,7 +156,7 @@ test("purge modal navigates to the parent, hands off to the purge run, and close
   // run (which owns the progress + cancel modal), then closes — it no longer
   // awaits the purge itself.
   expect(calls).toEqual([
-    "select:root-container",
+    "select:trash-container",
     "purge:container-1",
     "clear",
   ]);

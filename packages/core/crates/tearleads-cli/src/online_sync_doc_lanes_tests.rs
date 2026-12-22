@@ -7,22 +7,10 @@ use tearleads_client::repos::checkpoints::{
     get_document_purge_checkpoint, record_document_purge_checkpoint,
 };
 use tearleads_client::repos::containers::upsert_container;
-use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
-    advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
-};
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::identity::derive_identity_key_pairs;
-use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_engine::admin::policy_mutations::{
-    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalSigner, build_initial_group_policy,
-    build_initial_organization_policy, build_projection_member,
-};
-use tearleads_engine::admin::policy_types::MemberEncryptionTarget;
+use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::fetch_and_pin_user_identity;
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, hex_lower};
+use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
@@ -35,8 +23,9 @@ use crate::online_sync_lanes_tests::{
     test_container_record,
 };
 use crate::online_sync_mock_crypto::{
-    BuiltContainer, CTR_ROOT, CryptoFixture, NOW, ORG_PERSONAL, USER_ID, build_container,
+    BuiltContainer, CTR_ROOT, CryptoFixture, NOW, ORG_PERSONAL, build_container,
 };
+use crate::online_sync_mock_policy::self_founded_org_policy_response;
 use crate::online_sync_refusals::is_item_verification_refusal;
 
 fn setup_root_session(
@@ -293,113 +282,6 @@ fn sibling_warmup_failure_after_peer_commit_retries_primary_alone() -> Result<()
     Ok(())
 }
 
-fn self_founded_org_policy_response(
-    store: &mut NativeAccountStore,
-    fill: u8,
-    fx: &CryptoFixture,
-) -> Result<Value, CliError> {
-    let api = "https://api.example.test";
-    let keys = derive_identity_key_pairs(&[fill; 32])?;
-    let rec_fp = hex_lower(&sha256_bytes(&keys.encapsulation_public_key));
-    let _ = upsert_trusted_user_identity_pin(
-        store.db_mut(),
-        &TrustedUserIdentityPin {
-            identity_trust_domain: api.to_owned(),
-            user_id: USER_ID.to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&keys.signing_public_key),
-            signing_key_fingerprint: fx.root_sign_fp.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&keys.encapsulation_public_key),
-            encapsulation_key_fingerprint: rec_fp.clone(),
-            first_seen_at: NOW.to_owned(),
-            provenance: IdentityPinProvenance::SelfPin,
-        },
-    )?;
-    let _ = advance_user_device_chain_checkpoint(
-        store.db_mut(),
-        &UserDeviceChainCheckpoint {
-            identity_trust_domain: api.to_owned(),
-            user_id: USER_ID.to_owned(),
-            root_signing_key_fingerprint: fx.root_sign_fp.clone(),
-            root_recovery_key_fingerprint: rec_fp,
-            version: 1,
-            state_hash: fx.device_state_hash.clone(),
-            updated_at: NOW.to_owned(),
-        },
-    )?;
-    let signer = PrincipalSigner {
-        user_id: USER_ID,
-        device_id: "root",
-        signing_public_key: &keys.signing_public_key,
-        signing_secret_key: &keys.signing_secret_key,
-        checkpoints: RecipientCheckpoints::load_with_identities(store.db_mut())?,
-    };
-    let member = build_projection_member(
-        api,
-        USER_ID,
-        "admin",
-        &keys.signing_public_key,
-        &keys.encapsulation_public_key,
-    )?;
-    let target = MemberEncryptionTarget {
-        user_id: USER_ID.to_owned(),
-        user_device_state_hash: fx.device_state_hash.clone(),
-        user_key_epoch: 1,
-        public_key: fx.user_enc_pk.clone(),
-    };
-    let mut rng = NativeRng;
-    let [admins, members] =
-        ["dddddddd", "eeeeeeee"].map(|id| format!("{id}-dddd-4ddd-8ddd-dddddddddddd"));
-    let group_heads = [&admins, &members].map(|group_id| {
-        let input = InitialGroupPolicyInput {
-            group_id,
-            payload_ciphertext: "ct-sys",
-            initial_projection: std::slice::from_ref(&member),
-            initial_member_targets: std::slice::from_ref(&target),
-            initial_grants: &[],
-            external_authority: None,
-            signed_at: NOW,
-        };
-        build_initial_group_policy(&mut rng, &signer, &input)
-            .unwrap()
-            .head
-    });
-    let policy = build_initial_organization_policy(
-        &mut rng,
-        &signer,
-        &InitialOrgPolicyInput {
-            organization_id: ORG_PERSONAL,
-            admin_group_id: &admins,
-            member_group_id: &members,
-            group_heads: &group_heads,
-            founder_projection: &member,
-            founder_target: &target,
-            signed_at: NOW,
-        },
-    )?;
-    let req = &policy.request_json;
-    let mut state = req["state"].clone();
-    state["stateHash"] = json!(policy.head.state_hash);
-    Ok(json!({
-        "principalType": "organization",
-        "principalId": ORG_PERSONAL,
-        "currentState": state,
-        "currentProjection": req["projection"],
-        "currentGrants": req["grants"],
-        "currentPayload": req["encryptedPayload"],
-        "currentMemberEnvelopes": {
-            "principalType": "organization",
-            "principalId": ORG_PERSONAL,
-            "epoch": policy.head.key_epoch,
-            "stateHash": policy.head.state_hash,
-            "envelopes": req["memberEnvelopes"],
-        },
-        "previousStates": [],
-    }))
-}
-
 #[test]
 fn container_metadata_sync_handles_unsettled_and_reversed_deletion_checks() -> Result<(), CliError>
 {
@@ -412,7 +294,8 @@ fn container_metadata_sync_handles_unsettled_and_reversed_deletion_checks() -> R
         1_775_044_800_000,
     )?;
     let mut session = make_session_for_fixture(fill, &fx);
-    let policy_resp = self_founded_org_policy_response(&mut store, fill, &fx)?;
+    let policy_resp =
+        self_founded_org_policy_response(&mut store, fill, &fx, "https://api.example.test")?;
     let ctr = test_container_record(CTR_ROOT, &root.meta_doc_id);
     upsert_container(store.db_mut(), &ctr)?;
     for (org_id, hash) in [

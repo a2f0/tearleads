@@ -81,6 +81,7 @@ export interface ExplorerModalMutationParams {
     containerId: string,
     name: string,
   ) => Promise<ContainerNode | null>;
+  rulesContext: ExplorerContainerRulesContext;
   setSelectedId: (id: string | null) => void;
   shareWithUser: (
     containerId: string,
@@ -92,7 +93,6 @@ export interface ExplorerModalMutationParams {
 export interface ExplorerModalControllerParams
   extends ExplorerModalMutationParams {
   documentSummaries: ReadonlyArray<DocumentSummary>;
-  rulesContext: ExplorerContainerRulesContext;
   // Linked containers per document id, so link targets are computed for whatever
   // document a modal operates on (selection or right-clicked row) rather than a
   // single pre-selected document.

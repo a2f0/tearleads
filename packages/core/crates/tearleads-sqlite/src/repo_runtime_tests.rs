@@ -8,12 +8,11 @@ use tearleads_client::repos::blob_thumbnails::{
     record_blob_thumbnail,
 };
 use tearleads_client::repos::document_runtime::{
-    DocumentLoroWindow, IntentLinkOperation, LoroWindowKind, acknowledge_orphan_blob_reclaim,
-    delete_document_loro_state, delete_own_loro_window, forget_attachment_slots,
-    get_loro_isolation, is_blob_storage_key_referenced, list_foreign_loro_windows,
-    list_intent_link_targets, list_orphan_blob_reclaims, mark_loro_windows_not_counting,
-    queue_orphan_blob_reclaims, record_attachment_slots, rekey_intent_link_targets,
-    replace_intent_link_targets, restore_attachment_slots, set_loro_isolation, write_loro_window,
+    DocumentLoroWindow, IntentLinkOperation, LoroWindowKind, delete_document_loro_state,
+    delete_own_loro_window, forget_attachment_slots, get_loro_isolation, list_foreign_loro_windows,
+    list_intent_link_targets, mark_loro_windows_not_counting, record_attachment_slots,
+    rekey_intent_link_targets, replace_intent_link_targets, restore_attachment_slots,
+    set_loro_isolation, write_loro_window,
 };
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, upsert_document,
@@ -30,7 +29,7 @@ fn open_db() -> NativeSqliteConnection {
 }
 
 #[test]
-fn document_loro_windows_intent_targets_orphan_blobs_and_attachment_slots() {
+fn document_loro_windows_intent_targets_and_attachment_slots() {
     let mut db = open_db();
     let read_win = DocumentLoroWindow {
         app_kind: "documents".to_owned(),
@@ -83,7 +82,7 @@ fn document_loro_windows_intent_targets_orphan_blobs_and_attachment_slots() {
 }
 
 #[test]
-fn intent_link_targets_orphan_blobs_and_recorded_attachment_slots() {
+fn intent_link_targets_and_recorded_attachment_slots() {
     let mut db = open_db();
     replace_intent_link_targets(
         &mut db,
@@ -101,14 +100,6 @@ fn intent_link_targets_orphan_blobs_and_recorded_attachment_slots() {
     );
     let grouped = list_intent_link_targets(&mut db, &["int-final".to_owned()]).unwrap();
     assert_eq!(grouped.get("int-final").unwrap().len(), 2);
-
-    queue_orphan_blob_reclaims(&mut db, &["key-b".to_owned(), "key-a".to_owned()]).unwrap();
-    assert_eq!(
-        list_orphan_blob_reclaims(&mut db, 10).unwrap(),
-        vec!["key-a".to_owned(), "key-b".to_owned()]
-    );
-    assert!(!is_blob_storage_key_referenced(&mut db, "key-a").unwrap());
-    assert!(acknowledge_orphan_blob_reclaim(&mut db, "key-a").unwrap());
 
     assert!(
         !record_attachment_slots(
@@ -256,11 +247,10 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "document_discovery_sequence",
     "document_listing_revalidations",
     "pending_document_discoveries",
-    // repos/document_runtime.rs + document_loro.rs (5)
+    // repos/document_runtime.rs + document_loro.rs (4)
     "document_intent_link_targets",
     "document_loro_isolation",
     "document_loro_windows",
-    "document_orphan_blob_reclaims",
     "document_recorded_attachment_slots",
     // repos/documents.rs + document_projections.rs (5)
     "contact_projection",
@@ -321,6 +311,8 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     // repos/typed_places.rs (2)
     "container_signed_places",
     "document_typed_places",
+    // repos/unused_files.rs (1)
+    "document_orphan_blob_reclaims",
     // repos/verdicts.rs (3)
     "document_peer_preemptions",
     "document_sync_progress",

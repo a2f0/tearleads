@@ -41,7 +41,7 @@ pub mod document_discovery;
 mod document_discovery_heads;
 mod document_loro;
 mod document_projections;
-/// Document Loro windows/isolation, intent link targets, orphan blobs, and attachment sightings.
+/// Document Loro windows/isolation, intent link targets, and attachment sightings.
 pub mod document_runtime;
 mod document_writes;
 /// Documents, projections, and document-container link repositories.
@@ -101,6 +101,8 @@ pub mod search;
 pub mod tombstone_holds;
 /// Where unsent work was written, and verified signed folder places.
 pub mod typed_places;
+/// The queue of attachment files on this device that nothing uses.
+pub mod unused_files;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.
 pub mod verdicts;
 mod verdicts_types;

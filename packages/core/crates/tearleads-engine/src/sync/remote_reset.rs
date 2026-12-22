@@ -55,7 +55,7 @@ where
             })
             .transpose()?;
 
-        clear_derived_remote_tables(tx, &input.organization_id, &plans, &snapshot)?;
+        clear_derived_remote_tables(tx, &input.organization_id, &snapshot)?;
 
         let (existing_container_ids, merged_doc_targets) = if let (Some(rep), Some(ids)) =
             (input.replacement.as_ref(), replacement_ids.as_ref())

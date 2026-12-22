@@ -1,7 +1,7 @@
 //! Immutable user identity pins (`trusted_user_identity_pins`) and verified
 //! user device-chain checkpoints (`user_device_chain_checkpoints`).
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::{SqlRow, SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
 use super::{RepoError, exec_sql, req_text, run_in_savepoint};
@@ -94,13 +94,7 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
         return Ok(None);
     };
     let table = "trusted_user_identity_pins";
-    let raw_prov = req_text(row, table, "provenance")?;
-    let provenance =
-        IdentityPinProvenance::parse(&raw_prov).ok_or_else(|| RepoError::CorruptRow {
-            table,
-            column: "provenance",
-            detail: format!("unknown provenance {raw_prov}"),
-        })?;
+    let provenance = req_provenance(row)?;
     let mut r = super::RowReader::new(row, table);
     let rec = TrustedUserIdentityPin {
         identity_trust_domain: r.req_text("identity_trust_domain"),
@@ -116,6 +110,16 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
         provenance,
     };
     r.finish(rec).map(Some)
+}
+
+fn req_provenance(row: &SqlRow) -> Result<IdentityPinProvenance, RepoError> {
+    let (table, column) = ("trusted_user_identity_pins", "provenance");
+    let raw = req_text(row, table, column)?;
+    IdentityPinProvenance::parse(&raw).ok_or_else(|| RepoError::CorruptRow {
+        table,
+        column,
+        detail: format!("unknown provenance {raw}"),
+    })
 }
 
 /// Lists the users whose identity this install did not just take from the server.
@@ -351,6 +355,8 @@ pub struct VerifiedUserIdentity {
     pub identity_trust_domain: String,
     /// Pinned user id.
     pub user_id: String,
+    /// How this install came to trust the pinned keys.
+    pub provenance: IdentityPinProvenance,
     /// Base64 signing public key.
     pub signing_public_key: String,
     /// Base64 encapsulation public key.
@@ -369,7 +375,7 @@ pub fn list_verified_user_identities<S: StoragePort + ?Sized>(
     const PINS: &str = "trusted_user_identity_pins";
     const CHAINS: &str = "user_device_chain_checkpoints";
     let sql = r#"SELECT p.identity_trust_domain, p.user_id, p.signing_public_key,
-                        p.encapsulation_public_key, c.state_hash
+                        p.encapsulation_public_key, p.provenance, c.state_hash
                  FROM "trusted_user_identity_pins" p
                  JOIN "user_device_chain_checkpoints" c
                    ON c.identity_trust_domain = p.identity_trust_domain
@@ -384,6 +390,7 @@ pub fn list_verified_user_identities<S: StoragePort + ?Sized>(
             signing_public_key: req_text(row, PINS, "signing_public_key")?,
             encapsulation_public_key: req_text(row, PINS, "encapsulation_public_key")?,
             device_state_hash: req_text(row, CHAINS, "state_hash")?,
+            provenance: req_provenance(row)?,
         })
     };
     res.rows.iter().map(identity).collect()
