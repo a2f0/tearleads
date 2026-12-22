@@ -150,7 +150,7 @@ WriteAccepts(w) ==
 CouldHaveAvoided(w) ==
   /\ w = "capable"
   /\ canRekey
-  /\ known[w] = userEpoch
+  /\ KnowsOfStaleWrap(w)
 
 Write(w) ==
   /\ w = "capable" => wants
