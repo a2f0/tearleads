@@ -273,6 +273,8 @@ mod sync_false_deletions_tests;
 #[cfg(test)]
 mod sync_lane_guards_tests;
 #[cfg(test)]
+mod sync_left_organization_tests;
+#[cfg(test)]
 mod sync_memberships_tests;
 #[cfg(test)]
 mod sync_principal_policy_tests;

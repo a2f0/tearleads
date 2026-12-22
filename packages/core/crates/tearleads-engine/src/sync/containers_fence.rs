@@ -10,7 +10,9 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_restorations::{
     ContainerRestoration, count_container_removals, owe_container_restoration,
 };
-use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
+use tearleads_client::repos::containers::{
+    TombstoneReason, get_container_tombstone, is_container_binding_superseded,
+};
 
 use crate::sync::SyncError;
 use crate::sync::containers_types::ContainerSummaryWire;
@@ -21,8 +23,9 @@ use crate::sync::containers_wire::parse_container_summary;
 pub(in crate::sync) enum ContainerFence {
     /// No removal is open, so the listing applies.
     Open,
-    /// It was deleted, which nothing takes back.
-    Deleted,
+    /// It was deleted, or it left the organization that lists it. Nothing takes
+    /// that back.
+    Gone,
     /// It was removed, and only its verified state shows it again.
     Removed {
         /// Which removal this is.
@@ -36,7 +39,7 @@ pub(in crate::sync) fn load_container_fence<S: StoragePort + ?Sized>(
 ) -> Result<ContainerFence, RepoError> {
     Ok(match get_container_tombstone(storage, container_id)? {
         Some(tomb) if !tomb.cleared => match tomb.reason {
-            TombstoneReason::Deleted => ContainerFence::Deleted,
+            TombstoneReason::Deleted => ContainerFence::Gone,
             TombstoneReason::AccessRevoked => ContainerFence::Removed {
                 generation: tomb.generation,
             },
@@ -57,11 +60,17 @@ pub(in crate::sync) fn is_parent_lane_open<S: StoragePort + ?Sized>(
 
 /// Whether a listed folder may be shown. For a removed one, the read of its
 /// signed state is recorded as owed.
+///
+/// For a folder that left the listed organization, no signed state is asked for:
+/// the state from before it left is still validly signed, and would agree.
 pub(in crate::sync) fn take_listed_container<S: StoragePort + ?Sized>(
     tx: &mut S,
     item: &ContainerSummaryWire,
     root_lane: bool,
 ) -> Result<ContainerFence, RepoError> {
+    if is_container_binding_superseded(tx, &item.id, &item.organization_id)? {
+        return Ok(ContainerFence::Gone);
+    }
     let fence = load_container_fence(tx, &item.id)?;
     if let ContainerFence::Removed { generation } = fence {
         owe_listed_container(tx, item, generation, root_lane)?;

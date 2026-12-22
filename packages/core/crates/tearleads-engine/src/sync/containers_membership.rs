@@ -9,7 +9,7 @@ use tearleads_client::repos::container_access::{
 };
 use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, get_unsynced_container_move_source,
-    has_unsynced_container_structural_intent,
+    has_unsynced_container_structural_intent, is_container_binding_superseded,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -103,7 +103,10 @@ pub fn needs_full_root_fallback_for_ids_item<S: StoragePort + ?Sized>(
                 || (t.reason == TombstoneReason::AccessRevoked
                     && attempted_fenced_generations.get(&item.id) == Some(&t.generation)))
     });
-    Ok(!suppress_fallback)
+    // A folder that left the listed organization is not shown in it again, so a
+    // full listing would not settle this.
+    Ok(!suppress_fallback
+        && !is_container_binding_superseded(storage, &item.id, &item.organization_id)?)
 }
 
 /// Validates that no root `idsPage` item cites itself as `parentId`.
