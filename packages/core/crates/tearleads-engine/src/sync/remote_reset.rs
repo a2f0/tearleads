@@ -25,6 +25,25 @@ pub use super::remote_reset_scope::{
 };
 use crate::sync::SyncError;
 
+/// Refuses a replacement that is the organization itself, or one that this device has left.
+/// All its folders would count as left, and could never be listed again.
+fn refuse_left_replacement<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    input: &RemoteResetInput,
+) -> Result<(), SyncError> {
+    let Some(new) = input.replacement.as_ref() else {
+        return Ok(());
+    };
+    let is_itself = new.organization_id == input.organization_id;
+    let (root, organization) = (&new.root_container_id, &new.organization_id);
+    if is_itself || is_container_binding_superseded(storage, root, organization)? {
+        return Err(SyncError::protocol(
+            "the replacement is an organization that was left",
+        ));
+    }
+    Ok(())
+}
+
 /// Clears server-derived sync state for `input.organization_id`, optionally
 /// rebinding surviving local containers, documents, and attachments to a fresh
 /// replacement organization under deterministic HKDF replacement IDs, and
@@ -47,16 +66,7 @@ where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if let Some(new) = input.replacement.as_ref() {
-        // All folders of the replacement would count as left, and could never be listed again.
-        let is_itself = new.organization_id == input.organization_id;
-        let (root, organization) = (&new.root_container_id, &new.organization_id);
-        if is_itself || is_container_binding_superseded(storage, root, organization)? {
-            return Err(SyncError::protocol(
-                "the replacement is an organization that was left",
-            ));
-        }
-    }
+    refuse_left_replacement(storage, input)?;
     run_sync_savepoint(storage, "clear_remote_sync_state", |tx| {
         let snapshot = load_remote_sync_state_snapshot(tx, &input.organization_id)?;
         let plans = build_reset_plans(tx, &snapshot.document_rows)?;
