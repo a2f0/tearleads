@@ -135,3 +135,8 @@ prefix_rule(pattern=["agent-tool", "pr", ["open", "cancel-runs"]], decision="all
 prefix_rule(pattern=["agent-tool", "pr", "threads", ["reply", "resolve"]], decision="allow", match=["agent-tool pr threads reply"])
 prefix_rule(pattern=["agent-tool", "repo", "cleanup"], decision="allow", match=["agent-tool repo cleanup"])
 prefix_rule(pattern=["agent-tool", "openPr"], decision="allow", match=["agent-tool openPr"])
+
+# regenerable: Removes only caches and build output that a command rebuilds, on this machine, where no other process is working.
+prefix_rule(pattern=["bun", "run", "agent-tool", "space", "--ensure"], decision="allow", match=["bun run agent-tool space --ensure"])
+prefix_rule(pattern=["node_modules/.bin/agent-tool", "space", "--ensure"], decision="allow", match=["node_modules/.bin/agent-tool space --ensure"])
+prefix_rule(pattern=["agent-tool", "space", "--ensure"], decision="allow", match=["agent-tool space --ensure"])
