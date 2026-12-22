@@ -8,9 +8,10 @@ import {
 } from "./refresh";
 import type { OrgManagerView } from "./routes";
 
-function createRefreshHarness(view: OrgManagerView) {
+function createRefreshHarness(view: OrgManagerView, isCurrent = true) {
   const calls: string[] = [];
   const directoryOptions: DirectoryRefreshOptions[] = [];
+  let selectedGroupId = "group-before-directory";
   let selectedUserId = "user-before-directory";
 
   return {
@@ -18,7 +19,9 @@ function createRefreshHarness(view: OrgManagerView) {
     directoryOptions,
     refresh: () =>
       refreshOrgManagerVisibleData({
+        getSelectedGroupId: () => selectedGroupId,
         getSelectedUserId: () => selectedUserId,
+        isCurrentRequest: () => isCurrent,
         refreshDataUsage: async (_options?: DataUsageRefreshOptions) => {
           calls.push("usage");
         },
@@ -27,8 +30,10 @@ function createRefreshHarness(view: OrgManagerView) {
         ) => {
           calls.push("directory");
           directoryOptions.push(options);
+          selectedGroupId = "group-after-directory";
           selectedUserId = "user-after-directory";
-          return { didLoad: false as const, groupId: "group-a" };
+          // What a directory read says that a newer one overtook.
+          return { didLoad: false as const, groupId: null };
         },
         refreshGrants: async (_options?: RefreshBehaviorOptions) => {
           calls.push("grants");
@@ -67,7 +72,11 @@ const visibleRefreshCases: ReadonlyArray<{
     view: "directory",
   },
   {
-    expectedCalls: ["directory", "group:group-a", "group-containers:group-a"],
+    expectedCalls: [
+      "directory",
+      "group:group-after-directory",
+      "group-containers:group-after-directory",
+    ],
     view: "groups",
   },
   {
@@ -95,6 +104,17 @@ for (const { expectedCalls, view } of visibleRefreshCases) {
     ]);
   });
 }
+
+test.each(["directory", "grants", "groups", "organization", "usage"] as const)(
+  "a replaced %s refresh leaves the details alone",
+  async (view) => {
+    const harness = createRefreshHarness(view, false);
+
+    await harness.refresh();
+
+    expect(harness.calls).toEqual(["directory"]);
+  },
+);
 
 test("manual grants refresh retains the broad directory reconcile", async () => {
   const harness = createRefreshHarness("grants");

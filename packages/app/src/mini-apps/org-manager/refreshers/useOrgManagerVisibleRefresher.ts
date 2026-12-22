@@ -7,8 +7,12 @@ import {
 } from "../refresh";
 
 interface OrgManagerVisibleRefresherInput
-  extends Omit<OrgManagerVisibleRefreshInput, "getSelectedUserId"> {
+  extends Omit<
+    OrgManagerVisibleRefreshInput,
+    "getSelectedGroupId" | "getSelectedUserId" | "isCurrentRequest"
+  > {
   beginRequest: ReturnType<typeof useOrgManagerRequestGuard>;
+  selectedGroupIdRef: { current: string | null };
   selectedUserIdRef: { current: string | null };
   setError: Dispatch<SetStateAction<string | null>>;
   setLoading: Dispatch<SetStateAction<boolean>>;
@@ -26,6 +30,7 @@ export function useOrgManagerVisibleRefresher(
     refreshSelectedGroupContainers,
     refreshSelectedGroupDetails,
     refreshSelectedUserDetail,
+    selectedGroupIdRef,
     selectedUserIdRef,
     setError,
     setLoading,
@@ -38,7 +43,9 @@ export function useOrgManagerVisibleRefresher(
     setError(null);
     try {
       await refreshOrgManagerVisibleData({
+        getSelectedGroupId: () => selectedGroupIdRef.current,
         getSelectedUserId: () => selectedUserIdRef.current,
+        isCurrentRequest,
         refreshDataUsage,
         refreshDirectoryAndGroups,
         refreshGrants,
@@ -62,6 +69,7 @@ export function useOrgManagerVisibleRefresher(
     refreshSelectedGroupContainers,
     refreshSelectedGroupDetails,
     refreshSelectedUserDetail,
+    selectedGroupIdRef,
     selectedUserIdRef,
     setError,
     setLoading,
