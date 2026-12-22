@@ -112,6 +112,11 @@ gone, the proof decides:
 
 An invalid proof and one for an older state are recorded as a security incident.
 
+A valid proof also belongs where the group is. Its path lies in the group's
+organization. If the device has no checkpoint of the root folder, the
+organization's founder must have signed the root's first event, as for a live
+folder that is new to the device.
+
 The first row needs all of this:
 
 - The signer is an admin through the path with each of its groups read at the
@@ -119,11 +124,18 @@ The first row needs all of this:
   path cites. So a signer who has left such a group since falls into the second
   row, also if no folder on the path has changed. That includes a group with a
   grant on the deleted folder itself.
-- No folder on the path has a newer verified state on this device. A checkpoint
-  holds only the hash of such a state and not who has access. So for a newer one
-  the device reads the lowest live folder with a newer checkpoint once, and
-  checks the signer there. If that folder is deleted as well, or this user may
-  not read it, the device cannot tell.
+- If the device has verified a newer state of a folder on the path, the signer
+  is still an admin there. A checkpoint holds only the hash of a state and not
+  who has access. So the device reads the lowest live folder with a newer
+  checkpoint once. The folders down to it must be where the proof has them, and
+  the signer must be an admin through their states of now. If the lowest one is
+  deleted as well, or this user may not read it, or the history between the two
+  states is missing, the device cannot tell.
+
+That history must lead from each newer state back to the one that the proof
+cites. If it leads to another state of the same folder, the server has shown two
+histories. The proof is then invalid: the change stops, and the incident is
+recorded. An honest server never has two.
 
 **The second row is the important one.** A document purge in that position is
 refused, because then a local copy merely stays. The same rule would lock the
@@ -154,9 +166,11 @@ signature shows that an admin wanted the folder gone, not that it was empty.
   after the revocation. If the device knows of the revocation, the user is told.
 - **A current admin together with the server** can sign a deletion that the
   server does not carry out. That admin could give the key away as well.
-- **A device that has never verified the folder or one above it** can be shown a
-  made-up path that a member of the organization signed together with the server.
-  A folder that is still there has the same limit at first sight.
+- **A device that has never verified the folder** can be shown a made-up place
+  for it. Its root must still be one that the organization's founder signed. So
+  this takes the founder, or somebody who may create folders somewhere in the
+  organization, together with the server. A folder that is still there has the
+  same limit at first sight.
 
 ## Folders Deleted Before
 
@@ -174,7 +188,9 @@ Each step is a pull request of its own and leaves `main` working.
 2. The event and its verifier in `tearleads-core`, its wrapper in
    `@tearleads/crypto`, and shared test vectors.
 3. The API: the signed route beside the unsigned one, and the proof in the
-   projection query.
+   projection query. The grant for a group's history has two bits for its scope,
+   and four scopes use them up. The fifth needs a wider field and a new version
+   of the grant's format.
 4. The client engine signs deletions, and the unsigned route goes away.
 5. The client engine demands the proof in key changes and drops old grants. This
    is the step that needs the reset. It updates TLP-06, the security boundary
