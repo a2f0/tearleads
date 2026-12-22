@@ -14,15 +14,17 @@ use tearleads_client::repos::org_read_model::{
     OrgContainerGrantSubject, load_org_container_grants,
 };
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::granted_folders::says_deleted;
-use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
+use super::member_key_look::UnfinishedKeyLook;
 use super::personal_org_rotation_trust::ResolvedRotationTrust;
-use super::shared_org_rotation::{KeyRenewal, has_outdated_member};
+use super::shared_org_rotation::KeyRenewal;
 use super::shared_org_rotation_current_groups::CurrentGroups;
 use super::shared_org_rotation_members::{Progress, admit_recipients};
-use super::shared_org_rotation_refusals::{is_temporary, refuse_folder};
+use super::shared_org_rotation_refusals::{is_temporary, may_be_outdated, refuse_folder};
+use super::shared_org_rotation_served_folder::{
+    changed_above, check_organization, named_people, wrapped_people,
+};
 use crate::sync::mutations::{
     ContainerMutationContext, UserEncryptionTarget, is_missing_projection_signer,
     missing_projection_signer, recite_held_pinned_descendants, rekey_container,
@@ -44,59 +46,17 @@ pub(super) enum DirectFolder {
     Refused(super::shared_org_rotation_refusals::KeyRefusal),
 }
 
-fn leaf_state(projection: &Value) -> Option<&Value> {
-    projection.get("path")?.as_array()?.last()?.get("state")
-}
-
-/// Whom the key of the verified folder is wrapped for by name, and for which key.
-fn wrapped_people(projection: &Value) -> Result<Vec<WrappedMember>, SyncError> {
-    let heads = leaf_state(projection)
-        .and_then(|state| state.get("referencedUserDeviceHeads")?.as_array())
-        .ok_or_else(|| SyncError::protocol("a folder does not say whose keys it is wrapped for"))?;
-    let read = |head: &Value| {
-        Some(WrappedMember {
-            user_id: head.get("userId")?.as_str()?.to_owned(),
-            user_key_epoch: head.get("userKeyEpoch")?.as_u64()?,
-            member_key_fingerprint: head.get("keyFingerprint")?.as_str()?.to_owned(),
-        })
-    };
-    heads
-        .iter()
-        .map(|head| {
-            read(head).ok_or_else(|| SyncError::protocol("a folder names a user without a key"))
-        })
-        .collect()
-}
-
-/// Refuses a folder that is not in the organization whose directory lists it. An honest
-/// server lists none, and nothing else may be learned from such a folder.
-fn check_organization(projection: &Value, organization_id: &str) -> Result<(), SyncError> {
-    let path = projection.get("path").and_then(Value::as_array);
-    let is_elsewhere = path.into_iter().flatten().any(|level| {
-        level
-            .pointer("/state/organizationId")
-            .and_then(Value::as_str)
-            != Some(organization_id)
-    });
-    if is_elsewhere {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::ObjectMismatch,
-            "the server listed a folder of another organization as one of this organization",
-        )));
-    }
-    Ok(())
-}
-
-/// Verifies `projection` and returns whether its key is wrapped for a replaced one.
+/// Verifies `projection` and returns whether its key may be wrapped for a replaced one.
 fn is_outdated<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &ContainerMutationContext<'_>,
+    look: &UnfinishedKeyLook,
     trust: &ResolvedRotationTrust,
     projection: &Value,
 ) -> Result<bool, SyncError> {
     check_organization(projection, &ctx.author.organization_id)?;
     ctx.accept(storage, projection)?;
-    Ok(has_outdated_member(&wrapped_people(projection)?, trust))
+    Ok(may_be_outdated(look, trust, &wrapped_people(projection)?))
 }
 
 /// Whether reading the organization and the folder again can settle `err`.
@@ -134,12 +94,6 @@ fn refused_person(
     Some((user_id.clone(), err))
 }
 
-/// The people that `projection` names, if it can be read. Nothing may have verified it.
-fn named_people(projection: &Value) -> Vec<String> {
-    let people = wrapped_people(projection).unwrap_or_default();
-    people.into_iter().map(|person| person.user_id).collect()
-}
-
 impl<S, H, K, R, C> KeyRenewal<'_, '_, S, H, K, R, C>
 where
     S: StoragePort + ?Sized,
@@ -150,11 +104,15 @@ where
 {
     /// The folders that this look still has to read, those above others first. A user who
     /// never replaced a key has no folder that is wrapped for an old one, so nothing is
-    /// read for them.
+    /// read for them. Nobody knows that of a refused member whose devices could not be read.
     fn folders_to_read(&mut self) -> Result<Vec<String>, SyncError> {
         let replaced_a_key = |user_id: &str| {
-            let target = self.trust.user_targets.get(user_id);
-            target.is_some_and(|target| target.user_key_epoch > 1)
+            if let Some(target) = self.trust.user_targets.get(user_id) {
+                return target.user_key_epoch > 1;
+            }
+            let chain = self.look.chain_of(user_id);
+            self.look.refused.contains_key(user_id)
+                && chain.is_none_or(|chain| chain.synced.chain.head_key_epoch > 1.0)
         };
         let mut folders: Vec<(i64, String)> = Vec::new();
         for grant in load_org_container_grants(self.storage, self.run.organization_id)? {
@@ -291,8 +249,6 @@ where
                     for id in &new {
                         self.note_folder(id, DirectFolder::Settled);
                     }
-                    self.effects.evicted_container_ids.extend(new.clone());
-                    self.look.to_recite.extend(new.clone());
                     renewed.extend(new);
                     return Ok(Progress::Done);
                 }
@@ -343,6 +299,12 @@ where
         let carried = rekeyed.ack.carried_rekeys.into_iter();
         let mut new: Vec<String> = carried.map(|ack| ack.container_id).collect();
         new.push(folder_id.to_owned());
+        // Folders above it may have been outdated and have new keys as well.
+        let mut cited = changed_above(projection, &rekeyed.writer_projection);
+        cited.extend(new.iter().cloned());
+        self.effects.evicted_container_ids.extend(cited.clone());
+        cited.retain(|id| !self.look.to_recite.contains(id));
+        self.look.to_recite.extend(cited);
         Ok(new)
     }
 
@@ -444,7 +406,7 @@ where
                 } => {
                     people.extend(named_people(&projection));
                     let ctx = groups.context(self.trust, &self.trust.user_targets, self.run);
-                    match is_outdated(self.storage, &ctx, self.trust, &projection) {
+                    match is_outdated(self.storage, &ctx, self.look, self.trust, &projection) {
                         Ok(true) => {
                             outdated.push((container_id, projection));
                             continue;
@@ -474,6 +436,9 @@ where
                 Err(err) => self.leave_folder(&folder_id, &people, None, err)?,
             }
         }
+        // The server may answer in another order.
+        let place = |id: &String| batch.iter().position(|asked| asked == id);
+        outdated.sort_by_key(|(id, _)| place(id));
         Ok(outdated)
     }
 }

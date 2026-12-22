@@ -16,9 +16,11 @@ use tearleads_core::canonical::StringSet;
 use crate::admin::shared_org_rotation::{KeyLookState, ROTATION_OPERATION};
 use crate::admin::shared_org_rotation_refusals::encode_key_refusals;
 use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID, RosterUser};
+use crate::admin_shared_org_rotation_direct_fixtures::{CarolWithTwoDevices, FOLDER};
 use crate::admin_shared_org_rotation_fixtures::{
-    ADMIN_GRP, ALICE, CAROL, CommitFate, DAVE, MEMBER_GRP, Member, ORIGIN, SharedOrg,
+    ADMIN_GRP, ALICE, CAROL, CommitFate, DAVE, Failure, MEMBER_GRP, Member, ORIGIN, SharedOrg,
 };
+use crate::admin_shared_org_rotation_folder_fixtures::actor;
 use crate::test_support::TestRng;
 
 /// Alice, Bob, Carol and Dave, after Alice's key changed, which makes both
@@ -76,6 +78,57 @@ fn a_refused_member_stops_only_their_own_groups() {
     assert_eq!(refusals.len(), 1);
     assert_eq!(refusals[0].group_id(), Some(MEMBER_GRP));
     assert_eq!(refusals[0].user_id.as_deref(), Some(DAVE));
+}
+
+/// Carol's new key must not be used, because nobody vouches for her or because it cannot be
+/// read. Her folder keeps its key like her group does, and Bob is told about both, also if the
+/// folder is only read because Alice has replaced a key too.
+#[test]
+fn a_folder_of_a_refused_member_is_not_passed_over() {
+    for (is_unread, alice_reads_it) in [(false, false), (true, false), (true, true)] {
+        let case = format!("unread {is_unread}, with Alice {alice_reads_it}");
+        let mut rng = TestRng(171);
+        let mut carol = CarolWithTwoDevices::create(&mut rng);
+        let pin = Some(if is_unread {
+            IdentityPinProvenance::Link
+        } else {
+            IdentityPinProvenance::Observed
+        });
+        let member = Member {
+            user: &carol.carol,
+            pin,
+        };
+        let mut org = SharedOrg::create(&mut rng, &[member]);
+        org.renew_founders_key(&mut rng);
+        assert_eq!(org.rotate_all(&mut rng).len(), 2, "{case}");
+
+        let bob = actor(&org.bob);
+        org.add_direct_folder_of(&mut rng, &bob, FOLDER, &[&carol.carol]);
+        if alice_reads_it {
+            org.list_folder(FOLDER, 0, &[ALICE]);
+        }
+        let devices = carol.remove_phone(&mut rng);
+        org.http.show_devices(CAROL, &devices);
+        if is_unread {
+            let path = format!("/auth/device-states/{CAROL}");
+            org.http.fail(&path, Failure::Status(404), 99);
+        } else {
+            org.forget_that_alice_is_verified();
+        }
+
+        let (rotated, refusals) = org.rotate_what_is_possible(&mut rng);
+        assert_eq!(rotated, [""; 0], "{case}");
+        assert_eq!(org.http.renewed_folders, [""; 0], "{case}");
+        assert!(
+            refusals.iter().any(|it| it.group_id() == Some(MEMBER_GRP)),
+            "{case}"
+        );
+        let of_folders: Vec<_> = refusals
+            .iter()
+            .filter_map(|it| Some((it.folder_id()?, it.user_id.as_deref()?)))
+            .collect();
+        assert_eq!(of_folders, [(FOLDER, CAROL)], "{case}");
+    }
 }
 
 /// Dave's pin, the newest device list of his that was verified, and the key that

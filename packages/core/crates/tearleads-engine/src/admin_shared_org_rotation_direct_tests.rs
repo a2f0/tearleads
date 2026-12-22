@@ -71,21 +71,26 @@ fn a_folder_is_not_read_while_nobody_it_is_shared_with_replaced_a_key() {
 }
 
 /// A folder and the one above it are both shared with Carol. The new key of the upper
-/// one changes what the lower one builds on.
+/// one changes what the lower one builds on, whichever the server shows first.
 #[test]
 fn a_folder_below_another_one_gets_its_key_after_it() {
-    let mut rng = TestRng(153);
-    let mut carol = CarolWithTwoDevices::create(&mut rng);
-    let mut org = carol.organization(&mut rng);
-    org.add_direct_folder(&mut rng, FOLDER, &[&carol.carol]);
-    let alice = actor(&org.alice);
-    org.add_direct_folder_below(&alice, FOLDER, OTHER_FOLDER, &[&carol.carol]);
-    let devices = carol.remove_phone(&mut rng);
-    org.http.show_devices(CAROL, &devices);
+    for lower_is_shown_first in [false, true] {
+        let mut rng = TestRng(153);
+        let mut carol = CarolWithTwoDevices::create(&mut rng);
+        let mut org = carol.organization(&mut rng);
+        org.add_direct_folder(&mut rng, FOLDER, &[&carol.carol]);
+        let alice = actor(&org.alice);
+        org.add_direct_folder_below(&alice, FOLDER, OTHER_FOLDER, &[&carol.carol]);
+        if lower_is_shown_first {
+            org.http.folders.reverse();
+        }
+        let devices = carol.remove_phone(&mut rng);
+        org.http.show_devices(CAROL, &devices);
 
-    let _ = org.rotate_all(&mut rng);
-    assert_eq!(org.http.renewed_folders, [FOLDER, OTHER_FOLDER]);
-    assert_eq!(org.http.folder_epoch(OTHER_FOLDER, CAROL), 2);
+        let _ = org.rotate_all(&mut rng);
+        assert_eq!(org.http.renewed_folders, [FOLDER, OTHER_FOLDER]);
+        assert_eq!(org.http.folder_epoch(OTHER_FOLDER, CAROL), 2);
+    }
 }
 
 /// Nobody can hand an administrator a key in Carol's name with a device that she

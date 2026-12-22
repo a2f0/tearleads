@@ -408,6 +408,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 user_targets: acct.sync.executor.user_targets(),
                 user_chain_histories: Some(acct.sync.executor.trusted_chain_histories()),
                 group_policies: acct.sync.executor.group_policies(),
+                unread_groups: None,
                 signer_public_keys: acct.sync.executor.signer_public_keys(),
                 now_iso: &now_iso,
             };

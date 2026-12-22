@@ -266,9 +266,9 @@ fn named_member_in_text(look: &UnfinishedKeyLook, state_hash: &str, text: &str) 
     None
 }
 
-/// Whether the group may be wrapped for a key that a member has replaced. Nobody
+/// Whether a group or folder may be wrapped for a key that a member has replaced. Nobody
 /// knows that for a refused member whose chain could not be read.
-fn may_be_outdated(
+pub(super) fn may_be_outdated(
     look: &UnfinishedKeyLook,
     trust: &ResolvedRotationTrust,
     wraps: &[WrappedMember],
