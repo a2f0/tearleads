@@ -138,10 +138,10 @@ pub enum SyncError {
     /// device lacks.
     #[error("the signers of the folders {0:?} have to be read first")]
     SignersUnread(Vec<String>),
-    /// The signed state of a folder that a listing has named again could not be
-    /// read or used yet. The user has not seen the folder, so it is no refusal.
-    #[error("a listed folder is read again later: {0}")]
-    RestorationDeferred(String),
+    /// The signed state of a folder or note that a listing names could not be read
+    /// or used yet. The user has not asked for it, so it is no refusal.
+    #[error("what a listing names is read again later: {0}")]
+    ReadDeferred(String),
     /// Container path exceeds `MAX_CONTAINER_PATH_LENGTH` (`container_path_too_deep`).
     #[error("container path exceeds maximum depth")]
     ContainerPathTooDeep,
@@ -214,7 +214,7 @@ impl SyncError {
                 | Self::RecipientBehind(_)
                 | Self::PeopleUnread(_)
                 | Self::SignersUnread(_)
-                | Self::RestorationDeferred(_)
+                | Self::ReadDeferred(_)
                 | Self::ContainerKekRepairRequired { .. }
                 | Self::HttpStatus {
                     status: 401 | 408 | 429 | 500..=599,

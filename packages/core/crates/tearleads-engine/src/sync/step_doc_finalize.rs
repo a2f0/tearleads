@@ -10,9 +10,8 @@ use super::SyncError;
 use super::document_push::{SentUpdateMeta, rekey_sent_updates_after_conflict};
 use super::document_stale_heal_support::recover_prior_document_deks_from_log;
 use super::document_write::random_uuid_v4;
-use super::executor_doc_purge::{
-    read_bundle_epoch, record_sync_failure, sync_document_access_metadata,
-};
+use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
+use super::held_placements::settle_document_by_verified_head;
 use super::listing_reads::settle_listed_document_read;
 use super::peer_rebase::PeerRefusalKind;
 use super::signed_places::{outgoing_after_moves, outgoing_for_place};
@@ -171,7 +170,7 @@ impl DocumentSyncStepMachine {
         recorded_failure: Option<(&str, &str)>,
     ) -> Result<(), SyncError> {
         let proj = self.current_projection()?;
-        sync_document_access_metadata(
+        settle_document_by_verified_head(
             deps.storage,
             &self.app_kind,
             &self.local_id,
@@ -451,7 +450,10 @@ mod tests {
             "documentId": "doc-1",
             "organizationId": "org-1",
             "contentKeyBundle": { "contentKeyEpoch": 1 },
-            "documentManifest": { "state": { "epoch": 1 } },
+            "documentManifest": {
+                "manifestHash": "mh-1",
+                "state": { "documentId": "doc-1", "organizationId": "org-1", "epoch": 1 },
+            },
         }));
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,

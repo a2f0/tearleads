@@ -57,6 +57,33 @@ impl Drop for TempExportDir {
     }
 }
 
+pub(super) fn document_record(
+    local_id: &str,
+    document_id: Option<&str>,
+    access_level: &str,
+    snapshot_end_version: String,
+) -> DocumentRecord {
+    DocumentRecord {
+        app_kind: "documents".to_owned(),
+        local_id: local_id.to_owned(),
+        document_id: document_id.map(str::to_owned),
+        access_epoch: 1,
+        access_state_hash: None,
+        effective_access_level: access_level.to_owned(),
+        last_commit_lsn: None,
+        pending_base_version: None,
+        pull_continuation: None,
+        peer_salt: None,
+        committed_version: None,
+        recovery_generation: 0,
+        recovery_document_id: None,
+        snapshot_end_version,
+        restored_from_backup: false,
+        sync_failure: DocumentSyncFailure::None,
+        updated_at: NOW.to_owned(),
+    }
+}
+
 pub(super) fn seed_container(
     acct: &mut NativeAccountStore,
     id: &str,
@@ -112,25 +139,7 @@ pub(super) fn seed_structured_doc(
     let vv = encode_version_vector(&doc);
     let _ = upsert_document(
         acct.db_mut(),
-        &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: Some(format!("srv-{local_id}")),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "admin".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: vv,
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: NOW.to_owned(),
-        },
+        &document_record(local_id, Some(&format!("srv-{local_id}")), "admin", vv),
     )?;
     append_history_updates(
         acct.db_mut(),
@@ -336,25 +345,12 @@ fn vfs_renders_env_file_rows_safely_and_filters_invalid_keys()
     let updates = export_all_updates(&doc)?;
     let _ = upsert_document(
         acct.db_mut(),
-        &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: "doc-env-file".to_owned(),
-            document_id: Some("srv-doc-env-file".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: encode_version_vector(&doc),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: NOW.to_owned(),
-        },
+        &document_record(
+            "doc-env-file",
+            Some("srv-doc-env-file"),
+            "write",
+            encode_version_vector(&doc),
+        ),
     )?;
     append_history_updates(
         acct.db_mut(),

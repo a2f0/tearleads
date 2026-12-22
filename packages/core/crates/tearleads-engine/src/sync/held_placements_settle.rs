@@ -1,0 +1,192 @@
+//! What a verified head decides about the places of a note.
+
+use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
+use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
+use tearleads_client::repos::documents::{DocumentRecord, find_document_by_server_id};
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::tombstone_holds::{
+    ContainerDocumentTombstoneHold, delete_tombstone_holds_of_document,
+    list_tombstone_holds_of_document,
+};
+
+use super::evidence::{PlacementEvent, PlacementEvidence, next_placement_evidence};
+use super::places::{
+    evidence_of, is_in_recovery, show_in_a_shown_folder, store_evidence, wait_for_next_read_ms,
+};
+use crate::editing::CONTAINER_METADATA_APP_KIND;
+use crate::editing::cancelled_moves::is_cancelled;
+use crate::editing::document_relink_intent::is_replayable_placement_intent;
+use crate::sync::SyncError;
+use crate::sync::document_link_set_helpers::persist_link_set_local_ack;
+use crate::sync::document_stale_heal_support::req_field;
+use crate::sync::executor_doc_purge::sync_document_access_metadata;
+use crate::sync::manifest_epoch::ManifestEpoch;
+use crate::sync::mutations::projection_signers::Signatures;
+use crate::sync::remote_reset::run_sync_savepoint;
+use crate::sync::step_projection_checkpoints::{
+    advance_document_manifest_checkpoint, document_manifest_is_current,
+};
+
+/// Whether a move made on this device waits for the server, so that neither a
+/// listing nor a head moves the note.
+pub(super) fn waits_for_own_move<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    let intent = get_local_intent(storage, LocalIntentLane::DocumentPlacement, document_id)?;
+    Ok(intent
+        .is_some_and(|intent| is_replayable_placement_intent(&intent) || is_cancelled(&intent)))
+}
+
+/// Stores the epoch, hash, folders and access level that the verified head of a
+/// document gives, and decides the holds on its places.
+///
+/// Another operation may have verified a newer head since this one was read. Then
+/// this one changes nothing, or it would undo what the newer one stored.
+pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    projection: &Value,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    run_sync_savepoint(storage, "settle_verified_head", |tx| {
+        if !document_manifest_is_current(tx, projection)? {
+            return Ok(());
+        }
+        sync_document_access_metadata(tx, app_kind, local_id, document_id, projection, now_iso)?;
+        if app_kind == CONTAINER_METADATA_APP_KIND || waits_for_own_move(tx, document_id)? {
+            return Ok(());
+        }
+        let folders = projection.pointer("/documentManifest/state/linkedContainerIds");
+        let folders = folders
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        if !folders.is_empty() {
+            for hold in list_tombstone_holds_of_document(tx, document_id)? {
+                decide_hold(tx, &hold, folders, now_iso)?;
+            }
+        }
+        let _ = recompute_documents_effective_access_for_server_ids(tx, &[document_id])?;
+        Ok(show_in_a_shown_folder(tx, local_id, document_id, now_iso)?)
+    })
+}
+
+fn decide_hold<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    hold: &ContainerDocumentTombstoneHold,
+    folders: &[Value],
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let is_named = folders
+        .iter()
+        .any(|folder| folder.as_str() == Some(hold.container_id.as_str()));
+    let evidence = evidence_of(Some(hold));
+    let event = if is_named {
+        PlacementEvent::HeadNamesFolder
+    } else {
+        PlacementEvent::HeadOmitsFolder
+    };
+    // Every edit reads the head. That must not use up the reads of a note that is
+    // shown already.
+    let is_early = matches!(evidence, PlacementEvidence::Disputed { .. })
+        && wait_for_next_read_ms(hold, now_iso) != Some(0);
+    if is_named && is_early {
+        return Ok(());
+    }
+    store_evidence(tx, hold, next_placement_evidence(evidence, event), now_iso)
+}
+
+/// Counts a refused read against the holds that it was made for. One that a listing
+/// or another read has changed since keeps its state.
+pub(super) fn count_refused_read<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    asked: &[ContainerDocumentTombstoneHold],
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    run_sync_savepoint(storage, "refused_head", |tx| {
+        for hold in asked {
+            if list_tombstone_holds_of_document(tx, &hold.document_id)?.contains(hold) {
+                let evidence = evidence_of(Some(hold));
+                let next = next_placement_evidence(evidence, PlacementEvent::HeadRefused);
+                store_evidence(tx, hold, next, now_iso)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Stores a change of a document's folders that this device signed and the server
+/// has accepted.
+///
+/// The checkpoint moves together with the folders. The next listing then names a
+/// head that this device has verified, and an older head cannot take the change
+/// back. The folders on the way are compared when they are read, so an older state
+/// of one cannot refuse what the server has accepted.
+///
+/// # Errors
+/// Returns [`SyncError`] if `projection`, the head after the change, does not
+/// follow the verified one, or if storage fails.
+pub fn store_own_link_set<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    document_id: &str,
+    linked_ids: &[String],
+    projection: &Value,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let manifest = projection
+        .get("documentManifest")
+        .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
+    let manifest_hash = req_field(manifest, "manifestHash", "documentManifest")?;
+    let epoch = ManifestEpoch::of_projection(projection)?;
+    run_sync_savepoint(storage, "own_link_set", |tx| {
+        if !document_manifest_is_current(tx, projection)? {
+            return Ok(());
+        }
+        persist_link_set_local_ack(
+            tx,
+            app_kind,
+            document_id,
+            linked_ids,
+            manifest_hash,
+            epoch,
+            now_iso,
+        )?;
+        advance_document_manifest_checkpoint(
+            tx,
+            projection,
+            Some(&Signatures::of_no_folder()),
+            now_iso,
+        )?;
+        if !list_tombstone_holds_of_document(tx, document_id)?.is_empty() {
+            delete_tombstone_holds_of_document(tx, document_id)?;
+            // One that is shown somewhere may be there for the rest of a move.
+            if let Some(doc) = find_document_by_server_id(tx, app_kind, document_id)?
+                && is_in_recovery(tx, &doc.local_id)?
+            {
+                show_in_a_shown_folder(tx, &doc.local_id, document_id, now_iso)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Whether a listing has named a head of `doc` that is newer than `held_epoch`, the
+/// epoch of a head in memory. The row of the note says nothing of it.
+pub(in crate::sync) fn owes_newer_head<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    doc: &DocumentRecord,
+    held_epoch: i64,
+) -> Result<bool, RepoError> {
+    let Some(document_id) = doc.document_id.as_deref() else {
+        return Ok(false);
+    };
+    let owed = find_document_listing_revalidation(storage, &doc.local_id, document_id)?;
+    Ok(owed.is_some_and(|owed| owed.advertised_access_epoch > held_epoch))
+}

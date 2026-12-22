@@ -1,0 +1,184 @@
+//! What a verified head decides, and what an own change of the folders stores.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
+use tearleads_client::repos::documents::update_document_projection_container;
+
+use super::evidence::PlacementEvidence::Disputed;
+use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, shown};
+use super::store_own_link_set;
+use crate::sync::SyncError;
+use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
+use crate::sync::document_link_set_helpers::persist_link_set_local_ack;
+use crate::sync::manifest_epoch::ManifestEpoch;
+
+/// The server has accepted that this device changed the note to `head`.
+fn store_own(device: &mut Device, note: &Note, head: &Value) -> Result<(), SyncError> {
+    let state = &head["documentManifest"]["state"];
+    let linked: Vec<String> = serde_json::from_value(state["linkedContainerIds"].clone()).unwrap();
+    let db = &mut device.world.db;
+    store_own_link_set(db, "documents", &note.id, &linked, head, &after(0))
+}
+
+fn verified(device: &mut Device, note: &Note) -> Vec<String> {
+    let db = &mut device.world.db;
+    list_access_manifest_checkpoints_of_object(db, "document", &note.id)
+        .unwrap()
+        .into_iter()
+        .map(|head| head.manifest_hash)
+        .collect()
+}
+
+#[test]
+fn listing_an_own_link_and_an_own_unlink_asks_for_nothing() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    for (op, folder, expected) in [(Link, OTHER, &[OTHER, HOME][..]), (Unlink, HOME, &[OTHER])] {
+        device.relinked(&mut note, op, folder);
+        store_own(&mut device, &note, note.head()).unwrap();
+        assert_eq!(device.links(&note), expected, "{op:?}");
+        let head = Note::hash_of(note.head());
+        assert_eq!(verified(&mut device, &note), [head], "{op:?}");
+        let listed = device.list(OTHER, &[note.row(note.head())], &[]);
+        assert_eq!(listed.discovered_document_ids, NONE, "{op:?}");
+        assert!(!device.owes_read(&note), "{op:?}");
+    }
+}
+
+/// Such a change is stored by a version that leaves the checkpoint behind. The note
+/// then owes one read, and none after it.
+#[test]
+fn an_own_link_without_its_checkpoint_costs_one_read() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    device.relinked(&mut note, Link, OTHER);
+    let (head, linked) = (note.head().clone(), [HOME, OTHER].map(str::to_owned));
+    let epoch = ManifestEpoch::of_projection(&head).unwrap();
+    let (db, hash) = (&mut device.world.db, Note::hash_of(&head));
+    persist_link_set_local_ack(db, "documents", &note.id, &linked, hash, epoch, &after(0)).unwrap();
+    for expected in [&["doc-1"][..], &[]] {
+        let listed = device.list(OTHER, &[note.row(&head)], &[]);
+        assert_eq!(listed.discovered_document_ids, expected);
+        device.read(&note, &head);
+    }
+    assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
+}
+
+#[test]
+fn an_older_head_cannot_take_an_own_link_back() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    device.relinked(&mut note, Link, OTHER);
+    store_own(&mut device, &note, note.head()).unwrap();
+    // A read that began before the change comes back with the head from then.
+    device.settle(&note, &note.heads[0]);
+    assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
+    let row = device.record(&note);
+    let head = Note::hash_of(note.head());
+    assert_eq!(row.access_state_hash.as_deref(), Some(head));
+}
+
+/// Somebody can change the note again before the answer to the own change is here.
+#[test]
+fn an_own_change_does_not_take_a_newer_head_back() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    device.relinked(&mut note, Link, OTHER);
+    device.relinked(&mut note, Unlink, HOME);
+    device.read(&note, note.head());
+    store_own(&mut device, &note, &note.heads[1]).unwrap();
+    assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
+    let head = Note::hash_of(note.head());
+    assert_eq!(verified(&mut device, &note), [head]);
+}
+
+#[test]
+fn an_own_change_that_does_not_follow_the_verified_head_stores_nothing() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    device.relinked(&mut note, Link, OTHER);
+    let mut torn = note.head().clone();
+    torn["documentManifestHistory"] = json!([]);
+    torn["documentManifest"]["state"]["previousManifestHash"] = json!("0".repeat(64));
+    let before = verified(&mut device, &note);
+    assert!(store_own(&mut device, &note, &torn).is_err());
+    assert_eq!(device.links(&note), [HOME]);
+    assert_eq!(verified(&mut device, &note), before);
+}
+
+/// The accepted change is newer than any tombstone about the note.
+#[test]
+fn an_own_change_ends_what_a_tombstone_hid() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
+    assert_eq!(device.shown(&note), shown(&[], None));
+    device.relinked(&mut note, Link, OTHER);
+    store_own(&mut device, &note, note.head()).unwrap();
+    assert_eq!(device.evidence(&note), []);
+    assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(OTHER)));
+}
+
+/// The change can be the first part of a move. The rest of it is still to be sent.
+#[test]
+fn a_part_of_an_own_move_leaves_the_note_where_the_user_put_it() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
+    let (db, goal) = (&mut device.world.db, Some("ctr-goal"));
+    update_document_projection_container(db, &note.local_id, goal, &after(0)).unwrap();
+    device.relinked(&mut note, Link, OTHER);
+    store_own(&mut device, &note, note.head()).unwrap();
+    assert_eq!(device.shown(&note), shown(&[OTHER, HOME], goal));
+}
+
+/// Every edit of the note reads its head. The reads that a doubtful removal may
+/// still cost are not used up by that.
+#[test]
+fn a_read_for_another_reason_uses_up_no_read_of_a_note_that_is_shown() {
+    let mut device = Device::new();
+    let note = device.note("doc-1");
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
+    for _ in 0..3 {
+        device.settle(&note, note.head());
+        assert_eq!(
+            device.evidence(&note),
+            [(HOME.to_owned(), Disputed { attempts: 1 })]
+        );
+    }
+    assert_eq!(device.shown(&note), shown(&[HOME], Some(HOME)));
+}
+
+/// The level is the highest one among the folders of the head.
+#[test]
+fn a_head_decides_what_the_user_may_do() {
+    let mut device = Device::new();
+    device.set_level(HOME, "read");
+    device.set_level(OTHER, "write");
+    let mut note = device.note("doc-1");
+    for (op, level) in [(Link, "write"), (Unlink, "read")] {
+        device.relinked(&mut note, op, OTHER);
+        device.read(&note, note.head());
+        assert_eq!(device.record(&note).effective_access_level, level);
+    }
+}
+
+/// A session keeps heads in memory. A listing that names a newer one ends their use.
+#[test]
+fn a_head_in_memory_is_not_used_once_a_newer_one_is_listed() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    let known = note.head().clone();
+    device
+        .lane
+        .prime_verified_doc_projection(note.id.clone(), known.clone());
+    let in_memory = |device: &mut Device| {
+        let db = &mut device.world.db;
+        device.lane.snapshot_fresh_doc_projection(db, "doc-1")
+    };
+    assert_eq!(in_memory(&mut device), Some(known));
+    device.relinked(&mut note, Link, OTHER);
+    let _ = device.list(HOME, &[note.row(note.head())], &[]);
+    assert_eq!(in_memory(&mut device), None);
+}

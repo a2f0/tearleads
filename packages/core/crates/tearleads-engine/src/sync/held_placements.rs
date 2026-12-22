@@ -1,0 +1,38 @@
+//! Notes that a listing says have left a folder.
+//!
+//! A listing is not signed, so it only asks the question. It hides the note in the
+//! folder and keeps the link, and the note's signed head answers: that alone moves
+//! a note, gives a right to it, or takes one away. A note that no folder shows
+//! meanwhile is in Recovery.
+
+#[path = "coordinator_held_placements.rs"]
+mod coordinator_held_placements;
+#[path = "held_placements_evidence.rs"]
+mod evidence;
+#[cfg(test)]
+#[path = "held_placements_fixtures.rs"]
+mod fixtures;
+#[path = "held_placements_listing.rs"]
+mod listing;
+#[cfg(test)]
+#[path = "held_placements_listing_tests.rs"]
+mod listing_tests;
+#[path = "held_placements_places.rs"]
+mod places;
+#[path = "held_placements_settle.rs"]
+mod settle;
+#[cfg(test)]
+#[path = "held_placements_settle_tests.rs"]
+mod settle_tests;
+#[path = "step_held_placements.rs"]
+mod step_held_placements;
+#[cfg(test)]
+#[path = "step_held_placements_tests.rs"]
+mod step_held_placements_tests;
+
+pub(super) use listing::{hold_listed_tombstones, show_listed_placement, shows_listed_head};
+pub use places::asks_when_opened;
+pub(super) use settle::owes_newer_head;
+pub(crate) use settle::settle_document_by_verified_head;
+pub use settle::store_own_link_set;
+pub use step_held_placements::{HeldPlacementOutcome, HeldPlacementStep};

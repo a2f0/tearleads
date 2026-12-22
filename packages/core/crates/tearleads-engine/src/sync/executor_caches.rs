@@ -160,9 +160,17 @@ impl DefaultSyncLaneExecutor {
         let _ = self.verified_doc_projections.remove(document_id);
     }
 
+    /// Removes a cached head of `document_id` that a listing contradicts, also one
+    /// that was read ahead of its sync.
+    pub fn forget_document_head(&mut self, document_id: &str) {
+        self.remove_verified_doc_projection(document_id);
+        let _ = self.prefetched_doc_projections.remove(document_id);
+    }
+
     /// Snapshots a cached verified document projection when its manifest epoch
-    /// and hash are still at least as recent as the local `documents` row;
-    /// otherwise evicts the stale cache entry and returns `None`.
+    /// and hash are still at least as recent as the local `documents` row, and as
+    /// the head that the document owes a read of; otherwise evicts the stale cache
+    /// entry and returns `None`.
     pub fn snapshot_fresh_doc_projection<S: tearleads_client::ports::StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -179,14 +187,15 @@ impl DefaultSyncLaneExecutor {
                     super::executor_doc_adopt_move::extract_adopted_manifest_meta(proj, "");
                 cached_epoch >= row.access_epoch
                     && (row.access_state_hash.is_none() || row.access_state_hash == cached_hash)
+                    && !super::held_placements::owes_newer_head(storage, &row, cached_epoch)
+                        .unwrap_or(true)
             }
             _ => true,
         };
         if fresh {
             Some(proj.clone())
         } else {
-            let _ = self.verified_doc_projections.remove(document_id);
-            let _ = self.prefetched_doc_projections.remove(document_id);
+            self.forget_document_head(document_id);
             None
         }
     }

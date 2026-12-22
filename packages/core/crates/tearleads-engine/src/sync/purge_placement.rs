@@ -9,7 +9,8 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
-use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
+use tearleads_client::repos::documents::get_document_projection;
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
@@ -112,7 +113,7 @@ impl ExpectedPurgePlacement {
         document_id: &str,
     ) -> Result<Self, RepoError> {
         let mut folders = tearleads_core::canonical::StringSet::from_iter(
-            list_document_container_links(storage, document_id)?,
+            list_shown_document_container_links(storage, document_id)?,
         );
         if folders.is_empty()
             && let Some(primary) =

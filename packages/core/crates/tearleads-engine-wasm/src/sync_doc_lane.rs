@@ -239,6 +239,9 @@ impl WasmSyncRuntime {
                         &lane.entry.outcome.discovered_document_ids,
                         lane_completed,
                     );
+                    if !lane.entry.outcome.unplaced_document_ids.is_empty() {
+                        self.engine.request_held_placements(&mut storage);
+                    }
                     self.engine
                         .settle_lane(&lane.admitted_key, lane.admitted_token);
                 }

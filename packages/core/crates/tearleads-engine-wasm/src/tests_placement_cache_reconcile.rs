@@ -1,7 +1,7 @@
 //! Tests for `document.placement` projection-cache snapshotting, eviction,
 //! parked-intent reconciliation, and owed document-lane recovery.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::documents::record_document_create_target;
 use tearleads_client::repos::intents::LocalIntentSyncStatus;
@@ -20,7 +20,7 @@ use crate::tests_intent_replay_holds::{
     deliver_container_batch, placement_intent_targets, relink_move,
     setup_placement_doc_and_folders, start_move_f1_to,
 };
-use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
+use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, empty_sync_ok_response, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
     DocProjectionFixture, call_ok, deliver_http_json, find_http_effect,
 };
@@ -212,12 +212,7 @@ fn cold_cache_realtime_eviction_during_move_replay_does_not_reconcile_or_reprime
     assert_mid_flight_document_link_eviction_skips_reconcile(&host, &mut state, r2);
 }
 
-fn make_f1_doc_lane_page(
-    doc_id: &str,
-    hash: &str,
-    update_count: u64,
-    has_more: bool,
-) -> serde_json::Value {
+fn make_f1_doc_lane_page(doc_id: &str, hash: &str, update_count: u64, has_more: bool) -> Value {
     json!({
         "results": [{
             "laneId": format!("docs:{MOVE_F1}"),
@@ -248,12 +243,7 @@ fn start_pending_doc_crawl_page(
     hash: &str,
     update_count: u64,
     has_more: bool,
-) -> (
-    NativeCallbackHost,
-    WasmEngineState,
-    String,
-    serde_json::Value,
-) {
+) -> (NativeCallbackHost, WasmEngineState, String, Value) {
     let (host, mut state, _) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     for (cid, name) in [(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")] {
@@ -341,9 +331,9 @@ fn a_listing_of_a_seedless_create_wakes_its_retry() {
 
 fn deliver_ws_during_move_403(
     meta_id: &str,
-    ws_event: &serde_json::Value,
+    ws_event: &Value,
     expected_container: &str,
-) -> (NativeCallbackHost, WasmEngineState, serde_json::Value) {
+) -> (NativeCallbackHost, WasmEngineState, Value) {
     let (host, mut state, _, _, r2) = start_move_f1_to(MOVE_F2, MOVE_F2, meta_id);
     let _ = call_ok(
         &host,
@@ -363,8 +353,8 @@ fn deliver_ws_during_move_403(
 
 #[test]
 fn unrelated_doc_and_target_revoke_events_mid_replay_still_reconcile_immediately() {
-    // 1. Target-folder revoke (`container_mutation_created` on F2) mid-replay with NO
-    //    prior skipped listing must NOT suppress immediate head reconciliation to F1.
+    // Without a skipped listing before, the head puts the note back at once: after a
+    // revoke of the target folder in mid-replay, and after an event about another note.
     let _ = deliver_ws_during_move_403(
         "30000000-0000-4000-8000-000000000076",
         &json!({
@@ -377,8 +367,6 @@ fn unrelated_doc_and_target_revoke_events_mid_replay_still_reconcile_immediately
         MOVE_F1,
     );
 
-    // 2. Unrelated `document_update_created` mid-replay with NO prior skipped listing
-    //    must likewise allow immediate head reconciliation to F1.
     let _ = deliver_ws_during_move_403(
         "30000000-0000-4000-8000-000000000077",
         &json!({
@@ -390,10 +378,7 @@ fn unrelated_doc_and_target_revoke_events_mid_replay_still_reconcile_immediately
     );
 }
 
-fn empty_lane_batch_response(
-    req: &serde_json::Value,
-    next_wm: &serde_json::Value,
-) -> serde_json::Value {
+fn empty_lane_batch_response(req: &Value, next_wm: &Value) -> Value {
     let results: Vec<_> = req["lanes"]
         .as_array()
         .unwrap()
@@ -416,7 +401,7 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
         ),
     ];
     for (meta_id, ws_event) in cases {
-        let (host, mut state, _, _, r2) = start_move_f1_to(MOVE_F2, MOVE_F2, meta_id);
+        let (host, mut state, in_f1, _, r2) = start_move_f1_to(MOVE_F2, MOVE_F2, meta_id);
         let past_wm = ContainerSyncWatermark {
             watermark_updated_at: "2026-06-01T00:05:00.000Z".to_owned(),
             watermark_id: "zzzz-past-doc".to_owned(),
@@ -438,8 +423,8 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
         let park_res = deliver_http_json(&host, &mut state, r2, 403, &json!({ "error": "denied" }));
         assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
 
-        // Simulate a parent listing or placement-skip overwriting F1's revalidation row
-        // right after park; ON CONFLICT must preserve the `parked-move:` full-rescan prefix.
+        // A parent listing overwrites F1's revalidation row right after the park; the
+        // `parked-move:` full-rescan prefix must stay.
         request_document_lane_revalidations(
             &mut HostStoragePort::new(&host),
             &[DocumentLaneRevalidation {
@@ -450,11 +435,9 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
         )
         .unwrap();
 
-        // Complete any pre-403 WS discovery query with a newer watermark past MOVE_DOC_ID;
-        // the queued post-403 recovery crawl must STILL start from watermark=null.
-        let mut cur = if let Some((ws_rid, _, _, _)) = find_http_effect(&ws_res) {
-            let ws_body: serde_json::Value =
-                serde_json::from_str(&first_http_body_utf8(&ws_res)).unwrap();
+        // A listing from before the 403 ends with a newer watermark; the recovery crawl
+        // must still start from none.
+        let mut cur = if let Some((ws_rid, _, _, ws_body)) = find_http_effect(&ws_res) {
             let newer = json!({ "updatedAt": "2026-06-01T00:06:00.000Z", "id": "zzzz-newer" });
             let resp = empty_lane_batch_response(&ws_body, &newer);
             deliver_http_json(&host, &mut state, ws_rid, 200, &resp)
@@ -462,9 +445,7 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
             park_res
         };
         let (reval_rid, req_json) = loop {
-            let (rid, _, url, _) = find_http_effect(&cur).expect("recovery http");
-            let body: serde_json::Value =
-                serde_json::from_str(&first_http_body_utf8(&cur)).unwrap();
+            let (rid, _, url, body) = find_http_effect(&cur).expect("recovery http");
             if url.contains("/containers/documents/query") {
                 break (rid, body);
             }
@@ -476,8 +457,18 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
         assert_eq!(req_lanes[0]["containerId"], json!(MOVE_F1));
         assert!(req_lanes[0]["watermark"].is_null(), "reset wm: {req_json}");
 
+        // The listing makes the note owe a read, and its signed head puts it back.
         let page = make_f1_doc_lane_page(MOVE_DOC_ID, "mh-recovered", 1, false);
-        let _ = deliver_http_json(&host, &mut state, reval_rid, 200, &page);
+        let listed = deliver_http_json(&host, &mut state, reval_rid, 200, &page);
+        assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
+        let (head, _, url, _) = find_http_effect(&listed).expect("the note's head");
+        assert!(url.contains("/documents/writer-projections/query"), "{url}");
+        let read = deliver_http_json(&host, &mut state, head, 200, &in_f1.projection);
+        let (sync, _, url, _) = find_http_effect(&read).expect("the note's content");
+        assert!(url.ends_with("/sync"), "{url}");
+        let mut unchanged = empty_sync_ok_response(&[]);
+        unchanged["documentId"] = json!(MOVE_DOC_ID);
+        let _ = deliver_http_json(&host, &mut state, sync, 200, &unchanged);
         assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F1, LocalIntentSyncStatus::Denied);
     }
 }

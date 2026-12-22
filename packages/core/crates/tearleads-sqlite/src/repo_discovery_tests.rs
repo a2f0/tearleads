@@ -5,14 +5,10 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::container_reconcile::{
-    ContainerMetadataRevalidation, DormantContainerMetadata, TombstoneHoldInput, TombstoneHoldMode,
-    claim_dormant_metadata_sweep_attempt, clear_dormant_container_metadata,
-    complete_dormant_metadata_sweep_request, delete_tombstone_holds_by_pairs,
-    held_tombstone_retry_delay_ms, hold_container_document_tombstones,
+    ContainerMetadataRevalidation, DormantContainerMetadata, claim_dormant_metadata_sweep_attempt,
+    clear_dormant_container_metadata, complete_dormant_metadata_sweep_request,
     list_container_metadata_revalidations, list_dormant_container_metadata_by_org,
-    list_dormant_metadata_sweep_requests, list_hidden_tombstone_holds_for_documents,
-    list_tombstone_holds_for_containers, prune_orphaned_holds_and_list_live,
-    refute_container_document_tombstone_holds, request_container_metadata_revalidation,
+    list_dormant_metadata_sweep_requests, request_container_metadata_revalidation,
     request_dormant_metadata_sweeps_for_user, retain_dormant_container_metadata,
     settle_container_metadata_revalidation,
 };
@@ -29,8 +25,11 @@ use tearleads_client::repos::document_discovery::{
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
-use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+
+use tearleads_client::repos::tombstone_holds::{
+    ContainerDocumentTombstoneHold, delete_tombstone_hold, held_tombstone_retry_delay_ms,
+    list_shown_document_container_links, list_tombstone_holds_below,
+    list_tombstone_holds_of_document, prune_unlinked_tombstone_holds, save_tombstone_hold,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -43,130 +42,58 @@ fn open_db() -> NativeSqliteConnection {
 }
 
 #[test]
-fn container_tombstone_holds_protection_refutation_and_orphan_pruning() {
+fn a_tombstone_hold_hides_one_link_and_goes_with_it() {
     let mut db = open_db();
     assert_eq!(held_tombstone_retry_delay_ms(1), 15 * 60 * 1000);
     assert_eq!(held_tombstone_retry_delay_ms(99), 15 * 60 * 1000 * 128);
 
-    // ProtectPendingTombstones skips doc-protected because it has a placement intent.
-    upsert_local_intent(
-        &mut db,
-        &LocalIntentRecord {
-            id: "int-1".to_owned(),
-            lane: LocalIntentLane::DocumentPlacement,
-            intent_type: "document.link".to_owned(),
-            subject_id: "doc-protected".to_owned(),
-            local_id: Some("loc-protected".to_owned()),
-            target_container_id: "ctr-1".to_owned(),
-            source_container_id: None,
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: LocalIntentSyncStatus::Pending,
-            hold: LocalIntentHold::None,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            created_at: "2026-04-01T00:00:00Z".to_owned(),
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
-    )
-    .unwrap();
-    let written = hold_container_document_tombstones(
-        &mut db,
-        &[
-            TombstoneHoldInput {
-                document_id: "doc-protected".to_owned(),
-                container_id: "ctr-1".to_owned(),
-                tombstoned_at: "t1".to_owned(),
-                mode: TombstoneHoldMode::Attempted { refuted: false },
-            },
-            TombstoneHoldInput {
-                document_id: "doc-live".to_owned(),
-                container_id: "ctr-1".to_owned(),
-                tombstoned_at: "t1".to_owned(),
-                mode: TombstoneHoldMode::Deferred { refuted: false },
-            },
-            TombstoneHoldInput {
-                document_id: "doc-orphan".to_owned(),
-                container_id: "ctr-1".to_owned(),
-                tombstoned_at: "t1".to_owned(),
-                mode: TombstoneHoldMode::Attempted { refuted: false },
-            },
-        ],
-        "2026-04-01T00:00:01Z",
-    )
-    .unwrap();
-    assert_eq!(written, 2);
+    let hold = |document_id: &str, attempts, hidden| ContainerDocumentTombstoneHold {
+        document_id: document_id.to_owned(),
+        container_id: "ctr-1".to_owned(),
+        tombstoned_at: "t1".to_owned(),
+        attempts,
+        hidden,
+        updated_at: "t2".to_owned(),
+    };
+    replace_document_container_links(&mut db, "doc-1", &["ctr-1", "ctr-2"], "t0").unwrap();
+    replace_document_container_links(&mut db, "doc-2", &["ctr-1"], "t0").unwrap();
+    save_tombstone_hold(&mut db, &hold("doc-1", 0, true)).unwrap();
+    save_tombstone_hold(&mut db, &hold("doc-2", 2, true)).unwrap();
+    let mut shown = |id: &str| list_shown_document_container_links(&mut db, id).unwrap();
+    assert_eq!(shown("doc-1"), ["ctr-2"]);
+    assert_eq!(shown("doc-2"), [] as [&str; 0]);
+
+    // A refuted tombstone stays, and shows the link again.
+    save_tombstone_hold(&mut db, &hold("doc-2", 3, false)).unwrap();
     assert_eq!(
-        list_hidden_tombstone_holds_for_documents(&mut db, &["doc-live".to_owned()])
-            .unwrap()
-            .len(),
-        1
+        list_shown_document_container_links(&mut db, "doc-2").unwrap(),
+        ["ctr-1"]
+    );
+    assert_eq!(
+        list_tombstone_holds_below(&mut db, 3).unwrap(),
+        [hold("doc-1", 0, true)]
+    );
+    assert_eq!(
+        list_tombstone_holds_below(&mut db, 4).unwrap(),
+        [hold("doc-1", 0, true), hold("doc-2", 3, false)]
     );
 
+    replace_document_container_links(&mut db, "doc-1", &["ctr-2"], "t3").unwrap();
+    assert_eq!(prune_unlinked_tombstone_holds(&mut db).unwrap(), 1);
     assert_eq!(
-        refute_container_document_tombstone_holds(
-            &mut db,
-            &[("doc-live".to_owned(), "ctr-1".to_owned())],
-        )
-        .unwrap(),
-        1
+        list_tombstone_holds_of_document(&mut db, "doc-1").unwrap(),
+        []
     );
-    let _ = hold_container_document_tombstones(
-        &mut db,
-        &[TombstoneHoldInput {
-            document_id: "doc-live".to_owned(),
-            container_id: "ctr-1".to_owned(),
-            tombstoned_at: "t2".to_owned(),
-            mode: TombstoneHoldMode::Attempted { refuted: false },
-        }],
-        "2026-04-01T00:00:02Z",
-    )
-    .unwrap();
-    let holds = list_tombstone_holds_for_containers(&mut db, &["ctr-1".to_owned()]).unwrap();
-    let live_hold = holds.iter().find(|h| h.document_id == "doc-live").unwrap();
-    assert!(!live_hold.hidden);
-    assert_eq!(live_hold.attempts, 1);
-
-    replace_document_container_links(&mut db, "doc-live", &["ctr-1"], "t3").unwrap();
-    let surviving = prune_orphaned_holds_and_list_live(&mut db, &["ctr-1".to_owned()]).unwrap();
-    assert_eq!(surviving.len(), 1);
-    assert_eq!(surviving[0].document_id, "doc-live");
+    delete_tombstone_hold(&mut db, "doc-2", "ctr-2").unwrap();
     assert_eq!(
-        delete_tombstone_holds_by_pairs(&mut db, &[("doc-live".to_owned(), "ctr-1".to_owned())])
-            .unwrap(),
-        1
+        list_tombstone_holds_of_document(&mut db, "doc-2").unwrap(),
+        [hold("doc-2", 3, false)]
     );
-}
-
-#[test]
-fn deferred_refuted_tombstone_hold_stays_visible() {
-    let mut db = open_db();
+    delete_tombstone_hold(&mut db, "doc-2", "ctr-1").unwrap();
     assert_eq!(
-        hold_container_document_tombstones(
-            &mut db,
-            &[TombstoneHoldInput {
-                document_id: "doc-deferred-refuted".to_owned(),
-                container_id: "ctr-1".to_owned(),
-                tombstoned_at: "t1".to_owned(),
-                mode: TombstoneHoldMode::Deferred { refuted: true },
-            }],
-            "2026-04-01T00:00:01Z",
-        )
-        .unwrap(),
-        1
+        list_tombstone_holds_of_document(&mut db, "doc-2").unwrap(),
+        []
     );
-    assert_eq!(
-        list_hidden_tombstone_holds_for_documents(&mut db, &["doc-deferred-refuted".to_owned()])
-            .unwrap(),
-        Vec::new()
-    );
-    let holds = list_tombstone_holds_for_containers(&mut db, &["ctr-1".to_owned()]).unwrap();
-    assert_eq!(holds.len(), 1);
-    assert!(!holds[0].hidden);
-    assert_eq!(holds[0].attempts, 0);
 }
 
 #[test]

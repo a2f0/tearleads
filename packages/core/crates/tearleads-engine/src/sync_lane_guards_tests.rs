@@ -5,9 +5,7 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, get_container_tombstone, upsert_container,
 };
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
-};
+use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status, upsert_local_intent,
@@ -21,7 +19,9 @@ use crate::sync::containers::{
 use crate::sync::document_pull::query_document_pulls;
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{
+    FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head, seed_document_stub,
+};
 
 #[test]
 fn container_lane_wire_refuses_ids_only_and_heads_only_shape_mismatches() {
@@ -115,29 +115,7 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
         Err(SyncError::Protocol(_))
     ));
 
-    let _ = upsert_document(
-        &mut db,
-        &DocumentRecord {
-            app_kind: "notes".to_owned(),
-            local_id: "loc-clash".to_owned(),
-            document_id: Some("doc-different".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
-    )
-    .unwrap();
+    seed_document_stub(&mut db, "notes", "loc-clash", "doc-different");
     let clash_out = crawl_container_document_lane(
         &mut db,
         &mut TestRng(7),
@@ -198,7 +176,7 @@ fn document_lane_preserves_container_links_on_stale_access_epoch() {
     ]);
     let mut client = authed_client(&mut http, &clock);
 
-    // Epoch 5 links to ["ctr-1", "ctr-2"]; stale epoch 2 MUST NOT drop "ctr-2"!
+    // The head at epoch 5 links to ["ctr-1", "ctr-2"]; stale epoch 2 MUST NOT drop "ctr-2"!
     let _ = crawl_container_document_lane(
         &mut db,
         &mut TestRng(7),
@@ -209,6 +187,7 @@ fn document_lane_preserves_container_links_on_stale_access_epoch() {
         "2026-04-01T00:00:02Z",
     )
     .unwrap();
+    read_document_head(&mut db, "notes", "doc-ep-links", 5, &["ctr-1", "ctr-2"]);
     let _ = crawl_container_document_lane(
         &mut db,
         &mut TestRng(7),

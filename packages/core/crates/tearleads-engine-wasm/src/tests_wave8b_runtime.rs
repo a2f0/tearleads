@@ -288,8 +288,8 @@ fn pending_ack_discovery_recovery_defers_until_ws_initial_acknowledged() {
     );
 }
 
-#[test]
-fn request_document_sync_if_needed_skips_covered_doc_and_queues_uncovered_doc() {
+/// A device that `c-cov` tells about each change of its document `doc-cov`.
+pub(crate) fn covered_document() -> (NativeCallbackHost, WasmEngineState) {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     init_authed_sync(&host, &mut state);
@@ -298,33 +298,31 @@ fn request_document_sync_if_needed_skips_covered_doc_and_queues_uncovered_doc() 
 
     seed_container(&host, "c-cov", None);
     seed_doc_row(&host, "loc-cov", "doc-cov", "vv-cov");
-    {
-        let mut storage = HostStoragePort::new(&host);
-        replace_document_container_links(&mut storage, "doc-cov", &["c-cov"], NOW_ISO).unwrap();
-        let lane = ContainerSyncLane::Documents("c-cov".to_owned());
-        assert!(
-            save_container_sync_watermark(
-                &mut storage,
-                &lane,
-                &ContainerSyncWatermark {
-                    watermark_updated_at: NOW_ISO.to_owned(),
-                    watermark_id: "wm-1".to_owned(),
-                    updated_at: NOW_ISO.to_owned(),
-                },
-                Some(NOW_ISO),
-            )
-            .unwrap()
-        );
-        record_attachment_slots(
-            &mut storage,
-            "documents",
-            "loc-cov",
-            "doc-cov",
-            &["slot-unhyd".to_owned()],
-            NOW_ISO,
-        )
-        .unwrap();
-    }
+    let mut storage = HostStoragePort::new(&host);
+    replace_document_container_links(&mut storage, "doc-cov", &["c-cov"], NOW_ISO).unwrap();
+    let lane = ContainerSyncLane::Documents("c-cov".to_owned());
+    let watermark = ContainerSyncWatermark {
+        watermark_updated_at: NOW_ISO.to_owned(),
+        watermark_id: "wm-1".to_owned(),
+        updated_at: NOW_ISO.to_owned(),
+    };
+    let since = Some(NOW_ISO);
+    assert!(save_container_sync_watermark(&mut storage, &lane, &watermark, since).unwrap());
+    (host, state)
+}
+
+#[test]
+fn request_document_sync_if_needed_skips_covered_doc_and_queues_uncovered_doc() {
+    let (host, mut state) = covered_document();
+    record_attachment_slots(
+        &mut HostStoragePort::new(&host),
+        "documents",
+        "loc-cov",
+        "doc-cov",
+        &["slot-unhyd".to_owned()],
+        NOW_ISO,
+    )
+    .unwrap();
 
     let _ = call_ok(
         &host,

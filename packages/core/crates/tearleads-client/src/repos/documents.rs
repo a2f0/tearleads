@@ -14,8 +14,8 @@ pub use super::document_projections::{
     delete_contact_projection, delete_document_projection, get_contact_projection,
     get_document_projection, has_secondary_document_projections, list_contact_projections,
     list_document_container_links, list_document_projections_in_container,
-    replace_document_container_links, unlink_document_container,
-    update_document_projection_container, upsert_contact_projection, upsert_document_projection,
+    replace_document_container_links, update_document_projection_container,
+    upsert_contact_projection, upsert_document_projection,
 };
 pub use super::document_writes::{touch_or_upsert_document, upsert_document};
 

@@ -14,6 +14,7 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, get_document_projection,
     list_document_container_links,
 };
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRow, RawFieldValue, initialize_document_kind,
     list_document_attachments, list_document_rows, read_document_kind, read_document_text,
@@ -112,18 +113,31 @@ fn load_existing_editable_document<H: EngineHostCallbacks>(
     Ok(existing)
 }
 
-type ContainerLinksAndOrg = (Vec<String>, Option<String>);
+/// Where a save puts a document.
+struct SavePlace {
+    primary: Option<String>,
+    /// Every link row, also those that a listing hides.
+    links: Vec<String>,
+    organization_id: Option<String>,
+}
 
-fn resolve_container_links_and_org<H: EngineHostCallbacks>(
+fn resolve_save_place<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
     container_id: Option<&str>,
     fallback_org_id: Option<&str>,
-) -> Result<ContainerLinksAndOrg, (&'static str, String)> {
-    let existing_links =
+) -> Result<SavePlace, (&'static str, String)> {
+    let links =
         list_document_container_links(storage, local_id).map_err(crate::cmd_errors::repo_err)?;
-    let effective_primary = container_id.or_else(|| existing_links.first().map(String::as_str));
-    let container_org_id = effective_primary
+    let primary = match container_id {
+        Some(chosen) => Some(chosen.to_owned()),
+        None => list_shown_document_container_links(storage, local_id)
+            .map_err(crate::cmd_errors::repo_err)?
+            .into_iter()
+            .next(),
+    };
+    let container_org_id = primary
+        .as_deref()
         .and_then(|cid| {
             tearleads_client::repos::containers::get_container(storage, cid)
                 .ok()
@@ -141,10 +155,14 @@ fn resolve_container_links_and_org<H: EngineHostCallbacks>(
     } else {
         None
     };
-    let effective_org_id = container_org_id
+    let organization_id = container_org_id
         .or(stored_org_id)
         .or_else(|| fallback_org_id.map(str::to_owned));
-    Ok((existing_links, effective_org_id))
+    Ok(SavePlace {
+        primary,
+        links,
+        organization_id,
+    })
 }
 
 #[cfg(test)]
@@ -252,15 +270,12 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     update_bytes.zeroize();
     let end_vv_b64 = encode_version_vector(&doc);
     let update_id = random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?;
-    let (existing_links, effective_org_id) = resolve_container_links_and_org(
+    let place = resolve_save_place(
         &mut storage,
         input.local_id,
         input.container_id,
         input.organization_id,
     )?;
-    let effective_primary = input
-        .container_id
-        .or_else(|| existing_links.first().map(String::as_str));
     let doc_record = build_doc_record_core(
         input.local_id,
         input.document_id.map(str::to_owned),
@@ -286,10 +301,10 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
             doc_record: &doc_record,
             history_update: &history_update,
             attachments_meta: input.attachments_meta,
-            effective_primary,
+            effective_primary: place.primary.as_deref(),
             container_id: input.container_id,
-            existing_links: &existing_links,
-            organization_id: effective_org_id.as_deref(),
+            existing_links: &place.links,
+            organization_id: place.organization_id.as_deref(),
             icon: input.icon,
             now_iso: &now_iso,
         },

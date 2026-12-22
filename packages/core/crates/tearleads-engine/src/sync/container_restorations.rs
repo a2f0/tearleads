@@ -4,7 +4,7 @@
 //! state answers it, and that alone lifts the fence of a removed folder.
 
 #[path = "container_restore_answer.rs"]
-mod container_restore_answer;
+pub(super) mod container_restore_answer;
 #[path = "containers_batch_entry.rs"]
 pub(super) mod containers_batch_entry;
 #[path = "containers_fence.rs"]

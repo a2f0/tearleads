@@ -6,8 +6,6 @@ use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
-#[cfg(test)]
-use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::repos::documents::{
     delete_document_local_records, get_document, get_document_projection,
     is_storage_key_referenced_by_any_attachment,
@@ -17,6 +15,8 @@ use tearleads_client::repos::history::list_history_tail_updates_bounded;
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_client::repos::intents::count_document_local_intents;
 use tearleads_client::repos::run_in_savepoint;
+#[cfg(test)]
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
@@ -256,7 +256,7 @@ pub(crate) fn cmd_list_document_container_links<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let mut storage = HostStoragePort::new(host);
-    let links = list_document_container_links(&mut storage, local_id)
+    let links = list_shown_document_container_links(&mut storage, local_id)
         .map_err(crate::cmd_errors::repo_err)?;
     Ok(json!({ "containerIds": links }))
 }

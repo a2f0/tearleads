@@ -173,8 +173,8 @@ impl SyncEngine {
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.execute_document_lane(deps, container_id, now_iso)
             }
-            SyncLaneKind::ContainerRestorations => {
-                self.execute_container_restorations(deps, executor, now_iso)
+            SyncLaneKind::ContainerRestorations | SyncLaneKind::HeldPlacements => {
+                self.execute_signed_read(&admitted.kind, deps, executor, now_iso)
             }
             SyncLaneKind::LocalIntents => Err(SyncError::Protocol(
                 "local-intents lane replay requires the step-driven intent replay runtime"
@@ -455,6 +455,9 @@ impl SyncEngine {
                 && outcome.applied_pages == outcome.pages_fetched
                 && outcome.lane_failure.is_none(),
         );
+        if outcome.unplaced_document_ids != [] as [&str; 0] {
+            self.request_held_placements(deps.storage);
+        }
         if outcome.revalidation_settled && is_full_rescan_revalidation(rev.as_deref()) {
             self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);
         }

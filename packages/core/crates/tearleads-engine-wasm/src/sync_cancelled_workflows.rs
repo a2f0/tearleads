@@ -117,7 +117,7 @@ pub(crate) fn encode_cancelled_workflow<H: EngineHostCallbacks>(
         | PendingHttpOp::IntentReplay(_)
         | PendingHttpOp::DocumentSync(_)
         | PendingHttpOp::AttachmentSync(_)
-        | PendingHttpOp::ContainerRestorations(_)
+        | PendingHttpOp::SignedRead(_)
         | PendingHttpOp::RefreshOrganizationMemberships { .. }
         | PendingHttpOp::Logout { .. } => None,
     }

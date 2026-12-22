@@ -332,7 +332,7 @@ fn same_page_older_unlink_preserves_relink_and_paginated_log_refuses_two_keyring
     )
     .unwrap();
     assert_eq!(out.discovered_document_ids, vec!["doc-relink"]);
-    assert_eq!(out.unlinked_document_ids, Vec::<String>::new());
+    assert_eq!(out.unplaced_document_ids, Vec::<String>::new());
     let links = db
         .exec(&SqlQuery {
             sql: r#"SELECT container_id FROM "document_container_projection" WHERE document_id = 'doc-relink'"#.to_owned(),

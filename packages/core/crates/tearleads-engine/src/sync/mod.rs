@@ -134,6 +134,7 @@ mod executor_doc_purge;
 #[cfg(test)]
 mod executor_group_warmup_tests;
 mod executor_keys;
+mod executor_lanes;
 mod executor_peer_collect;
 mod executor_peer_warmup;
 #[cfg(test)]
@@ -164,6 +165,7 @@ mod held_people;
 mod held_people_fixtures;
 #[cfg(test)]
 mod held_people_tests;
+pub mod held_placements;
 mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
@@ -279,6 +281,7 @@ mod served_organization_tests;
 /// The root of an organization, as this install has verified it.
 pub mod session_root;
 mod signed_places;
+pub mod signed_reads;
 /// Resumable step-phase state machine for `AttachmentSync`.
 pub mod step_attach;
 mod step_attach_bind;

@@ -22,7 +22,7 @@ mod container_access_docs;
 pub mod container_hierarchy;
 /// Which organization this device has an object in, also once a folder's row is gone.
 pub mod container_organization;
-/// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
+/// Container metadata revalidations, and dormant metadata sweeps.
 pub mod container_reconcile;
 /// Removed folders that a listing has named again.
 pub mod container_restorations;
@@ -97,6 +97,8 @@ pub mod refuted_container_roles;
 mod row_reader;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
+/// Placements that a listing says are gone, until a verified head decides.
+pub mod tombstone_holds;
 /// Where unsent work was written, and verified signed folder places.
 pub mod typed_places;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.

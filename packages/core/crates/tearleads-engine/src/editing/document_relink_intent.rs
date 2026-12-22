@@ -16,6 +16,9 @@ use tearleads_client::repos::intents::{
     PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::tombstone_holds::{
+    delete_tombstone_holds_of_document, list_shown_document_container_links,
+};
 use tearleads_client::repos::typed_places::{choose_folders, choose_shown_folders};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, DocumentLaneRevalidation, FULL_RESCAN_REVALIDATION_PREFIX,
@@ -170,7 +173,7 @@ pub(crate) fn load_relink_doc_and_links<S: StoragePort + ?Sized>(
     let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
     let mut current_links: StringSet = match doc_row.document_id.as_deref() {
         Some(doc_id) => tearleads_core::canonical::StringSet::from_iter(
-            list_document_container_links(storage, doc_id)?,
+            list_shown_document_container_links(storage, doc_id)?,
         ),
         None => StringSet::new(),
     };
@@ -180,6 +183,10 @@ pub(crate) fn load_relink_doc_and_links<S: StoragePort + ?Sized>(
     Ok((doc_row, proj, current_links))
 }
 
+/// Shows a document in `next_link_refs` until the server has taken the move over.
+///
+/// What a listing said before says nothing about the folders that the user has
+/// chosen now, and the head is read again to send the move.
 pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
@@ -215,6 +222,7 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
     })?;
     if let Some(doc_id) = server_doc_id {
         replace_document_container_links(tx, doc_id, next_link_refs, now_iso)?;
+        delete_tombstone_holds_of_document(tx, doc_id)?;
     } else {
         // Clear any legacy local_id-keyed link row written by `saveDocument` so
         // the old container does not linger in `document_container_projection`.
