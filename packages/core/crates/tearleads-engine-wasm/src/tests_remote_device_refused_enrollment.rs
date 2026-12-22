@@ -1,6 +1,8 @@
 //! A removed install whose next enrollment the server refuses, after an earlier try
 //! that got no answer. It must still know that its device was removed.
 
+use tearleads_engine::auth::device_enrollment::MAX_DEVICE_STATE_CONFLICT_ATTEMPTS;
+
 use super::*;
 use crate::tests_remote_auth_ops::deliver_json;
 use crate::tests_remote_unanswered_enrollment::read_enrollment;
@@ -17,9 +19,17 @@ fn refuse(
     (http_status, code): (u16, &str),
 ) {
     let Install { host, state, .. } = install;
-    let (_, put) = advance_to_device_state_put(host, state, server, started, false);
+    // After a conflict it reads the list again and goes on, up to a limit.
+    let tries = if http_status == 409 {
+        MAX_DEVICE_STATE_CONFLICT_ATTEMPTS
+    } else {
+        1
+    };
     let body = json!({ "code": code, "error": "refused" });
-    let refused = deliver_json(host, state, put.id, http_status, &body);
+    let refused = (0..tries).fold(started, |status, _| {
+        let (_, put) = advance_to_device_state_put(host, state, server, status, false);
+        deliver_json(host, state, put.id, http_status, &body)
+    });
     // A recovery signs out again.
     let refused = drive_workflow(host, state, server, refused);
     assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
@@ -92,19 +102,21 @@ fn an_install_can_enroll_again_after_a_refused_enrollment() {
 /// Its refusal puts back what was stored before, but not without the removal.
 #[test]
 fn a_refused_recovery_keeps_the_removal_that_it_found() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = phrase_root_keys();
-    let (mut install, _) = removed_before_it_knew(&mut server, &keys);
-    let first = enrollment(&install.host);
-    assert_eq!(first.chain_version, 0);
-    let started = start_recovery(&install.host, &mut install.state, false);
-    refuse(&mut install, &mut server, started, FORBIDDEN);
+    for refusal in [FORBIDDEN, (409, "user_device_state_conflict")] {
+        let mut server = MockAuthServer::new(TEST_USER_ID);
+        let keys = phrase_root_keys();
+        let (mut install, _) = removed_before_it_knew(&mut server, &keys);
+        let first = enrollment(&install.host);
+        assert_eq!(first.chain_version, 0);
+        let started = start_recovery(&install.host, &mut install.state, false);
+        refuse(&mut install, &mut server, started, refusal);
 
-    let row = enrollment(&install.host);
-    assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
-    assert_eq!(row.device_id, first.device_id);
-    assert_eq!(row.signing_private_key, "");
-    expect_no_live_sync(&mut install, &keys);
+        let row = enrollment(&install.host);
+        assert_eq!(row.status, DeviceEnrollmentStatus::Removed, "{refusal:?}");
+        assert_eq!(row.device_id, first.device_id);
+        assert_eq!(row.signing_private_key, "");
+        expect_no_live_sync(&mut install, &keys);
+    }
 }
 
 /// The device is not refused, so the same one can still be enrolled. Until then nobody
