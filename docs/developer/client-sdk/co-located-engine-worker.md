@@ -150,6 +150,9 @@ coordinate tabs on the same origin:
   the leader encodes a follower's command after that check, and the
   [frame rules](#what-a-frame-cannot-do) then apply to it as to the leader's
   own.
+- The leader passes on to its followers which slices changed, the sync status,
+  and which organization the API refused a request for with HTTP 402. HTTP
+  timings, sync errors, and traces stay in the leader tab.
 - When the leader tab closes, the next waiting tab acquires the lock, spawns a
   fresh worker, and fires `onLeaderChange`.
 - The worker's first message, `workerStarted`, says that its script runs. It

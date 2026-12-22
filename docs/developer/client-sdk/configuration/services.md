@@ -24,7 +24,7 @@ Client capabilities:
 | `tearleads.apiRequests` | per-identity HTTP attempt counts and timings (see [API Request Counts](../runtime-behavior.md#api-request-counts)) |
 | `tearleads.events` | remote event list passed into sync workflows |
 | `tearleads.runtime` | workflow runtime input snapshots for host stores and providers |
-| `tearleads.syncBillingGate` | organizations whose sync writes the API refused with HTTP 402, for billing prompts |
+| `tearleads.syncBillingGate` | organizations whose sync writes the API refused with HTTP 402, for billing prompts. Sync runs in the engine, so the host passes on what `EngineClient.onPaymentRequired` reports with `notifyPaymentRequired` |
 | `tearleads.documents` | document editing, lists, deletion, subscriptions, and runtime composition |
 | `tearleads.containerContents` | container tree, document queries/links, discovery, diagnostics, and runtime composition |
 | `tearleads.deviceFirst` | shared locally durable container mutation store, instant container/document projection, and background reconciler |

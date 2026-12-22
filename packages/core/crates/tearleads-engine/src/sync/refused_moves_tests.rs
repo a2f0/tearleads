@@ -35,7 +35,7 @@ use super::projections_wire::HeldProjectionCitations;
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_repair_stale_tests::lane_of;
 
-fn move_intent(world: &mut World) -> LocalIntentRecord {
+pub(super) fn move_intent(world: &mut World) -> LocalIntentRecord {
     get_local_intent(&mut world.db, LocalIntentLane::ContainerMove, "ctr-child")
         .unwrap()
         .unwrap()
@@ -63,7 +63,7 @@ fn park_move(
     move_intent(world)
 }
 
-fn replay_with<F>(
+pub(super) fn replay_with<F>(
     world: &mut World,
     exec: &mut DefaultSyncLaneExecutor,
     intent: &LocalIntentRecord,
@@ -88,7 +88,7 @@ where
     )
 }
 
-fn replay_once(
+pub(super) fn replay_once(
     world: &mut World,
     exec: &mut DefaultSyncLaneExecutor,
     intent: &LocalIntentRecord,
@@ -103,7 +103,7 @@ fn replay_once(
     .unwrap()
 }
 
-fn seed_moved_child(world: &mut World, root: &str, dest: &str, seed: u8) {
+pub(super) fn seed_moved_child(world: &mut World, root: &str, dest: &str, seed: u8) {
     seed_container(&mut world.db, root, "org-1", None, true);
     seed_container(&mut world.db, "ctr-child", "org-1", Some(root), false);
     seed_container(&mut world.db, dest, "org-1", Some(root), false);
@@ -369,8 +369,13 @@ fn structural_limits_classify_park_and_never_wake() {
         classify_sync_error(&SyncError::ContainerCarriedRekeyLimit),
         Some(SyncRefusalCode::CarriedRekeyLimitReached)
     );
+    assert_eq!(
+        classify_sync_error(&SyncError::ContainerMoveCycle),
+        Some(SyncRefusalCode::ContainerCycle)
+    );
     for (err, expected) in [
         (SyncError::ContainerPathTooDeep, "path_too_deep"),
+        (SyncError::ContainerMoveCycle, "container_cycle"),
         (
             SyncError::ContainerCarriedRekeyLimit,
             "carried_rekey_limit_reached",
@@ -403,7 +408,11 @@ fn structural_limits_classify_park_and_never_wake() {
         );
     }
 
-    for code in ["path_too_deep", "carried_rekey_limit_reached"] {
+    for code in [
+        "path_too_deep",
+        "carried_rekey_limit_reached",
+        "container_cycle",
+    ] {
         let mut world = World::new();
         seed_moved_child(&mut world, "ctr-root", "ctr-dest", 82);
         let parked = park_move(&mut world, LocalIntentSyncStatus::Denied, code, "limit");

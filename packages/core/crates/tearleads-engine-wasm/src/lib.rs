@@ -331,6 +331,8 @@ mod tests_read_transaction;
 #[cfg(test)]
 mod tests_refused_edits;
 #[cfg(test)]
+mod tests_refused_move_circles;
+#[cfg(test)]
 mod tests_refused_move_guards;
 #[cfg(test)]
 mod tests_refused_move_wakes;

@@ -40,7 +40,7 @@ fn shared_with(folder: &Value, owner: &UserActor, person: &UserActor, seed: u64)
 }
 
 /// `folder` once `person` has moved it into `target`.
-fn moved_by(person: &UserActor, folder: &Value, target: &Value) -> Value {
+pub(in crate::sync) fn moved_by(person: &UserActor, folder: &Value, target: &Value) -> Value {
     let targets = [(person.target.user_id.clone(), person.target.clone())];
     let input = ContainerRotationPlanInput {
         projection: folder,

@@ -37,6 +37,8 @@ export interface CoLocatedSyncNetworkOptions {
   readonly httpTimeoutMs?: number;
   readonly onHttpMetric?: (event: EngineHttpMetricEvent) => void;
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
+  /** The API refused a request because this organization's billing blocks sync. */
+  readonly onPaymentRequired?: (organizationId: string) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
   readonly onSyncError?: (error: Error) => void;
   readonly onSyncTrace?: (message: string) => void;

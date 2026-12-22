@@ -1,0 +1,95 @@
+//! Folders that two devices moved into each other. A listing shows the other
+//! device's move while this device's own one still waits to be sent.
+
+#![allow(clippy::unwrap_used)]
+
+use serde_json::{Value, json};
+use tearleads_client::repos::containers::{get_container, upsert_container};
+
+use crate::host_bridge::HostStoragePort;
+use crate::tests_mutations::ROOT_ID;
+use crate::tests_refused_move_world::{
+    DEST, ELSEWHERE, FOLDER, NOTHING, OTHER, World, listed, sent,
+};
+
+/// A listing has shown `folder` in `parent` before the waiting moves are tried.
+fn was_listed_in(world: &World, folder: &str, parent: &str) {
+    let mut storage = HostStoragePort::new(world.host());
+    let mut held = get_container(&mut storage, folder).unwrap().unwrap();
+    held.parent_id = Some(parent.to_owned());
+    upsert_container(&mut storage, &held).unwrap();
+}
+
+fn notices(world: &mut World) -> Vec<[Value; 2]> {
+    let found = world.call("listLocalSyncNotices", &json!({}));
+    let found = found["notices"].as_array().unwrap().iter();
+    found
+        .map(|notice| ["objectId", "refusalCode"].map(|field| notice[field].clone()))
+        .collect()
+}
+
+#[test]
+fn a_move_goes_back_after_its_target_was_listed_inside_the_folder() {
+    let mut world = World::new();
+    world.serve_in_each_other(&[FOLDER, DEST]);
+    world.move_folder(FOLDER, DEST);
+    was_listed_in(&world, DEST, FOLDER);
+
+    assert_eq!(world.run(), NOTHING);
+
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ROOT_ID));
+    assert_eq!(world.parent_of(DEST).as_deref(), Some(FOLDER));
+    let told = [json!(FOLDER), json!("container_cycle")];
+    assert_eq!(notices(&mut world), [told]);
+}
+
+#[test]
+fn a_move_goes_back_if_the_listing_comes_together_with_it() {
+    let mut world = World::new();
+    world.serve_in_each_other(&[FOLDER, DEST]);
+    world.move_folder(FOLDER, DEST);
+
+    let moves = world.list_in(FOLDER, vec![listed(DEST, FOLDER, "admin")]);
+
+    assert_eq!(moves, NOTHING);
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ROOT_ID));
+    assert_eq!(world.parent_of(DEST).as_deref(), Some(FOLDER));
+}
+
+/// The user takes a folder out of another one, and puts the other one into it. The first move
+/// cannot be taken back before the second one, which would be waiting for it.
+#[test]
+fn a_folder_that_changed_places_with_the_one_above_it_goes_back() {
+    let mut world = World::new();
+    world.serve_in_each_other(&[OTHER, FOLDER, DEST]);
+    was_listed_in(&world, FOLDER, OTHER);
+    world.move_folder(FOLDER, DEST);
+    world.move_folder(OTHER, FOLDER);
+
+    assert_eq!(world.run(), NOTHING);
+
+    assert_eq!(world.queued_move(OTHER), None);
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(OTHER).as_deref(), Some(ROOT_ID));
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(OTHER));
+}
+
+/// Each target lies in the folder that the other move takes away, so that both
+/// would wait for the other one.
+#[test]
+fn two_moves_that_close_a_circle_do_not_wait_for_each_other() {
+    let mut world = World::new();
+    world.serve_in_each_other(&[OTHER, DEST]);
+    world.serve_in_each_other(&[FOLDER, ELSEWHERE]);
+    world.move_folder(FOLDER, DEST);
+    world.move_folder(OTHER, ELSEWHERE);
+    was_listed_in(&world, DEST, OTHER);
+    was_listed_in(&world, ELSEWHERE, FOLDER);
+
+    let mut moves = world.run();
+    moves.sort();
+
+    assert_eq!(moves, [sent(FOLDER), sent(OTHER)]);
+}

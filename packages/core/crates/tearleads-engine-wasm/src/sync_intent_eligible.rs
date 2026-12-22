@@ -16,7 +16,7 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::{
-    container_takes_nothing_yet, container_waits_for_move,
+    container_takes_nothing_yet, container_waits_for_move, move_waits_for_target,
 };
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
@@ -172,7 +172,7 @@ fn select_move_intent<S: StoragePort + ?Sized>(
         }
         if !tearleads_engine::editing::is_cancelled(&intent)
             && (has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id, "")?
-                || container_takes_nothing_yet(storage, &intent.target_container_id)?
+                || move_waits_for_target(storage, &intent.subject_id, &intent.target_container_id)?
                 || get_container(storage, &intent.target_container_id)?
                     .is_some_and(|dst| dst.server_created_at.is_none()))
         {

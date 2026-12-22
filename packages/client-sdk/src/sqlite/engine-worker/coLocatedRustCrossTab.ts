@@ -97,6 +97,7 @@ export interface CoLocatedRustCrossTabHandlers {
     epoch: number,
     sliceKeys: ReadonlyArray<string>,
   ) => void;
+  readonly onPaymentRequired: (epoch: number, organizationId: string) => void;
   readonly onSyncStatus: (
     leaderId: string,
     epoch: number,
@@ -328,6 +329,9 @@ export class CoLocatedRustCrossTabChannel {
           message.epoch,
           message.sliceKeys,
         );
+        return;
+      case "payment-required":
+        this.handlers.onPaymentRequired(message.epoch, message.organizationId);
         return;
       case "sync-status":
         this.handlers.onSyncStatus(

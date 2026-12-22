@@ -232,7 +232,8 @@ pub fn document_waits_for_move<S: StoragePort + ?Sized>(
     document_id: &str,
 ) -> Result<bool, RepoError> {
     let own = own_placement_sql();
-    waits_for_move(storage, FOLDERS_OF_DOCUMENT, &own, document_id, local_id)
+    let ids = [document_id, local_id, ""];
+    waits_for_move(storage, FOLDERS_OF_DOCUMENT, &own, ids)
 }
 
 /// Whether a move of the folder, or of a folder above it, is not settled.
@@ -243,15 +244,16 @@ pub fn container_waits_for_move<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<bool, RepoError> {
-    waits_for_move(storage, "SELECT ?2", "0", "", container_id)
+    waits_for_move(storage, "SELECT ?2", "0", ["", container_id, ""])
 }
 
 /// Whether nothing may be put into the folder yet: its creation is not settled, or a
 /// move of it or of a folder above it is not. Until then the members of its old place
 /// could read what arrives in it.
 ///
-/// Waiting changes wait only for folders above their own place on this device, so they
-/// cannot wait for each other in a circle.
+/// Waiting changes wait only for folders above their own place on this device. Folders
+/// that lie in each other could wait for each other for good, so that a move asks
+/// [`move_waits_for_target`].
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -259,8 +261,24 @@ pub fn container_takes_nothing_yet<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<bool, RepoError> {
+    move_waits_for_target(storage, "", container_id)
+}
+
+/// Whether a move of `container_id` has to wait until `target_id` takes something.
+///
+/// It waits for no other move if the target lies inside the folder itself, as after somebody
+/// else has moved it there. None opens that circle, and until then both folders are hidden.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn move_waits_for_target<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    target_id: &str,
+) -> Result<bool, RepoError> {
     let own = "i.lane = 'container.create' AND i.subject_id = ?1";
-    waits_for_move(storage, "SELECT ?2", own, container_id, container_id)
+    let ids = [target_id, target_id, container_id];
+    waits_for_move(storage, "SELECT ?2", own, ids)
 }
 
 /// An active `document.link` holds nothing, whether it waits or was refused. It only gives
@@ -274,13 +292,16 @@ fn own_placement_sql() -> String {
     )
 }
 
-/// `UNION` drops folders that were seen before, so a cycle ends the walk.
+/// `ids` are the subject in `own`, what `folders` starts at, and a folder below which no
+/// move counts. `UNION` drops folders that were seen before, so a cycle ends the walk.
+///
+/// The target of a cancelled move is where the server has the folder. That can lie in a
+/// circle while this device still shows the folder elsewhere, so the walk goes both ways.
 fn waits_for_move<S: StoragePort + ?Sized>(
     storage: &mut S,
     folders: &str,
     own: &str,
-    own_subject_id: &str,
-    id: &str,
+    ids: [&str; 3],
 ) -> Result<bool, RepoError> {
     let found = exec_sql(
         storage,
@@ -289,18 +310,21 @@ fn waits_for_move<S: StoragePort + ?Sized>(
                  {folders}
                  UNION
                  SELECT c.parent_id FROM "containers" c JOIN above a ON c.id = a.id
+                 UNION
+                 SELECT m.target_container_id FROM "local_intents" m
+                 JOIN above a ON m.subject_id = a.id
+                 WHERE m.lane = 'container.move' AND m.sync_status <> 'synced'
+                   AND m.hold_kind = '{CANCELLED_HOLD_KIND}'
                )
                SELECT 1 AS waits FROM "local_intents" i
                WHERE i.sync_status <> 'synced'
                  AND (({own})
                    OR (i.lane = 'container.move'
-                       AND i.subject_id IN (SELECT id FROM above WHERE id IS NOT NULL)))
+                       AND i.subject_id IN (SELECT id FROM above WHERE id IS NOT NULL)
+                       AND NOT EXISTS (SELECT 1 FROM above WHERE id = ?3)))
                LIMIT 1"#
         ),
-        vec![
-            SqlValue::Text(own_subject_id.to_owned()),
-            SqlValue::Text(id.to_owned()),
-        ],
+        ids.map(|id| SqlValue::Text(id.to_owned())).to_vec(),
     )?;
     Ok(!found.rows.is_empty())
 }

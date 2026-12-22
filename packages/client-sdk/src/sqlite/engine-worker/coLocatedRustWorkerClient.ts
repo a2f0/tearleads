@@ -319,6 +319,8 @@ export class CoLocatedRustWorkerClient {
         this.pushHandlers.onHttpMetric?.(event.metric);
       } else if (event.event === "invalidateSlices") {
         this.pushHandlers.onInvalidateSlices?.(event.sliceKeys);
+      } else if (event.event === "paymentRequired") {
+        this.pushHandlers.onPaymentRequired?.(event.organizationId);
       } else if (event.event === "syncStatus") {
         this.pushHandlers.onSyncStatus?.(event.status);
       } else if (event.event === "syncError") {

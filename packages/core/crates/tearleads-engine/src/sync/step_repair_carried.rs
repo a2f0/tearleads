@@ -402,4 +402,4 @@ impl RepairDocumentAncestorsStep {
 
 #[cfg(test)]
 #[path = "step_repair_carried_founder_tests.rs"]
-mod step_repair_carried_founder_tests;
+pub(super) mod step_repair_carried_founder_tests;

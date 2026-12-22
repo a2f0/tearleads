@@ -294,6 +294,7 @@ pub(crate) fn classify_parkable_intent_http_error<'a>(
             LocalIntentSyncStatus::Blocked,
             "carried_rekey_limit_reached",
         )),
+        SyncError::ContainerMoveCycle => Some((LocalIntentSyncStatus::Blocked, "container_cycle")),
         SyncError::HttpStatus {
             status: status @ (400 | 409 | 422),
             code,
