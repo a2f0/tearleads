@@ -11,8 +11,9 @@ use tearleads_engine::auth::device_management::DeviceMutationActor;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
-use crate::commands_sync_creds::refresh_live_executor_enrollment_keys;
+use crate::commands_remote_rotation_marker::TapePrecommitReplay;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::remote_tape::RemoteStepOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) type EnrolledDevice = (UserDeviceEnrollment, GeneratedDeviceKeys);
@@ -90,6 +91,14 @@ impl WasmSyncRuntime {
         }
     }
 
+    /// Stops live sync, with the keys it holds, if it runs for the user whose device was
+    /// removed here. That does not wait for a record that says so.
+    pub(crate) fn stop_for_removed(&mut self, user_id: &str) {
+        if self.engine.config().user_id == user_id {
+            self.executor = None;
+        }
+    }
+
     /// Keeps what a workflow found out before it failed, which undid its writes: the
     /// user's devices no longer list this one. Live sync stops with it.
     pub(crate) fn remember_own_removal<H: EngineHostCallbacks>(
@@ -106,6 +115,26 @@ impl WasmSyncRuntime {
             // Refused for a row that says so already.
             let _ = save_user_device_enrollment(&mut storage, &row, false);
         }
-        refresh_live_executor_enrollment_keys(host, self);
+        self.stop_for_removed(user_id);
+    }
+
+    /// Has a recovery remember that the device stored here was `removed`, for when it
+    /// fails and its writes are undone. If `step` ends it so, the page looks again.
+    pub(crate) fn keep_found_removal(
+        &mut self,
+        removed: UserDeviceEnrollment,
+        replay: &mut TapePrecommitReplay,
+        step: &mut RemoteStepOutcome,
+    ) {
+        self.stop_for_removed(&removed.user_id);
+        replay.removed_device = Some(removed);
+        if let RemoteStepOutcome::Finished {
+            ok: false,
+            invalidate_slices,
+            ..
+        } = step
+        {
+            invalidate_slices.push("runtime");
+        }
     }
 }

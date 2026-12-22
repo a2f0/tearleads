@@ -225,6 +225,9 @@ impl WasmSyncRuntime {
                 &mut kept_err,
             )
         });
+        if let Some(removed) = auth_scratch.as_mut().and_then(|s| s.removed_device.take()) {
+            self.keep_found_removal(removed, precommit_replay, &mut step_result);
+        }
         if let Some(precommit) = &precommit
             && completed.len() < MAX_REMOTE_WORKFLOW_STEPS
             && let Err(err) = keep_yield_precommit(

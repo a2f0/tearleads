@@ -413,12 +413,12 @@ its keys if it removed itself; seedless paired/recovered log out likewise tries
 to self-revoke before wiping local data
 ([Logging out](user-device-pairing.md#logging-out)). The API ends the removed
 device's sessions and refuses its key for sign-in and signatures. When an
-install verifies a chain that removed it (live read or enrollment check), it
-erases its device keys and epoch secrets and writes a `removed` marker. An
-offline install's next sign-in fails without falling back to the root key and
-sets `session.deviceSignInRemoved` (never wiping local SQLite on an
-unauthenticated 404); regaining access needs cold recovery or re-pairing; the
-user may instead destroy the local identity.
+install verifies a chain that removed it (live read, enrollment check, or a
+recovery, even one that then fails), it erases its device keys and epoch
+secrets and writes a `removed` marker. An offline install's next sign-in fails
+without falling back to the root key and sets `session.deviceSignInRemoved`
+(never wiping local SQLite on an unauthenticated 404); regaining access needs
+cold recovery or re-pairing; the user may instead destroy the local identity.
 
 ## Enrollment
 

@@ -4,6 +4,8 @@
 //! in with the enrolled device key, persists the root pin + checkpoint + device
 //! row atomically in one `SAVEPOINT`, and revokes the temporary root session.
 
+use std::cell::Cell;
+
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
@@ -46,6 +48,9 @@ pub struct SeedPhraseRecoveryOptions<'a> {
     /// Optional active root signing key fingerprint guard; refuses switching to a
     /// different account when already bound locally.
     pub expected_root_fingerprint: Option<&'a str>,
+    /// Takes the record of this install's device if the recovery finds that it was
+    /// removed. The caller keeps that, also if the recovery then fails.
+    pub found_removed: Option<&'a Cell<Option<UserDeviceEnrollment>>>,
 }
 
 impl std::fmt::Debug for SeedPhraseRecoveryOptions<'_> {
@@ -61,7 +66,7 @@ impl std::fmt::Debug for SeedPhraseRecoveryOptions<'_> {
                 &self.two_factor_device_token.map(|_| "[REDACTED]"),
             )
             .field("expected_root_fingerprint", &self.expected_root_fingerprint)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -310,16 +315,7 @@ where
     let user_id = root_auth.session.user_id.clone();
 
     let enrolled = match enroll_recovered_device(
-        storage,
-        client,
-        crypto,
-        rng,
-        &user_id,
-        root_keys,
-        options.label,
-        options.descriptor,
-        options.remove_other_devices,
-        now_iso,
+        storage, client, crypto, rng, &user_id, root_keys, options, now_iso,
     ) {
         Ok(state) => state,
         Err(err) => {

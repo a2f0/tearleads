@@ -1,11 +1,12 @@
-//! A removed install whose next enrollment the server refuses, after an earlier try
-//! that got no answer. It must still know that its device was removed.
+//! A removed install whose next enrollment or recovery the server refuses. It must
+//! still know that its device was removed, and only then.
 
 use tearleads_engine::auth::device_enrollment::MAX_DEVICE_STATE_CONFLICT_ATTEMPTS;
 
 use super::*;
 use crate::tests_remote_auth_ops::deliver_json;
-use crate::tests_remote_unanswered_enrollment::read_enrollment;
+use crate::tests_remote_unanswered_enrollment::{active_chain_device_ids, read_enrollment};
+use crate::tests_remote_unanswered_rotation::pending;
 use crate::tests_sync_credentials_device::install_root_key;
 
 /// A refusal of the device state itself.
@@ -33,6 +34,7 @@ fn refuse(
     // A recovery signs out again.
     let refused = drive_workflow(host, state, server, refused);
     assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
+    install.effects = refused["effects"].clone();
 }
 
 /// Returns the removed install, and a phone that is still enrolled.
@@ -46,6 +48,37 @@ fn refused_after_no_answer(
     let again = start_enroll(&install.host, &mut install.state, keys);
     refuse(&mut install, server, again, FORBIDDEN);
     (install, phone)
+}
+
+/// An install with live sync, whose keys the recovery phrase has.
+fn live_install() -> (MockAuthServer, RootKeys, Install) {
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let keys = phrase_root_keys();
+    let (host, mut state) = enroll_root(&mut server, &keys);
+    go_live(&host, &mut state);
+    (server, keys, Install::from((host, state)))
+}
+
+/// The same, but a phone removed its device. It has not heard of that.
+fn removed_live_install() -> (MockAuthServer, RootKeys, Install, String) {
+    let (mut server, keys, install) = live_install();
+    let device_id = enrollment(&install.host).device_id;
+    let _ = remove_from_a_phone(&mut server, &keys, &install.host);
+    (server, keys, install, device_id)
+}
+
+/// The install knows that `device_id` was removed, and holds none of its keys. The page
+/// has to look again.
+fn expect_stopped(install: &mut Install, keys: &RootKeys, device_id: &str) {
+    let row = enrollment(&install.host);
+    assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
+    assert_eq!(row.device_id, device_id);
+    assert_eq!(row.signing_private_key, "");
+    assert_eq!(row.encapsulation_secret_key, "");
+    assert!(!is_live(&install.state), "live sync holds no keys");
+    let told = install.effects.to_string();
+    assert!(told.contains("\"runtime\""), "{told}");
+    expect_no_live_sync(install, keys);
 }
 
 fn expect_no_live_sync(install: &mut Install, keys: &RootKeys) {
@@ -116,6 +149,108 @@ fn a_refused_recovery_keeps_the_removal_that_it_found() {
         assert_eq!(row.device_id, first.device_id);
         assert_eq!(row.signing_private_key, "");
         expect_no_live_sync(&mut install, &keys);
+    }
+}
+
+/// The same goes for an enrolled device, also if the recovery removes the others.
+#[test]
+fn a_refused_recovery_keeps_the_removal_of_an_enrolled_device() {
+    for refusal in [FORBIDDEN, (409, "user_device_state_conflict")] {
+        for remove_others in [false, true] {
+            let (mut server, keys, mut install, device_id) = removed_live_install();
+            let started = start_recovery(&install.host, &mut install.state, remove_others);
+            refuse(&mut install, &mut server, started, refusal);
+            expect_stopped(&mut install, &keys, &device_id);
+        }
+    }
+}
+
+/// The recovery reads the devices first, and fails at the keys. It asks for no change
+/// of the devices then.
+#[test]
+fn a_recovery_keeps_the_removal_that_it_found_before_it_failed() {
+    let (mut server, keys, mut install, device_id) = removed_live_install();
+    let Install { host, state, .. } = &mut install;
+    server.key_answer = Some((503, json!({ "error": "unavailable" })));
+    let started = start_recovery(host, state, false);
+    let failed = drive_workflow(host, state, &mut server, started);
+    assert_eq!(failed["lastWorkflowResult"]["ok"], false, "{failed}");
+    assert_eq!(failed["lastWorkflowResult"]["status"], 503, "{failed}");
+    install.effects = failed["effects"].clone();
+    expect_stopped(&mut install, &keys, &device_id);
+}
+
+/// The write fails, for example on a full disk, so the record still has the device as
+/// enrolled. Live sync does not go by that.
+#[test]
+fn live_sync_stops_after_a_removal_that_cannot_be_stored() {
+    let (mut server, keys, mut install, _) = removed_live_install();
+    run_sql(
+        &install.host,
+        r#"CREATE TRIGGER "full" BEFORE UPDATE ON "user_device_enrollments"
+           BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"#,
+    );
+    let phone_id = &active_chain_device_ids(&server)[0];
+    let (_, refused) = install.ask(&mut server, &keys, no_root_key, "renameDevice", phone_id);
+    assert_eq!(refused["errorCode"], "device_removed", "{refused}");
+    assert_eq!(
+        enrollment(&install.host).status,
+        DeviceEnrollmentStatus::Enrolled
+    );
+    assert!(!is_live(&install.state), "live sync holds no keys");
+}
+
+/// It is cancelled while it signs out again, after the refusal.
+#[test]
+fn a_recovery_that_is_cancelled_keeps_the_removal_that_it_found() {
+    let (mut server, _, mut install, device_id) = removed_live_install();
+    let Install { host, state, .. } = &mut install;
+    let started = start_recovery(host, state, false);
+    let (_, put) = advance_to_device_state_put(host, state, &mut server, started, false);
+    let body = json!({ "code": FORBIDDEN.1, "error": "refused" });
+    let refused = deliver_json(host, state, put.id, FORBIDDEN.0, &body);
+    assert!(pending(&refused).is_some(), "it signs out: {refused}");
+    let _ = call_ok(host, state, "syncSetOnline", &json!({ "online": false }));
+    let row = enrollment(host);
+    assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
+    assert_eq!(row.device_id, device_id);
+}
+
+/// The server may have added the new device, so its keys stay. The next try goes on
+/// with them.
+#[test]
+fn a_recovery_without_an_answer_keeps_its_keys_after_it_found_a_removal() {
+    let (mut server, _, mut install, removed_id) = removed_live_install();
+    let Install { host, state, .. } = &mut install;
+    let started = start_recovery(host, state, false);
+    let (at_put, put) = advance_to_device_state_put(host, state, &mut server, started, false);
+    let _ = serve_request(&mut server, &at_put, put.id);
+    let dropped = deliver_network_drop(host, state, put.id);
+    let _ = drive_workflow(host, state, &mut server, dropped);
+    let row = enrollment(host);
+    assert_eq!(row.status, DeviceEnrollmentStatus::Pending);
+    assert_ne!(row.device_id, removed_id);
+    assert!(!is_live(state), "live sync holds no keys");
+
+    let before = server.links.len();
+    let again = start_recovery(host, state, false);
+    let done = drive_workflow(host, state, &mut server, again);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+    assert_eq!(server.links.len(), before);
+    assert_eq!(enrollment(host).status, DeviceEnrollmentStatus::Enrolled);
+    assert_eq!(enrollment(host).device_id, row.device_id);
+}
+
+/// Nobody removed this device, so the user can go on with it.
+#[test]
+fn a_refused_recovery_gives_back_the_device_that_it_would_have_replaced() {
+    for refusal in [FORBIDDEN, (409, "user_device_state_conflict")] {
+        let (mut server, _, mut install) = live_install();
+        let before = enrollment(&install.host);
+        let started = start_recovery(&install.host, &mut install.state, true);
+        refuse(&mut install, &mut server, started, refusal);
+        assert_eq!(enrollment(&install.host), before, "{refusal:?}");
+        assert!(is_live(&install.state), "{refusal:?}");
     }
 }
 

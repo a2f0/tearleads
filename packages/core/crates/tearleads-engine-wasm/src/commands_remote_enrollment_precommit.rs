@@ -247,23 +247,20 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
         .last()
         .and_then(|&idx| completed.get(idx)?.response.as_ref().ok())
         .filter(|resp| (400..500).contains(&resp.status) && resp.status != 409);
-    // A prior `Pending` row does not come back if its device will not join the chain.
-    // That is so if this run made keys for another device, as the chain had that one
-    // as removed. It is also so if the latest PUT tried to add the device and got a
-    // non-409 4xx refusal. A 409 conflict (which can mean an earlier run's PUT
-    // committed that device) or a non-adding PUT restores `prior_enrollment`. So does
-    // a refusal that says nothing about the device, unless this is a first enrollment.
+    // A prior `Pending` row does not come back if the latest PUT tried to add its device
+    // and got a non-409 4xx refusal, as the device will not join the chain then. A 409
+    // conflict (which can mean an earlier run's PUT committed that device) or a PUT that
+    // does not add it restores `prior_enrollment`. So does a refusal that says nothing
+    // about the device, unless this is a first enrollment.
     let given_up = replay.prior_enrollment.as_ref().filter(|prev| {
         prev.status == DeviceEnrollmentStatus::Pending
-            && (prev.device_id != replay.precommitted_device_id
-                || (replay.adds_pending_device
-                    && latest_non_conflict_refusal
-                        .is_some_and(|resp| prev.chain_version == 0 || !spares_the_device(resp))))
+            && prev.device_id == replay.precommitted_device_id
+            && replay.adds_pending_device
+            && latest_non_conflict_refusal
+                .is_some_and(|resp| prev.chain_version == 0 || !spares_the_device(resp))
     });
     // Only a first enrollment leaves nothing behind. Without a row, the root key signs.
-    let is_first = given_up.is_some_and(|prev| {
-        prev.chain_version == 0 && prev.device_id == replay.precommitted_device_id
-    });
+    let is_first = given_up.is_some_and(|prev| prev.chain_version == 0);
     let removed = given_up.map(|prev| removed_row(prev, &prev.updated_at));
     let refusal_target = if is_first {
         None

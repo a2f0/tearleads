@@ -70,6 +70,8 @@ pub(crate) fn restore_org_attempt_for_replay<S: StoragePort + ?Sized>(
 pub(crate) struct TapePrecommitReplay {
     pub(crate) org_attempt: Option<Box<OrgAttemptReplayState>>,
     pub(crate) device_enrollment: Option<Box<enroll_precommit::DeviceEnrollmentReplayState>>,
+    /// The record of the device that was stored here, if the run found that it was removed.
+    pub(crate) removed_device: Option<enroll_repo::UserDeviceEnrollment>,
 }
 
 /// Restores all pre-committed tables inside a tape-replay savepoint to the
@@ -89,17 +91,23 @@ pub(crate) fn restore_precommit_for_replay<S: StoragePort + ?Sized>(
 
 /// Cleans up pre-committed candidate keys when a workflow ends without
 /// succeeding and every mutating commit step received a clear `4xx` refusal.
+/// A removal that the workflow found stays.
 pub(crate) fn cleanup_refused_precommit<S: StoragePort + ?Sized>(
     storage: &mut S,
     replay: &TapePrecommitReplay,
     completed: &[RecordedHttpStep],
 ) -> Result<bool, SyncError> {
-    if let Some(enrollment) = replay.device_enrollment.as_deref() {
-        return enroll_precommit::erase_refused_pending_enrollment_if_clear(
+    let is_erased = match replay.device_enrollment.as_deref() {
+        Some(enrollment) => enroll_precommit::erase_refused_pending_enrollment_if_clear(
             storage, enrollment, completed,
-        );
+        )?,
+        None => false,
+    };
+    if let Some(removed) = &replay.removed_device {
+        // Refused if the keys of the next device are stored, as it may be enrolled by now.
+        let _ = enroll_repo::save_user_device_enrollment(storage, removed, false);
     }
-    Ok(false)
+    Ok(is_erased)
 }
 
 /// Durable row a step has written inside its savepoint, to be kept when its

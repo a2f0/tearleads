@@ -2,6 +2,8 @@
 //! or the install itself removes the device that it does not know of yet.
 
 use super::*;
+use crate::tests_remote_auth_ops::deliver_json;
+use crate::tests_remote_unanswered_enrollment::active_chain_device_ids;
 use crate::tests_sync_credentials_device::install_root_key;
 
 impl Install {
@@ -61,6 +63,28 @@ fn an_install_that_removes_its_own_unconfirmed_device_stops_as_any_other() {
     let (is_sent, result) = install.rotate_groups(&mut server, &keys);
     assert_eq!(result["errorCode"], "device_removed", "{result}");
     assert!(!is_sent);
+}
+
+/// The server takes an enrollment late, after it refused the next try with the same
+/// keys. They are gone here by then, so nobody is signed out with that device.
+#[test]
+fn a_device_that_the_install_gave_up_is_not_listed_as_the_one_in_use() {
+    let (mut server, keys) = setup();
+    let mut install = Install::from(removed_install(&mut server, &keys));
+    let Install { host, state, .. } = &mut install;
+    let started = start_enroll(host, state, &keys);
+    let (at_put, late) = advance_to_device_state_put(host, state, &mut server, started, false);
+    let _ = deliver_network_drop(host, state, late.id);
+    let device_id = enrollment(host).device_id;
+    let again = start_enroll(host, state, &keys);
+    let (_, put) = advance_to_device_state_put(host, state, &mut server, again, false);
+    let _ = deliver_json(host, state, put.id, 403, &json!({ "error": "refused" }));
+    assert_eq!(enrollment(host).status, DeviceEnrollmentStatus::Removed);
+
+    assert_eq!(serve_request(&mut server, &at_put, late.id).0, 200);
+    assert!(active_chain_device_ids(&server).contains(&device_id));
+    let listed = install.listed_as_this_one(&mut server, &keys);
+    assert_eq!(listed, Vec::<Value>::new());
 }
 
 /// The removal of another device leaves the pending keys alone.
