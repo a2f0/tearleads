@@ -265,7 +265,7 @@ fn a_signed_head_leaves_a_folder_where_the_user_is_moving_it() {
     let _ = move_container(&mut db, &mut TestRng(7), "folder", "chosen", NOW).unwrap();
 
     let _ = list_under(&mut db, "elsewhere", listed(None, NAME));
-    let mut source =
+    let source =
         |db: &mut NativeSqliteConnection| get_unsynced_container_move_source(db, "folder").unwrap();
     assert_eq!(source(&mut db), Some(Some("root".to_owned())));
     let _ = list_page(&mut db, "elsewhere", listed(None, NAME), true);

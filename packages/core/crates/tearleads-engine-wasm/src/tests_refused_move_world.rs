@@ -19,12 +19,10 @@ use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks as _, HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{
-    add_metadata_document, build_container_fixture, build_container_fixture_impl, projection_batch,
+    build_container_fixture, build_container_fixture_impl, projection_batch,
 };
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
-use crate::tests_live_sync::{
-    DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, empty_sync_ok_response, setup_authed_engine,
-};
+use crate::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
     ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok, deliver_http_json,
     find_http_effect,
@@ -40,115 +38,9 @@ pub(crate) const FOLDERS: [&str; 4] = [FOLDER, OTHER, DEST, ELSEWHERE];
 
 const DENIED: LocalIntentSyncStatus = LocalIntentSyncStatus::Denied;
 
-/// Answers the engine's requests and keeps what it was asked, in order.
-pub(crate) struct Server {
-    /// The verified projection batch of each folder it serves. It refuses to
-    /// show any other.
-    pub(crate) folders: BTreeMap<String, Value>,
-    /// The batch of the document that holds the name of each of these folders.
-    pub(crate) names: BTreeMap<String, Value>,
-    /// Its answer to a move, and to a question about a folder it does not serve.
-    pub(crate) refusal: Value,
-    /// HTTP status returned for `/move` requests (defaults to 403).
-    pub(crate) move_status: u16,
-    /// What the next listing of each parent reports.
-    pub(crate) listed: Vec<Value>,
-    pub(crate) removed: Vec<Value>,
-    /// Compact `idsPage` items returned for `idsOnly: true` root-membership sweeps.
-    pub(crate) root_ids_items: Vec<Value>,
-    pub(crate) requests: Vec<String>,
-}
-
-impl Server {
-    fn answer(&mut self, url: &str, body: &Value) -> (u16, Value) {
-        let path = url.strip_prefix("https://api.example").unwrap_or(url);
-        self.requests.push(path.to_owned());
-        if path.ends_with("/move")
-            || path.ends_with("/containers/with-metadata-document")
-            || path.ends_with("/documents")
-        {
-            return (self.move_status, self.refusal.clone());
-        }
-        if path.ends_with("/containers/writer-projections/query") {
-            return self.projections(body);
-        }
-        if path.ends_with("/containers/parent-lanes/query") {
-            return (200, self.listing(body));
-        }
-        if let Some(id) = path.strip_prefix("/documents/")
-            && let Some(id) = id.strip_suffix("/sync")
-        {
-            let mut answer = empty_sync_ok_response(&[]);
-            answer["documentId"] = json!(id);
-            return (200, answer);
-        }
-        if path.contains("/organization-memberships") {
-            return (200, json!({ "memberships": [], "revision": "rev-0" }));
-        }
-        if path.ends_with("/auth/ws-ticket") {
-            return (200, json!({ "ticket": "ws-again" }));
-        }
-        (200, json!({ "results": [] }))
-    }
-
-    /// One answer for all folders `body` asks for, sharing their bundles.
-    fn projections(&self, body: &Value) -> (u16, Value) {
-        let mut all = Value::Null;
-        for id in body["containerIds"].as_array().unwrap() {
-            let id = id.as_str().unwrap();
-            let Some(mut batch) = self.folders.get(id).cloned() else {
-                return (403, self.refusal.clone());
-            };
-            if body["includeMetadataDocument"] == json!(true)
-                && let Some(name) = self.names.get(id)
-            {
-                add_metadata_document(&mut batch, name);
-            }
-            if all.is_null() {
-                all = batch;
-                continue;
-            }
-            for (hash, bundle) in batch["bundles"].as_object().unwrap() {
-                all["bundles"][hash] = bundle.clone();
-            }
-            let results = batch["results"].as_array().unwrap().clone();
-            all["results"].as_array_mut().unwrap().extend(results);
-        }
-        (200, all)
-    }
-
-    fn listing(&mut self, body: &Value) -> Value {
-        let lanes = body["lanes"].as_array().unwrap();
-        let of_lane = |rows: &mut Vec<Value>, lane: &Value| -> Vec<Value> {
-            rows.extract_if(.., |row| row["parentId"] == lane["parentId"])
-                .collect()
-        };
-        let results: Vec<Value> = lanes
-            .iter()
-            .map(|lane| {
-                if lane["idsOnly"].as_bool().unwrap_or(false) {
-                    return json!({
-                        "laneId": lane["laneId"],
-                        "idsPage": {
-                            "items": self.root_ids_items,
-                            "hasMore": false,
-                            "nextWatermark": null
-                        }
-                    });
-                }
-                json!({
-                    "laneId": lane["laneId"],
-                    "page": {
-                        "items": of_lane(&mut self.listed, lane),
-                        "tombstones": of_lane(&mut self.removed, lane),
-                        "hasMore": false, "nextWatermark": null
-                    }
-                })
-            })
-            .collect();
-        json!({ "results": results })
-    }
-}
+#[path = "tests_refused_move_server.rs"]
+mod server;
+use server::Server;
 
 /// A device and the server it talks to.
 pub(crate) struct World {
@@ -159,6 +51,8 @@ pub(crate) struct World {
     root: ContainerFixture,
     /// The last frame that the engine sent over the connection.
     sent_frame: Option<String>,
+    /// The requests whose answers made the page read its folders again.
+    pub(crate) shown_after: Vec<String>,
 }
 
 impl World {
@@ -174,6 +68,7 @@ impl World {
             names: BTreeMap::new(),
             refusal: json!({ "error": "denied" }),
             move_status: 403,
+            pull_status: 200,
             listed: Vec::new(),
             removed: Vec::new(),
             root_ids_items: Vec::new(),
@@ -186,6 +81,7 @@ impl World {
             actor,
             root,
             sent_frame: None,
+            shown_after: Vec::new(),
         };
         for id in FOLDERS {
             world.serve_under(id, ROOT_ID);
@@ -418,6 +314,11 @@ impl World {
             was_asked = true;
             let (status, answer) = self.server.answer(&url, &body);
             step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
+            let mut effects = step["effects"].as_array().into_iter().flatten();
+            if effects.any(|effect| has_slice(effect, "explorer")) {
+                self.shown_after
+                    .extend(self.server.requests.last().cloned());
+            }
         }
         was_asked
     }
@@ -452,6 +353,11 @@ impl World {
         assert_eq!(state, (DENIED, Some("move_access_denied")));
         assert!(intent.last_error.is_some_and(|reason| !reason.is_empty()));
     }
+}
+
+fn has_slice(effect: &Value, slice: &str) -> bool {
+    let mut slices = effect["sliceKeys"].as_array().into_iter().flatten();
+    slices.any(|key| key == slice)
 }
 
 pub(crate) fn sent(folder: &str) -> String {

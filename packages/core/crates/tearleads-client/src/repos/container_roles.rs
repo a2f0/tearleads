@@ -211,6 +211,9 @@ pub fn list_container_role_claims<S: StoragePort + ?Sized>(
 /// stays where they put it, and one that is held in another organization stays
 /// there, so neither has the signed role meanwhile.
 ///
+/// What waits for a place in the folder is not checked again here: a move changes what the
+/// next listing shows of the folder, and that does it.
+///
 /// # Errors
 /// Returns [`RepoError::Storage`].
 pub fn confirm_container_identity<S: StoragePort + ?Sized>(

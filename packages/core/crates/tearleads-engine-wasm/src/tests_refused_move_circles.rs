@@ -149,6 +149,15 @@ fn a_cancelled_move_goes_back_whatever_the_signed_head_was_read_for() {
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
 }
 
+/// The signed head of `FOLDER` can be read after the next start.
+fn assert_next_start_moves_it(world: &mut World) {
+    world.serve_in_each_other(&[ELSEWHERE, FOLDER]);
+    world.relaunch();
+    world.confirm_connection();
+    let _ = world.run();
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+}
+
 /// Another device took `FOLDER` out of `DEST` and then deleted `DEST`. The signed head of
 /// `FOLDER` cannot be read at first.
 #[test]
@@ -163,11 +172,7 @@ fn a_folder_outlives_its_old_place_until_its_signed_head_is_read() {
         assert_eq!(world.parent_of(DEST), None);
         assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST), "{reason}");
 
-        world.serve_in_each_other(&[ELSEWHERE, FOLDER]);
-        world.relaunch();
-        world.confirm_connection();
-        let _ = world.run();
-        assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+        assert_next_start_moves_it(&mut world);
     }
 }
 
@@ -193,10 +198,23 @@ fn every_start_asks_for_a_folder_whose_place_is_in_doubt() {
             .unwrap();
     }
 
+    assert_next_start_moves_it(&mut world);
+}
+
+#[test]
+fn the_page_shows_a_moved_folder_although_its_name_cannot_be_read() {
+    let mut world = World::new();
+    was_signed_in(&world, FOLDER, DEST);
     world.serve_in_each_other(&[ELSEWHERE, FOLDER]);
-    world.relaunch();
-    world.confirm_connection();
-    let _ = world.run();
+    world.server.pull_status = 503;
+
+    let _ = world.list_in(ELSEWHERE, vec![listed(FOLDER, ELSEWHERE, "admin")]);
 
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+    let failed = format!("/documents/meta-{FOLDER}/sync");
+    assert!(
+        world.shown_after.contains(&failed),
+        "{:?}",
+        world.shown_after
+    );
 }
