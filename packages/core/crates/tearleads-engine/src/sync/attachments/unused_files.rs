@@ -28,11 +28,11 @@ where
         .strip_prefix("blob-local-")
         .is_some_and(is_sha256_hex);
     if is_attachment_file
-        && matches!(blob_store.open_byte_source(storage_key), Ok(None))
         && matches!(
             is_storage_key_referenced_by_any_attachment(storage, storage_key),
             Ok(false)
         )
+        && matches!(blob_store.open_byte_source(storage_key), Ok(None))
     {
         let _ = queue_orphan_blob_reclaims(storage, &[storage_key.to_owned()]);
     }

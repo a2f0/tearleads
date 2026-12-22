@@ -162,7 +162,8 @@ pub(super) fn try_read_verified_local_blob<P: StepPorts>(
 /// re-encrypts with current post-revocation container KEKs and binds under a
 /// fresh server `blobId`. If the document names another file in the slot, only
 /// the file is stored: the restore that follows changes the entry and the rows. Until
-/// then no row names the file, so it is taken out of the queue of unused files here.
+/// then no row names the file, so it leaves the queue of unused files here. That comes
+/// before the write, so that an interruption leaves a file too many and not one too few.
 pub(super) fn persist_recovered_attachment_slot<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     local_id: &str,
@@ -171,7 +172,9 @@ pub(super) fn persist_recovered_attachment_slot<P: StepPorts>(
 ) -> Result<String, SyncError> {
     let storage_key = format!("blob-local-{}", target.content_sha256);
     let is_replaced = names_another_file(deps, local_id, target)?;
-    let _ = acknowledge_orphan_blob_reclaim(deps.storage, &storage_key)?;
+    if is_replaced {
+        let _ = acknowledge_orphan_blob_reclaim(deps.storage, &storage_key)?;
+    }
     let blob_store = deps
         .blob_store
         .as_deref_mut()
