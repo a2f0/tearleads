@@ -189,6 +189,8 @@ export function useOrgManagerDirectorySync(
   useOrgManagerGroupNameRetry({
     engineClient: input.canLoadAuthenticatedOrgData ? engineClient : null,
     groups: input.groups,
+    // As for a new engine revision: this pass must not end the remote one.
+    paused: input.mutating || catchUp.status === "awaiting",
     readAgain: () =>
       void refreshDirectoryAndGroupsRef.current({
         clearError: false,

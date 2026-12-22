@@ -274,6 +274,22 @@ test("a deleted group without details keeps what the directory says of it", () =
   );
 });
 
+test("a group's details are withheld as a whole or not at all", async () => {
+  for (const half of [{ changes: null }, { grantChanges: null }]) {
+    await withHistory(
+      () => ({
+        entries: [{ ...ENTRY, groupChanges: [{ ...GROUP_CREATED, ...half }] }],
+        nextBeforeVersion: null,
+      }),
+      async (actions) => {
+        await expect(actions.loadPolicyHistory()).rejects.toThrow(
+          "grantChanges",
+        );
+      },
+    );
+  }
+});
+
 test("a refused history is an error, not an absent one", () =>
   withHistory(
     () => new Error("keying verification refused"),
