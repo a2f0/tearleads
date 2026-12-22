@@ -47,6 +47,7 @@ impl WasmSyncRuntime {
         } else if self.admits_background(BackgroundPass::Discovery, None, now_ms) {
             self.try_admit_discovery_lane(host, now_ms, effects);
         }
+        self.delete_unused_files_if_due(host, sync_deps.stored_files, now_ms);
         self.reconcile_wakeup_timer(now_ms, effects);
     }
 

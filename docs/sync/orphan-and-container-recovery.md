@@ -188,22 +188,49 @@ retires the in-memory document store and repeats document teardown
 (`deleteDocumentSideRowsIfAbsent`) to remove side writes that queued after
 deletion.
 
-Detached orphan maintenance
-([`documents.rs`](../../packages/core/crates/tearleads-client/src/repos/documents.rs),
-[`document_runtime.rs`](../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs))
-sweeps aged crash residue (older than 24 hours, in batches of 32) without
-touching fresh in-progress writes or live documents; the attachment side tables
-are document-only and check across all `app_kind` values. Orphan-blob
-maintenance runs detached on document store initialization and after delete,
-discard, purge, and resurrect-refusal paths: the explicit reclaim queue drains
-on every trigger, while the aged side-row sweep runs at most once per database
-connection.
+### Attachment files that nothing uses
 
-Canonical SQL deletion queues [attachment bytes](./attachment-retention.md) in
-`document_orphan_blob_reclaims` for durable reclamation across store delete,
-container-purge, and remote-delete paths. Acknowledging a reclaim runs only
-after byte deletion succeeds; failed deletes defer 30 seconds in memory and
-remain durably queued for the next connection.
+The device deletes an attachment file only if its name is in the queue
+`document_orphan_blob_reclaims`
+([`unused_files.rs`](../../packages/core/crates/tearleads-client/src/repos/unused_files.rs)).
+It never searches the store, because some files have no row although they are
+needed. Two things put a file in the queue:
+
+- Sync deletes the local copy of a document: somebody purged it, alone or with
+  its folder, or it was the duplicate of another copy. A purge by the user counts
+  too. This queues the files that were downloaded for the document
+  (`blob-<blob id>`), in the same transaction, unless another row names them.
+- The app stores a new attachment file (`blob-local-<sha256>`) before the edit
+  that adds it to a document. Without that edit, nothing would ever name it.
+
+Writing any row that names a file takes it out of the queue in the same
+transaction, and so does [recovering](./attachment-retention.md) an old file. So
+a file that was attached once is not deleted by this when it is replaced or
+removed, or when its upload is given up: the history of its document can restore
+it, and the device can hold the only copy.
+
+The engine goes through the queue
+([`sync_unused_files.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_unused_files.rs))
+eight files at a time, only while no request is in flight, and not in the first
+five minutes of a session. Files that the app stored in this session stay until
+the next one, because an import can still be about to attach them. Before each
+deletion the engine reads the rows again: a file that one names leaves the queue
+and stays. A file leaves the queue only once its bytes are gone, so a failed
+deletion is tried again in a later round.
+
+These files stay on the device until log-out:
+
+- Files that were attached or recovered on this device
+  (`blob-local-<sha256>`), when somebody else purges their document or its
+  duplicate is adopted. The history of any document with the same file finds it
+  by that name, without a row.
+- Files that were replaced before their upload, and files whose upload was given
+  up or dropped by Rebuild Sync State.
+- Files of a folder's documents, when the user deletes the folder. The rows of the
+  synced documents stay, and still name the files.
+- Thumbnails, also when the attachment file is deleted.
+- With the [command line](../../packages/core/crates/tearleads-cli/README.md), all
+  queued files. It does not go through the queue.
 
 Remote deletion also invalidates the store's `localWriteGeneration` inside the
 serialized mutation (and [discard](./edge-cases/scenarios.md#edge-cases) bumps

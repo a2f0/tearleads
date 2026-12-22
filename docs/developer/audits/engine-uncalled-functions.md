@@ -35,7 +35,7 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Remembering that a listed document must be read | `request_document_listing_revalidations`, `list_owed_document_listing_revalidations`, `settle_document_listing_revalidation`, `forget_unheld_document_listing_revalidations` | Entry 4. **In use** since #4129, keep them |
 | Remembering that a folder's name must be read | `request_container_metadata_revalidation`, `list_container_metadata_revalidations`, `settle_container_metadata_revalidation` | Entry 4. **In use** since #4129, keep them |
 | Leaving rejected updates out of attribution | `list_final_void_update_ids` | Entry 11, B13. **In use** via `ListDocumentFinalVoidUpdateIds`, keep it |
-| Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim`, `is_blob_storage_key_referenced` | Entry 12, B14 |
+| Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim` | Entry 12, B14. **In use**, keep them. `is_blob_storage_key_referenced` is gone: `is_storage_key_referenced_by_any_attachment` does the same |
 | Checking a leave request | `verify_organization_leave_request` | Entry 16, B18 |
 | Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below |
 | Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |

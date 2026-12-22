@@ -50,6 +50,8 @@ use super::step_machine_attach_security_tests::{SEC_ENV, sec_deps, sec_json_resp
 
 #[path = "step_attach_recover_replaced_tests.rs"]
 mod replaced_tests;
+#[path = "step_attach_recover_unused_tests.rs"]
+mod unused_tests;
 
 const NOW_MS: i64 = 1_775_044_800_000;
 

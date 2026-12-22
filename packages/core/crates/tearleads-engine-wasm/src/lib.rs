@@ -151,6 +151,7 @@ mod sql_codec;
 #[cfg(test)]
 mod sql_codec_host;
 mod step_http_port;
+mod stored_files;
 mod sync_background;
 mod sync_cancelled_workflows;
 mod sync_container_restore;
@@ -183,6 +184,7 @@ mod sync_state;
 mod sync_step_lanes;
 mod sync_step_setup;
 mod sync_stored_device;
+mod sync_unused_files;
 mod sync_workflow_codec;
 mod sync_workflows;
 #[cfg(target_arch = "wasm32")]

@@ -5,14 +5,15 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, FOREIGN_DOCUMENT_CREATE_REFUSAL_CODE,
-    REFUTED_FOLDER_ROLE_REFUSAL_CODE, clear_document_create_targets, delete_document_local_records,
-    find_document_by_server_id, get_document, get_document_projection,
-    list_document_container_links, set_document_sync_failure,
+    REFUTED_FOLDER_ROLE_REFUSAL_CODE, clear_document_create_targets, find_document_by_server_id,
+    get_document, get_document_projection, list_document_container_links,
+    set_document_sync_failure,
 };
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::intent_ops::delete_local_intent_by_lane_subject;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord};
+use tearleads_client::repos::unused_files::delete_synced_document_records;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::auth::derive_stable_document_id;
@@ -431,7 +432,7 @@ pub(super) fn discard_unedited_auto_self_contact_duplicate<S: StoragePort + ?Siz
         return Ok(false);
     }
     delete_document_projections(storage, local_id)?;
-    let _ = delete_document_local_records(storage, app_kind, local_id)?;
+    let _ = delete_synced_document_records(storage, app_kind, local_id)?;
     Ok(true)
 }
 
@@ -451,6 +452,6 @@ pub(super) fn discard_unedited_discovery_shell<S: StoragePort + ?Sized>(
         return Ok(false);
     }
     delete_document_projections(storage, &existing_remote.local_id)?;
-    let _ = delete_document_local_records(storage, app_kind, &existing_remote.local_id)?;
+    let _ = delete_synced_document_records(storage, app_kind, &existing_remote.local_id)?;
     Ok(true)
 }
