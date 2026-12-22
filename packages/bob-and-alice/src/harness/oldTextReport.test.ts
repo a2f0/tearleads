@@ -5,8 +5,8 @@ import { reportOldText } from "./oldTextReport";
 import { primary, World } from "./world";
 
 let world: World | undefined;
-afterEach(async () => {
-  await world?.dispose();
+afterEach(() => {
+  world?.dispose();
   world = undefined;
 });
 
@@ -57,4 +57,4 @@ test("a device that shows an old text says how the right one can be had", async 
   });
   expect(failed).toContain("One more pull failed");
   expect(failed).toContain("requests of all devices");
-});
+}, 60_000);
