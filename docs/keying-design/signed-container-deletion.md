@@ -103,7 +103,9 @@ state, and then nobody could change the group on this device any more. The pages
 of these histories are read with the scope `organization`, which exists and
 checks on every page that the caller is still a member.
 
-Everybody else gets the plain answer of today.
+Everybody else gets the plain answer of today, and so does an admin who signed in
+without the second factor that the organization requires. The API refuses their
+change of the group in any case.
 
 ## What The Client Does With It
 

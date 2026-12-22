@@ -6,6 +6,7 @@ import {
 } from "@tearleads/crypto";
 import type { ContainerDeletionProof } from "@tearleads/validators/response";
 import { getStoredAccessEventByObjectType } from "../../access/read/accessManifestStore";
+import { OrganizationTwoFactorRequiredError } from "../../utils/requestTwoFactorStanding";
 import { DocumentWriterProjectionError } from "../documents/writerProjectionError";
 import { loadDocumentPurgeAuthorizationMaterial } from "../documents/writerProjectionPurgeProof";
 import { requireDirectOrganizationAccess } from "../organizations/access";
@@ -14,6 +15,7 @@ import { projectionPolicyReferences } from "../principals/projectionPolicyRefere
 import { PrincipalPolicyError } from "../principals/shared";
 import { ContainerWriterProjectionError } from "./writerProjection";
 
+/** False as well without the second factor that the organization requires. */
 async function isOrganizationAdmin(input: {
   readonly executor: DatabaseSession;
   readonly organizationId: string;
@@ -24,8 +26,9 @@ async function isOrganizationAdmin(input: {
     return true;
   } catch (error) {
     if (
-      error instanceof OrganizationManagerError &&
-      (error.status === 403 || error.status === 404)
+      error instanceof OrganizationTwoFactorRequiredError ||
+      (error instanceof OrganizationManagerError &&
+        (error.status === 403 || error.status === 404))
     ) {
       return false;
     }

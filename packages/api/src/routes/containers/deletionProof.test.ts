@@ -32,6 +32,8 @@ import {
 } from "../../../test/helpers/servedWriterProjection";
 import { getStoredAccessEventByObjectType } from "../../access/read/accessManifestStore";
 import { routeApp } from "../../routeApp";
+import { withRequestTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
+import { runQueryContainerWriterProjectionsWorkflow } from "../../workflows/containers/queryWriterProjections";
 
 const PROOFS = { includeDeletionProofs: true };
 const PLAIN = {
@@ -185,6 +187,28 @@ test("a live folder in the same batch is served beside a proof", async () => {
   const items = decodeContainerWriterProjectionBatch(wire);
   expect(items?.map((item) => "projection" in item)).toEqual([true, false]);
   expect(items?.[1]).toHaveProperty("deletion");
+});
+
+test("an admin without the required second factor gets the plain answer", async () => {
+  const { containerId, live, organizationId, owner } =
+    await deletionBesideLive();
+  const query = (twoFactorVerified: boolean) =>
+    withRequestTwoFactorStanding(
+      {
+        twoFactorRequiredOrganizationIds: [organizationId],
+        twoFactorVerified,
+      },
+      () =>
+        runQueryContainerWriterProjectionsWorkflow(db, {
+          ...PROOFS,
+          containerIds: [live.containerId, containerId],
+          userId: owner.userId,
+        }),
+    );
+  const [served, refused] = (await query(false)).results;
+  expect(served).toHaveProperty("projection");
+  expect(refused).toEqual({ containerId, failure: PLAIN });
+  expect((await query(true)).results[1]).toHaveProperty("deletion");
 });
 
 const DAMAGES = {
