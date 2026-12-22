@@ -69,6 +69,18 @@ async function openTabWithEngine(
   return enginePaths(page);
 }
 
+/**
+ * Waits for the last request that a new identity makes here: this server refuses its
+ * first sign-in. Chromium leaves the old service worker in charge, for longer than a
+ * test may take, if a page sends a request through it just as the next one is ready.
+ */
+async function waitUntilQuiet(page: Page): Promise<void> {
+  const answer = await page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/auth/challenge",
+  );
+  await answer.finished();
+}
+
 /** Waits for the page's engine, also if the page has to ask for it twice. */
 async function expectEngine(page: Page, engine: string[]): Promise<void> {
   await expect
@@ -96,7 +108,10 @@ export function testReleaseUpdate(site: () => ProductionSite): void {
     context,
     page,
   }) => {
-    const openEngine = await openTabWithEngine(page, site());
+    const [openEngine] = await Promise.all([
+      openTabWithEngine(page, site()),
+      waitUntilQuiet(page),
+    ]);
     const openPageCore = await pageCorePath(page);
     await withNextRelease(site(), async (next) => {
       const updated = await context.newPage();
