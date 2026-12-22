@@ -31,7 +31,9 @@ use super::mutations::{
     ContainerShareRecipient, UserEncryptionTarget, rebase_container_writer_projection,
 };
 use super::step_projection_checkpoints::accept_container_projection;
-use super::step_recipient_refresh_fixtures::{CLOCK, Folder, repair, repair_while, stop};
+use super::step_recipient_refresh_fixtures::{
+    CLOCK, Folder, repair, repair_held_folder, repair_while, stop,
+};
 use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use super::step_repair_stale_tests::lane_of;
 
@@ -224,61 +226,78 @@ fn a_user_is_read_again_if_their_devices_change_during_a_repair() {
 
 /// Dana's folder needs no key, but she has a newer one. While her devices are read, another
 /// lane reads that Alice has changed the folder. It gets its key all the same, in the state
-/// that it has then.
+/// that it has then. If her devices cannot be read, the copy is not used either.
 #[test]
 fn a_folder_that_changes_while_a_user_is_read_still_gets_a_key_for_them() {
-    let dana = build_device_chain_fixture();
-    let mut org = Organization::new();
-    let alice = org.alice.actor();
-    let mut lane = lane_of(&alice);
-    lane.register_user_target(alice.target.clone());
-    let newest_key = derive_user_encryption_key_pair(&dana.ep2_secret).unwrap();
-    lane.register_user_target(UserEncryptionTarget {
-        user_device_state_hash: dana.hash2.clone(),
-        user_key_epoch: 2,
-        key_fingerprint: hex_lower(&sha256_bytes(&newest_key.public_key)),
-        public_key: newest_key.public_key.clone(),
-        ..target_of(&dana)
-    });
-    pin_fixture_root_identity(&mut org.storage, &dana);
-    let folder = shared_with(&dana, &alice).current;
-    let recipient = ContainerShareRecipient::User {
-        target: &target_of(&dana),
-        access_level: "read",
-    };
-    let rng = &mut SplitMixRng(12);
-    let (changed, _) = share_container_to(rng, &folder, &alice, &recipient, SIGNED_AT);
+    for can_read in [true, false] {
+        let dana = build_device_chain_fixture();
+        let mut org = Organization::new();
+        let alice = org.alice.actor();
+        let mut lane = lane_of(&alice);
+        lane.register_user_target(alice.target.clone());
+        let newest_key = derive_user_encryption_key_pair(&dana.ep2_secret).unwrap();
+        lane.register_user_target(UserEncryptionTarget {
+            user_device_state_hash: dana.hash2.clone(),
+            user_key_epoch: 2,
+            key_fingerprint: hex_lower(&sha256_bytes(&newest_key.public_key)),
+            public_key: newest_key.public_key.clone(),
+            ..target_of(&dana)
+        });
+        pin_fixture_root_identity(&mut org.storage, &dana);
+        let folder = shared_with(&dana, &alice).current;
+        let recipient = ContainerShareRecipient::User {
+            target: &target_of(&dana),
+            access_level: "read",
+        };
+        let rng = &mut SplitMixRng(12);
+        let (changed, _) = share_container_to(rng, &folder, &alice, &recipient, SIGNED_AT);
 
-    let has_changed = Cell::new(false);
-    let reads = |request: &HttpRequest| {
-        if let Some(devices) = answer(&dana, true, request) {
-            has_changed.set(true);
-            return Some(devices);
+        let (has_changed, folder_reads) = (Cell::new(false), Cell::new(0));
+        let reads = |request: &HttpRequest| {
+            if let Some(devices) = answer(&dana, true, request) {
+                has_changed.set(true);
+                let gone = || json_resp(503, &json!({ "error": "busy" }));
+                return Some(if can_read { devices } else { gone() });
+            }
+            if !request
+                .url
+                .ends_with("/containers/writer-projections/query")
+            {
+                return None;
+            }
+            folder_reads.set(folder_reads.get() + 1);
+            has_changed
+                .get()
+                .then(|| encode_container_query_response(&[&changed]))
+        };
+        let signers = lane.signer_public_keys().clone();
+        let another_lane = |db: &mut NativeSqliteConnection, lane: &mut DefaultSyncLaneExecutor| {
+            if has_changed.get() {
+                let (author, none) = (&alice.author, StringMap::new());
+                accept_container_projection(db, &changed, author, &signers, &none, SIGNED_AT)
+                    .unwrap();
+                lane.note_trust_commit();
+            }
+        };
+        let storage = &mut org.storage;
+        let done = repair_held_folder((&mut lane, storage), &folder, reads, another_lane);
+        let label = format!("can read: {can_read}: {:?}", done.result);
+        // The held copy is read again first, and then the changed folder.
+        assert!(folder_reads.get() >= 2, "{label}");
+        if !can_read {
+            assert_eq!((folder_reads.get(), done.writes.len()), (2, 0), "{label}");
+            assert!(done.result.is_ok(), "{label}");
+            continue;
         }
-        let asks_for_the_folder = request
-            .url
-            .ends_with("/containers/writer-projections/query");
-        (asks_for_the_folder && has_changed.get())
-            .then(|| encode_container_query_response(&[&changed]))
-    };
-    let signers = lane.signer_public_keys().clone();
-    let another_lane = |db: &mut NativeSqliteConnection, lane: &mut DefaultSyncLaneExecutor| {
-        if has_changed.get() {
-            let (author, none) = (&alice.author, StringMap::new());
-            accept_container_projection(db, &changed, author, &signers, &none, SIGNED_AT).unwrap();
-            lane.note_trust_commit();
-        }
-    };
-    let storage = &mut org.storage;
-    let done = repair_while(&mut lane, storage, &folder, reads, stop, another_lane);
-    assert_eq!(done.writes.len(), 1, "{:?}", done.result);
-    let written = done.writes[0].body.as_ref().unwrap().to_string();
-    let state_of = |folder: &Value| {
-        let last = folder["path"].as_array().unwrap().last().unwrap().clone();
-        last["manifestHash"].as_str().unwrap().to_owned()
-    };
-    assert!(written.contains(&state_of(&changed)));
-    assert!(!written.contains(&state_of(&folder)));
-    let [old, new] = [&dana.ep1_secret, &dana.ep2_secret].map(|key| opened(&done.writes, key));
-    assert_eq!((old, new), (0, 1));
+        assert_eq!(done.writes.len(), 1, "{label}");
+        let written = done.writes[0].body.as_ref().unwrap().to_string();
+        let state_of = |folder: &Value| {
+            let last = folder["path"].as_array().unwrap().last().unwrap().clone();
+            last["manifestHash"].as_str().unwrap().to_owned()
+        };
+        assert!(written.contains(&state_of(&changed)));
+        assert!(!written.contains(&state_of(&folder)));
+        let [old, new] = [&dana.ep1_secret, &dana.ep2_secret].map(|key| opened(&done.writes, key));
+        assert_eq!((old, new), (0, 1));
+    }
 }

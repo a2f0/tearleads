@@ -14,6 +14,7 @@ use super::mutations::ContainerRotationPlan;
 use super::people_with_newer_keys::OwedFolderKey;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
+use super::step_projection_checkpoints::document_projection_is_current;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
@@ -272,7 +273,7 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::RefreshGroups { refresh, then } => {
                 self.step_refresh_groups(deps, refresh, then, incoming)?
             }
-            RepairPhase::NextTarget => return Ok(self.enter_next_target()?),
+            RepairPhase::NextTarget => return Ok(self.enter_next_target(deps)?),
             RepairPhase::FetchTargetContainer {
                 container_id,
                 sub,
@@ -332,10 +333,27 @@ impl RepairDocumentAncestorsStep {
         }
     }
 
-    fn enter_next_target(&mut self) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
+    /// Whether the document is still as this device has verified it and its folders.
+    fn document_is_current<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<bool, SyncError> {
+        if self.was_stale || !self.repaired_containers.is_empty() {
+            return Ok(false);
+        }
+        self.result.as_ref().map_or(Ok(true), |document| {
+            document_projection_is_current(deps.storage, document)
+        })
+    }
+
+    fn enter_next_target<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         let Some((cid, needed_by)) = self.targets.pop_front() else {
-            let is_changed = self.was_stale || !self.repaired_containers.is_empty();
-            if let Some(document_id) = self.document_id.as_ref().filter(|_| is_changed) {
+            if let Some(document_id) = &self.document_id
+                && !self.document_is_current(deps)?
+            {
                 self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
                     FetchVerifiedProjectionStep::document(document_id.clone()),
                 ));

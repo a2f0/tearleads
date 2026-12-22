@@ -12,6 +12,7 @@ use super::people_with_newer_keys::OwedFolderKey;
 use super::recipient_checkpoints::RecipientCheckpoints;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::FetchVerifiedProjectionStep;
+use super::step_projection_checkpoints::container_projection_is_current;
 use super::step_recipient_refresh::OutdatedRecipients;
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
 use super::step_repair_targets::RepairStepError;
@@ -151,9 +152,22 @@ impl RepairDocumentAncestorsStep {
         outdated.first().cloned().map(Level::needed)
     }
 
+    /// Reads the folder that this device held as `projection` before it gets a key that nobody
+    /// depends on. The server takes no key for a copy from before another change. Without that
+    /// key the copy is good enough, if it `is_current` otherwise.
+    pub(super) fn read_held_target(&mut self, kept: &KeptKey, projection: Value, is_current: bool) {
+        self.result = Some(projection);
+        self.phase = kept.read_target(if is_current {
+            NeededBy::People(vec![kept.folder.clone()])
+        } else {
+            NeededBy::TheWrite
+        });
+    }
+
     /// Adds the people of the folders below `level` before that gets a key that nobody
     /// depends on. It leaves those folders outdated, and nothing could be written there if
-    /// one of these people cannot be verified.
+    /// one of these people cannot be verified. The other folders of a document need no such
+    /// check: the server takes the key only together with one for each of them.
     pub(super) fn add_people_below<P: StepPorts>(
         deps: &mut StepRuntimeDeps<'_, P>,
         target: &TargetRepairState,
@@ -204,14 +218,14 @@ impl RepairDocumentAncestorsStep {
             OnFailure::LeaveOut { container_id, owed } => {
                 (owed, Some(container_id), RepairPhase::NextTarget)
             }
-            OnFailure::KeepKey(kept) => (vec![kept.folder.clone()], None, kept.go_on()),
+            OnFailure::KeepKey(kept) => (vec![kept.folder.clone()], None, kept.go_on(deps)?),
             OnFailure::KeepKeyHere(kept) => {
                 let only_in = kept.target.container_id.clone();
-                (vec![kept.folder.clone()], Some(only_in), kept.go_on())
+                (vec![kept.folder.clone()], Some(only_in), kept.go_on(deps)?)
             }
             OnFailure::ReadAgain(kept) => {
-                self.was_stale = true;
-                (vec![kept.folder.clone()], None, kept.read_again())
+                let next = kept.read_target(NeededBy::TheWrite);
+                (vec![kept.folder.clone()], None, next)
             }
         };
         let err = failure.into_sync_error();
@@ -230,16 +244,23 @@ impl RepairDocumentAncestorsStep {
 }
 
 impl KeptKey {
-    fn go_on(&self) -> RepairPhase {
-        RepairPhase::InspectTarget(Box::new(self.target.clone()))
+    /// Goes on with the target as it was, unless this device has verified a newer state since.
+    fn go_on<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<RepairPhase, SyncError> {
+        if container_projection_is_current(deps.storage, &self.target.projection)? {
+            return Ok(RepairPhase::InspectTarget(Box::new(self.target.clone())));
+        }
+        Ok(self.read_target(NeededBy::TheWrite))
     }
 
-    fn read_again(&self) -> RepairPhase {
+    fn read_target(&self, needed_by: NeededBy<Vec<OwedFolderKey>>) -> RepairPhase {
         let container_id = self.target.container_id.clone();
         RepairPhase::FetchTargetContainer {
             sub: Box::new(FetchVerifiedProjectionStep::container(container_id.clone())),
             container_id,
-            needed_by: NeededBy::TheWrite,
+            needed_by,
         }
     }
 }

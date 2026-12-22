@@ -53,6 +53,8 @@ pub(super) struct Server {
     /// Whether it answers folder queries with an error once it has taken a folder key.
     leaves_after_a_rekey: bool,
     has_rekeyed: Cell<bool>,
+    /// Folders and the document from before another device changed them. It shows each once.
+    earlier: RefCell<Vec<Value>>,
 }
 
 impl Server {
@@ -68,6 +70,7 @@ impl Server {
             loses_an_answer: Cell::new(false),
             leaves_after_a_rekey: false,
             has_rekeyed: Cell::new(false),
+            earlier: RefCell::new(Vec::new()),
         }
     }
 
@@ -94,6 +97,17 @@ impl Server {
     pub(super) fn gone_after_a_rekey(mut self) -> Self {
         self.leaves_after_a_rekey = true;
         self
+    }
+
+    /// Answers the next read of each of these with this earlier state.
+    pub(super) fn show_first(&self, earlier: &[&Value]) {
+        *self.earlier.borrow_mut() = earlier.iter().map(|&it| it.clone()).collect();
+    }
+
+    fn take_earlier(&self, id_field: &str, id: &Value) -> Option<Value> {
+        let mut earlier = self.earlier.borrow_mut();
+        let at = earlier.iter().position(|it| it[id_field] == *id)?;
+        Some(earlier.swap_remove(at))
     }
 
     pub(super) fn knowing_nobody(mut self) -> Self {
@@ -137,7 +151,15 @@ impl Server {
             .len()
             .checked_sub(2)
             .map(|i| &path[i]["state"]["containerId"]);
-        let state = &path.last().unwrap()["state"];
+        let leaf = path.last().unwrap();
+        if !body
+            .to_string()
+            .contains(leaf["manifestHash"].as_str().unwrap())
+        {
+            let stale = json!({ "code": "stale", "error": "of an earlier state" });
+            return status_resp(409, &stale);
+        }
+        let state = &leaf["state"];
         let above = above.and_then(Value::as_str);
         let ack = ack_from_mutation_request(body, Some(state), None, above, None);
         let next = build_updated_proj_from_req(&before, body, &ack);
@@ -200,11 +222,17 @@ impl Server {
             if let Some(gone) = asked.iter().find(|id| !is_here(id)) {
                 return Self::gone(gone);
             }
-            let found: Vec<Value> = asked.iter().map(|id| self.folder(id)).collect();
+            let earlier = |id| self.take_earlier("containerId", id);
+            let found = asked
+                .iter()
+                .map(|id| earlier(id).unwrap_or_else(|| self.folder(id)));
+            let found: Vec<Value> = found.collect();
             return encode_container_query_response(&found.iter().collect::<Vec<_>>());
         }
         if req.url.ends_with("/documents/writer-projections/query") {
-            return encode_document_query_response(self.document.borrow().as_ref().unwrap());
+            let earlier = self.take_earlier("documentId", &json!(DOCUMENT));
+            let now = || self.document();
+            return encode_document_query_response(&earlier.unwrap_or_else(now));
         }
         if req.url.ends_with("/rekey")
             && let Some((status, body)) = &self.refused_rekey

@@ -47,6 +47,12 @@ impl RepairDocumentAncestorsStep {
             }
             return Ok(());
         };
+        if let NeededBy::People(kept) = &level.needed_by
+            && !target.refetched
+        {
+            self.read_held_target(kept, target.projection, stale.container_ids.is_empty());
+            return Ok(());
+        }
         if target.iterations >= MAX_CONTAINER_PATH_LENGTH {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"
@@ -85,6 +91,13 @@ impl RepairDocumentAncestorsStep {
         level: Level,
         stale_proj: Value,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
+        // This folder may have been read after the target, and have its key by now.
+        if matches!(level.needed_by, NeededBy::People(_))
+            && !container_projection_is_current(deps.storage, &target.projection)?
+        {
+            self.read_target_again(target, &level);
+            return Ok(None);
+        }
         let mut outdated = OutdatedRecipients::of_folder(deps, &stale_proj)?;
         Self::add_people_below(deps, &target, &level, &mut outdated)?;
         if !outdated.is_empty() {
