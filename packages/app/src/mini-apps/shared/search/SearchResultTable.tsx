@@ -32,11 +32,10 @@ import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
 import { formatContainerPath } from "../containers/containerTreeModel";
 import { renderSharedItemRowVisual } from "../explorer-items/itemVisual";
 import { ObjectSyncStateBadge } from "../explorer-items/ObjectSyncStateBadge";
-import { SearchHighlightedText } from "./SearchSnippet";
+import { SearchResultNameContent } from "./SearchResultNameContent";
 import {
   activateSearchResultRow,
   getSearchResultRowKey,
-  toSearchResultVisualItem,
 } from "./searchQueryMachine";
 import {
   type SearchDetailColumnId,
@@ -60,77 +59,6 @@ function formatDocumentTypeLabel(documentKind: string): string {
     APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   );
   return raw.charAt(0).toUpperCase() + raw.slice(1);
-}
-
-function SearchResultNameContent(props: {
-  readonly avatarUrlByLocalId: AvatarUrlById;
-  readonly folderPath?: string | null | undefined;
-  readonly keyboardProps: KeyboardRovingItemProps;
-  readonly largeRows: boolean;
-  readonly onActivate: () => void;
-  readonly row: DocumentSearchResultRow;
-  readonly typeLabel?: string;
-  readonly visualSize: "inline" | "summary";
-}) {
-  const { keyboardProps, row } = props;
-  const visualItem = toSearchResultVisualItem(row);
-  const snippet = row.itemKind === "document" ? row.snippet : null;
-
-  return (
-    <button
-      {...keyboardProps}
-      className="mini-app-item-row-button search-result-row-button"
-      data-container-id={row.itemKind === "container" ? row.id : undefined}
-      data-document-local-id={
-        row.itemKind === "document" ? row.localId : undefined
-      }
-      onClick={props.onActivate}
-      type="button"
-    >
-      <span className="mini-app-item-summary search-result-primary">
-        <span
-          className={classNames(
-            "mini-app-item-summary-visual",
-            props.visualSize === "summary" &&
-              "mini-app-item-summary-visual--summary",
-            "search-result-visual",
-          )}
-        >
-          {renderSharedItemRowVisual(
-            {
-              avatarUrlByLocalId: props.avatarUrlByLocalId,
-              largeRows: props.largeRows,
-              row: visualItem,
-            },
-            props.visualSize,
-          )}
-        </span>
-        <span className="mini-app-item-summary-copy search-result-copy">
-          <SearchHighlightedText
-            className="search-result-title"
-            segments={row.titleSegments}
-          />
-          {snippet ? (
-            <SearchHighlightedText
-              className="search-snippet"
-              segments={snippet.segments}
-            />
-          ) : null}
-          {props.typeLabel ? (
-            <span className="search-result-summary-meta">
-              {props.folderPath ? (
-                <>
-                  <span>{props.folderPath}</span>
-                  <span>·</span>
-                </>
-              ) : null}
-              <span>{props.typeLabel}</span>
-            </span>
-          ) : null}
-        </span>
-      </span>
-    </button>
-  );
 }
 
 function renderSearchDetailCell(
@@ -212,21 +140,21 @@ function resolveRowFolderMeta(
   row: DocumentSearchResultRow,
   nodesById: ReadonlyMap<string, ContainerNode>,
 ): {
+  readonly folderName: string | null;
   readonly folderNode: ContainerNode | undefined;
   readonly folderPath: string | null;
 } {
   const parentContainerId =
     row.itemKind === "container" ? row.parentId : row.containerId;
   if (parentContainerId === null) {
-    return { folderNode: undefined, folderPath: null };
+    return { folderName: null, folderNode: undefined, folderPath: null };
   }
   const folderNode = nodesById.get(parentContainerId);
+  const folderName = folderNode?.name || SEARCH_RESULT_LABELS.unknownFolder;
   return {
+    folderName,
     folderNode,
-    folderPath:
-      formatContainerPath(nodesById, parentContainerId) ||
-      folderNode?.name ||
-      SEARCH_RESULT_LABELS.unknownFolder,
+    folderPath: formatContainerPath(nodesById, parentContainerId) || folderName,
   };
 }
 
@@ -247,7 +175,10 @@ function SearchResultTableRow(props: {
   readonly selected: boolean;
 }) {
   const { compact, keyboardProps, nodesById, row } = props;
-  const { folderNode, folderPath } = resolveRowFolderMeta(row, nodesById);
+  const { folderName, folderNode, folderPath } = resolveRowFolderMeta(
+    row,
+    nodesById,
+  );
   const typeLabel =
     row.itemKind === "container"
       ? SEARCH_RESULT_LABELS.folderTypeLabel
@@ -264,13 +195,11 @@ function SearchResultTableRow(props: {
         <MiniAppTableCell key="summary">
           <SearchResultNameContent
             avatarUrlByLocalId={props.avatarUrlByLocalId}
-            folderPath={folderPath}
+            foldedDetails={{ folderName, folderPath, typeLabel }}
             keyboardProps={keyboardProps}
             largeRows={props.largeRows}
             onActivate={props.onActivate}
             row={row}
-            typeLabel={typeLabel}
-            visualSize="summary"
           />
         </MiniAppTableCell>
       ) : (
@@ -278,11 +207,11 @@ function SearchResultTableRow(props: {
           <MiniAppTableCell key="name">
             <SearchResultNameContent
               avatarUrlByLocalId={props.avatarUrlByLocalId}
+              foldedDetails={null}
               keyboardProps={keyboardProps}
               largeRows={props.largeRows}
               onActivate={props.onActivate}
               row={row}
-              visualSize="inline"
             />
           </MiniAppTableCell>
           {props.detailColumnIds.map((columnId) =>
@@ -325,6 +254,7 @@ export interface SearchResultTableProps {
   readonly frame?: HTMLDivElement | null | undefined;
   readonly frameRef: Ref<HTMLDivElement>;
   readonly isSearching: boolean;
+  readonly matchCount?: number | undefined;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
   readonly onFocusSearch?: (() => boolean) | undefined;
   readonly onOpenContainer: (containerId: string) => void;
@@ -345,13 +275,8 @@ export interface SearchResultTableProps {
 }
 
 export function SearchResultTable(props: SearchResultTableProps) {
-  const { compact, onOpenContainer, onOpenDocument, onSort, sort, view } =
-    props;
-  const { columns, detailColumnIds } = useSearchTableColumns({
-    compact,
-    onSort,
-    sort,
-  });
+  const { compact, onOpenContainer, onOpenDocument, view } = props;
+  const { columns, detailColumnIds } = useSearchTableColumns(props);
   const columnWidths = useMiniAppColumnWidths(SEARCH_COLUMN_WIDTHS_STORAGE_KEY);
   const keyboard = useKeyboardListNavigation({
     frame: props.frame,

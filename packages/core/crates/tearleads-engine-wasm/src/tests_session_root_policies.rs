@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 use tearleads_client::repos::containers::{
     ContainerRecord, upsert_container, upsert_verified_session_root,
@@ -27,6 +28,7 @@ use crate::tests_live_sync_fixtures::{
     LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
 use crate::tests_mutations::{ROOT_ID, upsert_root};
+use crate::tests_remote_reset::enroll_test_device;
 use crate::tests_session_root::{
     answer_projection, ask_root, name_root, pin_identity, remote_root_row, replay_step, root_batch,
     root_incidents, selected_root, verified_root,
@@ -244,6 +246,53 @@ fn a_root_that_names_a_group_of_another_organization_is_refused() {
         check.host.advance_ms(600_000);
         assert_eq!(selected_root(&check.host, &check.state), None, "{case}");
     }
+}
+
+/// The account was recovered into a new organization. The server names the old root all the
+/// same, with the signed state that this install once accepted.
+#[test]
+fn a_root_that_the_account_has_left_is_refused() {
+    for is_held in [true, false] {
+        refuses_the_root_that_was_left(is_held);
+    }
+}
+
+/// The listing may not have shown the root yet when the account is recovered.
+fn refuses_the_root_that_was_left(is_held: bool) {
+    let [mut check, ..] = checks();
+    let root = root_batch(&check.host, ORG_ID, SHARED, &check.founder);
+    let step = replay_step(&check.host, &mut check.state);
+    let _ = answer_projection(&check.host, &mut check.state, &step, 200, &root);
+    assert_eq!(check.known_root().as_deref(), Some(SHARED));
+    if !is_held {
+        let forget = SqlQuery {
+            sql: "DELETE FROM containers".to_owned(),
+            bindings: Vec::new(),
+        };
+        let _ = HostStoragePort::new(&check.host).exec(&forget).unwrap();
+    }
+
+    enroll_test_device(&check.host, USER_ID, &[0x42_u8; 32]);
+    let recovery = json!({
+        "organizationId": ORG_ID,
+        "replacement": {
+            "organizationId": BOBS_ORG, "rootContainerId": GROUP_ID, "userId": USER_ID,
+        },
+    });
+    let _ = call_ok(
+        &check.host,
+        &mut check.state,
+        "clearRemoteSyncState",
+        &recovery,
+    );
+    name_root(&mut check.state, SHARED);
+    let step = replay_step(&check.host, &mut check.state);
+    let _ = answer_projection(&check.host, &mut check.state, &step, 200, &root);
+
+    assert_eq!(check.known_root(), None, "held: {is_held}");
+    assert_eq!(root_incidents(&check.host).len(), 1);
+    check.host.advance_ms(600_000);
+    assert_eq!(selected_root(&check.host, &check.state), None);
 }
 
 /// The server could otherwise say who the user is, and name a root to match.

@@ -104,6 +104,7 @@ function buildSearchTableColumns(params: {
   readonly actions: MiniAppTableColumn;
   readonly compact: boolean;
   readonly detailColumnIds: ReadonlyArray<SearchDetailColumnId>;
+  readonly matchCount: number | undefined;
   readonly onSort: (key: DocumentSearchSortKey) => void;
   readonly sort: DocumentSearchSort;
 }): ReadonlyArray<MiniAppTableColumn> {
@@ -112,7 +113,13 @@ function buildSearchTableColumns(params: {
     return [
       {
         ariaSort: "none",
-        header: <SearchCompactSortHeader onSort={onSort} sort={sort} />,
+        header: (
+          <SearchCompactSortHeader
+            matchCount={params.matchCount}
+            onSort={onSort}
+            sort={sort}
+          />
+        ),
         id: "summary",
       },
       actions,
@@ -150,13 +157,15 @@ function buildSearchTableColumns(params: {
  */
 export function useSearchTableColumns(params: {
   readonly compact: boolean;
+  /** Shown in a folded list's one heading; a wide table has no place for it. */
+  readonly matchCount?: number | undefined;
   readonly onSort: (key: DocumentSearchSortKey) => void;
   readonly sort: DocumentSearchSort;
 }): {
   readonly columns: ReadonlyArray<MiniAppTableColumn>;
   readonly detailColumnIds: ReadonlyArray<SearchDetailColumnId>;
 } {
-  const { compact, onSort, sort } = params;
+  const { compact, matchCount, onSort, sort } = params;
   const { hiddenColumns, toggleColumn } =
     useMiniAppColumnVisibility<SearchDetailColumnId>({
       defaultHiddenColumnIds: DEFAULT_HIDDEN_SEARCH_COLUMNS,
@@ -190,10 +199,19 @@ export function useSearchTableColumns(params: {
       actions,
       compact,
       detailColumnIds,
+      matchCount,
       onSort,
       sort,
     });
-  }, [compact, detailColumnIds, hiddenColumns, onSort, sort, toggleColumn]);
+  }, [
+    compact,
+    detailColumnIds,
+    hiddenColumns,
+    matchCount,
+    onSort,
+    sort,
+    toggleColumn,
+  ]);
 
   return { columns, detailColumnIds };
 }

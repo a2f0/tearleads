@@ -129,7 +129,7 @@ pub(crate) fn build_remote_signed_update(
             nonce_domain_hash: &env.nonce_domain_hash,
             metadata_hash: &env.metadata_hash,
             ciphertext_hash: &env.ciphertext_hash,
-            dependency_manifest_hashes: std::slice::from_ref(&fixture.ctr_manifest_hash),
+            dependency_manifest_hashes: &fixture.authorizing_hashes,
             writer_user_id: &actor.author.signer_user_id,
             writer_device_id: &actor.author.signer_device_id,
             writer_public_key: &actor.author.signer_public_key,

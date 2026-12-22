@@ -5,23 +5,31 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
 use tearleads_client::repos::containers::{
-    TombstoneReason, get_container, record_container_tombstone,
+    TombstoneReason, get_container, is_container_binding_superseded, record_container_tombstone,
     record_superseded_container_binding, upsert_container,
 };
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_sqlite::NativeSqliteConnection;
+use zeroize::Zeroizing;
 
+use crate::sync::check_known_organization;
 use crate::sync::containers::{
     ParentLaneBatchEntry, ROOT_MEMBERSHIP_FULL_LANE_ID, crawl_container_parent_lane,
     crawl_root_parent_lane_with_membership_with_fenced_cache, step_container_parent_lanes_batch,
+};
+use crate::sync::remote_reset::{
+    RemoteResetInput, RemoteResetReplacement, clear_remote_sync_state,
 };
 use crate::sync_root_membership_tests::{
     T0, T1, crawl_root, full_item, ids_item, open_test_db, paired_resp, save_root_wm, seed_ctr,
 };
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::seed_container;
+use crate::test_support::{TestRng, seed_container};
 
 /// The listing row of a root folder, as `organization_id` serves it.
 fn listed_by(organization_id: &str, mut row: Value) -> Value {
@@ -96,6 +104,38 @@ fn an_organization_that_a_folder_left_cannot_list_it_again() {
         list_owed_document_lane_containers(&mut db).unwrap(),
         nothing
     );
+}
+
+/// It would lock the user out of all their folders for good.
+#[test]
+fn an_organization_that_was_left_replaces_none() {
+    let (_dir, mut db, _clock) = open_test_db("left-organization-itself", 0x67);
+    seed_ctr(&mut db, "held", None, "read", true, None);
+    record_superseded_container_binding(&mut db, "org-0", "org-0", T0).unwrap();
+    record_superseded_container_binding(&mut db, "left-root", "org-2", T0).unwrap();
+    for (organization, root) in [
+        ("org-1", "new-root"),
+        ("org-0", "new-root"),
+        ("org-2", "left-root"),
+    ] {
+        let input = RemoteResetInput {
+            organization_id: "org-1".to_owned(),
+            replacement: Some(RemoteResetReplacement {
+                organization_id: organization.to_owned(),
+                root_container_id: root.to_owned(),
+                id_derivation_secret: Zeroizing::new([0x55; 32]),
+            }),
+        };
+
+        let refused = clear_remote_sync_state(&mut db, &mut TestRng(83), &input, T1).unwrap_err();
+
+        assert!(
+            refused.to_string().contains("that was left"),
+            "{organization}"
+        );
+        assert!(!is_container_binding_superseded(&mut db, "held", "org-1").unwrap());
+        assert_eq!(organization_of(&mut db, "held").as_deref(), Some("org-1"));
+    }
 }
 
 #[test]
@@ -323,4 +363,35 @@ fn a_replayed_child_folder_is_not_shown() {
 
     assert_eq!(out.hydrated_container_ids, ["new"]);
     assert_eq!(organization_of(&mut db, "moved"), None);
+}
+
+/// What this device verified before the folder left is no reason to accept it again.
+#[test]
+fn the_old_signed_state_of_the_folder_is_refused() {
+    let (_dir, mut db, _clock) = open_test_db("left-organization-signed", 0x69);
+    let verified = AccessManifestCheckpoint {
+        object_kind: "container".to_owned(),
+        organization_id: "org-1".to_owned(),
+        object_id: "moved".to_owned(),
+        epoch: 1,
+        manifest_hash: "hash-1".to_owned(),
+        updated_at: T0.to_owned(),
+    };
+    let _ = advance_access_manifest_checkpoint(&mut db, &verified).unwrap();
+    let folder = json!({ "path": [{ "state": {
+        "containerId": "moved", "organizationId": "org-1" } }] });
+    let note = json!({
+        "documentManifest": { "state": { "documentId": "note", "organizationId": "org-1" } },
+        "authorizingContainerPaths": [folder],
+    });
+    for served in [&folder, &note] {
+        check_known_organization(&mut db, served).unwrap();
+    }
+
+    record_superseded_container_binding(&mut db, "moved", "org-1", T1).unwrap();
+
+    for served in [&folder, &note] {
+        let refused = check_known_organization(&mut db, served).unwrap_err();
+        assert!(refused.to_string().contains("under another organization"));
+    }
 }

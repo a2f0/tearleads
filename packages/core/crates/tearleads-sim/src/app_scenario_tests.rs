@@ -10,7 +10,7 @@ use tearleads_proto::engine::v1 as pb;
 use crate::app_scenario_fixture::{
     DEVICE_CHAIN, DOCUMENT_LISTING, DOCUMENT_PROJECTION, DOCUMENT_SYNC, FOLDER_LISTING,
     FOLDER_PROJECTION, Fixture, LAPTOP, PHONE, WS_TICKET, and_finds_one, and_reads_one,
-    settled_restart,
+    settled_reconnect, settled_restart,
 };
 use crate::error::SimError;
 use crate::request_log::RequestBudget;
@@ -221,13 +221,6 @@ fn a_lost_document_hint_is_recovered() -> Result<(), SimError> {
     assert!(app.explorer_revision(PHONE) > recovered);
     app.expect_healthy(PHONE);
     Ok(())
-}
-
-/// What a reconnect costs when nothing changed.
-fn settled_reconnect() -> RequestBudget {
-    RequestBudget::none()
-        .exactly(WS_TICKET, 1)
-        .exactly(FOLDER_LISTING, 1)
 }
 
 #[test]

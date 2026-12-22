@@ -54,6 +54,7 @@ impl SharedFolder {
             key_epoch_id: text(&kek["containerKeyEpochId"]),
             key_pk_b64: text(&bundle["state"]["containerKeyPublicKey"]),
             bundle: bundle.clone(),
+            above: Vec::new(),
             proj_wire: json!({ "path": [bundle["manifestHash"]], "containerKeks": [kek] }),
             signers: self.groups.container.signers.clone(),
         };

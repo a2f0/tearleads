@@ -28,6 +28,7 @@ use crate::tests_remote_purge_placement::{
     HOME, SIGNED_TRASH, engine_with_trash_tree, failing, not_found, purge_with_a_move_meanwhile,
     run_purge, serving, show_only_in, shown_folder, signed_with,
 };
+use crate::tests_remote_purge_unsent::move_folder_here;
 
 #[test]
 fn a_refused_unlink_or_folder_deletion_does_not_stop_the_rest() {
@@ -117,7 +118,7 @@ fn a_folder_that_this_device_restores_during_a_run_keeps_what_is_left_in_it() {
     let mut trash = LargeTrash::with(0, 3);
     trash.shared_is_linked = true;
     let (data, ops) = run_with_an_edit(&mut trash, "/purge", |host, state| {
-        upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+        move_folder_here(host, state, PARENT, HOME);
     });
     assert_eq!(ops.len(), 1, "{ops:?}");
     assert_eq!(data["purgedDocumentCount"], 1);
@@ -136,7 +137,7 @@ fn a_folder_restored_while_another_is_deleted_is_kept() {
         |host, state| {
             // Too late for the first, which the server is deleting.
             for folder in [CHILD, PARENT] {
-                upsert_synced_ctr(host, state, folder, Some(HOME), "Restored", None);
+                move_folder_here(host, state, folder, HOME);
             }
         },
     );
@@ -173,7 +174,7 @@ fn what_this_device_takes_out_while_its_folder_is_checked_is_kept() {
         move_home(&trash.host, &mut trash.state, local_id);
     }
     let (data, _) = run_with_an_edit(&mut trash, FOLDER_READ, |host, state| {
-        upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
+        move_folder_here(host, state, PARENT, HOME);
     });
     assert_eq!(data["deletedContainerIds"], json!([]));
     assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
@@ -416,7 +417,7 @@ fn a_folder_that_only_this_device_moved_meanwhile_keeps_its_documents() {
         let command = ("purgeContainer", &input);
         let (data, ops) = purge_with_a_move_meanwhile(command, SIGNED_TRASH, |host, state| {
             show_only_in(host, CHILD);
-            upsert_synced_ctr(host, state, moved, Some(target), "Moved", None);
+            move_folder_here(host, state, moved, target);
         });
         assert_eq!(ops, Vec::<String>::new());
         assert_eq!(data["purgedDocumentCount"], 0);

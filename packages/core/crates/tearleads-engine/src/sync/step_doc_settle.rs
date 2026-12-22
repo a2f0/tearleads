@@ -418,7 +418,7 @@ impl DocumentSyncStepMachine {
         }
     }
 
-    fn take_projection(&mut self) -> Result<Value, SyncError> {
+    pub(super) fn take_projection(&mut self) -> Result<Value, SyncError> {
         self.doc_projection
             .take()
             .ok_or_else(|| SyncError::protocol("document sync missing verified projection"))

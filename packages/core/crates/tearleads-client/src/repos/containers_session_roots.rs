@@ -141,7 +141,8 @@ pub fn record_superseded_container_binding<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Checks whether `(container_id, organization_id)` is fenced as superseded.
+/// Checks whether the container has left the organization, or this device has replaced the
+/// whole organization, which is recorded under its own id.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -153,7 +154,7 @@ pub fn is_container_binding_superseded<S: StoragePort + ?Sized>(
     let res = exec_sql(
         storage,
         r#"SELECT 1 FROM "superseded_container_bindings"
-           WHERE container_id = ?1 AND organization_id = ?2"#,
+           WHERE container_id IN (?1, ?2) AND organization_id = ?2"#,
         vec![
             SqlValue::Text(container_id.to_owned()),
             SqlValue::Text(organization_id.to_owned()),

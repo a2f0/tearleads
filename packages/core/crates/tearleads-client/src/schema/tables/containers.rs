@@ -298,13 +298,13 @@ const DORMANT_METADATA_SWEEP_REQUESTS: TableDefinition = TableDefinition {
 };
 
 /// Organizations a held folder was re-homed away from by its own owner's signed
-/// create (ordinary billing-purge recovery derives fresh replacement ids instead
-/// of reusing old container ids). A superseded organization never returns for
-/// that id, so a later proof binding the folder back to one of these
-/// organizations is rejected as a replay. Retained across remote resets.
+/// create, or by the recovery of a purged organization. That recovery also records the
+/// organization under its own id, which covers the folders this device did not hold. A
+/// superseded organization never returns for these ids, so a later proof binding a
+/// folder back to it is rejected as a replay. Retained across remote resets.
 ///
 /// Columns:
-/// - `container_id`: Held folder that was re-homed.
+/// - `container_id`: Held folder that was re-homed, or the replaced organization itself.
 /// - `organization_id`: Organization the folder left; binding back to it is refused.
 /// - `superseded_at`: ISO-8601 time this device recorded the re-home.
 const SUPERSEDED_CONTAINER_BINDINGS: TableDefinition = TableDefinition {

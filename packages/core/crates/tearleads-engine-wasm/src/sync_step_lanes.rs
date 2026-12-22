@@ -298,6 +298,9 @@ impl WasmSyncRuntime {
                                     &doc_op.document_id,
                                 );
                             }
+                        } else if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
+                            // The signed head that comes before a folder's name can have moved it.
+                            effects.push(live_sync_invalidation_effect());
                         }
                         if doc_op.machine.checked_doubtful_deletion() {
                             effects.push(HostEffect::InvalidateSlices {

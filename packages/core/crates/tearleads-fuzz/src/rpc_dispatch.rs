@@ -201,6 +201,14 @@ pub(crate) fn check_registered_rpc_method_payload(input: &(usize, Vec<u8>)) {
     }
 }
 
+/// The random run below may not reach every method.
+#[test]
+fn routes_every_registered_rpc_method() {
+    for index in 0..ALL_RPC_METHODS.len() {
+        check_registered_rpc_method_payload(&(index, Vec::new()));
+    }
+}
+
 #[test]
 fn fuzz_every_registered_rpc_method_with_arbitrary_payload() {
     assert_ne!(ALL_RPC_METHODS.len(), 0);

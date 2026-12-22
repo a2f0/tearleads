@@ -12,10 +12,12 @@ use tearleads_proto::engine::v1::{
 };
 
 use crate::WasmEngineState;
-use crate::host_bridge::HostStoragePort;
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
-use crate::tests_child_projection_fixtures::build_folder_with_note_and_metadata;
-use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
+use crate::tests_child_projection_fixtures::{
+    build_container_fixture, build_container_fixture_impl, build_folder_with_note_and_metadata,
+    projection_batch,
+};
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, build_remote_signed_update, empty_sync_ok_response,
@@ -23,7 +25,7 @@ use crate::tests_live_sync::{
 };
 use crate::tests_live_sync_attach::seed_pending_attachment_doc;
 use crate::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    ContainerFixture, LiveActor, call_ok, deliver_http_json, find_http_effect,
 };
 use crate::tests_moved_note_place::nothing_listed;
 use crate::tests_mutations::{ROOT_ID, mark_container_synced};
@@ -65,26 +67,14 @@ impl Device {
         upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
         upsert_synced_ctr(&host, &mut state, CTR_ID, Some(ROOT_ID), "Shared", None);
         upsert_synced_ctr(&host, &mut state, ARCHIVE, Some(ROOT_ID), "Archive", None);
-        let meta_doc = "30000000-0000-4000-8000-000000000010";
-        let root = build_doc_projection_fixture(&host, ORG_ID, ROOT_ID, meta_doc, &actor);
-        let (folder, note) =
-            build_folder_with_note_and_metadata(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
-        let incoming = build_remote_signed_update(
-            &host,
-            ORG_ID,
-            DOC_ID,
-            REMOTE_UPDATE_ID,
-            "from a peer",
-            &actor,
-            &note,
-        );
+        let root = build_container_fixture(&mut HostRng::new(&host), ORG_ID, ROOT_ID, &actor);
         seed_synced_note(&host, &mut state, NOTE, "first");
         let mut device = Self {
-            root: wrap_container_projection_batch(&root.projection, ROOT_ID),
-            folder,
+            root: projection_batch(ORG_ID, &[&root]),
+            folder: Value::Null,
             outer: None,
-            note: note.projection,
-            incoming: Some(incoming),
+            note: Value::Null,
+            incoming: None,
             refusal: 503,
             refusal_code: None,
             refuse_note_read: false,
@@ -92,10 +82,23 @@ impl Device {
             state,
             actor,
         };
+        device.sign_folder_below(&[(ROOT_ID, &root)]);
         let session =
             json!({ "appKind": "documents", "localId": NOTE, "runtimePeerSeed": RUNTIME_SEED });
         let _ = device.call("openDocumentSession", &session);
         device
+    }
+
+    /// The server has the folder and its note below `above`, root first.
+    fn sign_folder_below(&mut self, above: &[(&str, &ContainerFixture)]) {
+        let (host, actor) = (&self.host, &self.actor);
+        let (folder, note) =
+            build_folder_with_note_and_metadata(host, ORG_ID, CTR_ID, DOC_ID, above, actor);
+        let (id, text) = (REMOTE_UPDATE_ID, "from a peer");
+        let incoming = build_remote_signed_update(host, ORG_ID, DOC_ID, id, text, actor, &note);
+        self.incoming = Some(incoming);
+        self.folder = folder;
+        self.note = note.projection;
     }
 
     fn call(&mut self, method: &str, params: &Value) -> Value {
@@ -255,9 +258,13 @@ impl Device {
         let (host, state) = (&self.host, &mut self.state);
         upsert_synced_ctr(host, state, OUTER, Some(ROOT_ID), "Outer", None);
         upsert_synced_ctr(host, state, CTR_ID, Some(OUTER), "Shared", None);
-        let meta = "30000000-0000-4000-8000-000000000011";
-        let outer = build_doc_projection_fixture(&self.host, ORG_ID, OUTER, meta, &self.actor);
-        self.outer = Some(wrap_container_projection_batch(&outer.projection, OUTER));
+        let (rng, actor) = (&mut HostRng::new(host), &self.actor);
+        let root = build_container_fixture(rng, ORG_ID, ROOT_ID, actor);
+        let parent = Some((ROOT_ID, &root));
+        let outer = build_container_fixture_impl(rng, ORG_ID, OUTER, parent, None, actor, None);
+        self.root = projection_batch(ORG_ID, &[&root]);
+        self.outer = Some(projection_batch(ORG_ID, &[&root, &outer]));
+        self.sign_folder_below(&[(ROOT_ID, &root), (OUTER, &outer)]);
     }
 
     /// Why a note's waiting text or file is not sent, as the app is told.
