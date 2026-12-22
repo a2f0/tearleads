@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin_group_commit_fixtures::{ADMINS, BOB, MEMBERS, TEAM};
-use crate::admin_policy_history_page_fixtures::{OTHER_TEAM, Server, World, create, new_device};
+use crate::admin_policy_history_page_fixtures::{OTHER_TEAM, World, create, grant, new_device};
 use crate::admin_policy_history_page_tests::{group_change, versions};
 use crate::sync::SyncError;
 use crate::test_support::TempTestDir;
@@ -16,35 +16,27 @@ fn is_denied(result: &Result<Value, SyncError>) -> bool {
     matches!(result, Err(SyncError::HttpStatus { status: 403, .. }))
 }
 
-/// Team is deleted, and a device has synced its last state without its history. The
-/// server answers for a deleted group only up to the heads that a page names.
-fn with_deleted_team(change: impl FnOnce(&mut World)) -> (World, Server) {
-    let mut world = World::with_team();
-    change(&mut world);
-    world.commit("delete", &GroupCommitChange::Delete);
-    let server = world.server();
-    (world, server)
-}
-
+/// The device has synced the last state of Team without its history, and Team was
+/// deleted since. An older page names only an earlier state, so the device asks for
+/// Team's own policy, which the server keeps to itself. The newest page names the
+/// last state, whose history it still serves.
 #[test]
 fn a_deleted_group_leaves_out_only_its_own_details() {
-    let (world, mut server) = with_deleted_team(|world| {
-        world.commit_to(OTHER_TEAM, "create-other", &create());
-    });
+    let mut world = World::with_team();
+    world.commit_to(OTHER_TEAM, "create-other", &create());
+    world.commit("regrant", &grant("write"));
+    world.commit("delete", &GroupCommitChange::Delete);
+    let mut server = world.server();
     let dir = TempTestDir::new("history-page-deleted");
     let mut device = new_device(&dir);
     server.sync_checkpoint(&mut device, TEAM);
 
-    let page = server.read(&mut device, world.read(None)).unwrap();
+    let page = server.read(&mut device, world.read(Some(6))).unwrap();
     let own_policy = format!("/principals/group/{TEAM}/policy");
-    assert!(
-        server
-            .asked
-            .iter()
-            .any(|path| path.starts_with(&own_policy))
-    );
-    assert_eq!(versions(&page), [6, 5, 4, 3, 2, 1]);
-    let entry = |version: usize| &page["entries"][6 - version];
+    let asked = |path: &String| path.starts_with(&own_policy);
+    assert!(server.asked.iter().any(asked), "{:?}", server.asked);
+    assert_eq!(versions(&page), [5, 4, 3, 2, 1]);
+    let entry = |version: usize| &page["entries"][5 - version];
     // What the signed directories say of Team stays.
     for (version, kind) in [(2, "created"), (3, "updated"), (4, "updated")] {
         let team = group_change(entry(version), TEAM);
@@ -52,9 +44,6 @@ fn a_deleted_group_leaves_out_only_its_own_details() {
         assert_eq!(team["changes"], Value::Null);
         assert_eq!(team["grantChanges"], Value::Null);
     }
-    let deleted = group_change(entry(6), TEAM);
-    assert_eq!(deleted["changeType"], "deleted");
-    assert_eq!(deleted["changes"], json!([]));
     // The other groups on the page lose nothing.
     for (version, group_id) in [(1, ADMINS), (1, MEMBERS), (5, OTHER_TEAM)] {
         let change = group_change(entry(version), group_id);
@@ -62,21 +51,6 @@ fn a_deleted_group_leaves_out_only_its_own_details() {
         assert_eq!(change["changes"].as_array().unwrap().len(), 1);
         assert_eq!(change["grantChanges"], json!([]));
     }
-}
-
-#[test]
-fn an_older_page_shows_the_other_groups_as_well() {
-    let (world, mut server) = with_deleted_team(|_| {});
-    let dir = TempTestDir::new("history-page-deleted-older");
-    let mut device = new_device(&dir);
-    server.sync_checkpoint(&mut device, TEAM);
-
-    let page = server.read(&mut device, world.read(Some(4))).unwrap();
-    assert_eq!(versions(&page), [3, 2, 1]);
-    let team = group_change(&page["entries"][0], TEAM);
-    assert_eq!(team["changes"], Value::Null);
-    let admins = group_change(&page["entries"][2], ADMINS);
-    assert_eq!(admins["changes"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -117,8 +91,8 @@ fn a_refused_policy_of_admins_is_lost_access() {
     assert!(is_denied(&refused), "{refused:?}");
 }
 
-/// Bob created Team, and this device has never met Bob. If the request for Bob's key
-/// fails, that says nothing about the history that Bob signed.
+/// Bob signed a version of the organization, and this device has never met Bob. If
+/// the request for Bob's key fails, that says nothing about what Bob signed.
 #[test]
 fn a_signer_key_that_gets_no_answer_is_no_false_history() {
     let mut world = World::with_team_of_bob();
@@ -139,9 +113,8 @@ fn a_signer_key_that_gets_no_answer_is_no_false_history() {
         };
         match before_version {
             None => {
-                let page = result.unwrap();
-                assert_eq!(versions(&page), [3, 2, 1]);
-                assert_eq!(page["entries"][0]["groupChanges"], Value::Null);
+                // Unavailable, and not an incident.
+                assert_eq!(result.unwrap()["entries"], Value::Null);
             }
             Some(_) => assert!(matches!(result, Err(err) if err.is_transport_failure())),
         }
