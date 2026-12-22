@@ -36,6 +36,7 @@
 {"name":"normalizeAccessEventType of name 30","op":"normalizeAccessEventType","args":{"value":1,"label":"thing"},"refused":["verification","invalid_domain","thing.eventType is unsupported"]}
 {"name":"normalizeAccessEventType of name 31","op":"normalizeAccessEventType","args":{"value":["blob"],"label":"thing"},"refused":["verification","invalid_domain","thing.eventType is unsupported"]}
 {"name":"normalizeAccessEventType of name 32","op":"normalizeAccessEventType","args":{"value":{"name":"blob"},"label":"thing"},"refused":["verification","invalid_domain","thing.eventType is unsupported"]}
+{"name":"normalizeAccessEventType of name 33","op":"normalizeAccessEventType","args":{"value":"container.delete","label":"thing"},"ok":"\"container.delete\""}
 {"name":"normalizeAccessObjectKind of name 0","op":"normalizeAccessObjectKind","args":{"value":"attachment.bind","label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeAccessObjectKind of name 1","op":"normalizeAccessObjectKind","args":{"value":"attachment.detach","label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeAccessObjectKind of name 2","op":"normalizeAccessObjectKind","args":{"value":"container.create","label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
@@ -69,6 +70,7 @@
 {"name":"normalizeAccessObjectKind of name 30","op":"normalizeAccessObjectKind","args":{"value":1,"label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeAccessObjectKind of name 31","op":"normalizeAccessObjectKind","args":{"value":["blob"],"label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeAccessObjectKind of name 32","op":"normalizeAccessObjectKind","args":{"value":{"name":"blob"},"label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
+{"name":"normalizeAccessObjectKind of name 33","op":"normalizeAccessObjectKind","args":{"value":"container.delete","label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeManagedPrincipalKind of name 0","op":"normalizeManagedPrincipalKind","args":{"value":"attachment.bind","label":"thing"},"refused":["verification","invalid_domain","thing.principalType is unsupported"]}
 {"name":"normalizeManagedPrincipalKind of name 1","op":"normalizeManagedPrincipalKind","args":{"value":"attachment.detach","label":"thing"},"refused":["verification","invalid_domain","thing.principalType is unsupported"]}
 {"name":"normalizeManagedPrincipalKind of name 2","op":"normalizeManagedPrincipalKind","args":{"value":"container.create","label":"thing"},"refused":["verification","invalid_domain","thing.principalType is unsupported"]}
@@ -102,6 +104,7 @@
 {"name":"normalizeManagedPrincipalKind of name 30","op":"normalizeManagedPrincipalKind","args":{"value":1,"label":"thing"},"refused":["verification","invalid_domain","thing.principalType is unsupported"]}
 {"name":"normalizeManagedPrincipalKind of name 31","op":"normalizeManagedPrincipalKind","args":{"value":["blob"],"label":"thing"},"refused":["verification","invalid_domain","thing.principalType is unsupported"]}
 {"name":"normalizeManagedPrincipalKind of name 32","op":"normalizeManagedPrincipalKind","args":{"value":{"name":"blob"},"label":"thing"},"refused":["verification","invalid_domain","thing.principalType is unsupported"]}
+{"name":"normalizeManagedPrincipalKind of name 33","op":"normalizeManagedPrincipalKind","args":{"value":"container.delete","label":"thing"},"refused":["verification","invalid_domain","thing.principalType is unsupported"]}
 {"name":"normalizeKekRecipientKind of name 0","op":"normalizeKekRecipientKind","args":{"value":"attachment.bind","label":"thing"},"refused":["verification","invalid_domain","thing.recipientKind is unsupported"]}
 {"name":"normalizeKekRecipientKind of name 1","op":"normalizeKekRecipientKind","args":{"value":"attachment.detach","label":"thing"},"refused":["verification","invalid_domain","thing.recipientKind is unsupported"]}
 {"name":"normalizeKekRecipientKind of name 2","op":"normalizeKekRecipientKind","args":{"value":"container.create","label":"thing"},"refused":["verification","invalid_domain","thing.recipientKind is unsupported"]}
@@ -135,6 +138,7 @@
 {"name":"normalizeKekRecipientKind of name 30","op":"normalizeKekRecipientKind","args":{"value":1,"label":"thing"},"refused":["verification","invalid_domain","thing.recipientKind is unsupported"]}
 {"name":"normalizeKekRecipientKind of name 31","op":"normalizeKekRecipientKind","args":{"value":["blob"],"label":"thing"},"refused":["verification","invalid_domain","thing.recipientKind is unsupported"]}
 {"name":"normalizeKekRecipientKind of name 32","op":"normalizeKekRecipientKind","args":{"value":{"name":"blob"},"label":"thing"},"refused":["verification","invalid_domain","thing.recipientKind is unsupported"]}
+{"name":"normalizeKekRecipientKind of name 33","op":"normalizeKekRecipientKind","args":{"value":"container.delete","label":"thing"},"refused":["verification","invalid_domain","thing.recipientKind is unsupported"]}
 {"name":"normalizeContentObjectKind of name 0","op":"normalizeContentObjectKind","args":{"value":"attachment.bind","label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeContentObjectKind of name 1","op":"normalizeContentObjectKind","args":{"value":"attachment.detach","label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeContentObjectKind of name 2","op":"normalizeContentObjectKind","args":{"value":"container.create","label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
@@ -168,6 +172,7 @@
 {"name":"normalizeContentObjectKind of name 30","op":"normalizeContentObjectKind","args":{"value":1,"label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeContentObjectKind of name 31","op":"normalizeContentObjectKind","args":{"value":["blob"],"label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeContentObjectKind of name 32","op":"normalizeContentObjectKind","args":{"value":{"name":"blob"},"label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
+{"name":"normalizeContentObjectKind of name 33","op":"normalizeContentObjectKind","args":{"value":"container.delete","label":"thing"},"refused":["verification","invalid_domain","thing.objectKind is unsupported"]}
 {"name":"normalizeContentRecordEncryptionSuite of name 0","op":"normalizeContentRecordEncryptionSuite","args":{"value":"attachment.bind","label":"thing"},"refused":["verification","invalid_domain","thing.encryptionSuite is unsupported"]}
 {"name":"normalizeContentRecordEncryptionSuite of name 1","op":"normalizeContentRecordEncryptionSuite","args":{"value":"attachment.detach","label":"thing"},"refused":["verification","invalid_domain","thing.encryptionSuite is unsupported"]}
 {"name":"normalizeContentRecordEncryptionSuite of name 2","op":"normalizeContentRecordEncryptionSuite","args":{"value":"container.create","label":"thing"},"refused":["verification","invalid_domain","thing.encryptionSuite is unsupported"]}
@@ -201,6 +206,7 @@
 {"name":"normalizeContentRecordEncryptionSuite of name 30","op":"normalizeContentRecordEncryptionSuite","args":{"value":1,"label":"thing"},"refused":["verification","invalid_domain","thing.encryptionSuite is unsupported"]}
 {"name":"normalizeContentRecordEncryptionSuite of name 31","op":"normalizeContentRecordEncryptionSuite","args":{"value":["blob"],"label":"thing"},"refused":["verification","invalid_domain","thing.encryptionSuite is unsupported"]}
 {"name":"normalizeContentRecordEncryptionSuite of name 32","op":"normalizeContentRecordEncryptionSuite","args":{"value":{"name":"blob"},"label":"thing"},"refused":["verification","invalid_domain","thing.encryptionSuite is unsupported"]}
+{"name":"normalizeContentRecordEncryptionSuite of name 33","op":"normalizeContentRecordEncryptionSuite","args":{"value":"container.delete","label":"thing"},"refused":["verification","invalid_domain","thing.encryptionSuite is unsupported"]}
 {"name":"normalizeContainerAccessLevel of name 0","op":"normalizeContainerAccessLevel","args":{"value":"attachment.bind","label":"thing"},"refused":["verification","invalid_domain","thing.accessLevel is unsupported"]}
 {"name":"normalizeContainerAccessLevel of name 1","op":"normalizeContainerAccessLevel","args":{"value":"attachment.detach","label":"thing"},"refused":["verification","invalid_domain","thing.accessLevel is unsupported"]}
 {"name":"normalizeContainerAccessLevel of name 2","op":"normalizeContainerAccessLevel","args":{"value":"container.create","label":"thing"},"refused":["verification","invalid_domain","thing.accessLevel is unsupported"]}
@@ -234,6 +240,7 @@
 {"name":"normalizeContainerAccessLevel of name 30","op":"normalizeContainerAccessLevel","args":{"value":1,"label":"thing"},"refused":["verification","invalid_domain","thing.accessLevel is unsupported"]}
 {"name":"normalizeContainerAccessLevel of name 31","op":"normalizeContainerAccessLevel","args":{"value":["blob"],"label":"thing"},"refused":["verification","invalid_domain","thing.accessLevel is unsupported"]}
 {"name":"normalizeContainerAccessLevel of name 32","op":"normalizeContainerAccessLevel","args":{"value":{"name":"blob"},"label":"thing"},"refused":["verification","invalid_domain","thing.accessLevel is unsupported"]}
+{"name":"normalizeContainerAccessLevel of name 33","op":"normalizeContainerAccessLevel","args":{"value":"container.delete","label":"thing"},"refused":["verification","invalid_domain","thing.accessLevel is unsupported"]}
 {"name":"normalizeContainerGrantSubjectType of name 0","op":"normalizeContainerGrantSubjectType","args":{"value":"attachment.bind","label":"thing"},"refused":["verification","invalid_domain","thing.subjectType is unsupported"]}
 {"name":"normalizeContainerGrantSubjectType of name 1","op":"normalizeContainerGrantSubjectType","args":{"value":"attachment.detach","label":"thing"},"refused":["verification","invalid_domain","thing.subjectType is unsupported"]}
 {"name":"normalizeContainerGrantSubjectType of name 2","op":"normalizeContainerGrantSubjectType","args":{"value":"container.create","label":"thing"},"refused":["verification","invalid_domain","thing.subjectType is unsupported"]}
@@ -267,6 +274,7 @@
 {"name":"normalizeContainerGrantSubjectType of name 30","op":"normalizeContainerGrantSubjectType","args":{"value":1,"label":"thing"},"refused":["verification","invalid_domain","thing.subjectType is unsupported"]}
 {"name":"normalizeContainerGrantSubjectType of name 31","op":"normalizeContainerGrantSubjectType","args":{"value":["blob"],"label":"thing"},"refused":["verification","invalid_domain","thing.subjectType is unsupported"]}
 {"name":"normalizeContainerGrantSubjectType of name 32","op":"normalizeContainerGrantSubjectType","args":{"value":{"name":"blob"},"label":"thing"},"refused":["verification","invalid_domain","thing.subjectType is unsupported"]}
+{"name":"normalizeContainerGrantSubjectType of name 33","op":"normalizeContainerGrantSubjectType","args":{"value":"container.delete","label":"thing"},"refused":["verification","invalid_domain","thing.subjectType is unsupported"]}
 {"name":"expectedObjectKindForEventType of attachment.bind","op":"expectedObjectKindForEventType","args":{"eventType":"attachment.bind"},"ok":"\"blob\""}
 {"name":"expectedObjectKindForEventType of attachment.detach","op":"expectedObjectKindForEventType","args":{"eventType":"attachment.detach"},"ok":"\"blob\""}
 {"name":"expectedObjectKindForEventType of container.create","op":"expectedObjectKindForEventType","args":{"eventType":"container.create"},"ok":"\"container\""}
@@ -278,3 +286,4 @@
 {"name":"expectedObjectKindForEventType of document.link","op":"expectedObjectKindForEventType","args":{"eventType":"document.link"},"ok":"\"document\""}
 {"name":"expectedObjectKindForEventType of document.purge","op":"expectedObjectKindForEventType","args":{"eventType":"document.purge"},"ok":"\"document\""}
 {"name":"expectedObjectKindForEventType of document.unlink","op":"expectedObjectKindForEventType","args":{"eventType":"document.unlink"},"ok":"\"document\""}
+{"name":"expectedObjectKindForEventType of container.delete","op":"expectedObjectKindForEventType","args":{"eventType":"container.delete"},"ok":"\"container\""}

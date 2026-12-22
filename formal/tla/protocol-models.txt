@@ -11,6 +11,7 @@ formal/tla/container-keying/ContainerDeletion.tla|formal/tla/container-keying/Co
 formal/tla/container-keying/ContainerDepth.tla|formal/tla/container-keying/ContainerDepth.cfg
 formal/tla/container-keying/ContainerGrantScope.tla|formal/tla/container-keying/ContainerGrantScope.cfg
 formal/tla/container-keying/ContainerTombstoneRecovery.tla|formal/tla/container-keying/ContainerTombstoneRecovery.cfg
+formal/tla/container-keying/DirectGrantKeyCurrency.tla|formal/tla/container-keying/DirectGrantKeyCurrency.cfg
 formal/tla/container-keying/GroupGrantRevocation.tla|formal/tla/container-keying/GroupGrantRevocation.cfg
 formal/tla/container-keying/InaccessibleIntermediateRepair.tla|formal/tla/container-keying/InaccessibleIntermediateRepair.cfg
 formal/tla/container-keying/InaccessibleIntermediateRepair.tla|formal/tla/container-keying/InaccessibleIntermediateSelfRevoke.cfg

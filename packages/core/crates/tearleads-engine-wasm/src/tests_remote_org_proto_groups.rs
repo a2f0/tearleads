@@ -352,12 +352,11 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
             r.organization_id = Some("org-1".to_owned());
             r.withdraw = true;
-            r.leave_request_json = Some("{}".to_owned());
+            r.members_head = Some(sample_head(None));
+            r.signer = Some(sample_signer());
         }),
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
             r.organization_id = Some("org-1".to_owned());
-            r.leave_request_json = Some("{}".to_owned());
-            r.signer = Some(sample_signer());
         }),
         org_req(RemoteOrgWorkflowOperation::ImportVerifiedUser, |r| {
             r.user_id = Some("u-1".to_owned());
@@ -392,11 +391,11 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
         let restore_req = org_req(RemoteOrgWorkflowOperation::CreateOrganization, |r| {
             r.user_id = Some("u-1".to_owned());
             r.organization_id = Some("org-1".to_owned());
-            r.root_container_id = Some("rc-1".to_owned());
-            r.request_body_json = Some("{}".to_owned());
+            r.finalize_replacement = true;
             r.native_subscription_restore = true;
         });
-        assert!(decode_remote_org_workflow_request(&restore_req).is_err());
+        let err = decode_remote_org_workflow_request(&restore_req).err();
+        assert!(err.is_some_and(|err| err.message.contains("unavailable in this build")));
     }
 }
 

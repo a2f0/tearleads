@@ -368,7 +368,7 @@ where
             push_query_param(&mut path, "afterVersion", &after_version.to_string());
         }
         let body = client.get_json(&path, true)?;
-        let slice = parse_policy_page(&body, after_version, None)?;
+        let slice = parse_policy_page(&body, after_version)?;
         let page_hash = extract_state_hash(&slice.current_state)?;
         if let Some(expected) = active_pin.as_deref() {
             if expected != page_hash {
