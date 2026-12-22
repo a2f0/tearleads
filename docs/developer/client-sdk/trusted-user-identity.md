@@ -294,17 +294,18 @@ and a container store's `shareWithUser` throw
 [`UnverifiedUserIdentityError`](../../../packages/client-sdk/src/data/trustedUserIdentity/admission.ts)
 (code `user_identity_unverified`) for a target whose pin is missing or only
 `observed`, unless the signed Members chain authenticates the target. Chain
-verification may fetch evidence but must finish before the mutation. A group-add
-proof is bound to its exact Members head and active runtime; if a retry finds
-the user absent, automatic enrollment rechecks direct `self`/`link` admission.
-The demo's dual panes publish each pane's identity link and verify the peer's
-when available.
+verification may fetch evidence but must finish before the mutation. The demo's
+dual panes publish each pane's identity link and verify the peer's if available.
 
-If Members advances after a group-add roster proof but before its mutation,
-the engine refuses with retryable dependency unavailability
-([`sync/error.rs`](../../../packages/core/crates/tearleads-engine/src/sync/error.rs)),
-not a demand for another identity link. A new caller attempt must prove
-admission against the new head; the SDK does not silently reuse the stale proof.
+A group commit builds on the newest Members policy and enrolls a target who is
+not in it. As another admin may just have removed them,
+[the engine](../../../packages/core/crates/tearleads-engine/src/admin/group_commit_enrolment.rs)
+enrolls only an identity that this device holds a `self`/`link` pin of, and
+nobody whom it still lists as an active member. A former member comes back only
+through Members itself, once listed as disabled. Otherwise it sends nothing and
+returns the retryable [`MembersChanged`](../../../packages/core/crates/tearleads-engine/src/sync/error.rs),
+no demand for another identity link, and reads the list again.
+
 Share admission is not head-bound: it authenticates the recipient against the
 Members head current when admission runs, and the share does not recheck that
 head before writing or on retry.

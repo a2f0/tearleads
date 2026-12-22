@@ -6,10 +6,12 @@ use serde_json::Value;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
-    advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
+    advance_user_device_chain_checkpoint, get_trusted_user_identity_pin,
+    upsert_trusted_user_identity_pin,
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
@@ -339,6 +341,34 @@ fn another_state_of_the_verified_version_counts_as_older() {
         ..other
     };
     assert!(verified.check_group(&newer).is_ok());
+}
+
+/// Whom the server names is not proved to be anybody. An identity link proves the
+/// identity that it names, and no other.
+#[test]
+fn only_an_identity_link_proves_who_somebody_is() {
+    let world = World::new();
+    let dir = TempTestDir::new("proved");
+    let mut storage = world.database(&dir, false);
+    let [bob, alice] = [&world.bob, &world.alice].map(|person| {
+        let (signing, recovery) = (&person.author.signer_public_key, &person.target.public_key);
+        user_identity_bundle_fingerprint(API, "bob", signing, recovery)
+    });
+    let observed = RecipientCheckpoints::load_with_identities(&mut storage).unwrap();
+    assert!(!observed.has_proved("bob", &bob));
+
+    let pin = get_trusted_user_identity_pin(&mut storage, API, "bob").unwrap();
+    let pin = TrustedUserIdentityPin {
+        provenance: IdentityPinProvenance::Link,
+        ..pin.unwrap()
+    };
+    let _ = upsert_trusted_user_identity_pin(&mut storage, &pin).unwrap();
+    let linked = RecipientCheckpoints::load_with_identities(&mut storage).unwrap();
+    assert!(linked.has_proved("bob", &bob));
+    assert!(!linked.has_proved("bob", &alice));
+    assert!(!linked.has_proved("alice", &bob));
+    let without_identities = RecipientCheckpoints::load(&mut storage).unwrap();
+    assert!(!without_identities.has_proved("bob", &bob));
 }
 
 /// Two reads of one group can finish in either order.

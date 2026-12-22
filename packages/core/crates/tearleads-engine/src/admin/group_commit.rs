@@ -16,6 +16,7 @@ pub use super::group_commit_containers::{GrantedContainers, MemberEnrolment};
 use super::group_commit_containers::{GroupSuccessor, granted_containers};
 use super::group_commit_directory::{Directory, load_directory_group};
 pub use super::group_commit_directory::{DirectoryGroups, directory_group_policies};
+use super::group_commit_enrolment::check_enrolment;
 use super::policy_journal::AuthoredPrincipalMutation;
 use super::policy_mutations::{
     AddGroupMemberInput, CurrentPrincipalPolicySnapshot, GroupPolicyUpdateContext,
@@ -230,7 +231,8 @@ fn request_of(policies: Vec<(&str, Value)>) -> Value {
 /// # Errors
 /// Returns [`SyncError`] if a policy is not cached under the hash that names it
 /// or no longer matches that hash, if the change does not apply to the group, or
-/// if wrapping or signing fails.
+/// if wrapping or signing fails. It is [`SyncError::MembersChanged`] if the commit
+/// would enrol somebody whom another admin may have removed.
 pub fn author_group_commit<S, R>(
     storage: &mut S,
     rng: &mut R,
@@ -346,6 +348,16 @@ where
         }
     }
     let group = author_successor(rng, signer, input, directory, current, change)?;
+    if let GroupCommitChange::AddUser {
+        user_id,
+        identity_bundle_fingerprint,
+    } = change
+        && (enrolled.is_some() || input.group_id == descriptor.member_group_id)
+    {
+        let members = &enrolled.as_ref().unwrap_or(&group).current;
+        let user = (user_id.as_str(), identity_bundle_fingerprint.as_str());
+        check_enrolment(storage, signer, input, members, user)?;
+    }
 
     let admins = if input.group_id == descriptor.admin_group_id {
         group.next_projection()?
