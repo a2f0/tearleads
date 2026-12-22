@@ -142,6 +142,7 @@ export {
   parseEngineAccessLevel,
   parseSyncRefusalCode,
 } from "./documents/engineDocumentQueryMappers";
+export { mapEngineDocumentRow } from "./documents/engineDocumentRow";
 export {
   type EngineDocumentCloseMode,
   type EngineDocumentSessionEffect,

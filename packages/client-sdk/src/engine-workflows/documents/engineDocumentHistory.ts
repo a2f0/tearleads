@@ -22,6 +22,7 @@ import {
   type EngineRemoteWorkflowOptions,
   runEngineSyncPullDocumentPage,
 } from "../engineRemoteWorkflow";
+import { mapEngineDocumentRow } from "./engineDocumentRow";
 
 const EMPTY_HISTORY_CHANGE: DocumentHistoryChange = {
   attachments: { added: [], removed: [], replaced: [] },
@@ -69,17 +70,7 @@ function mapHistoryView(view: EngineDocumentHistoryView): DocumentHistoryView {
       message: issue.message,
       value: issue.value,
     })),
-    rows: view.rows.map((row) => ({
-      createdAt: row.createdAt ?? "",
-      createdBy: row.createdBy ?? "",
-      createdByPeer: null,
-      fieldEditors: {},
-      fields: { ...row.fields },
-      id: row.id,
-      updatedAt: row.updatedAt ?? "",
-      updatedBy: row.updatedBy ?? "",
-      updatedByPeer: null,
-    })),
+    rows: view.rows.map(mapEngineDocumentRow),
     structuredFields: view.structuredFields,
     text: view.text,
     title: view.title,

@@ -50,6 +50,14 @@ message DocumentRowData {
   optional string created_at = 4;
   optional string updated_by = 5;
   optional string updated_at = 6;
+  // Loro peer ids, in decimal as in `DocumentAttributionInterval`. The signed
+  // intervals say whose a peer is. `created_by` and `updated_by` are only what
+  // the writing device said.
+  optional string created_by_peer = 7;
+  optional string updated_by_peer = 8;
+  // The peer that last wrote each cell, by its key in `fields`. A cell without a
+  // known peer is left out.
+  map<string, string> field_editors = 9;
 }
 
 message DocumentAttachmentInput {

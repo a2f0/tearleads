@@ -21,20 +21,41 @@ const fn write_access_str(access: DocumentSessionWriteAccess) -> &'static str {
     }
 }
 
-fn encode_rows(rows: &[DocumentRow]) -> Vec<Value> {
+pub(crate) fn encode_rows(rows: &[DocumentRow]) -> Vec<Value> {
     rows.iter()
         .map(|row| {
+            // Without `..`, so that a new field does not compile until it is sent.
+            let DocumentRow {
+                id,
+                fields,
+                created_by,
+                created_at,
+                updated_by,
+                updated_at,
+                updated_by_peer,
+                created_by_peer,
+                field_editors,
+            } = row;
             let mut rf = Map::new();
-            for (k, v) in &row.fields {
+            for (k, v) in fields {
                 rf.insert(k.clone(), Value::String(v.clone()));
             }
+            let mut editors = Map::new();
+            for (key, peer) in field_editors {
+                if let Some(peer) = peer {
+                    editors.insert(key.clone(), Value::String(peer.to_string()));
+                }
+            }
             json!({
-                "id": row.id,
+                "id": id,
                 "fields": rf,
-                "createdBy": row.created_by,
-                "createdAt": row.created_at,
-                "updatedBy": row.updated_by,
-                "updatedAt": row.updated_at,
+                "createdBy": created_by,
+                "createdAt": created_at,
+                "createdByPeer": created_by_peer.map(|peer| peer.to_string()),
+                "updatedBy": updated_by,
+                "updatedAt": updated_at,
+                "updatedByPeer": updated_by_peer.map(|peer| peer.to_string()),
+                "fieldEditors": editors,
             })
         })
         .collect()

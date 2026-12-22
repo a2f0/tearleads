@@ -7,6 +7,7 @@ import {
   makeDocumentsRuntime,
   ReplaceableEngine,
 } from "./replaceableEngine.testUtils";
+import { UNKNOWN_WRITER } from "./replaceableEngineDoc.testUtils";
 
 const NOTE = "note-1";
 const OLDER = {
@@ -126,12 +127,9 @@ for (const [fate, commands] of [
         documentKind: "contact",
         rows: [
           {
-            createdAt: null,
-            createdBy: null,
+            ...UNKNOWN_WRITER,
             fields: { done: "no" },
             id: "live-row-1",
-            updatedAt: null,
-            updatedBy: null,
           },
         ],
         structuredFields: { place: "Bern" },

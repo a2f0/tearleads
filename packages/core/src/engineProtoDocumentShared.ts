@@ -97,10 +97,13 @@ export function mapDocumentRowData(
   return {
     createdAt: row.createdAt ?? null,
     createdBy: row.createdBy ?? null,
+    createdByPeer: row.createdByPeer ?? null,
+    fieldEditors: { ...row.fieldEditors },
     fields: { ...row.fields },
     id: row.id,
     updatedAt: row.updatedAt ?? null,
     updatedBy: row.updatedBy ?? null,
+    updatedByPeer: row.updatedByPeer ?? null,
   };
 }
 
