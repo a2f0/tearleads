@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
-use tearleads_client::repos::identity_pins::VerifiedUserIdentity;
+use tearleads_client::repos::identity_pins::{IdentityPinProvenance, VerifiedUserIdentity};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -122,6 +122,7 @@ pub(super) fn make_roster_ctx<'a>(
                 signing_public_key: encode_canonical_base64(&alice.author.signer_public_key),
                 encapsulation_public_key: encode_canonical_base64(&alice.target.public_key),
                 device_state_hash: alice.target.user_device_state_hash.clone(),
+                provenance: IdentityPinProvenance::SelfPin,
             }]),
         },
         admin_group_id: "grp-admins",

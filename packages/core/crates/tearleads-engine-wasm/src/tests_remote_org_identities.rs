@@ -23,8 +23,18 @@ impl TestKeys {
         })
     }
 
-    /// The install has pinned `user_id` by these keys, and followed their devices.
+    /// The install has checked the identity link of `user_id`, and followed their devices.
     pub(crate) fn verify_as(&self, host: &NativeCallbackHost, user_id: &str) {
+        self.pin_as(host, user_id, IdentityPinProvenance::Link);
+    }
+
+    /// The install has pinned `user_id` by these keys, and followed their devices.
+    pub(crate) fn pin_as(
+        &self,
+        host: &NativeCallbackHost,
+        user_id: &str,
+        provenance: IdentityPinProvenance,
+    ) {
         let recovery_fp = hex_lower(&sha256_bytes(&self.encap_key));
         let pin = TrustedUserIdentityPin {
             identity_trust_domain: API.to_owned(),
@@ -37,7 +47,7 @@ impl TestKeys {
             encapsulation_public_key: encode_canonical_base64(&self.encap_key),
             encapsulation_key_fingerprint: recovery_fp.clone(),
             first_seen_at: NOW_ISO.to_owned(),
-            provenance: IdentityPinProvenance::Observed,
+            provenance,
         };
         let checkpoint = UserDeviceChainCheckpoint {
             identity_trust_domain: API.to_owned(),

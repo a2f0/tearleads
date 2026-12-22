@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::identity_pins::VerifiedUserIdentity;
+use tearleads_client::repos::identity_pins::{IdentityPinProvenance, VerifiedUserIdentity};
 use tearleads_client::repos::org_read_model::{
     OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole, OrgGroupMemberRow,
 };
@@ -95,6 +95,7 @@ impl RegisteredSeedMember {
             signing_public_key: encode_canonical_base64(&self.signing_public_key),
             encapsulation_public_key: encode_canonical_base64(&self.encapsulation_public_key),
             device_state_hash: self.user_device_state_hash.clone(),
+            provenance: IdentityPinProvenance::SelfPin,
         }
     }
 

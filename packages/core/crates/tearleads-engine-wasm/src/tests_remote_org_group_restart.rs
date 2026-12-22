@@ -16,6 +16,9 @@ use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_sync_unwrap::sync_rpc;
 use crate::tests_remote_auth_ops::start_app;
 
+#[path = "tests_remote_org_removed_members.rs"]
+mod removed_members;
+
 /// The app of `user_id`, which has just started on what `host` has stored.
 fn started(host: NativeCallbackHost, user_id: &str) -> ProtoHarness {
     let state = start_app(&host, user_id, true);
