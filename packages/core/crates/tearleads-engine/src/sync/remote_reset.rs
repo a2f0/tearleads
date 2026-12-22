@@ -32,8 +32,9 @@ use crate::sync::SyncError;
 /// `document_purge_checkpoints`, `trusted_user_identity_pins`) survive reset.
 ///
 /// # Errors
-/// Returns [`SyncError`] on invalid principal cache ownership, ID collision with
-/// another organization, CRDT decode failure, RNG failure, or storage error.
+/// Returns [`SyncError`] if the organization is to replace itself, on invalid principal
+/// cache ownership, ID collision with another organization, CRDT decode failure, RNG
+/// failure, or storage error.
 pub fn clear_remote_sync_state<S, R>(
     storage: &mut S,
     rng: &mut R,
@@ -44,6 +45,11 @@ where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let replacement = input.replacement.as_ref();
+    if replacement.is_some_and(|new| new.organization_id == input.organization_id) {
+        // All its folders would count as left, and could never be listed again.
+        return Err(SyncError::protocol("an organization cannot replace itself"));
+    }
     run_sync_savepoint(storage, "clear_remote_sync_state", |tx| {
         let snapshot = load_remote_sync_state_snapshot(tx, &input.organization_id)?;
         let plans = build_reset_plans(tx, &snapshot.document_rows)?;
