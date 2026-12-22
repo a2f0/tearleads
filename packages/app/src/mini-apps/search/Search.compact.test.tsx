@@ -54,6 +54,7 @@ test("the phone toolbar is the query and a button that shows the filters", () =>
 
   expect(view.getByRole("searchbox")).toBeTruthy();
   expect(filters.getAttribute("aria-expanded")).toBe("false");
+  expect(filters.hasAttribute("aria-controls")).toBe(false);
   expect(
     view.queryByRole("group", { name: SEARCH_LABELS.scopeGroupLabel }),
   ).toBeNull();

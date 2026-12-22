@@ -247,7 +247,7 @@ export function SearchToolbar(props: SearchToolbarProps) {
         />
         {compact ? (
           <MiniAppButton
-            aria-controls={filtersId}
+            aria-controls={showFilters ? filtersId : undefined}
             aria-expanded={filtersExpanded}
             aria-label={SEARCH_LABELS.filtersButtonLabel}
             className="mini-app-icon-button search-filters-button"

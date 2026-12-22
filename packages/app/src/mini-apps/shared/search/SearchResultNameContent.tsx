@@ -6,6 +6,7 @@ import { renderSharedItemRowVisual } from "../explorer-items/itemVisual";
 import { SearchHighlightedText } from "./SearchSnippet";
 import { toSearchResultVisualItem } from "./searchQueryMachine";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
+import "../../../components/mini-app/tables/MiniAppCompactTable.css";
 import "./SearchResults.css";
 
 /** What a folded row says besides its title, having no columns to say it in. */
