@@ -174,6 +174,7 @@ request the API refuses with its error body.
 | `firstSightAfterFounderChanges` | Fresh installs take a joined organization's folders after its founder lost a device, renewed their key, and handed the organization over; a note made then reaches other installs, and a restored backup reads it all. |
 | `realtimeHints` | Real WebSocket `/events` ticket auth and `known_containers` authorization (rejecting unreadable folders), live `document_update_created` driving device-first sync, `resync_required` and hint cessation after subtree move or revoke, `shared_with_you` on grant, and socket closure (`1008 Session revoked`) on session destruction. |
 | `billingPurgeRecovery` | Scheduled billing purge with owner multi-device convergence onto fresh deterministic replacement ids via `recoverPurgedOrganization` (including stale-offline plus fresh owner devices), re-invited members hydrating recreated folders as fresh shares without local SQLite collision or CRDT rebinding, and re-invited members syncing live via realtime without parking on pre-purge peers. |
+| `billingBlocksSync` | A write that the API refuses with 402 names its organization to the billing gate, and goes out by itself once billing is active again. |
 
 The table leaves out some scenarios. The
 [coverage map](../../docs/developer/audits/bob-and-alice-coverage.md) lists every

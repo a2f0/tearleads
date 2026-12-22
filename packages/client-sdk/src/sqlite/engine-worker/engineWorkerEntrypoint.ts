@@ -179,6 +179,11 @@ export function registerCoLocatedRustEngineWorker(
         postPushEvent(resolvedScope, { event: "httpMetric", metric }),
       onInvalidateSlices: (sliceKeys) =>
         postPushEvent(resolvedScope, { event: "invalidateSlices", sliceKeys }),
+      onPaymentRequired: (organizationId) =>
+        postPushEvent(resolvedScope, {
+          event: "paymentRequired",
+          organizationId,
+        }),
       onSyncError: (error) =>
         postPushEvent(resolvedScope, {
           event: "syncError",

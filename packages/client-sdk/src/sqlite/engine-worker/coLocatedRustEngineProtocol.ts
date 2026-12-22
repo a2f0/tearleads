@@ -32,6 +32,7 @@ import {
   type EngineHttpMetricEvent,
   isEngineHttpMetricEvent,
 } from "./coLocatedRustSyncHttp";
+import { isNonEmptyString } from "./coLocatedRustWorkerValidators";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 export {
@@ -244,6 +245,10 @@ export type CoLocatedRustEnginePushEvent =
       readonly sliceKeys: ReadonlyArray<string>;
     }
   | {
+      readonly event: "paymentRequired";
+      readonly organizationId: string;
+    }
+  | {
       readonly event: "syncStatus";
       readonly status: EngineWasmSyncStatus;
     }
@@ -276,6 +281,9 @@ export function isCoLocatedRustEnginePushEvent(
       Array.isArray(sliceKeys) &&
       sliceKeys.every((entry) => typeof entry === "string")
     );
+  }
+  if (event === "paymentRequired") {
+    return isNonEmptyString(prop(data, "organizationId"));
   }
   if (event === "syncStatus") {
     return isPlainRecord(prop(data, "status"));

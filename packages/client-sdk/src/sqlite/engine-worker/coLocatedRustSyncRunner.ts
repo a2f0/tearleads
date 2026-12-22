@@ -4,6 +4,7 @@ import {
   type EngineWasmSyncStatus,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
+import { reportPaymentRequired } from "./coLocatedRustPaymentRequired";
 import {
   DEFAULT_SYNC_HTTP_TIMEOUT_MS,
   type EngineHttpMetricEvent,
@@ -62,6 +63,9 @@ export class CoLocatedRustSyncEffectRunner {
   private readonly onInvalidateSlices:
     | ((sliceKeys: ReadonlyArray<string>) => void)
     | undefined;
+  private readonly onPaymentRequired:
+    | ((organizationId: string) => void)
+    | undefined;
   private readonly onSyncStatus:
     | ((status: EngineWasmSyncStatus) => void)
     | undefined;
@@ -95,6 +99,7 @@ export class CoLocatedRustSyncEffectRunner {
         : DEFAULT_SYNC_HTTP_TIMEOUT_MS;
     this.onHttpMetric = options.onHttpMetric;
     this.onInvalidateSlices = options.onInvalidateSlices;
+    this.onPaymentRequired = options.onPaymentRequired;
     this.onSyncStatus = options.onSyncStatus;
     this.onSyncError = options.onSyncError;
     this.onSyncTrace = options.onSyncTrace;
@@ -324,20 +329,34 @@ export class CoLocatedRustSyncEffectRunner {
       setTimeoutImpl: this.setTimeoutImpl,
       url,
     });
-    this.releaseController(requestId, controller);
     if (this.generation !== gen) {
       return;
     }
     if (outcome.ok) {
-      await this.deliverCallback(gen, (engine) =>
-        engine.syncDeliverHttpResponse(requestId, {
+      try {
+        await this.deliverCallback(gen, (engine) =>
+          engine.syncDeliverHttpResponse(requestId, {
+            body: outcome.body,
+            headers: outcome.headers,
+            status: outcome.status,
+          }),
+        );
+      } finally {
+        this.releaseController(requestId, controller);
+      }
+      // The host may answer by resetting the engine's waits, so the engine has to
+      // know of the refusal first. A sign-out meanwhile drops the request.
+      if (!controller.signal.aborted) {
+        reportPaymentRequired(this.onPaymentRequired, {
           body: outcome.body,
-          headers: outcome.headers,
+          method: init.method ?? "GET",
           status: outcome.status,
-        }),
-      );
+          url,
+        });
+      }
       return;
     }
+    this.releaseController(requestId, controller);
     await this.deliverCallback(gen, (engine) =>
       engine.syncDeliverHttpError(
         requestId,
