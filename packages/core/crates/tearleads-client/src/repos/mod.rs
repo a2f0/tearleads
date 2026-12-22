@@ -31,6 +31,7 @@ pub mod container_roles;
 /// Containers, hydration tombstones, verified roots, and delete/quarantine cascades.
 pub mod containers;
 mod containers_removal;
+mod containers_removal_walk;
 mod containers_session_roots;
 /// User device enrollments and pending personal-org key-epoch rotations.
 pub mod device_enrollments;
