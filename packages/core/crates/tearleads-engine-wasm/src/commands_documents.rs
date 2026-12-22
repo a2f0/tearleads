@@ -114,24 +114,34 @@ fn load_existing_editable_document<H: EngineHostCallbacks>(
 }
 
 /// Where a save puts a document.
-struct SavePlace {
+struct SavePlace<'a> {
     primary: Option<String>,
+    /// The folder to link it to, if the save says where it is.
+    chosen: Option<&'a str>,
     /// Every link row, also those that a listing hides.
     links: Vec<String>,
     organization_id: Option<String>,
 }
 
-fn resolve_save_place<H: EngineHostCallbacks>(
+/// A save says where a document is that only this device has. Once it is synced, its
+/// signed head does, or a move that the user has made. The page may still show the
+/// folder that it has left.
+fn resolve_save_place<'a, H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
-    container_id: Option<&str>,
+    is_synced: bool,
+    container_id: Option<&'a str>,
     fallback_org_id: Option<&str>,
-) -> Result<SavePlace, (&'static str, String)> {
+) -> Result<SavePlace<'a>, (&'static str, String)> {
     let links =
         list_document_container_links(storage, local_id).map_err(crate::cmd_errors::repo_err)?;
-    let primary = match container_id {
-        Some(chosen) => Some(chosen.to_owned()),
-        None => list_shown_document_container_links(storage, local_id)
+    let stored = get_document_projection(storage, local_id).map_err(crate::cmd_errors::repo_err)?;
+    let placed = stored.as_ref().filter(|_| is_synced);
+    let container_id = container_id.filter(|_| placed.is_none());
+    let primary = match (container_id, placed) {
+        (Some(chosen), _) => Some(chosen.to_owned()),
+        (None, Some(placed)) => placed.container_id.clone(),
+        (None, None) => list_shown_document_container_links(storage, local_id)
             .map_err(crate::cmd_errors::repo_err)?
             .into_iter()
             .next(),
@@ -147,19 +157,16 @@ fn resolve_save_place<H: EngineHostCallbacks>(
         .filter(|org| !org.is_empty());
     // A save that names no folder leaves a document in the organization it was
     // made in, whichever one the page shows meanwhile.
-    let stored_org_id = if container_id.is_none() {
-        get_document_projection(storage, local_id)
-            .map_err(crate::cmd_errors::repo_err)?
-            .and_then(|projection| projection.organization_id)
-            .filter(|org| !org.is_empty())
-    } else {
-        None
-    };
+    let stored_org_id = stored
+        .filter(|_| container_id.is_none())
+        .and_then(|projection| projection.organization_id)
+        .filter(|org| !org.is_empty());
     let organization_id = container_org_id
         .or(stored_org_id)
         .or_else(|| fallback_org_id.map(str::to_owned));
     Ok(SavePlace {
         primary,
+        chosen: container_id,
         links,
         organization_id,
     })
@@ -273,6 +280,9 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     let place = resolve_save_place(
         &mut storage,
         input.local_id,
+        existing
+            .as_ref()
+            .is_some_and(|doc| doc.document_id.is_some()),
         input.container_id,
         input.organization_id,
     )?;
@@ -302,7 +312,7 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
             history_update: &history_update,
             attachments_meta: input.attachments_meta,
             effective_primary: place.primary.as_deref(),
-            container_id: input.container_id,
+            container_id: place.chosen,
             existing_links: &place.links,
             organization_id: place.organization_id.as_deref(),
             icon: input.icon,

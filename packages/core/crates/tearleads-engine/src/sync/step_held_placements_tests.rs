@@ -355,6 +355,22 @@ fn a_note_of_a_paused_organization_waits_for_the_resume() {
 }
 
 #[test]
+fn a_later_read_in_a_paused_organization_sets_no_timer() {
+    let (mut device, note) = hidden();
+    let _ = device.run(0, refuses(403));
+    let paused = StringSet::from_iter([device.world.alice.author.organization_id.clone()]);
+    let run = device.run_beside(&paused, 1, refuses(500), |_, _| ());
+    assert_eq!(run.asked(), [] as [Vec<String>; 0]);
+    assert_eq!(run.outcome().next_due_in_ms, None);
+    // The resume starts the lane again, which finds the time of the next read.
+    assert!(run.outcome().paused);
+    let resumed = device.run(1, refuses(500));
+    assert_eq!(resumed.outcome().next_due_in_ms, Some(14 * MINUTE_MS));
+    let _ = device.run(15, heads_of(&[&note]));
+    assert_eq!(device.shown(&note), shown(&[HOME], Some(HOME)));
+}
+
+#[test]
 fn a_hold_on_a_folder_that_a_head_has_taken_away_is_forgotten() {
     let mut device = Device::new();
     let mut note = device.note_in_both("doc-1");

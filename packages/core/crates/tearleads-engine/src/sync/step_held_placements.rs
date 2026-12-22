@@ -359,7 +359,7 @@ impl HeldPlacementStep {
     /// When the lane has to run again. A note of a paused organization waits for
     /// the resume instead.
     fn next_due_in_ms<P: StepPorts>(
-        &self,
+        &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<u64>, SyncError> {
         let app_kind = deps.exec.default_app_kind();
@@ -377,11 +377,10 @@ impl HeldPlacementStep {
                 // The read of the note may have been asked for before the tombstone.
                 wait = wait.max(HELD_TOMBSTONE_RETRY_INTERVAL_MS.unsigned_abs());
             }
-            if self.outcome.paused {
-                let local_id = doc.map_or_else(String::new, |doc| doc.local_id);
-                if self.is_paused(deps.storage, &local_id, &hold)? {
-                    continue;
-                }
+            let local_id = doc.map_or_else(String::new, |doc| doc.local_id);
+            if self.is_paused(deps.storage, &local_id, &hold)? {
+                self.outcome.paused = true;
+                continue;
             }
             soonest = Some(soonest.map_or(wait, |soonest: u64| soonest.min(wait)));
         }

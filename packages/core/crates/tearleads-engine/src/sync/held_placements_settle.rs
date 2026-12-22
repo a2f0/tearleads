@@ -218,8 +218,7 @@ pub fn store_own_link_set<S: StoragePort + ?Sized>(
             now_iso,
         )?;
         // A tombstone from after the start of the change can be about a later one.
-        let mut known = list_known_holds(tx, now_iso)?;
-        known.retain(|hold| hold.document_id == document_id);
+        let known = list_known_holds(tx, document_id, now_iso)?;
         for hold in &known {
             delete_tombstone_hold(tx, document_id, &hold.container_id)?;
         }

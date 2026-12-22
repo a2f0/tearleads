@@ -476,7 +476,8 @@ fn partial_server_link_before_refuted_target_reconciles_to_server_links() {
     exec.prime_verified_doc_projection(
         "doc-note".to_owned(),
         json!({ "documentManifest": { "manifestHash": "mh-after-other",
-            "state": { "documentId": "doc-note", "linkedContainerIds": ["notes", "other"] } } }),
+            "state": { "documentId": "doc-note", "organizationId": "org-1", "epoch": 1,
+                "linkedContainerIds": ["notes", "other"] } } }),
     );
     read_signed_head(&mut db, None);
     let parked = settle_or_propagate_placement_error(

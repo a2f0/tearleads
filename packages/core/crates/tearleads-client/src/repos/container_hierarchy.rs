@@ -6,6 +6,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
 use super::containers::{ContainerRecord, list_all_containers};
+use super::documents::update_document_projection_container;
 use super::intent_ops::{
     AbandonContainerMoveInput, abandon_container_move_intent_cas, get_local_intent,
 };
@@ -251,20 +252,8 @@ pub fn repoint_unlinked_doc_primary<S: StoragePort + ?Sized>(
     {
         return Ok(());
     }
-    for sql in [
-        r#"UPDATE "document_projection" SET container_id = ?2, updated_at = ?3 WHERE local_id = ?1"#,
-        r#"UPDATE "contact_projection" SET container_id = ?2, updated_at = ?3 WHERE local_id = ?1"#,
-    ] {
-        let _ = storage.exec(&SqlQuery {
-            sql: sql.to_owned(),
-            bindings: vec![
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(surviving_container_id.to_owned()),
-                SqlValue::Text(now_iso.to_owned()),
-            ],
-        })?;
-    }
-    Ok(())
+    let surviving = Some(surviving_container_id);
+    update_document_projection_container(storage, local_id, surviving, now_iso)
 }
 
 /// Puts a folder under `parent_id` on this device.

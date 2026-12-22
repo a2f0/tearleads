@@ -18,7 +18,7 @@ use super::executor_trust::{
     used_citations_non_empty,
 };
 use super::held_people::HeldPeople;
-use super::held_placements::list_known_holds;
+use super::held_placements::list_holds_known_to;
 use super::projections::evict_cited_or_clear;
 use super::projections_citations::UsedHeldCitations;
 use super::step_http::{
@@ -334,7 +334,7 @@ impl FetchVerifiedProjectionStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<tearleads_client::ports::HttpRequest, SyncError> {
-        self.known_holds = list_known_holds(deps.storage, deps.env.now_iso)?;
+        self.known_holds = list_holds_known_to(deps.storage, &self.target, deps.env.now_iso)?;
         let (endpoint, body, has_citations) =
             build_projection_query_body(&self.target, deps.held_citations)?;
         let body_val = Value::Object(body.clone());

@@ -36,7 +36,7 @@ mod step_held_placements;
 mod step_held_placements_tests;
 
 pub(super) use known::KnownHolds;
-pub(crate) use known::list_known_holds;
+pub(super) use known::{list_holds_known_to, list_known_holds};
 pub(super) use listing::{hold_listed_tombstones, show_listed_placement, shows_listed_head};
 pub use places::asks_when_opened;
 pub(crate) use settle::settle_document_by_verified_head;

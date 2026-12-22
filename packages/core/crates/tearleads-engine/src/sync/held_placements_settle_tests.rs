@@ -2,15 +2,23 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
 use tearleads_client::repos::documents::update_document_projection_container;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
 
-use super::evidence::PlacementEvidence::{Disputed, Hidden};
-use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, list_into, shown};
+use super::evidence::PlacementEvidence::{Claimed, Disputed, Hidden};
+use super::fixtures::{
+    Device, HOME, NONE, Note, OTHER, after, heads_of, list_into, refuses, shown,
+};
 use super::store_own_link_set;
+use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
-use crate::sync::document_link_set_helpers::persist_link_set_local_ack;
+use crate::sync::document_link_set_helpers::{
+    persist_link_set_local_ack, replay_document_placement_intent,
+};
 use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::projections_citations::HeldProjectionCitations;
 use crate::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
@@ -191,39 +199,46 @@ fn a_head_in_memory_is_not_used_once_a_newer_one_is_listed() {
 /// that hides it. The deletion is off, and the user finds the note there again.
 #[test]
 fn a_note_that_is_not_purged_is_shown_where_its_head_names_it() {
-    let mut device = Device::new();
-    let note = device.note("doc-1");
-    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
-    assert_eq!(device.shown(&note), shown(&[], None));
-    let (db, clock) = (&mut device.world.db, FixedClock(2_000));
-    let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
-    let mut http = DynamicMockHttp::new(heads_of(&[&note]));
-    let outcome = device.lane.purge_document(
-        db,
-        &mut authed_mock_client(&mut http, &clock),
-        &mut SplitMixRng(3),
-        &mut HeldProjectionCitations::default(),
-        "documents",
-        &note.local_id,
-        &note.id,
-        &selected,
-        &after(2),
-    );
-    assert!(matches!(outcome.unwrap(), DocumentPurgeOutcome::Kept));
-    assert_eq!(http.requests.len(), 1, "only the head");
-    assert_eq!(device.shown(&note), shown(&[HOME], Some(HOME)));
-    assert_eq!(
-        device.evidence(&note),
-        [(HOME.to_owned(), Disputed { attempts: 1 })]
-    );
-    // What the user selects now is what the head says.
-    let db = &mut device.world.db;
-    let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
-    let links = selected.split_links(note.head()).unwrap();
-    assert_eq!(
-        (links.inside, links.outside),
-        (vec![HOME.to_owned()], Vec::new())
-    );
+    for kind in ["documents", "journal"] {
+        let mut device = Device::new();
+        let note = device.note("doc-1");
+        let _ = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
+        assert_eq!(device.shown(&note), shown(&[], None));
+        let (db, clock) = (&mut device.world.db, FixedClock(2_000));
+        let of_kind = SqlQuery {
+            sql: "UPDATE documents SET app_kind = ?1".to_owned(),
+            bindings: vec![SqlValue::Text(kind.to_owned())],
+        };
+        assert_eq!(db.exec(&of_kind).unwrap().rows_affected, 1);
+        let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
+        let mut http = DynamicMockHttp::new(heads_of(&[&note]));
+        let outcome = device.lane.purge_document(
+            db,
+            &mut authed_mock_client(&mut http, &clock),
+            &mut SplitMixRng(3),
+            &mut HeldProjectionCitations::default(),
+            kind,
+            &note.local_id,
+            &note.id,
+            &selected,
+            &after(2),
+        );
+        assert!(matches!(outcome.unwrap(), DocumentPurgeOutcome::Kept));
+        assert_eq!(http.requests.len(), 1, "only the head");
+        assert_eq!(device.shown(&note), shown(&[HOME], Some(HOME)), "{kind}");
+        assert_eq!(
+            device.evidence(&note),
+            [(HOME.to_owned(), Disputed { attempts: 1 })]
+        );
+        // What the user selects now is what the head says.
+        let db = &mut device.world.db;
+        let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
+        let links = selected.split_links(note.head()).unwrap();
+        assert_eq!(
+            (links.inside, links.outside),
+            (vec![HOME.to_owned()], Vec::new())
+        );
+    }
 }
 
 /// Another device takes the note out of the folder while this one adds it to another.
@@ -238,4 +253,75 @@ fn an_own_change_does_not_answer_a_tombstone_that_came_after_its_start() {
     let hidden = Hidden { attempts: 0 };
     assert_eq!(device.evidence(&note), [(HOME.to_owned(), hidden)]);
     assert_eq!(device.shown(&note).folders, [OTHER]);
+}
+
+/// Lists the note in [`OTHER`], `minutes` after it was stored, at the head that this
+/// device knows and that does not name the folder.
+fn claim(device: &mut Device, note: &Note, minutes: u32) {
+    let mut row = note.row(&note.heads[0]);
+    row.linked_container_ids = vec![HOME.to_owned(), OTHER.to_owned()];
+    let _ = list_into(&mut device.world.db, OTHER, &[row], &[], minutes);
+    let claimed = Claimed { attempts: 0 };
+    assert_eq!(device.evidence(note), [(OTHER.to_owned(), claimed)]);
+}
+
+/// The other folder lists the note already, while the answer to the change is on its way.
+#[test]
+fn an_own_change_answers_a_claim_that_came_after_its_start() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    claim(&mut device, &note, 1);
+    device.relinked(&mut note, Link, OTHER);
+    store_own(&mut device, &note, note.head()).unwrap();
+    assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
+    assert_eq!(device.evidence(&note), []);
+}
+
+/// A claim is about a folder without a link, so it says nothing against one.
+#[test]
+fn a_claim_that_is_left_over_hides_no_link() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    claim(&mut device, &note, 0);
+    device.relinked(&mut note, Link, OTHER);
+    let (head, linked) = (note.head().clone(), [HOME, OTHER].map(str::to_owned));
+    let epoch = ManifestEpoch::of_projection(&head).unwrap();
+    let (db, hash) = (&mut device.world.db, Note::hash_of(&head));
+    persist_link_set_local_ack(db, "documents", &note.id, &linked, hash, epoch, &after(0)).unwrap();
+    assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
+}
+
+/// A turn that replays its requests starts each time with the head from its start.
+/// Another device can have moved the note since, and a sync have read that.
+#[test]
+fn a_refused_move_does_not_take_a_newer_head_back() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    device.move_to_other(&note);
+    device.relinked(&mut note, Link, OTHER);
+    device.relinked(&mut note, Unlink, HOME);
+    device.read(&note, note.head());
+    let from_its_start = note.heads[0].clone();
+    device
+        .lane
+        .restore_verified_doc_projection_snapshot(note.id.clone(), from_its_start);
+    let (db, clock) = (&mut device.world.db, FixedClock(2_000));
+    let lane = LocalIntentLane::DocumentPlacement;
+    let waiting = get_local_intent(db, lane, &note.id).unwrap().unwrap();
+    let mut http = DynamicMockHttp::new(refuses(403));
+    let is_done = replay_document_placement_intent(
+        &mut device.lane,
+        db,
+        &mut authed_mock_client(&mut http, &clock),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(3),
+        &mut HeldProjectionCitations::default(),
+        &waiting,
+        &after(1),
+    );
+    assert!(!is_done.unwrap());
+    assert_eq!(device.links(&note), [OTHER]);
+    // The next listing asks for the head, which ends the refused move.
+    let _ = device.list(OTHER, &[note.row(note.head())], &[]);
+    assert!(device.owes_read(&note));
 }

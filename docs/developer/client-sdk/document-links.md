@@ -140,7 +140,8 @@ the head once more.
 
 A document that is listed in a folder without a link waits in the same table and
 is read in the same way, with an empty `tombstoned_at`. Until the head names the
-folder, it is neither shown there nor linked.
+folder, it is neither shown there nor linked. Such a row hides no link: any
+current head answers it, also the one of the device's own change.
 
 After the eighth read that settles nothing, the device stops asking. It asks
 again when a listing names the document, and when the user opens it while it is
@@ -151,8 +152,18 @@ document" is no proof of a deletion: only a
 Whatever this device changes in the meantime wins over a head that was asked for
 before: a head is compared with the
 [checkpoint](../../glossary/sync.md#checkpoint) again when it is stored, and an
-older one is ignored. A document that the user has deleted meanwhile gets no link
-and keeps no hold.
+older one is ignored. That includes the head by which a refused move is put
+back. A document that the user has deleted meanwhile gets no link and keeps no
+hold.
+
+No write stores a folder that hides the document as its main folder. A sync that
+stores one page and then fails would otherwise put it back there. Every write
+goes through `first_folder_sql`
+([`tombstone_holds.rs`](../../../packages/core/crates/tearleads-client/src/repos/tombstone_holds.rs)),
+which takes a folder that still shows the document instead, or none. Only the
+user's own move goes past it, and that deletes the holds. A save of a document
+that is already on the server never moves it, whichever folder the page still
+shows.
 
 What this costs is in
 [notes that leave a folder](../../sync/request-budgets/notes-that-leave-a-folder.md).

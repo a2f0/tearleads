@@ -108,8 +108,8 @@ pub(super) fn is_in_recovery<S: StoragePort + ?Sized>(
     Ok(note.is_some_and(|note| note.container_id.is_none_or(|folder| folder.is_empty())))
 }
 
-/// Whether the user opens a note that a folder hides, so that its head is read
-/// again, whenever it is due.
+/// Whether the user opens a note that a folder hides, or lists without a link to it,
+/// so that its head is read again, whenever it is due.
 ///
 /// # Errors
 /// Returns [`RepoError`] if the local database fails.

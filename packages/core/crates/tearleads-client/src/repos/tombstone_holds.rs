@@ -3,7 +3,8 @@
 //! A listing is unsigned, so its tombstone hides a document in one folder until
 //! a verified head decides. The link row stays meanwhile. Every query that shows
 //! what is in a folder leaves out the hidden links, and does it with
-//! [`shown_links_sql`] or [`list_shown_document_container_links`].
+//! [`shown_links_sql`] or [`list_shown_document_container_links`]. Every one that
+//! stores which folder shows a document first does it with [`first_folder_sql`].
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
@@ -64,7 +65,7 @@ fn parse_hold_row(row: &SqlRow) -> Result<ContainerDocumentTombstoneHold, RepoEr
 }
 
 /// The link rows that are not hidden, as a table expression with the columns
-/// `document_id` and `container_id`.
+/// `document_id` and `container_id`. A claim hides none.
 #[must_use]
 pub fn shown_links_sql() -> &'static str {
     r#"(SELECT link.document_id, link.container_id
@@ -72,7 +73,25 @@ pub fn shown_links_sql() -> &'static str {
   WHERE NOT EXISTS (
     SELECT 1 FROM "container_document_tombstone_holds" held
     WHERE held.document_id = link.document_id
-      AND held.container_id = link.container_id AND held.hidden = 1))"#
+      AND held.container_id = link.container_id
+      AND held.hidden = 1 AND held.tombstoned_at <> ''))"#
+}
+
+/// The folder to store as the first one that shows `document`, as an expression:
+/// `wanted`, or if the document is hidden there, one that shows it, or `NULL`.
+///
+/// Whoever wants a folder may go by a head from before the tombstone, or fail before
+/// that is decided. Both names are SQL expressions as well.
+pub(super) fn first_folder_sql(document: &str, wanted: &str) -> String {
+    format!(
+        r#"CASE WHEN EXISTS (
+    SELECT 1 FROM "{TABLE}" held
+    WHERE held.document_id = {document} AND held.container_id = {wanted}
+      AND held.hidden = 1 AND held.tombstoned_at <> '')
+  THEN (SELECT MIN(shown.container_id) FROM {} shown WHERE shown.document_id = {document})
+  ELSE {wanted} END"#,
+        shown_links_sql()
+    )
 }
 
 /// Lists the containers that show `document_id`, in ascending order.

@@ -3,10 +3,12 @@
 
 use std::cell::Cell;
 
+use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::documents::{
     delete_document_local_records, find_document_by_server_id,
 };
+use tearleads_client::repos::tombstone_holds::delete_tombstone_holds_of_document;
 
 use tearleads_core::canonical::StringSet;
 
@@ -16,13 +18,18 @@ use super::fixtures::{
 use crate::blobs::PureRustBulkCrypto;
 
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
+use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::executor_doc_adopt_tests::park_move_as_denied;
 use crate::sync::executor_doc_purge::sync_document_links;
 use crate::sync::projections_citations::HeldProjectionCitations;
 use crate::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
+use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection::FetchVerifiedProjectionStep;
-use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
+};
+use crate::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
 const HEADS: &str = "/documents/writer-projections/query";
@@ -110,16 +117,9 @@ fn the_lane_asks_for_the_head_of_a_refused_move() {
     assert_eq!(device.shown(&note), shown(&[HOME], Some(HOME)));
 }
 
-/// A read of several heads leaves the others in memory. Those are as new as the first.
-#[test]
-fn a_head_that_was_read_along_after_the_tombstone_answers_it() {
-    let mut device = Device::new();
-    let first = device.note("doc-1");
-    let mut note = device.note("doc-2");
-    device.relinked(&mut note, Link, OTHER);
-    device.relinked(&mut note, Unlink, HOME);
-    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
-    let mut http = DynamicMockHttp::new(heads_of(&[&first, &note]));
+/// Reads the heads of `first` and `note` together, which leaves that of `note` in memory.
+fn read_ahead(device: &mut Device, first: &Note, note: &Note) {
+    let mut http = DynamicMockHttp::new(heads_of(&[first, note]));
     let along = vec![note.id.clone()];
     let mut read = FetchVerifiedProjectionStep::document_batch(first.id.clone(), along);
     let mut warmed_users = StringSet::new();
@@ -134,10 +134,138 @@ fn a_head_that_was_read_along_after_the_tombstone_answers_it() {
         |deps, incoming| read.step(deps, incoming, &mut warmed_users),
     )
     .unwrap();
+}
+
+/// A read of several heads leaves the others in memory. Those are as new as the first.
+#[test]
+fn a_head_that_was_read_along_after_the_tombstone_answers_it() {
+    let mut device = Device::new();
+    let first = device.note("doc-1");
+    let mut note = device.note("doc-2");
+    device.relinked(&mut note, Link, OTHER);
+    device.relinked(&mut note, Unlink, HOME);
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
+    read_ahead(&mut device, &first, &note);
     let asked = device.sync_beside(&note, takes_text(&note), |_| {});
     assert_eq!(asked, ["/documents/doc-2/sync"]);
     assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
     assert_eq!(device.evidence(&note), []);
+}
+
+/// A device that has read the head of a note ahead, after a tombstone about it.
+fn knows_a_tombstone() -> (Device, Note, Note) {
+    let mut device = Device::new();
+    let (first, note) = (device.note("doc-1"), device.note("doc-2"));
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
+    read_ahead(&mut device, &first, &note);
+    (device, first, note)
+}
+
+/// The same tombstone can come again after the newest head was asked for.
+#[test]
+fn a_newer_query_ends_what_an_older_one_knew() {
+    let (mut device, first, note) = knows_a_tombstone();
+    delete_tombstone_holds_of_document(&mut device.world.db, &note.id).unwrap();
+    read_ahead(&mut device, &first, &note);
+    assert_eq!(device.lane.take_known_holds(&note.id), []);
+}
+
+/// How a head leaves the memory, and what that is called.
+type Forgetting = (&'static str, fn(&mut DefaultSyncLaneExecutor));
+
+#[test]
+fn a_head_that_is_gone_from_memory_leaves_no_known_tombstone() {
+    let paths: [Forgetting; 5] = [
+        ("contradicted", |lane| lane.forget_document_head("doc-2")),
+        ("changed", |lane| {
+            lane.evict_document_projections(&StringSet::from_iter(["doc-2".to_owned()]));
+        }),
+        ("changed folder", |lane| {
+            lane.evict_container_projections(&StringSet::from_iter([HOME.to_owned()]));
+        }),
+        (
+            "everything",
+            DefaultSyncLaneExecutor::clear_prefetched_doc_caches,
+        ),
+        ("too many", |lane| {
+            let _ = lane.prefetched_doc_projections.remove("doc-2");
+            lane.insert_verified_doc_projection("doc-2".to_owned(), json!({}));
+            for n in 0..64 {
+                lane.insert_verified_doc_projection(format!("doc-{n}-more"), json!({}));
+            }
+        }),
+    ];
+    for (path, forget) in paths {
+        let (mut device, _, note) = knows_a_tombstone();
+        forget(&mut device.lane);
+        assert_eq!(device.lane.take_known_holds(&note.id), [], "{path}");
+    }
+    // The one for the next sync is still there.
+    let (mut device, _, note) = knows_a_tombstone();
+    device.lane.remove_verified_doc_projection(&note.id);
+    assert_eq!(device.lane.take_known_holds(&note.id).len(), 1);
+}
+
+/// A sync can fail between two pages. The first one is stored then, and no head has
+/// decided anything.
+#[test]
+fn a_page_does_not_show_a_note_where_it_is_hidden() {
+    for folders in [&[][..], &[OTHER]] {
+        let mut device = Device::new();
+        let mut note = if folders.is_empty() {
+            device.note("doc-1")
+        } else {
+            device.note_in_both("doc-1")
+        };
+        if !folders.is_empty() {
+            device.relinked(&mut note, Unlink, OTHER);
+        }
+        // The server has sent this head before the tombstone.
+        let (gone, heads) = ([note.tombstone(HOME, 1)], heads_of(&[&note]));
+        let mut list = before_the_answer(|db| {
+            let _ = list_into(db, HOME, &[], &gone, 1);
+        });
+        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+            if request.url.ends_with(HEADS) {
+                return heads(request);
+            }
+            let asked: Value = serde_json::from_slice(&request.body).unwrap();
+            if asked.get("pullCursor").is_some_and(Value::is_string) {
+                return status_resp(500, &json!({ "error": "later" }));
+            }
+            json_resp(
+                200,
+                &json!({
+                    "documentId": "doc-1", "commitLsn": "0/0", "commitLsnMode": "untracked",
+                    "acceptedOutgoingUpdateIds": [], "contentKeyBundles": [], "updates": [],
+                    "pullPage": {
+                        "hasMore": true, "nextCursor": "page-2",
+                        "throughUpdateCount": 0, "throughUpdateId": null,
+                    },
+                }),
+            )
+        });
+        let mut step = DocumentSyncStepMachine::new("documents", &*note.local_id, &*note.id);
+        let synced = run_step_machine_blocking(
+            &mut device.lane,
+            &mut device.world.db,
+            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xB0B),
+            &mut HeldProjectionCitations::default(),
+            &after(0),
+            |deps, incoming| {
+                list(deps.storage);
+                step.step(deps, incoming)
+            },
+        );
+        assert!(synced.is_err());
+        assert_eq!(http.requests.len(), 3, "the head and two pages");
+        assert_eq!(
+            device.shown(&note),
+            shown(folders, folders.first().copied())
+        );
+    }
 }
 
 /// The lane reads a head for the holds that it has found.

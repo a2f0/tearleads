@@ -148,7 +148,9 @@ impl DefaultSyncLaneExecutor {
         if self.verified_doc_projections.len() >= MAX_VERIFIED_PROJECTIONS
             && !self.verified_doc_projections.contains_key(&document_id)
         {
-            self.verified_doc_projections.clear();
+            for (id, _) in std::mem::take(&mut self.verified_doc_projections) {
+                self.forget_known_holds(&id);
+            }
         }
         let _ = self
             .verified_doc_projections
@@ -158,13 +160,14 @@ impl DefaultSyncLaneExecutor {
     /// Removes any cached verified document projection for `document_id`.
     pub fn remove_verified_doc_projection(&mut self, document_id: &str) {
         let _ = self.verified_doc_projections.remove(document_id);
+        self.forget_known_holds(document_id);
     }
 
     /// Removes a cached head of `document_id` that a listing contradicts, also one
     /// that was read ahead of its sync.
     pub fn forget_document_head(&mut self, document_id: &str) {
-        self.remove_verified_doc_projection(document_id);
         let _ = self.prefetched_doc_projections.remove(document_id);
+        self.remove_verified_doc_projection(document_id);
     }
 
     /// Snapshots a cached verified document projection when its manifest epoch
@@ -223,10 +226,15 @@ impl DefaultSyncLaneExecutor {
     }
 
     fn clear_caches_without_recording(&mut self) {
+        self.verified_container_projections.clear();
+        self.clear_document_heads();
+    }
+
+    fn clear_document_heads(&mut self) {
         self.prefetched_doc_projections.clear();
         self.verified_doc_projections.clear();
-        self.verified_container_projections.clear();
         self.prefetched_doc_pulls.clear();
+        self.projection_cache_state.known_holds.clear();
     }
 
     fn evict_containers_without_recording(&mut self, container_ids: &StringSet) {
@@ -248,15 +256,12 @@ impl DefaultSyncLaneExecutor {
                 });
             !touches_evicted
         });
-        self.prefetched_doc_projections.clear();
-        self.verified_doc_projections.clear();
-        self.prefetched_doc_pulls.clear();
+        self.clear_document_heads();
     }
 
     fn evict_documents_without_recording(&mut self, document_ids: &StringSet) {
         for did in document_ids {
-            let _ = self.prefetched_doc_projections.remove(did);
-            let _ = self.verified_doc_projections.remove(did);
+            self.forget_document_head(did);
             let _ = self.prefetched_doc_pulls.remove(did);
         }
     }
