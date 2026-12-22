@@ -112,9 +112,10 @@ async function decodeServedBatch<T>(
 export async function queryContainerProjectionItem(
   containerId: string,
   token: string,
+  extra?: Parameters<typeof queryContainerWriterProjectionRequest>[2],
 ): Promise<DecodedContainerWriterProjectionBatchItem> {
   return decodeServedBatch(
-    await queryContainerWriterProjectionRequest(containerId, token),
+    await queryContainerWriterProjectionRequest(containerId, token, extra),
     decodeServedContainerProjectionItem,
   );
 }

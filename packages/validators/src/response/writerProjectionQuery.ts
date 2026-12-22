@@ -11,7 +11,9 @@ import {
   boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyArraySchema,
+  plainObjectSchema,
   plainRecordSchema,
+  requiredUnknownSchema,
 } from "../schema";
 import { MAX_CONTAINER_KEY_EPOCH } from "../util/containerKekKeyringWire";
 import {
@@ -92,6 +94,18 @@ export type ContainerMetadataDocumentProjectionWire = z.infer<
   typeof ContainerMetadataDocumentProjectionWireSchema
 >;
 
+export const ContainerDeletionProofWireSchema = loosePlainObject({
+  body: requiredUnknownSchema,
+  containerManifestHistory: arraySchema(ManifestHashReferenceSchema),
+  event: plainObjectSchema,
+  organizationId: z.string(),
+  path: nonEmptyArraySchema(ManifestHashReferenceSchema),
+});
+
+export type ContainerDeletionProofWire = z.infer<
+  typeof ContainerDeletionProofWireSchema
+>;
+
 const ContainerWriterProjectionBatchResultWireSchema = z.union([
   z.strictObject({
     containerId: z.string(),
@@ -102,6 +116,7 @@ const ContainerWriterProjectionBatchResultWireSchema = z.union([
   }),
   z.strictObject({
     containerId: z.string(),
+    deletion: ContainerDeletionProofWireSchema.optional(),
     failure: ContainerWriterProjectionBatchFailureSchema,
   }),
 ]);
@@ -209,6 +224,13 @@ function inspectContainerBatchItem(
       });
     }
     references.push(...containerKeyingPathReferences(projection));
+  }
+  const deletion = Reflect.get(item, "deletion");
+  if (isPlainObject(deletion)) {
+    references.push(
+      ...listed(Reflect.get(deletion, "path")),
+      ...listed(Reflect.get(deletion, "containerManifestHistory")),
+    );
   }
   const metadataDoc = Reflect.get(item, "metadataDocument");
   if (

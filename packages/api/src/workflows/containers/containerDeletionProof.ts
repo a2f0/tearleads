@@ -1,0 +1,99 @@
+import type { DatabaseSession } from "@tearleads/api-shared/postgres";
+import {
+  normalizeContainerDeleteAccessEventBody,
+  type VerifiedAccessEvent,
+} from "@tearleads/crypto";
+import type { ContainerDeletionProof } from "@tearleads/validators/response";
+import { getStoredAccessEventByObjectType } from "../../access/read/accessManifestStore";
+import { DocumentWriterProjectionError } from "../documents/writerProjectionError";
+import { loadDocumentPurgeAuthorizationMaterial } from "../documents/writerProjectionPurgeProof";
+import { requireDirectOrganizationAccess } from "../organizations/access";
+import { OrganizationManagerError } from "../organizations/errors";
+import { projectionPolicyReferences } from "../principals/projectionPolicyReferences";
+import { PrincipalPolicyError } from "../principals/shared";
+import { ContainerWriterProjectionError } from "./writerProjection";
+
+async function isOrganizationAdmin(input: {
+  readonly executor: DatabaseSession;
+  readonly organizationId: string;
+  readonly userId: string;
+}): Promise<boolean> {
+  try {
+    await requireDirectOrganizationAccess({ ...input, requireAdmin: true });
+    return true;
+  } catch (error) {
+    if (
+      error instanceof OrganizationManagerError &&
+      (error.status === 403 || error.status === 404)
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+function toProjectionError(error: unknown): unknown {
+  return (error instanceof DocumentWriterProjectionError ||
+    error instanceof OrganizationManagerError ||
+    error instanceof PrincipalPolicyError) &&
+    error.status === 409
+    ? new ContainerWriterProjectionError(error.message, 409)
+    : error;
+}
+
+async function proofForAdmin(input: {
+  readonly executor: DatabaseSession;
+  readonly stored: VerifiedAccessEvent;
+  readonly userId: string;
+}): Promise<ContainerDeletionProof | null> {
+  const { executor, stored, userId } = input;
+  const { organizationId } = stored.event;
+  if (!(await isOrganizationAdmin({ executor, organizationId, userId }))) {
+    return null;
+  }
+  const { authorizingContainerManifestHashes } =
+    normalizeContainerDeleteAccessEventBody(stored.body);
+  const { authorizingContainerManifestHistory, authorizingContainerPath } =
+    await loadDocumentPurgeAuthorizationMaterial({
+      authorizingContainerManifestHashes,
+      executor,
+    });
+  const namesGroup = projectionPolicyReferences(
+    authorizingContainerPath.slice(-1),
+    organizationId,
+  ).some(({ principalType }) => principalType === "group");
+  if (!namesGroup) return null;
+  return {
+    body: stored.body,
+    containerManifestHistory: authorizingContainerManifestHistory,
+    event: { ...stored.event },
+    organizationId,
+    path: authorizingContainerPath,
+  };
+}
+
+/**
+ * The proof that a container was deleted, for a current admin of its
+ * organization, if its last state names a group: only then does somebody have
+ * to change that group, and only an admin can. Everybody else gets null, so
+ * that the plain answer does not tell them that a proof exists.
+ */
+export async function loadContainerDeletionProof(input: {
+  readonly containerId: string;
+  readonly executor: DatabaseSession;
+  readonly userId: string;
+}): Promise<ContainerDeletionProof | null> {
+  const { containerId, executor, userId } = input;
+  const stored = await getStoredAccessEventByObjectType({
+    eventType: "container.delete",
+    executor,
+    objectId: containerId,
+    objectKind: "container",
+  });
+  if (!stored) return null;
+  try {
+    return await proofForAdmin({ executor, stored, userId });
+  } catch (error) {
+    throw toProjectionError(error);
+  }
+}
