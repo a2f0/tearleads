@@ -10,6 +10,7 @@
 
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
+use super::listed_places::forget_listed_place;
 use super::{RepoError, exec_sql, opt_text_bind, run_in_savepoint};
 
 const DOCUMENTS: &str = "documents";
@@ -137,7 +138,8 @@ fn encode_json_string_array(values: &[&str]) -> String {
 }
 
 /// Keeps the place and the readers of a folder from its newest verified head. `readers` is a
-/// JSON array of `<subject type>:<subject id>`.
+/// JSON array of `<subject type>:<subject id>`. The head settles a listing that showed the
+/// folder there.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -164,7 +166,7 @@ pub fn save_signed_place<S: StoragePort + ?Sized>(
             SqlValue::Text(readers.to_owned()),
         ],
     )?;
-    Ok(())
+    forget_listed_place(storage, container_id, parent_id, false)
 }
 
 /// Keeps the place of a document whose next work is about to be stored.

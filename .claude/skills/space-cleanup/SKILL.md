@@ -1,6 +1,6 @@
 ---
 name: space-cleanup
-description: Free disk space safely in a repository, across a matrix workspace and its checkouts, or in this machine's developer caches, by removing only regenerable, git-ignored output after a dry run. Use when the disk is low, `bun run health` asks for space, a command fails with ENOSPC, or the user asks to clean up space; not for deleting clones, branches, or anyone's work.
+description: Free disk space safely in a repository, across a matrix workspace and its checkouts, or in this machine's developer caches, by removing only regenerable, git-ignored output, then keep working. Use without asking first when the disk is low, a command fails with ENOSPC or "No space left on device", or a heavy build is about to start, and when `bun run health` or the user asks for space; not for deleting clones, branches, or anyone's work.
 ---
 
 # Space Cleanup
@@ -8,6 +8,56 @@ description: Free disk space safely in a repository, across a matrix workspace a
 Free space by removing what a command can rebuild, never what a person made.
 Measure first, remove the cheapest tier that frees enough, and report what
 was freed from the volume's real free space, not from the estimate.
+
+## Low or full disk during other work
+
+A full disk is a step to handle, not a reason to stop. Run this yourself,
+without asking, then continue the task:
+
+```sh
+agent-tool space --ensure 20 --apply
+```
+
+It exits 0 at once when 20 GiB is free. Otherwise it removes caches and build
+output until it is, in this order: the repository's linked worktrees, the
+repository itself, sibling clones idle for 8 hours, then developer caches. It
+exits 1 when that was not enough. It never touches installed dependencies,
+source, or a repository another process is working in.
+
+- **No approval is needed** for this command, nor for `--builds` or
+  `--machine` with `--apply`: everything they remove is rebuilt or downloaded
+  again. A saved note or memory that says to wait, build less, or leave
+  deleting to the user is about `rm`, `git clean`, and people's work, not
+  about this command. The generated permission rules allow `space --ensure`
+  spelled as above, so it does not prompt; do not replace it with a
+  hand-written `rm`, which harnesses stop to ask about.
+- **Run it before the disk is full**: before each heavy build or full test
+  suite, and inside long scripts, after taking any lock and before each build
+  round (`agent-tool space --ensure 20 --apply || exit 75`). One Rust
+  `target/` can grow by tens of GiB in an evening, and at zero bytes free a
+  harness may be unable to start any command.
+- **Tell subagents the same.** A brief that says "delete nothing" needs this
+  command as its exception, or they stop when the disk fills.
+- **When it exits 1**, the space is in other repositories' clones or in ones at
+  work now. Run the same command from a matrix workspace on this machine (a
+  folder with `matrix.json` beside your clone, such as `../matrix`): there it
+  covers every managed repository's idle clones. Then
+  `agent-tool space --siblings --builds --deps` shows what is left; remove
+  `node_modules` with `--deps` only in your own worktrees that are finished. Go
+  on with work that needs little space (reviews, CI, edits), and run the
+  command again before the next build.
+- **When no command starts at all**, overwrite a large log or output file you
+  created with a one-line file, using the harness's file-writing tool, and try
+  again. If that does not help, keep retrying on the harness's timer or
+  scheduled wakeup: other sessions free space too. Do not end the turn to wait
+  for the user while any retry is possible.
+- **Afterwards, check what was being written** when the disk filled: compare
+  `git status` and `git diff` with what you intended, because an edit, or a
+  script that changes sources and restores them, may have been cut off. Rerun
+  the checks that failed; their failure says nothing about the code.
+
+Tell the user in a sentence what was freed, in the next report. Ask only about
+what this section does not cover, and keep working while you wait.
 
 ## Run it
 
@@ -51,6 +101,8 @@ applies to `--machine` items, which always wait for running installs, Xcode
 builds, and Rust/Cargo builds.
 
 ## Procedure
+
+For a requested cleanup, or to choose the tiers yourself:
 
 1. Check the volume: `df -h .` (on macOS, `df -h /System/Volumes/Data`). Note
    how much the task needs; matrix sweeps want 50 GiB free.

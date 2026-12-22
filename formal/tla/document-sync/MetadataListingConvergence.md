@@ -105,4 +105,11 @@ allowing an older position to commit behind an applied page. Outside the model:
 minimum commit positions and replica lag (the forced read uses the stored
 commit position as its floor, as a hint-forced read does, and a read served by
 a lagging replica leaves a cursor below the owed count, so the debt stays),
-several containers per lane, lane paging, and access changes.
+several containers per lane, lane paging, access changes, and the read that a
+folder listed outside its signed parent owes. That debt is a row like any other,
+but
+[`settle_listed_document_read`](../../../packages/core/crates/tearleads-engine/src/sync/listing_reads.rs)
+settles it only once `container_listed_places` no longer names the folder: the
+verified head names the listed parent, or a later listing agrees with that head.
+Until then every start asks for the folder again, even if a read of another folder
+with the same name document has settled the debt.
