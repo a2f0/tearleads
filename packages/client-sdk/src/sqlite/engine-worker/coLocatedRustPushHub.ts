@@ -139,6 +139,9 @@ export function pickCoLocatedPushHandlers(
     ...(options.onInvalidateSlices
       ? { onInvalidateSlices: options.onInvalidateSlices }
       : {}),
+    ...(options.onPaymentRequired
+      ? { onPaymentRequired: options.onPaymentRequired }
+      : {}),
     ...(options.onSyncError ? { onSyncError: options.onSyncError } : {}),
     ...(options.onSyncStatus ? { onSyncStatus: options.onSyncStatus } : {}),
     ...(options.onSyncTrace ? { onSyncTrace: options.onSyncTrace } : {}),
@@ -148,11 +151,13 @@ export function pickCoLocatedPushHandlers(
 export function createCoordinatorWorkerPushHandlers(
   pushHub: CoLocatedRustPushEventHub,
   onInvalidateSlices: (sliceKeys: ReadonlyArray<string>) => void,
+  onPaymentRequired: (organizationId: string) => void,
   onSyncStatus: (status: EngineWasmSyncStatus) => void,
 ): CoLocatedRustWorkerPushHandlers {
   return {
     onHttpMetric: (event) => pushHub.emitHttpMetric(event),
     onInvalidateSlices,
+    onPaymentRequired,
     onSyncError: (message) => pushHub.emitSyncError(message),
     onSyncStatus,
     onSyncTrace: (message) => pushHub.emitSyncTrace(message),
@@ -190,6 +195,10 @@ export class CoLocatedRustPushEventHub {
 
   emitInvalidation(sliceKeys: ReadonlyArray<string>): void {
     this.dispatch((handlers) => handlers.onInvalidateSlices?.(sliceKeys));
+  }
+
+  emitPaymentRequired(organizationId: string): void {
+    this.dispatch((handlers) => handlers.onPaymentRequired?.(organizationId));
   }
 
   emitSyncStatus(status: EngineWasmSyncStatus): void {

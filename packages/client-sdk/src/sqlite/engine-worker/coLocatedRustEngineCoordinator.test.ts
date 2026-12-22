@@ -284,6 +284,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
     ).toThrow(/runtimePeerSeed/);
 
     const workers: InProcessRustEngineWorker[] = [];
+    const blocked: string[] = [];
     const leaderErrors: string[] = [];
     const leaderTraces: string[] = [];
     const followerStatuses: string[] = [];
@@ -296,6 +297,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
         return w;
       },
       locks,
+      onPaymentRequired: (id) => blocked.push(`leader:${id}`),
       onSyncError: (m) => leaderErrors.push(m),
       onSyncTrace: (m) => leaderTraces.push(m),
       openOptions,
@@ -306,6 +308,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
       createWorker: makeWorker,
       locks,
       onInvalidateSlices: (s) => followerSlices.push([...s]),
+      onPaymentRequired: (id) => blocked.push(`follower:${id}`),
       onSyncStatus: (st) => followerStatuses.push(st.lifecycle),
       openOptions,
       tabId: "sec-follower",
@@ -361,6 +364,10 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
           treeReady: true,
         },
       });
+      workers[0]?.emitPushEvent({
+        event: "paymentRequired",
+        organizationId: "org-1",
+      });
       workers[0]?.emitPushEvent({ event: "syncError", message: "test-err" });
       workers[0]?.emitPushEvent({
         event: "syncTrace",
@@ -369,8 +376,10 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
       await waitUntil(
         () =>
           followerSlices.flat().includes("sync-pushed") &&
-          followerStatuses.includes("active"),
+          followerStatuses.includes("active") &&
+          blocked.length === 2,
       );
+      expect(blocked.sort()).toEqual(["follower:org-1", "leader:org-1"]);
       expect(leaderErrors).toEqual(["test-err"]);
       expect(leaderTraces).toEqual([
         "WebSocket: disconnected reason=closed code=1006 clean=false",

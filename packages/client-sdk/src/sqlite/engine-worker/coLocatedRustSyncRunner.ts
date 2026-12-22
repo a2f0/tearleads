@@ -4,6 +4,7 @@ import {
   type EngineWasmSyncStatus,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
+import { reportPaymentRequired } from "./coLocatedRustPaymentRequired";
 import {
   DEFAULT_SYNC_HTTP_TIMEOUT_MS,
   type EngineHttpMetricEvent,
@@ -62,6 +63,9 @@ export class CoLocatedRustSyncEffectRunner {
   private readonly onInvalidateSlices:
     | ((sliceKeys: ReadonlyArray<string>) => void)
     | undefined;
+  private readonly onPaymentRequired:
+    | ((organizationId: string) => void)
+    | undefined;
   private readonly onSyncStatus:
     | ((status: EngineWasmSyncStatus) => void)
     | undefined;
@@ -95,6 +99,7 @@ export class CoLocatedRustSyncEffectRunner {
         : DEFAULT_SYNC_HTTP_TIMEOUT_MS;
     this.onHttpMetric = options.onHttpMetric;
     this.onInvalidateSlices = options.onInvalidateSlices;
+    this.onPaymentRequired = options.onPaymentRequired;
     this.onSyncStatus = options.onSyncStatus;
     this.onSyncError = options.onSyncError;
     this.onSyncTrace = options.onSyncTrace;
@@ -329,6 +334,12 @@ export class CoLocatedRustSyncEffectRunner {
       return;
     }
     if (outcome.ok) {
+      reportPaymentRequired(this.onPaymentRequired, {
+        body: outcome.body,
+        method: init.method ?? "GET",
+        status: outcome.status,
+        url,
+      });
       await this.deliverCallback(gen, (engine) =>
         engine.syncDeliverHttpResponse(requestId, {
           body: outcome.body,

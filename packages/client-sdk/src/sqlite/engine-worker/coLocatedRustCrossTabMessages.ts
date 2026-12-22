@@ -76,11 +76,29 @@ export type CoLocatedRustCrossTabMessage =
       readonly sliceKeys: ReadonlyArray<string>;
     }
   | {
+      readonly type: "payment-required";
+      readonly leaderId: string;
+      readonly epoch: number;
+      readonly organizationId: string;
+    }
+  | {
       readonly type: "sync-status";
       readonly leaderId: string;
       readonly epoch: number;
       readonly status: EngineWasmSyncStatus;
     };
+
+type WithoutLeader<T> = T extends unknown
+  ? Omit<T, "epoch" | "leaderId">
+  : never;
+
+/** What the leader passes on to its followers, before it adds who it is. */
+export type CoLocatedRustLeaderNews = WithoutLeader<
+  Extract<
+    CoLocatedRustCrossTabMessage,
+    { readonly type: "invalidate-slices" | "payment-required" | "sync-status" }
+  >
+>;
 
 export interface CoLocatedRustBroadcastChannel {
   postMessage(
@@ -177,6 +195,12 @@ export function isRustCrossTabMessage(
         typeof prop(data, "leaderId") === "string" &&
         typeof prop(data, "epoch") === "number" &&
         isStringArray(prop(data, "sliceKeys"))
+      );
+    case "payment-required":
+      return (
+        typeof prop(data, "leaderId") === "string" &&
+        typeof prop(data, "epoch") === "number" &&
+        typeof prop(data, "organizationId") === "string"
       );
     case "sync-status":
       return (

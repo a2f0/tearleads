@@ -244,6 +244,10 @@ export type CoLocatedRustEnginePushEvent =
       readonly sliceKeys: ReadonlyArray<string>;
     }
   | {
+      readonly event: "paymentRequired";
+      readonly organizationId: string;
+    }
+  | {
       readonly event: "syncStatus";
       readonly status: EngineWasmSyncStatus;
     }
@@ -276,6 +280,9 @@ export function isCoLocatedRustEnginePushEvent(
       Array.isArray(sliceKeys) &&
       sliceKeys.every((entry) => typeof entry === "string")
     );
+  }
+  if (event === "paymentRequired") {
+    return typeof prop(data, "organizationId") === "string";
   }
   if (event === "syncStatus") {
     return isPlainRecord(prop(data, "status"));

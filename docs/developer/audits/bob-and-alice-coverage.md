@@ -7,10 +7,9 @@ covers. It is task B1 of
 [#4105](https://github.com/a2f0/tearleads/issues/4105), read from the code at
 `cdba601a7`. Nothing was run or measured for it.
 
-Seconds come from
-[`test-timings.json`](../../../packages/bob-and-alice/test-timings.json). They
-are sums of test cases, so they leave out hooks, and four files run at a time,
-so they are not elapsed time.
+Seconds are sums of test cases from
+[`test-timings.json`](../../../packages/bob-and-alice/test-timings.json), without
+hooks. Four files run at a time, so they are not elapsed time.
 
 ## Summary
 
@@ -32,10 +31,10 @@ so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 99 test files: 93 scenarios, 5 harness tests, and
+There are 106 test files: 100 scenarios, 5 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
-The timings table has 61. The remaining ones were added after #4092 last
-refreshed it. Their rows say `not timed`, and the seconds above leave them out.
+The timings table has 61. The rows of newer ones say `not timed`, and the
+seconds above leave them out.
 
 ## How the verdicts were given
 
@@ -59,10 +58,6 @@ repetition goes, and every assertion stays.
 The simulator checks no access and no signatures, so a server refusal is never
 counted as covered by it. Its other limits are in
 [where the simulator differs from the API](../../sync/rust-sync-engine-and-simulator.md#where-the-simulator-differs-from-the-api).
-One more was found here and is gone since #4111: both now accept a resent update
-ID only with the same ciphertext
-([`outgoingUpdateVerification.ts`](../../../packages/api/src/workflows/documents/mutations/outgoingUpdateVerification.ts),
-[`server_http_docs.rs`](../../../packages/core/crates/tearleads-sim/src/server_http_docs.rs)).
 
 ### Covering tests
 
@@ -116,6 +111,7 @@ check them before adding a simulator test for the same thing.
 | File | Seconds | Establishes | Only the real API shows | Nearest test, and what it leaves out |
 | --- | --- | --- | --- | --- |
 | [`billingPurgeRecovery`](../../../packages/bob-and-alice/src/scenarios/billingPurgeRecovery.test.ts) | 44.6 | After a scheduled billing purge, stale and fresh owner devices agree on the same replacement IDs, and members invited again sync live. | The purge, the billing refusal, fresh shares, hints. | None. |
+| [`billingBlocksSync`](../../../packages/bob-and-alice/src/scenarios/billingBlocksSync.test.ts) | not timed | A write refused for payment names its organization, and goes out once billing is active. | The `402`. | SDK `engineClientPaymentRequired`, with a made-up `402`. |
 | [`concurrentShareAndRevoke`](../../../packages/bob-and-alice/src/scenarios/concurrentShareAndRevoke.test.ts) | 38.3 | A share racing a revoke, in both orders, is refused once, retries, and keeps both changes. | The `409` from a real race. | None. The simulator has no race. |
 | [`documentPurge`](../../../packages/bob-and-alice/src/scenarios/documentPurge.test.ts) | 37.7 | A signed purge removes a clean copy and keeps a copy with offline edits read-only. A bare `404` removes nothing. A lost purge response finishes after a restart. A second folder link survives. | The purge and its proof. | Live 05 and sim `terminal_purge_irreversibility_blocks_dishonest_relist`. Left out: the edited copy, the bare `404`, the lost response, the second link. |
 | [`concurrentGroupShareAndRevoke`](../../../packages/bob-and-alice/src/scenarios/concurrentGroupShareAndRevoke.test.ts) | 36.8 | The same race with a group's policy commit. | The `409` from a real race. | None. |
