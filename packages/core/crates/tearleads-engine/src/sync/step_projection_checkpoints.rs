@@ -288,13 +288,22 @@ pub(crate) fn container_projection_is_current<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
 ) -> Result<bool, SyncError> {
+    Ok(overtaken_level(storage, projection)?.is_none())
+}
+
+/// The folder on the path of `projection` that this device has verified a later state of.
+pub(super) fn overtaken_level<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+) -> Result<Option<String>, SyncError> {
     let path = projection.get("path").and_then(Value::as_array);
     for bundle in path.into_iter().flatten() {
         if !manifest_is_current(storage, "container", "containerId", bundle)? {
-            return Ok(false);
+            let id = bundle.pointer("/state/containerId").and_then(Value::as_str);
+            return Ok(Some(id.unwrap_or_default().to_owned()));
         }
     }
-    Ok(true)
+    Ok(None)
 }
 
 /// [`container_projection_is_current`] for a document and every container that

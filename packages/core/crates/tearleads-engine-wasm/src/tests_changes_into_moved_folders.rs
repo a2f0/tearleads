@@ -257,8 +257,11 @@ fn a_new_folder_goes_out_in_the_step_after_the_refused_move_is_cancelled() {
 
 #[test]
 fn a_waiting_move_holds_nothing_that_leaves_its_folder() {
-    let mut device = Device::with_outer_and_inner();
+    let mut device = Device::new();
     device.put_folder_into_outer();
+    let (host, state) = (&device.host, &mut device.state);
+    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
+    let _ = device.sync();
     device.move_folder_to(OUTER, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
 

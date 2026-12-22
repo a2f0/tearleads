@@ -18,77 +18,43 @@ Never narrow a suite or silence warnings to reduce output.
 Keep verification evidence visible: a receipt does not replace the per-run
 reports in the [verification guide](docs/developer/verification.md).
 
+## Disk space
+
+Never stop, wait, or ask because the disk is low or full. Before each heavy
+build or test suite, and whenever a command fails with `No space left on
+device`, run `bun run agent-tool space --ensure 30 --apply` and continue. It
+removes only regenerable caches and build output, so it needs no approval,
+whatever a saved memory about deleting says; give subagents the same rule. When
+it is not enough, follow the `space-cleanup` skill.
+
 ## Preflight Commands
 
 Before pushing, run `bun tsc --build --pretty false`; after import changes, run
 `bun run lint:architecture`. See the
 [cheap-check guidance](docs/developer/verification.md#before-a-push).
 
-Run the smallest command that matches the handoff risk:
+Run the smallest command that matches the handoff risk. The
+[command reference](docs/developer/verification.md#command-reference) says what
+each one covers and lists the single checks:
 
-- `bun run check:fast`: formatting, OpenAPI generation and compatibility, API
-  migration history, the database schema reference, docs diagram styles,
-  bounded protocol models, package assertions, canonical ordering, Knip,
-  architecture, file names, source shape, the duplication ratchet,
-  binary-file, Python usage, ShellCheck, and Markdown checks.
-- `bun run check:protocol-models`: all bounded TLC checks registered in
-  `formal/tla/protocol-models.txt`, using the Java and TLA+ tools pinned in
-  `.mise.toml`. It and `bun run check:protocol-negative-controls` run two TLC
-  processes at a time, longest recorded run first; set
-  `PROTOCOL_TLC_PARALLELISM` to change that. CI splits the models across
-  three runners with `PROTOCOL_MODEL_SHARD`.
-- `bun run check:protocol-projection`: the implementation-trace projection
-  (also inside `check:fast`; needs the mise-pinned Java/TLA+ tools).
+- `bun run check:package <workspace-name> [test arguments...]`: one workspace's
+  builds and tests, such as `@tearleads/api`, `app`, or
+  `@tearleads/client-sdk`. Focused tests do not replace static or TypeScript
+  gates.
+- `bun run check:fast`: the static gates and their fixtures.
 - `bun run check:affected`: `check:fast`, TypeScript, and affected Turbo tests.
 - `bun run check`: `check:fast`, TypeScript, and the full Turbo test suite.
-- `bun run check:package <workspace-name> [test arguments...]`: build SQLite and
-  the SDK, then run workspace tests. Also prepares Electrobun except for API/SDK.
-  Use `@tearleads/api`, `app`, or `@tearleads/client-sdk`.
-  Focused tests do not replace static or TypeScript gates.
-- `bun run test:rust-live-api`: build `tearleads-native`, boot
-  `@tearleads/api/test-runtime` + PGlite + real WebSocket `RealtimeGateway`,
-  and run the `tearleads-native`, `tearleads-host`, `tearleads-cli`, and
-  TypeScript Protobuf live-API conformance and parity suites against it.
-- `bun run lint:biome:promises`: builds the SDK's public declarations, then
-  checks production promises in API, SDK, app, app-domain, crypto, and
-  diagnostics. In `lint:biome` and `check:fast`; its separate
-  `biome.promises.jsonc` keeps type scanning out of formatting hooks.
-- `bun run test:biome:promises`: builds SDK declarations and proves the promise
-  gate resolves SDK calls through gitignored build output. Runs inside
-  `lint:biome:promises`.
-- `bun run lint:knip:production`: production-only dependency and source
-  reachability.
-- `bun run test:knip:production`: production entrypoint regression fixtures
-  against the pinned upstream Knip implementation.
-- `bun run test:architecture`: graph health and runtime dependency regression
-  fixtures; included in `check:fast`.
-- `bun run test:static-analysis`: Git snapshot, source-shape baseline, and
-  ShellCheck inventory fixtures; included in `check:fast`.
-- `bun run lint:doc-links`: Markdown links, fragments, and linked code
-  references (`-- --fix`, `-- --external`); see the `validate-docs` skill.
-- `bun run lint:canonical-ordering`: bans `localeCompare` without a locale and
-  `Intl.Collator` in hash-adjacent code (`packages/crypto/src`,
-  `packages/client-sdk/src/data`); sort with
-  [`compareCanonicalStrings`](packages/crypto/src/primitives/canonicalOrdering.ts).
-- `bun run lint:scripts`: ShellCheck over tracked shell files and shell shebangs.
-  See [static-analysis maintenance](docs/developer/static-analysis.md) for
-  snapshot semantics and explicit script exceptions, and
-  [dependency maintenance](docs/dependency-upgrades.md) for upgrade policy.
-- `bun run report:dependencies:json`, `report:dependencies:mermaid`, and
-  `report:dependencies:archi`: architecture diagnostics and graphs.
+- `bun run test:rust-live-api`: the Rust and TypeScript live-API suites.
 
 ### Rebuild the SDK before trusting app or api tests
 
 `packages/app` and `packages/api` resolve `@tearleads/client-sdk` from
 `packages/client-sdk/dist`, so after editing SDK source their tests run against
 the previous build. The app test preload refuses to start on a stale dist;
-**`packages/api` has no such guard and passes against the old code.** Rebuild
-with `bun run --filter='@tearleads/client-sdk' build` between an SDK edit and
-any api test run, or treat the result as meaningless.
-
-Prefer `bun run check:package @tearleads/api` for a focused API test run; it
-handles that build prerequisite. It, `check`, and `check:affected` write
-per-run [verification reports](docs/developer/verification.md).
+**`packages/api` has no such guard and passes against the old code.** Between an
+SDK edit and any api test run, rebuild with
+`bun run --filter='@tearleads/client-sdk' build`, or treat the result as
+meaningless. Prefer `bun run check:package @tearleads/api`, which builds it.
 
 ### Declare what a Turbo task reads
 
@@ -97,37 +63,31 @@ A task reading anything outside its Turbo hash must declare it in its package
 
 ### Prove a security test fails without its fix
 
-A test written alongside a verifier change can pass for the wrong reason — the
-input is rejected by an earlier guard, a fixture returns one shared value for
-what should be distinct keys, or the assertion never reaches the branch. Before
-relying on one, revert the fix, confirm the test fails, and restore it. The same
-applies to a reviewer's claim: reproduce it before repairing, since a plausible
-mechanism can still have a consequence the code does not actually exhibit.
+A test written alongside a verifier change can pass for the wrong reason: an
+earlier guard rejects the input, a fixture returns one shared value for what
+should be distinct keys, or the assertion never reaches the branch. Before
+relying on one, revert the fix, confirm the test fails, and restore it.
+Reproduce a reviewer's claim the same way before repairing: a plausible
+mechanism can have a consequence the code does not exhibit.
 
 Use `bun run lint:source-shape -- --staged` before committing, and
 `bun run lint:source-shape -- --range <base>..<head>` before handing off a
 larger branch.
 
-The pre-push hook is agent-tool's push gate: trust guards plus the static
-`pushGate` steps in `agent-tool.json`. `bun run agent-tool runs list` shows each
-push's per-step durations without rerunning the gate.
-
 OpenAPI compatibility, protocol-model, and infrastructure checks use the
-mise-pinned tools; without trusted mise configuration, point `OASDIFF_BIN`,
-`JAVA_BIN`, and `TLA_TOOLS_ROOT` at the `.mise.toml` versions. Fetch
-`origin/main` or set `OPENAPI_BASE_REF`. See
-[pinned tools](docs/developer/verification.md#pinned-tools).
+mise-pinned tools; without trusted mise configuration, set the
+[explicit tool paths](docs/developer/verification.md#pinned-tools). Fetch
+`origin/main` or set `OPENAPI_BASE_REF`.
 
 After `bun install`, run `bun run --cwd packages/app-electrobun prepare:devkit`
-before standalone TypeScript, Knip, or editor checks: Electrobun 2 generates the
-SDK configuration they consume. `check:fast` and `build:packages` already do
-this; see [desktop setup](packages/app-electrobun/README.md) for cache and
-offline use.
+before standalone TypeScript, Knip, or editor checks, which consume the SDK
+configuration it generates. `check:fast` and `build:packages` already do this;
+see [desktop setup](packages/app-electrobun/README.md).
 
 Intentional flag-day OpenAPI breaks may temporarily list an exact oasdiff
-diagnostic in `scripts/checks/openApiCompatibilityErrors.ignore`. Each entry
-must name its issue and removal condition in adjacent comments, and must be
-deleted as soon as the default branch contains the new contract.
+diagnostic in `scripts/checks/openApiCompatibilityErrors.ignore`. Name each
+entry's issue and removal condition in adjacent comments, and delete it as soon
+as the default branch contains the new contract.
 
 ## Ownership Lanes
 
@@ -153,25 +113,18 @@ deleted as soon as the default branch contains the new contract.
   `packages/chaos-monkey`: test support only. Production source must not
   depend on them.
 - `packages/ui`: product-neutral shared UI used by the website and app.
-- `packages/windowing`: app-agnostic window state, window chrome, and the
-  menu and sidebar primitives it renders with, plus a launcher of mini-apps:
-  its navigation (windowed or routed) and the routed shell, and a system tray
-  of apps the user can switch off. It is published to npm on its own, so it
-  depends on no other workspace package; app behavior reaches a window or the
-  routed shell through slots such as
-  [`Window`](packages/windowing/src/window/Window.tsx)'s `ContentBoundary` and
-  [`RoutedPane`](packages/windowing/src/routed/RoutedPane.tsx)'s chrome props.
+- `packages/windowing`: app-agnostic window state and chrome, menu and sidebar
+  primitives, a mini-app launcher (windowed or routed), and a system tray. It is
+  published to npm on its own, so it depends on no other workspace package; app
+  behavior reaches it through slots such as
+  [`ContentBoundary`](packages/windowing/docs/windows.md#slots) and the
+  [routed shell](packages/windowing/docs/launcher.md#routed-shell)'s chrome props.
 - `packages/website`: marketing/docs site. It may share UI, but must not import
   application implementation code.
-- `packages/metrics`: static performance-epoch, codebase-growth, API surface,
-  and optional external CI, delivery, and agent-review site
-  (`metrics.tearleads.com` / `metrics-staging.tearleads.com`). Reads
-  `packages/performance/results/`, `packages/metrics/data/codebaseLines.json`,
-  `packages/metrics/data/codeHealth.json`,
-  `packages/metrics/data/apiSurface.json`, and optional `REVIEWS_SUMMARY_PATH`,
-  `CI_TIMINGS_PATH`, `DELIVERY_SUMMARY_PATH`, and `NIGHTLY_PROBES_PATH` at
-  build time; no inbound imports and no TypeScript imports from
-  `packages/performance`.
+- `packages/metrics`: the static metrics site (`metrics.tearleads.com`), built
+  from committed and optional external
+  [data sources](packages/metrics/README.md#data-sources); no inbound imports
+  and no TypeScript imports from `packages/performance`.
 - `packages/performance`: SDK/DB probes; no inbound imports or live CI runs.
 - `packages/core/crates/tearleads-cli`: the standalone native Rust `tearleads`
   command line (`bun run tearleads`).
@@ -270,6 +223,10 @@ Do not edit generated or build output directly:
   before merging, as the
   [duplication ratchet](docs/developer/static-analysis.md#duplication-ratchet)
   describes.
+- In `packages/crypto/src` and `packages/client-sdk/src/data`, where sorted
+  values feed hashes, never call `localeCompare` without a locale or use
+  `Intl.Collator`; sort with `compareCanonicalStrings`. See
+  [canonical ordering](docs/developer/static-analysis.md#canonical-ordering).
 - When changing public SDK exports, update `packages/client-sdk/package.json`,
   `packages/client-sdk/src/index.ts`,
   `packages/client-sdk/src/workflows/README.md`, and
@@ -322,20 +279,16 @@ Shared branch, hook, validation, release, review, PR, and version helpers come
 from the exact npm-pinned [`@a2f0/agent-tool`](https://github.com/a2f0/agent-tool)
 dev dependency; run it with `bun run agent-tool`. Branch, commit trust, binary,
 hook, push-gate, title, and required-check policy is in `agent-tool.json`. The
-shared `app-store-readiness`, `audit-trails`, `cross-agent-review`,
-`deslopify-refactor`, `explicit-state-machines`, `open-issue`, `open-pr`,
-`optimize-ci`, `performance-pass`, `reset`, `seo-optimization`, `ship-pr`,
-`space-cleanup`, `squash-merge`, `take-screenshots`, and `update-dependencies`
-skills are managed copies in `.agents/skills` and `.claude/skills`, tracked by
-`.agent-tool-skills.json`. Do not edit them; change the shared skill upstream
-instead. After changing the pin or `agent-tool.json`, run `bun run agents:sync`,
-which also writes the [harness
+skills `.agent-tool-skills.json` lists are managed copies in `.agents/skills` and
+`.claude/skills`. Do not edit them; change the shared skill upstream instead.
+After changing the pin or `agent-tool.json`, run `bun run agents:sync`, which
+also writes the [harness
 permissions](docs/developer/static-analysis.md#harness-permissions), and commit
-the lockfile, skills, rules, and manifests together. The Markdown linter skips
-managed skill paths; project skills follow local rules. `bun run agents:check`,
+the lockfile, skills, rules, and manifests together. `bun run agents:check`,
 part of `check:fast`, fails on missing, outdated, or edited managed skills or
-rules. Project skills keep a Claude copy in `.claude/skills` and a Codex copy
-in `.agents/skills`.
+rules. The Markdown linter skips managed skill paths; project skills follow
+local rules and keep a Claude copy in `.claude/skills` and a Codex copy in
+`.agents/skills`.
 
 Shipping rules on top of the shared skills:
 
@@ -348,22 +301,22 @@ Shipping rules on top of the shared skills:
   PR, integrate and repair locally so the branch is pushed once.
 - **Versions**: pull requests do not bump package versions. To release
   `@tearleads/client-sdk` or `@tearleads/windowing`, which publish when their
-  version passes npm's `latest`, bump that `version` by hand and refresh
-  `bun.lock` with `bun install`. Just before merging, confirm it is still newer
-  than live `main` and npm: no check stops two PRs taking one version.
+  version passes npm's `latest`, bump that `version` by hand as
+  [package versions](docs/developer/verification.md#package-versions) describes,
+  and just before merging confirm it is still newer than live `main` and npm.
 - **Titles**: PR titles and squash subjects follow `commitlint.config.mts`. The
   helper checks type and length only, so also run
   `printf '%s\n' "$TITLE" | bun run agent-tool bun x commitlint -- --config commitlint.config.mts`.
-  Check a new branch name with `bun run lint:branch-name <name>`. Pre-push
-  lints each branch a push creates or updates, and CI's `Lint` job lints every
-  pull request's branch. If a session starts on a nonconforming branch, move
-  the work to a conforming branch before the first commit.
-- **Push**: the gate runs only static checks; CI runs the tests and is the
-  authority ([before a push](docs/developer/verification.md#before-a-push)).
-  It checks signatures and rejects `Co-authored-by` trailers on commits not
-  already on the push remote. A rewrite that only removes them needs no
-  re-review if the tree and the merge base with the PR base are unchanged;
-  re-pin the reviewed SHA to the rewritten head.
+  Check a new branch name with `bun run lint:branch-name <name>`. If a session
+  starts on a nonconforming branch, move the work to a conforming branch before
+  the first commit.
+- **Push**: the pre-push
+  [push gate](docs/developer/static-analysis.md#ci-and-the-push-gate) runs only
+  static checks; CI runs the tests and is the authority. The gate checks
+  signatures and rejects `Co-authored-by` trailers on commits not already on the
+  push remote. A rewrite that only removes them needs no re-review if the tree
+  and the merge base with the PR base are unchanged; re-pin the reviewed SHA to
+  the rewritten head.
 - **Branches**: create from the current base with
   `bun run agent-tool branch create <name> --base main --remote origin`. Push
   with `branch push <reviewed-sha> --remote origin` through
@@ -374,17 +327,14 @@ Shipping rules on top of the shared skills:
   checks in the [merge gate policy](docs/developer/ci-merge-gate.md) on the
   reviewed head, not an up-to-date branch. Never use `gh pr merge`.
 - **Reset**: after returning to `main`, run `sh scripts/git/install-hooks.sh`
-  so merged hook changes take effect. It installs only the tracked files
-  declared in `agent-tool.json`; inspect existing hooks before the one-time
-  `--adopt` migration described in the
-  [static-analysis guide](docs/developer/static-analysis.md#ci-and-the-push-gate).
+  so merged hook changes take effect. Inspect existing hooks before the one-time
+  `--adopt` [migration](docs/developer/static-analysis.md#ci-and-the-push-gate).
 - **Report** the push gate cost from its run in `bun run agent-tool runs list`.
 - **Cleanup passes**: title each `deslopify-refactor` or `deslop-campaign` PR
   `refactor(<scope>): deslop <topic>` (or `test(<scope>): deslop <topic>` for
   test-suite consolidation) so the metrics site records its size change. When a
-  pass's PRs have merged, record and publish them with
-  `bun run metrics:lines --pr <number> --agent "<agent>" --effort "<effort>"`
-  as [cleanup passes](packages/metrics/README.md#cleanup-passes) describes;
+  pass's PRs have merged, record and publish them, shipping every changed
+  `packages/metrics/data/` file, as
+  [cleanup passes](packages/metrics/README.md#cleanup-passes) describes;
   `greenfield-reset` does the same for its scrub, and `deslop-campaign` does
-  it once, after its last wave. `metrics:lines` also records the API surface,
-  so ship every changed `packages/metrics/data/` file.
+  it once, after its last wave.

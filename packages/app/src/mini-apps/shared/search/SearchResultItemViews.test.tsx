@@ -72,6 +72,7 @@ function noteIconPath(weight: "light" | "regular"): string | null {
 
 function renderSearchTable(params: {
   compact: boolean;
+  matchCount?: number | undefined;
   rowHeight: number;
   rows: ReadonlyArray<DocumentSearchResultRow>;
   view: "large-rows" | "rows";
@@ -83,6 +84,7 @@ function renderSearchTable(params: {
       contextRowKey={null}
       frameRef={createRef<HTMLDivElement>()}
       isSearching={false}
+      matchCount={params.matchCount}
       nodesById={NODES_BY_ID}
       onOpenContainer={() => undefined}
       onOpenDocument={() => undefined}
@@ -156,10 +158,79 @@ describe("SearchResult item views", () => {
     );
   });
 
+  test("dense folded rows say everything in two lines", () => {
+    const view = renderSearchTable({
+      compact: true,
+      rowHeight: 56,
+      rows: [NOTE_ROW, CONTACT_ROW],
+      view: "rows",
+    });
+    const copyLines = (localId: string) =>
+      Array.from(
+        view.container.querySelector(
+          `[data-document-local-id="${localId}"] .search-result-copy`,
+        )?.children ?? [],
+      );
+
+    // The title shares its line with the folder; the matching text has its own.
+    // The type, which the glyph draws, is left to assistive tech.
+    const [title, snippet, ...rest] = copyLines("doc-note");
+    expect(title?.querySelector(".search-result-title")?.textContent).toBe(
+      "Q4 Notes",
+    );
+    expect(
+      title?.querySelector(".search-result-folder-name")?.textContent,
+    ).toBe("Home");
+    expect(snippet?.textContent).toBe("Quarterly notes");
+    expect(rest.map((line) => line.className)).toEqual([
+      "mini-app-compact-table-field-label",
+    ]);
+    expect(rest[0]?.textContent).toBe("Note");
+
+    // Without matching text, the type is worth the line.
+    expect(copyLines("doc-contact").map((line) => line.textContent)).toEqual([
+      "Ada LovelaceHome",
+      "Contact",
+    ]);
+  });
+
+  test("large folded rows have the height to keep a line for each detail", () => {
+    const view = renderSearchTable({
+      compact: true,
+      rowHeight: 96,
+      rows: [NOTE_ROW],
+      view: "large-rows",
+    });
+    const copy = view.container.querySelector(".search-result-copy");
+    expect(
+      Array.from(copy?.children ?? [], (line) => line.textContent),
+    ).toEqual(["Q4 Notes", "Quarterly notes", "Home·Note"]);
+  });
+
+  test("a folded list counts its matches in the sort header when asked to", () => {
+    const matchCount = (count: number | undefined) => {
+      const view = renderSearchTable({
+        compact: true,
+        matchCount: count,
+        rowHeight: 56,
+        rows: [NOTE_ROW],
+        view: "rows",
+      });
+      const text = view.container.querySelector(
+        "thead .search-result-count",
+      )?.textContent;
+      view.unmount();
+      return text;
+    };
+
+    expect(matchCount(12)).toBe("12 matches");
+    expect(matchCount(undefined)).toBeUndefined();
+  });
+
   test("regular compact rows use shared summary visual and icon classes", () => {
     const view = renderSearchTable({
       compact: true,
-      rowHeight: 72,
+      rowHeight: 56,
       rows: [NOTE_ROW, CONTACT_ROW],
       view: "rows",
     });

@@ -176,7 +176,7 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
 /// incremental update rows are imported together via batch [`import_decoded_updates`] so
 /// clock-skewed `created_at` ordering between local and remote rows still
 /// resolves causal dependencies cleanly.
-fn import_history_tail_updates<R: std::borrow::Borrow<DocumentHistoryUpdate>>(
+pub(super) fn import_history_tail_updates<R: std::borrow::Borrow<DocumentHistoryUpdate>>(
     doc: &LoroDoc,
     rows: &[R],
 ) -> Result<(), SyncError> {

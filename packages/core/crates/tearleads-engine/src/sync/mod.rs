@@ -304,6 +304,7 @@ mod step_attach_upload;
 mod step_attach_upload_retry;
 /// Resumable step-phase state machine for `DocumentSync`.
 pub mod step_doc;
+mod step_doc_damaged_name;
 mod step_doc_finalize;
 mod step_doc_key_trust;
 mod step_doc_pull;

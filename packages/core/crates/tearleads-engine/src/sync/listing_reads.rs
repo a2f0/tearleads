@@ -19,10 +19,12 @@ use tearleads_client::repos::document_discovery::{
 };
 use tearleads_client::repos::documents::{DocumentRecord, get_document};
 use tearleads_client::repos::history::has_queued_history_updates;
+use tearleads_client::repos::listed_places::find_listed_place;
 use tearleads_client::repos::verdicts::get_document_sync_progress;
 
+use super::containers::container_roles::ListedContainer;
 use super::containers_apply::frontier_covers_through_version;
-use super::containers_wire::{ContainerDocumentSummaryWire, ContainerSummaryWire};
+use super::containers_wire::ContainerDocumentSummaryWire;
 use super::executor_doc_adopt::ListedDocument;
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 
@@ -132,16 +134,33 @@ pub(super) fn owe_first_document_read<S: StoragePort + ?Sized>(
 }
 
 /// Reports whether a listed folder's metadata has to sync, and stores what it
-/// owes.
+/// owes. The name comes with the signed head, so a folder that was listed
+/// outside its signed place owes a read of it.
 pub(super) fn owe_listed_metadata_read<S: StoragePort + ?Sized>(
     tx: &mut S,
-    item: &ContainerSummaryWire,
+    listed: &ListedContainer<'_>,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
+    let item = &listed.item;
+    let (document_id, count) = (&item.metadata_document_id, item.metadata_update_count);
+    let owe = |tx: &mut S| {
+        request_container_metadata_revalidation(
+            tx,
+            &ContainerMetadataRevalidation {
+                document_id: document_id.clone(),
+                advertised_update_count: count,
+                revision: count.to_string(),
+                requested_at: now_iso.to_owned(),
+            },
+        )
+    };
+    if listed.is_elsewhere {
+        owe(tx)?;
+        return Ok(true);
+    }
     let Some(record) = get_document(tx, CONTAINER_METADATA_APP_KIND, &item.id)? else {
         return Ok(true);
     };
-    let (document_id, count) = (&item.metadata_document_id, item.metadata_update_count);
     owe_read_if_behind(
         tx,
         CONTAINER_METADATA_APP_KIND,
@@ -149,24 +168,15 @@ pub(super) fn owe_listed_metadata_read<S: StoragePort + ?Sized>(
         document_id,
         count,
         false,
-        |tx| {
-            request_container_metadata_revalidation(
-                tx,
-                &ContainerMetadataRevalidation {
-                    document_id: document_id.clone(),
-                    advertised_update_count: count,
-                    revision: count.to_string(),
-                    requested_at: now_iso.to_owned(),
-                },
-            )
-        },
+        owe,
     )
 }
 
 /// Pays the debt of a document whose sync has just completed, if the stored
 /// updates reach the advertised count and `projection`, the verified head that
 /// the sync used, is the advertised one or a later one. A replica that lags the
-/// listing can answer without either; the debt then waits for a later read.
+/// listing can answer without either; the debt then waits for a later read. So
+/// does that of a folder whose signed head does not confirm the listed place.
 pub(super) fn settle_listed_document_read<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -179,6 +189,7 @@ pub(super) fn settle_listed_document_read<S: StoragePort + ?Sized>(
     };
     if app_kind == CONTAINER_METADATA_APP_KIND {
         if let Some(owed) = find_container_metadata_revalidation(storage, document_id)?
+            && find_listed_place(storage, local_id)?.is_none()
             && has_read_updates(
                 storage,
                 app_kind,

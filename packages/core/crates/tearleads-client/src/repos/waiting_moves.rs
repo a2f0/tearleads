@@ -7,6 +7,7 @@
 use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
+pub use super::intent_cancel_ops::wake_blocked_cancelled_container_moves_in_tx;
 use super::intents::CANCELLED_HOLD_KIND;
 use super::{RepoError, exec_sql, req_text};
 

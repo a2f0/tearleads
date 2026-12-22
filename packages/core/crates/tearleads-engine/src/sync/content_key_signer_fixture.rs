@@ -6,6 +6,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
 
+use super::content_key_signer_folder::FIRST_KEY;
 use super::crypto_dek::{
     DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE, derive_document_content_key_commitment,
 };
@@ -284,6 +285,29 @@ pub(super) fn content_key_bundle_citing(
         "predecessorBridge": bridge, "sealedKeyring": Value::Null,
         "targets": wrapped,
     })
+}
+
+/// The document as `author` put it into each of the folders in `made_in`, with one key
+/// for all of them, while those are at `current`.
+pub(super) fn document_made_in(
+    author: &UserActor,
+    made_in: &[&Value],
+    current: &[&Value],
+) -> Value {
+    let (rng, key) = (&mut SplitMixRng(0xD0C), &FIRST_KEY);
+    let mut document = link_document(rng, made_in[0], author, key, None);
+    for folder in &made_in[1..] {
+        document = link_document(rng, folder, author, key, Some(&document));
+    }
+    let spec = BundleSpec {
+        signer: author,
+        epoch: 1,
+        key,
+        opening: made_in,
+        targets: made_in,
+    };
+    let bundle = content_key_bundle(&mut SplitMixRng(3), &document, &spec);
+    document_projection(&document, current, made_in, &bundle)
 }
 
 /// The writer projection of the document while its folders are at `current`.

@@ -318,6 +318,63 @@ branch. To keep that loop short, check what you changed before pushing:
 `bun run check:fast` runs the checks and tool fixtures behind CI's `Lint` job,
 including the ones the push gate leaves out, in a few minutes.
 
+## Command reference
+
+[`AGENTS.md`](../../AGENTS.md#preflight-commands) names the usual checks. Run
+the smallest command that matches the handoff risk; `bun run check:fast`
+includes the ones marked *fast*.
+
+- `bun run check:fast`: formatting, OpenAPI generation and compatibility, API
+  migration history, the database schema reference, docs diagram styles, bounded
+  protocol models, package assertions, canonical ordering, Knip, architecture,
+  file names, source shape, the duplication ratchet, binary-file, Python usage,
+  ShellCheck, and Markdown checks.
+- `bun run check:affected`: `check:fast`, TypeScript, and affected Turbo tests.
+- `bun run check`: `check:fast`, TypeScript, and the full Turbo test suite.
+- `bun run check:package <workspace-name> [test arguments...]`: one workspace's
+  tests after the builds they need, as described [above](#verification).
+- `bun run check:protocol-models` (*fast*): all bounded TLC checks registered in
+  [`protocol-models.txt`](../../formal/tla/protocol-models.txt), using the Java
+  and TLA+ tools pinned in [`.mise.toml`](../../.mise.toml). It and
+  `bun run check:protocol-negative-controls` (*fast*) run two TLC processes at a
+  time, longest recorded run first; set `PROTOCOL_TLC_PARALLELISM` to change
+  that. CI splits the models across three runners with `PROTOCOL_MODEL_SHARD`.
+- `bun run check:protocol-projection` (*fast*): the implementation-trace
+  projection, which needs the same Java and TLA+ tools.
+- `bun run test:rust-live-api`: build `tearleads-native`, boot
+  `@tearleads/api/test-runtime`, PGlite, and a real WebSocket
+  `RealtimeGateway`, and run the `tearleads-native`, `tearleads-host`,
+  `tearleads-cli`, and TypeScript Protobuf live-API conformance and parity suites
+  against it.
+- `bun run lint:biome:promises` (*fast*, in `lint:biome`): build the SDK's
+  public declarations, then check production promises in the API, SDK, app,
+  app-domain, crypto, and diagnostics packages. Its separate
+  [`biome.promises.jsonc`](../../biome.promises.jsonc) keeps type scanning out
+  of formatting hooks.
+- `bun run test:biome:promises` (*fast*, in `lint:biome:promises`): build SDK
+  declarations and prove the promise gate resolves SDK calls through gitignored
+  build output.
+- `bun run lint:knip:production` (*fast*): production-only dependency and source
+  reachability.
+- `bun run test:knip:production` (*fast*): production entrypoint regression
+  fixtures against the pinned upstream Knip implementation.
+- `bun run test:architecture` (*fast*): graph health and runtime dependency
+  regression fixtures.
+- `bun run test:static-analysis` (*fast*): Git snapshot, source-shape baseline,
+  and ShellCheck inventory fixtures.
+- `bun run lint:doc-links` (*fast*): Markdown links, fragments, and linked code
+  references, with `-- --fix` and `-- --external`; see
+  [documentation links](static-analysis.md#documentation-links) and the
+  `validate-docs` skill.
+- `bun run lint:canonical-ordering` (*fast*): sorting that feeds hashes; see
+  [canonical ordering](static-analysis.md#canonical-ordering).
+- `bun run lint:scripts` (*fast*): ShellCheck over tracked shell files and shell
+  shebangs; see [shell scripts](static-analysis.md#shell-scripts) for snapshot
+  semantics and explicit script exceptions, and
+  [dependency maintenance](../dependency-upgrades.md) for upgrade policy.
+- `bun run report:dependencies:json`, `report:dependencies:mermaid`, and
+  `report:dependencies:archi`: architecture diagnostics and graphs.
+
 ## Package versions
 
 Pull requests do not bump workspace versions, so they no longer re-integrate

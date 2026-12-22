@@ -1,6 +1,9 @@
 import { createAsyncEngineBillingProtoMethods } from "@tearleads/core/engine-billing";
 import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
-import type { EngineDispatchSync } from "./coLocatedRustDispatchSync";
+import {
+  type EngineDispatchSync,
+  editFolderThenKickAfterWrite,
+} from "./coLocatedRustDispatchSync";
 import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "./coLocatedRustEngineProtocol";
 import type { CoLocatedRustEngineWorkflowCommand } from "./coLocatedRustEngineWorkflowProtocol";
 
@@ -223,10 +226,13 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "openGroupName":
       return dispatchAsyncPolicyOrKeyCommand(engine, command);
     case "setContainerPrimaryDocument": {
-      const result = await engine.setContainerPrimaryDocument(
-        pickPrimaryDocParams(command.params),
+      const result = await editFolderThenKickAfterWrite(
+        () => sync.kickAfterWrite(),
+        () =>
+          engine.setContainerPrimaryDocument(
+            pickPrimaryDocParams(command.params),
+          ),
       );
-      await sync.kickAfterWrite();
       return {
         kind: "containerPrimaryDocumentUpdated",
         result,

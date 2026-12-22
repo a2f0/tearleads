@@ -3,9 +3,9 @@
 How the client and server preserve and recover orphaned
 [documents](../glossary/content.md#document), tombstoned
 [containers](../glossary/access.md#container), dormant retained container
-metadata, and documents racing deletion. This document expands the recovery
-paths referenced from [edge cases](./edge-cases.md) (rows 3, 4, and 21). For
-crash recovery across multi-request sync flows see
+metadata, damaged folder names, and documents racing deletion. This document
+expands the recovery paths referenced from [edge cases](./edge-cases.md) (rows 3,
+4, and 21). For crash recovery across multi-request sync flows see
 [interruption safety](./interruption-safety.md).
 
 ## Orphaned documents and Explorer Recovery
@@ -149,13 +149,16 @@ before the next one, from 2 seconds up to 60, however many listings arrive.
 
 A container that left an organization never comes back in it. When a purged
 organization is recovered into a new one, the device records in
-`superseded_container_bindings` which containers left the old one. A listing by
-the old organization can still name such a container. That row is dropped before
-anything reads the page, so it shows nothing, costs no further request, and
-changes nothing about the container in its new organization. Its signed state is
-not asked for: the state from before the container left is still validly signed,
-and would agree with the row. The new organization can list the container as
-usual.
+`superseded_container_bindings` which containers left the old one, and the old
+organization itself, so that a container it did not hold at that moment counts
+too. A listing by the old organization can still name such a container. That
+row is dropped before anything reads the page, so it shows nothing, costs no
+further request, and changes nothing about the container in its new
+organization. Its signed state is not asked for: the state from before the
+container left is still validly signed, and would agree with the row. A server
+that sends such a state all the same, for example for the old root container at
+sign-in, is refused, and the device records an incident. The new organization
+can list the container as usual.
 
 A listing can be on its way while one of its containers is removed. The web host
 notes how many removals it knew when it asked, and asks for such a page again, at
@@ -192,6 +195,37 @@ work or rehydration occurred. Rebuild Sync State (a toolbar action while
 Explorer's Sync Lanes view is open) runs Explorer's Refresh and then syncs every
 document the device lists. Refresh alone runs a reconnect's catch-up, and reads
 only the documents that its listings owe.
+
+## Damaged folder names
+
+The stored copy of a folder's name can become unreadable: its checkpoint, a
+settled update, or a change that waits to be sent no longer decodes. The server
+still has the whole signed history, so the next sync of the name recovers by
+itself ([`step_doc_damaged_name.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_damaged_name.rs)):
+
+1. It reads the history from the beginning instead of only what is new, and
+   checks the signature and the write access of every update. This takes as many
+   requests as the usual read while the history fits on one page.
+2. After the last page, one transaction replaces the checkpoint and the settled
+   updates. The record gets a [new peer id](./peer-ownership.md).
+3. A waiting change that still opens is kept and sent as it was written. If one
+   does not, the name and the icon that the folder shows are written again.
+
+Only the error that the stored copy does not open starts this. A refused
+request, a missing key or an error of the database is returned as it is, also if
+the copy is damaged. The document must be the one that the folder's signed head
+names, both before the read and after it.
+
+Nothing is replaced if the read fails, if the server serves no update, if the
+checks put an update off, or if the history lacks something that the server had
+confirmed before. The sync then fails and is tried again. An update is put off
+when a page holds changes that cannot be imported, and building the history anew
+after them takes more than 32 MiB.
+
+Until the sync has run, a rename, a new icon or a new primary document is
+refused. The refusal asks for the sync, and the SDK steps sync after a refused
+edit too, so it runs at once and the user can repeat the change. A damaged note
+is never replaced, because it may hold text that only this device has.
 
 ## Deletion resurrect races and orphan cleanup
 

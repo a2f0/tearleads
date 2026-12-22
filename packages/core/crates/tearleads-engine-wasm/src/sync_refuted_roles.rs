@@ -7,6 +7,7 @@ use tearleads_client::repos::refuted_container_roles::{
     has_believed_refuted_roles, list_confirmed_system_folders_with_held_documents,
     list_parents_seeking_refuted_roles,
 };
+use tearleads_client::repos::waiting_moves::wake_blocked_cancelled_container_moves_in_tx;
 use tearleads_engine::editing::{SystemFolder, release_held_documents};
 
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
@@ -63,9 +64,11 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Schedules parent-lane crawls for refuted roles still seeking a signed
-    /// owner, enqueues owed document lanes, and releases held documents once
-    /// any confirmed system folder matches a refuted role.
+    /// Continues what waited for a verified signed head, whatever that was read for: a
+    /// cancelled move whose way the head has freed, and the work of refuted roles. For
+    /// those it schedules parent-lane crawls while they seek a signed owner, enqueues owed
+    /// document lanes, and releases held documents once any confirmed system folder
+    /// matches.
     pub(crate) fn settle_refuted_role_followups<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -73,6 +76,12 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let mut storage = HostStoragePort::new(host);
+        if wake_blocked_cancelled_container_moves_in_tx(&mut storage, &format_epoch_ms_iso(now_ms))
+            .is_ok_and(|woken| woken > 0)
+        {
+            self.intent_replay_wait = IntentReplayWaitState::Idle;
+            self.engine.request_local_intents_replay();
+        }
         if !has_believed_refuted_roles(&mut storage).unwrap_or(false) {
             return;
         }
