@@ -155,6 +155,9 @@ pub enum SyncError {
     /// Rotation or structural change exceeds `MAX_ROTATION_CONTAINER_REKEYS` (`container_carried_rekey_limit_reached`).
     #[error("container carried rekey limit reached")]
     ContainerCarriedRekeyLimit,
+    /// The destination of a folder move is the folder itself or lies inside it.
+    #[error("a folder cannot be moved into itself or a folder inside it")]
+    ContainerMoveCycle,
     /// The folder's signed head takes away the role it was chosen by. Nothing was sent.
     #[error("the folder is not the system folder it was listed as")]
     FolderRoleRefuted,

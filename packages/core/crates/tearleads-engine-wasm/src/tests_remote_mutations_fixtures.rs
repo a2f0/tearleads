@@ -339,12 +339,20 @@ pub(crate) fn folder_below_a_group(
     behind_its_parent(host, &root, &sub, owner, &groups)
 }
 
-fn full_projection(folder: &ContainerFixture, path: &[&ContainerFixture]) -> Value {
+/// `folder` as a device holds it, at the end of `path`.
+pub(crate) fn full_projection(folder: &ContainerFixture, path: &[&ContainerFixture]) -> Value {
     let mut projection = folder.proj_wire.clone();
     projection["path"] = path.iter().map(|level| level.bundle.clone()).collect();
     projection["policyEvidence"] = json!({ "organizationPayloads": [] });
     projection
 }
+
+/// Who may open a folder, and signs its changes.
+type Owner<'a> = (
+    &'a ContainerMutationAuthor,
+    &'a UserEncryptionTarget,
+    &'a Zeroizing<Vec<u8>>,
+);
 
 /// `folder` after `owner` gave its `parent` a new key, which the folder does not follow
 /// yet. The parent is a root.
@@ -352,22 +360,30 @@ pub(crate) fn behind_its_parent(
     host: &NativeCallbackHost,
     parent: &ContainerFixture,
     folder: &ContainerFixture,
-    (author, target, kem_sk): (
-        &ContainerMutationAuthor,
-        &UserEncryptionTarget,
-        &Zeroizing<Vec<u8>>,
-    ),
+    owner: Owner<'_>,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+) -> Value {
+    let renewed = with_new_key(host, &full_projection(parent, &[parent]), owner, groups);
+    let folder = full_projection(folder, &[parent, folder]);
+    rebase_container_writer_projection(&folder, &renewed).unwrap()
+}
+
+/// The folder of `projection` after `owner` gave it a new key.
+pub(crate) fn with_new_key(
+    host: &NativeCallbackHost,
+    projection: &Value,
+    (author, target, kem_sk): Owner<'_>,
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Value {
     let mut caller_keys = CallerUnwrapKeys::default();
     let _ = caller_keys
         .user_secret_keys_by_fingerprint
         .insert(target.key_fingerprint.clone(), kem_sk.clone());
-    let renewed = build_container_rekey_plan(
+    build_container_rekey_plan(
         &PureRustBulkCrypto,
         &mut HostRng::new(host),
         &ContainerRotationPlanInput {
-            projection: &full_projection(parent, &[parent]),
+            projection,
             keyring_entries_override: None,
             author,
             caller_keys: &caller_keys,
@@ -378,13 +394,12 @@ pub(crate) fn behind_its_parent(
             signed_at: "2026-04-02T00:00:00.000Z",
         },
     )
-    .unwrap();
-    let folder = full_projection(folder, &[parent, folder]);
-    rebase_container_writer_projection(&folder, &renewed.writer_projection).unwrap()
+    .unwrap()
+    .writer_projection
 }
 
 /// The server's answer to a query for the folder that `proj` describes.
-pub(crate) fn encode_projection_query_body(proj: &Value) -> Value {
+pub(crate) fn served(proj: &Value) -> Value {
     let mut bundles = serde_json::Map::new();
     let mut cite = |states: &Value| -> Value {
         let cited = states.as_array().unwrap().iter().map(|bundle| {
@@ -409,11 +424,6 @@ pub(crate) fn encode_projection_query_body(proj: &Value) -> Value {
         "policyEvidenceByOrganization": { org_id: { "organizationPayloads": [] } },
         "results": [{ "containerId": proj["containerId"], "projection": Value::Object(wire) }],
     })
-}
-
-/// The container that `projection` describes, as the server answers a request for it.
-pub(crate) fn served(projection: &Value) -> Value {
-    encode_projection_query_body(projection)
 }
 
 pub(crate) fn build_share_command_params(

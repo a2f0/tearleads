@@ -3,14 +3,11 @@
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::typed_places::{forget_typed_places, keep_places_of_all_unsent_work};
-use tearleads_core::canonical::{StringMap, StringSet};
 
-use super::remote_reset_plans::{
-    ResetAttachmentUpload, ResetPlans, build_reset_plans, queue_document_content,
-};
+use super::remote_reset_plans::{build_reset_plans, queue_document_content};
 use super::remote_reset_scope::{
     CONTAINER_ID_LANES, CONTAINER_PARENT_LANE, PARENT_LANE_PREFIX, ROOT_LANE_ID,
-    RemoteSyncStateSnapshot, ResetDocumentRow, col_text,
+    RemoteSyncStateSnapshot, ResetDocumentRow,
 };
 use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use crate::sync::SyncError;
@@ -18,7 +15,6 @@ use crate::sync::SyncError;
 pub(super) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
     tx: &mut S,
     organization_id: &str,
-    plans: &ResetPlans,
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
     for table in [
@@ -64,7 +60,7 @@ pub(super) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
     }
     clear_discovery_and_principal_caches(tx, snapshot)?;
     clear_container_and_placement_rows(tx, snapshot)?;
-    clear_document_sync_rows(tx, &plans.attachment_uploads, snapshot)?;
+    clear_document_sync_rows(tx, snapshot)?;
     clear_sync_cursors(tx, &snapshot.container_ids)?;
     Ok(())
 }
@@ -181,35 +177,13 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// The files of the uploads that are not planned again stay, as those of any upload that
+/// is given up do: the notes are still here, and their history can restore them.
 fn clear_document_sync_rows<S: StoragePort + ?Sized>(
     tx: &mut S,
-    attachment_uploads: &[ResetAttachmentUpload],
     snapshot: &RemoteSyncStateSnapshot,
 ) -> Result<(), SyncError> {
-    let mut requeued: StringMap<StringSet> = StringMap::new();
-    for attachment in attachment_uploads {
-        if let Some(slots) = requeued.get_or_insert_default(&attachment.local_id) {
-            let _ = slots.insert_str(&attachment.slot_id);
-        }
-    }
     for lid in &snapshot.document_local_ids {
-        let rows = tx.exec(&SqlQuery {
-            sql: r#"SELECT "slot_id", "storage_key" FROM "document_pending_attachments" WHERE "local_id" = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(lid.clone())],
-        })?;
-        for row in &rows.rows {
-            if let (Some(slot), Some(storage_key)) =
-                (col_text(row, "slot_id"), col_text(row, "storage_key"))
-                && !requeued.get(lid).is_some_and(|slots| slots.contains(&slot))
-            {
-                tx.exec(&SqlQuery {
-                    sql: r#"INSERT OR IGNORE INTO "document_orphan_blob_reclaims" ("storage_key") VALUES (?1)"#
-                        .to_owned(),
-                    bindings: vec![SqlValue::Text(storage_key)],
-                })?;
-            }
-        }
         tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "document_pending_attachments" WHERE "local_id" = ?1"#.to_owned(),
             bindings: vec![SqlValue::Text(lid.clone())],

@@ -4,6 +4,7 @@ use loro::LoroDoc;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::is_container_binding_superseded;
 use tearleads_client::repos::local_sync_notices::record_folders_left_out;
+use tearleads_client::repos::unused_files::queue_orphan_blob_reclaims;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
@@ -311,6 +312,7 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     for (folder, org) in [("gone", OLD_ORG), ("gone-elsewhere", NEW_ORG)] {
         record_folders_left_out(&mut db, org, &[folder], NOW_ISO).unwrap();
     }
+    queue_orphan_blob_reclaims(&mut db, &["sk-live".to_owned()]).unwrap();
     for removed in [OLD_CHILD, "ctr-elsewhere"] {
         for insert in [
             r#"INSERT INTO "container_hydration_tombstones" (container_id, reason, updated_at)
@@ -369,9 +371,11 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
             SqlValue::Text("gone-elsewhere".to_owned()),
         ),
         (
-            r#"SELECT "storage_key" AS v FROM "document_orphan_blob_reclaims""#,
+            // Neither the file of the upload that ends here nor that of the one that is
+            // queued again. The latter was queued for deletion before.
+            r#"SELECT group_concat("storage_key") AS v FROM "document_orphan_blob_reclaims""#,
             "v",
-            SqlValue::Text("sk-dropped".to_owned()),
+            SqlValue::Null,
         ),
         (
             r#"SELECT "slot_id" AS v FROM "document_pending_attachments""#,
@@ -388,8 +392,9 @@ fn assert_derived_containers_and_self_contact(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     secret: &[u8; 32],
 ) {
-    assert!(is_container_binding_superseded(db, OLD_ROOT, OLD_ORG).unwrap());
-    assert!(is_container_binding_superseded(db, OLD_CHILD, OLD_ORG).unwrap());
+    for left in [OLD_ROOT, OLD_CHILD, "never-held"] {
+        assert!(is_container_binding_superseded(db, left, OLD_ORG).unwrap());
+    }
     let new_old_root =
         derive_purge_replacement_id(PurgeReplacementDomain::Container, NEW_ORG, OLD_ROOT, secret)
             .unwrap();

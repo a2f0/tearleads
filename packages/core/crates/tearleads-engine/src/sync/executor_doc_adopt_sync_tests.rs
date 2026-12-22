@@ -1,12 +1,18 @@
 //! Unit tests verifying `sync_document_access_metadata` (`finalize_sync`)
 //! respects pending/blocked `document.placement` intents, reconciles parked
 //! intents, and `placement-skip:` preserves `FULL_RESCAN_REVALIDATION_PREFIX`.
+//! Also what an adoption may drop.
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
-use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
+use tearleads_client::repos::attachments::{
+    delete_pending_attachment, list_pending_attachments, upsert_pending_attachment,
+};
+use tearleads_client::repos::documents::{
+    get_document, get_document_projection, list_document_container_links,
+};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, PLACEMENT_RECONCILED_HOLD_KIND,
@@ -17,11 +23,13 @@ use tearleads_client::repos::watermarks::{
 };
 
 use crate::editing::{RelinkDocumentInput, relink_document};
+use crate::sync::executor_doc_adopt_cleanup::discard_unedited_discovery_shell;
 use crate::sync::executor_doc_adopt_tests::{
-    NOW, apply_single_listed_doc_with_wm, park_move_as_denied, setup_adopted_move,
+    NOW, apply_single_listed_doc, apply_single_listed_doc_with_wm, park_move_as_denied,
+    setup_adopted_move, setup_unsent_moved_doc,
 };
 use crate::sync::executor_doc_purge::sync_document_access_metadata;
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, staged_pending_attachment};
 
 #[test]
 fn finalize_sync_preserves_pending_or_blocked_placement_and_reconciles_parked() {
@@ -160,4 +168,22 @@ fn placement_skip_preserves_full_rescan_prefix_across_settle() {
         "expected full-rescan prefix preserved across placement-skip settle, got {}",
         owed.revision
     );
+}
+
+#[test]
+fn a_listed_copy_is_kept_until_its_files_are_sent() {
+    const COPY: &str = "doc-listed";
+    let (mut conn, _) = setup_unsent_moved_doc("local-own", &[]);
+    apply_single_listed_doc(&mut conn, "archive", COPY, &["archive"]);
+    let file = staged_pending_attachment(COPY, "slot", "blob-local-1", b"bytes", "blob", "stage");
+    upsert_pending_attachment(&mut conn, &file).unwrap();
+
+    let discard =
+        |conn: &mut _| discard_unedited_discovery_shell(conn, "documents", "local-own", COPY);
+    assert!(!discard(&mut conn).unwrap());
+    assert_eq!(list_pending_attachments(&mut conn, COPY).unwrap(), [file]);
+
+    let _ = delete_pending_attachment(&mut conn, COPY, "slot").unwrap();
+    assert!(discard(&mut conn).unwrap());
+    assert_eq!(get_document(&mut conn, "documents", COPY).unwrap(), None);
 }

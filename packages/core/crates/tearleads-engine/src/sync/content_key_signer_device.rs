@@ -170,21 +170,26 @@ impl Device {
         folder: &Value,
         projection: &Value,
     ) -> Pass {
-        seed_typed_places_from_projection(&mut self.storage, self.app_kind, self.local_id, folder);
-        seed_typed_places_from_projection(
-            &mut self.storage,
-            self.app_kind,
-            self.local_id,
-            projection,
-        );
+        self.relink_with(op, || folder.clone(), || projection.clone())
+    }
+
+    /// [`Self::relink`], where the server is asked for what it answers each time.
+    pub(super) fn relink_with(
+        &mut self,
+        op: DocumentLinkSetOp,
+        folder: impl Fn() -> Value,
+        mut projection: impl FnMut() -> Value,
+    ) -> Pass {
+        let first = folder();
+        seed_typed_places_from_projection(&mut self.storage, self.app_kind, self.local_id, &first);
         let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
             if request.url.ends_with("/documents/writer-projections/query") {
-                encode_document_query_response(projection)
+                encode_document_query_response(&projection())
             } else if request
                 .url
                 .ends_with("/containers/writer-projections/query")
             {
-                encode_container_query_response(&[folder])
+                encode_container_query_response(&[&folder()])
             } else {
                 status_resp(200, &json!([]))
             }
@@ -197,7 +202,7 @@ impl Device {
             &mut SplitMixRng(0x11CC + op as u64),
             &mut self.held,
             DOC,
-            folder["containerId"].as_str().unwrap(),
+            first["containerId"].as_str().unwrap(),
             op,
             SIGNED_AT,
         );

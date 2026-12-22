@@ -11,9 +11,7 @@ use tearleads_client::repos::intents::{
 };
 
 use super::super::SyncError;
-use super::super::cancelled_moves::{
-    abandon_or_park_for_verified_parent, settle_cancelled_container_move,
-};
+use super::super::cancelled_moves::{drop_superseded_move, settle_cancelled_container_move};
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
     cache_verified_container_projection, fetch_and_verify_container_projections_pair,
@@ -22,9 +20,12 @@ use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::refused_moves::{
     fetch_superseded_source_projection, is_moved_since, is_woken, park_or_defer_missing_local,
-    park_unsendable, revert_structural_move_refusal, set_status, structural_move_refusal_code,
+    park_unsendable, set_status,
 };
 use super::super::refuted_roles::ensure_destination_role_unchanged;
+use super::super::reverted_moves::{
+    revert_circular_move, revert_structural_move_refusal, structural_move_refusal_code,
+};
 use super::super::signed_places::would_wait_for_signed_child_place;
 use super::plan_helpers::read_projection_leaf;
 use super::wire_types::{
@@ -61,6 +62,8 @@ enum MoveAttempt {
     Done(MovedContainerOutcome),
     /// The folder's verified projection shows somebody has moved it since.
     MovedSince(Box<Value>),
+    /// The destination lies inside the folder, whose verified projection this is.
+    Circular(Box<Value>),
 }
 
 enum MoveReplayPrep {
@@ -286,6 +289,9 @@ where
                 attempt = 1;
             }
             Ok(outcome) => return Ok(MoveAttempt::Done(outcome)),
+            Err(SyncError::ContainerMoveCycle) => {
+                return Ok(MoveAttempt::Circular(Box::new(source_proj)));
+            }
             Err(err) => {
                 let verified_parent = (!used_primed)
                     .then(|| {
@@ -374,14 +380,7 @@ where
                 .remove_verified_container_projection(&intent.target_container_id);
             return match fetch_superseded_source_projection(&mut ports, intent, now_iso) {
                 Ok(Some(proj)) => {
-                    ports.exec.clear_prefetched_doc_caches();
-                    abandon_or_park_for_verified_parent(
-                        ports.storage,
-                        intent,
-                        &proj,
-                        ContainerMoveReplayOutcome::Superseded,
-                        now_iso,
-                    )
+                    drop_superseded_move(ports.exec, ports.storage, intent, &proj, now_iso)
                 }
                 Ok(None) => Ok(park_or_defer_missing_local(
                     ports.storage,
@@ -409,14 +408,14 @@ where
             settle_move_outcome(ports.exec, ports.storage, ports.held, intent, outcome)
         }
         Ok(MoveAttempt::MovedSince(source_proj)) => {
-            ports.exec.clear_prefetched_doc_caches();
-            abandon_or_park_for_verified_parent(
-                ports.storage,
-                intent,
-                &source_proj,
-                ContainerMoveReplayOutcome::Superseded,
-                now_iso,
-            )
+            drop_superseded_move(ports.exec, ports.storage, intent, &source_proj, now_iso)
+        }
+        Ok(MoveAttempt::Circular(source_proj)) => {
+            match revert_circular_move(&mut ports, &organization_id, intent, *source_proj, now_iso)
+            {
+                Ok(outcome) => Ok(outcome),
+                Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
+            }
         }
         Err(failed) => handle_move_replay_error(
             ports.storage,

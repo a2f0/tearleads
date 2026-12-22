@@ -250,6 +250,7 @@ pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
         }
         SyncError::ContainerPathTooDeep => SyncRefusalCode::PathTooDeep,
         SyncError::ContainerCarriedRekeyLimit => SyncRefusalCode::CarriedRekeyLimitReached,
+        SyncError::ContainerMoveCycle => SyncRefusalCode::ContainerCycle,
         SyncError::FolderRoleRefuted => SyncRefusalCode::FolderRoleRefuted,
         SyncError::HeldByPlace => SyncRefusalCode::FolderPlaceChanged,
         other => classify_sync_submit_refusal(None, None, &other.to_string()),

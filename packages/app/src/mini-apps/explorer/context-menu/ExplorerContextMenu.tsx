@@ -11,10 +11,11 @@ import {
 import { type MouseEvent, useCallback, useMemo } from "react";
 import { explorerDocumentRouteContainerId } from "../../../stores/explorer/orphanedDocuments";
 import {
-  canAdminContainerNode,
   canCreateChildContainerByRules,
   canCreateStructuredDocumentInContainerByRules,
+  canEmptyTrashContainerByRules,
   canMoveContainerByRules,
+  canPurgeContainerByRules,
   canRenameContainerByRules,
   canUploadToContainerByRules,
   canWriteContainerNode,
@@ -88,14 +89,10 @@ function getExplorerContextMenuNodeCapabilities(params: {
         contextMenuNode,
       ),
     canCreateContactContextMenuNode: canWriteContainerNode(contextMenuNode),
-    // Bulk emptying permanently purges containers and documents, which requires
-    // admin access on the active organization's Trash.
-    canEmptyTrashContextMenuNode:
-      contextMenuNode !== undefined &&
-      target.canFallBackToOwnTrash &&
-      trashSystemSlot !== null &&
-      (contextMenuNode.systemSlot ?? null) === trashSystemSlot &&
-      canAdminContainerNode(contextMenuNode),
+    canEmptyTrashContextMenuNode: canEmptyTrashContainerByRules(
+      rulesContext,
+      contextMenuNode,
+    ),
     // "Move to Trash" relocates a user folder (and its whole subtree) into the
     // Trash system container — the folder equivalent of deleting a document.
     // Offered for an administered, movable, non-root, non-system folder that is not
@@ -113,18 +110,11 @@ function getExplorerContextMenuNodeCapabilities(params: {
       contextMenuNode.id !== targetTrashId &&
       !contextMenuNodeUnderTrash,
     canMoveContextMenuNode: contextMenuNodeMoveTargets.length > 0,
-    // "Delete Forever" is offered for a user folder that has been moved into
-    // trash (the root or a subfolder of it). The trash folder itself is a system
-    // container and is excluded by the system-slot guard, leaving only the user
-    // folders nested under trash — which is exactly what should be purgeable. A
-    // non-empty folder is still purgeable (the cascade tears it down), so there
-    // is no has-children gate here.
-    canPurgeContextMenuNode:
-      contextMenuNode !== undefined &&
-      contextMenuNode.parentId !== null &&
-      (contextMenuNode.systemSlot ?? null) === null &&
-      canAdminContainerNode(contextMenuNode) &&
-      contextMenuNodeUnderTrash,
+    canPurgeContextMenuNode: canPurgeContainerByRules(
+      rulesContext,
+      nodes,
+      contextMenuNode,
+    ),
     canRenameContextMenuNode:
       contextMenuNode !== undefined &&
       canRenameContainerByRules(rulesContext, contextMenuNode),

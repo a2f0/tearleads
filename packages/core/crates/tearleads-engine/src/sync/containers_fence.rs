@@ -10,10 +10,12 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_restorations::{
     ContainerRestoration, count_container_removals, owe_container_restoration,
 };
-use tearleads_client::repos::containers::{TombstoneReason, get_container_tombstone};
+use tearleads_client::repos::containers::{
+    TombstoneReason, get_container_tombstone, is_container_binding_superseded,
+};
 
 use crate::sync::SyncError;
-use crate::sync::containers_types::ContainerSummaryWire;
+use crate::sync::containers_types::{ContainerParentLaneResult, ContainerSummaryWire};
 use crate::sync::containers_wire::parse_container_summary;
 
 /// What this device has recorded about a folder that a listing names.
@@ -53,6 +55,41 @@ pub(in crate::sync) fn is_parent_lane_open<S: StoragePort + ?Sized>(
     parent_id.map_or(Ok(true), |id| {
         Ok(load_container_fence(storage, id)? == ContainerFence::Open)
     })
+}
+
+/// Drops the rows of folders that have left the organization which lists them.
+///
+/// Such a row counts for nothing, so this comes before anything reads the page.
+/// Nobody asks for the folder's signed state either: the one from before it left
+/// is still validly signed, and would agree with the row.
+pub(in crate::sync) fn drop_left_folders<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    mut result: ContainerParentLaneResult,
+) -> Result<ContainerParentLaneResult, RepoError> {
+    match &mut result {
+        ContainerParentLaneResult::Page { items, .. } => {
+            keep_current_rows(storage, items, |row| (&row.id, &row.organization_id))?;
+        }
+        ContainerParentLaneResult::IdsPage { items, .. } => {
+            keep_current_rows(storage, items, |row| (&row.id, &row.organization_id))?;
+        }
+        ContainerParentLaneResult::Failure { .. } => {}
+    }
+    Ok(result)
+}
+
+fn keep_current_rows<S: StoragePort + ?Sized, T>(
+    storage: &mut S,
+    rows: &mut Vec<T>,
+    binding: impl Fn(&T) -> (&str, &str),
+) -> Result<(), RepoError> {
+    for row in std::mem::take(rows) {
+        let (id, organization_id) = binding(&row);
+        if !is_container_binding_superseded(storage, id, organization_id)? {
+            rows.push(row);
+        }
+    }
+    Ok(())
 }
 
 /// Whether a listed folder may be shown. For a removed one, the read of its

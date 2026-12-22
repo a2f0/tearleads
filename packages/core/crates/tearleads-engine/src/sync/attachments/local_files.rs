@@ -15,25 +15,33 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::DocumentAttachment;
 use crate::sync::{SyncError, hex_lower};
 
+/// What became of a local file that a row may have given up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GivenUpFile {
+    /// No row names it, and it is gone.
+    Deleted,
+    /// A row names it, so it stays.
+    Named,
+    /// It could not be judged or deleted, so it stays. It may be the only copy.
+    Undecided,
+}
+
 /// Deletes the local file `storage_key` unless an attachment row, settled or
 /// waiting for its upload, still names it. Call it after the row that gave the
 /// file up is written.
-///
-/// Best effort: a file that cannot be judged or deleted stays, because it may be
-/// the only copy.
 pub(crate) fn delete_unnamed_local_file<S, B>(
     storage: &mut S,
     blob_store: &mut B,
     storage_key: &str,
-) where
+) -> GivenUpFile
+where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
 {
-    if matches!(
-        is_storage_key_referenced_by_any_attachment(storage, storage_key),
-        Ok(false)
-    ) {
-        let _ = blob_store.delete_blob(storage_key);
+    match is_storage_key_referenced_by_any_attachment(storage, storage_key) {
+        Ok(true) => GivenUpFile::Named,
+        Ok(false) if blob_store.delete_blob(storage_key).is_ok() => GivenUpFile::Deleted,
+        Ok(false) | Err(_) => GivenUpFile::Undecided,
     }
 }
 

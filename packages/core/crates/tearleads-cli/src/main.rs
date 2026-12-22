@@ -27,6 +27,7 @@ mod keepass;
 mod online_sync;
 mod online_sync_containers;
 mod online_sync_doc_lanes;
+mod online_sync_false_deletions;
 mod online_sync_keys;
 mod online_sync_lanes;
 mod online_sync_orgs;
@@ -51,6 +52,8 @@ mod cli_backup_damaged_item_tests;
 mod cli_backup_fs_tests;
 #[cfg(test)]
 mod cli_backup_stream_tests;
+#[cfg(test)]
+mod cli_false_deletion_tests;
 #[cfg(test)]
 mod cli_fs_tests;
 #[cfg(test)]
@@ -99,6 +102,8 @@ mod online_sync_mock_attachments;
 mod online_sync_mock_crypto;
 #[cfg(test)]
 mod online_sync_mock_docs;
+#[cfg(test)]
+mod online_sync_mock_policy;
 #[cfg(test)]
 mod online_sync_mock_server;
 #[cfg(test)]

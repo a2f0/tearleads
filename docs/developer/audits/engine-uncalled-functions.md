@@ -35,9 +35,9 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Remembering that a listed document must be read | `request_document_listing_revalidations`, `list_owed_document_listing_revalidations`, `settle_document_listing_revalidation`, `forget_unheld_document_listing_revalidations` | Entry 4. **In use** since #4129, keep them |
 | Remembering that a folder's name must be read | `request_container_metadata_revalidation`, `list_container_metadata_revalidations`, `settle_container_metadata_revalidation` | Entry 4. **In use** since #4129, keep them |
 | Leaving rejected updates out of attribution | `list_final_void_update_ids` | Entry 11, B13. **In use** via `ListDocumentFinalVoidUpdateIds`, keep it |
-| Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim`, `is_blob_storage_key_referenced` | Entry 12, B14 |
+| Deleting attachment bytes nothing names | `queue_orphan_blob_reclaims`, `list_orphan_blob_reclaims`, `acknowledge_orphan_blob_reclaim` | Entry 12, B14. **In use**, keep them. `is_blob_storage_key_referenced` is gone: `is_storage_key_referenced_by_any_attachment` does the same |
 | Checking a leave request | `verify_organization_leave_request` | Entry 16, B18 |
-| Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below |
+| Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below. **In use** since, keep it |
 | Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |
 | Keeping group names for the next start | `save_org_group_display_names` | Entry 13 |
 | Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, lost in part, described below |
@@ -48,15 +48,14 @@ When a purged organization is recovered, its folders move to a new one. The
 device records that each folder left the old organization
 ([`remote_reset.rs:319`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset.rs)).
 Before, a listing that put such a folder back there was refused, whatever its
-signature said. Now nothing reads the record (`is_container_binding_superseded`,
-[`containers.rs:429`](../../../packages/core/crates/tearleads-client/src/repos/containers.rs)).
+signature said. At `5eb6eb47f` nothing read the record, so a dishonest server
+could replay the old placement.
 
-A dishonest server can replay the old placement. Usually a recovery gives
-folders new ids, so few folders are affected. How sure: the missing caller is
-certain, the effect is read.
-
-**Fix:** ask the record when a listed folder is checked against its signed head.
-Team B, after B17.
+**Fixed** since: a row of the old organization that names such a folder is dropped
+([`drop_left_folders`](../../../packages/core/crates/tearleads-engine/src/sync/containers_fence.rs)),
+as [the recovery rules](../../sync/orphan-and-container-recovery.md#container-tombstone-recovery-and-observation-generation-fences)
+describe. The record holds the folders that the device had when it recovered the
+organization. A folder that it had already lost by then is not in it.
 
 ### A document that crashes the app is opened again and again
 

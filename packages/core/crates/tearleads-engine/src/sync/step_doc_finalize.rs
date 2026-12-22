@@ -278,9 +278,7 @@ impl DocumentSyncStepMachine {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut sub: Box<super::step_doc_pull::DrainPullPagesStep>,
         after: super::step_doc::PullFinishAction,
-        incoming: Option<
-            Result<tearleads_client::ports::HttpResponse, tearleads_client::ports::PortError>,
-        >,
+        incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         match sub.step(deps, incoming, &mut self.warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
@@ -337,13 +335,19 @@ impl DocumentSyncStepMachine {
                         self.refresh_metadata_projection_best_effort(deps);
                         Err(*reason)
                     }
+                    PullFinishAction::ReplaceDamagedName(damage) => {
+                        self.replace_damaged_name(deps, &mut sub, *damage)
+                    }
                 }
             }
             Err(err) if is_authoritative_doc_not_found(&err) => {
                 self.enter_purge_recovery();
                 Ok(None)
             }
-            Err(err) => Err(err),
+            Err(err) => {
+                self.doc_projection = Some(sub.doc_projection);
+                Err(err)
+            }
         }
     }
 }

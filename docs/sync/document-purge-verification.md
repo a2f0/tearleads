@@ -85,6 +85,11 @@ device knows the document, the deletion elsewhere is false
   is requested. With some, the sync reads the policy of each organization in
   question once, and only if the user has signed in on this device with their
   own key.
+- `tearleads backup`, which keeps its database between runs, looks for them in
+  each run that syncs, for the organizations it backs up. It does so before it
+  asks which documents there are, so that a document that was taken back is
+  already in the archive of the same run
+  ([`online_sync_false_deletions.rs`](../../packages/core/crates/tearleads-cli/src/online_sync_false_deletions.rs)).
 - If the user founded it, the record and the head of the other organization go,
   the copy is no longer marked as deleted, and every folder of the true
   organization is listed once from its beginning, because a deletion leaves no
@@ -102,7 +107,10 @@ device knows the document, the deletion elsewhere is false
 
 A purge is permanent, and the folder a document is shown in comes from an
 unsigned listing that may be old or false. The listing therefore only says what
-the user selected. Right before signing, the client compares that selection with
+the user selected. The Explorer reads it again when the user confirms
+([`modal/actions.ts`](../../packages/app/src/mini-apps/explorer/modal/actions.ts)):
+a folder that left the Trash while the dialog was open is not deleted. Right
+before signing, the client compares the selection with
 the document's verified head, which must not be older than its own checkpoints
 ([`sync/purge_placement.rs`](../../packages/core/crates/tearleads-engine/src/sync/purge_placement.rs)):
 

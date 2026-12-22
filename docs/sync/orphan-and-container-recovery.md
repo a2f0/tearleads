@@ -3,9 +3,9 @@
 How the client and server preserve and recover orphaned
 [documents](../glossary/content.md#document), tombstoned
 [containers](../glossary/access.md#container), dormant retained container
-metadata, and documents racing deletion. This document expands the recovery
-paths referenced from [edge cases](./edge-cases.md) (rows 3, 4, and 21). For
-crash recovery across multi-request sync flows see
+metadata, damaged folder names, and documents racing deletion. This document
+expands the recovery paths referenced from [edge cases](./edge-cases.md) (rows 3,
+4, and 21). For crash recovery across multi-request sync flows see
 [interruption safety](./interruption-safety.md).
 
 ## Orphaned documents and Explorer Recovery
@@ -143,6 +143,19 @@ signature keeps none of the others hidden. Each container gets its own answer:
 A run that the server answered without showing any container doubles the pause
 before the next one, from 2 seconds up to 60, however many listings arrive.
 
+A container that left an organization never comes back in it. When a purged
+organization is recovered into a new one, the device records in
+`superseded_container_bindings` which containers left the old one, and the old
+organization itself, so that a container it did not hold at that moment counts
+too. A listing by the old organization can still name such a container. That
+row is dropped before anything reads the page, so it shows nothing, costs no
+further request, and changes nothing about the container in its new
+organization. Its signed state is not asked for: the state from before the
+container left is still validly signed, and would agree with the row. A server
+that sends such a state all the same, for example for the old root container at
+sign-in, is refused, and the device records an incident. The new organization
+can list the container as usual.
+
 A listing can be on its way while one of its containers is removed. The web host
 notes how many removals it knew when it asked, and asks for such a page again, at
 most three times per crawl. After that the crawl goes on without the removed
@@ -179,6 +192,37 @@ Explorer's Sync Lanes view is open) runs Explorer's Refresh and then syncs every
 document the device lists. Refresh alone runs a reconnect's catch-up, and reads
 only the documents that its listings owe.
 
+## Damaged folder names
+
+The stored copy of a folder's name can become unreadable: its checkpoint, a
+settled update, or a change that waits to be sent no longer decodes. The server
+still has the whole signed history, so the next sync of the name recovers by
+itself ([`step_doc_damaged_name.rs`](../../packages/core/crates/tearleads-engine/src/sync/step_doc_damaged_name.rs)):
+
+1. It reads the history from the beginning instead of only what is new, and
+   checks the signature and the write access of every update. This takes as many
+   requests as the usual read while the history fits on one page.
+2. After the last page, one transaction replaces the checkpoint and the settled
+   updates. The record gets a [new peer id](./peer-ownership.md).
+3. A waiting change that still opens is kept and sent as it was written. If one
+   does not, the name and the icon that the folder shows are written again.
+
+Only the error that the stored copy does not open starts this. A refused
+request, a missing key or an error of the database is returned as it is, also if
+the copy is damaged. The document must be the one that the folder's signed head
+names, both before the read and after it.
+
+Nothing is replaced if the read fails, if the server serves no update, if the
+checks put an update off, or if the history lacks something that the server had
+confirmed before. The sync then fails and is tried again. An update is put off
+when a page holds changes that cannot be imported, and building the history anew
+after them takes more than 32 MiB.
+
+Until the sync has run, a rename, a new icon or a new primary document is
+refused. The refusal asks for the sync, and the SDK steps sync after a refused
+edit too, so it runs at once and the user can repeat the change. A damaged note
+is never replaced, because it may hold text that only this device has.
+
 ## Deletion resurrect races and orphan cleanup
 
 A document persist that expected to update an existing row re-checks canonical
@@ -188,22 +232,52 @@ retires the in-memory document store and repeats document teardown
 (`deleteDocumentSideRowsIfAbsent`) to remove side writes that queued after
 deletion.
 
-Detached orphan maintenance
-([`documents.rs`](../../packages/core/crates/tearleads-client/src/repos/documents.rs),
-[`document_runtime.rs`](../../packages/core/crates/tearleads-client/src/repos/document_runtime.rs))
-sweeps aged crash residue (older than 24 hours, in batches of 32) without
-touching fresh in-progress writes or live documents; the attachment side tables
-are document-only and check across all `app_kind` values. Orphan-blob
-maintenance runs detached on document store initialization and after delete,
-discard, purge, and resurrect-refusal paths: the explicit reclaim queue drains
-on every trigger, while the aged side-row sweep runs at most once per database
-connection.
+### Attachment files that nothing uses
 
-Canonical SQL deletion queues [attachment bytes](./attachment-retention.md) in
-`document_orphan_blob_reclaims` for durable reclamation across store delete,
-container-purge, and remote-delete paths. Acknowledging a reclaim runs only
-after byte deletion succeeds; failed deletes defer 30 seconds in memory and
-remain durably queued for the next connection.
+The device deletes an attachment file only if its name is in the queue
+`document_orphan_blob_reclaims`
+([`unused_files.rs`](../../packages/core/crates/tearleads-client/src/repos/unused_files.rs)).
+It never searches the store, because some files have no row although they are
+needed. Two things put a file in the queue:
+
+- Sync deletes the local copy of a document: somebody purged it, alone or with
+  its folder, or it was the duplicate of another copy. A purge by the user counts
+  too. This queues the files that were downloaded for the document
+  (`blob-<blob id>`), in the same transaction, unless another row names them.
+- The app stores a new attachment file (`blob-local-<sha256>`) before the edit
+  that adds it to a document. Without that edit, nothing would ever name it.
+
+Writing any row that names a file takes it out of the queue in the same
+transaction, and so does [recovering](./attachment-retention.md) an old file. So
+a file that was attached once is not deleted by this when it is replaced or
+removed, or when its upload is given up: the history of its document can restore
+it, and the device can hold the only copy.
+
+The engine goes through the queue
+([`sync_unused_files.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_unused_files.rs))
+eight files at a time, only while no request is in flight, and not in the first
+five minutes of a session. Files that the app stored in this session stay until
+the next one, because an import can still be about to attach them. Before each
+deletion the engine reads the rows again: a file that one names leaves the queue
+and stays. A file leaves the queue only once its bytes are gone, so a failed
+deletion is tried again in a later round.
+
+These files stay on the device until log-out:
+
+- Files that were in the queue when a [backup](../backup-and-restore.md) was
+  restored. The restore empties the queue, because the history of a restored note
+  can need them.
+- Files that were attached or recovered on this device
+  (`blob-local-<sha256>`), when somebody else purges their document or its
+  duplicate is adopted. The history of any document with the same file finds it
+  by that name, without a row.
+- Files that were replaced before their upload, and files whose upload was given
+  up or dropped by Rebuild Sync State.
+- Files of a folder's documents, when the user deletes the folder. The rows of the
+  synced documents stay, and still name the files.
+- Thumbnails, also when the attachment file is deleted.
+- With the [command line](../../packages/core/crates/tearleads-cli/README.md), all
+  queued files. It does not go through the queue.
 
 Remote deletion also invalidates the store's `localWriteGeneration` inside the
 serialized mutation (and [discard](./edge-cases/scenarios.md#edge-cases) bumps

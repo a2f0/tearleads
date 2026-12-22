@@ -6,12 +6,12 @@ use tearleads_client::repos::containers::upsert_container;
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::intent_ops::delete_local_intent_by_lane_subject;
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
+    CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentLane, LocalIntentRecord,
+    LocalIntentSyncStatus, PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
 };
 use tearleads_client::repos::waiting_moves::{
     RefusedFolderMoves, container_takes_nothing_yet, container_waits_for_move,
-    document_waits_for_move,
+    document_waits_for_move, move_waits_for_target,
 };
 
 use crate::NativeSqliteConnection;
@@ -145,6 +145,60 @@ fn a_folder_takes_nothing_until_it_is_created() {
         assert_eq!(found, expected, "{folder}");
     }
     assert!(!container_waits_for_move(&mut conn, "project").unwrap());
+}
+
+#[test]
+fn a_move_waits_for_no_folder_that_lies_in_the_moved_one() {
+    let mut conn = device();
+    for folder in ["project", "other"] {
+        let moved = move_of(LocalIntentLane::ContainerMove, folder);
+        upsert_local_intent(&mut conn, &moved).unwrap();
+    }
+    for (folder, target, expected) in [
+        ("other", "root", false),
+        ("other", "inner", true),
+        ("inner", "other", true),
+        ("project", "inner", false),
+        ("project", "project", false),
+    ] {
+        let found = move_waits_for_target(&mut conn, folder, target).unwrap();
+        assert_eq!(found, expected, "{folder} into {target}");
+    }
+
+    // The creation of the target is still to be settled first.
+    let created = move_of(LocalIntentLane::ContainerCreate, "inner");
+    upsert_local_intent(&mut conn, &created).unwrap();
+    assert!(move_waits_for_target(&mut conn, "project", "inner").unwrap());
+}
+
+/// `inner` was moved out of `project`, and `project` into `inner`.
+#[test]
+fn a_move_does_not_wait_for_a_cancelled_one_that_goes_back_into_its_folder() {
+    let mut conn = device();
+    let project = sample_container("project", Some("inner"), "admin", false);
+    let inner = sample_container("inner", Some("other"), "admin", false);
+    for folder in [project, inner] {
+        upsert_container(&mut conn, &folder).unwrap();
+    }
+    let cancelled = LocalIntentHold::Held {
+        kind: CANCELLED_HOLD_KIND.to_owned(),
+        since: NOW.to_owned(),
+    };
+    for (hold, goes_to, expected) in [
+        (LocalIntentHold::None, "project", true),
+        (cancelled.clone(), "other", true),
+        (cancelled, "project", false),
+    ] {
+        let moved = LocalIntentRecord {
+            target_container_id: goes_to.to_owned(),
+            hold,
+            ..move_of(LocalIntentLane::ContainerMove, "inner")
+        };
+        upsert_local_intent(&mut conn, &moved).unwrap();
+        let found = move_waits_for_target(&mut conn, "project", "inner").unwrap();
+        assert_eq!(found, expected, "{:?} into {goes_to}", moved.hold);
+        assert!(container_takes_nothing_yet(&mut conn, "inner").unwrap());
+    }
 }
 
 #[test]

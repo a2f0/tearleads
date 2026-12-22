@@ -19,6 +19,18 @@ export interface EngineDispatchSync {
   dropSignedOutWork(): void;
 }
 
+/** `editFolderThenKickSync` for a host that answers later. */
+export async function editFolderThenKickAfterWrite<T>(
+  kickAfterWrite: EngineDispatchSync["kickAfterWrite"],
+  edit: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await edit();
+  } finally {
+    await kickAfterWrite();
+  }
+}
+
 /** {@link EngineDispatchSync} over a runner in this thread. */
 export function createRunnerDispatchSync(
   engine: AsyncEngineHost,

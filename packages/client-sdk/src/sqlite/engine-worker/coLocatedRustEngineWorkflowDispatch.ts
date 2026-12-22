@@ -11,7 +11,7 @@ import type {
 } from "./coLocatedRustEngineWorkflowProtocol";
 import {
   dropSignedOutWork,
-  kickActiveSyncAfterWrite,
+  editFolderThenKickSync,
 } from "./coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
@@ -251,10 +251,11 @@ function dispatchProjectionAndRemoteCommand(
     case "openGroupName":
       return dispatchPolicyOrKeyCommand(engine, request);
     case "setContainerPrimaryDocument": {
-      const result = engine.setContainerPrimaryDocument(
-        pickPrimaryDocParams(request.params),
+      const result = editFolderThenKickSync(engine, syncRunner, () =>
+        engine.setContainerPrimaryDocument(
+          pickPrimaryDocParams(request.params),
+        ),
       );
-      kickActiveSyncAfterWrite(engine, syncRunner);
       return {
         kind: "containerPrimaryDocumentUpdated",
         result,

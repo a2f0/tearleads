@@ -27,7 +27,9 @@ tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 bolero.workspace = true
 serde_json.workspace = true
 tearleads-engine = { path = "../tearleads-engine", default-features = false }
-tearleads-engine-wasm = { path = "../tearleads-engine-wasm", default-features = false }
+# With `dev-services`, as in `tearleads-native`: the harnesses call every method of the
+# schemas, and the nightly run builds this crate without the rest of the workspace.
+tearleads-engine-wasm = { path = "../tearleads-engine-wasm", default-features = false, features = ["dev-services"] }
 tearleads-ffi = { path = "../tearleads-ffi", default-features = false }
 tearleads-proto = { path = "../tearleads-proto", default-features = false }
 

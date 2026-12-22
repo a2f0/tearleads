@@ -9,6 +9,8 @@ pub mod attachments;
 /// Challenge-response authentication and immutable user-identity pinning.
 pub mod auth;
 mod cancelled_moves;
+#[cfg(test)]
+mod circular_moves_tests;
 /// Cited container-path reconstruction from signed `dependencyManifestHashes`.
 pub mod cited_paths;
 mod cited_paths_floors;
@@ -263,6 +265,7 @@ mod remote_reset_clear;
 mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
+mod reverted_moves;
 mod root_founders;
 mod served_organization;
 #[cfg(test)]
@@ -298,6 +301,7 @@ mod step_attach_upload;
 mod step_attach_upload_retry;
 /// Resumable step-phase state machine for `DocumentSync`.
 pub mod step_doc;
+mod step_doc_damaged_name;
 mod step_doc_finalize;
 mod step_doc_key_trust;
 mod step_doc_pull;
@@ -398,6 +402,8 @@ mod step_self_keys_tests;
 pub mod tail_settlement;
 #[cfg(test)]
 pub(crate) mod unread_people_tests;
+#[cfg(test)]
+mod unused_files_tests;
 /// Resumable verified fetch and pin of a user's root identity.
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.

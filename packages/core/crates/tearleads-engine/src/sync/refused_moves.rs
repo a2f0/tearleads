@@ -12,22 +12,19 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::normalize_effective_access_level;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intent_ops::{
-    AbandonContainerMoveInput, RecordIntentErrorCas, abandon_container_move_intent_cas,
-    get_local_intent, record_local_intent_error_cas,
+    RecordIntentErrorCas, get_local_intent, record_local_intent_error_cas,
 };
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    LocalSyncNoticeRecord, WOKEN_REFUSED_MOVE_HOLD_KIND, list_local_intents_by_lane_status_bounded,
+    WOKEN_REFUSED_MOVE_HOLD_KIND, list_local_intents_by_lane_status_bounded,
 };
 use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::containers_wire::ContainerSummaryWire;
-use super::document_write::random_uuid_v4;
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::mutations::move_intent_replay::ContainerMoveReplayOutcome;
 use super::mutations::plan_helpers::read_projection_leaf;
-use super::mutations::{CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED, CODE_CONTAINER_PATH_TOO_DEEP};
 use super::step_recipient_refresh::MutationPorts;
 use crate::editing::cancelled_moves::is_cancelled;
 
@@ -53,7 +50,10 @@ pub(super) enum RefusedMoveEvent {
 }
 
 fn is_terminal_structural_limit(code: Option<&str>) -> bool {
-    matches!(code, Some("path_too_deep" | "carried_rekey_limit_reached"))
+    matches!(
+        code,
+        Some("path_too_deep" | "carried_rekey_limit_reached" | "container_cycle")
+    )
 }
 
 /// Classifies a `container.move` intent into its closed [`RefusedMoveState`].
@@ -96,47 +96,6 @@ pub(super) const fn transition_refused_move(
             Some(S::ParkedMissingLocal)
         }
         _ => None,
-    }
-}
-
-/// Returns the refusal code when `err` is a structural bound refusal for a
-/// folder move (depth limit, carried rekey limit, or cycle).
-pub(super) fn structural_move_refusal_code(err: &SyncError) -> Option<&str> {
-    match err {
-        SyncError::ContainerPathTooDeep => Some(CODE_CONTAINER_PATH_TOO_DEEP),
-        SyncError::ContainerCarriedRekeyLimit => Some(CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED),
-        SyncError::HttpStatus {
-            status: 409,
-            code: Some(code),
-            ..
-        } if matches!(
-            code.as_str(),
-            CODE_CONTAINER_PATH_TOO_DEEP
-                | CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED
-                | "container_cycle"
-        ) =>
-        {
-            Some(code.as_str())
-        }
-        _ => None,
-    }
-}
-
-/// Maps a wire structural refusal code to `(refusal_code, human_reason)`.
-pub(super) fn structural_move_refusal_message(code: &str) -> (&'static str, &'static str) {
-    match code {
-        CODE_CONTAINER_PATH_TOO_DEEP => (
-            "path_too_deep",
-            "the destination exceeds maximum folder nesting depth",
-        ),
-        "container_cycle" => (
-            "container_cycle",
-            "moving this folder would create a hierarchy cycle",
-        ),
-        _ => (
-            "carried_rekey_limit_reached",
-            "moving this folder exceeds the maximum descendant rekey limit",
-        ),
     }
 }
 
@@ -367,65 +326,6 @@ pub(super) fn park_or_defer_missing_local<S: StoragePort + ?Sized>(
     } else {
         Ok(ContainerMoveReplayOutcome::Deferred)
     }
-}
-
-/// Reverts a folder move refused on a structural bound when a fresh verified
-/// projection still places it under `source_container_id`; otherwise parks it
-/// as `Blocked` and clears any woken hold.
-pub(super) fn revert_structural_move_refusal<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-    storage: &mut S,
-    rng: &mut R,
-    organization_id: &str,
-    intent: &LocalIntentRecord,
-    code: &str,
-    verified_server_parent: Option<&str>,
-    now_iso: &str,
-) -> Result<ContainerMoveReplayOutcome, SyncError> {
-    let (refusal_code, reason) = structural_move_refusal_message(code);
-    let mut park_message = reason.to_owned();
-    if let Some(ref prev_parent) = intent.source_container_id
-        && *prev_parent != intent.target_container_id
-        && verified_server_parent == Some(prev_parent.as_str())
-    {
-        let notice = LocalSyncNoticeRecord {
-            id: random_uuid_v4(rng)?,
-            kind: "container_move_reverted".to_owned(),
-            organization_id: Some(organization_id.to_owned()),
-            object_id: intent.subject_id.clone(),
-            refusal_code: refusal_code.to_owned(),
-            message: format!("Folder move was reverted because {reason}."),
-            created_at: now_iso.to_owned(),
-        };
-        match abandon_container_move_intent_cas(
-            storage,
-            &AbandonContainerMoveInput {
-                container_id: &intent.subject_id,
-                expected_id: Some(&intent.id),
-                expected_updated_at: Some(&intent.updated_at),
-                previous_parent_id: prev_parent,
-                notice: Some(&notice),
-                user_chose_place: false,
-                now_iso,
-            },
-        ) {
-            Ok(_) => return Ok(ContainerMoveReplayOutcome::Reverted),
-            Err(RepoError::InvalidInput(why)) => {
-                park_message = format!("{reason}; cannot revert automatically: {why}");
-            }
-            Err(other) => return Err(other.into()),
-        }
-    }
-    let clear_woken = is_woken(intent).then_some(&LocalIntentHold::None);
-    let _ = set_status(
-        storage,
-        intent,
-        LocalIntentSyncStatus::Blocked,
-        refusal_code,
-        &park_message,
-        clear_woken,
-        now_iso,
-    )?;
-    Ok(ContainerMoveReplayOutcome::Parked)
 }
 
 /// Wakes a parked refused move when an unsigned parent-lane listing reports the
