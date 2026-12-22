@@ -365,7 +365,8 @@ impl DrainPullPagesStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         stale_attempt: u32,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let (mut frontier, mut sent_cursor) = if self.verify.is_some() {
+        let (mut frontier, mut sent_cursor) = if let Some(verify) = self.verify.as_mut() {
+            verify.restart();
             (
                 build_raw_pull_frontier(&self.document_id, &self.doc_projection)?,
                 None,

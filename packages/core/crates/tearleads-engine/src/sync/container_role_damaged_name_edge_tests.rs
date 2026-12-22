@@ -3,7 +3,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::Value;
-use tearleads_client::ports::SqlValue;
 
 use super::{
     DEVICE_ID, Device, FOLDER, KIND, NAME, ORG_ID, Server, TestActor, USER_ID, name_sync,
@@ -111,18 +110,17 @@ fn a_change_that_is_written_again_keeps_its_place() {
     );
 }
 
-/// Another process has read the name again and renamed the folder in the meantime.
-#[test]
-fn a_rename_while_the_name_is_read_is_kept() {
-    let (mut server, mut device, _) = renamed_elsewhere(125);
-    device.sync_name(&mut server).unwrap();
+/// Damages the name and reads it again. Another process has done that too and has renamed the
+/// folder in the meantime.
+fn renamed_while_it_is_read(server: &mut Server, device: &mut Device) {
     let intact = "UPDATE document_history_checkpoints SET snapshot =
                   (SELECT snapshot FROM temp.intact)";
     let _ = device.sql("CREATE TEMP TABLE intact AS SELECT * FROM document_history_checkpoints");
     device.damage_name();
+    server.reads = 0;
     let mut answers = 0;
 
-    let synced = device.sync_while(&mut server, name_sync(), |device| {
+    let synced = device.sync_while(server, name_sync(), |device| {
         answers += 1;
         if answers == NAME_ANSWER {
             let _ = device.sql(intact);
@@ -132,7 +130,60 @@ fn a_rename_while_the_name_is_read_is_kept() {
 
     assert_eq!(synced, Ok(()));
     assert_eq!(device.shown_name().as_deref(), Some("Costs"));
+}
+
+#[test]
+fn a_rename_while_the_name_is_read_is_kept() {
+    let (mut server, mut device, _) = renamed_elsewhere(125);
+    device.sync_name(&mut server).unwrap();
+
+    renamed_while_it_is_read(&mut server, &mut device);
+
     assert_eq!(server.updates.len(), 3);
+    assert_eq!(server.reads, 2);
+}
+
+/// Lets a user work on `device` who is not the one that can read the folder.
+fn work_as_another_user(device: &mut Device, seed: u8) {
+    let mut actor = TestActor::new(seed, ORG_ID, USER_ID, DEVICE_ID);
+    actor.author.signer_user_id = "usr-other".to_owned();
+    device.exec = Device::new(&actor, 9, device.seed).exec;
+}
+
+/// The folder is being moved, or somebody could read the name who could not where it was typed.
+#[test]
+fn a_change_that_has_to_wait_needs_no_second_read() {
+    let moved = "INSERT INTO local_intents (id, lane, intent_type, subject_id, target_container_id,
+                     sync_status, created_at, updated_at)
+                 VALUES ('move-1', 'container.move', 'container.move', 'ctr-leaf-direct',
+                     'ctr-mid', 'pending', '', '')";
+    let typed = "UPDATE document_typed_places SET path = 'where it was typed/'";
+    for (seed, held, is_renamed_before) in
+        [(142, moved, true), (143, typed, true), (144, moved, false)]
+    {
+        let (mut server, mut device, _) = renamed_elsewhere(seed);
+        device.sync_name(&mut server).unwrap();
+        if is_renamed_before {
+            device.rename("Costs").unwrap();
+        }
+        assert_eq!(device.sql(held).rows_affected, 1);
+        if held == typed {
+            work_as_another_user(&mut device, seed);
+        }
+
+        if is_renamed_before {
+            device.damage_name();
+            server.reads = 0;
+            assert_eq!(device.sync_name(&mut server), Ok(()));
+        } else {
+            renamed_while_it_is_read(&mut server, &mut device);
+        }
+
+        assert_eq!(server.reads, 1, "{held}");
+        assert_eq!(server.updates.len(), 2, "nothing is sent");
+        assert_eq!(device.sql(OUTBOX).rows.len(), 1);
+        assert_eq!(device.shown_name().as_deref(), Some("Costs"));
+    }
 }
 
 /// Expects that `sync` fails for the damaged copy, and that nothing stored has changed.
@@ -175,7 +226,7 @@ fn a_name_that_the_server_does_not_serve_stays() {
 #[test]
 fn a_name_that_cannot_be_read_stays() {
     let (mut server, mut device, _) = renamed_on_both(127);
-    server.refuses_once = Some(503);
+    server.refuses = Some((1, 503));
     expect_untouched(&mut server, &mut device, name_sync(), "503", 1);
 
     assert_eq!(device.sync_name(&mut server), Ok(()));
@@ -269,7 +320,7 @@ fn an_intact_name_is_not_read_again() {
 fn a_refused_request_is_not_hidden_by_the_damage() {
     for (seed, status) in [(136, 402), (137, 403)] {
         let (mut server, mut device, _) = renamed_elsewhere(seed);
-        server.refuses_once = Some(status);
+        server.refuses = Some((1, status));
         let mut answers = 0;
 
         let refused = device.sync_while(&mut server, name_sync(), |device| {
@@ -289,63 +340,18 @@ fn asked_again() -> Box<FetchVerifiedProjectionStep> {
     Box::new(FetchVerifiedProjectionStep::document(NAME))
 }
 
-/// Reads `pages` after the document was asked for again.
-fn read_pages(mut pages: DrainPullPagesStep, after: PullFinishAction) -> DocSyncPhase {
+/// Lets `pages` ask for the document again before the first one.
+fn with_new_document(mut pages: DrainPullPagesStep) -> Box<DrainPullPagesStep> {
     pages.phase = PullPhase::RefreshStaleProjection {
         next_stale_attempt: 1,
         sub: asked_again(),
     };
-    let sub = Box::new(pages);
+    Box::new(pages)
+}
+
+fn read_pages(pages: DrainPullPagesStep, after: PullFinishAction) -> DocSyncPhase {
+    let sub = with_new_document(pages);
     DocSyncPhase::DrainPull { sub, after }
-}
-
-/// Puts a change behind the first one of `other` that has the same number. Nobody can import it.
-fn reuse_a_number(seed: u8, server: &mut Server, other: &mut Device) {
-    let later = server.updates.split_off(1);
-    let actor = TestActor::new(seed, ORG_ID, USER_ID, DEVICE_ID);
-    let mut twin = Device::new(&actor, 9, other.seed);
-    twin.sync_name(server).unwrap();
-    let salts = other.sql("SELECT peer_salt FROM documents").rows;
-    let Some(SqlValue::Text(salt)) = salts[0].columns.get("peer_salt") else {
-        panic!("no number: {salts:?}");
-    };
-    let _ = twin.sql(&format!("UPDATE documents SET peer_salt = '{salt}'"));
-    assert_eq!(twin.writer().peer_id, other.writer().peer_id);
-    twin.rename("Rent").unwrap();
-    twin.sync_name(server).unwrap();
-
-    let reused = server.updates.split_off(1);
-    server.updates.extend(later);
-    server.updates.splice(2..2, reused);
-}
-
-/// After a change that cannot be imported, the checks build the history anew. That may take only
-/// so many bytes on one page, and what comes after them is put off.
-#[test]
-fn a_name_of_which_a_change_was_put_off_is_not_replaced() {
-    let seed = 140;
-    let (mut server, mut device, mut other) = renamed_elsewhere(seed);
-    for name in ["Costs", "Taxes"] {
-        other.rename(name).unwrap();
-        other.sync_name(&mut server).unwrap();
-    }
-    reuse_a_number(seed, &mut server, &mut other);
-    assert_eq!(server.updates.len(), 5);
-    device.damage_name();
-
-    for (page_size, pages) in [(5, 1), (4, 2)] {
-        server.page_size = page_size;
-        let [kind, folder, name] = [KIND, FOLDER, NAME].map(str::to_owned);
-        let mut read = DrainPullPagesStep::verify_raw(kind, folder, name, Value::Null);
-        read.verify.as_mut().unwrap().rebuild_budget_bytes = Some(0);
-        let damage = Box::new(SyncError::protocol(DAMAGE));
-        let mut sync = name_sync();
-        sync.phase = read_pages(read, PullFinishAction::ReplaceDamagedName(damage));
-        expect_untouched(&mut server, &mut device, sync, DAMAGE, pages);
-    }
-
-    assert_eq!(device.sync_name(&mut server), Ok(()));
-    assert_eq!(device.shown_name().as_deref(), Some("Taxes"));
 }
 
 /// The server can hand out the name of another folder when it is asked for the document again,
@@ -449,3 +455,6 @@ fn a_damaged_note_stays_as_it_is() {
 
     expect_untouched(&mut server, &mut device, note, DAMAGE, 0);
 }
+
+#[path = "container_role_put_off_tests.rs"]
+mod container_role_put_off_tests;
