@@ -17,6 +17,7 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
+use crate::sync_background::UnusedFilesSchedule;
 use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
@@ -26,7 +27,6 @@ use crate::sync_state::{
     DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
     WasmSyncDriverState, transition_root_listing_refresh,
 };
-use crate::sync_unused_files::UnusedFilesSchedule;
 
 /// Explicit per-intent completion-time backoff state for recoverable
 /// `container.create` adoption read refusals and for refused moves.

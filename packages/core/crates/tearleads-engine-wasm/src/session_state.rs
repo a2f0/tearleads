@@ -19,8 +19,11 @@ use crate::backup_stream_store::BackupStreamSessionStore;
 use crate::commands::req_str;
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
-use crate::stored_files::StoredFiles;
 use crate::sync_runtime::WasmSyncRuntime;
+
+#[path = "stored_files.rs"]
+mod stored_files;
+pub(crate) use stored_files::StoredFiles;
 
 /// Blob encryption key + namespace installed once per WASM instance.
 #[derive(Clone)]

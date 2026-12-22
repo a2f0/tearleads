@@ -3,7 +3,7 @@
 use tearleads_engine::sync::attachments::delete_unused_files;
 
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostStoragePort};
-use crate::stored_files::StoredFiles;
+use crate::session_state::StoredFiles;
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// How long a session waits before its first run. An import of files can go on here
