@@ -84,6 +84,7 @@ export {
   rekeyContainerOperation,
   revokeContainerOperation,
   shareContainerOperation,
+  signedDeleteContainerOperation,
 } from "./containerMutations";
 export {
   type ContainerKekLogQuery,

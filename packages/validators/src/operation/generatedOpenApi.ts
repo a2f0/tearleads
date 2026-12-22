@@ -625,6 +625,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/containers/{containerId}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a container with a signed event
+         * @description Deletes an empty folder through a signed `container.delete` event that cites its exact current path, and keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.
+         */
+        post: operations["containers.signedDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/containers/{containerId}/kek-log": {
         parameters: {
             query?: never;
@@ -2554,6 +2574,15 @@ export type components = {
         ContainerCreateWithMetadataDocumentResponse: {
             container: components["schemas"]["ContainerMutationResponse"];
             metadataDocument: components["schemas"]["DocumentCreateResponse"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A signed `container.delete` whose body cites the container's exact current path, from its root. */
+        ContainerDeleteRequest: {
+            body: unknown;
+            event: {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -8785,6 +8814,104 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContainerDeleteResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContainerNotFoundErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContainerMutationFailureResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "containers.signedDelete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContainerDeleteRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

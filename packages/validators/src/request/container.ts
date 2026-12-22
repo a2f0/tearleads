@@ -94,6 +94,15 @@ export type ContainerReciteRequest = z.infer<
   typeof ContainerReciteRequestSchema
 >;
 
+export const ContainerDeleteRequestSchema = loosePlainObject({
+  body: requiredUnknownSchema,
+  event: plainObjectSchema,
+});
+
+export type ContainerDeleteRequest = z.infer<
+  typeof ContainerDeleteRequestSchema
+>;
+
 export function isContainerReciteRequest(
   value: unknown,
 ): value is ContainerReciteRequest {

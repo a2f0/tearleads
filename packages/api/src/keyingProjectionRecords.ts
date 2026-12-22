@@ -71,6 +71,7 @@ export const projectionAccessEventTypeSchema = z.enum([
   "attachment.bind",
   "attachment.detach",
   "container.create",
+  "container.delete",
   "container.grant",
   "container.move",
   "container.rekey",

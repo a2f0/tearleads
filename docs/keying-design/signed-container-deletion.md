@@ -2,9 +2,10 @@
 
 Part of the [keying design](../keying-design.md).
 
-**Status: proposed, not implemented**
-([#4202](https://github.com/a2f0/tearleads/issues/4202)). Today a folder is
-deleted by an unsigned request, as
+**Status: implemented in part**
+([#4202](https://github.com/a2f0/tearleads/issues/4202)). The API accepts and
+keeps the signed event, but does not serve it yet. The client still deletes a
+folder by an unsigned request, as
 [TLP-06](../protocol-specification/tlp-06-delete-and-failure.md) describes. The
 rules below were checked with the TLA+ model
 [SignedContainerDeletion](../../formal/tla/container-keying/SignedContainerDeletion.md)
