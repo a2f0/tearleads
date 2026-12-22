@@ -11,7 +11,6 @@ use tearleads_client::repos::org_ops::{
 use tearleads_proto::engine::v1::{RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest};
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
-use crate::commands_remote_org_parse::parse_extended_org_workflow_spec;
 use crate::host_bridge::HostStoragePort;
 use crate::proto_remote_org::decode_remote_org_workflow_request;
 use crate::session_state::WasmEngineState;
@@ -301,35 +300,5 @@ fn complete_native_restore_rejects_mismatched_session_user() {
             .unwrap()
             .is_some(),
         "mismatched session user must not remove another user's attempt"
-    );
-}
-
-#[test]
-fn create_organization_creates_nothing() {
-    let mut proto = RemoteOrgWorkflowRequest::default();
-    proto.set_operation(RemoteOrgWorkflowOperation::CreateOrganization);
-    proto.user_id = Some(TEST_USER_ID.to_owned());
-    proto.replaces_organization_id = Some("org-purged".to_owned());
-    let proto_err = decode_remote_org_workflow_request(&proto)
-        .err()
-        .expect("only a replacement or a store restore can be finished");
-    assert!(
-        proto_err.message.contains("requires 'finalizeReplacement'"),
-        "unexpected proto error: {}",
-        proto_err.message
-    );
-    proto.finalize_replacement = true;
-    assert!(decode_remote_org_workflow_request(&proto).is_ok());
-
-    let json_err = parse_extended_org_workflow_spec(
-        "createOrganization",
-        &json!({ "userId": TEST_USER_ID, "replacesOrganizationId": "org-purged" }),
-    )
-    .err()
-    .expect("only a replacement or a store restore can be finished");
-    assert!(
-        json_err.1.contains("requires 'finalizeReplacement'"),
-        "unexpected json error: {}",
-        json_err.1
     );
 }
