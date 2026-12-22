@@ -135,6 +135,7 @@ shared terms.
   [environment reset](developer/operations/greenfield-reset.md),
   [soft-reset drift](developer/operations/soft-reset-drift.md),
   [reset releases](developer/operations/greenfield-reset-releases.md),
+  [telemetry](developer/operations/telemetry.md),
   [root operator API](developer/operations/root-operator-api.md),
   [private error diagnostics](developer/operations/sentry.md),
   [API error diagnostics](developer/operations/api-sentry.md),

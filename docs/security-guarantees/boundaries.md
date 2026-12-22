@@ -235,6 +235,9 @@ An honest API refuses a commit that leaves out a folder it still has.
   records a security incident. A folder that an honest server lost and restored
   from a backup becomes usable again the same way.
 
+A [signed deletion](../keying-design/signed-container-deletion.md) is proposed to
+close the first of these for a server that acts alone.
+
 ### Transparency Requires A Pinned View Or Witnessing
 
 The shared verifier has signed tree-head, inclusion-proof, and consistency
