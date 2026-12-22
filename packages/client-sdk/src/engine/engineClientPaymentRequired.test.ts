@@ -97,16 +97,22 @@ test("the engine knows of a refusal before the host hears of it", async () => {
   expect(order).toEqual(["engine", "org-1"]);
 });
 
-test("a refusal is not reported once sync stopped", async () => {
-  const heard: string[] = [];
-  const early = runnerWithOneRequest((id) => heard.push(id));
-  early.runner.stop();
-  await early.settle(paymentRequired("org-1"));
+// A sign-out and going offline abort the requests without stopping the runner.
+test.each(["stop", "abortInFlightFetches"] as const)(
+  "a refusal is not reported after %s, also when the answer is already here",
+  async (end) => {
+    const heard: string[] = [];
+    const early = runnerWithOneRequest((id) => heard.push(id));
+    early.runner[end]();
+    await early.settle(paymentRequired("org-1"));
+    early.runner.stop();
 
-  const during = runnerWithOneRequest(
-    (id) => heard.push(id),
-    () => during.runner.stop(),
-  );
-  await during.settle(paymentRequired("org-1"));
-  expect(heard).toEqual([]);
-});
+    const during = runnerWithOneRequest(
+      (id) => heard.push(id),
+      () => during.runner[end](),
+    );
+    await during.settle(paymentRequired("org-1"));
+    during.runner.stop();
+    expect(heard).toEqual([]);
+  },
+);

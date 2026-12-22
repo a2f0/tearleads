@@ -329,21 +329,24 @@ export class CoLocatedRustSyncEffectRunner {
       setTimeoutImpl: this.setTimeoutImpl,
       url,
     });
-    this.releaseController(requestId, controller);
     if (this.generation !== gen) {
       return;
     }
     if (outcome.ok) {
-      await this.deliverCallback(gen, (engine) =>
-        engine.syncDeliverHttpResponse(requestId, {
-          body: outcome.body,
-          headers: outcome.headers,
-          status: outcome.status,
-        }),
-      );
+      try {
+        await this.deliverCallback(gen, (engine) =>
+          engine.syncDeliverHttpResponse(requestId, {
+            body: outcome.body,
+            headers: outcome.headers,
+            status: outcome.status,
+          }),
+        );
+      } finally {
+        this.releaseController(requestId, controller);
+      }
       // The host may answer by resetting the engine's waits, so the engine has to
-      // know of the refusal first.
-      if (this.generation === gen) {
+      // know of the refusal first. A sign-out meanwhile drops the request.
+      if (!controller.signal.aborted) {
         reportPaymentRequired(this.onPaymentRequired, {
           body: outcome.body,
           method: init.method ?? "GET",
@@ -353,6 +356,7 @@ export class CoLocatedRustSyncEffectRunner {
       }
       return;
     }
+    this.releaseController(requestId, controller);
     await this.deliverCallback(gen, (engine) =>
       engine.syncDeliverHttpError(
         requestId,

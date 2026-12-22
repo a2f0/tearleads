@@ -63,14 +63,14 @@ function renderProvider() {
     },
   };
   const gate = new SyncBillingGate();
+  const engineSpy = spyOn(UseIdentityEngineClient, "useIdentityEngineClient");
+  engineSpy.mockReturnValue(client);
   spies.push(
+    engineSpy,
     spyOn(EngineWorkflows, "loadEngineBilling").mockImplementation(async () => {
       reads += 1;
       return { ...served };
     }),
-    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
-      client,
-    ),
     spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue({
       isAuthenticated: true,
       organizationId: "org-1",
@@ -80,12 +80,12 @@ function renderProvider() {
       syncBillingGate: gate,
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   );
-  const view = render(
+  const tree = () => (
     <BillingProvider>
       <Standing />
-    </BillingProvider>,
-    { wrapper: LogProvider },
+    </BillingProvider>
   );
+  const view = render(tree(), { wrapper: LogProvider });
   const standing = () => view.getByRole("button");
   /** Acts, then waits for the billing read that this leads to. */
   const andRead = async (action: () => void) => {
@@ -111,6 +111,12 @@ function renderProvider() {
         ({ method, resetBackoff }) =>
           method === "syncNow" && resetBackoff === true,
       ).length,
+    /** Another engine takes over, as after a restart. */
+    restartEngine: () =>
+      andRead(() => {
+        engineSpy.mockReturnValue({ ...client });
+        view.rerender(tree());
+      }),
     serve: (billing: OrganizationBilling) => {
       served = billing;
     },
@@ -166,4 +172,8 @@ test("a server that keeps refusing a paid organization cannot reset the engine's
     await waitFor(() => expect(provider.gate.isBlocked).toBe(false));
   }
   expect(provider.resets()).toBe(1);
+
+  await provider.restartEngine();
+  await provider.refuseAndRead();
+  await waitFor(() => expect(provider.resets()).toBe(2));
 });

@@ -325,14 +325,15 @@ export function BillingProvider({ children }: PropsWithChildren) {
   );
   const { billing, refresh } = value;
 
-  // Sync runs in the engine, which is where the API's refusals arrive.
-  useEffect(
-    () =>
-      engineClient?.onPaymentRequired?.((blockedOrganizationId) =>
-        tearleads.syncBillingGate.notifyPaymentRequired(blockedOrganizationId),
-      ),
-    [engineClient, tearleads],
-  );
+  // Sync runs in the engine, which is where the API's refusals arrive. Another
+  // engine has waits of its own, so nothing counts as reset for it yet.
+  const redrivenOrganizationIdsRef = useRef(new Set<string>());
+  useEffect(() => {
+    redrivenOrganizationIdsRef.current.clear();
+    return engineClient?.onPaymentRequired?.((blockedOrganizationId) =>
+      tearleads.syncBillingGate.notifyPaymentRequired(blockedOrganizationId),
+    );
+  }, [engineClient, tearleads]);
 
   // When a sync write is rejected for payment (HTTP 402), refetch billing so the
   // banner flips to the sync-paused state without waiting for a remount. Ignore
@@ -363,7 +364,6 @@ export function BillingProvider({ children }: PropsWithChildren) {
   // org syncable clears a stale block, even when `canSync` never toggled — e.g.
   // a transient 402 whose refetch still reports the org as active. A block
   // naming another org remains intact until that organization is active again.
-  const redrivenOrganizationIdsRef = useRef(new Set<string>());
   useEffect(() => {
     if (!billing) {
       return;
