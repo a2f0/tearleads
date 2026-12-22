@@ -101,19 +101,6 @@ export type EngineRemoteOrgWorkflowInput = {
     }
   | {
       readonly operation: "createOrganization";
-      readonly finalizeReplacement?: false;
-      readonly userId: string;
-      readonly organizationId: string;
-      readonly rootContainerId: string;
-      readonly requestBody: Readonly<Record<string, unknown>>;
-      readonly creationIntent?: string;
-      readonly replacesOrganizationId?: string;
-      readonly nativeSubscriptionRestore?: boolean;
-      readonly replacementSignerPublicKeyBase64?: string;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "createOrganization";
       readonly finalizeReplacement: true;
       readonly nativeSubscriptionRestore?: false;
       readonly userId: string;
@@ -144,12 +131,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
       readonly withdraw: true;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "leaveOrganization";
-      readonly organizationId: string;
-      readonly leaveRequest: Readonly<Record<string, unknown>>;
       readonly nowIso?: string;
     }
   | {
@@ -205,10 +186,7 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly principalType: string;
       readonly principalId: string;
       readonly pinnedStateHash?: string;
-      readonly grant?: string;
-      readonly knownCurrentState?: Readonly<Record<string, unknown>>;
       readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-      readonly stageId?: string;
       readonly nowIso?: string;
     }
   | {

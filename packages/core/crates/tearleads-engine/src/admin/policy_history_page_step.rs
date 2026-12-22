@@ -261,7 +261,6 @@ impl PolicyHistoryPageReadStep {
         let head = &next.source.head;
         let source = PolicyHistorySource::Projection {
             grant: next.source.grant.clone(),
-            known_current_state: None,
         };
         let read = PolicyHistoryRead {
             external_authority: reads.authority.clone(),

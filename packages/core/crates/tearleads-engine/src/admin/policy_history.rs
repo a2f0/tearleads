@@ -46,31 +46,6 @@ pub struct PrincipalHistoryFetchRequest<'a> {
     pub stage_id: Option<&'a str>,
 }
 
-/// Request parameters for [`fetch_and_verify_projection_policy_history`].
-#[derive(Debug, Clone, Copy)]
-pub struct ProjectionHistoryFetchRequest<'a> {
-    /// Owning organization identifier.
-    pub organization_id: &'a str,
-    /// `"organization"` or `"group"`.
-    pub principal_type: &'a str,
-    /// Principal UUID.
-    pub principal_id: &'a str,
-    /// Opaque server `grant` query token (`GET /principals/history?grant=...`).
-    pub grant: &'a str,
-    /// Optional client-held signed `currentState` JSON matching `known_state_hash`.
-    pub known_current_state: Option<&'a Value>,
-    /// Trusted signer ML-DSA-87 public keys.
-    pub signers: &'a [PrincipalPolicySignerKey],
-    /// Optional external-authority anchor JSON.
-    pub external_authority: Option<&'a Value>,
-    /// Expected head references that must appear in the verified chain.
-    pub expected_references: &'a [PrincipalHeadRef],
-    /// Current ISO-8601 timestamp for checkpoint persistence.
-    pub now_iso: &'a str,
-    /// Current epoch milliseconds for stage `touched_at`.
-    pub now_epoch_ms: i64,
-}
-
 /// Verified summary produced after paging, checking ML-DSA-87 signatures, and
 /// persisting the Merkle history index for a principal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,37 +161,4 @@ where
         )),
         err => err,
     })
-}
-
-/// Pages `GET /principals/history?grant=...&afterVersion=...[&knownStateHash=...]`,
-/// verifies every chain link & ML-DSA-87 signature, enforces local checkpoints, and
-/// persists the Merkle history index.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid grant/IDs, HTTP error, cryptographic refusal,
-/// missing `currentState` when `known_current_state` is absent, or storage failure.
-pub fn fetch_and_verify_projection_policy_history<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    req: &ProjectionHistoryFetchRequest<'_>,
-) -> Result<VerifiedPrincipalHistorySummary, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let mut step = PolicyHistoryReadStep::new(PolicyHistoryRead {
-        organization_id: req.organization_id.to_owned(),
-        principal_type: req.principal_type.to_owned(),
-        principal_id: req.principal_id.to_owned(),
-        source: PolicyHistorySource::Projection {
-            grant: req.grant.to_owned(),
-            known_current_state: req.known_current_state.cloned(),
-        },
-        signers: req.signers.to_vec(),
-        external_authority: req.external_authority.cloned(),
-        expected_references: req.expected_references.to_vec(),
-        now_epoch_ms: req.now_epoch_ms,
-    });
-    run_verified_read(&mut step, storage, client.as_sync_client_mut(), req.now_iso)
 }
