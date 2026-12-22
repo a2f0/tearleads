@@ -9,6 +9,8 @@ pub mod attachments;
 /// Challenge-response authentication and immutable user-identity pinning.
 pub mod auth;
 mod cancelled_moves;
+#[cfg(test)]
+mod circular_moves_tests;
 /// Cited container-path reconstruction from signed `dependencyManifestHashes`.
 pub mod cited_paths;
 mod cited_paths_floors;
@@ -263,6 +265,7 @@ mod remote_reset_clear;
 mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
+mod reverted_moves;
 mod root_founders;
 mod served_organization;
 #[cfg(test)]
