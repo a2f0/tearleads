@@ -208,15 +208,15 @@ describe("shared organizations", () => {
     const { engine, tearleads } = followed;
     const errors: unknown[] = [];
     tearleads.logError = (message) => void errors.push(message);
-    engine.looks.push(...Array(1_000).fill({ status: "continue" }));
+    const firstRun = Promise.withResolvers<void>();
+    engine.local.orgAnswer = firstRun.promise;
+    engine.looks.push(...Array(50).fill({ status: "continue" }));
     engine.emit(memberOf([TEAM]));
     await until(() => engine.rotations().length > 0);
     end(followed);
+    firstRun.resolve();
     await settle();
-    const runs = engine.rotations().length;
-    await settle();
-    expect(engine.rotations()).toHaveLength(runs);
-    expect(runs).toBeLessThan(1_000);
+    expect(engine.rotations()).toEqual([TEAM]);
     expect(errors).toEqual([]);
   });
 
