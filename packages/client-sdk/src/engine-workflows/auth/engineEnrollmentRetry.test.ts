@@ -8,6 +8,7 @@ import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import type { EngineClient, EngineClientCommand } from "../../engine";
+import { loginViaEngine } from "./engineAuthActions";
 import { ensureRootLoginDeviceEnrolled } from "./engineAuthLoginHelpers";
 import { bindEngineDeferredEnrollmentRetry } from "./engineEnrollmentRetry";
 
@@ -49,9 +50,14 @@ type EnrollAnswer =
 
 function createEnrollmentTestEngine(
   answers: EnrollAnswer[],
-  options?: { readonly onEnroll?: () => Promise<void> },
+  options?: {
+    readonly onEnroll?: () => Promise<void>;
+    readonly storedStatus?: "pending";
+  },
 ) {
-  let enrollmentStatus: "enrolled" | "pending" | "removed" | null = null;
+  let enrollmentStatus: "enrolled" | "pending" | "removed" | null =
+    options?.storedStatus ?? null;
+  const signInKeys: Array<"device" | "root"> = [];
   let enrollCalls = 0;
   let inFlightEnrolls = 0;
   let maxConcurrentEnrolls = 0;
@@ -61,8 +67,27 @@ function createEnrollmentTestEngine(
     effects: [],
     lifecycle: "active" as const,
   };
+  const succeed = (
+    operation: "enrollDevice" | "login",
+    data: Readonly<Record<string, unknown>>,
+  ) => ({
+    kind: "syncStatus" as const,
+    status: {
+      ...activeStatus,
+      lastWorkflowResult: {
+        data,
+        kind: "remoteAuthWorkflow" as const,
+        ok: true as const,
+        operation,
+        requestId: nextId++,
+      },
+    },
+  });
   const client = {
     async dispatch(command: EngineClientCommand) {
+      if (command.method === "getBoundUserId") {
+        return { kind: "boundUserId" as const, userId: USER_ID };
+      }
       if (command.method === "getDeviceEnrollment") {
         return {
           enrollment: enrollmentStatus
@@ -81,6 +106,13 @@ function createEnrollmentTestEngine(
       }
       if (
         command.method === "remoteAuthWorkflow" &&
+        command.input.operation === "login"
+      ) {
+        signInKeys.push(command.input.useEnrolledDeviceKey ? "device" : "root");
+        return succeed("login", { token: "tok-1", userId: USER_ID });
+      }
+      if (
+        command.method === "remoteAuthWorkflow" &&
         command.input.operation === "enrollDevice"
       ) {
         enrollCalls += 1;
@@ -91,41 +123,20 @@ function createEnrollmentTestEngine(
           const answer = answers.shift() ?? { kind: "enrolled" };
           if (answer.kind === "enrolled") {
             enrollmentStatus = "enrolled";
-            return {
-              kind: "syncStatus" as const,
-              status: {
-                ...activeStatus,
-                lastWorkflowResult: {
-                  data: {
-                    chainStateHash: "head-1",
-                    chainVersion: 1,
-                    deviceId: "dev-1",
-                    keyEpochCount: 1,
-                    outcome: "enrolled",
-                  },
-                  kind: "remoteAuthWorkflow" as const,
-                  ok: true as const,
-                  operation: "enrollDevice",
-                  requestId: nextId++,
-                },
-              },
-            };
+            return succeed("enrollDevice", {
+              chainStateHash: "head-1",
+              chainVersion: 1,
+              deviceId: "dev-1",
+              keyEpochCount: 1,
+              outcome: "enrolled",
+            });
           }
           if (answer.kind === "removed") {
             enrollmentStatus = "removed";
-            return {
-              kind: "syncStatus" as const,
-              status: {
-                ...activeStatus,
-                lastWorkflowResult: {
-                  data: { deviceId: "dev-1", outcome: "removed" },
-                  kind: "remoteAuthWorkflow" as const,
-                  ok: true as const,
-                  operation: "enrollDevice",
-                  requestId: nextId++,
-                },
-              },
-            };
+            return succeed("enrollDevice", {
+              deviceId: "dev-1",
+              outcome: "removed",
+            });
           }
           return {
             kind: "syncStatus" as const,
@@ -163,6 +174,7 @@ function createEnrollmentTestEngine(
     get maxConcurrentEnrolls() {
       return maxConcurrentEnrolls;
     },
+    signInKeys,
   };
 }
 
@@ -405,6 +417,38 @@ describe("bindEngineDeferredEnrollmentRetry", () => {
     tearleads.session.logout();
 
     await pause(80);
+    expect(engine.enrollCalls).toBe(1);
+  });
+});
+
+/** One with a state of the list takes the place of a removed device. */
+describe("a sign-in with an enrollment that got no answer", () => {
+  test("opens a session with the root key and finishes it", async () => {
+    const tearleads = await createRootShell();
+    const engine = createEnrollmentTestEngine([{ kind: "enrolled" }], {
+      storedStatus: "pending",
+    });
+    const signIn = () => loginViaEngine(engine.client, tearleads, API_BASE_URL);
+    expect(await signIn()).toBe(true);
+    expect(tearleads.session.authToken).toBe("tok-1");
+    expect(engine.enrollmentStatus).toBe("enrolled");
+
+    expect(await signIn()).toBe(true);
+    expect(engine.signInKeys).toEqual(["root", "device"]);
+  });
+
+  test("ends with the removal if the device was removed meanwhile", async () => {
+    const tearleads = await createRootShell();
+    const engine = createEnrollmentTestEngine([{ kind: "removed" }], {
+      storedStatus: "pending",
+    });
+    const signIn = () => loginViaEngine(engine.client, tearleads, API_BASE_URL);
+    await signIn();
+    expect(engine.enrollmentStatus).toBe("removed");
+
+    expect(await signIn()).toBe(false);
+    expect(tearleads.session.snapshot.signInRefusal).toBe("device_removed");
+    expect(engine.signInKeys).toEqual(["root"]);
     expect(engine.enrollCalls).toBe(1);
   });
 });
