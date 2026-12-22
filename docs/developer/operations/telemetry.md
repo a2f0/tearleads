@@ -20,9 +20,10 @@ policies and setup.
 `<tier>` is `staging` or `production`; `<target>` is `web`, `android`, `ios`, or
 `electrobun`. Local development sends none of this.
 
-System Monitor's logs and request counts stay on the device. They reach us only
-when someone uses **Copy report for support** and sends the result. The
-[metrics site](../../../packages/metrics/README.md) shows repository and
+System Monitor's logs and request counts stay on the device. **Copy report for
+support** copies the counts and only allowlisted, content-free log lines; it
+leaves out free-form entries, and we see the report only if someone sends it.
+The [metrics site](../../../packages/metrics/README.md) shows repository and
 benchmark history, not telemetry from running apps.
 
 ## Sentry
@@ -37,7 +38,7 @@ Start from where the failure was caught:
 | --- | --- | --- |
 | `request-error` | API, desktop | An HTTP request answered 500 or above; on desktop, a failed main-process action such as a download |
 | `websocket-error` | API | A failed WebSocket handshake |
-| `background-error` | API, desktop | A failure logged after the response, or in scheduled work |
+| `background-error` | API, desktop | A failure that was logged without changing the response, or one in scheduled work; on desktop, a saved download that could not be revealed |
 | `boundary` | Clients | A view crashed and showed its error boundary |
 | `log` | Clients | A handled error the app passed to its logger |
 | `unhandled-error`, `unhandled-rejection` | Clients | Nothing caught it |
@@ -102,10 +103,11 @@ Workers are `tearleads-platform-api-staging` and `tearleads-platform-api-prod`.
   budgeted or deduplicated like Sentry reports; only CORS preflights and requests
   the Worker refuses before the app runs log none.
 
-For a live view, run this from [`packages/api`](../../../packages/api/):
+For a live view, run this from the repository root:
 
 ```sh
-bunx wrangler tail tearleads-platform-api-staging --format json
+bun run agent-tool bun x wrangler --cwd packages/api -- \
+  tail tearleads-platform-api-staging --format json
 ```
 
 ## Scheduled jobs
