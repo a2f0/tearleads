@@ -3,8 +3,12 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::Value;
+use tearleads_client::ports::SqlValue;
 
-use super::{Device, FOLDER, KIND, NAME, Server, name_sync, renamed_elsewhere};
+use super::{
+    DEVICE_ID, Device, FOLDER, KIND, NAME, ORG_ID, Server, TestActor, USER_ID, name_sync,
+    renamed_elsewhere,
+};
 use crate::sync::SyncError;
 use crate::sync::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, ProjectionRefreshKind, PullFinishAction,
@@ -234,6 +238,20 @@ fn an_error_of_the_storage_is_no_damage() {
     assert_eq!(server.reads, 0);
 }
 
+/// The database is busy when the sync looks whether the copy is damaged.
+#[test]
+fn a_busy_database_is_no_damage() {
+    let (mut server, mut device, _) = renamed_elsewhere(141);
+    device.damage_name();
+    device.busy_after = Some(1);
+
+    expect_untouched(&mut server, &mut device, name_sync(), DAMAGE, 0);
+
+    assert_eq!(device.busy_after, None);
+    assert_eq!(device.sync_name(&mut server), Ok(()));
+    assert_eq!(device.shown_name().as_deref(), Some("Budget"));
+}
+
 /// What does not decode here is how far the server was read, and not the name.
 #[test]
 fn an_intact_name_is_not_read_again() {
@@ -267,6 +285,69 @@ fn a_refused_request_is_not_hidden_by_the_damage() {
     }
 }
 
+fn asked_again() -> Box<FetchVerifiedProjectionStep> {
+    Box::new(FetchVerifiedProjectionStep::document(NAME))
+}
+
+/// Reads `pages` after the document was asked for again.
+fn read_pages(mut pages: DrainPullPagesStep, after: PullFinishAction) -> DocSyncPhase {
+    pages.phase = PullPhase::RefreshStaleProjection {
+        next_stale_attempt: 1,
+        sub: asked_again(),
+    };
+    let sub = Box::new(pages);
+    DocSyncPhase::DrainPull { sub, after }
+}
+
+/// Puts a change behind the first one of `other` that has the same number. Nobody can import it.
+fn reuse_a_number(seed: u8, server: &mut Server, other: &mut Device) {
+    let later = server.updates.split_off(1);
+    let actor = TestActor::new(seed, ORG_ID, USER_ID, DEVICE_ID);
+    let mut twin = Device::new(&actor, 9, other.seed);
+    twin.sync_name(server).unwrap();
+    let salts = other.sql("SELECT peer_salt FROM documents").rows;
+    let Some(SqlValue::Text(salt)) = salts[0].columns.get("peer_salt") else {
+        panic!("no number: {salts:?}");
+    };
+    let _ = twin.sql(&format!("UPDATE documents SET peer_salt = '{salt}'"));
+    assert_eq!(twin.writer().peer_id, other.writer().peer_id);
+    twin.rename("Rent").unwrap();
+    twin.sync_name(server).unwrap();
+
+    let reused = server.updates.split_off(1);
+    server.updates.extend(later);
+    server.updates.splice(2..2, reused);
+}
+
+/// After a change that cannot be imported, the checks build the history anew. That may take only
+/// so many bytes on one page, and what comes after them is put off.
+#[test]
+fn a_name_of_which_a_change_was_put_off_is_not_replaced() {
+    let seed = 140;
+    let (mut server, mut device, mut other) = renamed_elsewhere(seed);
+    for name in ["Costs", "Taxes"] {
+        other.rename(name).unwrap();
+        other.sync_name(&mut server).unwrap();
+    }
+    reuse_a_number(seed, &mut server, &mut other);
+    assert_eq!(server.updates.len(), 5);
+    device.damage_name();
+
+    for (page_size, pages) in [(5, 1), (4, 2)] {
+        server.page_size = page_size;
+        let [kind, folder, name] = [KIND, FOLDER, NAME].map(str::to_owned);
+        let mut read = DrainPullPagesStep::verify_raw(kind, folder, name, Value::Null);
+        read.verify.as_mut().unwrap().rebuild_budget_bytes = Some(0);
+        let damage = Box::new(SyncError::protocol(DAMAGE));
+        let mut sync = name_sync();
+        sync.phase = read_pages(read, PullFinishAction::ReplaceDamagedName(damage));
+        expect_untouched(&mut server, &mut device, sync, DAMAGE, pages);
+    }
+
+    assert_eq!(device.sync_name(&mut server), Ok(()));
+    assert_eq!(device.shown_name().as_deref(), Some("Taxes"));
+}
+
 /// The server can hand out the name of another folder when it is asked for the document again,
 /// as it is after a request that it calls outdated.
 #[test]
@@ -274,15 +355,6 @@ fn the_name_of_another_folder_is_not_stored() {
     let (mut server, mut device, _) = renamed_elsewhere(138);
     device.damage_name();
     give_to(&mut device, KIND, OTHER_FOLDER);
-    let asked_again = || Box::new(FetchVerifiedProjectionStep::document(NAME));
-    let read_pages = |mut pages: DrainPullPagesStep, after| {
-        pages.phase = PullPhase::RefreshStaleProjection {
-            next_stale_attempt: 1,
-            sub: asked_again(),
-        };
-        let sub = Box::new(pages);
-        DocSyncPhase::DrainPull { sub, after }
-    };
     let ids = || [KIND, OTHER_FOLDER, NAME].map(str::to_owned);
     let [kind, folder, name] = ids();
     let usual = DrainPullPagesStep::pull_all(kind, folder, name, Value::Null);

@@ -35,7 +35,7 @@ use super::step_doc_pull::DrainPullPagesStep;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::tail_settlement::{import_history_tail_updates, reconstruct_document_from_storage};
 
-/// Whether a stored part of a history does not open.
+/// Whether a stored part of a history does not open. An error of the database does not say so.
 fn is_history_damaged<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -46,7 +46,7 @@ fn is_history_damaged<S: StoragePort + ?Sized>(
             let queued = list_queued_history_updates(storage, app_kind, local_id)?;
             import_history_tail_updates(&stored.doc, &queued)
         });
-    opened.is_err()
+    matches!(opened, Err(SyncError::Crdt(_)))
 }
 
 /// Puts the verified history `signed` of a document in the place of the stored one.
@@ -205,7 +205,8 @@ impl DocumentSyncStepMachine {
         };
         let name = [&*self.app_kind, &*self.local_id, &*self.document_id];
         // The document may have been asked for once more while its pages were read.
-        if !self.holds_signed_name()
+        if read.is_incomplete
+            || !self.holds_signed_name()
             || !replace_stored_history(deps, name, &read.signed, &write_shown)?
         {
             return Err(damage);

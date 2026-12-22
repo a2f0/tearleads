@@ -4,18 +4,21 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse, SqlQuery, SqlQueryResult, StoragePort};
+use tearleads_client::ports::{
+    HttpRequest, HttpResponse, PortError, SqlQuery, SqlQueryResult, StoragePort,
+};
 use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::super::container_roles_tests::{DEVICE_ID, ORG_ID, USER_ID, as_name_answer, open_db};
+use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container, set_container_icon};
 use crate::sync::document_sync_types::WriterKeyIdentity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
-use crate::sync::step_http::SyncStepProgress;
-use crate::sync::step_machine_attach_security_tests::{sec_deps, sec_json_resp};
+use crate::sync::step_http::{ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::step_machine_attach_security_tests::{SEC_ENV, sec_json_resp};
 use crate::sync::step_machine_repair_fixture::{TestActor, build_stale_ancestor_repair_sequence};
 use crate::sync::{RecordWriter, resolve_record_writer};
 use crate::test_support::{TestRng, seed_container};
@@ -110,8 +113,30 @@ impl Server {
     }
 }
 
+/// The database of a device while it syncs.
+struct Storage<'a> {
+    db: &'a mut NativeSqliteConnection,
+    busy_after: &'a mut Option<usize>,
+}
+
+impl StoragePort for Storage<'_> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        if query.sql.contains("FROM \"document_history_checkpoints\"")
+            && let Some(left) = self.busy_after.take()
+        {
+            *self.busy_after = left.checked_sub(1);
+            if left == 0 {
+                return Err(PortError::Busy("database is locked".to_owned()));
+            }
+        }
+        self.db.exec(query)
+    }
+}
+
 /// A device of the folder's owner with a database of its own.
 pub(super) struct Device {
+    /// How often a sync can read the checkpoint before the database is busy, once.
+    pub(super) busy_after: Option<usize>,
     db: NativeSqliteConnection,
     exec: DefaultSyncLaneExecutor,
     held: HeldProjectionCitations,
@@ -135,6 +160,7 @@ impl Device {
         )
         .unwrap();
         Self {
+            busy_after: None,
             db,
             exec,
             held: HeldProjectionCitations::default(),
@@ -183,8 +209,19 @@ impl Device {
     ) -> Result<(), String> {
         let mut incoming = None;
         for _ in 0..24 {
-            let (exec, held) = (&mut self.exec, &mut self.held);
-            let mut deps = sec_deps(exec, &mut self.db, None, &mut self.rng, held);
+            let mut deps = StepRuntimeDeps::<ConcreteStepPorts<_, _, _>> {
+                exec: &mut self.exec,
+                storage: &mut Storage {
+                    db: &mut self.db,
+                    busy_after: &mut self.busy_after,
+                },
+                blob_store: None,
+                crypto: &PureRustBulkCrypto,
+                rng: &mut self.rng,
+                held_citations: &mut self.held,
+                editing_sessions: None,
+                env: SEC_ENV,
+            };
             match sync.step(&mut deps, incoming.take()) {
                 Ok(SyncStepProgress::NeedHttp(request)) => {
                     incoming = Some(Ok(server.answer(&request)));

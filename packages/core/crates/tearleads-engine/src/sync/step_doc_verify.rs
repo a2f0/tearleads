@@ -31,6 +31,10 @@ use super::tail_settlement::reconstruct_document_from_storage;
 #[derive(Default)]
 pub(super) struct VerifyScratchState {
     pub(super) signed: LoroDoc,
+    /// Whether an update was put off, so that `signed` is not the whole history.
+    pub(super) is_incomplete: bool,
+    /// How many bytes the rebuilds of one page may take. `None` is the usual limit.
+    pub(super) rebuild_budget_bytes: Option<usize>,
     credited: Vec<CreditedHistoryUpdate>,
     served_update_count: usize,
     void_update_count: usize,
@@ -84,10 +88,13 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
             writer_public_keys: deps.exec.signer_public_keys(),
             document_authorizations: &auths,
             known_final_voids: &empty_voids,
-            rebuild_budget_bytes: DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES,
+            rebuild_budget_bytes: state
+                .rebuild_budget_bytes
+                .unwrap_or(DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES),
         },
     )?;
     state.signed = judged.scratch;
+    state.is_incomplete |= !judged.deferred_ids.is_empty();
     state.served_update_count = state
         .served_update_count
         .saturating_add(page.response.updates.len());
