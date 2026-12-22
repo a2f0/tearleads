@@ -1,14 +1,22 @@
 import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
 import {
+  useCompactRoutedMode,
   useContextMenuState,
   useMiniAppRouteSegments,
 } from "@tearleads/windowing";
-import { type RefObject, useCallback, useMemo, useRef } from "react";
+import {
+  type MouseEvent,
+  type RefObject,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
 import { useMiniAppItemView } from "../../components/mini-app/item-view/miniAppItemView";
 import {
   MiniAppRoot,
   MiniAppStatePanel,
 } from "../../components/mini-app/MiniAppLayout";
+import { classNames } from "../../components/shared/classNames";
 import { useListedDocumentAvatarUrls } from "../../document-types/shared/avatar/useListedDocumentAvatarUrls";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
@@ -21,24 +29,29 @@ import {
 } from "../shared/search/SearchResultsBody";
 import { SearchErrorBanners } from "../shared/search/SearchStatusBanners";
 import {
+  type DisplayedSearchResults,
   getSearchResultRowKey,
   isDocumentSearchRow,
   readDisplayedSearchResults,
 } from "../shared/search/searchQueryMachine";
-import { useSearchResultsViewport } from "../shared/search/useSearchResultsViewport";
+import {
+  type SearchResultsViewport,
+  useSearchResultsViewport,
+} from "../shared/search/useSearchResultsViewport";
 import type { MiniAppId } from "../types";
 import { useSearchEscapeClear } from "./hooks/useSearchEscapeClear";
 import {
   useApplySearchScrollRestore,
   usePendingSearchScrollRestore,
 } from "./hooks/useSearchHistorySync";
+import { useSearchKeyboardDismiss } from "./hooks/useSearchKeyboardDismiss";
 import { type SearchModel, useSearchModel } from "./hooks/useSearchModel";
 import {
   type SearchScopeModel,
   useSearchScopeState,
 } from "./hooks/useSearchScopeState";
 import { SEARCH_LABELS } from "./labels";
-import { useSearchStatusBar } from "./results/SearchStatusBar";
+import { SearchStatusBar } from "./results/SearchStatusBar";
 import { SearchToolbar } from "./results/SearchToolbar";
 import { useSearchRoutedChromeActions } from "./SearchRoutedChrome";
 import "./Search.css";
@@ -88,15 +101,18 @@ function useSearchViewport(scope: SearchScopeModel) {
 }
 
 function SearchToolbarFromModel(props: {
+  readonly compact: boolean;
   readonly displayedTotalCount: number | null;
   readonly hasQuery: boolean;
   readonly model: SearchModel;
   readonly onFocusResults: () => boolean;
+  readonly onSubmitQuery: () => void;
   readonly queryInputRef: RefObject<HTMLInputElement | null>;
 }) {
   const { displayedTotalCount, hasQuery, model } = props;
   return (
     <SearchToolbar
+      compact={props.compact}
       currentFolderName={model.currentFolderName}
       documentKindFilter={model.documentKindFilter}
       folderOptions={model.folderOptions}
@@ -111,7 +127,7 @@ function SearchToolbarFromModel(props: {
       onChangeSelectedFolderId={model.setSelectedFolderId}
       onClearQuery={model.clearQuery}
       onFocusResults={props.onFocusResults}
-      onSubmitQuery={model.submitQuery}
+      onSubmitQuery={props.onSubmitQuery}
       query={model.query}
       queryInputRef={props.queryInputRef}
       scopeKind={model.scopeKind}
@@ -126,6 +142,44 @@ function useSearchContentAvatarUrls(
 ) {
   const documentRows = useMemo(() => rows.filter(isDocumentSearchRow), [rows]);
   return useListedDocumentAvatarUrls(documentRows);
+}
+
+function SearchResultsFromModel(props: {
+  readonly compact: boolean;
+  readonly contextRow: DocumentSearchResultRow | null;
+  readonly model: SearchModel;
+  readonly onFocusSearch: () => boolean;
+  readonly onRowContextMenu: (
+    event: MouseEvent<HTMLElement>,
+    row: DocumentSearchResultRow,
+  ) => void;
+  readonly results: DisplayedSearchResults;
+  readonly viewport: SearchResultsViewport;
+}) {
+  const { contextRow, model, results } = props;
+  const avatarUrlByLocalId = useSearchContentAvatarUrls(results.rows);
+  return (
+    <SearchResultsBody
+      avatarUrlByLocalId={avatarUrlByLocalId}
+      backfillState={model.backfillState}
+      contextRowKey={contextRow ? getSearchResultRowKey(contextRow) : null}
+      hasQuery={model.hasActiveSearch}
+      isSearching={model.queryState.status === "searching"}
+      noMatchesDescription={SEARCH_LABELS.emptyNoMatchesDescription}
+      nodesById={model.nodesById}
+      onFocusSearch={props.onFocusSearch}
+      onOpenContainer={model.openContainingFolder}
+      onOpenDocument={model.openDocument}
+      onRowContextMenu={props.onRowContextMenu}
+      onSort={model.toggleSort}
+      online={model.online}
+      prompt={SEARCH_EMPTY_PROMPT}
+      results={results}
+      showMatchCount={props.compact}
+      sort={model.sort}
+      viewport={props.viewport}
+    />
+  );
 }
 
 function SearchContextMenuFromModel(props: {
@@ -153,6 +207,7 @@ function SearchContextMenuFromModel(props: {
 }
 
 function SearchContent() {
+  const compact = useCompactRoutedMode();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const scope = useSearchScopeState();
   const viewport = useSearchViewport(scope);
@@ -164,7 +219,7 @@ function SearchContent() {
     scrollTop: viewport.scrollTop,
   });
   const results = readDisplayedSearchResults(model.queryState);
-  const { displayedTotalCount, rows, totalCount } = results;
+  const { displayedTotalCount, totalCount } = results;
   useApplySearchScrollRestore({
     frame: viewport.frame,
     pendingRestoreScrollTopRef: viewport.pendingRestoreScrollTopRef,
@@ -176,52 +231,51 @@ function SearchContent() {
     nextView: viewport.itemView.nextView,
     showItemViewSwitch: hasQuery && totalCount > 0,
   });
-  useSearchStatusBar(model.backfillState, model.queryState);
   const escapeClear = useSearchEscapeClear(model.canClear, model.clearQuery);
+  const keyboardDismiss = useSearchKeyboardDismiss({
+    inputRef: escapeClear.queryInputRef,
+    submitQuery: model.submitQuery,
+  });
   const focusSearch = useCallback(
     () => focusSearchQueryInput(escapeClear.queryInputRef.current),
     [escapeClear.queryInputRef],
   );
-  const avatarUrlByLocalId = useSearchContentAvatarUrls(rows);
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<DocumentSearchResultRow>();
-  const contextRow = contextMenu?.id ?? null;
 
   return (
-    <MiniAppRoot className="search">
+    <MiniAppRoot className={classNames("search", compact && "search--compact")}>
+      <SearchStatusBar
+        backfillState={model.backfillState}
+        compact={compact}
+        queryState={model.queryState}
+      />
       <div
         className="search-panel mini-app-panel"
+        {...keyboardDismiss.touchHandlers}
         ref={panelRef}
         {...escapeClear.panelProps}
       >
         <SearchToolbarFromModel
+          compact={compact}
           displayedTotalCount={displayedTotalCount}
           hasQuery={hasQuery}
           model={model}
           onFocusResults={() => focusFirstResultRow(panelRef.current)}
+          onSubmitQuery={keyboardDismiss.onSubmitQuery}
           queryInputRef={escapeClear.queryInputRef}
         />
         <SearchErrorBanners
           backfillState={model.backfillState}
           queryState={model.queryState}
         />
-        <SearchResultsBody
-          avatarUrlByLocalId={avatarUrlByLocalId}
-          backfillState={model.backfillState}
-          contextRowKey={contextRow ? getSearchResultRowKey(contextRow) : null}
-          hasQuery={hasQuery}
-          isSearching={model.queryState.status === "searching"}
-          noMatchesDescription={SEARCH_LABELS.emptyNoMatchesDescription}
-          nodesById={model.nodesById}
+        <SearchResultsFromModel
+          compact={compact}
+          contextRow={contextMenu?.id ?? null}
+          model={model}
           onFocusSearch={focusSearch}
-          onOpenContainer={model.openContainingFolder}
-          onOpenDocument={model.openDocument}
           onRowContextMenu={openContextMenu}
-          onSort={model.toggleSort}
-          online={model.online}
-          prompt={SEARCH_EMPTY_PROMPT}
           results={results}
-          sort={model.sort}
           viewport={viewport}
         />
       </div>

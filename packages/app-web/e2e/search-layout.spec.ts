@@ -1,6 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
-import { openWindowedDesktop } from "./windowedDesktop";
+import {
+  openSearch,
+  SEARCH_VIEWPORTS,
+  type SearchHost,
+  settleAnimations,
+} from "./searchPage";
 
 /*
  * Search renders a toolbar above its results or empty-state panel. Before any
@@ -8,10 +13,9 @@ import { openWindowedDesktop } from "./windowedDesktop";
  * space left below the toolbar without pushing the host scroll container past
  * its viewport into an empty scrollbar. Indexing and sync status ride in the
  * host's status bar below the scroller, which Search keeps claimed so status
- * coming and going never moves the empty state.
+ * coming and going never moves the empty state. A phone claims it only for
+ * status, and leaves its height to the results otherwise.
  */
-
-type Host = "phone" | "tablet" | "window";
 
 interface SearchEmptyStateLayout {
   readonly panelBottom: number;
@@ -22,66 +26,13 @@ interface SearchEmptyStateLayout {
   readonly scrollerScrollHeight: number;
   readonly scrollerScrollWidth: number;
   readonly searchPanelBottom: number;
-  readonly statusBarHeight: number;
-  readonly statusBarTop: number;
+  readonly statusBar: { readonly height: number; readonly top: number } | null;
   readonly toolbarBottom: number;
-}
-
-const VIEWPORTS: Record<Host, { height: number; width: number }> = {
-  phone: { height: 844, width: 390 },
-  tablet: { height: 900, width: 1280 },
-  window: { height: 900, width: 1280 },
-};
-
-async function settleAnimations(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.effect?.getComputedTiming().endTime !== Infinity,
-        )
-        .map((animation) => animation.finished.catch(() => undefined)),
-    ),
-  );
-}
-
-async function openSearch(page: Page, host: Host): Promise<Locator> {
-  await page.setViewportSize(VIEWPORTS[host]);
-  let scope: Locator;
-  if (host === "window") {
-    await openWindowedDesktop(page);
-    await page.locator(".pane-footer-menu-button").first().click();
-    await page
-      .locator(".menu")
-      .getByRole("button", { name: "Search", exact: true })
-      .click();
-    scope = page
-      .locator(".pane:not(.pane-hidden)")
-      .first()
-      .getByRole("region", { name: "Search", exact: true });
-  } else {
-    await page.goto("/app/search");
-    scope = page.locator(".routed-pane-main");
-  }
-
-  // SearchRouteBoundary keys SearchContent on domainScope.id, which rotates
-  // once when SQLite finishes booting on a cold load. Wait until containers
-  // hydrate under the booted scope so typing cannot race that remount.
-  await expect(
-    scope.getByRole("button", { name: /^Current folder \(/ }),
-  ).toBeEnabled({ timeout: 30_000 });
-  await expect(
-    scope.getByRole("heading", { name: "Search workspace" }),
-  ).toBeVisible({ timeout: 30_000 });
-  await settleAnimations(page);
-  return scope;
 }
 
 function measureSearchEmptyState(
   scope: Locator,
-  host: Host,
+  host: SearchHost,
 ): Promise<SearchEmptyStateLayout> {
   return scope.evaluate((container, isWindow) => {
     const scroller = isWindow
@@ -101,16 +52,16 @@ function measureSearchEmptyState(
       : (container.parentElement?.querySelector<HTMLElement>(
           ":scope > .routed-pane-statusbar",
         ) ?? null);
-    if (!scroller || !searchPanel || !toolbar || !statePanel || !statusBar) {
+    if (!scroller || !searchPanel || !toolbar || !statePanel) {
       throw new Error(
-        "Expected Search scroller, panel, toolbar, empty state, and status bar.",
+        "Expected Search scroller, panel, toolbar, and empty state.",
       );
     }
     const scrollerBox = scroller.getBoundingClientRect();
     const searchPanelBox = searchPanel.getBoundingClientRect();
     const toolbarBox = toolbar.getBoundingClientRect();
     const panelBox = statePanel.getBoundingClientRect();
-    const statusBarBox = statusBar.getBoundingClientRect();
+    const statusBarBox = statusBar?.getBoundingClientRect();
     return {
       panelBottom: panelBox.bottom,
       panelTop: panelBox.top,
@@ -120,8 +71,9 @@ function measureSearchEmptyState(
       scrollerScrollHeight: scroller.scrollHeight,
       scrollerScrollWidth: scroller.scrollWidth,
       searchPanelBottom: searchPanelBox.bottom,
-      statusBarHeight: statusBarBox.height,
-      statusBarTop: statusBarBox.top,
+      statusBar: statusBarBox
+        ? { height: statusBarBox.height, top: statusBarBox.top }
+        : null,
       toolbarBottom: toolbarBox.bottom,
     };
   }, host === "window");
@@ -129,6 +81,7 @@ function measureSearchEmptyState(
 
 function expectEmptyStateFits(
   layout: SearchEmptyStateLayout,
+  host: SearchHost,
   label: string,
 ): void {
   expect(
@@ -151,13 +104,17 @@ function expectEmptyStateFits(
   expect(layout.panelBottom, `${label} within scroller`).toBeLessThanOrEqual(
     layout.scrollerBottom + 0.5,
   );
+  if (host === "phone") {
+    expect(layout.statusBar, `${label} no empty status bar`).toBeNull();
+    return;
+  }
   // The status bar is on screen whether or not indexing is running, below the
   // scroller rather than inside it.
-  expect(layout.statusBarHeight, `${label} status bar shown`).toBeGreaterThan(
+  expect(layout.statusBar?.height, `${label} status bar shown`).toBeGreaterThan(
     0,
   );
   expect(
-    layout.statusBarTop,
+    layout.statusBar?.top,
     `${label} status bar below scroller`,
   ).toBeGreaterThanOrEqual(layout.scrollerBottom - 0.5);
 }
@@ -170,7 +127,7 @@ for (const host of ["window", "tablet", "phone"] as const) {
     const scope = await openSearch(page, host);
 
     const initial = await measureSearchEmptyState(scope, host);
-    expectEmptyStateFits(initial, `${host} initial`);
+    expectEmptyStateFits(initial, host, `${host} initial`);
 
     const searchBox = scope.getByRole("searchbox", {
       name: "Search documents",
@@ -182,11 +139,10 @@ for (const host of ["window", "tablet", "phone"] as const) {
     await settleAnimations(page);
 
     const noMatches = await measureSearchEmptyState(scope, host);
-    expectEmptyStateFits(noMatches, `${host} no-matches`);
+    expectEmptyStateFits(noMatches, host, `${host} no-matches`);
     // Neither the bar nor the pane above it moved between the two states.
-    expect(noMatches.statusBarTop, `${host} status bar holds`).toBeCloseTo(
-      initial.statusBarTop,
-      0,
+    expect(noMatches.statusBar, `${host} status bar holds`).toEqual(
+      initial.statusBar,
     );
     expect(noMatches.scrollerBottom, `${host} pane holds`).toBeCloseTo(
       initial.scrollerBottom,
@@ -240,7 +196,7 @@ test("Search results share Explorer icon sizes and vertically centered large row
   page,
 }) => {
   test.setTimeout(90_000);
-  await page.setViewportSize(VIEWPORTS.tablet);
+  await page.setViewportSize(SEARCH_VIEWPORTS.tablet);
 
   const explorerGlyphBox = await seedParityNoteAndMeasureExplorerIcon(page);
 
