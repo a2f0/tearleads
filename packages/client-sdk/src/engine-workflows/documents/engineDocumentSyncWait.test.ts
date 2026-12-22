@@ -43,7 +43,7 @@ function createSyncingEngine(initialText: string) {
 
   let onSyncRequested: (() => void) | null = null;
   const sliceListeners = new Set<() => void>();
-  /** Reads of the open note that wait for `answer`, oldest first. */
+  /** Answers the held reads of the open note, oldest first. */
   let heldReads: Array<() => void> | null = null;
 
   const client: EngineClient = {
@@ -308,6 +308,18 @@ test("requestRemoteSyncAndWait shows the synced text although a change event rea
   // The second read is never answered, and the wait does not depend on it.
   reads[0]?.();
   expect(await shownWhenDone).toBe("written without Bob");
+  release();
+});
+
+test("a newer read is shown after an older one", async () => {
+  const { fake, reads, release, shownWhenDone, store } =
+    await forceSyncWithOvertakingRead();
+  reads[0]?.();
+  expect(await shownWhenDone).toBe("written without Bob");
+  fake.completeRemoteSync("written by Bob");
+  reads[1]?.();
+  await flushMicrotasks();
+  expect(store.getSnapshot().text).toBe("written by Bob");
   release();
 });
 

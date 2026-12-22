@@ -12,9 +12,10 @@ async function shownWithin(
   store: DocumentStore | null,
   expected: string,
 ): Promise<number | null> {
+  if (!store) return null;
   const start = performance.now();
   while (performance.now() - start < LATE_MS) {
-    if (store?.getSnapshot().text === expected)
+    if (store.getSnapshot().text === expected)
       return Math.round(performance.now() - start);
     await Bun.sleep(5);
   }

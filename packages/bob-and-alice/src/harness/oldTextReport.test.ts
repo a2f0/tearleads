@@ -14,7 +14,7 @@ afterEach(async () => {
 test("a device that shows an old text says how the right one can be had", async () => {
   world = await World.create();
   const alice = await world.register("alice");
-  const folder = await world.createFolder(alice, "plans");
+  const folder = await world.createFolder(alice, world.root(alice), "plans");
   const note = await world.createDocument(alice, folder, "draft 1");
   await expectAccess(world, note);
 
