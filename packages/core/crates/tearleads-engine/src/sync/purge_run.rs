@@ -11,6 +11,7 @@ use tearleads_client::repos::documents::{
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
+use super::listing_reads::retain_confirmed_places;
 use super::mutations::{collect_subtree_containers_leaf_first, local_container_content};
 use super::purge_placement::{ExpectedPurgePlacement, PlacementLinks, enclosing_trash};
 use super::purge_selection::PurgeSelection;
@@ -183,7 +184,8 @@ impl PurgeRun {
         if root.is_some_and(|root| root.parent_id.as_deref() == expected.root_parent_id())
             && enclosing_trash(storage, root_id)?.as_deref() == expected.trash_id()
         {
-            let (_, shown) = collect_subtree_containers_leaf_first(storage, root_id, false)?;
+            let (_, mut shown) = collect_subtree_containers_leaf_first(storage, root_id, false)?;
+            retain_confirmed_places(storage, &mut shown)?;
             let mut shown: Vec<String> = shown.into_iter().map(|folder| folder.id).collect();
             shown.retain(|id| expected.folders().contains(id));
             folders = tearleads_core::canonical::StringSet::from_iter(shown);

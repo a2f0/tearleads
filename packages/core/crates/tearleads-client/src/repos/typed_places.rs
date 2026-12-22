@@ -167,6 +167,24 @@ pub fn save_signed_place<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// The parent of a folder in its newest signed head that this device has verified. The outer
+/// `None` means that it has verified none, and the inner one that the folder is a root.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn find_signed_parent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<Option<Option<String>>, RepoError> {
+    let res = exec_sql(
+        storage,
+        "SELECT parent_id FROM container_signed_places WHERE id=?1",
+        vec![SqlValue::Text(container_id.to_owned())],
+    )?;
+    let parent = |row| super::opt_text(row, "container_signed_places", "parent_id");
+    res.rows.first().map(parent).transpose()
+}
+
 /// Keeps the place of a document whose next work is about to be stored.
 ///
 /// The first place counts for as long as anything waits: typing on does not say that the user

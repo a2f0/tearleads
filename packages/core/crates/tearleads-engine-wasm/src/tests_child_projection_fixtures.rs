@@ -242,6 +242,9 @@ pub(crate) fn build_shared_container_fixture(
         "parentContainerId": parent_cid, "metadataDocumentId": meta_doc_id,
         "path": path_hashes, "containerKeks": keks,
     });
+    let above = parent.map_or_else(Vec::new, |(_, p)| {
+        [&p.above[..], std::slice::from_ref(&p.bundle)].concat()
+    });
     let mut signers = parent.map_or_else(WriterKeyMap::default, |(_, p)| p.signers.clone());
     trust_author(&mut signers, author);
     ContainerFixture {
@@ -249,6 +252,7 @@ pub(crate) fn build_shared_container_fixture(
         key_epoch_id,
         key_pk_b64,
         bundle,
+        above,
         proj_wire,
         signers,
     }
@@ -345,21 +349,26 @@ pub(crate) fn build_adopted_child_projection_batch(
 }
 
 /// Builds a folder batch (with its signed `metadataDocument`) and a note inside it.
+/// The folder is signed below `above`, root first.
 pub(crate) fn build_folder_with_note_and_metadata(
     host: &NativeCallbackHost,
     org_id: &str,
     container_id: &str,
     document_id: &str,
+    above: &[(&str, &ContainerFixture)],
     actor: &LiveActor,
 ) -> (Value, DocProjectionFixture) {
     let mut rng = HostRng::new(host);
-    let ctr = build_container_fixture(&mut rng, org_id, container_id, actor);
+    let above_it = above.last().copied();
+    let parent = above_it.map(|(_, parent)| parent);
+    let ctr =
+        build_container_fixture_impl(&mut rng, org_id, container_id, above_it, None, actor, None);
     let note = build_doc_projection_for_container(
         &mut rng,
         org_id,
         container_id,
         &ctr,
-        None,
+        parent,
         document_id,
         actor,
     );
@@ -369,11 +378,12 @@ pub(crate) fn build_folder_with_note_and_metadata(
         org_id,
         container_id,
         &ctr,
-        None,
+        parent,
         &meta_doc_id,
         actor,
     );
-    let mut folder = projection_batch(org_id, &[&ctr]);
+    let path = above.iter().map(|(_, folder)| *folder).chain([&ctr]);
+    let mut folder = projection_batch(org_id, &path.collect::<Vec<_>>());
     if let Some(meta_bundles) = meta.projection["bundles"].as_object() {
         let bundles = folder["bundles"].as_object_mut().unwrap();
         for (hash, bundle) in meta_bundles {

@@ -123,6 +123,13 @@ the same way against the exact head that it is signed for. The API refuses a pur
 or unlink signed for an older head, so a move that commits in between also keeps
 the document. Its local folders are then corrected by the next sync.
 
+An unsigned listing can still hold a deletion back. If a listing shows a folder
+in another place than its newest verified head, the client leaves that folder and
+all that is in it out of the deletion until a read of the head has settled where
+it is
+([`retain_confirmed_places`](../../packages/core/crates/tearleads-engine/src/sync/listing_reads.rs)).
+Somebody may have restored it after the run had read its path.
+
 A document in several selected folders is taken out of them one by one. After
 each unlink the client shows it in a folder that the verified head still names,
 so that it does not hold back the one it has left if a later step is refused.

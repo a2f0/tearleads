@@ -1,6 +1,8 @@
 //! A folder's role (`systemSlot`) and the document that holds its name come
 //! only from its signed head. A listing is unsigned: it may name any shared
 //! folder Trash or Contacts, and the app would then put private notes there.
+//! The same holds for the parent of a folder once its head was read here: a
+//! listing could show a folder that others read among the user's private ones.
 //!
 //! What a listing says about an unproven folder is kept as a claim
 //! (`container_role_claims`). The folder's name is read through its signed head
@@ -14,23 +16,54 @@ use tearleads_client::repos::container_roles::{
     SignedContainerIdentity, confirm_container_identity, find_container_role_claim,
     is_container_identity_proven, save_container_role_claim,
 };
-use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::containers::{
+    ContainerRecord, has_unsynced_container_structural_intent,
+};
 use tearleads_client::repos::refuted_container_roles::is_slot_seeking_signed_owner;
-use tearleads_client::repos::typed_places::save_signed_place;
+use tearleads_client::repos::typed_places::{find_signed_parent, save_signed_place};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
+use crate::sync::listing_reads::owes_place_read;
 use crate::sync::refuted_roles::withdraw_work_for_lost_role;
 use crate::sync::signed_places::encode_readers_json;
 use crate::sync::step_projection::ProjectionTarget;
 
 /// A listed folder as far as this device may believe it.
 pub(in crate::sync) struct ListedContainer<'a> {
-    /// The listing, with the role and name document that the device holds.
+    /// The listing, with the place, role and name document that the device holds.
     pub(in crate::sync) item: Cow<'a, ContainerSummaryWire>,
     /// The listing gives the folder a role that no signed head confirms yet.
-    pub(in crate::sync) is_role_unproven: bool,
+    is_role_unproven: bool,
+    /// The listed parent, if the newest head read here names another one. Empty for a root.
+    pub(in crate::sync) unproven_parent: Option<&'a str>,
+}
+
+impl ListedContainer<'_> {
+    /// Whether only a signed head can tell if the listing is right.
+    pub(in crate::sync) fn is_unproven(&self) -> bool {
+        self.is_role_unproven || self.unproven_parent.is_some()
+    }
+}
+
+/// Leaves a folder in its signed place if the listing shows it in another one. Returns the
+/// listed parent then. The user's own unsent move or create settles its place by itself.
+fn hold_to_signed_place<'a, S: StoragePort + ?Sized>(
+    tx: &mut S,
+    item: &mut Cow<'a, ContainerSummaryWire>,
+    listed: &'a ContainerSummaryWire,
+) -> Result<Option<&'a str>, RepoError> {
+    match find_signed_parent(tx, &listed.id)? {
+        Some(signed)
+            if signed != item.parent_id
+                && !has_unsynced_container_structural_intent(tx, &listed.id)? =>
+        {
+            item.to_mut().parent_id = signed;
+            Ok(Some(listed.parent_id.as_deref().unwrap_or_default()))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Replaces what a listing may not decide with what the device holds, and
@@ -57,6 +90,7 @@ pub(in crate::sync) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
         return Ok(ListedContainer {
             item,
             is_role_unproven: true,
+            unproven_parent: None,
         });
     }
     let Some(held) = held else {
@@ -68,6 +102,7 @@ pub(in crate::sync) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
         return Ok(ListedContainer {
             item,
             is_role_unproven: claim.is_some(),
+            unproven_parent: None,
         });
     };
     let has_listed_name =
@@ -114,9 +149,11 @@ pub(in crate::sync) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
     if held.system_slot.is_none() {
         save_container_role_claim(tx, &listed.id, claim)?;
     }
+    let unproven_parent = hold_to_signed_place(tx, &mut item, listed)?;
     Ok(ListedContainer {
         item,
         is_role_unproven: claim.is_some(),
+        unproven_parent,
     })
 }
 
@@ -237,7 +274,8 @@ impl ProjectionTarget {
 }
 
 /// Keeps a projection that was read earlier only if it holds the name of
-/// `container_id`. Its signed head then also settles what a listing claimed.
+/// `container_id`. Its signed head then also settles what a listing claimed. A copy
+/// that does not confirm the listed place can be older than the listing.
 pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     storage: &mut S,
     held: Option<Value>,
@@ -252,10 +290,11 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
         return Ok(None);
     };
     confirm_signed_container(storage, state, now_iso)?;
-    Ok(Some(projection))
+    let is_outdated = owes_place_read(storage, container_id, document_id)?;
+    Ok((!is_outdated).then_some(projection))
 }
 
-/// Takes a folder's role and name document from the state of a verified bundle.
+/// Takes a folder's place, role and name document from the state of a verified bundle.
 /// If that takes a role away, so is the unsent work that relied on it.
 pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
     storage: &mut S,

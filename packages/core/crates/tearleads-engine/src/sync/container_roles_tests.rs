@@ -229,12 +229,18 @@ fn a_listing_neither_takes_nor_changes_a_role_that_is_held() {
 }
 
 #[test]
-fn a_listing_moves_an_ordinary_folder_but_no_system_folder() {
-    for (slot, parent) in [(None, "shared"), (Some(TRASH), "root")] {
+fn a_listing_moves_a_folder_only_until_its_signed_head_is_read() {
+    for (slot, is_head_read, parent) in [
+        (None, false, "shared"),
+        (None, true, "root"),
+        (Some(TRASH), true, "root"),
+    ] {
         let mut db = open_db();
         seed_container(&mut db, "shared", "org-1", Some("root"), true);
         let _ = list(&mut db, slot, "meta-signed");
-        confirm_root(&mut db, slot);
+        if is_head_read {
+            confirm_root(&mut db, slot);
+        }
         let _ = list_under(&mut db, "shared", listed(slot, "meta-signed"));
         let held = folder(&mut db);
         assert_eq!(held.parent_id.as_deref(), Some(parent));

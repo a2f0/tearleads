@@ -42,6 +42,17 @@ Part of the [protocol specification](../protocol-specification.md)
   the folder's name. Only the binding of folder and document is signed: a rename
   is an update inside that document and needs no new manifest.
 
+  A listing also **MUST NOT** move a folder whose signed parent the client has
+  verified. If it lists the folder under another parent, the client **MUST**
+  leave the folder in its signed place and owe a read of its manifest, and move
+  it once a verified manifest names the new parent. The read stays owed while
+  the newest verified manifest does not name the listed parent, unless a later
+  listing agrees with that manifest. A folder that is new to the client is shown
+  where it is listed until its first manifest arrives. A folder that the user is
+  creating or moving stays where the user put it until that has settled.
+  While the read is owed, a permanent deletion **MUST** leave out the folder and
+  all that is in it.
+
   If a verified manifest takes away a role that the client had stored, the
   client **MUST NOT** encrypt or send anything that was queued for the folder
   because of that role. A queued move is undone and shown with the code

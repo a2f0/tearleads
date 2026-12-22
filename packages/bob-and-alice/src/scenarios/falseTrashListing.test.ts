@@ -55,14 +55,15 @@ interface FolderListings {
   }[];
 }
 
-/** Lists `folder` to `device` below `to` instead of `from`. */
+/** Lists `folder` to `device` below `to` as well. Returns how often it did so. */
 function listFolderIn(
   device: Device,
   folder: Folder,
   from: Folder,
   to: Folder,
-) {
+): () => number {
   let listed: { id: string; parentId: string | null } | undefined;
+  let lies = 0;
   device.transport.rewriteResponses(
     ({ path }) => path === FOLDER_LISTINGS,
     (body) => {
@@ -75,41 +76,61 @@ function listFolderIn(
         if (!page?.items) continue;
         if (laneId === `parent:${from.id}`)
           page.items = page.items.filter(({ id }) => id !== folder.id);
-        if (laneId === `parent:${to.id}` && listed) page.items.push(listed);
+        if (laneId === `parent:${to.id}` && listed) {
+          page.items.push(listed);
+          lies += 1;
+        }
       }
       return body;
     },
   );
+  return () => lies;
 }
 
-test("a server that lists a folder in Trash cannot have its documents purged", async () => {
+// The phone has never seen the folder before, so it can show it in Trash until it
+// has read the folder's signed head. The listing is repeated after that.
+test("a folder that the server lists in Trash is shown where it is signed", async () => {
   const setup = await setUpTrash();
   const { alice, home, laptop, trash, world } = setup;
   const document = await world.createDocument(alice, home, "never trashed");
   const phone = await world.newDevice(alice);
-  listFolderIn(phone, home, world.root(alice), trash);
+  const lies = listFolderIn(phone, home, world.root(alice), trash);
   await phone.holdFolder(trash.id);
   const tree = await phone.tree();
   const shownParent = () =>
     tree.getSnapshot().nodes.find(({ id }) => id === home.id)?.parentId;
   await until(async () => {
     await tree.refresh();
-    await phone.sdk.containerContents.discoverContainerDocuments(home.id);
-    const held = await phone.sdk.documents.findLocalIdByDocumentId(
-      document.documentId,
-    );
-    return held !== null && shownParent() === trash.id;
-  }, "the phone to show the folder in Trash");
+    return lies() > 0 && shownParent() === world.root(alice).id;
+  }, "the phone to show the folder where it is signed");
   await phone.idle();
-  expect(shownParent()).toBe(trash.id);
+  const before = lies();
+  await until(async () => {
+    await tree.refresh();
+    return lies() > before;
+  }, "the server to list the folder in Trash again");
+  await phone.idle();
+  expect(shownParent()).toBe(world.root(alice).id);
 
-  expect(await requestsOf(phone, () => tree.emptyTrash(trash.id))).toEqual({
-    requests: [HEAD_READ],
-    result: false,
-  });
+  await tree.emptyTrash(trash.id);
   expect(await readText(laptop, world.documentRef(document))).toBe(
     "never trashed",
   );
+}, 240_000);
+
+// The other device moves the folder for real, which one read of its head shows.
+test("a folder that was moved is shown in its new place", async () => {
+  const { alice, home, trash, world } = await setUpTrash();
+  const phone = await world.newDevice(alice);
+  await phone.holdFolder(home.id);
+  await phone.idle();
+  await world.moveFolder(alice, home, trash);
+  const tree = await phone.tree();
+  await until(async () => {
+    await tree.refresh();
+    const node = tree.getSnapshot().nodes.find(({ id }) => id === home.id);
+    return node?.parentId === trash.id;
+  }, "the phone to show the folder in Trash");
 }, 240_000);
 
 /**

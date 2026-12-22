@@ -198,7 +198,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             && get_local_intent(tx, LocalIntentLane::ContainerCreate, &listed.id)?
                 .is_some_and(|i| !matches!(i.sync_status, LocalIntentSyncStatus::Synced));
         let accepted = accept_listed_container(tx, listed, existing.as_ref(), has_unsynced_create)?;
-        let (item, is_role_unproven) = (&accepted.item, accepted.is_role_unproven);
+        let (item, is_unproven) = (&accepted.item, accepted.is_unproven());
         let is_paused_org = opts.paused_org_ids.contains(&item.organization_id);
         if !is_paused_org {
             buf.woken_creates |=
@@ -216,7 +216,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             }
         });
         let was_held_and_synced = existing.as_ref().is_some_and(|e| {
-            !is_role_unproven
+            !is_unproven
                 && e.server_created_at.is_some()
                 && e.metadata_document_id.is_some()
                 && e.organization_id == item.organization_id
@@ -268,7 +268,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
             buf.child_crawls.push(item.id.clone());
         }
         if !item.metadata_document_id.is_empty()
-            && (owe_listed_metadata_read(tx, item, opts.now_iso)? || is_role_unproven)
+            && (owe_listed_metadata_read(tx, &accepted, opts.now_iso)? || is_unproven)
         {
             buf.metadata_syncs
                 .push((item.id.clone(), item.metadata_document_id.clone()));

@@ -1,13 +1,21 @@
 //! What was never sent goes with the folder around it that was, and what was never
-//! saved stays in a note that is in another folder as well.
+//! saved stays in a note that is in another folder as well. A folder that is being
+//! moved keeps what is in it, before the server or this device knows the signed move.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::RefCell;
 
 use serde_json::{Value, json};
+use tearleads_client::repos::container_reconcile::{
+    ContainerMetadataRevalidation, request_container_metadata_revalidation,
+};
+use tearleads_client::repos::containers::{get_container, upsert_container};
+use tearleads_client::repos::typed_places::save_signed_place;
 
-use crate::tests_intent_replay_extra::upsert_synced_ctr;
+use crate::host_bridge::HostStoragePort;
+use crate::session_state::WasmEngineState;
+use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED};
 use crate::tests_live_sync_fixtures::call_ok;
 use crate::tests_remote_purge::{CHILD, KEEP, PARENT, PurgeMock, SHARED, TRASH};
@@ -16,6 +24,49 @@ use crate::tests_remote_purge_meanwhile::run_with_an_edit;
 use crate::tests_remote_purge_placement::{
     HOME, SIGNED_TRASH, engine_with_trash_tree, run_purge, serving, signed_with,
 };
+
+/// The user moves `folder` to `target`, which is not sent yet.
+pub(crate) fn move_folder_here(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    folder: &str,
+    target: &str,
+) {
+    let saved_sync = state.sync.take();
+    let input = json!({ "containerId": folder, "targetParentId": target });
+    let _ = call_ok(host, state, "moveContainer", &input);
+    state.sync = saved_sync;
+}
+
+/// A listing shows `folder` in `HOME`. The newest signed head that was read has it in the
+/// Trash, and is to be read again.
+fn list_at_home(host: &NativeCallbackHost, folder: &str) {
+    let mut storage = HostStoragePort::new(host);
+    let document_id = format!("meta-{folder}");
+    let mut held = get_container(&mut storage, folder).unwrap().unwrap();
+    held.metadata_document_id = Some(document_id.clone());
+    upsert_container(&mut storage, &held).unwrap();
+    save_signed_place(&mut storage, folder, Some(TRASH), "[]").unwrap();
+    let owed = ContainerMetadataRevalidation {
+        document_id,
+        advertised_update_count: 1,
+        revision: format!("1:{HOME}"),
+        requested_at: "2026-04-07T00:00:00.000Z".to_owned(),
+    };
+    request_container_metadata_revalidation(&mut storage, &owed).unwrap();
+}
+
+#[test]
+fn a_folder_that_a_listing_shows_as_restored_during_a_run_keeps_what_is_left_in_it() {
+    let mut trash = LargeTrash::with(0, 3);
+    let (data, ops) = run_with_an_edit(&mut trash, "/purge", |host, _| {
+        list_at_home(host, PARENT);
+    });
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    assert_eq!(data["purgedDocumentCount"], 1);
+    assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
+    assert!(trash.is_shown("b-doomed-001") && trash.has_folder(CHILD));
+}
 
 #[test]
 fn an_unsent_document_goes_from_a_folder_in_a_folder_that_were_never_sent() {
@@ -41,7 +92,7 @@ fn an_unsent_document_stays_in_its_folder_restored_while_the_server_deletes_the_
     let mut trash = LargeTrash::with(0, 1);
     save_in(&trash.host, &mut trash.state, CHILD, "a-unsent", None);
     let (data, ops) = run_with_an_edit(&mut trash, "/purge", |host, state| {
-        upsert_synced_ctr(host, state, CHILD, Some(HOME), "Child", None);
+        move_folder_here(host, state, CHILD, HOME);
     });
     assert_eq!(data["purgedDocumentCount"], 1, "{ops:?}");
     assert!(trash.is_shown("a-unsent") && trash.has_folder(CHILD));
