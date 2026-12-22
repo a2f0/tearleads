@@ -220,6 +220,9 @@ deletion is tried again in a later round.
 
 These files stay on the device until log-out:
 
+- Files that were in the queue when a [backup](../backup-and-restore.md) was
+  restored. The restore empties the queue, because the history of a restored note
+  can need them.
 - Files that were attached or recovered on this device
   (`blob-local-<sha256>`), when somebody else purges their document or its
   duplicate is adopted. The history of any document with the same file finds it
