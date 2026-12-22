@@ -384,12 +384,16 @@ pub(crate) fn build_folder_with_note_and_metadata(
     );
     let path = above.iter().map(|(_, folder)| *folder).chain([&ctr]);
     let mut folder = projection_batch(org_id, &path.collect::<Vec<_>>());
-    if let Some(meta_bundles) = meta.projection["bundles"].as_object() {
-        let bundles = folder["bundles"].as_object_mut().unwrap();
-        for (hash, bundle) in meta_bundles {
-            bundles.insert(hash.clone(), bundle.clone());
-        }
-    }
-    folder["results"][0]["metadataDocument"] = meta.projection["results"][0]["projection"].clone();
+    add_metadata_document(&mut folder, &meta.projection);
     (folder, note)
+}
+
+/// Adds the document that holds a folder's name, as its own batch serves it, to the
+/// batch of the folder.
+pub(crate) fn add_metadata_document(folder: &mut Value, document: &Value) {
+    let bundles = folder["bundles"].as_object_mut().unwrap();
+    for (hash, bundle) in document["bundles"].as_object().unwrap() {
+        bundles.insert(hash.clone(), bundle.clone());
+    }
+    folder["results"][0]["metadataDocument"] = document["results"][0]["projection"].clone();
 }

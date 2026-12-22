@@ -19,7 +19,7 @@ use crate::WasmEngineState;
 use crate::host_bridge::{EngineHostCallbacks as _, HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{
-    build_container_fixture, build_container_fixture_impl, projection_batch,
+    add_metadata_document, build_container_fixture, build_container_fixture_impl, projection_batch,
 };
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{
@@ -44,7 +44,7 @@ pub(crate) struct Server {
     /// The verified projection batch of each folder it serves. It refuses to
     /// show any other.
     pub(crate) folders: BTreeMap<String, Value>,
-    /// The same for the documents that hold the names of folders.
+    /// The batch of the document that holds the name of each of these folders.
     pub(crate) names: BTreeMap<String, Value>,
     /// Its answer to a move, and to a question about a folder it does not serve.
     pub(crate) refusal: Value,
@@ -74,12 +74,6 @@ impl Server {
         if path.ends_with("/containers/parent-lanes/query") {
             return (200, self.listing(body));
         }
-        if path.ends_with("/documents/writer-projections/query")
-            && let [id] = body["documentIds"].as_array().unwrap().as_slice()
-            && let Some(batch) = self.names.get(id.as_str().unwrap())
-        {
-            return (200, batch.clone());
-        }
         if let Some(id) = path.strip_prefix("/documents/")
             && let Some(id) = id.strip_suffix("/sync")
         {
@@ -100,11 +94,17 @@ impl Server {
     fn projections(&self, body: &Value) -> (u16, Value) {
         let mut all = Value::Null;
         for id in body["containerIds"].as_array().unwrap() {
-            let Some(batch) = self.folders.get(id.as_str().unwrap()) else {
+            let id = id.as_str().unwrap();
+            let Some(mut batch) = self.folders.get(id).cloned() else {
                 return (403, self.refusal.clone());
             };
+            if body["includeMetadataDocument"] == json!(true)
+                && let Some(name) = self.names.get(id)
+            {
+                add_metadata_document(&mut batch, name);
+            }
             if all.is_null() {
-                all = batch.clone();
+                all = batch;
                 continue;
             }
             for (hash, bundle) in batch["bundles"].as_object().unwrap() {
@@ -260,7 +260,8 @@ impl World {
                 &name_id,
                 &self.actor,
             );
-            let _ = self.server.names.insert(name_id, name.projection);
+            let name = name.projection;
+            let _ = self.server.names.insert((*folder).to_owned(), name);
             made.push(next);
             let path: Vec<_> = [&self.root].into_iter().chain(&made).collect();
             let batch = projection_batch(ORG_ID, &path);
