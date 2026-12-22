@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_client::repos::intents::{
     CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentSyncStatus, upsert_local_intent,
@@ -167,4 +168,33 @@ fn a_folder_outlives_its_old_place_until_its_signed_head_is_read() {
         let _ = world.run();
         assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
     }
+}
+
+/// The server can give another folder the same name document. A read of that one settles
+/// what is stored about the document, while the place of `FOLDER` is still in doubt.
+#[test]
+fn every_start_asks_for_a_folder_whose_place_is_in_doubt() {
+    let mut world = World::new();
+    was_signed_in(&world, FOLDER, DEST);
+    let _ = world.list_in(ELSEWHERE, vec![listed(FOLDER, ELSEWHERE, "admin")]);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
+    let mut storage = HostStoragePort::new(world.host());
+    for sql in [
+        "DELETE FROM container_metadata_revalidations",
+        "UPDATE documents SET snapshot_end_version='AA==',sync_failure_code='sync_failed'",
+    ] {
+        let bindings = Vec::new();
+        let _ = storage
+            .exec(&SqlQuery {
+                sql: sql.to_owned(),
+                bindings,
+            })
+            .unwrap();
+    }
+
+    world.serve_in_each_other(&[ELSEWHERE, FOLDER]);
+    world.relaunch();
+    let _ = world.run();
+
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
 }

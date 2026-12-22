@@ -71,11 +71,12 @@ pub fn find_listed_place<S: StoragePort + ?Sized>(
     Ok(found.map(|(_, parent_id)| parent_id))
 }
 
-/// Every folder that was listed outside its signed place, with the listed parent.
+/// Every folder that was listed outside its signed place, with the listed parent. One whose
+/// listed parent has been removed since is left out.
 pub(super) fn list_listed_places<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<StringMap<Option<String>>, RepoError> {
-    let sql = "SELECT id,parent_id FROM container_listed_places";
+    let sql = "SELECT id,parent_id FROM container_listed_places l WHERE NOT EXISTS(SELECT 1 FROM container_hydration_tombstones t WHERE t.container_id=l.parent_id)";
     Ok(StringMap::from_iter(read_places(
         storage, LISTED, sql, None,
     )?))

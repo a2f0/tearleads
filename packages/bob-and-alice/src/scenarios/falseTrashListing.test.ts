@@ -55,7 +55,7 @@ interface FolderListings {
   }[];
 }
 
-/** Lists `folder` to `device` below `to` as well. Returns how often it did so. */
+/** Lists `folder` to `device` below `to` instead of `from`. Returns how often it did so. */
 function listFolderIn(
   device: Device,
   folder: Folder,

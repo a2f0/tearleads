@@ -261,24 +261,28 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Asks for the names that were never read, and for those of folders whose
-    /// listed role no signed head settled before the last session ended. Those
-    /// come first, and also if an earlier read failed: until the role is settled,
-    /// the account gets no folder for it.
+    /// Asks for the names that were never read, and for those of folders whose listed
+    /// role or place no signed head settled before the last session ended. Those come
+    /// first, and also if an earlier read failed: until then, the account gets no folder
+    /// for the role, and a folder in doubt cannot be deleted for good.
     fn enqueue_unhydrated_container_metadata<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
         let Ok(meta_res) = storage.exec(&SqlQuery {
-            sql: r#"SELECT c.id, c.metadata_document_id
+            sql: r#"WITH claimed(id) AS (
+                      SELECT container_id FROM "container_role_claims"
+                      UNION SELECT id FROM "container_listed_places"
+                    )
+                    SELECT c.id, c.metadata_document_id
                     FROM "containers" c
                     LEFT JOIN "documents" d
                       ON d.app_kind = ?1 AND d.local_id = c.id
-                    LEFT JOIN "container_role_claims" r ON r.container_id = c.id
+                    LEFT JOIN claimed r ON r.id = c.id
                     WHERE c.metadata_document_id IS NOT NULL
                       AND c.metadata_document_id <> ''
                       AND (d.local_id IS NULL OR COALESCE(d.snapshot_end_version, '') = ''
-                           OR r.container_id IS NOT NULL)
+                           OR r.id IS NOT NULL)
                       AND (d.sync_failure_code IS NULL OR d.sync_failure_code = ''
-                           OR r.container_id IS NOT NULL)
-                    ORDER BY r.container_id IS NULL ASC, c.id ASC
+                           OR r.id IS NOT NULL)
+                    ORDER BY r.id IS NULL ASC, c.id ASC
                     LIMIT ?2"#
                 .to_owned(),
             bindings: vec![

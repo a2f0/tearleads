@@ -111,3 +111,5 @@ but
 [`settle_listed_document_read`](../../../packages/core/crates/tearleads-engine/src/sync/listing_reads.rs)
 settles it only once `container_listed_places` no longer names the folder: the
 verified head names the listed parent, or a later listing agrees with that head.
+Until then every start asks for the folder again, even if a read of another folder
+with the same name document has settled the debt.

@@ -177,6 +177,27 @@ fn quarantine_cascades_moves_entirely_inside_removed_subtree_and_explicit_roots(
     assert!(get_container(&mut db, "external").unwrap().is_none());
 }
 
+/// Somebody has moved the folder "moved" from "old" to "new", as a listing said. Its signed
+/// head was not read yet. This device shows it in `shown_in`.
+fn open_moved_db(shown_in: &str) -> NativeSqliteConnection {
+    let mut db = open_db();
+    seed_folders(
+        &mut db,
+        &[
+            ("root", None, true),
+            ("old", Some("root"), true),
+            ("new", Some("root"), true),
+            ("chosen", Some("root"), true),
+            ("moved", Some(shown_in), true),
+            ("inside", Some("moved"), true),
+        ],
+    );
+    save_signed_place(&mut db, "moved", Some("old"), "[]").unwrap();
+    let signed = compare_listed_place(&mut db, "moved", Some("new")).unwrap();
+    assert_eq!(signed, Some(Some("old".to_owned())));
+    db
+}
+
 /// Somebody moved the folder out before the one around it was removed. Its signed head was
 /// not read yet, and nothing lists it a second time.
 #[test]
@@ -188,22 +209,7 @@ fn quarantine_leaves_a_folder_that_was_listed_outside_the_removed_ones() {
         (&["old", "chosen", "new"], true, false),
         (&["old", "moved"], false, false),
     ] {
-        let mut db = open_db();
-        let shown_in = if is_user_moving_it { "chosen" } else { "old" };
-        seed_folders(
-            &mut db,
-            &[
-                ("root", None, true),
-                ("old", Some("root"), true),
-                ("new", Some("root"), true),
-                ("chosen", Some("root"), true),
-                ("moved", Some(shown_in), true),
-                ("inside", Some("moved"), true),
-            ],
-        );
-        save_signed_place(&mut db, "moved", Some("old"), "[]").unwrap();
-        let signed = compare_listed_place(&mut db, "moved", Some("new")).unwrap();
-        assert_eq!(signed, Some(Some("old".to_owned())));
+        let mut db = open_moved_db(if is_user_moving_it { "chosen" } else { "old" });
         if is_user_moving_it {
             let (status, hold) = (LocalIntentSyncStatus::Pending, LocalIntentHold::None);
             seed_move(&mut db, "moved", "chosen", "old", status, hold);
@@ -221,20 +227,27 @@ fn quarantine_leaves_a_folder_that_was_listed_outside_the_removed_ones() {
     }
 }
 
+/// The server can remove them one after the other.
+#[test]
+fn quarantine_takes_a_moved_folder_once_both_its_places_are_gone() {
+    for order in [["old", "new"], ["new", "old"]] {
+        let mut db = open_moved_db("old");
+        for (step, removed) in order.into_iter().enumerate() {
+            let _ = quarantine_containers_discovery(&mut db, &[(removed, T1)]).unwrap();
+            for id in ["moved", "inside"] {
+                let is_held = get_container(&mut db, id).unwrap().is_some();
+                assert_eq!(is_held, step == 0, "{id} without {removed} of {order:?}");
+                let is_fenced = get_container_tombstone(&mut db, id).unwrap().is_some();
+                assert_eq!(is_fenced, step == 1, "{id}");
+            }
+        }
+    }
+}
+
 /// Nothing would settle the doubt any more, and what is in doubt cannot be deleted for good.
 #[test]
 fn quarantine_leaves_no_doubt_about_what_was_in_a_removed_folder() {
-    let mut db = open_db();
-    seed_folders(
-        &mut db,
-        &[
-            ("old", None, true),
-            ("moved", Some("old"), true),
-            ("inside", Some("moved"), true),
-        ],
-    );
-    save_signed_place(&mut db, "moved", Some("old"), "[]").unwrap();
-    let _ = compare_listed_place(&mut db, "moved", Some("new")).unwrap();
+    let mut db = open_moved_db("old");
     assert!(list_folders_in_doubt(&mut db).unwrap().contains("inside"));
 
     let preserved = StringSet::from_iter(["inside".to_owned()]);

@@ -89,12 +89,18 @@ fn collect_quarantine_entries<'a, S: StoragePort + ?Sized>(
             continue;
         }
         entries.push((root_id.to_owned(), updated_at));
+        // A folder that has outlived its signed place is in the listed one.
         let res = exec_sql(
             tx,
             r#"WITH RECURSIVE subtree(id, fenced_by) AS (
                  SELECT ?1, NULL
                  UNION
                  SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
+                 UNION
+                 SELECT c.id, s.id FROM subtree s
+                   JOIN "container_listed_places" l ON l.parent_id = s.id
+                   JOIN "containers" c ON c.id = l.id
+                   JOIN "container_hydration_tombstones" t ON t.container_id = c.parent_id
                )
                SELECT id, fenced_by FROM subtree"#,
             vec![SqlValue::Text(root_id.to_owned())],
