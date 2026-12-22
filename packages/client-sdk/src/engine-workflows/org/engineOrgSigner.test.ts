@@ -19,10 +19,11 @@ const deviceFingerprint = await toFingerprint(device.signingPublicKey);
 
 function enrollmentOf(
   status: EngineDeviceEnrollmentSummary["status"],
+  chainVersion = 2,
 ): EngineDeviceEnrollmentSummary {
   return {
     chainStateHash: "c".repeat(64),
-    chainVersion: 2,
+    chainVersion,
     deviceId: "laptop-1",
     encapsulationPublicKey: "",
     identityTrustDomain: API,
@@ -76,8 +77,8 @@ describe("resolveEngineOrgSigner", () => {
     }
   });
 
-  test("the root key signs only where no device is enrolled", async () => {
-    for (const enrollment of [null, enrollmentOf("pending")]) {
+  test("the root key signs only where no device was ever enrolled", async () => {
+    for (const enrollment of [null, enrollmentOf("pending", 0)]) {
       expect(await resolveWith(enrollment, root)).toMatchObject({
         deviceId: null,
         fingerprint: rootFingerprint,
@@ -89,6 +90,10 @@ describe("resolveEngineOrgSigner", () => {
   test("the root key does not stand in for a removed device or a failed lookup", async () => {
     await expect(resolveWith(enrollmentOf("removed"), root)).rejects.toThrow(
       "This device was removed",
+    );
+    // The enrollment that takes the place of a removed device is not finished.
+    await expect(resolveWith(enrollmentOf("pending"), root)).rejects.toThrow(
+      "This device is not enrolled yet",
     );
     const input = {
       apiBaseUrl: API,
@@ -308,10 +313,15 @@ describe("a commit that the root key left unfinished", () => {
     ]);
   });
 
-  test("can be abandoned but not sent from a removed device", async () => {
-    const { abandon, retry, used } = actionsOn("removed");
-    await expect(retry("org-1")).rejects.toThrow("This device was removed");
-    expect(await abandon()).toBe(true);
-    expect(used).toEqual([`abandon:${rootFingerprint}`]);
-  });
+  for (const [status, reason] of [
+    ["removed", "This device was removed"],
+    ["pending", "This device is not enrolled yet"],
+  ] as const) {
+    test(`can be abandoned but not sent while the device is ${status}`, async () => {
+      const { abandon, retry, used } = actionsOn(status);
+      await expect(retry("org-1")).rejects.toThrow(reason);
+      expect(await abandon()).toBe(true);
+      expect(used).toEqual([`abandon:${rootFingerprint}`]);
+    });
+  }
 });
