@@ -12,6 +12,7 @@ import { CONTAINER_MOVE_REPLAY_NEGATIVE_CONTROLS } from "./protocolContainerMove
 import { CONTENT_KEY_COMMITMENT_NEGATIVE_CONTROLS } from "./protocolContentKeyCommitmentNegativeControls";
 import { CONTENT_WRITE_NEGATIVE_CONTROLS } from "./protocolContentWriteNegativeControls";
 import { DEFERRED_TAIL_NEGATIVE_CONTROLS } from "./protocolDeferredTailNegativeControls";
+import { DIRECT_GRANT_KEY_CURRENCY_NEGATIVE_CONTROLS } from "./protocolDirectGrantKeyCurrencyNegativeControls";
 import { DISCOVERY_LANE_NEGATIVE_CONTROLS } from "./protocolDiscoveryLaneNegativeControls";
 import { DOCUMENT_ADOPTION_NEGATIVE_CONTROLS } from "./protocolDocumentAdoptionNegativeControls";
 import { DOCUMENT_KEYRING_NEGATIVE_CONTROLS } from "./protocolDocumentKeyringNegativeControls";
@@ -57,6 +58,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...ANCESTOR_RECOVERY_NEGATIVE_CONTROLS,
   ...PURGE_SCOPE_NEGATIVE_CONTROLS,
   ...SESSION_RETRY_NEGATIVE_CONTROLS,
+  ...DIRECT_GRANT_KEY_CURRENCY_NEGATIVE_CONTROLS,
   ...SIGNED_CONTAINER_DELETION_NEGATIVE_CONTROLS,
   ...STAGE_PROMOTION_NEGATIVE_CONTROLS,
   ...SYNC_HTTP_SLOT_NEGATIVE_CONTROLS,

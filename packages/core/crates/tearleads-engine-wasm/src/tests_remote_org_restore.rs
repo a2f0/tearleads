@@ -11,7 +11,6 @@ use tearleads_client::repos::org_ops::{
 use tearleads_proto::engine::v1::{RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest};
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
-use crate::commands_remote_org_parse::parse_extended_org_workflow_spec;
 use crate::host_bridge::HostStoragePort;
 use crate::proto_remote_org::decode_remote_org_workflow_request;
 use crate::session_state::WasmEngineState;
@@ -301,50 +300,5 @@ fn complete_native_restore_rejects_mismatched_session_user() {
             .unwrap()
             .is_some(),
         "mismatched session user must not remove another user's attempt"
-    );
-}
-
-#[test]
-fn non_finalize_create_org_rejects_restore_with_replaces_org_id() {
-    let mut bad_proto = RemoteOrgWorkflowRequest::default();
-    bad_proto.set_operation(RemoteOrgWorkflowOperation::CreateOrganization);
-    bad_proto.finalize_replacement = false;
-    bad_proto.native_subscription_restore = true;
-    bad_proto.user_id = Some(TEST_USER_ID.to_owned());
-    bad_proto.organization_id = Some("org-restored".to_owned());
-    bad_proto.root_container_id = Some("root-restored".to_owned());
-    bad_proto.request_body_json = Some("{}".to_owned());
-    bad_proto.replaces_organization_id = Some("org-purged".to_owned());
-    let proto_err = decode_remote_org_workflow_request(&bad_proto)
-        .err()
-        .expect("non-finalize proto createOrganization must reject combining flags");
-    assert!(
-        proto_err
-            .message
-            .contains("nativeSubscriptionRestore cannot be combined"),
-        "unexpected proto error: {}",
-        proto_err.message
-    );
-
-    let json_err = parse_extended_org_workflow_spec(
-        "createOrganization",
-        &json!({
-            "finalizeReplacement": false,
-            "nativeSubscriptionRestore": true,
-            "userId": TEST_USER_ID,
-            "organizationId": "org-restored",
-            "rootContainerId": "root-restored",
-            "requestBody": {},
-            "replacesOrganizationId": "org-purged",
-        }),
-    )
-    .err()
-    .expect("non-finalize createOrganization must reject combining flags");
-    assert!(
-        json_err
-            .1
-            .contains("nativeSubscriptionRestore cannot be combined"),
-        "unexpected json error: {}",
-        json_err.1
     );
 }

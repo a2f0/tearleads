@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use serde_json::json;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::hex_lower;
@@ -15,7 +16,7 @@ use tearleads_proto::engine::v1::{
 };
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
-use crate::commands_remote_org_parse::LeaveOrgPayload;
+use crate::commands_remote_org_parse::{LeaveOrgPayload, parse_extended_org_workflow_spec};
 use crate::proto_remote_org::{DecodedRemoteOrgWorkflow, decode_remote_org_workflow_request};
 use crate::tests_remote_container_proto::{HEX64_A, HEX64_B};
 
@@ -162,44 +163,7 @@ fn org_decoder_preserves_sync_usage_deletions_journal_and_membership_fields() {
 }
 
 #[test]
-fn org_decoder_preserves_create_finalize_provision_and_leave_modes() {
-    let OrgWorkflowSpec::CreateOrganization {
-        user_id,
-        organization_id,
-        root_container_id,
-        request_body,
-        creation_intent,
-        replaces_organization_id,
-        replacement_signer_public_key,
-        ..
-    } = decode_spec(&org_req(
-        RemoteOrgWorkflowOperation::CreateOrganization,
-        |r| {
-            r.user_id = Some("u-1".to_owned());
-            r.organization_id = Some("org-new".to_owned());
-            r.root_container_id = Some("rc-1".to_owned());
-            r.request_body_json = Some(r#"{"name":"Acme"}"#.to_owned());
-            r.creation_intent = Some("personal".to_owned());
-            r.replaces_organization_id = Some("org-old".to_owned());
-            r.replacement_signer_public_key = Some(vec![7; 4]);
-        },
-    ))
-    else {
-        panic!("expected CreateOrganization");
-    };
-    assert_eq!(
-        (
-            user_id.as_str(),
-            organization_id.as_str(),
-            root_container_id.as_str()
-        ),
-        ("u-1", "org-new", "rc-1")
-    );
-    assert_eq!(request_body["name"], "Acme");
-    assert_eq!(creation_intent.as_deref(), Some("personal"));
-    assert_eq!(replaces_organization_id.as_deref(), Some("org-old"));
-    assert_eq!(replacement_signer_public_key.as_deref(), Some(&[7; 4][..]));
-
+fn org_decoder_preserves_finalize_and_provision_modes() {
     let OrgWorkflowSpec::FinalizeOrganizationReplacement {
         replaces_organization_id,
         user_id,
@@ -274,17 +238,6 @@ fn org_decoder_preserves_all_leave_and_profile_modes() {
     };
     assert_eq!(organization_id, "org-1");
     assert!(matches!(payload, LeaveOrgPayload::Withdraw));
-
-    let OrgWorkflowSpec::LeaveOrganization { payload, .. } = decode_spec(&org_req(
-        RemoteOrgWorkflowOperation::LeaveOrganization,
-        |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.leave_request_json = Some(r#"{"kind":"leave"}"#.to_owned());
-        },
-    )) else {
-        panic!("expected LeaveOrganization pre-signed");
-    };
-    assert!(matches!(payload, LeaveOrgPayload::PreSigned(ref v) if v["kind"] == "leave"));
 
     let OrgWorkflowSpec::LeaveOrganization { payload, .. } = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::LeaveOrganization,
@@ -377,10 +330,7 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
         principal_type,
         principal_id,
         pinned_state_hash,
-        grant,
-        known_current_state,
         signers,
-        stage_id,
     } = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::LoadPolicyHistory,
         |r| {
@@ -388,10 +338,7 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
             r.principal_type = Some("group".to_owned());
             r.principal_id = Some("grp-1".to_owned());
             r.pinned_state_hash = Some(HEX64_A.to_owned());
-            r.grant = Some("grant-tok".to_owned());
-            r.known_current_state_json = Some(r#"{"version":1}"#.to_owned());
             r.policy_signers = vec![policy_signer];
-            r.stage_id = Some("stage-1".to_owned());
         },
     ))
     else {
@@ -406,11 +353,8 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
         ("org-1", "group", "grp-1")
     );
     assert_eq!(pinned_state_hash.as_deref(), Some(HEX64_A));
-    assert_eq!(grant.as_deref(), Some("grant-tok"));
-    assert_eq!(known_current_state.unwrap()["version"], 1);
     assert_eq!(signers.len(), 1);
     assert_eq!(signers[0].signing_key_fingerprint, signer_fp);
-    assert_eq!(stage_id.as_deref(), Some("stage-1"));
 
     let OrgWorkflowSpec::ImportVerifiedUser {
         organization_id,
@@ -448,4 +392,34 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
         Some(HEX64_B)
     );
     assert_eq!(expected_bundle_fingerprint.as_deref(), Some(HEX64_A));
+}
+
+#[test]
+fn create_organization_creates_nothing() {
+    let mut proto = RemoteOrgWorkflowRequest::default();
+    proto.set_operation(RemoteOrgWorkflowOperation::CreateOrganization);
+    proto.user_id = Some("u-1".to_owned());
+    proto.replaces_organization_id = Some("org-purged".to_owned());
+    let proto_err = decode_remote_org_workflow_request(&proto)
+        .err()
+        .expect("only a replacement or a store restore can be finished");
+    assert!(
+        proto_err.message.contains("requires 'finalizeReplacement'"),
+        "unexpected proto error: {}",
+        proto_err.message
+    );
+    proto.finalize_replacement = true;
+    assert!(decode_remote_org_workflow_request(&proto).is_ok());
+
+    let json_err = parse_extended_org_workflow_spec(
+        "createOrganization",
+        &json!({ "userId": "u-1", "replacesOrganizationId": "org-purged" }),
+    )
+    .err()
+    .expect("only a replacement or a store restore can be finished");
+    assert!(
+        json_err.1.contains("requires 'finalizeReplacement'"),
+        "unexpected json error: {}",
+        json_err.1
+    );
 }

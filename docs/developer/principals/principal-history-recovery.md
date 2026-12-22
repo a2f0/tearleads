@@ -287,15 +287,11 @@ This primitive returns verified public history, not a current policy or an
 admitted application checkpoint. Its caller must bind the source heads and any
 external authority to verified organization directory payloads, select needed
 citations and genesis through inclusion proofs, and check durable local pins.
-The public
-[`fetch_and_verify_projection_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
-workflow performs these binding and selection checks: organization and genesis
-first, signed directory payloads, strict Admins histories, then dependent group
-histories. It selects citations in batches of at most 128 proofs with a separate
-checkpoint proof. It replays only the affected principal once when a selected
-disposable proof is lost. A source behind a newer durable pin needs a verified
-prefix extending that pin; otherwise recovery reports unavailable evidence and
-leaves the pin intact.
+In the engine,
+[`PolicyHistoryPageReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs)
+does this for a page of an organization's history: the organization first, then
+the signed directory payloads of the page, then Admins, then the groups that
+depend on it. It fetches only what the device does not hold already.
 
 Container and document projection responses carry exact signed heads and scoped
 history grants, plus only the directory payloads needed to bind those heads.

@@ -9,8 +9,7 @@ use tearleads_engine::admin::http::AdminHttpClient;
 #[cfg(feature = "billing")]
 use tearleads_engine::admin::org_create::remove_native_restore_provisioning_attempt;
 use tearleads_engine::admin::org_create::{
-    CreateOrganizationOutcome, CreateOrganizationResponse, CreateOrganizationSubmitRequest,
-    finalize_organization_replacement, submit_organization_creation,
+    CreateOrganizationResponse, finalize_organization_replacement,
 };
 use tearleads_engine::admin::org_grants::{
     OrganizationMembership, file_organization_leave_request, list_organization_memberships,
@@ -18,7 +17,6 @@ use tearleads_engine::admin::org_grants::{
     update_organization_membership, update_organization_profile,
     update_organization_roster_profile, withdraw_organization_leave_request,
 };
-use tearleads_engine::admin::org_leave::OrganizationLeaveRequest;
 use tearleads_engine::auth::register::{ProvisionOrganizationInput, provision_organization};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
@@ -253,9 +251,24 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         OrgWorkflowSpec::GroupCommit(inner) => {
             execute_group_commit(storage, client, rng, held, executor, inner, now_iso)
         }
-        OrgWorkflowSpec::CreateOrganization { .. }
-        | OrgWorkflowSpec::FinalizeOrganizationReplacement { .. } => {
-            exec_org_creation(storage, client, held, executor, spec, now_iso)
+        OrgWorkflowSpec::FinalizeOrganizationReplacement {
+            replaces_organization_id,
+            user_id,
+            signer_public_key,
+        } => {
+            let author = executor.as_deref().map(DefaultSyncLaneExecutor::author);
+            let resp = finalize_organization_replacement(
+                storage,
+                client,
+                replaces_organization_id,
+                user_id,
+                signer_public_key
+                    .as_deref()
+                    .or_else(|| author.map(|author| author.signer_public_key.as_slice()))
+                    .unwrap_or(&[]),
+                now_iso,
+            )?;
+            Ok(forget_replaced_organization(&resp, held, executor))
         }
         #[cfg(feature = "billing")]
         OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
@@ -294,99 +307,20 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
 }
 
 #[inline(never)]
-fn exec_org_creation<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+fn forget_replaced_organization(
+    resp: &CreateOrganizationResponse,
     held: &mut HeldProjectionCitations,
     executor: Option<&mut DefaultSyncLaneExecutor>,
-    spec: &OrgWorkflowSpec,
-    now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    match spec {
-        OrgWorkflowSpec::CreateOrganization {
-            user_id,
-            organization_id,
-            root_container_id,
-            request_body,
-            creation_intent,
-            replaces_organization_id,
-            #[cfg(feature = "billing")]
-            native_subscription_restore,
-            replacement_signer_public_key,
-        } => {
-            let outcome = submit_organization_creation(
-                storage,
-                client,
-                &CreateOrganizationSubmitRequest {
-                    user_id: user_id.clone(),
-                    organization_id: organization_id.clone(),
-                    root_container_id: root_container_id.clone(),
-                    request_body: request_body.clone(),
-                    creation_intent: creation_intent.clone(),
-                    replaces_organization_id: replaces_organization_id.clone(),
-                    #[cfg(feature = "billing")]
-                    native_subscription_restore: *native_subscription_restore,
-                    replacement_signer_public_key: replacement_signer_public_key.clone(),
-                    now_iso: now_iso.to_owned(),
-                },
-            )?;
-            let (data, slices) = match outcome {
-                CreateOrganizationOutcome::Created {
-                    response,
-                    adopted_replacement,
-                } => {
-                    let mut obj = encode_create_org_response(&response);
-                    if let Some(m) = obj.as_object_mut() {
-                        m.insert("outcome".to_owned(), Value::String("created".to_owned()));
-                        m.insert(
-                            "adoptedReplacement".to_owned(),
-                            Value::Bool(adopted_replacement),
-                        );
-                    }
-                    (obj, vec!["org-manager", "explorer", "system-monitor"])
-                }
-                CreateOrganizationOutcome::StaleUserKeyEpoch => {
-                    (json_obj! { "outcome": "stale_user_key_epoch" }, Vec::new())
-                }
-                CreateOrganizationOutcome::CreationPurged => {
-                    (json_obj! { "outcome": "creation_purged" }, Vec::new())
-                }
-            };
-            Ok((data, slices))
-        }
-        OrgWorkflowSpec::FinalizeOrganizationReplacement {
-            replaces_organization_id,
-            user_id,
-            signer_public_key,
-        } => {
-            let resolved_signer_pk = signer_public_key
-                .as_deref()
-                .or_else(|| {
-                    executor
-                        .as_deref()
-                        .map(|exec| exec.author().signer_public_key.as_slice())
-                })
-                .unwrap_or(&[]);
-            let resp = finalize_organization_replacement(
-                storage,
-                client,
-                replaces_organization_id,
-                user_id,
-                resolved_signer_pk,
-                now_iso,
-            )?;
-            *held = HeldProjectionCitations::default();
-            if let Some(exec) = executor {
-                exec.clear_prefetched_doc_caches();
-            }
-            let mut obj = encode_create_org_response(&resp);
-            if let Some(m) = obj.as_object_mut() {
-                m.insert("outcome".to_owned(), Value::String("finalized".to_owned()));
-            }
-            Ok((obj, vec!["org-manager", "explorer", "system-monitor"]))
-        }
-        _ => Err(SyncError::Protocol("expected org creation spec".to_owned())),
+) -> (Value, Vec<&'static str>) {
+    *held = HeldProjectionCitations::default();
+    if let Some(exec) = executor {
+        exec.clear_prefetched_doc_caches();
     }
+    let mut obj = encode_create_org_response(resp);
+    if let Some(m) = obj.as_object_mut() {
+        m.insert("outcome".to_owned(), Value::String("finalized".to_owned()));
+    }
+    (obj, vec!["org-manager", "explorer", "system-monitor"])
 }
 
 #[cfg(feature = "billing")]
@@ -432,18 +366,6 @@ fn exec_leave_org<H: EngineHostCallbacks>(
             let membership = withdraw_organization_leave_request(client, organization_id)?;
             Ok((
                 json_obj! { "outcome": "withdrawn", "membership": encode_membership(&membership) },
-                vec!["org-manager", "system-monitor"],
-            ))
-        }
-        LeaveOrgPayload::PreSigned(raw) => {
-            let req = OrganizationLeaveRequest::from_json(raw)?;
-            let membership = file_organization_leave_request(client, &req)?;
-            Ok((
-                json_obj! {
-                    "outcome": "filed",
-                    "membership": encode_membership(&membership),
-                    "leaveRequest": req.to_json(),
-                },
                 vec!["org-manager", "system-monitor"],
             ))
         }
