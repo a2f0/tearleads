@@ -20,7 +20,7 @@ use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::{ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::step_machine_attach_security_tests::{SEC_ENV, sec_json_resp};
 use crate::sync::step_machine_repair_fixture::{TestActor, build_stale_ancestor_repair_sequence};
-use crate::sync::{RecordWriter, resolve_record_writer};
+use crate::sync::{RecordWriter, SyncError, resolve_record_writer};
 use crate::test_support::{TestRng, seed_container};
 
 pub(super) const KIND: &str = CONTAINER_METADATA_APP_KIND;
@@ -35,8 +35,10 @@ pub(super) struct Server {
     pub(super) updates: Vec<Value>,
     /// How many updates fit on one page.
     pub(super) page_size: usize,
-    /// The status that it refuses the next request for the updates with.
-    pub(super) refuses_once: Option<u16>,
+    /// Which request for the updates it refuses, and with what status.
+    pub(super) refuses: Option<(usize, u16)>,
+    /// Whether it says after every page that there is another one.
+    pub(super) endless: bool,
     /// How often the updates of the name were asked for.
     pub(super) reads: usize,
 }
@@ -50,7 +52,8 @@ impl Server {
             signer: actor.signer_fp.clone(),
             updates: Vec::new(),
             page_size: 100,
-            refuses_once: None,
+            refuses: None,
+            endless: false,
             reads: 0,
         }
     }
@@ -68,7 +71,11 @@ impl Server {
         let page = self.updates[read..through].to_vec();
         let last = page.last().map(|update| update["id"].clone());
         let count = if last.is_some() { through } else { 0 };
-        let next = last.clone().filter(|_| through < self.updates.len());
+        let next = if self.endless {
+            self.updates.first().map(|update| update["id"].clone())
+        } else {
+            last.clone().filter(|_| through < self.updates.len())
+        };
         let sent = body["outgoingUpdates"]
             .as_array()
             .cloned()
@@ -94,9 +101,10 @@ impl Server {
         let url = &request.url;
         self.reads += usize::from(url.ends_with("/sync"));
         if url.ends_with("/sync")
-            && let Some(status) = self.refuses_once.take()
+            && let Some((_, status)) = self.refuses.take_if(|(read, _)| *read == self.reads)
         {
-            return sec_json_resp(status, &json!({ "error": "refused" }));
+            let code = (status == 409).then_some("document_sync_state_stale");
+            return sec_json_resp(status, &json!({ "error": "refused", "code": code }));
         }
         let answer = if url.ends_with(&format!("/documents/{NAME}/sync")) {
             self.sync(&body)
@@ -112,6 +120,9 @@ impl Server {
         sec_json_resp(200, &answer)
     }
 }
+
+type Incoming = Option<Result<HttpResponse, PortError>>;
+type Ports<'a> = ConcreteStepPorts<Storage<'a>, PureRustBulkCrypto, TestRng>;
 
 /// The database of a device while it syncs.
 struct Storage<'a> {
@@ -205,11 +216,28 @@ impl Device {
         &mut self,
         server: &mut Server,
         mut sync: DocumentSyncStepMachine,
-        mut meanwhile: impl FnMut(&mut Self),
+        meanwhile: impl FnMut(&mut Self),
     ) -> Result<(), String> {
+        self.run(
+            server,
+            |deps, incoming| sync.step(deps, incoming),
+            meanwhile,
+        )
+    }
+
+    /// Calls `step` until it is done, and `meanwhile` before each answer arrives.
+    fn run<T>(
+        &mut self,
+        server: &mut Server,
+        mut step: impl FnMut(
+            &mut StepRuntimeDeps<'_, Ports<'_>>,
+            Incoming,
+        ) -> Result<SyncStepProgress<T>, SyncError>,
+        mut meanwhile: impl FnMut(&mut Self),
+    ) -> Result<T, String> {
         let mut incoming = None;
-        for _ in 0..24 {
-            let mut deps = StepRuntimeDeps::<ConcreteStepPorts<_, _, _>> {
+        for _ in 0..80 {
+            let mut deps = StepRuntimeDeps::<Ports<'_>> {
                 exec: &mut self.exec,
                 storage: &mut Storage {
                     db: &mut self.db,
@@ -222,12 +250,12 @@ impl Device {
                 editing_sessions: None,
                 env: SEC_ENV,
             };
-            match sync.step(&mut deps, incoming.take()) {
+            match step(&mut deps, incoming.take()) {
                 Ok(SyncStepProgress::NeedHttp(request)) => {
                     incoming = Some(Ok(server.answer(&request)));
                     meanwhile(self);
                 }
-                Ok(SyncStepProgress::Done(())) => return Ok(()),
+                Ok(SyncStepProgress::Done(done)) => return Ok(done),
                 Err(err) => return Err(err.to_string()),
             }
         }

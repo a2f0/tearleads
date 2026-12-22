@@ -6,7 +6,7 @@ use tearleads_core::canonical::StringSet;
 
 use loro::LoroDoc;
 use serde_json::Value;
-use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 
 use crate::crdt::{encode_base64, export_full_history_snapshot};
 use crate::editing::{
@@ -31,13 +31,27 @@ use super::tail_settlement::reconstruct_document_from_storage;
 #[derive(Default)]
 pub(super) struct VerifyScratchState {
     pub(super) signed: LoroDoc,
-    /// Whether an update was put off, so that `signed` is not the whole history.
+    /// Whether the read had to stop early, so that `signed` is only the first part of the history.
     pub(super) is_incomplete: bool,
     /// How many bytes the rebuilds of one page may take. `None` is the usual limit.
     pub(super) rebuild_budget_bytes: Option<usize>,
+    /// The cursor that the page was asked for with.
+    page_cursor: Option<String>,
+    /// The updates that are judged, of pages of which others were put off.
+    judged_ids: StringSet,
     credited: Vec<CreditedHistoryUpdate>,
     served_update_count: usize,
     void_update_count: usize,
+}
+
+impl VerifyScratchState {
+    /// Forgets what was read, for a read that starts again at the first page.
+    pub(super) fn restart(&mut self) {
+        *self = Self {
+            rebuild_budget_bytes: self.rebuild_budget_bytes,
+            ..Self::default()
+        };
+    }
 }
 
 pub(super) fn build_raw_pull_frontier(
@@ -58,15 +72,23 @@ pub(super) fn build_raw_pull_frontier(
     })
 }
 
+/// Judges a page, and returns what to ask for next.
+///
+/// If some updates were put off, that is the same page once more. The others are not judged again,
+/// so that the rest gets a limit of its own, still in the order of the server. Without that order,
+/// a later update could take the place of one that was put off.
 pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     document_id: &str,
     doc_projection: &Value,
-    page: PullPageContext,
+    mut page: PullPageContext,
     recovered_deks: &RecoveredDocumentDeks,
     state: &mut VerifyScratchState,
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
     let organization_id = extract_doc_org_id(doc_projection)?;
+    page.response
+        .updates
+        .retain(|update| !state.judged_ids.contains(&update.id));
     let auths = build_document_write_authorizations_for_updates(
         doc_projection,
         &page.response.content_key_bundles,
@@ -94,10 +116,8 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         },
     )?;
     state.signed = judged.scratch;
-    state.is_incomplete |= !judged.deferred_ids.is_empty();
-    state.served_update_count = state
-        .served_update_count
-        .saturating_add(page.response.updates.len());
+    let judged_count = page.response.updates.len() - judged.deferred_ids.len();
+    state.served_update_count = state.served_update_count.saturating_add(judged_count);
     state.void_update_count = state.void_update_count.saturating_add(judged.voids.len());
 
     let accepted_ids: tearleads_core::canonical::StringSet =
@@ -130,26 +150,31 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         });
     }
 
-    if !page.response.pull_page.has_more {
-        return Ok(None);
+    if judged.deferred_ids.is_empty() {
+        let Some(next_cursor) = page.response.pull_page.next_cursor else {
+            return Ok(None);
+        };
+        state.page_cursor = Some(next_cursor);
+    } else {
+        // An update that was put off is behind all that were judged.
+        let judged_updates = page.response.updates.into_iter().take(judged_count);
+        state
+            .judged_ids
+            .extend(judged_updates.map(|update| update.id));
     }
-    let Some(next_cursor) = page.response.pull_page.next_cursor else {
-        return Ok(None);
-    };
     let next_page_count = page.page_count.saturating_add(1);
     if next_page_count >= MAX_PULL_PAGES_PER_SYNC {
-        return Err(SyncError::Protocol(format!(
-            "document history verification exceeded {MAX_PULL_PAGES_PER_SYNC} pages for {document_id}"
-        )));
+        state.is_incomplete = true;
+        return Ok(None);
     }
     let mut next_frontier = page.base_frontier.clone();
     next_frontier.local_version_vector = None;
     next_frontier.processed_through_update_id = None;
-    next_frontier.pull_cursor = Some(next_cursor);
+    next_frontier.pull_cursor.clone_from(&state.page_cursor);
     Ok(Some((page.base_frontier, next_frontier, next_page_count)))
 }
 
-enum VerifyPhase {
+pub(super) enum VerifyPhase {
     FetchProjection(Box<FetchVerifiedProjectionStep>),
     Drain(Box<DrainPullPagesStep>),
     Done,
@@ -161,7 +186,7 @@ pub struct VerifyDocumentHistoryStepMachine {
     local_id: String,
     document_id: String,
     warmed_users: StringSet,
-    phase: VerifyPhase,
+    pub(super) phase: VerifyPhase,
 }
 
 impl fmt::Debug for VerifyDocumentHistoryStepMachine {
@@ -191,6 +216,75 @@ impl VerifyDocumentHistoryStepMachine {
             document_id,
             warmed_users: StringSet::new(),
         }
+    }
+
+    /// Compares the copy of this device with what was read.
+    fn report<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        scratch: &VerifyScratchState,
+    ) -> Result<Value, SyncError> {
+        if scratch.is_incomplete || scratch.served_update_count == 0 {
+            return Ok(crate::json_obj! {
+                "status": "unavailable",
+                "reason": if scratch.is_incomplete {
+                    "unsettled"
+                } else {
+                    "not_synced"
+                },
+                "servedUpdateCount": scratch.served_update_count,
+                "voidUpdateCount": scratch.void_update_count,
+            });
+        }
+        let recon = reconstruct_document_from_storage(storage, &self.app_kind, &self.local_id, 1)?;
+        let comparison = compare_local_and_signed_docs(&recon.doc, &scratch.signed);
+        let ranges = credit_document_history_updates(&scratch.credited)?;
+        let local_version: Vec<Value> = comparison
+            .local_frontiers
+            .iter()
+            .map(|entry| {
+                crate::json_obj! {
+                    "peerId": entry.peer_id.to_string(),
+                    "counter": entry.counter,
+                }
+            })
+            .collect();
+        let encoded_ranges: Vec<Value> = ranges
+            .into_iter()
+            .map(|r| {
+                crate::json_obj! {
+                    "authorityKind": r.authority_kind,
+                    "createdAt": r.created_at,
+                    "endCounter": r.end_counter,
+                    "peerId": r.peer_id,
+                    "signedAt": r.signed_at,
+                    "startCounter": r.start_counter,
+                    "updateId": r.update_id,
+                    "writerKeyFingerprint": r.writer_key_fingerprint,
+                    "writerUserId": r.writer_user_id,
+                }
+            })
+            .collect();
+        if comparison.matches {
+            return Ok(crate::json_obj! {
+                "status": "verified",
+                "localVersion": local_version,
+                "ranges": encoded_ranges,
+                "serverAhead": comparison.server_ahead,
+                "servedUpdateCount": scratch.served_update_count,
+                "voidUpdateCount": scratch.void_update_count,
+            });
+        }
+        let signed_snap = export_full_history_snapshot(&scratch.signed)?;
+        Ok(crate::json_obj! {
+            "status": "mismatch",
+            "localVersion": local_version,
+            "ranges": encoded_ranges,
+            "serverAhead": comparison.server_ahead,
+            "servedUpdateCount": scratch.served_update_count,
+            "voidUpdateCount": scratch.void_update_count,
+            "signedSnapshotBase64": encode_base64(&signed_snap),
+        })
     }
 
     /// Advances verification until the next HTTP request is needed or the drain completes,
@@ -231,69 +325,9 @@ impl VerifyDocumentHistoryStepMachine {
                         }
                         SyncStepProgress::Done(_) => {
                             let scratch = sub.take_verify_scratch().unwrap_or_default();
-                            if scratch.served_update_count == 0 {
-                                return Ok(SyncStepProgress::Done(crate::json_obj! {
-                                    "status": "unavailable",
-                                    "reason": "not_synced",
-                                    "servedUpdateCount": 0,
-                                    "voidUpdateCount": scratch.void_update_count,
-                                }));
-                            }
-                            let recon = reconstruct_document_from_storage(
-                                deps.storage,
-                                &self.app_kind,
-                                &self.local_id,
-                                1,
-                            )?;
-                            let comparison =
-                                compare_local_and_signed_docs(&recon.doc, &scratch.signed);
-                            let ranges = credit_document_history_updates(&scratch.credited)?;
-                            let local_version: Vec<Value> = comparison
-                                .local_frontiers
-                                .iter()
-                                .map(|entry| {
-                                    crate::json_obj! {
-                                        "peerId": entry.peer_id.to_string(),
-                                        "counter": entry.counter,
-                                    }
-                                })
-                                .collect();
-                            let encoded_ranges: Vec<Value> = ranges
-                                .into_iter()
-                                .map(|r| {
-                                    crate::json_obj! {
-                                        "authorityKind": r.authority_kind,
-                                        "createdAt": r.created_at,
-                                        "endCounter": r.end_counter,
-                                        "peerId": r.peer_id,
-                                        "signedAt": r.signed_at,
-                                        "startCounter": r.start_counter,
-                                        "updateId": r.update_id,
-                                        "writerKeyFingerprint": r.writer_key_fingerprint,
-                                        "writerUserId": r.writer_user_id,
-                                    }
-                                })
-                                .collect();
-                            if comparison.matches {
-                                return Ok(SyncStepProgress::Done(crate::json_obj! {
-                                    "status": "verified",
-                                    "localVersion": local_version,
-                                    "ranges": encoded_ranges,
-                                    "serverAhead": comparison.server_ahead,
-                                    "servedUpdateCount": scratch.served_update_count,
-                                    "voidUpdateCount": scratch.void_update_count,
-                                }));
-                            }
-                            let signed_snap = export_full_history_snapshot(&scratch.signed)?;
-                            return Ok(SyncStepProgress::Done(crate::json_obj! {
-                                "status": "mismatch",
-                                "localVersion": local_version,
-                                "ranges": encoded_ranges,
-                                "serverAhead": comparison.server_ahead,
-                                "servedUpdateCount": scratch.served_update_count,
-                                "voidUpdateCount": scratch.void_update_count,
-                                "signedSnapshotBase64": encode_base64(&signed_snap),
-                            }));
+                            return self
+                                .report(deps.storage, &scratch)
+                                .map(SyncStepProgress::Done);
                         }
                     }
                 }
