@@ -244,6 +244,7 @@ fn surviving_device_refreshes_epoch2_mid_session_while_removed_device_stays_isol
                 device_id: &k1.device_id,
                 signing_secret_key: &k1.signing_secret_key,
                 encapsulation_secret_key: &k1.encapsulation_secret_key,
+                root_key: None,
             },
             &dev2_id,
             NOW_ISO,

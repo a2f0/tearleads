@@ -45,6 +45,7 @@ impl OwnedDeviceActor {
                 device_id,
                 signing_secret_key,
                 encapsulation_secret_key,
+                root_key: None,
             }),
             Self::EnrolledDevice => None,
         }

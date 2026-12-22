@@ -196,14 +196,17 @@ pub enum SyncError {
     Crdt(#[from] EngineCrdtError),
 }
 
-/// Why this install must not sign a change to its user's devices.
+/// Why this install must not sign for its user.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum OwnDeviceFault {
     /// Its device was removed. A root key that it still holds signs nothing.
     #[error("this device was removed from the user's devices")]
-    Removed,
+    Removed {
+        /// The user whose devices no longer list it.
+        user_id: String,
+    },
     /// It has no enrolled device, and was not given a key that may sign instead.
-    #[error("this device is not enrolled, so it cannot change the user's devices")]
+    #[error("this device is not enrolled, so it cannot sign for its user")]
     NotEnrolled,
     /// What it stored of its device cannot be read, so it may have been removed.
     #[error("the stored keys of this device cannot be read: {0}")]
@@ -215,7 +218,7 @@ impl OwnDeviceFault {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::Removed => "device_removed",
+            Self::Removed { .. } => "device_removed",
             Self::NotEnrolled => "enrollment_required",
             Self::Unreadable(_) => "device_unreadable",
         }

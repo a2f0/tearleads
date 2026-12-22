@@ -255,6 +255,7 @@ fn setup_epoch2_approver(
         device_id: &enrollment.device_id,
         signing_secret_key: &sk,
         encapsulation_secret_key: &kem,
+        root_key: None,
     };
     let rotated = rotate_user_device_key_epoch(
         db_a,
@@ -367,6 +368,7 @@ fn approve_with_transient_complete_retry(
         device_id: &approver.device_id,
         signing_secret_key: &approver.sign_sk,
         encapsulation_secret_key: &approver.kem_sk,
+        root_key: None,
     };
     let err = approve_device_pairing(
         db_a,

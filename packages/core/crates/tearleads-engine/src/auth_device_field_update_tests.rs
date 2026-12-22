@@ -2,11 +2,13 @@
 
 use tearleads_client::ports::StoragePort;
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
+use tearleads_core::keying::limits;
 
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
 };
-use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
+use crate::auth::device_keys::{DeviceStateSigner, UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{
     DeviceFieldUpdate, DeviceMutationActor, UserDeviceSummary, list_user_devices,
     rotate_user_device_key_epoch, update_user_device_field,
@@ -33,6 +35,7 @@ impl Install {
             device_id: &self.device_id,
             signing_secret_key: &self.signing_secret_key,
             encapsulation_secret_key: &self.encapsulation_secret_key,
+            root_key: None,
         }
     }
 }
@@ -319,4 +322,70 @@ fn a_field_update_trims_as_the_sdk_does_and_refuses_what_cannot_seal() {
     assert!(matches!(os("\u{85}macOS"), Err(SyncError::Protocol(_))));
     assert!(matches!(os("mac\u{202e}OS"), Err(SyncError::Protocol(_))));
     assert!(matches!(os(&"x".repeat(65)), Err(SyncError::Protocol(_))));
+}
+
+/// Each limit is reached by itself: the versions, the key epochs and the devices of a
+/// chain so far, whether the change opens a key epoch, and whether it adds a device.
+#[test]
+fn a_device_signs_up_to_each_limit_and_the_root_key_after_it() {
+    let versions = limits::MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION;
+    let key_epochs = limits::MAX_DEVICE_SIGNED_USER_KEY_EPOCH;
+    let lifetime_devices =
+        usize::try_from(limits::MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES).unwrap();
+    let last_for_a_device = [
+        (versions - 1, 1, 1, false, false),
+        (1, key_epochs - 1, 1, true, false),
+        (1, key_epochs, 1, false, false),
+        (1, 1, lifetime_devices - 1, false, true),
+        (1, 1, lifetime_devices, false, false),
+    ];
+    let first_for_the_root_key = [
+        (versions, 1, 1, false, false),
+        (1, key_epochs, 1, true, false),
+        (1, 1, lifetime_devices, false, true),
+        (1, 1, lifetime_devices + 1, false, false),
+    ];
+    let root = gen_root_keys(&mut TestRng(5));
+    let device = |root_key| DeviceMutationActor::Device {
+        device_id: "laptop",
+        signing_secret_key: b"signing",
+        encapsulation_secret_key: b"encapsulation",
+        root_key,
+    };
+    let sign = |actor: DeviceMutationActor<'_>, (version, key_epoch, devices, rotates, adds)| {
+        let listed = ChainDevice {
+            device_id: "laptop".to_owned(),
+            signing_key_fingerprint: String::new(),
+            encapsulation_key_fingerprint: String::new(),
+            added_at: NOW.to_owned(),
+            active: true,
+            signing_public_key: HeldSigningKey::Bytes(Vec::new()),
+        };
+        let chain = UserDeviceChain {
+            user_id: USER_ID.to_owned(),
+            root_signing_key_fingerprint: String::new(),
+            root_recovery_key_fingerprint: String::new(),
+            head_version: f64::from(version),
+            head_key_epoch: f64::from(key_epoch),
+            head_user_encryption_key_fingerprint: String::new(),
+            head_state_hash: None,
+            devices: vec![listed; devices],
+            key_epoch_fingerprints: Vec::new(),
+        };
+        let signer = actor.state_signer(&chain, rotates, adds)?;
+        Ok::<_, SyncError>(matches!(signer, DeviceStateSigner::Root { .. }))
+    };
+    for change in last_for_a_device {
+        assert!(!sign(device(Some(&root)), change).unwrap(), "{change:?}");
+        assert!(!sign(device(None), change).unwrap(), "{change:?}");
+    }
+    for change in first_for_the_root_key {
+        assert!(sign(device(Some(&root)), change).unwrap(), "{change:?}");
+        let refused = sign(device(None), change).unwrap_err().to_string();
+        assert!(
+            refused.contains("requires the root identity key"),
+            "{refused}"
+        );
+        assert!(sign(DeviceMutationActor::Root(&root), change).unwrap());
+    }
 }

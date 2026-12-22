@@ -48,12 +48,12 @@ zero afterwards.
 | Secret | Sent with | Built in |
 | --- | --- | --- |
 | Both root key pairs | `register`, `enrollDevice` | `buildRootKeysFromIdentity` ([`engineAuthSessionHelpers.ts:83`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)) |
-| Both root key pairs | `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing` and the group rotations, whenever the identity holds them, even on an enrolled install. The engine uses them only where [no device was ever enrolled](../user-device-pairing.md#changing-the-users-devices) | `offerDeviceActor` ([`engineDeviceIdentityHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineDeviceIdentityHelpers.ts)) |
+| Both root key pairs | `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing` and the group rotations, whenever the identity holds them, even on an enrolled install. The engine uses them only where no device was ever enrolled, or past the limits of the device list ([who signs](../user-device-pairing.md#changing-the-users-devices)) | `offerDeviceActor` ([`engineDeviceIdentityHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineDeviceIdentityHelpers.ts)) |
 | Root signing key | `login` while the install is not enrolled | [`engineAuthLoginHelpers.ts:182`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts) |
 | Root signing key | `twoFactorSetup`, `twoFactorEnable`, always | [`engineTwoFactorWorkflow.ts:170` and `:214`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) |
 | Root recovery key | `listDevices`, whenever the identity holds it, even on an enrolled install | [`engineDevicesAndTwoFactor.ts:70`](../../../packages/client-sdk/src/engine-workflows/auth/engineDevicesAndTwoFactor.ts) |
 | Seed phrase | `recoverWithSeedPhrase` | `enginePairingAndDevices.ts:378` |
-| Root signing key | Outside the two folders: `syncInstallCredentials` while the install is not enrolled, and organization changes always | `resolveSignerMaterial` ([`engineLiveSyncCredentials.ts:89`](../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)) |
+| Root signing key | Outside the two folders: `syncInstallCredentials` while the install is not enrolled (the engine refuses it after a removal), and organization changes always | `resolveSignerMaterial` ([`engineLiveSyncCredentials.ts:89`](../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)) |
 | Root recovery key | Outside the two folders: `syncInstallCredentials` and organization changes, whenever the identity holds it | `resolveEncryptionSecretKeys` (`engineLiveSyncCredentials.ts:128`) |
 
 These do come back to the page: the session token, the remembered two-factor

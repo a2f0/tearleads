@@ -227,7 +227,8 @@ fn collect_rotation_signer<H: EngineHostCallbacks>(
         .map(|exec| exec.caller_keys().user_secret_keys_by_fingerprint.clone())
         .unwrap_or_default();
     match DeviceChangeSigner::pick(storage, api_origin, &spec.user_id, &spec.actor)? {
-        DeviceChangeSigner::Enrolled(device) => {
+        // The limits that leave a device change to the root key do not apply here.
+        DeviceChangeSigner::Enrolled(device, _) => {
             let signer = EnrolledSigner::from_enrollment(&device.0)?;
             user_keys.extend(signer.user_secret_keys_by_fingerprint);
             Ok(ResolvedRotationSigner {

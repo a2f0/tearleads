@@ -449,6 +449,7 @@ fn device_self_removal_scrubs_local_enrollment_and_drops_new_epoch_secret() {
             device_id: &enrollment.device_id,
             signing_secret_key: &sign_sk,
             encapsulation_secret_key: &kem_sk,
+            root_key: None,
         },
         &enrollment.device_id,
         "2026-06-01T00:01:00.000Z",

@@ -148,16 +148,25 @@ The engine picks who signs a change to the user's devices: a new name or
 description, a removal, a new key epoch, or the approval of a pairing. It goes by
 what the install has stored about its own device
 ([`sync_stored_device.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_stored_device.rs)).
-An enrolled device signs. The root key signs only where no device was ever
-enrolled, for example before a first enrollment is finished. The page passes on
-the root key if it holds one, and has no other say.
+The page passes on the root key if it holds one, and has no other say.
 
-The engine refuses before it sends anything if the device was removed
-(`device_removed`), if the enrollment that follows a removal is not finished
-(`enrollment_required`), or if the record cannot be read
-(`device_unreadable`). An install that has not heard of its removal finds out as
-it reads the device list, and signs nothing either. The same holds for the group
-keys that an install rotates after a removal.
+| Stored | Who signs |
+| --- | --- |
+| The device is enrolled | that device, or the root key where the [limits](user-device-state.md#limits) leave the change to it |
+| Nothing, or a first enrollment that is not finished | the root key |
+| The device was removed | nobody (`device_removed`) |
+| An enrollment after a removal that is not finished | nobody (`enrollment_required`) |
+| The record cannot be read | nobody (`device_unreadable`) |
+
+The engine then reads the device list. An enrolled device has to be active on it,
+and the root key signs nothing if the list has this install's device as removed.
+That is how an install finds out about its removal: it then erases the keys of
+the device and stops live sync. The limits are compared with the same list,
+before a change is sent, so the root key is never a second try after the API has
+refused the device.
+
+The same holds for the group keys that an install rotates after a removal, where
+an enrolled device always signs. Live sync goes by the stored record alone.
 
 This is a rule for the client. The API accepts a device list that the root key
 signed from anyone who holds that key.

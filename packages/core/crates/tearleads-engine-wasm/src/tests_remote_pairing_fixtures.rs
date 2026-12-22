@@ -40,7 +40,8 @@ impl RootKeys {
             decap: encode_canonical_base64(&decap),
         }
     }
-    fn to_material(&self) -> RootKeyMaterial {
+
+    pub(crate) fn to_material(&self) -> RootKeyMaterial {
         RootKeyMaterial {
             signing_public_key: decode_canonical_base64(&self.verify).unwrap(),
             signing_secret_key: Zeroizing::new(decode_canonical_base64(&self.sign).unwrap()),
@@ -397,7 +398,7 @@ impl MockAuthServer {
         ))
     }
 
-    fn handle(&mut self, method: &str, url: &str, body: &Value) -> (u16, Value) {
+    pub(crate) fn handle(&mut self, method: &str, url: &str, body: &Value) -> (u16, Value) {
         if method == "POST" && url.ends_with("/organizations") {
             return self.create_organization(body);
         }

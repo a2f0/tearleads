@@ -172,6 +172,7 @@ impl Devices {
                 device_id: &keys.device_id,
                 signing_secret_key: &keys.signing_secret_key,
                 encapsulation_secret_key: &keys.encapsulation_secret_key,
+                root_key: None,
             },
             device_id,
             NOW,

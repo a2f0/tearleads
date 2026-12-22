@@ -5,9 +5,9 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_engine::admin::shared_org_rotation::ROTATION_OPERATION;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
@@ -191,7 +191,7 @@ impl WasmSyncRuntime {
         let last_ok_body = last_ok_body(completed);
 
         let mut executor_scratch = self.executor.clone();
-        let mut captured_keying_err: Option<SyncError> = None;
+        let mut kept_err: Option<SyncError> = None;
         let mut precommit = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
             if let Err(err) = restore_precommit_for_replay(tx, precommit_replay) {
@@ -222,7 +222,7 @@ impl WasmSyncRuntime {
                 phase,
                 exec_res,
                 &mut precommit,
-                &mut captured_keying_err,
+                &mut kept_err,
             )
         });
         if let Some(precommit) = &precommit
@@ -244,7 +244,9 @@ impl WasmSyncRuntime {
         ) {
             let _ = cleanup_refused_precommit(&mut storage, precommit_replay, completed);
         }
-        if let Some(ref err) = captured_keying_err {
+        if let Some(SyncError::OwnDevice(OwnDeviceFault::Removed { user_id })) = &kept_err {
+            self.remember_own_removal(host, user_id, input.now_iso);
+        } else if let Some(ref err) = kept_err {
             record_workflow_keying_incident(
                 &mut storage,
                 &api_origin,
@@ -405,7 +407,7 @@ fn finish_tape_phase<S: StoragePort + ?Sized>(
     phase: TapePhase,
     exec_res: Result<(Value, Vec<&'static str>), SyncError>,
     precommit: &mut Option<YieldPrecommit>,
-    captured_keying_err: &mut Option<SyncError>,
+    kept_err: &mut Option<SyncError>,
 ) -> RemoteStepOutcome {
     let may_have_committed = completed
         .iter()
@@ -428,9 +430,9 @@ fn finish_tape_phase<S: StoragePort + ?Sized>(
             },
             Err(err) => {
                 let payload = encode_sync_error_payload(&err, may_have_committed);
-                let invalidate_slices = refused_folder_slices(spec, &err);
-                if matches!(err, SyncError::Keying(_)) {
-                    *captured_keying_err = Some(err);
+                let invalidate_slices = refusal_slices(spec, &err);
+                if matches!(err, SyncError::Keying(_) | SyncError::OwnDevice(_)) {
+                    *kept_err = Some(err);
                 }
                 RemoteStepOutcome::Finished {
                     ok: false,
@@ -447,13 +449,15 @@ fn finish_tape_phase<S: StoragePort + ?Sized>(
     }
 }
 
-/// The slices that showed a folder until a change of it found that it is refused.
-fn refused_folder_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
+/// The slices that showed a folder until a change of it found that it is refused, or
+/// this install as signed in until one found that its device was removed.
+fn refusal_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
     match (spec, err) {
         (
             RemoteTapeSpec::ContainerMutation(_) | RemoteTapeSpec::ContainerDeletePurge(_),
             SyncError::Keying(_),
         ) => vec!["containers"],
+        (_, SyncError::OwnDevice(OwnDeviceFault::Removed { .. })) => vec!["runtime"],
         _ => Vec::new(),
     }
 }

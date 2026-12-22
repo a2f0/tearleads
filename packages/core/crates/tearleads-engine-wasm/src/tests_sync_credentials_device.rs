@@ -17,6 +17,9 @@ use crate::tests_remote_pairing_fixtures::{
     start_sync,
 };
 use crate::tests_remote_pairing_recovery::{PairingApprovalSpec, pair_device};
+use crate::tests_remote_unanswered_enrollment::{
+    advance_to_device_state_put, deliver_network_drop, start_enroll,
+};
 use crate::tests_remote_unanswered_recovery::{phrase_root_keys, start_recovery};
 
 /// What the page calls this install as long as it signs with the root key.
@@ -29,6 +32,10 @@ fn install_root_key(
     keys: &RootKeys,
 ) -> Value {
     start_sync(host, state, TEST_USER_ID, ROOT_SIGNER, true);
+    send_root_key(host, state, keys)
+}
+
+fn send_root_key(host: &NativeCallbackHost, state: &mut WasmEngineState, keys: &RootKeys) -> Value {
     call_cmd(
         host,
         state,
@@ -81,6 +88,50 @@ fn a_removed_device_does_not_go_on_with_the_root_key() {
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(refused["code"], "device_removed", "{refused}");
     assert!(!is_live(&state), "live sync holds no keys");
+}
+
+/// Live sync may still run with the keys of the device from before, so they go too.
+#[test]
+fn live_sync_stops_as_the_root_key_is_offered_for_a_device_that_is_gone() {
+    let cases = [
+        ("status = 'removed'", "device_removed"),
+        // An unfinished enrollment that takes the place of a removed device.
+        ("status = 'pending'", "enrollment_required"),
+    ];
+    for (stored, code) in cases {
+        let mut server = MockAuthServer::new(TEST_USER_ID);
+        let keys = RootKeys::new();
+        let (host, mut state) = enroll_root(&mut server, &keys);
+        go_live(&host, &mut state);
+        run_sql(
+            &host,
+            &format!("UPDATE \"user_device_enrollments\" SET {stored}"),
+        );
+        assert!(is_live(&state));
+        let refused = send_root_key(&host, &mut state, &keys);
+        assert_eq!(refused["code"], code, "{refused}");
+        assert!(!is_live(&state), "live sync holds no keys");
+    }
+}
+
+/// The enrollment does not need live sync, which waits until it is finished.
+#[test]
+fn a_removed_install_goes_live_once_its_unanswered_enrollment_is_finished() {
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let keys = RootKeys::new();
+    let (host, mut state) = removed_install(&mut server, &keys);
+    let started = start_enroll(&host, &mut state, &keys);
+    let (_, put) = advance_to_device_state_put(&host, &mut state, &mut server, started, false);
+    let _ = deliver_network_drop(&host, &mut state, put.id);
+
+    let refused = install_root_key(&host, &mut state, &keys);
+    assert_eq!(refused["code"], "enrollment_required", "{refused}");
+    assert!(!is_live(&state));
+
+    enroll_device(&host, &mut state, &mut server, &keys);
+    assert_eq!(enrollment(&host).status, DeviceEnrollmentStatus::Enrolled);
+    go_live(&host, &mut state);
+    assert!(is_live(&state));
 }
 
 #[test]

@@ -25,8 +25,8 @@ use super::device_keys::{
     open_device_pairing_descriptor,
 };
 use super::device_management::{
-    DeviceMutationActor, enforce_actor_headroom, persist_chain_head_and_enrollment,
-    recover_secrets_for_mutation, require_chain,
+    DeviceMutationActor, persist_chain_head_and_enrollment, recover_secrets_for_mutation,
+    require_chain,
 };
 use super::{copy_zeroized_secrets, opt_str, req_str};
 use crate::sync::http::SyncHttpClient;
@@ -369,7 +369,7 @@ where
                 root_recovery_fp: snap.head_state.root_recovery_key_fingerprint,
             });
         }
-        enforce_actor_headroom(&snap.chain, actor, false, true)?;
+        let signer = actor.state_signer(&snap.chain, false, true)?;
         let Some(secrets) = recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
         else {
             continue;
@@ -396,7 +396,7 @@ where
                 update_device_labels: &empty_labels,
                 update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
                 key_epoch_secrets: &raw,
-                signer: actor.as_signer(),
+                signer,
                 signed_at: now_iso,
             },
         )?;

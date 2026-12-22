@@ -13,7 +13,6 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SECRET_KEY_BYTES};
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
-use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::coordinator::{SyncEngineConfig, SyncEngineLifecycle};
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::derive_record_peer_id;
@@ -24,6 +23,7 @@ use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
+use tearleads_engine::sync::{OwnDeviceFault, WriterKeyMap};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -35,7 +35,7 @@ use crate::commands_remote_containers_parse::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
-use crate::sync_stored_device::{EnrolledDevice, StoredDevice, read_stored_device};
+use crate::sync_stored_device::{EnrolledDevice, own_device};
 
 pub(crate) enum SyncAuthorInputCore {
     Explicit(ContainerMutationAuthor),
@@ -288,19 +288,13 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
     }
     let cfg = runtime.engine.config().clone();
     let mut storage = HostStoragePort::new(host);
-    let stored = read_stored_device(&mut storage, &cfg.api_origin, &cfg.user_id);
-    let enrolled = match stored.map_err(crate::cmd_errors::sync_err)? {
-        StoredDevice::Enrolled(device) => Some(*device),
-        // Until a device is enrolled here, the page signs with its own key.
-        StoredDevice::Absent | StoredDevice::Pending | StoredDevice::Replacing => None,
-        StoredDevice::Removed => {
+    // Until a device is enrolled here, the page signs with its own key.
+    let enrolled = own_device(&mut storage, &cfg.api_origin, &cfg.user_id).map_err(|fault| {
+        if !matches!(fault, OwnDeviceFault::Unreadable(_)) {
             runtime.executor = None;
-            return Err((
-                "device_removed",
-                "this device was removed from the account".to_owned(),
-            ));
         }
-    };
+        (fault.code(), fault.to_string())
+    })?;
     let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
         .map_err(crate::cmd_errors::repo_err)?;
 
@@ -408,16 +402,14 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
 ) {
     let cfg = runtime.engine.config().clone();
     let mut storage = HostStoragePort::new(host);
-    let (row, keys) = match read_stored_device(&mut storage, &cfg.api_origin, &cfg.user_id) {
-        Ok(StoredDevice::Enrolled(device)) => *device,
-        Ok(StoredDevice::Removed) => {
+    let (row, keys) = match own_device(&mut storage, &cfg.api_origin, &cfg.user_id) {
+        Ok(Some(device)) => device,
+        Err(OwnDeviceFault::Removed { .. }) => {
             runtime.executor = None;
             return;
         }
         // There are no newer keys to take over.
-        Ok(StoredDevice::Absent | StoredDevice::Pending | StoredDevice::Replacing) | Err(_) => {
-            return;
-        }
+        Ok(None) | Err(_) => return,
     };
     let Some(executor) = runtime.executor.as_mut() else {
         return;

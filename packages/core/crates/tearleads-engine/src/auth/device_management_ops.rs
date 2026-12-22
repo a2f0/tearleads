@@ -19,7 +19,7 @@ use super::device_enrollment::{
 use super::device_keys::{AuthorDeviceStateInput, author_user_device_state};
 use super::device_management::{
     DeviceMutationActor, RemoveUserDeviceOutcome, RotateUserDeviceKeyEpochOutcome,
-    enforce_actor_headroom, recover_secrets_for_mutation, require_chain,
+    recover_secrets_for_mutation, require_chain,
 };
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -69,7 +69,7 @@ where
             actor,
             now_iso,
         )?;
-        enforce_actor_headroom(&snap.chain, actor, true, false)?;
+        let signer = actor.state_signer(&snap.chain, true, false)?;
         let Some(mut secrets) =
             recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
         else {
@@ -93,7 +93,7 @@ where
                 update_device_labels: &empty_labels,
                 update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
                 key_epoch_secrets: &raw,
-                signer: actor.as_signer(),
+                signer,
                 signed_at: now_iso,
             },
         )?;
@@ -185,7 +185,7 @@ where
             actor,
             now_iso,
         )?;
-        enforce_actor_headroom(&snap.chain, actor, true, false)?;
+        let signer = actor.state_signer(&snap.chain, true, false)?;
         let Some(mut secrets) =
             recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
         else {
@@ -209,7 +209,7 @@ where
                 update_device_labels: &empty_labels,
                 update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
                 key_epoch_secrets: &raw,
-                signer: actor.as_signer(),
+                signer,
                 signed_at: now_iso,
             },
         )?;

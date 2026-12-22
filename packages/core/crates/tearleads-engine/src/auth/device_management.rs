@@ -3,14 +3,14 @@
 //! `PUT /auth/device-state`.
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::device_enrollments::get_user_device_enrollment;
-use tearleads_core::keying::device::progress::{ChainDevice, UserDeviceChain};
+use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_core::keying::limits::{
     MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION, MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
     MAX_DEVICE_SIGNED_USER_LIFETIME_DEVICES,
 };
 use zeroize::Zeroizing;
 
+use super::current_enrollment::require_own_device;
 use super::device_enrollment::{
     MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial, VerifiedDeviceChainSnapshot,
     fetch_optional_verified_device_chain,
@@ -26,7 +26,7 @@ use super::is_stale_device_chain_head_key_error;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::verified_read::run_verified_read;
-use crate::sync::{OwnDeviceFault, SyncError, f64_to_u64};
+use crate::sync::{SyncError, f64_to_u64};
 
 /// Signing and unwrapping actor for device-chain mutations.
 #[derive(Clone, Copy)]
@@ -41,6 +41,9 @@ pub enum DeviceMutationActor<'a> {
         signing_secret_key: &'a [u8],
         /// Device ML-KEM-1024 encapsulation secret key.
         encapsulation_secret_key: &'a [u8],
+        /// The root key, if this install holds it. It signs only a change that the
+        /// limits of the chain leave to it.
+        root_key: Option<&'a RootKeyMaterial>,
     },
 }
 
@@ -58,20 +61,39 @@ impl std::fmt::Debug for DeviceMutationActor<'_> {
 }
 
 impl<'a> DeviceMutationActor<'a> {
-    pub(crate) fn as_signer(&self) -> DeviceStateSigner<'a> {
-        match self {
-            Self::Root(root) => DeviceStateSigner::Root {
-                signing_secret_key: &root.signing_secret_key,
-            },
+    /// The key that signs the next state of `chain`. For a device, [`require_chain`]
+    /// has found it active there.
+    pub(crate) fn state_signer(
+        self,
+        chain: &UserDeviceChain,
+        rotates_key_epoch: bool,
+        adds_device: bool,
+    ) -> Result<DeviceStateSigner<'a>, SyncError> {
+        let root = match self {
+            Self::Root(root) => root,
             Self::Device {
                 device_id,
                 signing_secret_key,
+                root_key,
                 ..
-            } => DeviceStateSigner::Device {
-                device_id,
-                signing_secret_key,
-            },
-        }
+            } => {
+                if !requires_root_for_device_chain_mutation(chain, rotates_key_epoch, adds_device)?
+                {
+                    return Ok(DeviceStateSigner::Device {
+                        device_id,
+                        signing_secret_key,
+                    });
+                }
+                root_key.ok_or_else(|| {
+                    SyncError::protocol(
+                        "device chain headroom requires the root identity key for this transition",
+                    )
+                })?
+            }
+        };
+        Ok(DeviceStateSigner::Root {
+            signing_secret_key: &root.signing_secret_key,
+        })
     }
 
     pub(crate) fn unwrap_secret_key(&self) -> &'a [u8] {
@@ -176,7 +198,7 @@ impl std::fmt::Debug for RotateUserDeviceKeyEpochOutcome {
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if the chain's version or key epoch is invalid.
-pub fn requires_root_for_device_chain_mutation(
+fn requires_root_for_device_chain_mutation(
     chain: &UserDeviceChain,
     rotates_key_epoch: bool,
     adds_device: bool,
@@ -229,8 +251,8 @@ where
     run_verified_read(&mut step, storage, client, now_iso)
 }
 
-/// Reads the chain that `actor` is about to extend. Fails if the chain says that
-/// this install's own device was removed.
+/// Reads the chain that `actor` is about to extend. Fails if this install's own device
+/// was removed from it.
 pub(crate) fn require_chain<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -254,36 +276,14 @@ where
         now_iso,
     )?
     .ok_or_else(|| SyncError::protocol("user has no committed device chain yet"))?;
-    let own_device = match actor {
-        DeviceMutationActor::Device { device_id, .. } => Some(device_id.to_owned()),
-        // An enrollment whose answer was lost can have put a device on the chain.
-        DeviceMutationActor::Root(_) => {
-            get_user_device_enrollment(storage, client.api_origin(), user_id)?
-                .map(|row| row.device_id)
-        }
-    };
-    let was_removed =
-        |device: &ChainDevice| !device.active && own_device.as_ref() == Some(&device.device_id);
-    if snap.chain.devices.iter().any(was_removed) {
-        return Err(OwnDeviceFault::Removed.into());
-    }
+    require_own_device(
+        storage,
+        client.api_origin(),
+        user_id,
+        actor.acting_device_id(),
+        &snap.chain,
+    )?;
     Ok(snap)
-}
-
-pub(crate) fn enforce_actor_headroom(
-    chain: &UserDeviceChain,
-    actor: DeviceMutationActor<'_>,
-    rotates_key_epoch: bool,
-    adds_device: bool,
-) -> Result<(), SyncError> {
-    if matches!(actor, DeviceMutationActor::Device { .. })
-        && requires_root_for_device_chain_mutation(chain, rotates_key_epoch, adds_device)?
-    {
-        return Err(SyncError::protocol(
-            "device chain headroom requires the root identity key for this transition",
-        ));
-    }
-    Ok(())
 }
 
 pub(crate) fn recover_secrets_for_mutation<H, K, C>(
