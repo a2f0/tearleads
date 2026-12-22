@@ -36,10 +36,11 @@ device, whose checkpoints detected it. An incident with the operation
 `group.accepted` is about a false group policy that an earlier version stored. It
 asks the user to copy their notes and to start over from the recovery key, and
 not from a backup of that device, which contains the same policy. Other codes ask
-the user to report the incident. The System Monitor support report includes the
-ledger's codes and object references but no evidence hashes. A restore can also
-strand a device without recording an incident; its user only sees edits that do
-not sync.
+the user to report the incident, and say what to do if the device
+[remembers wrong keys](#a-device-that-remembers-wrong-keys). The System Monitor
+support report includes the ledger's codes and object references but no evidence
+hashes. A restore can also strand a device without recording an incident; its
+user only sees edits that do not sync.
 
 Where the Seed tab is shown (the demo profile, or developer mode), its
 Disaster Recovery Fixtures section seeds a folder and notes and records the
@@ -60,6 +61,39 @@ strand a device in without recording an incident:
 
 Lost blob bytes have no fixture yet, because the API does not yet code that
 refusal.
+
+### A device that remembers wrong keys
+
+A device never replaces the keys that it remembers for a person
+([trusted user identity](../client-sdk/trusted-user-identity.md)). If it has
+remembered wrong ones, no repair of the server, update, restart, or identity
+link changes that. It then refuses the person's real keys, and with them every
+change to a group that the person is in. Neither the engine nor the app can tell
+this from a server that sends wrong keys now, so the advice in the app begins
+with how to recognize it:
+
+- The server is in order again, and changes to a group still fail with "fetched
+  user signingKeyFingerprint does not match expected fingerprint". Another admin,
+  or another device of the same user, can change the group.
+- A notice says that the group's key was not renewed. The Security tab lists
+  "Person's keys refused", with the operation `principal.group.rotate`.
+
+The way out, on that device
+([`PaneWrongIdentity.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneWrongIdentity.test.tsx)
+follows it):
+
+1. Have the recovery key at hand. Without it, or another device that is signed
+   in, the next steps lock the user out.
+2. Copy changes that have not been sent to somewhere outside the app.
+3. In Identity Manager, choose "Destroy Key Pair", and restore the identity
+   from the recovery key. That deletes its local database, and the wrong keys
+   with it.
+4. Do not restore a backup that was made on this device. It contains the wrong
+   keys. A device that knows the right ones by then refuses it.
+5. Under Devices, remove the old entry of this device. The restore adds a new
+   one and leaves the old one there.
+
+The user's other devices stay signed in.
 
 ## Where state lives
 

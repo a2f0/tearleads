@@ -1,7 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import type { EngineClient } from "@tearleads/client-sdk";
 import type { KeyingVerificationError } from "@tearleads/crypto";
-import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { openSystemMonitor } from "../../../../test/helpers/openSystemMonitor";
 import {
@@ -10,9 +16,15 @@ import {
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
+import { WRONG_KEYS_GUIDANCE } from "../../../components/security-incidents/securityIncidentGuidance";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import type { GroupKeyRefusalNotice } from "../../../stores/security-incidents/groupKeyRefusalNotices";
+import * as Incidents from "../../../stores/security-incidents/SecurityIncidentsProvider";
+import * as RefusalNotices from "../../../stores/security-incidents/useGroupKeyRefusalNotices";
+import { SystemMonitorSecurity } from "./SystemMonitorSecurity";
 
 afterEach(async () => {
+  mock.restore();
   await cleanupPaneTestEnvironment();
   window.history.replaceState(null, "", "/");
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -82,6 +94,7 @@ test(
 
     await recordIncident("hash_mismatch", "hydrate_attachment");
     await monitor.findByText("Data failed verification");
+    expect(monitor.getAllByText(WRONG_KEYS_GUIDANCE.title)).toHaveLength(1);
     expect(monitor.queryByText("Server state went backwards")).toBeNull();
 
     // Only an incident that asks to start over offers the way there.
@@ -162,6 +175,29 @@ test(
     expect(
       within(table).getByText("Connected to somebody else's item"),
     ).toBeTruthy();
+    // Nothing was refused here that wrong keys could explain.
+    expect(monitor.queryByText(WRONG_KEYS_GUIDANCE.title)).toBeNull();
   },
   PANE_ASYNC_TEST_TIMEOUT_MS * 2,
 );
+
+test("the way out of wrong keys is shown once for several groups", () => {
+  const notice = { member: "Carol", organization: "Acme" };
+  let notices: ReadonlyArray<GroupKeyRefusalNotice> = [
+    { ...notice, group: "Design", id: "design" },
+    { ...notice, group: "Members", id: "members" },
+  ];
+  spyOn(RefusalNotices, "useGroupKeyRefusalNotices").mockImplementation(
+    () => notices,
+  );
+  spyOn(Incidents, "useSecurityIncidents").mockImplementation(() => ({
+    incidents: [],
+    requestId: 0,
+    status: "ready",
+  }));
+  const view = render(<SystemMonitorSecurity />);
+  expect(view.getAllByText(WRONG_KEYS_GUIDANCE.title)).toHaveLength(1);
+  notices = notices.map((shown) => ({ ...shown, member: null }));
+  view.rerender(<SystemMonitorSecurity />);
+  expect(view.queryByText(WRONG_KEYS_GUIDANCE.title)).toBeNull();
+});

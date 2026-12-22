@@ -20,7 +20,9 @@ import {
   listSecurityIncidentRecoveries,
   type SecurityIncidentRecovery,
   securityIncidentsStartOver,
+  WRONG_KEYS_GUIDANCE,
 } from "../../../components/security-incidents/securityIncidentGuidance";
+import type { GroupKeyRefusalNotice } from "../../../stores/security-incidents/groupKeyRefusalNotices";
 import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
 import { useGroupKeyRefusalNotices } from "../../../stores/security-incidents/useGroupKeyRefusalNotices";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
@@ -160,6 +162,18 @@ function SecurityIncidentLedger() {
   }
 }
 
+/** Once for all of them: which notices and incidents may be about wrong keys. */
+function useMayRememberWrongKeys(
+  notices: ReadonlyArray<GroupKeyRefusalNotice>,
+): boolean {
+  const state = useSecurityIncidents();
+  return (
+    notices.some(({ member }) => member !== null) ||
+    (state.status === "ready" &&
+      listSecurityIncidentRecoveries(state.incidents).includes("report"))
+  );
+}
+
 /**
  * The Security tab: the groups that keep an old key, and the verification
  * failures this device recorded in its local incident ledger, with what each
@@ -167,13 +181,21 @@ function SecurityIncidentLedger() {
  */
 export function SystemMonitorSecurity() {
   const notices = useGroupKeyRefusalNotices();
+  const mayRememberWrongKeys = useMayRememberWrongKeys(notices);
   return (
     <>
-      {notices.length > 0 ? (
+      {notices.length > 0 || mayRememberWrongKeys ? (
         <div className="system-monitor-security">
           {notices.map((notice) => (
             <GroupKeyRefusalBanner key={notice.id} notices={[notice]} />
           ))}
+          {mayRememberWrongKeys ? (
+            <MiniAppNoticeBanner
+              description={WRONG_KEYS_GUIDANCE.description}
+              title={WRONG_KEYS_GUIDANCE.title}
+              tone="info"
+            />
+          ) : null}
         </div>
       ) : null}
       <SecurityIncidentLedger />
