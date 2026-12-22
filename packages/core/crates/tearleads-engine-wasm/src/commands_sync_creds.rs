@@ -13,6 +13,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SECRET_KEY_BYTES};
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
+use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::coordinator::{SyncEngineConfig, SyncEngineLifecycle};
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::derive_record_peer_id;
@@ -23,7 +24,6 @@ use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_engine::sync::{OwnDeviceFault, WriterKeyMap};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -290,9 +290,7 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     // Until a device is enrolled here, the page signs with its own key.
     let enrolled = own_device(&mut storage, &cfg.api_origin, &cfg.user_id).map_err(|fault| {
-        if !matches!(fault, OwnDeviceFault::Unreadable(_)) {
-            runtime.executor = None;
-        }
+        runtime.stop_for(&fault);
         (fault.code(), fault.to_string())
     })?;
     let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
@@ -394,7 +392,7 @@ pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
 /// encryption target, and device signer identity from SQLite after a device
 /// chain mutation (pairing, removal, key-epoch rotation, or cold recovery).
 ///
-/// If this device was removed itself, the executor goes, with the keys it holds:
+/// If this install may not act any more, the executor goes, with the keys it holds:
 /// live sync would sign with them until the page reacts.
 pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
     host: &H,
@@ -404,12 +402,12 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let (row, keys) = match own_device(&mut storage, &cfg.api_origin, &cfg.user_id) {
         Ok(Some(device)) => device,
-        Err(OwnDeviceFault::Removed { .. }) => {
-            runtime.executor = None;
+        // There are no newer keys to take over.
+        Ok(None) => return,
+        Err(fault) => {
+            runtime.stop_for(&fault);
             return;
         }
-        // There are no newer keys to take over.
-        Ok(None) | Err(_) => return,
     };
     let Some(executor) = runtime.executor.as_mut() else {
         return;

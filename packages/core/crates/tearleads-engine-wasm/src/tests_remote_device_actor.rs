@@ -20,6 +20,9 @@ mod device_limits;
 #[path = "tests_remote_device_refused_enrollment.rs"]
 mod refused_enrollment;
 
+#[path = "tests_remote_device_unanswered_enrollment.rs"]
+mod unanswered_enrollment;
+
 /// The last one takes the device away that the others are about.
 const CHANGES: [&str; 5] = [
     "renameDevice",

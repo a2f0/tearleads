@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
 
+use crate::commands_sync_creds::refresh_live_executor_enrollment_keys;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{NativeCallbackHost, save_test_device_enrollment};
@@ -111,6 +112,25 @@ fn live_sync_stops_as_the_root_key_is_offered_for_a_device_that_is_gone() {
         let refused = send_root_key(&host, &mut state, &keys);
         assert_eq!(refused["code"], code, "{refused}");
         assert!(!is_live(&state), "live sync holds no keys");
+    }
+}
+
+/// The same goes for when it looks for newer keys, after a change of the devices. A
+/// record that cannot be read does not say that the device is gone.
+#[test]
+fn live_sync_stops_as_it_looks_for_the_keys_of_a_device_that_is_gone() {
+    let cases = [("removed", false), ("pending", false), ("unknown", true)];
+    for (stored, goes_on) in cases {
+        let mut server = MockAuthServer::new(TEST_USER_ID);
+        let keys = RootKeys::new();
+        let (host, mut state) = enroll_root(&mut server, &keys);
+        go_live(&host, &mut state);
+        run_sql(
+            &host,
+            &format!("UPDATE \"user_device_enrollments\" SET status = '{stored}'"),
+        );
+        refresh_live_executor_enrollment_keys(&host, state.sync.as_mut().unwrap());
+        assert_eq!(is_live(&state), goes_on, "{stored}");
     }
 }
 

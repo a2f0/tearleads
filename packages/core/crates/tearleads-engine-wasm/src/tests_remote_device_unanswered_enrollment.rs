@@ -1,0 +1,121 @@
+//! An install whose enrollment got no answer, while the server took it. Another device
+//! or the install itself removes the device that it does not know of yet.
+
+use super::*;
+use crate::tests_sync_credentials_device::install_root_key;
+
+impl Install {
+    /// The devices that the list shows as the one in use.
+    fn listed_as_this_one(&mut self, server: &mut MockAuthServer, keys: &RootKeys) -> Vec<Value> {
+        let started = call_ok(
+            &self.host,
+            &mut self.state,
+            "remoteAuthWorkflow",
+            &json!({
+                "operation": "listDevices",
+                "userId": TEST_USER_ID,
+                "rootSigningPublicKeyBase64": keys.verify,
+                "rootRecoveryPublicKeyBase64": keys.encap,
+                "unwrapSecretKeyBase64": keys.decap,
+            }),
+        );
+        let done = drive_workflow(&self.host, &mut self.state, server, started);
+        let devices = done["lastWorkflowResult"]["data"]["devices"].clone();
+        let shown = devices.as_array().expect("a list of devices").iter();
+        shown
+            .filter(|device| device["isCurrentDevice"] == true)
+            .map(|device| device["deviceId"].clone())
+            .collect()
+    }
+}
+
+/// The page warns before the device in use is removed, and signs out after it. It
+/// learns from the list and from the result which one that is.
+#[test]
+fn an_install_that_removes_its_own_unconfirmed_device_stops_as_any_other() {
+    let (mut server, keys) = setup();
+    let (phone, _) = enroll_root(&mut server, &keys);
+    let phone_id = enrollment(&phone).device_id;
+    let mut install = Install::from(signed_in_install(&mut server, &keys));
+    let own_id = leave_unanswered(&mut install, &mut server, &keys, true);
+    let live = install_root_key(&install.host, &mut install.state, &keys);
+    assert_eq!(live["ok"], true, "{live}");
+    let listed = install.listed_as_this_one(&mut server, &keys);
+
+    let (_, gone) = install.ask(&mut server, &keys, root_key, "removeDevice", &own_id);
+    assert_eq!(gone["data"]["removedDeviceId"], own_id, "{gone}");
+    let row = enrollment(&install.host);
+    let left = (
+        gone["data"]["removedCurrentDevice"] == true,
+        row.status,
+        row.signing_private_key.is_empty() && row.encapsulation_secret_key.is_empty(),
+        is_live(&install.state),
+    );
+    let stopped = (true, DeviceEnrollmentStatus::Removed, true, false);
+    assert_eq!(left, stopped, "result, record, wiped keys, live sync");
+    assert_eq!(listed, [json!(own_id)]);
+
+    let refused = install_root_key(&install.host, &mut install.state, &keys);
+    assert_eq!(refused["code"], "device_removed", "{refused}");
+    install.expect_refused(&mut server, &keys, "device_removed", &phone_id);
+    let (is_sent, result) = install.rotate_groups(&mut server, &keys);
+    assert_eq!(result["errorCode"], "device_removed", "{result}");
+    assert!(!is_sent);
+}
+
+/// The removal of another device leaves the pending keys alone.
+#[test]
+fn an_unconfirmed_device_is_still_enrolled_after_another_was_removed() {
+    let (mut server, keys) = setup();
+    let (phone, _) = enroll_root(&mut server, &keys);
+    let phone_id = enrollment(&phone).device_id;
+    let mut install = Install::from(signed_in_install(&mut server, &keys));
+    let own_id = leave_unanswered(&mut install, &mut server, &keys, true);
+    let (_, gone) = install.ask(&mut server, &keys, root_key, "removeDevice", &phone_id);
+    assert_eq!(gone["data"]["removedCurrentDevice"], false, "{gone}");
+    assert_eq!(
+        enrollment(&install.host).status,
+        DeviceEnrollmentStatus::Pending
+    );
+
+    let Install { host, state, .. } = &mut install;
+    enroll_device(host, state, &mut server, &keys);
+    let row = enrollment(host);
+    assert_eq!(row.status, DeviceEnrollmentStatus::Enrolled);
+    assert_eq!(row.device_id, own_id);
+}
+
+/// A removed install that was enrolled again. The page signs it in with the root key,
+/// so that the enrollment can be finished, with the device that it began with.
+#[test]
+fn an_unanswered_enrollment_after_a_removal_adds_no_other_device() {
+    let cases = [
+        (false, false, "enrolled", 1),
+        (true, false, "enrolled", 0),
+        (true, true, "removed", 0),
+    ];
+    for (is_carried_out, is_removed_again, outcome, added) in cases {
+        let (mut server, keys) = setup();
+        let mut install = Install::from(removed_install(&mut server, &keys));
+        let mut phone = Install::from(enroll_root(&mut server, &keys));
+        let device_id = leave_unanswered(&mut install, &mut server, &keys, is_carried_out);
+        assert!(enrollment(&install.host).chain_version > 0);
+        if is_removed_again {
+            let (_, removed) =
+                phone.ask(&mut server, &keys, no_root_key, "removeDevice", &device_id);
+            assert_eq!(removed["ok"], true, "{removed}");
+        }
+
+        let before = server.links.len();
+        let Install { host, state, .. } = &mut install;
+        let again = start_enroll(host, state, &keys);
+        let done = drive_workflow(host, state, &mut server, again);
+        let result = &done["lastWorkflowResult"]["data"];
+        assert_eq!(result["outcome"], outcome, "{done}");
+        assert_eq!(result["deviceId"], device_id, "{done}");
+        assert_eq!(server.links.len(), before + added, "{outcome}");
+        let row = enrollment(host);
+        assert_eq!(row.status.as_str(), outcome);
+        assert_eq!(row.device_id, device_id);
+    }
+}

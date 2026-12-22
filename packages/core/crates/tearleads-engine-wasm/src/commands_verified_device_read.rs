@@ -179,15 +179,13 @@ pub(crate) fn prepare_device_list<S: StoragePort + ?Sized>(
     else {
         return Err(SyncError::Protocol("expected ListDevices spec".to_owned()));
     };
-    let enrolled_keys = match get_user_device_enrollment(storage, api_origin, &user_id)? {
+    let stored = get_user_device_enrollment(storage, api_origin, &user_id)?;
+    let enrolled_secret = match &stored {
         Some(row) if row.status == DeviceEnrollmentStatus::Enrolled => {
-            Some(decode_enrollment_keys(&row)?)
+            Some(decode_enrollment_keys(row)?.encapsulation_secret_key)
         }
         _ => None,
     };
-    let (enrolled_device_id, enrolled_secret) = enrolled_keys
-        .map(|keys| (keys.device_id, keys.encapsulation_secret_key))
-        .unzip();
     let unwrap_secret_key = unwrap_secret_key.or(enrolled_secret).ok_or_else(|| {
         SyncError::Protocol(
             "listDevices requires unwrapSecretKeyBase64 or an active enrolled device".to_owned(),
@@ -201,7 +199,8 @@ pub(crate) fn prepare_device_list<S: StoragePort + ?Sized>(
                 root_signing_public_key,
                 root_recovery_public_key,
                 unwrap_secret_key,
-                current_device_id: current_device_id.or(enrolled_device_id),
+                // The list may have a device whose enrollment is still pending here.
+                current_device_id: current_device_id.or(stored.map(|row| row.device_id)),
             },
         ),
     ))))

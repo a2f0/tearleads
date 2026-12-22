@@ -12,25 +12,13 @@ use tearleads_client::repos::device_enrollments::{
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_engine::sync::SyncError;
-use zeroize::Zeroize as _;
 
 use crate::remote_tape::{RecordedHttpStep, run_in_commit_savepoint};
 
-fn zeroize_enrollment_secrets(row: &mut UserDeviceEnrollment) {
-    row.signing_private_key.zeroize();
-    row.encapsulation_secret_key.zeroize();
-    row.key_epoch_secrets.zeroize();
-}
-
-/// The row that says that the device of `prev` was removed. The repository stores
-/// such a row without any key.
+/// The row that says that the device of `prev` was removed.
 fn removed_row(prev: &UserDeviceEnrollment, updated_at: &str) -> UserDeviceEnrollment {
-    let mut row = UserDeviceEnrollment {
-        status: DeviceEnrollmentStatus::Removed,
-        updated_at: updated_at.to_owned(),
-        ..prev.clone()
-    };
-    zeroize_enrollment_secrets(&mut row);
+    let mut row = prev.clone();
+    row.mark_removed(updated_at);
     row
 }
 
@@ -55,7 +43,7 @@ pub(crate) struct PendingDeviceEnrollmentPrecommit {
 
 impl Drop for PendingDeviceEnrollmentPrecommit {
     fn drop(&mut self) {
-        zeroize_enrollment_secrets(&mut self.enrollment);
+        self.enrollment.wipe_secrets();
     }
 }
 
@@ -77,7 +65,7 @@ pub(crate) struct DeviceEnrollmentReplayState {
 impl Drop for DeviceEnrollmentReplayState {
     fn drop(&mut self) {
         if let Some(prior) = &mut self.prior_enrollment {
-            zeroize_enrollment_secrets(prior);
+            prior.wipe_secrets();
         }
     }
 }
@@ -180,7 +168,7 @@ pub(crate) fn keep_pending_device_enrollment<S: StoragePort + ?Sized>(
         })?;
     if let Some(state) = replay.as_deref_mut() {
         if let Some(mut prior) = prior_enrollment {
-            zeroize_enrollment_secrets(&mut prior);
+            prior.wipe_secrets();
         }
         state
             .precommitted_device_id

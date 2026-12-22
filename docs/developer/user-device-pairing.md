@@ -161,9 +161,10 @@ The page passes on the root key if it holds one, and has no other say.
 The engine then reads the device list. An enrolled device has to be active on it,
 and the root key signs nothing if the list has this install's device as removed.
 That is how an install finds out about its removal: it then erases the keys of
-the device and stops live sync. The limits are compared with the same list,
-before a change is sent, so the root key is never a second try after the API has
-refused the device.
+the device and stops live sync. It does the same when it removes its own device,
+also one whose enrollment never got an answer. The limits are compared with the
+same list, before a change is sent, so the root key is never a second try after
+the API has refused the device.
 
 The same holds for the group keys that an install rotates after a removal, where
 an enrolled device always signs. Live sync goes by the stored record alone.

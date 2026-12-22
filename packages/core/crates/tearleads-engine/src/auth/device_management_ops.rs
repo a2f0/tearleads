@@ -283,14 +283,16 @@ pub(crate) fn persist_chain_head_and_enrollment<S: StoragePort + ?Sized>(
         let Some(mut existing) = get_user_device_enrollment(tx, api_origin, user_id)? else {
             return Ok(false);
         };
-        if existing.status != DeviceEnrollmentStatus::Enrolled {
-            return Ok(false);
-        }
-        if removed_device_id == Some(existing.device_id.as_str()) {
-            existing.status = DeviceEnrollmentStatus::Removed;
-            now_iso.clone_into(&mut existing.updated_at);
+        // Also if the answer to its enrollment was lost, and it is still pending here.
+        if removed_device_id == Some(existing.device_id.as_str())
+            && existing.status != DeviceEnrollmentStatus::Removed
+        {
+            existing.mark_removed(now_iso);
             let _ = save_user_device_enrollment(tx, &existing, false)?;
             return Ok(true);
+        }
+        if existing.status != DeviceEnrollmentStatus::Enrolled {
+            return Ok(false);
         }
         if let Err(err) = decode_enrollment_keys(&existing) {
             inner_err = Some(err);

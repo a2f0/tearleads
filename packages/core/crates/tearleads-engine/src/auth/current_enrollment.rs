@@ -41,7 +41,7 @@ pub(crate) fn removed_enrollment(
         return None;
     }
     let mut removed = at_head(enrollment, synced, now_iso);
-    removed.status = DeviceEnrollmentStatus::Removed;
+    removed.mark_removed(now_iso);
     Some(removed)
 }
 
@@ -71,8 +71,9 @@ pub(crate) fn require_own_device<S: StoragePort + ?Sized>(
     };
     let was_removed = match signing_device_id {
         Some(id) => !lists(id, true),
-        None => get_user_device_enrollment(storage, api_origin, user_id)?
-            .is_some_and(|row| lists(&row.device_id, false)),
+        None => get_user_device_enrollment(storage, api_origin, user_id)?.is_some_and(|row| {
+            row.status == DeviceEnrollmentStatus::Removed || lists(&row.device_id, false)
+        }),
     };
     if was_removed {
         let user_id = user_id.to_owned();

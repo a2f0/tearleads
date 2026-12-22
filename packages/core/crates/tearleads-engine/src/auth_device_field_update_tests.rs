@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::device_enrollments::{
+    get_user_device_enrollment, save_user_device_enrollment,
+};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
 use tearleads_core::keying::limits;
@@ -15,8 +18,8 @@ use crate::auth::device_management::{
 };
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::SyncError;
 use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::{OwnDeviceFault, SyncError};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 const ORIGIN: &str = "https://api.tearleads.test";
@@ -387,5 +390,51 @@ fn a_device_signs_up_to_each_limit_and_the_root_key_after_it() {
             "{refused}"
         );
         assert!(sign(DeviceMutationActor::Root(&root), change).unwrap());
+    }
+}
+
+/// An install that stored the removal of its device does not wait for the list to say
+/// so. Here the list still has that device as active.
+#[test]
+fn the_root_key_does_not_sign_past_a_removal_that_is_stored() {
+    let dir = TempTestDir::new("auth-dev-stored-removal");
+    let mut db = open_chacha_db(&dir, "dev.db", 0x42);
+    let mut rng = TestRng(9);
+    let root = gen_root_keys(&mut rng);
+    let mut http = StatefulDeviceChainHttp::new();
+    let install = enroll(&mut db, &mut http, &mut rng, &root);
+    for (label, is_removed) in [("Phone", false), ("Laptop", true)] {
+        if is_removed {
+            let stored = get_user_device_enrollment(&mut db, ORIGIN, USER_ID).unwrap();
+            let mut row = stored.unwrap();
+            row.mark_removed(NOW);
+            let _ = save_user_device_enrollment(&mut db, &row, false).unwrap();
+        }
+        let puts = http.put_count;
+        let clock = FixedClock(1_765_000_000_000);
+        let renamed = update_user_device_field(
+            &mut db,
+            &mut client(&mut http, &clock),
+            &PureRustBulkCrypto,
+            &mut rng,
+            USER_ID,
+            &root.signing_public_key,
+            &root.recovery_public_key,
+            DeviceMutationActor::Root(&root),
+            &install.device_id,
+            DeviceFieldUpdate::Label(Some(label.to_owned())),
+            NOW,
+        );
+        assert_eq!(http.put_count, puts + usize::from(!is_removed));
+        if is_removed {
+            let refused = renamed.unwrap_err();
+            let fault = matches!(
+                refused,
+                SyncError::OwnDevice(OwnDeviceFault::Removed { .. })
+            );
+            assert!(fault, "{refused}");
+        } else {
+            assert_eq!(renamed.unwrap().version, 2);
+        }
     }
 }

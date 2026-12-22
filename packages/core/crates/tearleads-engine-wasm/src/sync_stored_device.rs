@@ -82,6 +82,14 @@ impl<'a> DeviceChangeSigner<'a> {
 }
 
 impl WasmSyncRuntime {
+    /// Stops live sync, with the keys it holds, if this install may not act any more. A
+    /// record that cannot be read says nothing about that.
+    pub(crate) fn stop_for(&mut self, fault: &OwnDeviceFault) {
+        if !matches!(fault, OwnDeviceFault::Unreadable(_)) {
+            self.executor = None;
+        }
+    }
+
     /// Keeps what a workflow found out before it failed, which undid its writes: the
     /// user's devices no longer list this one. Live sync stops with it.
     pub(crate) fn remember_own_removal<H: EngineHostCallbacks>(
@@ -94,8 +102,7 @@ impl WasmSyncRuntime {
         let api_origin = &self.engine.config().api_origin;
         let stored = get_user_device_enrollment(&mut storage, api_origin, user_id);
         if let Ok(Some(mut row)) = stored {
-            row.status = DeviceEnrollmentStatus::Removed;
-            now_iso.clone_into(&mut row.updated_at);
+            row.mark_removed(now_iso);
             // Refused for a row that says so already.
             let _ = save_user_device_enrollment(&mut storage, &row, false);
         }
