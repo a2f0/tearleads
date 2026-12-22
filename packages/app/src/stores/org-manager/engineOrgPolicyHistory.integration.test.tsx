@@ -222,34 +222,27 @@ test("a history the server did not answer for leaves the members on screen", () 
     },
   ));
 
-test("without a session the members stay and the server is not asked", () =>
-  withHistory(
-    () => new Error("sync session required"),
-    async (actions, asked) => {
-      expect(await actions.loadPolicyHistory()).toBeNull();
-      const team = await actions.loadGroupPresentationDetails("grp-team");
-      expect(team.members?.members).toHaveLength(1);
-      expect(team.policyHistory).toBeNull();
-      expect(team.policyHistoryError).toBeUndefined();
-      await expectOlderPagesToFail(actions);
-      expect(asked).toEqual([]);
-    },
-    { hasSession: false },
-  ));
-
-test("without a read model the newest page is absent, and an older one fails", () =>
-  withHistory(
-    () => new Error("nothing says which head to ask for"),
-    async (actions, asked) => {
-      expect(await actions.loadPolicyHistory()).toBeNull();
-      const team = await actions.loadGroupPresentationDetails("grp-team");
-      expect(team.policyHistory).toBeNull();
-      expect(team.policyHistoryError).toBeUndefined();
-      await expectOlderPagesToFail(actions);
-      expect(asked).toEqual([]);
-    },
-    { hasReadModel: false },
-  ));
+test.each([
+  ["session", { hasSession: false }, 1],
+  ["read model", { hasReadModel: false }, undefined],
+] as const)(
+  "without a %s the newest page is absent, an older one fails, and the server is not asked",
+  (_missing, without, members) =>
+    withHistory(
+      () => new Error("the server was asked"),
+      async (actions, asked) => {
+        expect(await actions.loadPolicyHistory()).toBeNull();
+        const team = await actions.loadGroupPresentationDetails("grp-team");
+        // What the read model says of the group stays on screen.
+        expect(team.members?.members.length).toBe(members);
+        expect(team.policyHistory).toBeNull();
+        expect(team.policyHistoryError).toBeUndefined();
+        await expectOlderPagesToFail(actions);
+        expect(asked).toEqual([]);
+      },
+      without,
+    ),
+);
 
 test("an older page of a group that is gone fails", () =>
   withHistory(
