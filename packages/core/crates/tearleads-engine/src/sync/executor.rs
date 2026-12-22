@@ -483,6 +483,7 @@ macro_rules! mutation_context_for_author {
             user_targets: &$this.user_targets,
             user_chain_histories: Some(&$this.trusted_chain_histories),
             group_policies: &$this.group_policies,
+            unread_groups: None,
             signer_public_keys: &$this.signer_public_keys,
             now_iso: $now_iso,
         }

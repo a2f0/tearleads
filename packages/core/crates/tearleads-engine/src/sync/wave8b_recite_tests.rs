@@ -194,6 +194,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
         user_targets: &user_targets,
         user_chain_histories: None,
         group_policies: &group_policies,
+        unread_groups: None,
         signer_public_keys: &signers,
         now_iso: SEC_ENV.now_iso,
     };

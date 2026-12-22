@@ -395,6 +395,7 @@ where
         user_targets: mutation_ctx.user_targets,
         user_chain_histories: mutation_ctx.user_chain_histories,
         group_policies: &merged_policies,
+        unread_groups: None,
         signer_public_keys: mutation_ctx.signer_public_keys,
         now_iso: mutation_ctx.now_iso,
     };

@@ -48,6 +48,7 @@ pub mod stale_levels;
 pub mod wire_types;
 /// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.
 pub mod workflows;
+mod workflows_context;
 mod workflows_create;
 mod workflows_move;
 /// Imperative HTTP + SQLite container move, replay-move, and recite workflows.
@@ -116,6 +117,7 @@ pub use self::plan_share::{
 pub use self::purge_limits::purge_request_limit;
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.
+pub(crate) use self::projection_verify::missing_projection_signer;
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::{

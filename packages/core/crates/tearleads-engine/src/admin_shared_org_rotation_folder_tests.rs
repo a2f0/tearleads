@@ -11,14 +11,13 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::shared_org_rotation::ROTATION_OPERATION;
-use crate::admin::shared_org_rotation_refusals::explain_refused_folder;
 use crate::admin_roster_vouching_fixtures::ORG_ID;
 use crate::admin_shared_org_rotation_fixtures::{ADMIN_GRP, ALICE, MEMBER_GRP, SharedOrg};
 use crate::admin_shared_org_rotation_folder_fixtures::{
     EDITORS_GRP, EditorsMayWrite, FOLDER, OTHER_FOLDER, OrgWithFolders,
 };
-use crate::sync::SyncError;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::{SyncError, explain_refused_folder};
 use crate::test_support::TestRng;
 
 const ANOTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
@@ -127,6 +126,31 @@ fn a_folder_below_that_names_an_unread_group_is_no_incident() {
     assert_eq!(org.http.renewed_folders, [""; 0]);
     let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
     assert!(incidents.is_empty(), "{incidents:?}");
+}
+
+/// Carol was never allowed to change the folder, and `Editors` has nothing to do with it.
+/// It would get a new key together with the folder above it.
+#[test]
+fn a_forged_folder_below_stays_an_incident_if_an_unrelated_group_is_unread() {
+    let mut rng = TestRng(138);
+    let mut folders = OrgWithFolders::create(&mut rng);
+    folders.add_folder_with_a_forged_change(&mut rng, FOLDER);
+    let parent = folders.share_the_parent_with_alice();
+    folders.hide_editors();
+    let mut org = folders.org;
+    org.renew_founders_key(&mut rng);
+
+    let (_, refusals) = org.rotate_what_is_possible(&mut rng);
+    assert!(refusals.iter().any(|it| it.folder_id() == Some(parent)));
+    assert_eq!(org.http.renewed_folders, [""; 0]);
+    let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
+    let mut named: Vec<_> = incidents
+        .iter()
+        .map(|it| (it.object_id.as_deref(), it.code.as_str()))
+        .collect();
+    named.sort_unstable();
+    let expected = [MEMBER_GRP, parent].map(|id| (Some(id), "unauthorized"));
+    assert_eq!(named, expected);
 }
 
 /// Carol changed the folder last, on a tablet that is newer than what Bob's install has

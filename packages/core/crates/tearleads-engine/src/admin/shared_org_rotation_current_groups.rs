@@ -81,6 +81,7 @@ impl CurrentGroups {
             user_targets,
             user_chain_histories: Some(&trust.user_chain_histories),
             group_policies: &self.policies,
+            unread_groups: Some(&trust.unreadable_groups),
             signer_public_keys: &trust.writer_signers,
             now_iso: run.now_iso,
         }

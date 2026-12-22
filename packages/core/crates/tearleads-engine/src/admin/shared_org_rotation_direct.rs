@@ -22,12 +22,10 @@ use super::personal_org_rotation_trust::ResolvedRotationTrust;
 use super::shared_org_rotation::{KeyRenewal, has_outdated_member};
 use super::shared_org_rotation_current_groups::CurrentGroups;
 use super::shared_org_rotation_members::{Progress, admit_recipients};
-use super::shared_org_rotation_refusals::{
-    explain_refused_change, explain_refused_folder, is_temporary, refuse_folder,
-};
+use super::shared_org_rotation_refusals::{is_temporary, refuse_folder};
 use crate::sync::mutations::{
     ContainerMutationContext, UserEncryptionTarget, is_missing_projection_signer,
-    recite_held_pinned_descendants, rekey_container,
+    missing_projection_signer, recite_held_pinned_descendants, rekey_container,
 };
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{
@@ -97,16 +95,7 @@ fn is_outdated<S: StoragePort + ?Sized>(
     projection: &Value,
 ) -> Result<bool, SyncError> {
     check_organization(projection, &ctx.author.organization_id)?;
-    ctx.accept(storage, projection).map_err(|err| {
-        explain_refused_folder(
-            storage,
-            err,
-            projection,
-            &ctx.author.organization_id,
-            ctx.group_policies,
-            &trust.unreadable_groups,
-        )
-    })?;
+    ctx.accept(storage, projection)?;
     Ok(has_outdated_member(&wrapped_people(projection)?, trust))
 }
 
@@ -231,12 +220,11 @@ where
                 }
             }
             // The organization has to be read again before those are tried once more.
-            if self
-                .look
-                .direct_folders
-                .values()
-                .any(|folder| matches!(folder, DirectFolder::TryAgain))
-            {
+            let is_due = |id: &String| {
+                let found = self.look.direct_folders.get(id);
+                matches!(found, Some(DirectFolder::TryAgain))
+            };
+            if batch.iter().any(is_due) {
                 return Ok(Progress::OutOfRequests);
             }
         }
@@ -317,10 +305,10 @@ where
                     admitted.extend(people.iter().cloned());
                 }
                 Err(err) => {
-                    if let SyncError::SignersUnread(folders) = &err {
-                        admitted.extend(self.unread_signers(folders)?);
+                    // It is tried only once more, and then nobody is read again.
+                    if !self.look.direct_folders.contains_key(folder_id) {
+                        admitted.extend(self.unread_signers(&err)?);
                     }
-                    let err = explain_refused_change(err, &self.trust.unreadable_groups);
                     self.leave_folder(folder_id, &admitted, None, err)?;
                     return Ok(Progress::Done);
                 }
@@ -375,8 +363,13 @@ where
         Ok(())
     }
 
-    /// Who signed `folder_ids` with a device that this look does not know.
-    fn unread_signers(&mut self, folder_ids: &[String]) -> Result<Vec<String>, SyncError> {
+    /// Who signed a folder with a device that this look does not know, if `err` is about
+    /// that.
+    fn unread_signers(&mut self, err: &SyncError) -> Result<Vec<String>, SyncError> {
+        let SyncError::SignersUnread(folder_ids) = err else {
+            let signer = missing_projection_signer(err);
+            return Ok(signer.map(str::to_owned).into_iter().collect());
+        };
         let mut signers = Vec::new();
         for batch in folder_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
             let client = self.client.as_sync_client_mut();

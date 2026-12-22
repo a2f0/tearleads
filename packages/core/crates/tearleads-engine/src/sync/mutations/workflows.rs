@@ -7,18 +7,12 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use super::super::executor_trust::cache_verified_container_projection;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
-use super::super::root_founders::Founders;
-use super::super::step_projection_checkpoints::{
-    accept_container_projection, container_projection_is_current,
-};
-use super::super::vouched_users::accept_signed_document;
 use super::super::ws_codec::percent_encode_query_value;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::{
@@ -29,12 +23,9 @@ use super::ancestor_repair::{
     RotationLeaf, fetch_single_container_projection, projection_for_rotation,
     projection_with_current_ancestors,
 };
-use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::carried_rekeys::submit_rotation_carrying_descendants;
 use super::plan_helpers::read_projection_leaf;
-use super::plan_rekey::{
-    ContainerRotationPlan, ContainerRotationPlanInput, build_container_rekey_plan,
-};
+use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::plan_revoke::build_container_revoke_plan;
 use super::plan_share::{ContainerShareRecipient, build_container_share_plan};
 use super::stale_levels::StaleLevels;
@@ -42,135 +33,9 @@ use super::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerRotationAck, classify_container_mutation_http_error,
 };
+pub use super::workflows_context::ContainerMutationContext;
 pub use super::workflows_create::{CreatedContainerResult, create_container};
-use super::wraps::CallerUnwrapKeys;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-
-/// Shared author identity, unwrap keys, verified recipient directories, and
-/// timestamp passed into container mutation workflows.
-pub struct ContainerMutationContext<'a> {
-    /// Author signer identity and ML-DSA-87 signing keypair.
-    pub author: &'a ContainerMutationAuthor,
-    /// Caller ML-KEM-1024 secret keys for unwrapping container KEKs.
-    pub caller_keys: &'a CallerUnwrapKeys,
-    /// Verified current user encryption targets indexed by `userId`.
-    pub user_targets: &'a StringMap<UserEncryptionTarget>,
-    /// Verified user device-chain histories indexed by `userId`, when backed by a live executor.
-    pub user_chain_histories: Option<&'a StringMap<super::super::TrustedUserChainHistory>>,
-    /// Verified current group principal policies indexed by `principalId`.
-    pub group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
-    /// Trusted ML-DSA-87 public keys for verifying projections.
-    pub signer_public_keys: &'a super::super::WriterKeyMap,
-    /// Current ISO-8601 UTC timestamp for signatures and SQLite rows.
-    pub now_iso: &'a str,
-}
-
-impl ContainerMutationContext<'_> {
-    pub(in crate::sync) fn rotation_input<'b>(
-        &'b self,
-        projection: &'b Value,
-        keyring_entries_override: Option<&'b [ContainerKekKeyringEntryInput]>,
-        checkpoints: &'b RecipientCheckpoints,
-        known_keks: &'b StringMap<Zeroizing<[u8; 32]>>,
-    ) -> ContainerRotationPlanInput<'b> {
-        ContainerRotationPlanInput {
-            projection,
-            keyring_entries_override,
-            author: self.author,
-            caller_keys: self.caller_keys,
-            user_targets: self.user_targets,
-            group_policies: self.group_policies,
-            checkpoints,
-            known_keks,
-            signed_at: self.now_iso,
-        }
-    }
-
-    /// Loads [`RecipientCheckpoints`] and attaches `user_chain_histories` when available.
-    ///
-    /// # Errors
-    /// Returns [`SyncError::Repo`] if the database cannot be read.
-    pub fn load_checkpoints<S: StoragePort + ?Sized>(
-        &self,
-        storage: &mut S,
-    ) -> Result<RecipientCheckpoints, SyncError> {
-        let checkpoints = RecipientCheckpoints::load(storage)?;
-        Ok(match self.user_chain_histories {
-            Some(histories) => checkpoints.with_user_histories(histories),
-            None => checkpoints,
-        })
-    }
-
-    /// See [`accept_container_projection`].
-    pub(crate) fn accept<S: StoragePort + ?Sized>(
-        &self,
-        storage: &mut S,
-        projection: &Value,
-    ) -> Result<(), SyncError> {
-        accept_container_projection(
-            storage,
-            projection,
-            self.author,
-            self.signer_public_keys,
-            self.group_policies,
-            self.now_iso,
-        )
-    }
-
-    /// [`Self::accept`] for a document and the containers it is linked to, whose
-    /// keys its next key is wrapped to.
-    pub(crate) fn accept_document<S: StoragePort + ?Sized>(
-        &self,
-        storage: &mut S,
-        projection: &Value,
-    ) -> Result<(), SyncError> {
-        accept_signed_document(
-            storage,
-            &Founders::known_to(self.author, false),
-            projection,
-            self.signer_public_keys,
-            self.group_policies,
-            self.now_iso,
-        )
-    }
-
-    /// Accepts a projection the caller already held. If this device has moved
-    /// past it since, that is not the server's doing, so this asks the server
-    /// once more and accepts only that answer.
-    pub(super) fn accept_held<'p, S, H, K>(
-        &self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        held: &mut HeldProjectionCitations,
-        projection: Cow<'p, Value>,
-    ) -> Result<Cow<'p, Value>, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-    {
-        if !container_projection_is_current(storage, &projection)? {
-            let container_id = read_projection_leaf(&projection)?.container_id;
-            return fetch_single_container_projection(storage, client, held, container_id, self)
-                .map(Cow::Owned);
-        }
-        self.accept(storage, &projection)?;
-        Ok(projection)
-    }
-}
-
-impl fmt::Debug for ContainerMutationContext<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerMutationContext")
-            .field("author", &self.author)
-            .field("caller_keys", &self.caller_keys)
-            .field("user_targets_count", &self.user_targets.len())
-            .field("group_policies_count", &self.group_policies.len())
-            .field("signer_public_keys_count", &self.signer_public_keys.len())
-            .field("now_iso", &self.now_iso)
-            .finish()
-    }
-}
 
 /// Output of [`rekey_container`], [`revoke_container`], and fresh move mutations.
 pub struct RotatedContainerResult {

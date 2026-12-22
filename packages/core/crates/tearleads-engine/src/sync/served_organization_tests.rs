@@ -232,6 +232,7 @@ fn a_folder_change_and_a_heal_refuse_what_is_served_in_another_organization() {
         user_targets: &StringMap::new(),
         user_chain_histories: None,
         group_policies: &StringMap::new(),
+        unread_groups: None,
         signer_public_keys: &signers,
         now_iso: NOW,
     };

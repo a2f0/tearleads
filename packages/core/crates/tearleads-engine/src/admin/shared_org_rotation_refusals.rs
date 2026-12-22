@@ -5,9 +5,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_client::repos::org_read_model::load_org_groups;
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
 use super::personal_org_rotation::PersonalOrgRotationEffects;
@@ -18,13 +17,8 @@ use super::shared_org_rotation::{
 };
 use super::shared_org_rotation_direct::DirectFolder;
 use super::shared_org_rotation_policies::LoadOrganizationError;
-use crate::sync::mutations::GroupPrincipalPolicyRef;
-use crate::sync::step_projection_checkpoints::{
-    keying_incident_code, record_keying_security_incident,
-};
-use crate::sync::{
-    SyncError, check_stored_group_owners, collect_projection_group_refs, f64_to_u64,
-};
+use crate::sync::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::{SyncError, f64_to_u64};
 
 /// What keeps its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,93 +234,6 @@ pub(super) fn refuse_folder<S: StoragePort + ?Sized>(
         error: Arc::new(err),
     };
     look.refuse_folder(folder_id, refusal);
-}
-
-/// Why a rotation cannot accept `folder`. A signer who has access only through a
-/// group that this look could not read looks like one without access. That is no
-/// incident if the folder, or one above it in its path, grants write or admin
-/// access to such a group. It stays an incident if any group referenced on the
-/// projection fails ownership verification or belongs to another organization.
-///
-/// The folder failed its check, so the server may have made up the grants. That
-/// decides only whether an incident is recorded: the folder is refused either
-/// way, and the group keeps its key.
-pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    err: SyncError,
-    folder: &Value,
-    organization_id: &str,
-    group_policies: &StringMap<GroupPrincipalPolicyRef>,
-    unread_groups: &StringSet,
-) -> SyncError {
-    if keying_incident_code(&err) != Some("unauthorized") {
-        return err;
-    }
-    if check_stored_group_owners(storage, folder, group_policies).is_err() {
-        return err;
-    }
-    let mut group_refs = Vec::new();
-    collect_projection_group_refs(folder, &mut group_refs);
-    if group_refs
-        .iter()
-        .any(|target| target.organization_id != organization_id)
-    {
-        return err;
-    }
-    for group_id in direct_group_grants(folder).filter_map(|grant| grant.get("subjectId")?.as_str())
-    {
-        let Ok(known) = get_principal_policy_checkpoint(storage, "group", group_id) else {
-            return err;
-        };
-        if known.is_some_and(|known| known.organization_id != organization_id) {
-            return err;
-        }
-    }
-    let unread = named_groups(folder).find(|group_id| unread_groups.contains(group_id));
-    match unread {
-        Some(group_id) => SyncError::Protocol(format!(
-            "a folder cannot be checked without the group {group_id}, which could not be read: {err}"
-        )),
-        None => err,
-    }
-}
-
-/// Why a change failed that also gives folders above or below a new key. As in
-/// [`explain_refused_folder`], a signer who has access only through a group that this look
-/// could not read is no incident. It is not known here which folder it was, so any such
-/// group counts. The folder keeps its key either way.
-pub(super) fn explain_refused_change(err: SyncError, unread_groups: &StringSet) -> SyncError {
-    match unread_groups.iter().next() {
-        Some(group_id) if keying_incident_code(&err) == Some("unauthorized") => {
-            SyncError::Protocol(format!(
-                "the folders that get new keys together cannot be checked without the group {group_id}, which could not be read: {err}"
-            ))
-        }
-        _ => err,
-    }
-}
-
-/// Every group grant on `folder` or on a folder above it.
-fn direct_group_grants(folder: &Value) -> impl Iterator<Item = &Value> {
-    let path = folder.get("path").and_then(Value::as_array);
-    path.into_iter()
-        .flatten()
-        .filter_map(|above| above.pointer("/state/directGrants")?.as_array())
-        .flatten()
-        .filter(|grant| grant.get("subjectType").and_then(Value::as_str) == Some("group"))
-}
-
-/// The groups that have write or admin access to `folder` or to a folder above
-/// it. A path or grants that cannot be read name none.
-fn named_groups(folder: &Value) -> impl Iterator<Item = &str> {
-    direct_group_grants(folder)
-        .filter(|grant| {
-            matches!(
-                grant.get("accessLevel").and_then(Value::as_str),
-                Some("write" | "admin")
-            )
-        })
-        .filter_map(|grant| grant.get("subjectId")?.as_str())
 }
 
 /// The member of the refused group that a member-key error names. Folder,

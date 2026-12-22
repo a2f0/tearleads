@@ -1,0 +1,167 @@
+//! What every container mutation works with, and how it accepts a folder.
+
+use std::borrow::Cow;
+use std::fmt;
+
+use serde_json::Value;
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_core::canonical::{StringMap, StringSet};
+use zeroize::Zeroizing;
+
+use super::super::SyncError;
+use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
+use super::super::http::SyncHttpClient;
+use super::super::projections_wire::HeldProjectionCitations;
+use super::super::recipient_checkpoints::RecipientCheckpoints;
+use super::super::refused_folder::explain_refused_folder;
+use super::super::root_founders::Founders;
+use super::super::step_projection_checkpoints::{
+    accept_container_projection, container_projection_is_current,
+};
+use super::super::vouched_users::accept_signed_document;
+use super::ancestor_repair::fetch_single_container_projection;
+use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget};
+use super::plan_helpers::read_projection_leaf;
+use super::plan_rekey::ContainerRotationPlanInput;
+use super::wraps::CallerUnwrapKeys;
+
+/// Shared author identity, unwrap keys, verified recipient directories, and
+/// timestamp passed into container mutation workflows.
+pub struct ContainerMutationContext<'a> {
+    /// Author signer identity and ML-DSA-87 signing keypair.
+    pub author: &'a ContainerMutationAuthor,
+    /// Caller ML-KEM-1024 secret keys for unwrapping container KEKs.
+    pub caller_keys: &'a CallerUnwrapKeys,
+    /// Verified current user encryption targets indexed by `userId`.
+    pub user_targets: &'a StringMap<UserEncryptionTarget>,
+    /// Verified user device-chain histories indexed by `userId`, when backed by a live executor.
+    pub user_chain_histories: Option<&'a StringMap<super::super::TrustedUserChainHistory>>,
+    /// Verified current group principal policies indexed by `principalId`.
+    pub group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
+    /// Groups of the organization that the caller could not read, if it goes on without
+    /// them. A folder whose signer may have access through one of them is refused, but not
+    /// as a security incident.
+    pub unread_groups: Option<&'a StringSet>,
+    /// Trusted ML-DSA-87 public keys for verifying projections.
+    pub signer_public_keys: &'a super::super::WriterKeyMap,
+    /// Current ISO-8601 UTC timestamp for signatures and SQLite rows.
+    pub now_iso: &'a str,
+}
+
+impl ContainerMutationContext<'_> {
+    pub(in crate::sync) fn rotation_input<'b>(
+        &'b self,
+        projection: &'b Value,
+        keyring_entries_override: Option<&'b [ContainerKekKeyringEntryInput]>,
+        checkpoints: &'b RecipientCheckpoints,
+        known_keks: &'b StringMap<Zeroizing<[u8; 32]>>,
+    ) -> ContainerRotationPlanInput<'b> {
+        ContainerRotationPlanInput {
+            projection,
+            keyring_entries_override,
+            author: self.author,
+            caller_keys: self.caller_keys,
+            user_targets: self.user_targets,
+            group_policies: self.group_policies,
+            checkpoints,
+            known_keks,
+            signed_at: self.now_iso,
+        }
+    }
+
+    /// Loads [`RecipientCheckpoints`] and attaches `user_chain_histories` when available.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Repo`] if the database cannot be read.
+    pub fn load_checkpoints<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+    ) -> Result<RecipientCheckpoints, SyncError> {
+        let checkpoints = RecipientCheckpoints::load(storage)?;
+        Ok(match self.user_chain_histories {
+            Some(histories) => checkpoints.with_user_histories(histories),
+            None => checkpoints,
+        })
+    }
+
+    /// See [`accept_container_projection`].
+    pub(crate) fn accept<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        projection: &Value,
+    ) -> Result<(), SyncError> {
+        let accepted = accept_container_projection(
+            storage,
+            projection,
+            self.author,
+            self.signer_public_keys,
+            self.group_policies,
+            self.now_iso,
+        );
+        accepted.map_err(|err| match self.unread_groups {
+            Some(unread) => explain_refused_folder(
+                storage,
+                err,
+                projection,
+                &self.author.organization_id,
+                self.group_policies,
+                unread,
+            ),
+            None => err,
+        })
+    }
+
+    /// [`Self::accept`] for a document and the containers it is linked to, whose
+    /// keys its next key is wrapped to.
+    pub(crate) fn accept_document<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        projection: &Value,
+    ) -> Result<(), SyncError> {
+        accept_signed_document(
+            storage,
+            &Founders::known_to(self.author, false),
+            projection,
+            self.signer_public_keys,
+            self.group_policies,
+            self.now_iso,
+        )
+    }
+
+    /// Accepts a projection the caller already held. If this device has moved
+    /// past it since, that is not the server's doing, so this asks the server
+    /// once more and accepts only that answer.
+    pub(super) fn accept_held<'p, S, H, K>(
+        &self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        held: &mut HeldProjectionCitations,
+        projection: Cow<'p, Value>,
+    ) -> Result<Cow<'p, Value>, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+    {
+        if !container_projection_is_current(storage, &projection)? {
+            let container_id = read_projection_leaf(&projection)?.container_id;
+            return fetch_single_container_projection(storage, client, held, container_id, self)
+                .map(Cow::Owned);
+        }
+        self.accept(storage, &projection)?;
+        Ok(projection)
+    }
+}
+
+impl fmt::Debug for ContainerMutationContext<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContainerMutationContext")
+            .field("author", &self.author)
+            .field("caller_keys", &self.caller_keys)
+            .field("user_targets_count", &self.user_targets.len())
+            .field("group_policies_count", &self.group_policies.len())
+            .field("signer_public_keys_count", &self.signer_public_keys.len())
+            .field("now_iso", &self.now_iso)
+            .finish()
+    }
+}
