@@ -190,6 +190,14 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
     parent: "security-guarantees",
   },
   {
+    slug: "security-guarantees/first-contact-keys",
+    source: "docs/security-guarantees/first-contact-keys.md",
+    title: "Security guarantees: first-contact keys",
+    summary:
+      "How a client checks the keys of somebody it has not met, and what stays open.",
+    parent: "security-guarantees",
+  },
+  {
     slug: "protocol-specification/foundations",
     source: "docs/protocol-specification/tlp-01-foundations.md",
     title: "Protocol specification (TLP-01): foundations",
