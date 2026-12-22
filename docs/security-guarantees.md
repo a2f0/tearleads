@@ -20,5 +20,6 @@ For shared protocol terminology, see [glossary.md](./glossary.md).
 - [Boundaries](./security-guarantees/boundaries.md)
   - [Boundaries](./security-guarantees/boundaries.md#boundaries)
   - [Information-Disclosure Scenarios](./security-guarantees/boundaries.md#information-disclosure-scenarios)
-  - [Invariant Summary](./security-guarantees/boundaries.md#invariant-summary)
-  - [Strengthening The Boundary](./security-guarantees/boundaries.md#strengthening-the-boundary)
+- [Invariants](./security-guarantees/invariants.md)
+  - [Invariant Summary](./security-guarantees/invariants.md#invariant-summary)
+  - [Strengthening The Boundary](./security-guarantees/invariants.md#strengthening-the-boundary)
