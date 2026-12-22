@@ -19,12 +19,12 @@ use zeroize::Zeroizing;
 use super::granted_folders::says_deleted;
 use super::http::AdminHttpClient;
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
-use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
+use super::personal_org_rotation::PersonalOrgRotationActor;
 use super::personal_org_rotation_trust::ResolvedRotationTrust;
 use super::policy_snapshot::{
     build_group_policy_ref, file_group_keys, parse_snapshot_from_summary,
 };
-use super::shared_org_rotation::{RotationRun, has_outdated_member};
+use super::shared_org_rotation::{KeyRenewal, RotationRun, has_outdated_member};
 use super::shared_org_rotation_members::{Progress, admit_recipients};
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group};
 use super::shared_org_rotation_refusals::{explain_refused_folder, is_temporary, refuse_folder};
@@ -35,7 +35,7 @@ use crate::sync::mutations::{
 };
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{
-    DecodedContainerProjectionItem, HeldProjectionCitations, MAX_WRITER_PROJECTION_BATCH_ITEMS,
+    DecodedContainerProjectionItem, MAX_WRITER_PROJECTION_BATCH_ITEMS,
 };
 
 /// What a look found out about a folder that is shared with a user by name.
@@ -116,37 +116,6 @@ impl CurrentGroups {
     }
 }
 
-/// The folders that this look still has to read, those above others first. A user who never
-/// replaced a key has no folder that is wrapped for an old one, so nothing is read for
-/// them.
-pub(super) fn folders_to_read<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    trust: &ResolvedRotationTrust,
-    look: &UnfinishedKeyLook,
-    organization_id: &str,
-) -> Result<Vec<String>, SyncError> {
-    let replaced_a_key = |user_id: &str| {
-        let target = trust.user_targets.get(user_id);
-        target.is_some_and(|target| target.user_key_epoch > 1)
-    };
-    let mut folders: Vec<(i64, String)> = Vec::new();
-    for grant in load_org_container_grants(storage, organization_id)? {
-        let is_open = matches!(
-            look.direct_folders.get(&grant.container_id),
-            None | Some(DirectFolder::TryAgain)
-        );
-        if let OrgContainerGrantSubject::User { id, .. } = &grant.subject
-            && is_open
-            && replaced_a_key(id)
-        {
-            folders.push((grant.depth, grant.container_id));
-        }
-    }
-    tearleads_core::canonical::sort_stable(&mut folders);
-    folders.dedup();
-    Ok(folders.into_iter().map(|(_, id)| id).collect())
-}
-
 fn leaf_state(projection: &Value) -> Option<&Value> {
     projection.get("path")?.as_array()?.last()?.get("state")
 }
@@ -211,31 +180,6 @@ const fn may_settle(err: &SyncError) -> bool {
     )
 }
 
-/// Leaves a folder with its key, so that it stops neither the others nor the look. Fails
-/// only if `err` says nothing about the folder.
-fn leave_folder<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    look: &mut UnfinishedKeyLook,
-    run: &RotationRun<'_>,
-    folder_id: &str,
-    user_id: Option<String>,
-    err: SyncError,
-) -> Result<(), SyncError> {
-    if may_settle(&err) {
-        if !look.direct_folders.contains_key(folder_id) {
-            let _ = look
-                .direct_folders
-                .insert(folder_id.to_owned(), DirectFolder::TryAgain);
-            return Ok(());
-        }
-    } else if is_temporary(&err) {
-        return Err(err);
-    }
-    refuse_folder(storage, api_origin, look, run, folder_id, user_id, err);
-    Ok(())
-}
-
 /// Who of `people` may not get the key, and why.
 fn refused_person(
     look: &UnfinishedKeyLook,
@@ -256,29 +200,7 @@ fn refused_person(
     Some((person.user_id.clone(), err))
 }
 
-/// Gives every folder a new key that is wrapped for a key which its user has replaced.
-/// The groups have to be current: a run that rotated one has read an older organization.
-///
-/// `renewed` gets the folders that have a new key, also if this fails later.
-///
-/// # Errors
-/// Returns [`SyncError`] if a read or a change failed for a reason that has nothing to do
-/// with the folder.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn renew_directly_shared_folders<S, H, K, R, C>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    trust: &mut ResolvedRotationTrust,
-    look: &mut UnfinishedKeyLook,
-    actor: &PersonalOrgRotationActor<'_>,
-    run: &RotationRun<'_>,
-    organization: &LoadedOrganization,
-    effects: &mut PersonalOrgRotationEffects,
-    renewed: &mut Vec<String>,
-) -> Result<Progress, SyncError>
+impl<S, H, K, R, C> KeyRenewal<'_, '_, S, H, K, R, C>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -286,151 +208,227 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let api_origin = client.as_sync_client().api_origin().to_owned();
-    let mut groups = None;
-    loop {
-        let mut batch = folders_to_read(storage, trust, look, run.organization_id)?;
-        if batch.is_empty() {
-            return Ok(Progress::Done);
-        }
-        if client.as_sync_client().requests_sent() >= run.stop_at {
-            return Ok(Progress::OutOfRequests);
-        }
-        batch.truncate(MAX_WRITER_PROJECTION_BATCH_ITEMS);
-        let groups = match &mut groups {
-            Some(groups) => &*groups,
-            none => &*none.insert(CurrentGroups::load(
-                storage,
-                client,
-                trust,
-                actor,
-                run,
-                organization,
-            )?),
+    /// The folders that this look still has to read, those above others first. A user who
+    /// never replaced a key has no folder that is wrapped for an old one, so nothing is
+    /// read for them.
+    pub(super) fn folders_to_read(&mut self) -> Result<Vec<String>, SyncError> {
+        let replaced_a_key = |user_id: &str| {
+            let target = self.trust.user_targets.get(user_id);
+            target.is_some_and(|target| target.user_key_epoch > 1)
         };
-        let outdated = read_folders(
-            storage,
-            client,
-            held,
-            trust,
-            look,
-            run,
-            groups,
-            &api_origin,
-            &batch,
-        )?;
-        for (folder_id, projection) in outdated {
-            let people = wrapped_people(&projection)?;
-            let user_ids: Vec<String> = people.iter().map(|it| it.user_id.clone()).collect();
-            if client.as_sync_client().requests_sent() >= run.stop_at
-                || admit_recipients(storage, client, trust, look, run, user_ids)?
-                    == Progress::OutOfRequests
+        let mut folders: Vec<(i64, String)> = Vec::new();
+        for grant in load_org_container_grants(self.storage, self.run.organization_id)? {
+            let is_open = matches!(
+                self.look.direct_folders.get(&grant.container_id),
+                None | Some(DirectFolder::TryAgain)
+            );
+            if let OrgContainerGrantSubject::User { id, .. } = &grant.subject
+                && is_open
+                && replaced_a_key(id)
+            {
+                folders.push((grant.depth, grant.container_id));
+            }
+        }
+        tearleads_core::canonical::sort_stable(&mut folders);
+        folders.dedup();
+        Ok(folders.into_iter().map(|(_, id)| id).collect())
+    }
+
+    /// Gives every folder a new key that is wrapped for a key which its user has
+    /// replaced. The groups have to be current: a run that rotated one has read an older
+    /// organization.
+    ///
+    /// `renewed` gets the folders that have a new key, also if this fails later.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if a read or a change failed for a reason that has nothing
+    /// to do with the folder.
+    pub(super) fn renew_directly_shared_folders(
+        &mut self,
+        renewed: &mut Vec<String>,
+    ) -> Result<Progress, SyncError> {
+        let mut groups = None;
+        loop {
+            let mut batch = self.folders_to_read()?;
+            if batch.is_empty() {
+                return Ok(Progress::Done);
+            }
+            if self.is_out_of_requests() {
+                return Ok(Progress::OutOfRequests);
+            }
+            batch.truncate(MAX_WRITER_PROJECTION_BATCH_ITEMS);
+            let groups = match &mut groups {
+                Some(groups) => &*groups,
+                none => &*none.insert(CurrentGroups::load(
+                    self.storage,
+                    self.client,
+                    self.trust,
+                    self.actor,
+                    self.run,
+                    self.organization,
+                )?),
+            };
+            for (folder_id, projection) in self.read_folders(groups, &batch)? {
+                let people = wrapped_people(&projection)?;
+                let user_ids: Vec<String> = people.iter().map(|it| it.user_id.clone()).collect();
+                if self.is_out_of_requests()
+                    || admit_recipients(
+                        self.storage,
+                        self.client,
+                        self.trust,
+                        self.look,
+                        self.run,
+                        user_ids,
+                    )? == Progress::OutOfRequests
+                {
+                    return Ok(Progress::OutOfRequests);
+                }
+                if let Some((user_id, err)) = refused_person(self.look, self.trust, &people) {
+                    self.leave_folder(&folder_id, Some(user_id), err)?;
+                    continue;
+                }
+                match self.renew_folder(groups, &folder_id, &projection) {
+                    Ok(new) => {
+                        self.note_folder(&folder_id, DirectFolder::Settled);
+                        renewed.push(folder_id);
+                        self.recite_below(groups, new)?;
+                    }
+                    Err(err) => self.leave_folder(&folder_id, None, err)?,
+                }
+            }
+            // The organization has to be read again before those are tried once more.
+            if self
+                .look
+                .direct_folders
+                .values()
+                .any(|folder| matches!(folder, DirectFolder::TryAgain))
             {
                 return Ok(Progress::OutOfRequests);
             }
-            if let Some((user_id, err)) = refused_person(look, trust, &people) {
-                let user_id = Some(user_id);
-                leave_folder(storage, &api_origin, look, run, &folder_id, user_id, err)?;
-                continue;
-            }
-            let ctx = groups.context(trust, run);
-            // It reads the folder again if a folder above it has just changed.
-            let result = rekey_container(
-                storage,
-                client.as_sync_client_mut(),
-                crypto,
-                rng,
-                held,
-                &projection,
-                None,
-                &ctx,
-                &mut effects.new_keks,
-            );
-            let rekeyed = match result {
-                Ok(rekeyed) => rekeyed,
-                Err(err) => {
-                    leave_folder(storage, &api_origin, look, run, &folder_id, None, err)?;
-                    continue;
-                }
-            };
-            let carried = rekeyed.ack.carried_rekeys.iter();
-            let mut new: Vec<String> = carried.map(|ack| ack.container_id.clone()).collect();
-            new.push(folder_id.clone());
-            effects.evicted_container_ids.extend(new.iter().cloned());
-            renewed.push(folder_id.clone());
-            let _ = look.direct_folders.insert(folder_id, DirectFolder::Settled);
-            let recited = recite_held_pinned_descendants(
-                storage,
-                client.as_sync_client_mut(),
-                rng,
-                run.organization_id,
-                &new,
-                &ctx,
-            )?;
-            effects.evicted_container_ids.extend(recited);
-        }
-        // The organization has to be read again before those are tried once more.
-        if look
-            .direct_folders
-            .values()
-            .any(|folder| matches!(folder, DirectFolder::TryAgain))
-        {
-            return Ok(Progress::OutOfRequests);
         }
     }
-}
 
-/// Reads and verifies the folders of `batch`, and returns those with an outdated key.
-#[allow(clippy::too_many_arguments)]
-fn read_folders<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    held: &mut HeldProjectionCitations,
-    trust: &ResolvedRotationTrust,
-    look: &mut UnfinishedKeyLook,
-    run: &RotationRun<'_>,
-    groups: &CurrentGroups,
-    api_origin: &str,
-    batch: &[String],
-) -> Result<Vec<(String, Value)>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let ctx = groups.context(trust, run);
-    let served =
-        query_container_writer_projections(client.as_sync_client_mut(), batch, false, held)?;
-    let mut outdated = Vec::new();
-    for item in served.results {
-        let (folder_id, found) = match item {
-            DecodedContainerProjectionItem::Projection {
-                container_id,
-                projection,
-                ..
-            } => match is_outdated(storage, &ctx, trust, &projection) {
-                Ok(true) => {
-                    outdated.push((container_id, projection));
-                    continue;
-                }
-                Ok(false) => (container_id, Ok(())),
-                Err(err) => (container_id, Err(err)),
-            },
-            DecodedContainerProjectionItem::Failure {
-                container_id,
-                failure,
-            } => {
-                let is_gone = says_deleted(&failure);
-                let found = if is_gone { Ok(()) } else { Err(failure.into()) };
-                (container_id, found)
-            }
-        };
-        match found {
-            Ok(()) => {
-                let _ = look.direct_folders.insert(folder_id, DirectFolder::Settled);
-            }
-            Err(err) => leave_folder(storage, api_origin, look, run, &folder_id, None, err)?,
-        }
+    fn is_out_of_requests(&mut self) -> bool {
+        self.client.as_sync_client().requests_sent() >= self.run.stop_at
     }
-    Ok(outdated)
+
+    /// Gives the folder a new key, and returns the folders that have one now.
+    fn renew_folder(
+        &mut self,
+        groups: &CurrentGroups,
+        folder_id: &str,
+        projection: &Value,
+    ) -> Result<Vec<String>, SyncError> {
+        // It reads the folder again if a folder above it has just changed.
+        let rekeyed = rekey_container(
+            self.storage,
+            self.client.as_sync_client_mut(),
+            self.crypto,
+            self.rng,
+            self.held,
+            projection,
+            None,
+            &groups.context(self.trust, self.run),
+            &mut self.effects.new_keks,
+        )?;
+        let carried = rekeyed.ack.carried_rekeys.into_iter();
+        let mut new: Vec<String> = carried.map(|ack| ack.container_id).collect();
+        new.push(folder_id.to_owned());
+        Ok(new)
+    }
+
+    /// Lets the folders below `new` that this install holds cite the new keys.
+    fn recite_below(&mut self, groups: &CurrentGroups, new: Vec<String>) -> Result<(), SyncError> {
+        let recited = recite_held_pinned_descendants(
+            self.storage,
+            self.client.as_sync_client_mut(),
+            self.rng,
+            self.run.organization_id,
+            &new,
+            &groups.context(self.trust, self.run),
+        );
+        self.effects.evicted_container_ids.extend(new);
+        self.effects.evicted_container_ids.extend(recited?);
+        Ok(())
+    }
+
+    /// Leaves a folder with its key, so that it stops neither the others nor the look.
+    /// Fails only if `err` says nothing about the folder.
+    fn leave_folder(
+        &mut self,
+        folder_id: &str,
+        user_id: Option<String>,
+        err: SyncError,
+    ) -> Result<(), SyncError> {
+        if may_settle(&err) {
+            if !self.look.direct_folders.contains_key(folder_id) {
+                self.note_folder(folder_id, DirectFolder::TryAgain);
+                return Ok(());
+            }
+        } else if is_temporary(&err) {
+            return Err(err);
+        }
+        let api_origin = self.client.as_sync_client().api_origin().to_owned();
+        refuse_folder(
+            self.storage,
+            &api_origin,
+            self.look,
+            self.run,
+            folder_id,
+            user_id,
+            err,
+        );
+        Ok(())
+    }
+
+    fn note_folder(&mut self, folder_id: &str, found: DirectFolder) {
+        let _ = self.look.direct_folders.insert(folder_id.to_owned(), found);
+    }
+
+    /// Reads and verifies the folders of `batch`, and returns those with an outdated key.
+    fn read_folders(
+        &mut self,
+        groups: &CurrentGroups,
+        batch: &[String],
+    ) -> Result<Vec<(String, Value)>, SyncError> {
+        let served = query_container_writer_projections(
+            self.client.as_sync_client_mut(),
+            batch,
+            false,
+            self.held,
+        )?;
+        let mut outdated = Vec::new();
+        for item in served.results {
+            let (folder_id, is_settled) = match item {
+                DecodedContainerProjectionItem::Projection {
+                    container_id,
+                    projection,
+                    ..
+                } => {
+                    let ctx = groups.context(self.trust, self.run);
+                    match is_outdated(self.storage, &ctx, self.trust, &projection) {
+                        Ok(true) => {
+                            outdated.push((container_id, projection));
+                            continue;
+                        }
+                        Ok(false) => (container_id, Ok(())),
+                        Err(err) => (container_id, Err(err)),
+                    }
+                }
+                DecodedContainerProjectionItem::Failure {
+                    container_id,
+                    failure,
+                } if says_deleted(&failure) => (container_id, Ok(())),
+                DecodedContainerProjectionItem::Failure {
+                    container_id,
+                    failure,
+                } => (container_id, Err(failure.into())),
+            };
+            match is_settled {
+                Ok(()) => self.note_folder(&folder_id, DirectFolder::Settled),
+                Err(err) => self.leave_folder(&folder_id, None, err)?,
+            }
+        }
+        Ok(outdated)
+    }
 }

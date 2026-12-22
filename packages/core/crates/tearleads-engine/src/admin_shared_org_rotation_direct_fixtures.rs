@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpResponse, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::device_enrollments::get_user_device_enrollment;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
-use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::state::UserDeviceState;
@@ -24,14 +23,11 @@ use crate::auth::device_enrollment::{
 use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
 use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::mutations::{
-    ChildContainerCreateInput, build_child_container_create_plan,
-    rebase_container_writer_projection,
-};
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::mutations::rebase_container_writer_projection;
 use crate::sync::{artifact_from_json, hex_lower};
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
 use crate::sync_container_repair_tests::build_updated_proj_from_req;
+use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{SplitMixRng, ack_from_mutation_request, make_root_plan};
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -144,25 +140,8 @@ impl SharedOrg {
         let alice = actor(&self.alice);
         let is_parent = |folder: &&Value| folder["containerId"] == parent_id;
         let parent = self.http.folders.iter().find(is_parent).unwrap();
-        let child = build_child_container_create_plan(
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(23),
-            &ChildContainerCreateInput {
-                container_id: Some(id),
-                metadata_document_id: Some(&format!("meta-{id}")),
-                system_slot: None,
-                parent_projection: parent,
-                initial_group_grants: &[],
-                author: &alice.author,
-                caller_keys: &alice.caller_keys(),
-                group_policies: &StringMap::new(),
-                known_keks: &StringMap::new(),
-                signed_at: NOW_ISO,
-                checkpoints: &RecipientCheckpoints::none(),
-            },
-        )
-        .unwrap();
-        let folder = self.share_by_name(&child.writer_projection, readers);
+        let child = folder_in(&mut SplitMixRng(23), parent, id, &alice);
+        let folder = self.share_by_name(&child, readers);
         self.http.folders.push(folder);
         self.list_folder(id, 1, readers);
     }
