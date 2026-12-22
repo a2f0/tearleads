@@ -364,14 +364,24 @@ impl PolicyHistoryPageReadStep {
 }
 
 impl GroupReads {
-    /// Whether a 403 to `route` says that the group being read was deleted. Admins
-    /// is never deleted, so there it says that the reader has lost access.
-    fn is_deleted_by_403(&self, route: GroupRoute) -> bool {
-        route == GroupRoute::OwnPolicy
+    /// Whether `answer` to `route` says that the group being read was deleted: a
+    /// 403 that names no other reason. Admins and Members are never deleted, so
+    /// there it says that the reader has lost access.
+    fn is_deleted_by(&self, answer: Option<&Result<Value, SyncError>>, route: GroupRoute) -> bool {
+        let refused = matches!(
+            answer,
+            Some(Err(SyncError::HttpStatus {
+                status: 403,
+                code: None,
+                ..
+            }))
+        );
+        refused
+            && route == GroupRoute::OwnPolicy
             && self
                 .queue
                 .front()
-                .is_some_and(|read| !self.groups.is_admins(&read.source.head.principal_id))
+                .is_some_and(|read| !self.groups.is_built_in(&read.source.head.principal_id))
     }
 
     /// Goes on without the group being read.
@@ -419,12 +429,7 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
             }
             // The server keeps a deleted group's own history to itself, so asking
             // again would not help.
-            Phase::Groups(mut reads, _, route)
-                if matches!(
-                    incoming,
-                    Some(Err(SyncError::HttpStatus { status: 403, .. }))
-                ) && reads.is_deleted_by_403(route) =>
-            {
+            Phase::Groups(mut reads, _, route) if reads.is_deleted_by(incoming.as_ref(), route) => {
                 reads.leave_out_group();
                 self.next_group(storage, api_origin, now_iso, *reads)
             }

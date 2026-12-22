@@ -48,12 +48,14 @@ pub(crate) struct Server {
     pub(crate) answers: usize,
     /// Start of the paths it refuses, because the reader has lost access.
     pub(crate) denied: Option<String>,
+    /// The reason that it gives with a refusal, if it gives one.
+    pub(crate) denied_code: Option<String>,
 }
 
-fn access_denied() -> SyncError {
+fn access_denied(code: Option<String>) -> SyncError {
     SyncError::HttpStatus {
         status: 403,
-        code: None,
+        code,
         message: "Principal policy access denied".to_owned(),
         retry_after_ms: None,
         body: None,
@@ -173,6 +175,7 @@ impl World {
             asked: Vec::new(),
             answers: usize::MAX,
             denied: None,
+            denied_code: None,
         }
     }
 
@@ -349,14 +352,14 @@ impl Server {
         if let Some(group) = path.strip_prefix("/principals/group/")
             && self.is_deleted(group.split('/').next().unwrap())
         {
-            return Err(access_denied());
+            return Err(access_denied(self.denied_code.clone()));
         }
         if self
             .denied
             .as_ref()
             .is_some_and(|start| path.starts_with(start))
         {
-            return Err(access_denied());
+            return Err(access_denied(self.denied_code.clone()));
         }
         if path.starts_with("/organizations/") {
             Ok(self.directory_page(path))

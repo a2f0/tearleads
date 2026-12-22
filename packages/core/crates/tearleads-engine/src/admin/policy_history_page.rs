@@ -40,6 +40,8 @@ pub(super) struct PageWindow {
 pub(super) struct PageDirectories {
     /// The Admins group's state in the newest of them.
     pub(super) admins: PrincipalHeadRef,
+    /// The Members group.
+    members_id: String,
     /// What each version shown changed in the directory, oldest first.
     pub(super) changes: Vec<OrganizationGroupHeadDiff>,
 }
@@ -56,6 +58,11 @@ pub(super) struct PageGroups {
 impl PageGroups {
     pub(super) fn is_admins(&self, group_id: &str) -> bool {
         self.directories.admins.principal_id == group_id
+    }
+
+    /// Whether `group_id` exists for as long as its organization does.
+    pub(super) fn is_built_in(&self, group_id: &str) -> bool {
+        self.is_admins(group_id) || self.directories.members_id == group_id
     }
 
     /// Where the details of a change to `group_id` come from.
@@ -150,6 +157,7 @@ impl PageWindow {
         // Genesis is compared with an organization that had no groups.
         let mut previous = self.predecessor.is_none().then(Vec::new);
         let mut admin_group_id = String::new();
+        let mut members_id = String::new();
         let mut changes = Vec::with_capacity(self.entries.len());
         for (entry, payload) in signed.into_iter().zip(&page.organization_payloads) {
             let directory = bind_organization_directory_payload(payload, entry)?.descriptor;
@@ -161,6 +169,7 @@ impl PageWindow {
             }
             previous = Some(directory.group_heads);
             admin_group_id = directory.admin_group_id;
+            members_id = directory.member_group_id;
         }
         let mut heads = previous.into_iter().flatten();
         let admins = heads.find(|head| head.principal_id == admin_group_id);
@@ -168,6 +177,7 @@ impl PageWindow {
             admins: admins.ok_or_else(|| {
                 SyncError::protocol("organization policy history names no Admins head")
             })?,
+            members_id,
             changes,
         })
     }

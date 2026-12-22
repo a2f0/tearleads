@@ -54,6 +54,24 @@ fn a_deleted_group_leaves_out_only_its_own_details() {
     }
 }
 
+/// The server names what it asks of the reader, which says nothing about Team.
+#[test]
+fn a_refusal_with_a_reason_does_not_mean_a_deleted_group() {
+    let mut world = World::with_team();
+    world.commit("regrant", &grant("write"));
+    world.commit("delete", &GroupCommitChange::Delete);
+    let mut server = world.server();
+    server.denied_code = Some("organization_two_factor_required".to_owned());
+    let dir = TempTestDir::new("history-page-two-factor");
+    let mut device = new_device(&dir);
+    server.sync_checkpoint(&mut device, TEAM);
+
+    let refused = server.read(&mut device, world.read(Some(5)));
+    let own_policy = format!("/principals/group/{TEAM}/policy");
+    assert!(server.asked.last().unwrap().starts_with(&own_policy));
+    assert!(is_denied(&refused), "{refused:?}");
+}
+
 #[test]
 fn a_reader_who_has_lost_access_is_told_so() {
     let mut world = World::with_team();
@@ -71,25 +89,27 @@ fn a_reader_who_has_lost_access_is_told_so() {
     }
 }
 
-/// Admins is never deleted, so its own policy is only refused to a reader who has
-/// lost access.
+/// Admins and Members are never deleted, so their own policy is only refused to a
+/// reader who has lost access.
 #[test]
-fn a_refused_policy_of_admins_is_lost_access() {
-    let mut world = World::with_team();
-    let read = world.read(None);
-    let bob = world.org.bob.addition();
-    world.commit_to(ADMINS, "promote", &bob);
-    let mut server = world.server();
-    let own_policy = format!("/principals/group/{ADMINS}/policy");
-    server.denied = Some(own_policy.clone());
-    let dir = TempTestDir::new("history-page-admins-denied");
-    let mut device = new_device(&dir);
-    // Sync has moved on to the newest Admins, which the page does not name.
-    server.sync_checkpoint(&mut device, ADMINS);
+fn a_refused_policy_of_a_built_in_group_is_lost_access() {
+    for group_id in [ADMINS, MEMBERS] {
+        let mut world = World::with_team();
+        let read = world.read(None);
+        let bob = world.org.bob.addition();
+        world.commit_to(group_id, "add-bob", &bob);
+        let mut server = world.server();
+        let own_policy = format!("/principals/group/{group_id}/policy");
+        server.denied = Some(own_policy.clone());
+        let dir = TempTestDir::new("history-page-built-in-denied");
+        let mut device = new_device(&dir);
+        // Sync has moved on to the group's newest state, which the page does not name.
+        server.sync_checkpoint(&mut device, group_id);
 
-    let refused = server.read(&mut device, read);
-    assert!(server.asked.last().unwrap().starts_with(&own_policy));
-    assert!(is_denied(&refused), "{refused:?}");
+        let refused = server.read(&mut device, read);
+        assert!(server.asked.last().unwrap().starts_with(&own_policy));
+        assert!(is_denied(&refused), "{group_id}: {refused:?}");
+    }
 }
 
 /// Bob signed a version of the organization, and this device has never met Bob. If
