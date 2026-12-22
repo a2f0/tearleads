@@ -14,7 +14,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::sync::containers::{
-    ParentLaneBatchEntry, ROOT_MEMBERSHIP_FULL_LANE_ID,
+    ParentLaneBatchEntry, ROOT_MEMBERSHIP_FULL_LANE_ID, crawl_container_parent_lane,
     crawl_root_parent_lane_with_membership_with_fenced_cache, step_container_parent_lanes_batch,
 };
 use crate::sync_root_membership_tests::{
@@ -262,4 +262,65 @@ fn a_replayed_row_does_not_have_the_page_asked_for_again() {
     };
     assert!(!ask(full_item("moved", "admin", None)));
     assert!(ask(listed_by("org-2", full_item("moved", "admin", None))));
+}
+
+// Losing a folder hides the ones in it, except those that are still listed at the
+// top. An old row does not make the folder one of those.
+#[test]
+fn a_replayed_row_does_not_keep_the_folder_when_the_one_around_it_is_lost() {
+    for (listed_at_top_by, is_kept) in [("org-1", false), ("org-2", true)] {
+        let (_dir, mut db, clock) = open_test_db(listed_at_top_by, 0x67);
+        seed_container(&mut db, "around", "org-2", None, true);
+        seed_container(&mut db, "moved", "org-2", Some("around"), false);
+        save_root_wm(&mut db, "around", T0);
+        record_superseded_container_binding(&mut db, "moved", "org-1", T0).unwrap();
+
+        let mut page = paired_resp(
+            &[listed_by(listed_at_top_by, ids_item("moved", "read"))],
+            false,
+            &Value::Null,
+        );
+        page["results"][0]["page"]["tombstones"] = json!([{
+            "containerId": "around",
+            "parentId": Value::Null,
+            "reason": "access_revoked",
+            "updatedAt": T1,
+        }]);
+        let mut http = ScriptedHttp::new(vec![
+            json_resp(200, &page),
+            json_resp(
+                200,
+                &full_page(&[listed_by("org-2", full_item("moved", "read", None))]),
+            ),
+        ]);
+        let _ = crawl_root(&mut db, &mut http, &clock, "r1", T1);
+
+        assert_eq!(organization_of(&mut db, "around"), None);
+        assert_eq!(
+            organization_of(&mut db, "moved").is_some(),
+            is_kept,
+            "{listed_at_top_by}"
+        );
+    }
+}
+
+// A child folder comes on the page of its parent, which is crawled by itself.
+#[test]
+fn a_replayed_child_folder_is_not_shown() {
+    let (_dir, mut db, clock) = open_test_db("left-organization-child", 0x68);
+    seed_ctr(&mut db, "held", None, "read", true, None);
+    record_superseded_container_binding(&mut db, "moved", "org-1", T0).unwrap();
+
+    let mut child = full_item("moved", "admin", None);
+    child["parentId"] = json!("held");
+    let mut new_child = full_item("new", "admin", None);
+    new_child["parentId"] = json!("held");
+    let mut page = root_page(&[child, new_child])["results"][0].clone();
+    page["laneId"] = json!("parent:held");
+    let mut http = ScriptedHttp::new(vec![json_resp(200, &json!({ "results": [page] }))]);
+    let mut client = authed_client(&mut http, &clock);
+    let out = crawl_container_parent_lane(&mut db, &mut client, Some("held"), "r1", T1).unwrap();
+
+    assert_eq!(out.hydrated_container_ids, ["new"]);
+    assert_eq!(organization_of(&mut db, "moved"), None);
 }

@@ -285,7 +285,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
     entry.last_page_tombstoned_ids.clear();
     let removals_at_request = entry.removals_at_request.take();
     let lane_key = ContainerSyncLane::Parent(entry.parent_id.clone());
-    match drop_left_folders(storage, res)? {
+    match res {
         ContainerParentLaneResult::Failure { failure, .. } => {
             entry.outcome.lane_failure = Some(failure);
             Ok(ContainerLanePageStep {
@@ -399,6 +399,7 @@ where
     let mut by_lane = tearleads_core::canonical::StringMap::new();
     let mut batch_live_root_ids = StringSet::new();
     for res in results {
+        let res = drop_left_folders(storage, res)?;
         let key = match &res {
             ContainerParentLaneResult::IdsPage { lane_id, items, .. } => {
                 if lane_id == ROOT_MEMBERSHIP_LANE_ID && validate_root_ids_page_items(items).is_ok()
