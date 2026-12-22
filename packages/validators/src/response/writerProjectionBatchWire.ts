@@ -4,6 +4,13 @@ import type {
   ContainerKeyingPathResponse,
   ContainerWriterProjectionResponse,
 } from "./container";
+import {
+  type ContainerDeletionProof,
+  type DecodedContainerDeletionProof,
+  decodeFailedContainerItem,
+  encodeFailedContainerItem,
+  type FailedContainerBatchItem,
+} from "./containerDeletionProofWire";
 import type { DocumentWriterProjectionResponse } from "./documentMutation";
 import { containerKeyingPathReferences } from "./manifestBundleReferences";
 import {
@@ -18,11 +25,11 @@ import type {
 import {
   collectUsedDirectories,
   type HeldDirectoryUsed,
+  omittedIntersection,
   withHeldCitations,
 } from "./writerProjectionHeldCitations";
 import {
   type ContainerMetadataDocumentProjectionWire,
-  type ContainerWriterProjectionBatchFailure,
   type ContainerWriterProjectionBatchResultWire,
   type DocumentWriterProjectionBatchFailure,
   type DocumentWriterProjectionBatchResultWire,
@@ -57,10 +64,7 @@ export type ContainerWriterProjectionBatchItemInput =
         | undefined;
       readonly projection: ContainerKeyingPathResponse;
     }
-  | {
-      readonly containerId: string;
-      readonly failure: ContainerWriterProjectionBatchFailure;
-    };
+  | FailedContainerBatchItem<ContainerDeletionProof>;
 
 export type DecodedContainerWriterProjectionBatchItem =
   | {
@@ -71,10 +75,7 @@ export type DecodedContainerWriterProjectionBatchItem =
         | undefined;
       readonly projection: ContainerWriterProjectionResponse;
     }
-  | {
-      readonly containerId: string;
-      readonly failure: ContainerWriterProjectionBatchFailure;
-    };
+  | FailedContainerBatchItem<DecodedContainerDeletionProof>;
 
 export type DocumentWriterProjectionBatchItemInput =
   | {
@@ -151,7 +152,7 @@ export function encodeContainerWriterProjectionBatch(input: {
   const heldLevel = input.heldLevel ?? noHeldLevels;
   const results: ContainerWriterProjectionBatchResultWire[] = input.results.map(
     (item) => {
-      if ("failure" in item) return item;
+      if ("failure" in item) return encodeFailedContainerItem(item, cite);
       const projection = encodeKeyingPath(item.projection, cite, heldLevel);
       const meta = item.metadataDocument;
       const metadataDocument:
@@ -191,17 +192,6 @@ export function encodeContainerWriterProjectionBatch(input: {
     ),
     results,
   };
-}
-
-function omittedIntersection(
-  omittedSet: ReadonlySet<string>,
-  cited: readonly unknown[],
-): string[] {
-  const matched = new Set<string>();
-  for (const hash of cited) {
-    if (typeof hash === "string" && omittedSet.has(hash)) matched.add(hash);
-  }
-  return [...matched];
 }
 
 function decodeMetadataDoc(input: {
@@ -248,16 +238,23 @@ function decodeMetadataDoc(input: {
   );
 }
 
-function decodeContainerBatchItem(input: {
+/** One result of a batch, with what the whole batch shares. */
+interface BatchItemToDecode<Item> {
   readonly evidenceMap: NonNullable<ReturnType<typeof decodePolicyEvidenceMap>>;
   readonly held: ReadonlyMap<string, ServedBundle>;
   readonly heldLevels: HeldLevels;
-  readonly item: ContainerWriterProjectionBatchResultWire;
+  readonly item: Item;
   readonly omittedSet: ReadonlySet<string>;
   readonly resolve: NonNullable<ReturnType<typeof bundleResolver>>;
-}): DecodedContainerWriterProjectionBatchItem | null {
+}
+
+function decodeContainerBatchItem(
+  input: BatchItemToDecode<ContainerWriterProjectionBatchResultWire>,
+): DecodedContainerWriterProjectionBatchItem | null {
   const { item } = input;
-  if ("failure" in item) return item;
+  if ("failure" in item) {
+    return decodeFailedContainerItem(item, input);
+  }
   const evidence = input.evidenceMap.get(item.projection.organizationId);
   if (!evidence) return null;
   const usedLevels = new Map<string, ContainerKekWireLevel>();
@@ -391,14 +388,9 @@ export function encodeDocumentWriterProjectionBatch(input: {
   };
 }
 
-function decodeDocumentBatchItem(input: {
-  readonly evidenceMap: NonNullable<ReturnType<typeof decodePolicyEvidenceMap>>;
-  readonly held: ReadonlyMap<string, ServedBundle>;
-  readonly heldLevels: HeldLevels;
-  readonly item: DocumentWriterProjectionBatchResultWire;
-  readonly omittedSet: ReadonlySet<string>;
-  readonly resolve: NonNullable<ReturnType<typeof bundleResolver>>;
-}): DecodedDocumentWriterProjectionBatchItem | null {
+function decodeDocumentBatchItem(
+  input: BatchItemToDecode<DocumentWriterProjectionBatchResultWire>,
+): DecodedDocumentWriterProjectionBatchItem | null {
   const { item, resolve } = input;
   if ("failure" in item) return item;
   const doc = item.projection;

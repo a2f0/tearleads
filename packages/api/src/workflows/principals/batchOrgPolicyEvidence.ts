@@ -3,6 +3,7 @@ import { MAX_WRITER_PROJECTION_BATCH_ITEMS } from "@tearleads/validators/request
 import {
   type AccessManifestBundleWireResponse,
   CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
+  type ContainerDeletionProof,
   type ContainerWriterProjectionBatchFailure,
   DOCUMENT_PROJECTION_ERROR_CODES,
   type DocumentWriterProjectionBatchFailure,
@@ -23,6 +24,12 @@ export interface BatchOrgEvidenceAcc {
   readonly bundles: AccessManifestBundleWireResponse[];
   readonly groupObjectIds: Map<string, Set<string>>;
   readonly primaryObjectId: string;
+  /**
+   * Set once a deleted container's bundles are among them. Nobody can read that
+   * container any more, so every history of the organization is then read as one
+   * of its members, which an admin who was shown the proof is.
+   */
+  organizationScoped: boolean;
 }
 
 /**
@@ -43,6 +50,7 @@ export function recordBatchOrgBundles(
       authorizedObjectIds: new Set([objectId]),
       bundles: [],
       groupObjectIds: new Map(),
+      organizationScoped: false,
       primaryObjectId: objectId,
     };
     byOrg.set(organizationId, acc);
@@ -60,6 +68,61 @@ export function recordBatchOrgBundles(
       ids.add(objectId);
     }
   }
+}
+
+/** Records the bundles of a deletion proof, for a caller who may see it. */
+export function recordBatchOrgDeletion(
+  byOrg: Map<string, BatchOrgEvidenceAcc>,
+  containerId: string,
+  proof: ContainerDeletionProof,
+): void {
+  recordBatchOrgBundles(byOrg, proof.organizationId, containerId, [
+    ...proof.path,
+    ...proof.containerManifestHistory,
+  ]);
+  const acc = byOrg.get(proof.organizationId);
+  if (acc) acc.organizationScoped = true;
+}
+
+function policyHistoryScope(
+  acc: BatchOrgEvidenceAcc,
+  input: {
+    readonly objectKind: "container" | "document";
+    readonly organizationId: string;
+    readonly userId: string;
+  },
+): Pick<
+  Parameters<typeof loadProjectionPolicyEvidence>[0],
+  "objectIdsByGroupId" | "scope"
+> {
+  const { objectKind, organizationId, userId } = input;
+  if (acc.organizationScoped) {
+    return {
+      scope: {
+        objectId: organizationId,
+        objectKind: "organization",
+        organizationId,
+        userId,
+      },
+    };
+  }
+  const [, ...rawAdditional] = [...acc.authorizedObjectIds];
+  const additionalObjectIds = rawAdditional.slice(
+    0,
+    MAX_WRITER_PROJECTION_BATCH_ITEMS - 1,
+  );
+  return {
+    objectIdsByGroupId: new Map(
+      [...acc.groupObjectIds].map(([groupId, ids]) => [groupId, [...ids]]),
+    ),
+    scope: {
+      ...(additionalObjectIds.length > 0 ? { additionalObjectIds } : {}),
+      objectId: acc.primaryObjectId,
+      objectKind,
+      organizationId,
+      userId,
+    },
+  };
 }
 
 function classifyBatchOrgPolicyError(
@@ -102,29 +165,12 @@ async function loadBatchOrgPolicyEvidenceWithMapper<F>(
   > = {};
   const failedOrgs = new Map<string, F>();
   for (const [organizationId, acc] of input.byOrg) {
-    const [, ...rawAdditional] = [...acc.authorizedObjectIds];
-    const additionalObjectIds = rawAdditional.slice(
-      0,
-      MAX_WRITER_PROJECTION_BATCH_ITEMS - 1,
-    );
     try {
       policyEvidenceByOrganization[organizationId] =
         await loadProjectionPolicyEvidence({
           bundles: acc.bundles,
           executor: input.tx,
-          objectIdsByGroupId: new Map(
-            [...acc.groupObjectIds].map(([groupId, ids]) => [
-              groupId,
-              [...ids],
-            ]),
-          ),
-          scope: {
-            ...(additionalObjectIds.length > 0 ? { additionalObjectIds } : {}),
-            objectId: acc.primaryObjectId,
-            objectKind: input.objectKind,
-            organizationId,
-            userId: input.userId,
-          },
+          ...policyHistoryScope(acc, { ...input, organizationId }),
         });
     } catch (error) {
       const classified = classifyBatchOrgPolicyError(error);

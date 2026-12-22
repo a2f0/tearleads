@@ -228,13 +228,15 @@ export async function requireDirectOrganizationAccess(input: {
 /**
  * One-statement screen run before a caller takes a shared organization lock:
  * the organization must exist and the user must appear in the current stored
- * projection of its reserved Admins or Members group. It is a filter, not an
- * authorization decision; `requireDirectOrganizationAccess` must still verify
- * the signed policies before any organization data is returned.
+ * projection of its reserved Admins or Members group, or of Admins alone with
+ * `requireAdmin`. It is a filter, not an authorization decision;
+ * `requireDirectOrganizationAccess` must still verify the signed policies before
+ * any organization data is returned.
  */
 export async function requireOrganizationAccessCandidate(input: {
   readonly executor: DatabaseSession;
   readonly organizationId: string;
+  readonly requireAdmin?: boolean;
   readonly userId: string;
 }): Promise<void> {
   const member = principalMembershipProjection;
@@ -247,7 +249,9 @@ export async function requireOrganizationAccessCandidate(input: {
         eq(member.principalType, "group"),
         or(
           eq(member.principalId, organizations.adminGroupId),
-          eq(member.principalId, organizations.memberGroupId),
+          input.requireAdmin
+            ? undefined
+            : eq(member.principalId, organizations.memberGroupId),
         ),
         eq(member.userId, input.userId),
         eq(

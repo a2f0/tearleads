@@ -157,6 +157,18 @@ export function collectUsedDirectories(
   }));
 }
 
+/** The cited hashes that the response left out because the caller holds them. */
+export function omittedIntersection(
+  omittedSet: ReadonlySet<string>,
+  cited: readonly unknown[],
+): string[] {
+  const matched = new Set<string>();
+  for (const hash of cited) {
+    if (typeof hash === "string" && omittedSet.has(hash)) matched.add(hash);
+  }
+  return [...matched];
+}
+
 export function withHeldCitations<T extends object>(
   projection: T,
   omittedBundles: readonly string[],
