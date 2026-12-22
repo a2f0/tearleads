@@ -5,6 +5,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
 use tearleads_client::repos::containers::{
     TombstoneReason, get_container, record_container_tombstone,
     record_superseded_container_binding, upsert_container,
@@ -13,6 +16,7 @@ use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::sync::check_known_organization;
 use crate::sync::containers::{
     ParentLaneBatchEntry, ROOT_MEMBERSHIP_FULL_LANE_ID, crawl_container_parent_lane,
     crawl_root_parent_lane_with_membership_with_fenced_cache, step_container_parent_lanes_batch,
@@ -323,4 +327,35 @@ fn a_replayed_child_folder_is_not_shown() {
 
     assert_eq!(out.hydrated_container_ids, ["new"]);
     assert_eq!(organization_of(&mut db, "moved"), None);
+}
+
+/// What this device verified before the folder left is no reason to accept it again.
+#[test]
+fn the_old_signed_state_of_the_folder_is_refused() {
+    let (_dir, mut db, _clock) = open_test_db("left-organization-signed", 0x69);
+    let verified = AccessManifestCheckpoint {
+        object_kind: "container".to_owned(),
+        organization_id: "org-1".to_owned(),
+        object_id: "moved".to_owned(),
+        epoch: 1,
+        manifest_hash: "hash-1".to_owned(),
+        updated_at: T0.to_owned(),
+    };
+    let _ = advance_access_manifest_checkpoint(&mut db, &verified).unwrap();
+    let folder = json!({ "path": [{ "state": {
+        "containerId": "moved", "organizationId": "org-1" } }] });
+    let note = json!({
+        "documentManifest": { "state": { "documentId": "note", "organizationId": "org-1" } },
+        "authorizingContainerPaths": [folder],
+    });
+    for served in [&folder, &note] {
+        check_known_organization(&mut db, served).unwrap();
+    }
+
+    record_superseded_container_binding(&mut db, "moved", "org-1", T1).unwrap();
+
+    for served in [&folder, &note] {
+        let refused = check_known_organization(&mut db, served).unwrap_err();
+        assert!(refused.to_string().contains("under another organization"));
+    }
 }
