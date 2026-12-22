@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -30,6 +31,8 @@ pub(crate) struct MockSyncCounters {
     pub(crate) fail_doc_projection: AtomicBool,
     /// Folders and documents that are served with a broken signature.
     pub(crate) damaged: Mutex<Vec<String>>,
+    /// Organization policies by organization. Any other is not found.
+    pub(crate) policies: Mutex<BTreeMap<String, Value>>,
 }
 
 pub(crate) struct OnlineSyncMockServer {
@@ -199,7 +202,15 @@ fn route_request(
             let org_id = p
                 .trim_start_matches("/principals/organization/")
                 .trim_end_matches("/policy");
-            let (code, val) = handle_org_policy(org_id, &counters.damaged);
+            let policy = counters
+                .policies
+                .lock()
+                .ok()
+                .and_then(|policies| policies.get(org_id).cloned());
+            let (code, val) = policy.map_or_else(
+                || handle_org_policy(org_id, &counters.damaged),
+                |policy| (200, policy),
+            );
             (code, RespBody::Json(val))
         }
         ("POST", "/containers/parent-lanes/query") if authed => {
