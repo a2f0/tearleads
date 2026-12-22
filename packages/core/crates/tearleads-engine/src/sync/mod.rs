@@ -139,7 +139,6 @@ mod executor_peer_warmup;
 #[cfg(test)]
 mod executor_policy_detach_tests;
 mod executor_principal_signers;
-pub(crate) use executor_principal_signers::collect_projection_group_refs;
 mod executor_principals;
 #[cfg(test)]
 mod executor_recovery_tests;
@@ -154,7 +153,6 @@ pub mod false_deletions;
 pub mod folder_group_keys;
 pub mod folder_key_currency;
 mod group_owners;
-pub(crate) use group_owners::check_stored_group_owners;
 #[cfg(test)]
 mod group_owners_tests;
 #[cfg(test)]
@@ -230,6 +228,9 @@ pub mod projections_wire;
 pub mod purge;
 mod purge_claim;
 pub(crate) use purge_claim::fetch_and_commit_claim;
+mod refused_folder;
+#[cfg(test)]
+pub(crate) use refused_folder::explain_refused_folder;
 mod purge_path;
 /// Checks that a document is still where the user chose to delete it.
 pub mod purge_placement;
@@ -438,6 +439,9 @@ pub use self::executor_doc_pull::{
     RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
     resolve_record_writer,
 };
+#[cfg(test)]
+pub(crate) use self::executor_keys::persist_verified_container_path_checkpoints;
+pub(crate) use self::executor_peer_collect::collect_missing_projection_signer_users;
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;

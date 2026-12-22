@@ -232,6 +232,7 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
             .as_deref()
             .map(DefaultSyncLaneExecutor::trusted_chain_histories),
         group_policies: &merged_policies,
+        unread_groups: None,
         signer_public_keys: &merged_signers,
         now_iso,
     };

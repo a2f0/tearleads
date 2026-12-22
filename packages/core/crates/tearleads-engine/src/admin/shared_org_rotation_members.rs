@@ -3,13 +3,16 @@
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
-    TrustedUserIdentityPin, get_trusted_user_identity_pin,
+    TrustedUserIdentityPin, get_trusted_user_identity_pin, list_verified_user_ids,
 };
 use tearleads_core::canonical::StringSet;
 
 use super::http::AdminHttpClient;
-use super::member_key_look::{ReadMemberChain, UnfinishedKeyLook};
-use super::personal_org_rotation_trust::{ResolvedRotationTrust, read_device_chain};
+use super::member_key_look::{LookedAtMembers, ReadMemberChain, UnfinishedKeyLook};
+use super::personal_org_rotation_trust::{
+    ResolvedRotationTrust, find_group_head_hash, read_device_chain,
+};
+use super::policy_types::OrganizationAuthorityDescriptor;
 use super::roster_vouching::{RosterRecipientAdmission, VerifyRosterRecipientInput};
 use super::roster_vouching_cache::decode_pin_root_keys;
 use super::roster_vouching_session::{RosterVouching, record_refused_user};
@@ -23,6 +26,38 @@ pub(super) enum Progress {
     Done,
     /// The run has sent its requests. The next one goes on.
     OutOfRequests,
+}
+
+/// Resumes `look` against `descriptor`'s `Members` head and registers all
+/// non-refused cached member chains into `trust`.
+pub(super) fn resume_look_chains<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: &str,
+    descriptor: &OrganizationAuthorityDescriptor,
+    trust: &mut ResolvedRotationTrust,
+    look: &mut UnfinishedKeyLook,
+    now_ms: u64,
+) -> Result<(), SyncError> {
+    let members_state_hash = find_group_head_hash(descriptor, &descriptor.member_group_id)
+        .ok_or_else(|| SyncError::protocol("the organization names no Members state"))?;
+    let verified = list_verified_user_ids(storage, api_origin)?;
+    look.resume(
+        &LookedAtMembers {
+            organization_id: organization_id.to_owned(),
+            state_hash: members_state_hash.to_owned(),
+        },
+        verified,
+        now_ms,
+    );
+    for (user_id, chain) in look.usable_chains() {
+        trust.register_verified_user_chain(
+            user_id,
+            &chain.root_signing_public_key,
+            &chain.synced,
+        )?;
+    }
+    Ok(())
 }
 
 /// Reads the current key of every user in `user_ids`.
@@ -107,7 +142,7 @@ where
     Ok(())
 }
 
-/// Takes everyone out of `trust`'s recipients whom this install cannot admit.
+/// Takes everyone of `user_ids` out of `trust`'s recipients whom this install cannot admit.
 /// A pin made on first sight is enough to read a key, but not to wrap to it.
 pub(super) fn admit_recipients<S, H, K>(
     storage: &mut S,
@@ -115,15 +150,18 @@ pub(super) fn admit_recipients<S, H, K>(
     trust: &mut ResolvedRotationTrust,
     look: &mut UnfinishedKeyLook,
     run: &RotationRun<'_>,
+    user_ids: Vec<String>,
 ) -> Result<Progress, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let recipients: Vec<String> = trust.member_targets.keys().cloned().collect();
-    for user_id in recipients {
-        if user_id == run.user_id || look.admitted.contains(&user_id) {
+    for user_id in user_ids {
+        if user_id == run.user_id
+            || look.admitted.contains(&user_id)
+            || !trust.member_targets.contains_key(&user_id)
+        {
             continue;
         }
         if client.as_sync_client().requests_sent() >= run.stop_at {

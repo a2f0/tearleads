@@ -103,6 +103,12 @@ mod admin_roster_vouching_tests;
 #[cfg(test)]
 mod admin_roster_vouching_unknown_signer_tests;
 #[cfg(test)]
+mod admin_shared_org_rotation_carol_fixtures;
+#[cfg(test)]
+mod admin_shared_org_rotation_direct_fixtures;
+#[cfg(test)]
+mod admin_shared_org_rotation_direct_tests;
+#[cfg(test)]
 mod admin_shared_org_rotation_fixtures;
 #[cfg(test)]
 mod admin_shared_org_rotation_folder_fixtures;
@@ -114,6 +120,8 @@ mod admin_shared_org_rotation_history_fixtures;
 mod admin_shared_org_rotation_recipient_tests;
 #[cfg(test)]
 mod admin_shared_org_rotation_refusal_tests;
+#[cfg(test)]
+mod admin_shared_org_rotation_retry_tests;
 #[cfg(test)]
 mod admin_shared_org_rotation_tests;
 #[cfg(test)]

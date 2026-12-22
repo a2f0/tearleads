@@ -80,10 +80,10 @@ holds the current key. See the
 
 [`container-keying/DirectGrantKeyCurrency.tla`](./container-keying/DirectGrantKeyCurrency.tla)
 models a folder that is shared directly with a user who then removes a device.
-It belongs to a rule that is not implemented yet: a device that can give the
-folder a new key does so before it writes, and an administrator does so in any
-case. Making anyone wait for that new key bricks a writer who was granted only a
-folder further down. Five negative controls cover the rules, two of which are
+An administrator's device gives the folder a new key in any case. A device that
+can do so gives it one before it writes, which is not implemented yet. Making
+anyone wait for that new key bricks a writer who was granted only a
+folder further down. Five negative controls cover the rules, one of which is
 the state of today. See the
 [mapping and boundaries](./container-keying/DirectGrantKeyCurrency.md).
 

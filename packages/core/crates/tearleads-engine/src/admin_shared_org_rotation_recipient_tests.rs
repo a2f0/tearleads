@@ -63,7 +63,7 @@ fn refusal(org: &mut SharedOrg, rng: &mut TestRng) -> String {
     let (rotated, refusals) = org.rotate_what_is_possible(rng);
     assert_eq!(rotated, [""; 0]);
     assert_eq!(refusals.len(), 1);
-    assert_eq!(refusals[0].group_id, MEMBER_GRP);
+    assert_eq!(refusals[0].group_id(), Some(MEMBER_GRP));
     assert_eq!(refusals[0].user_id.as_deref(), Some(DAVE));
     refusals[0].error.to_string()
 }
@@ -169,7 +169,7 @@ fn a_member_nobody_vouches_for_gets_no_key() {
         assert_eq!(told, refused);
         for refusal in &refusals {
             // Nothing is wrong with `Admins`: Alice's key is the one it is wrapped for.
-            assert_eq!(refusal.group_id, MEMBER_GRP);
+            assert_eq!(refusal.group_id(), Some(MEMBER_GRP));
             let message = refusal.error.to_string();
             assert!(message.contains("vouches for"), "{message}");
         }

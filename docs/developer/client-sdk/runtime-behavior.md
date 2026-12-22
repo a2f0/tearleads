@@ -117,9 +117,14 @@ two minutes for sync to become quiet. It reads the device chain of every member
 and compares it with the keys that the groups are wrapped for. A group with an
 outdated member gets a new key, which is wrapped for everybody's current one, and
 its folders get new keys in the same commit. One run sends a limited number of
-requests and rotates at most one group. The engine keeps what it has read until
-the look is finished, but drops it when the session ends or the `Members` group
-changes, and reads a chain again after 10 minutes.
+requests and rotates at most one group. Once no group is outdated, the look goes
+on to the folders that are shared with a member by name, which no group's
+rotation reaches
+([`shared_org_rotation_direct.rs`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs)).
+It reads those of members who have replaced a key, and gives each one that is
+still wrapped for an old key a new one, parents first. The engine keeps what it
+has read until the look is finished, but drops it when the session ends or the
+`Members` group changes, and reads a chain again after 10 minutes.
 
 - **A failed read is an error**, not a look that found nothing. It is tried again
   with the pauses above and counts for no day. An answer that breaks off counts
@@ -137,6 +142,18 @@ changes, and reads a chain again after 10 minutes.
   a member through a link: the refused one, or an administrator who vouches for
   them. Without such a sign, it is tried again after 10 minutes, and each further
   refusal doubles the wait, up to a day.
+- **A refused folder does not stop the others either.** It keeps its key if one
+  of its readers is refused, if this user may not change it, if the install does
+  not know who signed its last change, or if other changes overtake it twice. The
+  readers of folders above and below that get new keys with it count too. It is
+  recorded and tried again like a group, but `getGroupKeyRefusals` and the banner
+  name only groups.
+- **The member supplies only a public key**, in their own signed device list. The
+  installs that look make the new keys of groups and folders. A list that a
+  removed device extended is refused, and so is one that leaves out a removal
+  that this install has seen. Which folders are shared by name comes from the
+  directory, which nobody signs. It only says where to look: the readers come
+  from the folder's signed state.
 - **A policy that contradicts a pinned user is an incident.** A policy whose
   signer this install has never seen is not: the install cannot check it, so it
   leaves the rotation to another administrator. Nor is a folder whose last change
