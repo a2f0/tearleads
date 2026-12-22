@@ -1,6 +1,15 @@
+import { isContainerUnderTrash } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documentRuntime";
-import { getExplorerModalError, getExplorerModalLog } from "./labels";
+import {
+  canEmptyTrashContainerByRules,
+  canPurgeContainerByRules,
+} from "../model/containerRules";
+import {
+  EXPLORER_DELETION_REFUSALS,
+  getExplorerModalError,
+  getExplorerModalLog,
+} from "./labels";
 import type { ExplorerModalMutationParams, ExplorerModalState } from "./types";
 
 export interface ExplorerModalSubmitParams extends ExplorerModalMutationParams {
@@ -12,64 +21,58 @@ export interface ExplorerModalSubmitParams extends ExplorerModalMutationParams {
   setModalError: (error: string | null) => void;
 }
 
-function submitExplorerPurgeModal(params: {
-  clearModal: () => void;
-  modalState: { mode: "purge"; nodeId: string };
-  nodes: ReadonlyArray<ContainerNode>;
-  online: boolean;
-  setBackgroundActionError: (error: string | null) => void;
-  setSelectedId: (id: string | null) => void;
-  startContainerPurge: (containerId: string) => void;
-}) {
-  const {
-    clearModal,
-    modalState,
-    nodes,
-    online,
-    setBackgroundActionError,
-    setSelectedId,
-    startContainerPurge,
-  } = params;
+/** Why "Delete Forever" may not start now, or null if it may. */
+function explorerPurgeRefusal(
+  { nodes, online, rulesContext }: ExplorerModalSubmitParams,
+  container: ContainerNode | undefined,
+): string | null {
   // Permanent deletion is online-only (there is no offline delete outbox — moves
   // to Trash are the reversible, offline-capable path). Fail fast with a clear
   // message rather than opening the progress modal only to have it fail.
-  if (!online) {
-    setBackgroundActionError(
-      "You must be online to permanently delete this folder.",
-    );
-    clearModal();
-    return;
-  }
-  // Re-select the folder's parent so the detail pane doesn't linger on the
-  // subtree being torn down, then hand off to the long-running purge run (which
-  // owns the progress + cancel modal) and close this confirm modal.
-  const purgingNode = nodes.find((node) => node.id === modalState.nodeId);
-  setSelectedId(purgingNode?.parentId ?? null);
-  startContainerPurge(modalState.nodeId);
-  clearModal();
+  if (!online) return "You must be online to permanently delete this folder.";
+  // The folder can have been restored while the dialog was open, also on another
+  // device. The engine deletes a folder wherever it is, so apply the rule by
+  // which the menu offers this once more.
+  if (canPurgeContainerByRules(rulesContext, nodes, container)) return null;
+  return isContainerUnderTrash(nodes, container?.id, rulesContext)
+    ? EXPLORER_DELETION_REFUSALS.noPermission
+    : EXPLORER_DELETION_REFUSALS.notInTrash;
 }
 
-function submitExplorerEmptyTrashModal(params: {
-  clearModal: () => void;
-  modalState: { mode: "empty-trash"; nodeId: string };
-  online: boolean;
-  setBackgroundActionError: (error: string | null) => void;
-  startEmptyTrash: (trashContainerId: string) => void;
-}) {
-  const {
-    clearModal,
-    modalState,
-    online,
-    setBackgroundActionError,
-    startEmptyTrash,
-  } = params;
-  if (!online) {
-    setBackgroundActionError("You must be online to empty the Trash.");
-    clearModal();
-    return;
+function submitExplorerPurgeModal(
+  params: ExplorerModalSubmitParams,
+  containerId: string,
+) {
+  const container = params.nodes.find((node) => node.id === containerId);
+  const refusal = explorerPurgeRefusal(params, container);
+  if (refusal !== null) {
+    params.setBackgroundActionError(refusal);
+  } else {
+    // Re-select the folder's parent so the detail pane doesn't linger on the
+    // subtree being torn down, then hand off to the long-running purge run
+    // (which owns the progress + cancel modal) and close this confirm modal.
+    params.setSelectedId(container?.parentId ?? null);
+    params.startContainerPurge(containerId);
   }
-  startEmptyTrash(modalState.nodeId);
-  clearModal();
+  params.clearModal();
+}
+
+function submitExplorerEmptyTrashModal(
+  params: ExplorerModalSubmitParams,
+  trashContainerId: string,
+) {
+  const trash = params.nodes.find((node) => node.id === trashContainerId);
+  if (!params.online) {
+    params.setBackgroundActionError("You must be online to empty the Trash.");
+  } else if (canEmptyTrashContainerByRules(params.rulesContext, trash)) {
+    params.startEmptyTrash(trashContainerId);
+  } else {
+    // The organization or its Trash changed while the dialog was open.
+    params.setBackgroundActionError(
+      EXPLORER_DELETION_REFUSALS.cannotEmptyTrash,
+    );
+  }
+  params.clearModal();
 }
 
 async function submitExplorerMoveModal(params: {
@@ -386,24 +389,10 @@ export async function submitExplorerModalAction(
       });
       return;
     case "purge":
-      submitExplorerPurgeModal({
-        clearModal: params.clearModal,
-        modalState,
-        nodes: params.nodes,
-        online: params.online,
-        setBackgroundActionError: params.setBackgroundActionError,
-        setSelectedId: params.setSelectedId,
-        startContainerPurge: params.startContainerPurge,
-      });
+      submitExplorerPurgeModal(params, modalState.nodeId);
       return;
     case "empty-trash":
-      submitExplorerEmptyTrashModal({
-        clearModal: params.clearModal,
-        modalState,
-        online: params.online,
-        setBackgroundActionError: params.setBackgroundActionError,
-        startEmptyTrash: params.startEmptyTrash,
-      });
+      submitExplorerEmptyTrashModal(params, modalState.nodeId);
       return;
     case "move":
       await submitExplorerMoveModal({
