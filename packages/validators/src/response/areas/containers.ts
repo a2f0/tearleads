@@ -50,6 +50,7 @@ export {
   CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
   type ContainerCarriedRekeyLimitReachedErrorCode,
 } from "../containerCarriedRekeyLimitError";
+export type { ContainerDeletionProof } from "../containerDeletionProofWire";
 export type { ListContainerDocumentLanesResponse } from "../containerDocumentLanes";
 export {
   type ContainerCreateWithMetadataDocumentResponse,
@@ -86,6 +87,7 @@ export {
   encodeContainerWriterProjectionBatch,
 } from "../writerProjectionBatchWire";
 export {
+  ContainerDeletionProofWireSchema,
   type ContainerMetadataDocumentProjectionWire,
   ContainerMetadataDocumentProjectionWireSchema,
   type ContainerWriterProjectionBatchFailure,

@@ -59,6 +59,7 @@ const QueryContainerWriterProjectionsRequestViewSchema = z.strictObject({
     nonEmptyStringSchema,
     MAX_WRITER_PROJECTION_BATCH_ITEMS,
   ),
+  includeDeletionProofs: z.boolean().optional(),
   includeMetadataDocument: z.boolean().optional(),
   knownCitations: KnownProjectionCitationsRequestSchema.optional(),
 });
