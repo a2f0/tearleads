@@ -63,19 +63,12 @@ function SearchStatusBarContent(props: {
   );
 }
 
-/**
- * Claims the host's status bar for Search while it is mounted and shows
- * indexing progress and the not-yet-downloaded notice there. The bar stays
- * claimed while both are absent, so their coming and going never resizes the
- * results pane or moves its centered empty state.
- */
-export function useSearchStatusBar(
-  backfillState: DocumentIndexState,
-  queryState: SearchQueryState,
-): void {
-  // Keyed on the count, not the query state, so typing does not re-render the
-  // bar when nothing it shows has changed.
-  const { unhydratedDocumentCount } = queryState;
+// Claims the host's status bar for as long as it is mounted.
+function SearchStatusBarClaim(props: {
+  readonly backfillState: DocumentIndexState;
+  readonly unhydratedDocumentCount: number;
+}) {
+  const { backfillState, unhydratedDocumentCount } = props;
   const content = useMemo(
     () => (
       <SearchStatusBarContent
@@ -86,4 +79,38 @@ export function useSearchStatusBar(
     [backfillState, unhydratedDocumentCount],
   );
   useWindowStatusBar(content);
+  return null;
+}
+
+/**
+ * Shows indexing progress and the not-yet-downloaded notice in the host's
+ * status bar. The bar stays claimed while both are absent, so their coming and
+ * going never resizes the results pane or moves its centered empty state.
+ *
+ * A phone has no height to hold in reserve, least of all with its keyboard up,
+ * so `compact` claims the bar only while there is something to show in it. The
+ * results keep their place then too: the bar takes its line from their bottom.
+ */
+export function SearchStatusBar(props: {
+  readonly backfillState: DocumentIndexState;
+  readonly compact: boolean;
+  readonly queryState: SearchQueryState;
+}) {
+  const { backfillState, compact, queryState } = props;
+  // Passed as the count, not the query state, so typing does not re-render the
+  // bar when nothing it shows has changed.
+  const { unhydratedDocumentCount } = queryState;
+  if (
+    compact &&
+    backfillState.status !== "indexing" &&
+    unhydratedDocumentCount === 0
+  ) {
+    return null;
+  }
+  return (
+    <SearchStatusBarClaim
+      backfillState={backfillState}
+      unhydratedDocumentCount={unhydratedDocumentCount}
+    />
+  );
 }

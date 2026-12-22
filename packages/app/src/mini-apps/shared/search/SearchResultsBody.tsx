@@ -44,6 +44,8 @@ export function SearchResultsBody(props: {
   /** Drawn before any query has settled. */
   readonly prompt: ReactNode;
   readonly results: DisplayedSearchResults;
+  /** Count the matches in the sort header, for a host with no count of its own. */
+  readonly showMatchCount?: boolean | undefined;
   readonly sort: DocumentSearchSort;
   readonly viewport: SearchResultsViewport;
 }) {
@@ -73,6 +75,7 @@ export function SearchResultsBody(props: {
     frame: viewport.frame,
     frameRef: viewport.frameRef,
     isSearching: props.isSearching,
+    matchCount: props.showMatchCount ? results.displayedTotalCount : undefined,
     onFocusSearch: props.onFocusSearch,
     onOpenContainer: props.onOpenContainer,
     onOpenDocument: props.onOpenDocument,

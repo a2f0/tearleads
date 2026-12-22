@@ -88,6 +88,7 @@ export function SearchQueryInput(props: {
         aria-label={props.ariaLabel}
         autoFocus={props.autoFocus}
         className="search-query-input"
+        enterKeyHint={props.onSubmit ? "search" : undefined}
         onChange={(event) => props.onChangeQuery(event.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={props.placeholder}

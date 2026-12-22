@@ -24,9 +24,11 @@ use crate::tests_child_projection_fixtures::{
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, call_ok, deliver_http_json, find_http_effect,
+    ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok, deliver_http_json,
+    find_http_effect,
 };
 use crate::tests_mutations::ROOT_ID;
+use crate::tests_wave8b_runtime::send_known_containers_ack;
 
 pub(crate) const FOLDER: &str = "20000000-0000-4000-8000-000000000071";
 pub(crate) const OTHER: &str = "20000000-0000-4000-8000-000000000072";
@@ -36,100 +38,9 @@ pub(crate) const FOLDERS: [&str; 4] = [FOLDER, OTHER, DEST, ELSEWHERE];
 
 const DENIED: LocalIntentSyncStatus = LocalIntentSyncStatus::Denied;
 
-/// Answers the engine's requests and keeps what it was asked, in order.
-pub(crate) struct Server {
-    /// The verified projection batch of each folder it serves. It refuses to
-    /// show any other.
-    pub(crate) folders: BTreeMap<String, Value>,
-    /// Its answer to a move, and to a question about a folder it does not serve.
-    pub(crate) refusal: Value,
-    /// HTTP status returned for `/move` requests (defaults to 403).
-    pub(crate) move_status: u16,
-    /// What the next listing of each parent reports.
-    pub(crate) listed: Vec<Value>,
-    pub(crate) removed: Vec<Value>,
-    /// Compact `idsPage` items returned for `idsOnly: true` root-membership sweeps.
-    pub(crate) root_ids_items: Vec<Value>,
-    pub(crate) requests: Vec<String>,
-}
-
-impl Server {
-    fn answer(&mut self, url: &str, body: &Value) -> (u16, Value) {
-        let path = url.strip_prefix("https://api.example").unwrap_or(url);
-        self.requests.push(path.to_owned());
-        if path.ends_with("/move")
-            || path.ends_with("/containers/with-metadata-document")
-            || path.ends_with("/documents")
-        {
-            return (self.move_status, self.refusal.clone());
-        }
-        if path.ends_with("/containers/writer-projections/query") {
-            return self.projections(body);
-        }
-        if path.ends_with("/containers/parent-lanes/query") {
-            return (200, self.listing(body));
-        }
-        if path.contains("/organization-memberships") {
-            return (200, json!({ "memberships": [], "revision": "rev-0" }));
-        }
-        if path.ends_with("/auth/ws-ticket") {
-            return (200, json!({ "ticket": "ws-again" }));
-        }
-        (200, json!({ "results": [] }))
-    }
-
-    /// One answer for all folders `body` asks for, sharing their bundles.
-    fn projections(&self, body: &Value) -> (u16, Value) {
-        let mut all = Value::Null;
-        for id in body["containerIds"].as_array().unwrap() {
-            let Some(batch) = self.folders.get(id.as_str().unwrap()) else {
-                return (403, self.refusal.clone());
-            };
-            if all.is_null() {
-                all = batch.clone();
-                continue;
-            }
-            for (hash, bundle) in batch["bundles"].as_object().unwrap() {
-                all["bundles"][hash] = bundle.clone();
-            }
-            let results = batch["results"].as_array().unwrap().clone();
-            all["results"].as_array_mut().unwrap().extend(results);
-        }
-        (200, all)
-    }
-
-    fn listing(&mut self, body: &Value) -> Value {
-        let lanes = body["lanes"].as_array().unwrap();
-        let of_lane = |rows: &mut Vec<Value>, lane: &Value| -> Vec<Value> {
-            rows.extract_if(.., |row| row["parentId"] == lane["parentId"])
-                .collect()
-        };
-        let results: Vec<Value> = lanes
-            .iter()
-            .map(|lane| {
-                if lane["idsOnly"].as_bool().unwrap_or(false) {
-                    return json!({
-                        "laneId": lane["laneId"],
-                        "idsPage": {
-                            "items": self.root_ids_items,
-                            "hasMore": false,
-                            "nextWatermark": null
-                        }
-                    });
-                }
-                json!({
-                    "laneId": lane["laneId"],
-                    "page": {
-                        "items": of_lane(&mut self.listed, lane),
-                        "tombstones": of_lane(&mut self.removed, lane),
-                        "hasMore": false, "nextWatermark": null
-                    }
-                })
-            })
-            .collect();
-        json!({ "results": results })
-    }
-}
+#[path = "tests_refused_move_server.rs"]
+mod server;
+use server::Server;
 
 /// A device and the server it talks to.
 pub(crate) struct World {
@@ -138,6 +49,10 @@ pub(crate) struct World {
     pub(crate) server: Server,
     actor: LiveActor,
     root: ContainerFixture,
+    /// The last frame that the engine sent over the connection.
+    sent_frame: Option<String>,
+    /// The requests whose answers made the page read its folders again.
+    pub(crate) shown_after: Vec<String>,
 }
 
 impl World {
@@ -150,8 +65,10 @@ impl World {
         }
         let server = Server {
             folders: BTreeMap::new(),
+            names: BTreeMap::new(),
             refusal: json!({ "error": "denied" }),
             move_status: 403,
+            pull_status: 200,
             listed: Vec::new(),
             removed: Vec::new(),
             root_ids_items: Vec::new(),
@@ -163,6 +80,8 @@ impl World {
             server,
             actor,
             root,
+            sent_frame: None,
+            shown_after: Vec::new(),
         };
         for id in FOLDERS {
             world.serve_under(id, ROOT_ID);
@@ -212,7 +131,8 @@ impl World {
         let _ = self.server.folders.insert(folder.to_owned(), batch);
     }
 
-    /// Serves `folders`, the first one made in the root and each other one in the one before it.
+    /// Serves `folders` with their names, the first one made in the root and each other one
+    /// in the one before it.
     pub(crate) fn serve_in_each_other(&mut self, folders: &[&str]) {
         let rng = &mut HostRng::new(&self.host);
         let mut made: Vec<ContainerFixture> = Vec::new();
@@ -230,6 +150,18 @@ impl World {
                 &self.actor,
                 None,
             );
+            let name_id = format!("meta-{folder}");
+            let name = build_doc_projection_for_container(
+                rng,
+                ORG_ID,
+                folder,
+                &next,
+                Some(within.1),
+                &name_id,
+                &self.actor,
+            );
+            let name = name.projection;
+            let _ = self.server.names.insert((*folder).to_owned(), name);
             made.push(next);
             let path: Vec<_> = [&self.root].into_iter().chain(&made).collect();
             let batch = projection_batch(ORG_ID, &path);
@@ -264,7 +196,12 @@ impl World {
     }
 
     pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+        let done = call_ok(&self.host, &mut self.state, method, params);
+        let mut effects = done["effects"].as_array().into_iter().flatten();
+        if let Some(frame) = effects.find_map(|effect| effect["text"].as_str()) {
+            self.sent_frame = Some(frame.to_owned());
+        }
+        done
     }
 
     pub(crate) fn move_folder(&mut self, folder: &str, parent: &str) {
@@ -316,6 +253,14 @@ impl World {
         let _ = self.call("syncOnWsOpen", &json!({}));
     }
 
+    /// The server confirms the connection. Only then does the engine ask for what it
+    /// has missed.
+    pub(crate) fn confirm_connection(&mut self) {
+        let declared = self.sent_frame.take().expect("the held folders");
+        let confirmed = send_known_containers_ack(&self.host, &mut self.state, &declared);
+        let _ = self.answer_all(confirmed);
+    }
+
     /// Launch ordering where credentials are installed before the first session.
     pub(crate) fn relaunch_credentials_first(&mut self) -> Vec<String> {
         self.state = WasmEngineState::new();
@@ -350,14 +295,8 @@ impl World {
     pub(crate) fn run(&mut self) -> Vec<String> {
         let before = self.server.requests.len();
         for _ in 0..60 {
-            let mut step = self.call("syncStep", &json!({}));
-            let mut at_rest = true;
-            while let Some((id, _, url, body)) = find_http_effect(&step) {
-                at_rest = false;
-                let (status, answer) = self.server.answer(&url, &body);
-                step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
-            }
-            if at_rest {
+            let step = self.call("syncStep", &json!({}));
+            if !self.answer_all(step) {
                 let sent = self.server.requests[before..].iter();
                 return sent
                     .filter(|path| path.ends_with("/move"))
@@ -366,6 +305,22 @@ impl World {
             }
         }
         panic!("the engine never came to rest: {:?}", self.server.requests);
+    }
+
+    /// Answers the request in `step` and each that follows. Returns whether there was one.
+    fn answer_all(&mut self, mut step: Value) -> bool {
+        let mut was_asked = false;
+        while let Some((id, _, url, body)) = find_http_effect(&step) {
+            was_asked = true;
+            let (status, answer) = self.server.answer(&url, &body);
+            step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
+            let mut effects = step["effects"].as_array().into_iter().flatten();
+            if effects.any(|effect| has_slice(effect, "explorer")) {
+                self.shown_after
+                    .extend(self.server.requests.last().cloned());
+            }
+        }
+        was_asked
     }
 
     /// Lets an hour pass in steps short enough to meet every retry timer.
@@ -398,6 +353,11 @@ impl World {
         assert_eq!(state, (DENIED, Some("move_access_denied")));
         assert!(intent.last_error.is_some_and(|reason| !reason.is_empty()));
     }
+}
+
+fn has_slice(effect: &Value, slice: &str) -> bool {
+    let mut slices = effect["sliceKeys"].as_array().into_iter().flatten();
+    slices.any(|key| key == slice)
 }
 
 pub(crate) fn sent(folder: &str) -> String {

@@ -74,7 +74,7 @@ pub fn park_cancelled_container_move_for_parent_cas<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub(crate) fn wake_blocked_cancelled_container_moves_in_tx<S: StoragePort + ?Sized>(
+pub fn wake_blocked_cancelled_container_moves_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     now_iso: &str,
 ) -> Result<u64, RepoError> {

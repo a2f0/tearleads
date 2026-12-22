@@ -3,7 +3,11 @@ import type {
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
 import { MiniAppCompactSortMenu } from "../../../components/mini-app/MiniAppTable";
-import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
+import {
+  getSearchResultCountLabel,
+  SEARCH_RESULT_LABELS,
+} from "./searchResultLabels";
+import "./SearchResults.css";
 
 const COMPACT_SORT_LABELS: Readonly<Record<DocumentSearchSortKey, string>> = {
   modified: SEARCH_RESULT_LABELS.modifiedColumnCompact,
@@ -19,23 +23,36 @@ const COMPACT_SORT_KEYS: readonly DocumentSearchSortKey[] = [
   "type",
 ];
 
+/**
+ * The one header line a folded table or the grid sorts from. A host with no
+ * room to count its matches elsewhere passes `matchCount` to show the count at
+ * the line's trailing edge.
+ */
 export function SearchCompactSortHeader(params: {
+  readonly matchCount?: number | undefined;
   readonly onSort: (key: DocumentSearchSortKey) => void;
   readonly sort: DocumentSearchSort;
 }) {
   return (
-    <MiniAppCompactSortMenu
-      keys={COMPACT_SORT_KEYS}
-      labels={COMPACT_SORT_LABELS}
-      leadingLabel={SEARCH_RESULT_LABELS.nameColumn}
-      onSort={params.onSort}
-      sort={params.sort}
-      sortLabels={{
-        ascending: SEARCH_RESULT_LABELS.columnSortedAscending,
-        descending: SEARCH_RESULT_LABELS.columnSortedDescending,
-        menu: SEARCH_RESULT_LABELS.sortMenuLabel,
-        reverse: SEARCH_RESULT_LABELS.sortReverseAction,
-      }}
-    />
+    <div className="search-compact-sort-header">
+      <MiniAppCompactSortMenu
+        keys={COMPACT_SORT_KEYS}
+        labels={COMPACT_SORT_LABELS}
+        leadingLabel={SEARCH_RESULT_LABELS.nameColumn}
+        onSort={params.onSort}
+        sort={params.sort}
+        sortLabels={{
+          ascending: SEARCH_RESULT_LABELS.columnSortedAscending,
+          descending: SEARCH_RESULT_LABELS.columnSortedDescending,
+          menu: SEARCH_RESULT_LABELS.sortMenuLabel,
+          reverse: SEARCH_RESULT_LABELS.sortReverseAction,
+        }}
+      />
+      {params.matchCount === undefined ? null : (
+        <span className="search-result-count">
+          {getSearchResultCountLabel(params.matchCount)}
+        </span>
+      )}
+    </div>
   );
 }
