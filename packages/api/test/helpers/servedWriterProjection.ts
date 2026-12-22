@@ -18,7 +18,7 @@ import { routeApp } from "../../src/routeApp";
 export async function queryContainerWriterProjectionRequest(
   containerId: string,
   token: string,
-  extra?: Omit<QueryContainerWriterProjectionsRequest, "containerIds">,
+  extra?: Partial<QueryContainerWriterProjectionsRequest>,
 ): Promise<Response> {
   return routeApp.request("/containers/writer-projections/query", {
     method: "POST",

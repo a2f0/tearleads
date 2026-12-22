@@ -1,5 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
+  KeyingVerificationError,
   normalizeContainerDeleteAccessEventBody,
   type VerifiedAccessEvent,
 } from "@tearleads/crypto";
@@ -32,11 +33,15 @@ async function isOrganizationAdmin(input: {
   }
 }
 
+/** Damaged evidence costs only the folder it belongs to its answer. */
 function toProjectionError(error: unknown): unknown {
-  return (error instanceof DocumentWriterProjectionError ||
-    error instanceof OrganizationManagerError ||
-    error instanceof PrincipalPolicyError) &&
-    error.status === 409
+  const damaged =
+    error instanceof KeyingVerificationError ||
+    ((error instanceof DocumentWriterProjectionError ||
+      error instanceof OrganizationManagerError ||
+      error instanceof PrincipalPolicyError) &&
+      error.status === 409);
+  return damaged
     ? new ContainerWriterProjectionError(error.message, 409)
     : error;
 }
@@ -58,6 +63,12 @@ async function proofForAdmin(input: {
       authorizingContainerManifestHashes,
       executor,
     });
+  // The policy evidence of the whole batch is read from all of these. A damaged
+  // one has to fail here, before it is among them.
+  projectionPolicyReferences(
+    [...authorizingContainerPath, ...authorizingContainerManifestHistory],
+    organizationId,
+  );
   const namesGroup = projectionPolicyReferences(
     authorizingContainerPath.slice(-1),
     organizationId,

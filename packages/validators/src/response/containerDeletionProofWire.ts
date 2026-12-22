@@ -1,5 +1,13 @@
-import type { AccessManifestBundleWireResponse } from "../util";
+import type {
+  AccessManifestBundleWireResponse,
+  ServedAccessManifestBundleWireResponse,
+} from "../util";
 import type { ProjectionPolicyEvidenceResponse } from "./projectionPolicyEvidence";
+import {
+  type HeldDirectoryUsed,
+  omittedIntersection,
+  withHeldCitations,
+} from "./writerProjectionHeldCitations";
 import type {
   ContainerDeletionProofWire,
   ContainerWriterProjectionBatchFailure,
@@ -48,22 +56,42 @@ export function encodeFailedContainerItem(
     : failed;
 }
 
-/** Null if the proof comes without its organization's policy evidence. */
+/**
+ * Null if the proof comes without its organization's policy evidence. The proof
+ * answers for what it took from the caller, as a served projection does.
+ */
 export function decodeFailedContainerItem(
   { deletion, ...failed }: FailedContainerBatchItem<ContainerDeletionProofWire>,
-  resolve: (hash: string) => AccessManifestBundleWireResponse,
-  evidenceOf: (
-    organizationId: string,
-  ) => ProjectionPolicyEvidenceResponse | undefined,
+  batch: {
+    readonly evidenceMap: ReadonlyMap<
+      string,
+      {
+        readonly decoded: ProjectionPolicyEvidenceResponse;
+        readonly usedDirectories: readonly HeldDirectoryUsed[];
+      }
+    >;
+    readonly held: ReadonlyMap<string, ServedAccessManifestBundleWireResponse>;
+    readonly omittedSet: ReadonlySet<string>;
+    readonly resolve: (hash: string) => AccessManifestBundleWireResponse;
+  },
 ): FailedContainerBatchItem<DecodedContainerDeletionProof> | null {
   if (!deletion) return failed;
-  const evidence = evidenceOf(deletion.organizationId);
+  const evidence = batch.evidenceMap.get(deletion.organizationId);
   if (!evidence) return null;
   return {
     ...failed,
-    deletion: {
-      ...mapManifests(deletion, resolve),
-      policyEvidence: structuredClone(evidence),
-    },
+    deletion: withHeldCitations(
+      {
+        ...mapManifests(deletion, batch.resolve),
+        policyEvidence: structuredClone(evidence.decoded),
+      },
+      omittedIntersection(batch.omittedSet, [
+        ...deletion.path,
+        ...deletion.containerManifestHistory,
+      ]),
+      batch.held,
+      new Map(),
+      evidence.usedDirectories,
+    ),
   };
 }

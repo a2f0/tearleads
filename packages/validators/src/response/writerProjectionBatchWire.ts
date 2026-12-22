@@ -25,6 +25,7 @@ import type {
 import {
   collectUsedDirectories,
   type HeldDirectoryUsed,
+  omittedIntersection,
   withHeldCitations,
 } from "./writerProjectionHeldCitations";
 import {
@@ -193,17 +194,6 @@ export function encodeContainerWriterProjectionBatch(input: {
   };
 }
 
-function omittedIntersection(
-  omittedSet: ReadonlySet<string>,
-  cited: readonly unknown[],
-): string[] {
-  const matched = new Set<string>();
-  for (const hash of cited) {
-    if (typeof hash === "string" && omittedSet.has(hash)) matched.add(hash);
-  }
-  return [...matched];
-}
-
 function decodeMetadataDoc(input: {
   readonly containerPath: ContainerKeyingPathResponse;
   readonly containerRefs: readonly unknown[];
@@ -248,21 +238,22 @@ function decodeMetadataDoc(input: {
   );
 }
 
-function decodeContainerBatchItem(input: {
+/** One result of a batch, with what the whole batch shares. */
+interface BatchItemToDecode<Item> {
   readonly evidenceMap: NonNullable<ReturnType<typeof decodePolicyEvidenceMap>>;
   readonly held: ReadonlyMap<string, ServedBundle>;
   readonly heldLevels: HeldLevels;
-  readonly item: ContainerWriterProjectionBatchResultWire;
+  readonly item: Item;
   readonly omittedSet: ReadonlySet<string>;
   readonly resolve: NonNullable<ReturnType<typeof bundleResolver>>;
-}): DecodedContainerWriterProjectionBatchItem | null {
+}
+
+function decodeContainerBatchItem(
+  input: BatchItemToDecode<ContainerWriterProjectionBatchResultWire>,
+): DecodedContainerWriterProjectionBatchItem | null {
   const { item } = input;
   if ("failure" in item) {
-    return decodeFailedContainerItem(
-      item,
-      input.resolve,
-      (organizationId) => input.evidenceMap.get(organizationId)?.decoded,
-    );
+    return decodeFailedContainerItem(item, input);
   }
   const evidence = input.evidenceMap.get(item.projection.organizationId);
   if (!evidence) return null;
@@ -397,14 +388,9 @@ export function encodeDocumentWriterProjectionBatch(input: {
   };
 }
 
-function decodeDocumentBatchItem(input: {
-  readonly evidenceMap: NonNullable<ReturnType<typeof decodePolicyEvidenceMap>>;
-  readonly held: ReadonlyMap<string, ServedBundle>;
-  readonly heldLevels: HeldLevels;
-  readonly item: DocumentWriterProjectionBatchResultWire;
-  readonly omittedSet: ReadonlySet<string>;
-  readonly resolve: NonNullable<ReturnType<typeof bundleResolver>>;
-}): DecodedDocumentWriterProjectionBatchItem | null {
+function decodeDocumentBatchItem(
+  input: BatchItemToDecode<DocumentWriterProjectionBatchResultWire>,
+): DecodedDocumentWriterProjectionBatchItem | null {
   const { item, resolve } = input;
   if ("failure" in item) return item;
   const doc = item.projection;

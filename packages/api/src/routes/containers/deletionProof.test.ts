@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { accessManifests } from "@tearleads/api-shared/schema";
+import { accessEvents, accessManifests } from "@tearleads/api-shared/schema";
 import {
   makeVerifiedAccessEvent,
   readKeyingCanonicalJson,
@@ -11,7 +11,7 @@ import {
   decodeContainerWriterProjectionBatch,
   isQueryContainerWriterProjectionsWireResponse,
 } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
   buildContainerDeleteRequest,
@@ -157,25 +157,28 @@ test("a folder without a group and an unsigned deletion have no proof", async ()
   expect(await servedDeletion(ungranted.containerId, owner)).toBeUndefined();
 });
 
-test("a live folder in the same batch is served beside a proof", async () => {
-  const { containerId, organizationId, owner, root } = await signedDeletion();
+/** A signed deletion and a live folder beside it, asked for in one request. */
+async function deletionBesideLive() {
+  const fixture = await signedDeletion();
+  const { containerId, owner, root } = fixture;
   const live = await createChildContainer({ parent: root, signer: owner });
-  const response = await routeApp.request(
-    "/containers/writer-projections/query",
-    {
-      body: JSON.stringify({
-        containerIds: [live.containerId, containerId],
-        ...PROOFS,
-      }),
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    },
-  );
-  const wire = await response.json();
-  invariant(isQueryContainerWriterProjectionsWireResponse(wire), "wire");
+  const query = async () => {
+    const response = await queryContainerWriterProjectionRequest(
+      containerId,
+      owner.token,
+      { ...PROOFS, containerIds: [live.containerId, containerId] },
+    );
+    expect(response.status, await response.clone().text()).toBe(200);
+    const wire = await response.json();
+    invariant(isQueryContainerWriterProjectionsWireResponse(wire), "wire");
+    return wire;
+  };
+  return { ...fixture, live, query };
+}
+
+test("a live folder in the same batch is served beside a proof", async () => {
+  const { organizationId, query } = await deletionBesideLive();
+  const wire = await query();
   expect(Object.keys(wire.policyEvidenceByOrganization)).toEqual([
     organizationId,
   ]);
@@ -184,29 +187,57 @@ test("a live folder in the same batch is served beside a proof", async () => {
   expect(items?.[1]).toHaveProperty("deletion");
 });
 
-test("a proof with a lost state is reported for that folder alone", async () => {
-  const { containerId, owner, path } = await signedDeletion();
-  const [last] = path.slice(-1);
-  invariant(last, "expected the deleted folder");
-  const previous = asVerifiedContainerManifest(last).state.previousManifestHash;
-  invariant(previous, "expected an older state");
-  await db
-    .delete(accessManifests)
-    .where(eq(accessManifests.manifestHash, previous));
-  const response = await queryContainerWriterProjectionRequest(
-    containerId,
-    owner.token,
-    PROOFS,
-  );
-  expect(response.status).toBe(200);
-  expect((await response.json()).results).toEqual([
-    {
+const DAMAGES = {
+  "a lost older state": async ({ older }) => {
+    await db
+      .delete(accessManifests)
+      .where(eq(accessManifests.manifestHash, older));
+  },
+  "an older state of another organization": async ({ older }) => {
+    await db
+      .update(accessManifests)
+      .set({ organizationId: crypto.randomUUID() })
+      .where(eq(accessManifests.manifestHash, older));
+  },
+  "an event without its path": async ({ containerId }) => {
+    await db
+      .update(accessEvents)
+      .set({ body: { eventType: "container.delete" } })
+      .where(
+        and(
+          eq(accessEvents.objectId, containerId),
+          eq(accessEvents.eventType, "container.delete"),
+        ),
+      );
+  },
+} satisfies Record<
+  string,
+  (at: {
+    readonly containerId: string;
+    readonly older: string;
+  }) => Promise<void>
+>;
+
+for (const [name, damage] of Object.entries(DAMAGES)) {
+  test(`a proof with ${name} is reported for that folder alone`, async () => {
+    const { containerId, live, path, query } = await deletionBesideLive();
+    const [last] = path.slice(-1);
+    invariant(last, "expected the deleted folder");
+    const older = asVerifiedContainerManifest(last).state.previousManifestHash;
+    invariant(older, "expected an older state");
+    await damage({ containerId, older });
+    const { results } = await query();
+    expect(results[0]).toMatchObject({
+      containerId: live.containerId,
+      projection: {},
+    });
+    expect(results[1]).toEqual({
       containerId,
       failure: {
         code: "container_projection_state_invalid",
-        error: "Access manifest dependency missing",
+        error: expect.any(String),
         status: 409,
       },
-    },
-  ]);
-});
+    });
+  });
+}
