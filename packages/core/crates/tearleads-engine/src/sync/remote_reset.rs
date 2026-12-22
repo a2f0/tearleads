@@ -313,8 +313,13 @@ fn reset_container_server_identity<S: StoragePort + ?Sized>(
         }
         return Ok(());
     };
-    for cid in &snapshot.container_ids {
-        record_superseded_container_binding(tx, cid, &input.organization_id, now_iso)?;
+    // The organization itself counts too, for the folders that this device did not hold.
+    for left in snapshot
+        .container_ids
+        .iter()
+        .chain([&input.organization_id])
+    {
+        record_superseded_container_binding(tx, left, &input.organization_id, now_iso)?;
     }
     let mut remapped_rows: Vec<&ResetContainerRow> = Vec::new();
     for row in &snapshot.container_rows {

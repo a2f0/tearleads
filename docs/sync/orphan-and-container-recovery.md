@@ -145,14 +145,16 @@ before the next one, from 2 seconds up to 60, however many listings arrive.
 
 A container that left an organization never comes back in it. When a purged
 organization is recovered into a new one, the device records in
-`superseded_container_bindings` which containers left the old one. A listing by
-the old organization can still name such a container. That row is dropped before
-anything reads the page, so it shows nothing, costs no further request, and
-changes nothing about the container in its new organization. Its signed state is
-not asked for: the state from before the container left is still validly signed,
-and would agree with the row. A server that sends such a state all the same, for
-example for the old root container at sign-in, is refused, and the device
-records an incident. The new organization can list the container as usual.
+`superseded_container_bindings` which containers left the old one, and the old
+organization itself, so that a container it did not hold at that moment counts
+too. A listing by the old organization can still name such a container. That
+row is dropped before anything reads the page, so it shows nothing, costs no
+further request, and changes nothing about the container in its new
+organization. Its signed state is not asked for: the state from before the
+container left is still validly signed, and would agree with the row. A server
+that sends such a state all the same, for example for the old root container at
+sign-in, is refused, and the device records an incident. The new organization
+can list the container as usual.
 
 A listing can be on its way while one of its containers is removed. The web host
 notes how many removals it knew when it asked, and asks for such a page again, at
