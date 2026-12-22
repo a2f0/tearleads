@@ -129,13 +129,13 @@ fn fill_chain(
 ) {
     let root = keys.to_material();
     let mut rng = HostRng::new(newest);
-    let mut read = read_chain(newest, server, &root);
+    let mut known = read_chain(newest, server, &root);
     let (public_key, _) = ml_kem1024_keygen(&[0x43; 64]).unwrap();
     let held = decode_key_epoch_secrets(&enrollment(newest).key_epoch_secrets).unwrap();
     let mut secrets: Vec<[u8; 32]> = held.iter().map(|secret| **secret).collect();
     let mut leaving = vec![removed];
     while !leaving.is_empty() {
-        let listed = read.chain.devices.len();
+        let listed = known.chain.devices.len();
         // Two more are in use, of the 32 that a user can have at a time.
         let added: Vec<ListedDevice> = (listed..lifetime.min(listed + 30))
             .map(|number| ListedDevice::new(number, &public_key))
@@ -148,7 +148,7 @@ fn fill_chain(
                 user_id: TEST_USER_ID,
                 root_signing_public_key: &root.signing_public_key,
                 root_recovery_public_key: &root.recovery_public_key,
-                previous: Some(read.as_previous_context()),
+                previous: Some(known.as_previous_context()),
                 add_devices: &added.iter().map(ListedDevice::spec).collect::<Vec<_>>(),
                 remove_device_ids: &leaving.iter().map(String::as_str).collect::<Vec<_>>(),
                 update_device_labels: &StringMap::new(),
@@ -162,27 +162,29 @@ fn fill_chain(
         )
         .unwrap();
         let _ = server.handle("PUT", "/auth/device-state", &authored.bundle_json);
-        for device in &mut read.chain.devices {
+        for device in &mut known.chain.devices {
             device.active &= !leaving.contains(&device.device_id);
         }
         for device in &added {
-            read.chain.devices.push(device.entry());
-            let _ = read
+            known.chain.devices.push(device.entry());
+            let _ = known
                 .device_public_keys
                 .insert(device.id.clone(), device.public_keys());
         }
         let head = authored.head_state;
         let key_fingerprint = &head.user_encryption_key_fingerprint;
-        read.chain.head_version = head.version;
-        read.chain.head_key_epoch = head.key_epoch;
-        read.chain.head_state_hash = Some(authored.state_hash);
-        read.chain
+        known.chain.head_version = head.version;
+        known.chain.head_key_epoch = head.key_epoch;
+        known.chain.head_state_hash = Some(authored.state_hash);
+        known
+            .chain
             .head_user_encryption_key_fingerprint
             .clone_from(key_fingerprint);
-        read.chain
+        known
+            .chain
             .key_epoch_fingerprints
             .push(key_fingerprint.clone());
-        read.head_state = head;
+        known.head_state = head;
         leaving = added.into_iter().map(|device| device.id).collect();
     }
 }
