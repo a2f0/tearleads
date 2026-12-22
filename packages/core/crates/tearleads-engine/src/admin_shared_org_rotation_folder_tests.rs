@@ -33,7 +33,7 @@ fn look_twice_without_editors(org: &mut SharedOrg, rng: &mut TestRng) {
         assert_eq!(rotated, expected, "look {look}");
         let mut named: Vec<_> = refusals
             .iter()
-            .map(|refusal| refusal.group_id.as_str())
+            .filter_map(|refusal| refusal.group_id())
             .collect();
         named.sort_unstable();
         assert_eq!(named, [MEMBER_GRP, EDITORS_GRP], "look {look}");

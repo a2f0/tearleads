@@ -31,7 +31,7 @@ use crate::sync::projections_wire::{
 
 /// The API answers this for a folder that does not exist. It refuses one that the
 /// caller has no access to with another status.
-fn says_deleted(failure: &ProjectionBatchFailure) -> bool {
+pub(super) fn says_deleted(failure: &ProjectionBatchFailure) -> bool {
     failure.status == 404 && failure.code.as_deref() == Some("container_not_found")
 }
 

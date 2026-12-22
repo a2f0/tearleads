@@ -56,7 +56,7 @@ pub(crate) struct OrgWithFolders {
     rng: SplitMixRng,
 }
 
-fn actor(user: &RosterUser) -> UserActor {
+pub(crate) fn actor(user: &RosterUser) -> UserActor {
     UserActor {
         author: ContainerMutationAuthor {
             organization_id: ORG_ID.to_owned(),

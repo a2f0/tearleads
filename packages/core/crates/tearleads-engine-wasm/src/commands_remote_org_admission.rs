@@ -330,19 +330,21 @@ fn rotation_answer(status: &str, rotated: &[String], refusals: Option<Vec<Value>
 
 /// `idle` means that no look was due, at no request. `continue` asks for another
 /// run. `refused` is an answer and not an error, so that the security incidents
-/// it recorded are kept. `refusals` names the groups that keep their keys.
+/// it recorded are kept. `refusals` names the groups and folders that keep their keys.
+/// `rotated` can stand alone for folders that are shared with a user by name.
 pub(crate) fn encode_shared_rotation(
     outcome: &SharedOrgRotationOutcome,
 ) -> (Value, Vec<&'static str>) {
     let rotated = &outcome.rotated_group_ids;
+    let has_new_keys = !rotated.is_empty() || !outcome.renewed_folder_ids.is_empty();
     let (status, refusals) = match &outcome.state {
         KeyLookState::Unfinished => ("continue", None),
-        KeyLookState::Finished if rotated.is_empty() => ("none", None),
+        KeyLookState::Finished if !has_new_keys => ("none", None),
         KeyLookState::Finished => ("rotated", None),
         KeyLookState::Refused(refusals) => ("refused", Some(encode_key_refusals(refusals))),
     };
     let data = rotation_answer(status, rotated, refusals);
-    let slices = if !rotated.is_empty() {
+    let slices = if has_new_keys {
         vec!["org-manager", "explorer", "system-monitor"]
     } else if outcome.refused_now {
         vec!["system-monitor"]

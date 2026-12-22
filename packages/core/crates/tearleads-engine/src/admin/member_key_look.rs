@@ -7,6 +7,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::device::progress::UserDeviceChain;
 
 use super::roster_vouching_session::RosterVouching;
+use super::shared_org_rotation_direct::DirectFolder;
 use super::shared_org_rotation_refusals::KeyRefusal;
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::{SyncError, f64_to_u64};
@@ -67,6 +68,8 @@ pub struct UnfinishedKeyLook {
     pub(super) refused_groups: StringMap<KeyRefusal>,
     /// Those of them whose policy could not be read, by the same hash.
     pub(super) unreadable_groups: StringSet,
+    /// The folders shared with a user by name that this look has dealt with.
+    pub(super) direct_folders: StringMap<DirectFolder>,
     pub(super) vouching: Option<RosterVouching>,
     /// Whom this install had verified itself when the refusals were decided.
     verified: StringSet,
@@ -136,6 +139,8 @@ impl UnfinishedKeyLook {
             self.refused.clear();
             self.refused_groups.clear();
             self.unreadable_groups.clear();
+            self.direct_folders
+                .retain(|_, folder| !matches!(folder, DirectFolder::Refused(_)));
             self.vouching = None;
             self.verified = verified;
         }
@@ -200,6 +205,14 @@ impl UnfinishedKeyLook {
     /// Leaves out the group in the state `state_hash`.
     pub(super) fn refuse_group(&mut self, state_hash: &str, refusal: KeyRefusal) {
         let _ = self.refused_groups.insert(state_hash.to_owned(), refusal);
+        self.refused_now = true;
+    }
+
+    /// Leaves out a folder that is shared with a user by name.
+    pub(super) fn refuse_folder(&mut self, folder_id: &str, refusal: KeyRefusal) {
+        let _ = self
+            .direct_folders
+            .insert(folder_id.to_owned(), DirectFolder::Refused(refusal));
         self.refused_now = true;
     }
 

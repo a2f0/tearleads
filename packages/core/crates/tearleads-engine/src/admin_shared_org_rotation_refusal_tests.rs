@@ -74,7 +74,7 @@ fn a_refused_member_stops_only_their_own_groups() {
     let (rotated, refusals) = org.rotate_what_is_possible(&mut rng);
     assert_eq!(rotated, [ADMIN_GRP]);
     assert_eq!(refusals.len(), 1);
-    assert_eq!(refusals[0].group_id, MEMBER_GRP);
+    assert_eq!(refusals[0].group_id(), Some(MEMBER_GRP));
     assert_eq!(refusals[0].user_id.as_deref(), Some(DAVE));
 }
 
@@ -144,7 +144,7 @@ fn a_member_with_a_contradicting_device_list_stops_only_their_own_groups() {
         let (rotated, refusals) = org.rotate_what_is_possible(&mut rng);
         assert_eq!(rotated, [ADMIN_GRP], "{code}");
         assert_eq!(refusals.len(), 1, "{code}");
-        assert_eq!(refusals[0].group_id, MEMBER_GRP);
+        assert_eq!(refusals[0].group_id(), Some(MEMBER_GRP));
         assert_eq!(refusals[0].user_id.as_deref(), Some(DAVE));
         assert_eq!(org.http.chain_reads(DAVE) - before, reads, "{code}");
         // Nothing of the list is kept, and Dave stays in the group.
@@ -202,7 +202,7 @@ fn a_group_whose_policy_is_refused_does_not_stop_the_others() {
     let (rotated, refusals) = org.rotate_what_is_possible(&mut rng);
     assert_eq!(rotated, [ADMIN_GRP]);
     assert_eq!(refusals.len(), 1);
-    assert_eq!(refusals[0].group_id, MEMBER_GRP);
+    assert_eq!(refusals[0].group_id(), Some(MEMBER_GRP));
     let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
     assert_eq!(incidents.len(), 1, "{incidents:?}");
     assert_eq!(incidents[0].operation, ROTATION_OPERATION);

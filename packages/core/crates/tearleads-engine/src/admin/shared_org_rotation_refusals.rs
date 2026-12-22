@@ -16,6 +16,7 @@ use super::policy_types::OrganizationAuthorityDescriptor;
 use super::shared_org_rotation::{
     KeyLookState, ROTATION_OPERATION, RotationRun, SharedOrgRotationOutcome, has_outdated_member,
 };
+use super::shared_org_rotation_direct::DirectFolder;
 use super::shared_org_rotation_policies::LoadOrganizationError;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::step_projection_checkpoints::{
@@ -25,25 +26,56 @@ use crate::sync::{
     SyncError, check_stored_group_owners, collect_projection_group_refs, f64_to_u64,
 };
 
-/// A group that keeps its key, although a member's key may have changed.
+/// What keeps its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyHolder {
+    /// A group, by its id.
+    Group(String),
+    /// A folder that is shared with a user by name, by its id.
+    Folder(String),
+}
+
+/// A group or folder that keeps its key, although a member's key may have changed.
 #[derive(Debug, Clone)]
 pub struct KeyRefusal {
-    /// The group.
-    pub group_id: String,
+    /// The group or folder.
+    pub holder: KeyHolder,
     /// The member whose keys were refused, if the error is about one.
     pub user_id: Option<String>,
     /// What was wrong.
     pub error: Arc<SyncError>,
 }
 
-/// The refusals as the client gets them.
+impl KeyRefusal {
+    /// The group that keeps its key, if it is one.
+    #[must_use]
+    pub const fn group_id(&self) -> Option<&str> {
+        match &self.holder {
+            KeyHolder::Group(id) => Some(id.as_str()),
+            KeyHolder::Folder(_) => None,
+        }
+    }
+
+    /// The folder that keeps its key, if it is one.
+    #[must_use]
+    pub const fn folder_id(&self) -> Option<&str> {
+        match &self.holder {
+            KeyHolder::Group(_) => None,
+            KeyHolder::Folder(id) => Some(id.as_str()),
+        }
+    }
+}
+
+/// The refusals as the client gets them. Each has either a `groupId` or a
+/// `containerId`.
 #[must_use]
 pub fn encode_key_refusals(refusals: &[KeyRefusal]) -> Vec<Value> {
     refusals
         .iter()
         .map(|refusal| {
             crate::json_obj! {
-                "groupId": &refusal.group_id,
+                "groupId": refusal.group_id(),
+                "containerId": refusal.folder_id(),
                 "userId": &refusal.user_id,
                 "reason": refusal.error.to_string(),
             }
@@ -109,12 +141,13 @@ pub(super) fn refuse_org_outcome<S: StoragePort + ?Sized>(
         })
         .unwrap_or_else(|| organization_id.to_owned());
     let refusal = KeyRefusal {
-        group_id,
+        holder: KeyHolder::Group(group_id),
         user_id: None,
         error: Arc::new(err.error),
     };
     SharedOrgRotationOutcome {
         rotated_group_ids,
+        renewed_folder_ids: Vec::new(),
         state: KeyLookState::Refused(vec![refusal]),
         refused_now: true,
         effects,
@@ -128,6 +161,7 @@ pub(super) fn finish_look_outcome(
     descriptor: &OrganizationAuthorityDescriptor,
     more_to_rotate: bool,
     rotated_group_ids: Vec<String>,
+    renewed_folder_ids: Vec<String>,
     effects: PersonalOrgRotationEffects,
 ) -> SharedOrgRotationOutcome {
     let refused_now = look.end_run();
@@ -144,6 +178,7 @@ pub(super) fn finish_look_outcome(
     };
     SharedOrgRotationOutcome {
         rotated_group_ids,
+        renewed_folder_ids,
         state,
         refused_now,
         effects,
@@ -172,11 +207,39 @@ pub(super) fn refuse_group<S: StoragePort + ?Sized>(
     );
     let user_id = named_member(look, state_hash, &err);
     let refusal = KeyRefusal {
-        group_id: group_id.to_owned(),
+        holder: KeyHolder::Group(group_id.to_owned()),
         user_id,
         error: Arc::new(err),
     };
     look.refuse_group(state_hash, refusal);
+}
+
+/// Leaves out a folder that is shared with a user by name, so that the others go on.
+pub(super) fn refuse_folder<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    look: &mut UnfinishedKeyLook,
+    run: &RotationRun<'_>,
+    folder_id: &str,
+    user_id: Option<String>,
+    err: SyncError,
+) {
+    record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        ROTATION_OPERATION,
+        "container",
+        Some(folder_id),
+        Some(run.organization_id),
+        &err,
+        run.now_iso,
+    );
+    let refusal = KeyRefusal {
+        holder: KeyHolder::Folder(folder_id.to_owned()),
+        user_id,
+        error: Arc::new(err),
+    };
+    look.refuse_folder(folder_id, refusal);
 }
 
 /// Why a rotation cannot accept `folder`. A signer who has access only through a
@@ -304,7 +367,7 @@ fn may_be_outdated(
             .any(|wrap| look.refused.contains_key(&wrap.user_id) && !is_known_to_be_current(wrap))
 }
 
-/// Every group that keeps an old key because of a refusal. An administrator whose
+/// Every group and folder that keeps an old key because of a refusal. An administrator whose
 /// keys were refused stops all outdated groups, see
 /// [`super::shared_org_rotation`].
 pub(super) fn list_refusals(
@@ -331,11 +394,16 @@ pub(super) fn list_refusals(
                 && named.insert(wrap.user_id.clone())
             {
                 refusals.push(KeyRefusal {
-                    group_id: head.principal_id.clone(),
+                    holder: KeyHolder::Group(head.principal_id.clone()),
                     user_id: Some(wrap.user_id.clone()),
                     error: Arc::clone(error),
                 });
             }
+        }
+    }
+    for folder in look.direct_folders.values() {
+        if let DirectFolder::Refused(refusal) = folder {
+            refusals.push(refusal.clone());
         }
     }
     refusals
