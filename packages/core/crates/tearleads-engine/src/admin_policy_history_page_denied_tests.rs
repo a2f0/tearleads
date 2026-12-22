@@ -75,14 +75,15 @@ fn a_refusal_with_a_reason_does_not_mean_a_deleted_group() {
 #[test]
 fn a_reader_who_has_lost_access_is_told_so() {
     let mut world = World::with_team();
-    // The page reads Admins first, or Team if the device holds Admins.
-    for (before_version, holds_admins) in [(None, false), (None, true), (Some(4), true)] {
+    // The page reads Admins first, or Team if the device holds the built-in groups.
+    for (before_version, holds_built_in) in [(None, false), (None, true), (Some(4), true)] {
         let mut server = world.server();
         server.denied = Some("/principals/history".to_owned());
         let dir = TempTestDir::new("history-page-lost-access");
         let mut device = new_device(&dir);
-        if holds_admins {
+        if holds_built_in {
             world.copy_to(&mut device, "group", ADMINS);
+            world.copy_to(&mut device, "group", MEMBERS);
         }
         let refused = server.read(&mut device, world.read(before_version));
         assert!(is_denied(&refused), "{refused:?}");
@@ -144,5 +145,25 @@ fn a_signer_key_that_gets_no_answer_is_no_false_history() {
             }
             Some(_) => assert!(matches!(result, Err(err) if err.is_transport_failure())),
         }
+    }
+}
+
+/// The caller renews an expired session and reads again. Bob's key is only missing
+/// until then.
+#[test]
+fn a_session_that_expires_before_a_signer_key_is_no_false_history() {
+    let mut world = World::with_team_of_bob();
+    let bobs_key = format!("/auth/user-identity/{BOB}");
+    for before_version in [None, Some(4)] {
+        let mut server = world.server();
+        server.denied = Some(bobs_key.clone());
+        server.denied_status = 401;
+        let dir = TempTestDir::new("history-page-expired");
+        let expired = server.read(&mut new_device(&dir), world.read(before_version));
+        assert_eq!(server.asked.last(), Some(&bobs_key));
+        assert!(
+            matches!(expired, Err(SyncError::HttpStatus { status: 401, .. })),
+            "{expired:?}"
+        );
     }
 }
