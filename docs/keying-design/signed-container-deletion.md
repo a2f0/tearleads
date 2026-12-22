@@ -93,9 +93,12 @@ that the proof cites.
 Two kinds of caller may see it:
 
 - Those who could read the folder when it was deleted, as for a document purge.
-- The current admins of the organization, if a group had a grant to the folder.
-  They have to change that group's key, also if they came later. They see the
-  ids, grants and members of the folders on the path, but no names and no keys.
+- The current admins of the organization, if a group had a grant to the folder
+  when it was deleted, or if the current policy of a group still names the
+  folder. They have to change that group's key, also if they came later. The
+  second case matters where the folder had dropped the grant first: without the
+  proof, that group could not be changed any more. They see the ids, grants and
+  members of the folders on the path, but no names and no keys.
 
 Everybody else gets the plain answer of today.
 
@@ -124,13 +127,13 @@ The first row needs all of this:
   path cites. So a signer who has left such a group since falls into the second
   row, also if no folder on the path has changed. That includes a group with a
   grant on the deleted folder itself.
-- If the device has verified a newer state of a folder on the path, the signer
-  is still an admin there. A checkpoint holds only the hash of a state and not
-  who has access. So the device reads the lowest live folder with a newer
-  checkpoint once. The folders down to it must be where the proof has them, and
-  the signer must be an admin through their states of now. If the lowest one is
-  deleted as well, or this user may not read it, or the history between the two
-  states is missing, the device cannot tell.
+- If the device has verified a newer state of a folder above the deleted one,
+  the signer is still an admin there. A checkpoint holds only the hash of a
+  state and not who has access. So the device reads the lowest of these folders
+  once. The folders down to it must be where the proof has them, and the signer
+  must be an admin through their states of now. If that folder is deleted as
+  well, or this user may not read it, or the history between the two states is
+  missing, the device cannot tell.
 
 That history must lead from each newer state back to the one that the proof
 cites. If it leads to another state of the same folder, the server has shown two
@@ -145,7 +148,7 @@ the group again. The model shows this for the rule itself and for the simpler
 one that the path must be current. An honest server is never refused with the
 table above.
 
-Three more rules:
+Four more rules:
 
 - **People.** A signer whom the device has not met counts only if a verified
   state of the organization commits to their key, as for a [document
@@ -153,6 +156,9 @@ Three more rules:
 - **Dropping a grant needs a new group key.** The verifiers already demand that.
   So a change that keeps the key, such as adding a member, keeps the grant as
   well.
+- **Checkpoints.** Accepting a proof moves none, neither of the deleted folder
+  nor of those above it. The model shows that the rules hold without it. The
+  next change of the group asks for the proof again if the grant was kept.
 - **A folder that comes back** gets a new key before anything is written there,
   and is reported, as today.
 
