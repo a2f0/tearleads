@@ -13,6 +13,7 @@ import {
   verifyContainerDeleteEvent,
 } from "../index";
 import { createContainerManifestFixture } from "./containerAccess.testFixtures";
+import { rootState, verified } from "./containerAccessVectors.testFixtures";
 
 afterEach(() => {
   mock.restore();
@@ -91,10 +92,25 @@ test("only an admin of a folder signs its deletion", async () => {
 });
 
 test("a path too long to cross whole still says who may delete", async () => {
-  const many = Array.from({ length: 9000 }, (_, index) =>
+  // Either folder still crosses alone.
+  const many = Array.from({ length: 4500 }, (_, index) =>
     user(`user-${String(index).padStart(5, "0")}`, "read"),
   );
-  const path = await pathGranting([user("helper", "admin"), ...many]);
+  const root = verified(
+    { ...rootState, directGrants: [user("helper", "admin"), ...many] },
+    "b1",
+  );
+  const child = verified(
+    {
+      ...rootState,
+      containerId: "container-child",
+      directGrants: many,
+      parentContainerId: rootState.containerId,
+      parentManifestHash: root.manifestHash,
+    },
+    "b2",
+  );
+  const path = [root, child] as unknown as VerifiedContainerAccessManifest[];
   const answers = spyOn(containerKeyingClient, "resolveContainerPathAccess");
   const allowed = await verifyContainerDeleteEvent(
     await signDeletion(path, "helper"),
