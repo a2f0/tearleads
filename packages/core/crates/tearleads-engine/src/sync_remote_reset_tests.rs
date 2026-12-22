@@ -337,8 +337,9 @@ fn assert_derived_containers_and_self_contact(
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     secret: &[u8; 32],
 ) {
-    assert!(is_container_binding_superseded(db, OLD_ROOT, OLD_ORG).unwrap());
-    assert!(is_container_binding_superseded(db, OLD_CHILD, OLD_ORG).unwrap());
+    for left in [OLD_ROOT, OLD_CHILD, "never-held"] {
+        assert!(is_container_binding_superseded(db, left, OLD_ORG).unwrap());
+    }
     let new_old_root =
         derive_purge_replacement_id(PurgeReplacementDomain::Container, NEW_ORG, OLD_ROOT, secret)
             .unwrap();

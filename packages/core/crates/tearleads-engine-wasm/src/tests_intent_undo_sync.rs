@@ -24,6 +24,9 @@ use crate::tests_remote_purge::{
 };
 use crate::tests_remote_purge_fixtures::{TrashPurgeProjections, build_trash_purge_projections};
 
+#[path = "tests_unlink_after_new_key.rs"]
+mod unlink_after_new_key;
+
 const HEAD_READ: &str = "/documents/writer-projections/query";
 
 /// A note in `PRIVATE`, and what a server has signed for it: in both folders, or

@@ -7536,7 +7536,7 @@
       "name": "superseded_container_bindings",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
-      "description": "Organizations a held folder was re-homed away from by its own owner's signed\ncreate (ordinary billing-purge recovery derives fresh replacement ids instead\nof reusing old container ids). A superseded organization never returns for\nthat id, so a later proof binding the folder back to one of these\norganizations is rejected as a replay. Retained across remote resets.",
+      "description": "Organizations a held folder was re-homed away from by its own owner's signed\ncreate, or by the recovery of a purged organization. That recovery also records the\norganization under its own id, which covers the folders this device did not hold. A\nsuperseded organization never returns for these ids, so a later proof binding a\nfolder back to it is rejected as a replay. Retained across remote resets.",
       "columns": [
         {
           "name": "container_id",
@@ -7546,7 +7546,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Held folder that was re-homed."
+          "description": "Held folder that was re-homed, or the replaced organization itself."
         },
         {
           "name": "organization_id",
