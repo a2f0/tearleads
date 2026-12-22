@@ -6,6 +6,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
+use super::containers::container_roles::require_signed_name;
 use super::mutations::ancestor_repair::is_fetch_inaccessible_error;
 use super::mutations::stale_document_folders::{StaleDocumentFolders, linked_paths};
 use super::mutations::stale_levels::report_older_group_keys;
@@ -133,6 +134,22 @@ fn inaccessible_fetch_error(container_id: String, write_refusal: bool) -> Repair
 }
 
 impl RepairDocumentAncestorsStep {
+    /// For a document that can be the name of a folder. Each newer copy is then compared with
+    /// the folder's signed head, before any folder is repaired for it.
+    #[must_use]
+    pub(super) fn stored_as(mut self, app_kind: &str, local_id: &str) -> Self {
+        self.stored_as = Some([app_kind, local_id].map(str::to_owned));
+        self
+    }
+
+    pub(super) fn require_own_name(&self, newer: &Value) -> Result<(), SyncError> {
+        let (Some([app_kind, local_id]), Some(document_id)) = (&self.stored_as, &self.document_id)
+        else {
+            return Ok(());
+        };
+        require_signed_name(app_kind, local_id, document_id, newer)
+    }
+
     /// Finds the folders to repair. Reads the document again first if one of them lacks
     /// the newer key of a group: the copy held here may be from before the change.
     pub(super) fn find_targets<P: StepPorts>(
@@ -179,6 +196,7 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(projection) => {
+                self.require_own_name(&projection)?;
                 for path in linked_paths(&projection) {
                     report_older_group_keys(
                         deps.storage,

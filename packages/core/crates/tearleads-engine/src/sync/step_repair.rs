@@ -139,6 +139,8 @@ pub(super) enum RepairPhase {
 pub(super) struct RepairDocumentAncestorsStep {
     /// `None` for a folder.
     pub(super) document_id: Option<String>,
+    /// App kind and local id of the document, see [`Self::stored_as`].
+    pub(super) stored_as: Option<[String; 2]>,
     /// What it ends with, unless the document has to be read again.
     pub(super) result: Option<Value>,
     pub(super) was_stale: bool,
@@ -183,6 +185,7 @@ impl RepairDocumentAncestorsStep {
     fn at(phase: RepairPhase) -> Self {
         Self {
             document_id: None,
+            stored_as: None,
             result: None,
             was_stale: false,
             targets: VecDeque::new(),

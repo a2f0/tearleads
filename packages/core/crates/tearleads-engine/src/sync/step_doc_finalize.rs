@@ -25,7 +25,6 @@ use super::step_doc_push::{StaleHealDekFetchState, build_stale_heal_push_request
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::KeyLogFetchStep;
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_repair::RepairDocumentAncestorsStep;
 use super::tail_settlement::compact_deferred_tail_cas;
 
 impl DocumentSyncStepMachine {
@@ -110,6 +109,7 @@ impl DocumentSyncStepMachine {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
+                self.require_own_name(&refreshed)?;
                 match kind {
                     ProjectionRefreshKind::StateStale => {
                         self.doc_projection = Some(refreshed);
@@ -139,10 +139,7 @@ impl DocumentSyncStepMachine {
                     ProjectionRefreshKind::After409DescendantRepair => {
                         self.phase = DocSyncPhase::RepairAncestors {
                             after_409_repair: true,
-                            sub: Box::new(RepairDocumentAncestorsStep::new(
-                                self.document_id.clone(),
-                                refreshed,
-                            )),
+                            sub: self.ancestor_repair(refreshed),
                         };
                     }
                 }
