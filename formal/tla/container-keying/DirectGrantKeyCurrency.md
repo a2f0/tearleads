@@ -48,6 +48,9 @@ So the new key is something a device does if it can, and never a condition:
   has a newer key or the app was restarted, or with the next write if the answer
   says nothing about the key. A hint that the server makes up or withholds changes
   nothing else.
+- The server may have taken the key although its answer was lost. The device then
+  reads the folder again before it writes, and a failure of that read is one of
+  the server, not of another device.
 - It does not try if a reader of a folder further down the path cannot be
   verified. The new key leaves that folder outdated, so it needs one too, and
   without it the device could not write there any more.

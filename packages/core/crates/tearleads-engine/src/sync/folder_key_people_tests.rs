@@ -18,6 +18,7 @@ use super::repair_tests::{create_the_note, sync_the_note};
 use super::server_fixture::{Lane, Sent, Server, sync_the_file};
 
 const FOLDER_READ: &str = "/containers/writer-projections/query";
+const DOCUMENT_READ: &str = "/documents/writer-projections/query";
 const REKEY_ROOT: &str = "/containers/ctr-root/rekey";
 const REKEY_SUB: &str = "/containers/ctr-sub/rekey";
 
@@ -68,6 +69,15 @@ impl Shared {
             carol: newer,
             group,
         }
+    }
+
+    /// `SUB` is shared with Dana too.
+    fn with_dana_below() -> Self {
+        Self::with_sub(|case, sub| {
+            let dana = UserActor::new(&mut TestRng(61), "org-1", "dana", "dev-d");
+            let alice = &case.world.alice;
+            share_container_at(&mut SplitMixRng(0xDA), &sub, alice, &dana, "read", NOW).0
+        })
     }
 
     /// `SUB` is shared with Carol, and `ROOT` is not.
@@ -152,6 +162,11 @@ fn rekeys(sent: &Sent) -> Vec<&str> {
     steps
 }
 
+/// How often `route` was asked.
+fn asked_for(sent: &Sent, route: &str) -> usize {
+    sent.steps().iter().filter(|step| **step == route).count()
+}
+
 /// Whether the write itself was sent, and nothing went wrong.
 fn assert_written(sent: &Sent, write: Write, label: &str) {
     assert!(sent.result.is_ok(), "{label}: {:?}", sent.result);
@@ -210,6 +225,28 @@ fn a_refused_key_does_not_stop_the_write() {
             assert_written(&sent, write, &label);
             assert_eq!(rekeys(&sent), [REKEY_ROOT], "{label}");
         }
+    }
+}
+
+/// The server takes the key only together with one for a folder below, which nobody can read.
+#[test]
+fn a_key_that_another_folder_holds_back_does_not_stop_the_write() {
+    for write in EVERY_WRITE {
+        let mut shared = Shared::new();
+        let document = shared.case.document_in(&shared.sub);
+        let required = json!({
+            "code": "container_descendant_rekeys_required", "error": "more",
+            "requiredContainerIds": ["ctr-gone"],
+        });
+        let server = shared.server(&document).refusing_rekeys(409, required);
+        let lane = shared.lane_for(&shared.case.world.alice);
+        let sent = shared.write(lane, &server, write, 1);
+        let label = format!("{write:?}: {:?}", sent.steps());
+        assert_written(&sent, write, &label);
+        assert_eq!(rekeys(&sent), [REKEY_ROOT], "{label}");
+        let asked = sent.bodies(FOLDER_READ);
+        let asks_below = |body: &&&Value| body["containerIds"] == json!(["ctr-gone"]);
+        assert_eq!(asked.iter().filter(asks_below).count(), 1, "{label}");
     }
 }
 
@@ -274,24 +311,58 @@ fn a_folder_that_cannot_be_read_does_not_stop_the_write() {
             let label = format!("{write:?} without {closed}");
             assert_written(&sent, write, &label);
             assert!(rekeys(&sent).is_empty(), "{label}");
+            // Nothing was changed, so nothing is read twice.
+            let folders = if closed == SUB { 1 } else { 2 };
+            assert_eq!(asked_for(&sent, FOLDER_READ), folders, "{label}");
+            assert_eq!(asked_for(&sent, DOCUMENT_READ), 1, "{label}");
         }
     }
 }
 
+/// What is in the way in `SUB` says nothing about the other folders in `ROOT`.
+#[test]
+fn a_folder_that_cannot_be_read_is_only_given_up_for_itself() {
+    let mut shared = Shared::new();
+    let document = shared.case.document_in(&shared.sub);
+    let server = shared.server(&document).closing(SUB);
+    let exec = shared.lane_for(&shared.case.world.alice);
+    let (root, sub) = (shared.root.clone(), shared.sub.clone());
+    shared.case.write_note(Some(DOCUMENT), SUB);
+    let mut owed = Vec::new();
+    let sent = shared.case.run(exec, &server, |l| {
+        let done = sync_the_note(l);
+        owed = [&sub, &root]
+            .map(|folder| l.exec.folder_keys_owed_to_people(folder).len())
+            .to_vec();
+        done
+    });
+    assert_written(&sent, Write::Edit, "closed");
+    assert_eq!(owed, [0, 1]);
+}
+
 /// `SUB` is outdated once `ROOT` has its new key, so nothing may be written before it has
-/// one too.
+/// one too. That is so as well if this device does not know whether `ROOT` got the key.
 #[test]
 fn nothing_is_written_if_the_server_is_gone_after_the_new_key() {
     for write in EVERY_WRITE {
-        let mut shared = Shared::new();
-        let document = shared.case.document_in(&shared.sub);
-        let server = shared.server(&document).gone_after_a_rekey();
-        let lane = shared.lane_for(&shared.case.world.alice);
-        let sent = shared.write(lane, &server, write, 1);
-        let label = format!("{write:?}: {:?}", sent.steps());
-        assert_eq!(sent.steps().last(), Some(&FOLDER_READ), "{label}");
-        let is_gone = matches!(sent.result, Err(SyncError::HttpStatus { status: 503, .. }));
-        assert!(is_gone, "{label}: {:?}", sent.result);
+        for (is_lost, below) in [(false, false), (true, false), (true, true)] {
+            let mut shared = if below {
+                Shared::below()
+            } else {
+                Shared::new()
+            };
+            let document = shared.case.document_in(&shared.sub);
+            let mut server = shared.server(&document).gone_after_a_rekey();
+            if is_lost {
+                server = server.losing_the_first_answer();
+            }
+            let lane = shared.lane_for(&shared.case.world.alice);
+            let sent = shared.write(lane, &server, write, 1);
+            let label = format!("{write:?}, lost: {is_lost}: {:?}", sent.steps());
+            assert_eq!(sent.steps().last(), Some(&FOLDER_READ), "{label}");
+            let is_gone = matches!(sent.result, Err(SyncError::HttpStatus { status: 503, .. }));
+            assert!(is_gone, "{label}: {:?}", sent.result);
+        }
     }
 }
 
@@ -340,7 +411,7 @@ fn a_key_whose_answer_was_lost_is_used() {
                 let steps = sent.steps();
                 let last_key = steps.iter().rposition(|it| it.ends_with("/rekey")).unwrap();
                 assert!(
-                    steps[last_key..].contains(&"/documents/writer-projections/query"),
+                    steps[last_key..].contains(&DOCUMENT_READ),
                     "{label}: {steps:?}"
                 );
             }
@@ -353,16 +424,31 @@ fn a_key_whose_answer_was_lost_is_used() {
 #[test]
 fn a_folder_keeps_its_key_if_one_below_could_not_follow() {
     for write in EVERY_WRITE {
-        let mut shared = Shared::with_sub(|case, sub| {
-            let dana = UserActor::new(&mut TestRng(61), "org-1", "dana", "dev-d");
-            let alice = &case.world.alice;
-            share_container_at(&mut SplitMixRng(0xDA), &sub, alice, &dana, "read", NOW).0
-        });
+        let mut shared = Shared::with_dana_below();
         let document = served_in(&shared.case.document_in(&shared.sub), &shared.sub);
         let server = shared.server(&document).knowing_nobody();
         let lane = shared.lane_for(&shared.case.world.alice);
         let sent = shared.write(lane, &server, write, 1);
         assert_written(&sent, write, &format!("{write:?}"));
         assert!(rekeys(&sent).is_empty(), "{write:?}: {:?}", sent.steps());
+        assert_eq!(asked_for(&sent, FOLDER_READ), 2, "{:?}", sent.steps());
     }
+}
+
+/// Dana is in the way in `SUB`. `ROOT` still gets its key once something is written there.
+#[test]
+fn a_folder_that_one_below_holds_back_gets_its_key_with_a_write_elsewhere() {
+    let mut shared = Shared::with_dana_below();
+    let server = Server::of(&[&shared.root, &shared.sub], None).knowing_nobody();
+    let exec = shared.lane_for(&shared.case.world.alice);
+    shared.case.write_note(None, SUB);
+    let sent = shared.case.run(exec, &server, |l| {
+        for folder in [SUB, SUB, ROOT] {
+            // The server keeps every new note, and answers with an error.
+            let _ = create_the_note(l, folder);
+        }
+        Ok(())
+    });
+    assert_eq!(rekeys(&sent), [REKEY_ROOT], "{:?}", sent.steps());
+    assert_eq!(sent.steps().last(), Some(&"/documents"));
 }

@@ -132,7 +132,8 @@ has read until the look is finished, but drops it when the session ends or the
   ([`people_with_newer_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/people_with_newer_keys.rs)).
   If that fails, it writes under the old key. After a temporary failure, such as
   a busy server, it asks again with the next write. Otherwise it does once the
-  member has a newer key or the app was restarted.
+  member has a newer key or the app was restarted. If the answer was lost, it
+  reads the folder again first, as the server may have taken the key.
 - **A failed read is an error**, not a look that found nothing. It is tried again
   with the pauses above and counts for no day. An answer that breaks off counts
   as a failed read.

@@ -31,7 +31,7 @@ use super::step_left_out_folder_fixtures::{FOLDER, LeftOut, key_epoch_id};
 use super::step_machine_repair_tests::seed_queued_doc;
 use super::step_recipient_refresh_fixtures::{AFTER, CLOCK, cited_version};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
-use super::step_repair_people::OnFailure;
+use super::step_repair_people::NeededBy;
 
 /// Every honest change of a group ends like this: the folder has its new key, and only
 /// the copy held here is older.
@@ -98,7 +98,7 @@ fn nothing_is_written_below_a_folder_that_cannot_get_a_new_key() {
     let document = json!({ "authorizingContainerPaths": [&below] });
     let mut step = RepairDocumentAncestorsStep::new("doc-1".to_owned(), document);
     step.phase = RepairPhase::NextTarget;
-    step.targets = VecDeque::from([("ctr-below".to_owned(), OnFailure::Stop)]);
+    step.targets = VecDeque::from([("ctr-below".to_owned(), NeededBy::TheWrite)]);
     let in_the_lane = left_out.run_step(&mut step);
     let on_the_page = left_out.run(|team, http| {
         projection_with_current_ancestors(

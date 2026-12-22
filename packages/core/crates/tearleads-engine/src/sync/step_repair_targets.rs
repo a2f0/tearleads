@@ -10,12 +10,13 @@ use super::mutations::ancestor_repair::is_fetch_inaccessible_error;
 use super::mutations::stale_document_folders::{StaleDocumentFolders, linked_paths};
 use super::mutations::stale_levels::report_older_group_keys;
 use super::mutations::wire_types::is_forbidden_error;
+use super::people_with_newer_keys::OwedFolderKey;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
 use super::step_repair_carried::rekey_error;
-use super::step_repair_people::{BeforeWriting, OnFailure};
+use super::step_repair_people::{Level, NeededBy};
 
 /// Failure from [`RepairDocumentAncestorsStep`], separating access refusals that
 /// may indicate lost write access on the document from all other errors.
@@ -165,13 +166,12 @@ impl RepairDocumentAncestorsStep {
             return Ok(());
         }
         self.was_stale = !stale.linked.is_empty();
-        let needed = stale.linked.into_iter().map(|id| (id, OnFailure::Stop));
+        let needed = stale.linked.into_iter().map(|id| (id, NeededBy::TheWrite));
         self.targets = needed.collect();
         let owed = deps.exec.document_folders_owed_to_people(projection);
-        self.targets.extend(owed.into_iter().map(|(id, owed)| {
-            let then = BeforeWriting::Nothing;
-            (id, OnFailure::WriteAnyway { owed, then })
-        }));
+        let owed = owed.into_iter();
+        self.targets
+            .extend(owed.map(|(id, owed)| (id, NeededBy::People(owed))));
         self.phase = RepairPhase::NextTarget;
         Ok(())
     }
@@ -247,14 +247,18 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn step_fetch_target_container<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        container_id: String,
+        (container_id, needed_by): (String, NeededBy<Vec<OwedFolderKey>>),
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::FetchTargetContainer { container_id, sub };
+                self.phase = RepairPhase::FetchTargetContainer {
+                    container_id,
+                    sub,
+                    needed_by,
+                };
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(proj)) => {
@@ -278,28 +282,29 @@ impl RepairDocumentAncestorsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         target: Box<TargetRepairState>,
-        stale_level_id: String,
+        level: Level,
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::FetchStaleLevelContainer {
-                    target,
-                    stale_level_id,
-                    sub,
-                };
+                self.phase = RepairPhase::FetchStaleLevelContainer { target, level, sub };
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(stale_proj)) => {
                 self.rollback.settle();
-                self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
+                self.phase = RepairPhase::PlanRekey {
+                    target,
+                    level,
+                    stale_proj,
+                };
+                Ok(None)
             }
             Err(err) if is_fetch_inaccessible_error(&err) => {
                 let write_refusal =
-                    is_possible_write_refusal(deps.exec, &target.projection, &stale_level_id, &err);
-                Err(inaccessible_fetch_error(stale_level_id, write_refusal))
+                    is_possible_write_refusal(deps.exec, &target.projection, &level.id, &err);
+                Err(inaccessible_fetch_error(level.id, write_refusal))
             }
             Err(err) => Err(err.into()),
         }

@@ -20,21 +20,38 @@ use super::mutations::stale_levels::{container_id, path_states};
 /// epoch.
 pub(super) type NewerUserKeys = StringMap<u32>;
 
-/// The folders that could not be given a new key, and for whose keys. They are tried again
-/// once somebody has a newer one, or after a restart.
+/// Folders, and for whose keys each could not be given a new one.
+type KeptKeys = StringMap<NewerUserKeys>;
+
+/// The folders that could not be given a new key. They are tried again once somebody has a
+/// newer one, or after a restart.
 #[derive(Debug, Clone, Default)]
-pub(super) struct KeptFolderKeys(StringMap<NewerUserKeys>);
+pub(super) struct KeptFolderKeys {
+    everywhere: KeptKeys,
+    /// By the folder that this device was writing in. That one was in the way, so the folders
+    /// above it may still get a key when it writes somewhere else.
+    only_in: StringMap<KeptKeys>,
+}
 
 impl KeptFolderKeys {
-    pub(super) fn keep(&mut self, container_id: String, people: NewerUserKeys) {
-        let _ = self.0.insert(container_id, people);
+    pub(super) fn keep(&mut self, only_in: Option<&str>, folder: OwedFolderKey) {
+        let kept = match only_in {
+            Some(target) => self.only_in.get_or_insert_default(target),
+            None => Some(&mut self.everywhere),
+        };
+        if let Some(kept) = kept {
+            let _ = kept.insert(folder.container_id, folder.people);
+        }
     }
 
-    fn covers(&self, container_id: &str, people: &NewerUserKeys) -> bool {
-        self.0.get(container_id).is_some_and(|kept| {
-            people
-                .iter()
-                .all(|(user_id, epoch)| kept.get(user_id).is_some_and(|known| known >= epoch))
+    fn covers(&self, target: &str, container_id: &str, people: &NewerUserKeys) -> bool {
+        let kept = [Some(&self.everywhere), self.only_in.get(target)];
+        kept.into_iter().flatten().any(|kept| {
+            kept.get(container_id).is_some_and(|kept| {
+                people
+                    .iter()
+                    .all(|(user_id, epoch)| kept.get(user_id).is_some_and(|known| known >= epoch))
+            })
         })
     }
 }
@@ -65,6 +82,8 @@ impl DefaultSyncLaneExecutor {
         let levels = path.get("path").and_then(Value::as_array);
         let levels = levels.map_or(&[][..], Vec::as_slice);
         let user_id = &self.author().signer_user_id;
+        let target = path_states(path).last().and_then(container_id);
+        let target = target.unwrap_or_default();
         let mut owed = Vec::new();
         for (state, depth) in path_states(path).zip(1..) {
             let people = people_with_newer_keys(state, self.user_targets());
@@ -78,7 +97,7 @@ impl DefaultSyncLaneExecutor {
                 let above = above.as_array().map_or(&[][..], Vec::as_slice);
                 container_path_allows_write(above, user_id, self.group_policies())
             };
-            if !self.kept_folder_keys.covers(container_id, &people)
+            if !self.kept_folder_keys.covers(target, container_id, &people)
                 && may_write().is_ok_and(|may| may)
             {
                 owed.push(OwedFolderKey {

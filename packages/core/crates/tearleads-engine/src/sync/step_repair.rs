@@ -11,15 +11,17 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
+use super::people_with_newer_keys::OwedFolderKey;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_people::OnFailure;
+use super::step_repair_people::{Level, NeededBy};
 use super::step_repair_targets::RepairStepError;
 use super::verified_read::RollbackCheck;
 
+#[derive(Clone)]
 pub(super) struct TargetRepairState {
     pub(super) container_id: String,
     pub(super) projection: Value,
@@ -52,7 +54,7 @@ impl TargetRepairState {
 
 pub(super) struct RekeyContext {
     pub(super) target: Box<TargetRepairState>,
-    pub(super) stale_level_id: String,
+    pub(super) level: Level,
     /// The folder that the rekey was planned from.
     pub(super) stale_proj: Value,
     pub(super) endpoint: String,
@@ -90,16 +92,22 @@ pub(super) enum RepairPhase {
     FetchTargetContainer {
         container_id: String,
         sub: Box<FetchVerifiedProjectionStep>,
+        needed_by: NeededBy<Vec<OwedFolderKey>>,
     },
     InspectTarget(Box<TargetRepairState>),
     FetchStaleLevelContainer {
         target: Box<TargetRepairState>,
-        stale_level_id: String,
+        level: Level,
         sub: Box<FetchVerifiedProjectionStep>,
+    },
+    PlanRekey {
+        target: Box<TargetRepairState>,
+        level: Level,
+        stale_proj: Value,
     },
     RefreshRecipients {
         target: Box<TargetRepairState>,
-        stale_level_id: String,
+        level: Level,
         stale_proj: Value,
         refresh: RecipientRefreshStep,
     },
@@ -139,16 +147,16 @@ pub(super) struct RepairDocumentAncestorsStep {
     /// What it ends with, unless the document has to be read again.
     pub(super) result: Option<Value>,
     pub(super) was_stale: bool,
-    /// The folders to go through, and what it means if one cannot be read.
-    pub(super) targets: VecDeque<(String, OnFailure)>,
+    /// The folders to go through, and what for.
+    pub(super) targets: VecDeque<(String, NeededBy<Vec<OwedFolderKey>>)>,
     visited_targets: StringSet,
     repaired_containers: Vec<String>,
     /// Policies read again because the server refused a request over them.
     pub(super) policy_reads: RecipientReads,
     /// Judges the folders that a rekey carries. Other steps fetch the rest.
     pub(super) rollback: RollbackCheck,
-    pub(super) on_failure: OnFailure,
-    /// Folders that get no further key for people who have a newer one.
+    /// Folders that got a key, or for which one was tried for people who have a newer one.
+    /// They get no further one for people.
     pub(super) tried: StringSet,
     pub(super) phase: RepairPhase,
 }
@@ -176,12 +184,8 @@ impl RepairDocumentAncestorsStep {
     /// Starts with the verified `projection` of `container_id`.
     #[must_use]
     pub(super) fn of_folder(container_id: String, projection: Value) -> Self {
-        Self {
-            result: Some(projection.clone()),
-            ..Self::at(RepairPhase::InspectTarget(Box::new(
-                TargetRepairState::held(container_id, projection),
-            )))
-        }
+        let target = TargetRepairState::held(container_id, projection);
+        Self::at(RepairPhase::InspectTarget(Box::new(target)))
     }
 
     fn at(phase: RepairPhase) -> Self {
@@ -194,7 +198,6 @@ impl RepairDocumentAncestorsStep {
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
-            on_failure: OnFailure::Stop,
             tried: StringSet::new(),
             phase,
         }
@@ -213,16 +216,11 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn step_classified<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        mut incoming: Option<Result<HttpResponse, PortError>>,
+        incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, RepairStepError> {
         self.rollback.resume(deps.exec.trust_commit_epoch());
-        let progress = loop {
-            match self.advance(deps, incoming.take(), warmed_users) {
-                Err(err) => self.go_on_after(deps, err)?,
-                progress => break progress,
-            }
-        };
+        let progress = self.advance(deps, incoming, warmed_users);
         if matches!(
             self.phase,
             RepairPhase::AwaitRekeyPost(_) | RepairPhase::AwaitCarriedRekeyPost { .. }
@@ -241,97 +239,74 @@ impl RepairDocumentAncestorsStep {
         warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, RepairStepError> {
         loop {
-            match std::mem::replace(&mut self.phase, RepairPhase::NextTarget) {
-                RepairPhase::FindTargets { refetched } => self.find_targets(deps, refetched)?,
-                RepairPhase::RefetchDocument { known, sub } => {
-                    if let Some(req) =
-                        self.step_refetch_document(deps, known, sub, incoming.take(), warmed_users)?
-                    {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                }
-                RepairPhase::RefetchFolder { target, known, sub } => {
-                    if let Some(req) = self.step_refetch_folder(
-                        deps,
-                        target,
-                        known,
-                        sub,
-                        incoming.take(),
-                        warmed_users,
-                    )? {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                }
-                RepairPhase::RefreshGroups { refresh, then } => {
-                    if let Some(req) =
-                        self.step_refresh_groups(deps, refresh, then, incoming.take())?
-                    {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                }
-                RepairPhase::NextTarget => {
-                    if let Some(done) = self.enter_next_target()? {
-                        return Ok(done);
-                    }
-                }
-                RepairPhase::FetchTargetContainer { container_id, sub } => {
-                    if let Some(req) = self.step_fetch_target_container(
-                        deps,
-                        container_id,
-                        sub,
-                        incoming.take(),
-                        warmed_users,
-                    )? {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                }
-                RepairPhase::InspectTarget(target) => {
-                    if let Some(req) = self.inspect_target(deps, target)? {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                }
-                RepairPhase::FetchStaleLevelContainer {
-                    target,
-                    stale_level_id,
-                    sub,
-                } => {
-                    if let Some(req) = self.step_fetch_stale_level(
-                        deps,
-                        target,
-                        stale_level_id,
-                        sub,
-                        incoming.take(),
-                        warmed_users,
-                    )? {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                }
-                RepairPhase::RefreshRecipients {
-                    target,
-                    stale_level_id,
-                    stale_proj,
-                    refresh,
-                } => {
-                    if let Some(req) = self.step_refresh_recipients(
-                        deps,
-                        target,
-                        stale_level_id,
-                        stale_proj,
-                        refresh,
-                        incoming.take(),
-                    )? {
-                        return Ok(SyncStepProgress::NeedHttp(req));
-                    }
-                }
-                other => {
-                    if let Some(progress) =
-                        self.step_post_rekey_phase(other, deps, incoming.take(), warmed_users)?
-                    {
-                        return Ok(progress);
-                    }
-                }
+            let phase = std::mem::replace(&mut self.phase, RepairPhase::NextTarget);
+            let on_failure = phase.on_failure();
+            match self.run(phase, deps, incoming.take(), warmed_users) {
+                Ok(Some(progress)) => return Ok(progress),
+                Ok(None) => {}
+                Err(failure) => self.go_on_after(deps, on_failure, failure)?,
             }
         }
+    }
+
+    /// Runs `phase` until it needs an answer or enters the next one.
+    #[inline(never)]
+    fn run<P: StepPorts>(
+        &mut self,
+        phase: RepairPhase,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        warmed_users: &mut StringSet,
+    ) -> Result<Option<SyncStepProgress<Value>>, RepairStepError> {
+        let request = match phase {
+            RepairPhase::FindTargets { refetched } => {
+                self.find_targets(deps, refetched)?;
+                None
+            }
+            RepairPhase::RefetchDocument { known, sub } => {
+                self.step_refetch_document(deps, known, sub, incoming, warmed_users)?
+            }
+            RepairPhase::RefetchFolder { target, known, sub } => {
+                self.step_refetch_folder(deps, target, known, sub, incoming, warmed_users)?
+            }
+            RepairPhase::RefreshGroups { refresh, then } => {
+                self.step_refresh_groups(deps, refresh, then, incoming)?
+            }
+            RepairPhase::NextTarget => return Ok(self.enter_next_target()?),
+            RepairPhase::FetchTargetContainer {
+                container_id,
+                sub,
+                needed_by,
+            } => self.step_fetch_target_container(
+                deps,
+                (container_id, needed_by),
+                sub,
+                incoming,
+                warmed_users,
+            )?,
+            RepairPhase::InspectTarget(target) => {
+                self.inspect_target(deps, target)?;
+                None
+            }
+            RepairPhase::FetchStaleLevelContainer { target, level, sub } => {
+                self.step_fetch_stale_level(deps, target, level, sub, incoming, warmed_users)?
+            }
+            RepairPhase::PlanRekey {
+                target,
+                level,
+                stale_proj,
+            } => self.plan_rekey(deps, target, level, stale_proj)?,
+            RepairPhase::RefreshRecipients {
+                target,
+                level,
+                stale_proj,
+                refresh,
+            } => {
+                self.step_refresh_recipients(deps, target, level, stale_proj, refresh, incoming)?
+            }
+            other => return self.step_post_rekey_phase(other, deps, incoming, warmed_users),
+        };
+        Ok(request.map(SyncStepProgress::NeedHttp))
     }
 
     pub(super) fn step_refresh_target<P: StepPorts>(
@@ -358,7 +333,7 @@ impl RepairDocumentAncestorsStep {
     }
 
     fn enter_next_target(&mut self) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
-        let Some((cid, on_failure)) = self.targets.pop_front() else {
+        let Some((cid, needed_by)) = self.targets.pop_front() else {
             let is_changed = self.was_stale || !self.repaired_containers.is_empty();
             if let Some(document_id) = self.document_id.as_ref().filter(|_| is_changed) {
                 self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
@@ -372,10 +347,10 @@ impl RepairDocumentAncestorsStep {
                 .ok_or_else(|| SyncError::protocol("repair ended without a projection"));
         };
         if self.visited_targets.insert(cid.clone()) {
-            self.on_failure = on_failure;
             self.phase = RepairPhase::FetchTargetContainer {
                 sub: Box::new(FetchVerifiedProjectionStep::container(cid.clone())),
                 container_id: cid,
+                needed_by,
             };
         }
         Ok(None)
@@ -383,7 +358,6 @@ impl RepairDocumentAncestorsStep {
 
     /// Keeps that the folder has a new key, which leaves those below it outdated.
     pub(super) fn record_repaired(&mut self, cid: &str) {
-        self.on_failure = OnFailure::Stop;
         let _ = self.tried.insert(cid.to_owned());
         if !self.repaired_containers.iter().any(|c| c == cid) {
             self.repaired_containers.push(cid.to_owned());

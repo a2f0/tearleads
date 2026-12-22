@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_core::canonical::StringMap;
@@ -17,6 +17,7 @@ use crate::sync_container_query_helpers::{encode_container_query_response, share
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
 use crate::sync_container_test_helpers::SplitMixRng;
 use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
+use crate::sync_transport_tests::json_resp;
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
@@ -176,4 +177,65 @@ fn a_group_may_be_overtaken_after_a_write_that_carries_a_folder() {
     assert_eq!((asked, done.writes.len()), (2, 2), "{:?}", done.result);
     assert_eq!(done.group_reads(), 3, "{:?}", done.result);
     assert_refused("group", done.result, KeyingVerificationCode::Rollback);
+}
+
+/// The folder is read only because Dana has a newer key, which nobody depends on. The group
+/// is another matter: it changes meanwhile, and the server does not say how. So nothing may
+/// be written.
+#[test]
+fn a_group_that_is_overtaken_stops_a_repair_for_somebodys_key() {
+    let mut team = Team::new();
+    let dana = build_device_chain_fixture();
+    pin_fixture_root_identity(&mut team.here.storage, &dana);
+    let devices = read_on_the_page(&dana, true, &mut team.here.storage);
+    let known = team
+        .lane
+        .register_synced_user_chain(&dana.root_sign_pk, &devices);
+    known.unwrap();
+    let recipient = ContainerShareRecipient::User {
+        target: &target_of(&dana),
+        access_level: "read",
+    };
+    let folder = team.folder_shared_with(BEFORE, "ctr-team").current;
+    let rng = &mut SplitMixRng(9);
+    let (folder, _) = share_container_to(rng, &folder, &team.alice, &recipient, SIGNED_AT);
+    let document = team.document_in(&folder);
+
+    for changes in [false, true] {
+        let was_read = Cell::new(false);
+        let reads = |request: &HttpRequest| {
+            let is_folder = request
+                .url
+                .ends_with("/containers/writer-projections/query");
+            was_read.set(was_read.get() || is_folder);
+            policy_answer(&team.served[BEFORE], request)
+        };
+        let meanwhile = |storage: &mut NativeSqliteConnection,
+                         lane: &mut DefaultSyncLaneExecutor| {
+            if changes && was_read.take() {
+                let hash = "f".repeat(64);
+                advance_principal_policy_checkpoint(
+                    storage, "group", TEAM, ORG, 5, &hash, SIGNED_AT,
+                )
+                .unwrap();
+                lane.note_trust_commit();
+            }
+        };
+        let lane = &mut team.lane.clone();
+        let storage = &mut team.here.storage;
+        let refuse = |_: &Value| json_resp(403, &json!({ "error": "no" }));
+        let done = repair_document_while(
+            lane,
+            storage,
+            document.clone(),
+            &folder,
+            reads,
+            refuse,
+            meanwhile,
+        );
+        let label = format!("changes: {changes}: {:?}", done.result);
+        assert_eq!(done.group_reads() > 0, changes, "{label}");
+        assert_eq!(done.writes.len(), usize::from(!changes), "{label}");
+        assert_eq!(done.result.is_err(), changes, "{label}");
+    }
 }
