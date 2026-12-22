@@ -197,6 +197,24 @@ export function dispatchRustSyncCommand(
   }
 }
 
+/**
+ * Edits a folder's name, icon, or primary document, and then steps sync. A
+ * refused edit steps it too: if the stored name does not open, the engine has
+ * asked for the sync that repairs it. A step reports its own errors, so the
+ * error of the edit is the one that is thrown.
+ */
+export function editFolderThenKickSync<T>(
+  engine: Pick<EngineWasmWorkerSyncMethods, "syncStep">,
+  syncRunner: CoLocatedRustSyncEffectRunner | undefined,
+  edit: () => T,
+): T {
+  try {
+    return edit();
+  } finally {
+    kickActiveSyncAfterWrite(engine, syncRunner);
+  }
+}
+
 export function kickActiveSyncAfterWrite(
   engine: Pick<EngineWasmWorkerSyncMethods, "syncStep">,
   syncRunner?: CoLocatedRustSyncEffectRunner,

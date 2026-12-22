@@ -1,10 +1,12 @@
 //! Primary-document and dormant recovery-folder Protobuf handler helpers for
 //! `EngineContainerService`.
 
+use tearleads_client::repos::containers::get_container;
 use tearleads_engine::editing::{
-    ProjectionContainerNode as EngineProjectionNode, discard_recovery_folder,
+    EditingError, ProjectionContainerNode as EngineProjectionNode, discard_recovery_folder,
     list_recovery_folders, set_container_primary_document,
 };
+use tearleads_engine::sync::SyncError;
 use tearleads_proto::engine::v1::{
     DiscardRecoveryFolderRequest, DiscardRecoveryFolderResponse, ListRecoveryFoldersRequest,
     ListRecoveryFoldersResponse, ProjectionContainerNode, RecoveryFolderSummary,
@@ -67,6 +69,23 @@ pub(crate) fn reconcile_editing_sessions_refresh<H: EngineHostCallbacks>(
     !failures.is_empty() || ctx.state.editing_sessions.len() != before_count
 }
 
+/// Maps the error of an edit to a folder's name or icon. If the stored name does not open, the
+/// next sync of it reads it again. That sync is asked for here, so that the edit can be repeated.
+#[inline(never)]
+pub(crate) fn metadata_edit_error<H: EngineHostCallbacks>(
+    ctx: &mut EngineDispatchCtx<'_, H>,
+    container_id: &str,
+    err: &EditingError,
+) -> EngineProtoError {
+    if matches!(err, EditingError::Sync(SyncError::Crdt(_)))
+        && let Ok(Some(folder)) = get_container(&mut HostStoragePort::new(ctx.host), container_id)
+    {
+        let name_document_id = folder.metadata_document_id.as_deref();
+        auto_enqueue_metadata_sync(ctx.state, container_id, name_document_id);
+    }
+    EngineProtoError::from_cmd_err(map_editing_error(err))
+}
+
 pub(crate) fn handle_set_container_primary_document<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     request: &SetContainerPrimaryDocumentRequest,
@@ -89,7 +108,7 @@ pub(crate) fn handle_set_container_primary_document<H: EngineHostCallbacks>(
         &writer,
         &now_iso,
     )
-    .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
+    .map_err(|err| metadata_edit_error(ctx, container_id, &err))?;
     auto_enqueue_metadata_sync(ctx.state, &node.id, node.metadata_document_id.as_deref());
     ctx.state.bump_slices(PRIMARY_DOC_SLICES);
     Ok(SetContainerPrimaryDocumentResponse {

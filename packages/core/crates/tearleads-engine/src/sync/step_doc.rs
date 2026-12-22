@@ -46,6 +46,7 @@ pub(super) struct PushLoopBudget {
     pub(super) conflict_retries: u32,
     pub(super) write_access_checked: bool,
     pub(super) pushed_edit: bool,
+    pub(super) name_reads: u32,
 }
 
 #[derive(Debug)]
@@ -61,6 +62,8 @@ pub(super) enum PullFinishAction {
     KeepRefusedEdits,
     /// The edits could not be sent for this reason, which held up nothing else.
     Fail(Box<SyncError>),
+    /// The stored name did not open for this reason.
+    ReplaceDamagedName(Box<SyncError>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -241,12 +244,8 @@ impl DocumentSyncStepMachine {
         self.pass_outcome
     }
 
-    /// Advances the machine until the next HTTP boundary or completion.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
-    /// crypto failure, or SQLite error.
-    pub fn step<P: StepPorts>(
+    /// Advances the machine until the next HTTP boundary, completion, or error.
+    pub(super) fn step_phases<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,

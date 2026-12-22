@@ -298,8 +298,8 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
     )
 }
 
-/// Inputs for an atomic, history-checkpoint-CAS-guarded peer-refusal recovery
-/// commit (`Rebase` sets `new_salt: Some(...)`, `Relay` sets `new_salt: None`).
+/// Inputs for an atomic, history-checkpoint-CAS-guarded replacement of a stored history
+/// (a peer-refusal `Relay` sets `new_salt: None`). Without `update_bytes` nothing is queued.
 pub(super) struct PeerRecoveryCommit<'a> {
     pub(super) app_kind: &'a str,
     pub(super) local_id: &'a str,
@@ -336,15 +336,18 @@ pub(super) fn commit_peer_recovery_cas<S: StoragePort + ?Sized>(
         if !ok {
             return Ok(false);
         }
+        // First, so that the change keeps the place where it was written.
+        if !input.update_bytes.is_empty() {
+            append_outbox_row(
+                tx,
+                input.app_kind,
+                input.local_id,
+                input.outbox_uid,
+                input.update_bytes,
+                input.now_iso,
+            )?;
+        }
         delete_history_updates_by_id(tx, input.app_kind, input.local_id, input.consumed_row_ids)?;
-        append_outbox_row(
-            tx,
-            input.app_kind,
-            input.local_id,
-            input.outbox_uid,
-            input.update_bytes,
-            input.now_iso,
-        )?;
         if let Some(salt) = input.new_salt {
             doc_row.peer_salt = Some(salt.to_owned());
         }
@@ -357,7 +360,7 @@ pub(super) fn commit_peer_recovery_cas<S: StoragePort + ?Sized>(
     Ok(saved)
 }
 
-fn sample_fresh_peer_salt<R: RngPort + ?Sized>(
+pub(super) fn sample_fresh_peer_salt<R: RngPort + ?Sized>(
     rng: &mut R,
     doc: &LoroDoc,
     runtime_peer_seed: Option<&str>,

@@ -161,3 +161,6 @@ fn a_folder_that_claims_a_document_manifest_is_still_the_folder() {
         upsert_container(&mut wrong.db, &listed).unwrap();
     }
 }
+
+#[path = "container_role_damaged_name_tests.rs"]
+mod container_role_damaged_name_tests;
