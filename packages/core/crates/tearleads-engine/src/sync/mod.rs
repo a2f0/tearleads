@@ -401,6 +401,8 @@ mod step_self_keys_tests;
 pub mod tail_settlement;
 #[cfg(test)]
 pub(crate) mod unread_people_tests;
+#[cfg(test)]
+mod unused_files_tests;
 /// Resumable verified fetch and pin of a user's root identity.
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.

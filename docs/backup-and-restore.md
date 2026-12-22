@@ -137,18 +137,20 @@ typed refusal columns (`documents.sync_failure_code` and
 step 24 adds the device-local `local_sync_notices` table (excluded from exports
 and restores alongside `folders_left_out` and device enrollment state), and
 schema step 25 adds
-`documents.restored_from_backup`. Backups leave out `local_repairs`, which
-notes the corrections made to rows that an earlier build stored wrongly: a
-restore empties it and corrects the restored rows again. Before committing the
-restore, the SDK reconciles restored remote-backed documents against retained
-`document_purge_checkpoints` (detaching already-purged documents read-only into
-Recovery as `remotely_purged`) and marks remaining remote-backed documents with
-`restored_from_backup = 1` so a first online sync preserves copies of documents
-purged since the backup was taken instead of silently wiping them, clearing the
-flag as soon as a living document syncs cleanly. The same transaction gives every
-restored record a new [peer id salt](sync/peer-ownership.md), because the device
-may have sent edits since the backup that the restored history does not know. If
-that transaction fails,
+`documents.restored_from_backup`. Backups leave out `local_repairs`, which notes
+the corrections made to rows that an earlier build stored wrongly: a restore
+empties it and corrects the restored rows again. Backups also leave out
+`document_orphan_blob_reclaims`, the attachment files that are to be deleted,
+and a restore empties it, because the history of a restored note can need such a
+file. Before committing the restore, the SDK reconciles restored remote-backed
+documents against retained `document_purge_checkpoints` (detaching
+already-purged documents read-only into Recovery as `remotely_purged`) and marks
+remaining remote-backed documents with `restored_from_backup = 1` so a first
+online sync preserves copies of documents purged since the backup was taken
+instead of silently wiping them, clearing the flag as soon as a living document
+syncs cleanly. The same transaction gives every restored record a new [peer id
+salt](sync/peer-ownership.md), because the device may have sent edits since the
+backup that the restored history does not know. If that transaction fails,
 SQLite rolls it back and the SDK attempts to undo each attachment write. Only
 the bytes included in the file can be recovered from it.
 [Database restore](../packages/core/crates/tearleads-engine/src/backup/database.rs),

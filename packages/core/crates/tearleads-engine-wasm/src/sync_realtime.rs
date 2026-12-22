@@ -162,9 +162,13 @@ impl WasmSyncRuntime {
             .scheduler()
             .next_wakeup_ms()
             .filter(|&t| keep(t));
+        let held_back = min_opt_u64(
+            self.driver.drain_deadline_ms(now_ms),
+            self.unused_files_wakeup_ms(now_ms),
+        );
         min_opt_u64(
             min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes),
-            self.driver.drain_deadline_ms(now_ms),
+            held_back,
         )
     }
 

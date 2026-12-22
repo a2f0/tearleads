@@ -14,11 +14,12 @@ use tearleads_client::repos::checkpoints::{
     record_document_purge_checkpoint,
 };
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, delete_document_local_records, find_document_by_server_id,
-    replace_document_container_links, set_document_sync_failure,
+    DocumentSyncFailure, find_document_by_server_id, replace_document_container_links,
+    set_document_sync_failure,
 };
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::search::delete_document_search_entry;
+use tearleads_client::repos::unused_files::delete_synced_document_records;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::container::access::{
     AccessEventBody, Cited, verify_signed_access_event,
@@ -278,7 +279,7 @@ fn apply_local_document_purge_mode<S: StoragePort + ?Sized>(
                     now_iso,
                 )?;
             } else {
-                let _ = delete_document_local_records(tx, app_kind, &doc_row.local_id)?;
+                let _ = delete_synced_document_records(tx, app_kind, &doc_row.local_id)?;
                 delete_document_projections(tx, &doc_row.local_id)?;
             }
         }
