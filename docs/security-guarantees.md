@@ -19,6 +19,7 @@ For shared protocol terminology, see [glossary.md](./glossary.md).
   - [Access and content](./security-guarantees/access-and-content.md)
 - [Boundaries](./security-guarantees/boundaries.md)
   - [Boundaries](./security-guarantees/boundaries.md#boundaries)
+  - [First-Contact Keys](./security-guarantees/first-contact-keys.md)
   - [Information-Disclosure Scenarios](./security-guarantees/boundaries.md#information-disclosure-scenarios)
   - [Invariant Summary](./security-guarantees/boundaries.md#invariant-summary)
   - [Strengthening The Boundary](./security-guarantees/boundaries.md#strengthening-the-boundary)
