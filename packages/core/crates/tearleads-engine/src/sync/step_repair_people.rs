@@ -18,39 +18,51 @@ use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairS
 use super::step_repair_targets::RepairStepError;
 
 /// Who needs a folder to be read, or to get a new key.
-#[derive(Debug, Clone)]
-pub(super) enum NeededBy<T> {
+#[derive(Clone)]
+pub(super) enum NeededBy {
     /// Nothing may be written without it.
     TheWrite,
     /// Only people who have a newer key. The write goes ahead without it.
-    People(T),
+    People(Arc<KeptKeys>),
+}
+
+/// Folders that keep their keys if they cannot get new ones.
+pub(super) struct KeptKeys {
+    folders: Vec<OwedFolderKey>,
+    /// The target that this is done in.
+    container_id: String,
+    /// The target as this device had read it. The repair goes on with that then.
+    target: Option<TargetRepairState>,
 }
 
 /// A folder on the path of a target that is to get a new key.
 pub(super) struct Level {
     pub(super) id: String,
-    pub(super) needed_by: NeededBy<Arc<KeptKey>>,
+    pub(super) needed_by: NeededBy,
 }
 
-/// A folder that keeps its key if it cannot get a new one.
-pub(super) struct KeptKey {
-    folder: OwedFolderKey,
-    /// What the repair goes on with then.
-    target: TargetRepairState,
-}
-
-impl Level {
-    pub(super) const fn needed(id: String) -> Self {
-        Self {
-            id,
-            needed_by: NeededBy::TheWrite,
-        }
+impl NeededBy {
+    /// For a target that is only read because its path has the `folders`.
+    pub(super) fn people_of(container_id: String, folders: Vec<OwedFolderKey>) -> Self {
+        Self::People(Arc::new(KeptKeys {
+            folders,
+            container_id,
+            target: None,
+        }))
     }
 
-    fn on_failure(&self, unless_needed: fn(Arc<KeptKey>) -> OnFailure) -> OnFailure {
-        match &self.needed_by {
-            NeededBy::TheWrite => OnFailure::Stop,
-            NeededBy::People(kept) => unless_needed(Arc::clone(kept)),
+    fn people_in(target: TargetRepairState, folders: Vec<OwedFolderKey>) -> Self {
+        Self::People(Arc::new(KeptKeys {
+            folders,
+            container_id: target.container_id.clone(),
+            target: Some(target),
+        }))
+    }
+
+    fn on_failure(&self, unless_needed: fn(Arc<KeptKeys>) -> OnFailure) -> OnFailure {
+        match self {
+            Self::TheWrite => OnFailure::Stop,
+            Self::People(kept) => unless_needed(Arc::clone(kept)),
         }
     }
 }
@@ -59,50 +71,43 @@ impl Level {
 pub(super) enum OnFailure {
     /// Nothing may be written.
     Stop,
-    /// The target was only read for these folders. They keep their keys.
-    LeaveOut {
-        container_id: String,
-        owed: Vec<OwedFolderKey>,
-    },
-    /// The folder keeps its key, wherever this device writes.
-    KeepKey(Arc<KeptKey>),
-    /// The folder keeps its key while this device writes in this target. Another one may
+    /// The folders keep their keys, wherever this device writes.
+    KeepKeys(Arc<KeptKeys>),
+    /// The folders keep their keys while this device writes in this target. Another one may
     /// not have what is in the way here.
-    KeepKeyHere(Arc<KeptKey>),
+    KeepKeysHere(Arc<KeptKeys>),
     /// The server may have taken the key although it answered with an error. Nothing may be
     /// written before that is known.
-    ReadAgain(Arc<KeptKey>),
+    ReadAgain(Arc<KeptKeys>),
 }
 
 impl RepairPhase {
     /// What it means if this phase fails. Only what is done for people alone may fail.
     pub(super) fn on_failure(&self) -> OnFailure {
         match self {
-            Self::FetchTargetContainer {
-                container_id,
-                needed_by: NeededBy::People(owed),
-                ..
-            } => OnFailure::LeaveOut {
-                container_id: container_id.clone(),
-                owed: owed.clone(),
-            },
-            Self::FetchStaleLevelContainer { level, .. } => level.on_failure(OnFailure::KeepKey),
+            Self::FetchTargetContainer { needed_by, .. } => {
+                needed_by.on_failure(OnFailure::KeepKeysHere)
+            }
+            Self::FetchStaleLevelContainer { level, .. } => {
+                level.needed_by.on_failure(OnFailure::KeepKeys)
+            }
             Self::PlanRekey { level, .. } | Self::RefreshRecipients { level, .. } => {
-                level.on_failure(OnFailure::KeepKeyHere)
+                level.needed_by.on_failure(OnFailure::KeepKeysHere)
             }
             // The server refused the key so far, and said why.
             Self::AwaitCarriedDescendantProjections { ctx, .. }
             | Self::RefreshCarriedRecipients { ctx, .. }
-            | Self::RefreshCitedPolicies { ctx, .. } => ctx.level.on_failure(OnFailure::KeepKey),
+            | Self::RefreshCitedPolicies { ctx, .. } => {
+                ctx.level.needed_by.on_failure(OnFailure::KeepKeys)
+            }
             Self::AwaitRekeyPost(ctx) | Self::AwaitCarriedRekeyPost { ctx, .. } => {
-                ctx.level.on_failure(OnFailure::ReadAgain)
+                ctx.level.needed_by.on_failure(OnFailure::ReadAgain)
             }
             Self::FindTargets { .. }
             | Self::RefetchDocument { .. }
             | Self::RefetchFolder { .. }
             | Self::RefreshGroups { .. }
             | Self::NextTarget
-            | Self::FetchTargetContainer { .. }
             | Self::InspectTarget(_)
             | Self::RefreshTarget { .. }
             | Self::RefreshDocumentProjection(_) => OnFailure::Stop,
@@ -124,6 +129,18 @@ fn may_try_again(err: &SyncError) -> bool {
 }
 
 impl RepairDocumentAncestorsStep {
+    /// The folders of `target` that can be given a key for people who replaced theirs, unless
+    /// that was tried.
+    fn owed_folders<P: StepPorts>(
+        &self,
+        deps: &StepRuntimeDeps<'_, P>,
+        target: &TargetRepairState,
+    ) -> Vec<OwedFolderKey> {
+        let mut owed = deps.exec.folder_keys_owed_to_people(&target.projection);
+        owed.retain(|folder| !self.tried.contains(&folder.container_id));
+        owed
+    }
+
     /// The topmost folder of `target` that needs a new key, or can be given one for people
     /// who replaced theirs. `outdated` are those that need one.
     pub(super) fn next_level<P: StepPorts>(
@@ -132,36 +149,36 @@ impl RepairDocumentAncestorsStep {
         target: &TargetRepairState,
         outdated: &[String],
     ) -> Option<Level> {
-        let mut owed = deps.exec.folder_keys_owed_to_people(&target.projection);
-        owed.retain(|folder| !self.tried.contains(&folder.container_id));
+        let needed = |id: &str| Level {
+            id: id.to_owned(),
+            needed_by: NeededBy::TheWrite,
+        };
+        let mut owed = self.owed_folders(deps, target);
         for id in path_states(&target.projection).filter_map(container_id) {
             if outdated.iter().any(|it| it == id) {
-                return Some(Level::needed(id.to_owned()));
+                return Some(needed(id));
             }
             if let Some(at) = owed.iter().position(|folder| folder.container_id == id) {
-                let kept = KeptKey {
-                    folder: owed.swap_remove(at),
-                    target: target.clone(),
-                };
+                let folder = owed.swap_remove(at);
                 return Some(Level {
                     id: id.to_owned(),
-                    needed_by: NeededBy::People(Arc::new(kept)),
+                    needed_by: NeededBy::people_in(target.clone(), vec![folder]),
                 });
             }
         }
-        outdated.first().cloned().map(Level::needed)
+        outdated.first().map(|id| needed(id))
     }
 
-    /// Reads the folder that this device held as `projection` before it gets a key that nobody
-    /// depends on. The server takes no key for a copy from before another change. Without that
-    /// key the copy is good enough, if it `is_current` otherwise.
-    pub(super) fn read_held_target(&mut self, kept: &KeptKey, projection: Value, is_current: bool) {
-        self.result = Some(projection);
-        self.phase = kept.read_target(if is_current {
-            NeededBy::People(vec![kept.folder.clone()])
-        } else {
-            NeededBy::TheWrite
-        });
+    /// Reads a target that this device held before its folders get keys that nobody depends
+    /// on. The server takes no key for a copy from before another change.
+    pub(super) fn read_held_target<P: StepPorts>(
+        &mut self,
+        deps: &StepRuntimeDeps<'_, P>,
+        target: TargetRepairState,
+    ) {
+        let owed = self.owed_folders(deps, &target);
+        let container_id = target.container_id.clone();
+        self.phase = read_target(container_id, NeededBy::people_in(target, owed));
     }
 
     /// Adds the people of the folders below `level` before that gets a key that nobody
@@ -210,57 +227,63 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn go_on_after<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        on_failure: OnFailure,
+        on_failure: &OnFailure,
         failure: RepairStepError,
     ) -> Result<(), RepairStepError> {
-        let (kept, only_in, next) = match on_failure {
+        let (kept, only_in, may_have_key) = match on_failure {
             OnFailure::Stop => return Err(failure),
-            OnFailure::LeaveOut { container_id, owed } => {
-                (owed, Some(container_id), RepairPhase::NextTarget)
-            }
-            OnFailure::KeepKey(kept) => (vec![kept.folder.clone()], None, kept.go_on(deps)?),
-            OnFailure::KeepKeyHere(kept) => {
-                let only_in = kept.target.container_id.clone();
-                (vec![kept.folder.clone()], Some(only_in), kept.go_on(deps)?)
-            }
-            OnFailure::ReadAgain(kept) => {
-                let next = kept.read_target(NeededBy::TheWrite);
-                (vec![kept.folder.clone()], None, next)
-            }
+            OnFailure::KeepKeys(kept) => (kept, None, false),
+            OnFailure::KeepKeysHere(kept) => (kept, Some(kept.container_id.as_str()), false),
+            OnFailure::ReadAgain(kept) => (kept, None, true),
         };
         let err = failure.into_sync_error();
         if matches!(err, SyncError::SessionActorChanged { .. }) {
             return Err(err.into());
         }
         if !may_try_again(&err) {
-            for folder in kept {
-                deps.exec.kept_folder_keys.keep(only_in.as_deref(), folder);
+            for folder in &kept.folders {
+                deps.exec.kept_folder_keys.keep(only_in, folder.clone());
             }
         }
         self.rollback.settle();
-        self.phase = next;
+        // Without this target, another one of the document may still lead to these folders.
+        let Some(target) = &kept.target else {
+            self.phase = RepairPhase::NextTarget;
+            return Ok(());
+        };
+        let ids = kept.folders.iter();
+        self.tried
+            .extend(ids.map(|folder| folder.container_id.clone()));
+        let is_current = container_projection_is_current(deps.storage, &target.projection)?;
+        self.phase = if is_current && !may_have_key {
+            RepairPhase::InspectTarget(Box::new(target.clone()))
+        } else {
+            read_target(kept.container_id.clone(), NeededBy::TheWrite)
+        };
         Ok(())
+    }
+
+    /// Whether `stale_proj`, the copy that `level` is to get a new key from, or the target is
+    /// from before a change that this device has verified since.
+    pub(super) fn is_overtaken<P: StepPorts>(
+        deps: &mut StepRuntimeDeps<'_, P>,
+        target: &TargetRepairState,
+        level: &Level,
+        stale_proj: &Value,
+    ) -> Result<bool, SyncError> {
+        if !container_projection_is_current(deps.storage, stale_proj)? {
+            return Ok(true);
+        }
+        // The level may have been read after the target, and have its key by now.
+        Ok(matches!(level.needed_by, NeededBy::People(_))
+            && !container_projection_is_current(deps.storage, &target.projection)?)
     }
 }
 
-impl KeptKey {
-    /// Goes on with the target as it was, unless this device has verified a newer state since.
-    fn go_on<P: StepPorts>(
-        &self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-    ) -> Result<RepairPhase, SyncError> {
-        if container_projection_is_current(deps.storage, &self.target.projection)? {
-            return Ok(RepairPhase::InspectTarget(Box::new(self.target.clone())));
-        }
-        Ok(self.read_target(NeededBy::TheWrite))
-    }
-
-    fn read_target(&self, needed_by: NeededBy<Vec<OwedFolderKey>>) -> RepairPhase {
-        let container_id = self.target.container_id.clone();
-        RepairPhase::FetchTargetContainer {
-            sub: Box::new(FetchVerifiedProjectionStep::container(container_id.clone())),
-            container_id,
-            needed_by,
-        }
+pub(super) fn read_target(container_id: String, needed_by: NeededBy) -> RepairPhase {
+    RepairPhase::FetchTargetContainer {
+        sub: Box::new(FetchVerifiedProjectionStep::container(container_id.clone())),
+        container_id,
+        needed_by,
     }
 }

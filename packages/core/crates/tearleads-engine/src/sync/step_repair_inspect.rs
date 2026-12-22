@@ -9,7 +9,6 @@ use super::mutations::stale_levels::StaleLevels;
 use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::container_projection_is_current;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{
     RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
@@ -47,10 +46,8 @@ impl RepairDocumentAncestorsStep {
             }
             return Ok(());
         };
-        if let NeededBy::People(kept) = &level.needed_by
-            && !target.refetched
-        {
-            self.read_held_target(kept, target.projection, stale.container_ids.is_empty());
+        if !target.refetched && matches!(level.needed_by, NeededBy::People(_)) {
+            self.read_held_target(deps, *target);
             return Ok(());
         }
         if target.iterations >= MAX_CONTAINER_PATH_LENGTH {
@@ -64,9 +61,6 @@ impl RepairDocumentAncestorsStep {
                 "ancestor KEK repair failed to advance stale container {}",
                 level.id
             )));
-        }
-        if matches!(level.needed_by, NeededBy::People(_)) {
-            let _ = self.tried.insert(level.id.clone());
         }
         self.phase = if level.id == target.container_id {
             RepairPhase::PlanRekey {
@@ -91,13 +85,6 @@ impl RepairDocumentAncestorsStep {
         level: Level,
         stale_proj: Value,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
-        // This folder may have been read after the target, and have its key by now.
-        if matches!(level.needed_by, NeededBy::People(_))
-            && !container_projection_is_current(deps.storage, &target.projection)?
-        {
-            self.read_target_again(target, &level);
-            return Ok(None);
-        }
         let mut outdated = OutdatedRecipients::of_folder(deps, &stale_proj)?;
         Self::add_people_below(deps, &target, &level, &mut outdated)?;
         if !outdated.is_empty() {
@@ -121,7 +108,7 @@ impl RepairDocumentAncestorsStep {
         stale_proj: Value,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         // Its recipients may have been read meanwhile, and one of them removed.
-        if !container_projection_is_current(deps.storage, &stale_proj)? {
+        if Self::is_overtaken(deps, &target, &level, &stale_proj)? {
             self.read_target_again(target, &level);
             return Ok(None);
         }
@@ -141,7 +128,6 @@ impl RepairDocumentAncestorsStep {
     /// Starts over with a folder, as the copy of `level` is outdated.
     pub(super) fn read_target_again(&mut self, mut target: Box<TargetRepairState>, level: &Level) {
         let _ = target.repaired_set.remove(&level.id);
-        let _ = self.tried.remove(&level.id);
         self.phase = RepairPhase::RefreshTarget {
             sub: Box::new(FetchVerifiedProjectionStep::container(
                 target.container_id.clone(),

@@ -11,15 +11,14 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
-use super::people_with_newer_keys::OwedFolderKey;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::document_projection_is_current;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_people::{Level, NeededBy};
-use super::step_repair_targets::RepairStepError;
+use super::step_repair_people::{Level, NeededBy, read_target};
+use super::step_repair_targets::{RepairStepError, has_outdated_folders};
 use super::verified_read::RollbackCheck;
 
 #[derive(Clone)]
@@ -93,7 +92,7 @@ pub(super) enum RepairPhase {
     FetchTargetContainer {
         container_id: String,
         sub: Box<FetchVerifiedProjectionStep>,
-        needed_by: NeededBy<Vec<OwedFolderKey>>,
+        needed_by: NeededBy,
     },
     InspectTarget(Box<TargetRepairState>),
     FetchStaleLevelContainer {
@@ -149,14 +148,14 @@ pub(super) struct RepairDocumentAncestorsStep {
     pub(super) result: Option<Value>,
     pub(super) was_stale: bool,
     /// The folders to go through, and what for.
-    pub(super) targets: VecDeque<(String, NeededBy<Vec<OwedFolderKey>>)>,
-    visited_targets: StringSet,
+    pub(super) targets: VecDeque<(String, NeededBy)>,
+    pub(super) visited_targets: StringSet,
     repaired_containers: Vec<String>,
     /// Policies read again because the server refused a request over them.
     pub(super) policy_reads: RecipientReads,
     /// Judges the folders that a rekey carries. Other steps fetch the rest.
     pub(super) rollback: RollbackCheck,
-    /// Folders that got a key, or for which one was tried for people who have a newer one.
+    /// Folders that got a key, or could not be given one for people who have a newer one.
     /// They get no further one for people.
     pub(super) tried: StringSet,
     pub(super) phase: RepairPhase,
@@ -245,7 +244,7 @@ impl RepairDocumentAncestorsStep {
             match self.run(phase, deps, incoming.take(), warmed_users) {
                 Ok(Some(progress)) => return Ok(progress),
                 Ok(None) => {}
-                Err(failure) => self.go_on_after(deps, on_failure, failure)?,
+                Err(failure) => self.go_on_after(deps, &on_failure, failure)?,
             }
         }
     }
@@ -359,17 +358,20 @@ impl RepairDocumentAncestorsStep {
                 ));
                 return Ok(None);
             }
+            // Groups may have changed while folders were only read for people.
+            if let (Some(_), Some(document)) = (&self.document_id, &self.result)
+                && has_outdated_folders(deps, document)?
+            {
+                self.phase = RepairPhase::FindTargets { refetched: false };
+                return Ok(None);
+            }
             let result = self.result.take();
             return result
                 .map(|result| Some(SyncStepProgress::Done(result)))
                 .ok_or_else(|| SyncError::protocol("repair ended without a projection"));
         };
         if self.visited_targets.insert(cid.clone()) {
-            self.phase = RepairPhase::FetchTargetContainer {
-                sub: Box::new(FetchVerifiedProjectionStep::container(cid.clone())),
-                container_id: cid,
-                needed_by,
-            };
+            self.phase = read_target(cid, needed_by);
         }
         Ok(None)
     }

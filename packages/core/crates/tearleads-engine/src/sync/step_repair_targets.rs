@@ -10,7 +10,6 @@ use super::mutations::ancestor_repair::is_fetch_inaccessible_error;
 use super::mutations::stale_document_folders::{StaleDocumentFolders, linked_paths};
 use super::mutations::stale_levels::report_older_group_keys;
 use super::mutations::wire_types::is_forbidden_error;
-use super::people_with_newer_keys::OwedFolderKey;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
@@ -48,12 +47,20 @@ pub(super) fn needs_repair<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     doc_projection: &Value,
 ) -> Result<bool, SyncError> {
+    if has_outdated_folders(deps, doc_projection)? {
+        return Ok(true);
+    }
+    let owed = deps.exec.document_folders_owed_to_people(doc_projection);
+    Ok(!owed.is_empty())
+}
+
+/// Whether nothing may be sealed for a document before its folders have new keys.
+pub(super) fn has_outdated_folders<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    doc_projection: &Value,
+) -> Result<bool, SyncError> {
     match StaleDocumentFolders::of(deps.storage, doc_projection, deps.exec.group_policies()) {
-        Ok(stale) => Ok(!stale.linked.is_empty()
-            || !deps
-                .exec
-                .document_folders_owed_to_people(doc_projection)
-                .is_empty()),
+        Ok(stale) => Ok(!stale.linked.is_empty()),
         // The repair reads the group again before it compares.
         Err(SyncError::RecipientBehind(_)) => Ok(true),
         Err(err) => Err(err),
@@ -166,12 +173,15 @@ impl RepairDocumentAncestorsStep {
             return Ok(());
         }
         self.was_stale = !stale.linked.is_empty();
+        // One that was only read for people so far has to be gone through again.
+        self.visited_targets
+            .retain(|id| !stale.linked.iter().any(|it| it == id));
         let needed = stale.linked.into_iter().map(|id| (id, NeededBy::TheWrite));
         self.targets = needed.collect();
         let owed = deps.exec.document_folders_owed_to_people(projection);
         let owed = owed.into_iter();
         self.targets
-            .extend(owed.map(|(id, owed)| (id, NeededBy::People(owed))));
+            .extend(owed.map(|(id, owed)| (id.clone(), NeededBy::people_of(id, owed))));
         self.phase = RepairPhase::NextTarget;
         Ok(())
     }
@@ -247,7 +257,7 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn step_fetch_target_container<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        (container_id, needed_by): (String, NeededBy<Vec<OwedFolderKey>>),
+        (container_id, needed_by): (String, NeededBy),
         mut sub: Box<FetchVerifiedProjectionStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,

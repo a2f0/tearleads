@@ -13,7 +13,9 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::admin_group_commit_fixtures::{Organization, SIGNED_AT};
 use crate::sync::crypto::derive_user_encryption_key_pair;
 use crate::sync::hex_lower;
-use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, share_container_at, share_container_to,
+};
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in, opened_with};
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client,
@@ -22,6 +24,7 @@ use crate::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
 };
 use crate::sync_transport_tests::json_resp;
+use crate::test_support::TestRng;
 
 use super::device_chain::{
     SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
@@ -224,26 +227,51 @@ fn a_user_is_read_again_if_their_devices_change_during_a_repair() {
     assert_eq!(repair_with_a_folder_below(true), (2, 3, 0, 1));
 }
 
+/// The lane of Alice, which knows of the key that Dana has since she removed a device.
+fn lane_with_the_newer_key_of(
+    dana: &DeviceChainFixture,
+    org: &mut Organization,
+) -> (UserActor, DefaultSyncLaneExecutor) {
+    let alice = org.alice.actor();
+    let mut lane = lane_of(&alice);
+    lane.register_user_target(alice.target.clone());
+    let newest_key = derive_user_encryption_key_pair(&dana.ep2_secret).unwrap();
+    lane.register_user_target(UserEncryptionTarget {
+        user_device_state_hash: dana.hash2.clone(),
+        user_key_epoch: 2,
+        key_fingerprint: hex_lower(&sha256_bytes(&newest_key.public_key)),
+        public_key: newest_key.public_key.clone(),
+        ..target_of(dana)
+    });
+    pin_fixture_root_identity(&mut org.storage, dana);
+    (alice, lane)
+}
+
+/// Another lane of Alice verifies the `changed` folder as soon as `has_changed` says so.
+fn another_lane_reads(
+    changed: &Value,
+    has_changed: &Cell<bool>,
+    alice: &UserActor,
+) -> impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor) {
+    |db, lane| {
+        if has_changed.get() {
+            let signers = lane.signer_public_keys().clone();
+            let (author, none) = (&alice.author, StringMap::new());
+            accept_container_projection(db, changed, author, &signers, &none, SIGNED_AT).unwrap();
+            lane.note_trust_commit();
+        }
+    }
+}
+
 /// Dana's folder needs no key, but she has a newer one. While her devices are read, another
 /// lane reads that Alice has changed the folder. It gets its key all the same, in the state
-/// that it has then. If her devices cannot be read, the copy is not used either.
+/// that it has then. If her devices or the folder cannot be read, the copy is not used either.
 #[test]
 fn a_folder_that_changes_while_a_user_is_read_still_gets_a_key_for_them() {
-    for can_read in [true, false] {
+    for unread in [None, Some("devices"), Some("folder")] {
         let dana = build_device_chain_fixture();
         let mut org = Organization::new();
-        let alice = org.alice.actor();
-        let mut lane = lane_of(&alice);
-        lane.register_user_target(alice.target.clone());
-        let newest_key = derive_user_encryption_key_pair(&dana.ep2_secret).unwrap();
-        lane.register_user_target(UserEncryptionTarget {
-            user_device_state_hash: dana.hash2.clone(),
-            user_key_epoch: 2,
-            key_fingerprint: hex_lower(&sha256_bytes(&newest_key.public_key)),
-            public_key: newest_key.public_key.clone(),
-            ..target_of(&dana)
-        });
-        pin_fixture_root_identity(&mut org.storage, &dana);
+        let (alice, mut lane) = lane_with_the_newer_key_of(&dana, &mut org);
         let folder = shared_with(&dana, &alice).current;
         let recipient = ContainerShareRecipient::User {
             target: &target_of(&dana),
@@ -254,10 +282,10 @@ fn a_folder_that_changes_while_a_user_is_read_still_gets_a_key_for_them() {
 
         let (has_changed, folder_reads) = (Cell::new(false), Cell::new(0));
         let reads = |request: &HttpRequest| {
+            let busy = || Some(json_resp(503, &json!({ "error": "busy" })));
             if let Some(devices) = answer(&dana, true, request) {
                 has_changed.set(true);
-                let gone = || json_resp(503, &json!({ "error": "busy" }));
-                return Some(if can_read { devices } else { gone() });
+                return unread.map_or(Some(devices), |_| busy());
             }
             if !request
                 .url
@@ -266,25 +294,20 @@ fn a_folder_that_changes_while_a_user_is_read_still_gets_a_key_for_them() {
                 return None;
             }
             folder_reads.set(folder_reads.get() + 1);
+            if unread == Some("folder") && !has_changed.replace(true) {
+                return busy();
+            }
             has_changed
                 .get()
                 .then(|| encode_container_query_response(&[&changed]))
         };
-        let signers = lane.signer_public_keys().clone();
-        let another_lane = |db: &mut NativeSqliteConnection, lane: &mut DefaultSyncLaneExecutor| {
-            if has_changed.get() {
-                let (author, none) = (&alice.author, StringMap::new());
-                accept_container_projection(db, &changed, author, &signers, &none, SIGNED_AT)
-                    .unwrap();
-                lane.note_trust_commit();
-            }
-        };
+        let another_lane = another_lane_reads(&changed, &has_changed, &alice);
         let storage = &mut org.storage;
         let done = repair_held_folder((&mut lane, storage), &folder, reads, another_lane);
-        let label = format!("can read: {can_read}: {:?}", done.result);
+        let label = format!("{unread:?}: {:?}", done.result);
         // The held copy is read again first, and then the changed folder.
         assert!(folder_reads.get() >= 2, "{label}");
-        if !can_read {
+        if unread.is_some() {
             assert_eq!((folder_reads.get(), done.writes.len()), (2, 0), "{label}");
             assert!(done.result.is_ok(), "{label}");
             continue;
@@ -299,5 +322,45 @@ fn a_folder_that_changes_while_a_user_is_read_still_gets_a_key_for_them() {
         assert!(!written.contains(&state_of(&folder)));
         let [old, new] = [&dana.ep1_secret, &dana.ep2_secret].map(|key| opened(&done.writes, key));
         assert_eq!((old, new), (0, 1));
+    }
+}
+
+/// Dana's folder could get a key for her newer one. While her devices are read, another lane
+/// reads that the folder below is shared with Erin now, who cannot be verified. That folder
+/// could not follow, and nobody could write in it, so Dana's keeps its key.
+#[test]
+fn a_folder_below_that_changes_while_a_user_is_read_is_looked_at_again() {
+    for erin_joins in [false, true] {
+        let dana = build_device_chain_fixture();
+        let mut org = Organization::new();
+        let (alice, mut lane) = lane_with_the_newer_key_of(&dana, &mut org);
+        let above = shared_with(&dana, &alice).current;
+        let below = folder_in(&mut SplitMixRng(9), &above, "ctr-below", &alice);
+        let erin = UserActor::new(&mut TestRng(61), "org-1", "erin", "dev-e");
+        let rng = &mut SplitMixRng(12);
+        let (changed, _) = share_container_at(rng, &below, &alice, &erin, "read", SIGNED_AT);
+
+        let has_changed = Cell::new(false);
+        let reads = |request: &HttpRequest| {
+            if request
+                .url
+                .ends_with("/containers/writer-projections/query")
+            {
+                let shown = if has_changed.get() { &changed } else { &below };
+                let folder = if asks_below(request) { shown } else { &above };
+                return Some(encode_container_query_response(&[folder]));
+            }
+            if !request.url.contains(dana.user_id) {
+                return Some(json_resp(404, &json!({ "error": "unknown" })));
+            }
+            has_changed.set(erin_joins);
+            answer(&dana, true, request)
+        };
+        let another_lane = another_lane_reads(&changed, &has_changed, &alice);
+        let storage = &mut org.storage;
+        let done = repair_held_folder((&mut lane, storage), &below, reads, another_lane);
+        let label = format!("Erin joins: {erin_joins}: {:?}", done.result);
+        assert!(done.result.is_ok(), "{label}");
+        assert_eq!(done.writes.len(), usize::from(!erin_joins), "{label}");
     }
 }

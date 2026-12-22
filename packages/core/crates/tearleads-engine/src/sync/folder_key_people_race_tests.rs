@@ -8,10 +8,24 @@ use crate::sync::SyncError;
 use crate::sync::step_recipient_refresh::MutationPorts;
 
 use super::super::fixture::devices_of;
+use super::super::server_fixture::Lane;
 use super::{
     DOCUMENT_READ, EVERY_WRITE, FOLDER_READ, NOW, REKEY_ROOT, REKEY_SUB, SUB, Server, Shared,
     SplitMixRng, Write, json, share_container_at,
 };
+
+/// The folder that this device `held`, as something new is encrypted for it.
+fn keys_renewed(l: &mut Lane<'_, '_>, held: &Value) -> Result<Value, SyncError> {
+    let mut ports = MutationPorts {
+        exec: l.exec,
+        storage: l.db,
+        client: l.client,
+        crypto: &PureRustBulkCrypto,
+        rng: l.rng,
+        held: l.held,
+    };
+    ports.folder_for_wrapping(held.clone(), NOW)
+}
 
 /// Another device gives the folders their keys while this one reads them.
 #[test]
@@ -38,6 +52,27 @@ fn a_folder_that_has_got_its_key_meanwhile_gets_no_further_one() {
     }
 }
 
+/// Both folders are shared with Carol, and the server shows `SUB` to nobody any more. That is
+/// found out once, not for each of them.
+#[test]
+fn a_held_folder_that_cannot_be_read_is_asked_for_once() {
+    let mut shared = Shared::with_sub(|case, sub| {
+        let (alice, carol) = (&case.world.alice, &case.world.carol);
+        share_container_at(&mut SplitMixRng(0xCC), &sub, alice, carol, "read", NOW).0
+    });
+    let server = Server::of(&[&shared.root, &shared.sub], None).closing(SUB);
+    let exec = shared.lane_for(&shared.case.world.alice);
+    let held = shared.sub.clone();
+    let sent = shared.case.run(exec, &server, |l| {
+        for _ in 0..3 {
+            assert_eq!(keys_renewed(l, &held)?, held);
+        }
+        Ok(())
+    });
+    assert!(sent.result.is_ok(), "{:?}", sent.result);
+    assert_eq!(sent.steps(), [FOLDER_READ]);
+}
+
 /// This device holds a copy of `SUB` from before it was shared with Bob. The server takes no
 /// key for that state.
 #[test]
@@ -58,15 +93,7 @@ fn a_held_folder_is_read_before_it_gets_a_key() {
         let held = shared.sub.clone();
         let mut folder = Value::Null;
         let sent = shared.case.run(exec, &server, |l| {
-            let mut ports = MutationPorts {
-                exec: l.exec,
-                storage: l.db,
-                client: l.client,
-                crypto: &PureRustBulkCrypto,
-                rng: l.rng,
-                held: l.held,
-            };
-            folder = ports.folder_for_wrapping(held.clone(), NOW)?;
+            folder = keys_renewed(l, &held)?;
             Ok(())
         });
         let label = format!("closed: {is_closed}: {:?}", sent.steps());

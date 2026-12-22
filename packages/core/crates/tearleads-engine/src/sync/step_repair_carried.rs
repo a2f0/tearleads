@@ -33,9 +33,7 @@ use super::remote_reset::run_sync_savepoint;
 use super::root_founders::{Founders, check_organization};
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::{
-    container_projection_is_current, enforce_container_projection_checkpoint,
-};
+use super::step_projection_checkpoints::enforce_container_projection_checkpoint;
 use super::step_projection_signers::{apply_accepted_trust, retain_staged_for_group_refs};
 use super::step_recipient_refresh::{DeferredSignerRefreshStep, OutdatedRecipients};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
@@ -333,7 +331,7 @@ impl RepairDocumentAncestorsStep {
         served_by_id: &BTreeMap<String, Value>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         // The server was asked for the folders below since the rekey was planned.
-        if !container_projection_is_current(deps.storage, &ctx.stale_proj)?
+        if Self::is_overtaken(deps, &ctx.target, &ctx.level, &ctx.stale_proj)?
             || !OutdatedRecipients::of_folder(deps, &ctx.stale_proj)?.is_empty()
         {
             self.read_target_again(ctx.target, &ctx.level);

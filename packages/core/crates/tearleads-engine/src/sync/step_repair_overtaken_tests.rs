@@ -181,33 +181,36 @@ fn a_group_may_be_overtaken_after_a_write_that_carries_a_folder() {
 
 /// The folder is read only because Dana has a newer key, which nobody depends on. The group
 /// is another matter: it changes meanwhile, and the server does not say how. So nothing may
-/// be written.
+/// be written, also if the folder cannot be read.
 #[test]
 fn a_group_that_is_overtaken_stops_a_repair_for_somebodys_key() {
-    let mut team = Team::new();
-    let dana = build_device_chain_fixture();
-    pin_fixture_root_identity(&mut team.here.storage, &dana);
-    let devices = read_on_the_page(&dana, true, &mut team.here.storage);
-    let known = team
-        .lane
-        .register_synced_user_chain(&dana.root_sign_pk, &devices);
-    known.unwrap();
-    let recipient = ContainerShareRecipient::User {
-        target: &target_of(&dana),
-        access_level: "read",
-    };
-    let folder = team.folder_shared_with(BEFORE, "ctr-team").current;
-    let rng = &mut SplitMixRng(9);
-    let (folder, _) = share_container_to(rng, &folder, &team.alice, &recipient, SIGNED_AT);
-    let document = team.document_in(&folder);
+    for (changes, is_busy) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut team = Team::new();
+        let dana = build_device_chain_fixture();
+        pin_fixture_root_identity(&mut team.here.storage, &dana);
+        let devices = read_on_the_page(&dana, true, &mut team.here.storage);
+        let known = team
+            .lane
+            .register_synced_user_chain(&dana.root_sign_pk, &devices);
+        known.unwrap();
+        let recipient = ContainerShareRecipient::User {
+            target: &target_of(&dana),
+            access_level: "read",
+        };
+        let folder = team.folder_shared_with(BEFORE, "ctr-team").current;
+        let rng = &mut SplitMixRng(9);
+        let (folder, _) = share_container_to(rng, &folder, &team.alice, &recipient, SIGNED_AT);
+        let document = team.document_in(&folder);
 
-    for changes in [false, true] {
         let was_read = Cell::new(false);
         let reads = |request: &HttpRequest| {
             let is_folder = request
                 .url
                 .ends_with("/containers/writer-projections/query");
             was_read.set(was_read.get() || is_folder);
+            if is_folder && is_busy {
+                return Some(json_resp(503, &json!({ "error": "busy" })));
+            }
             policy_answer(&team.served[BEFORE], request)
         };
         let meanwhile = |storage: &mut NativeSqliteConnection,
@@ -233,9 +236,10 @@ fn a_group_that_is_overtaken_stops_a_repair_for_somebodys_key() {
             refuse,
             meanwhile,
         );
-        let label = format!("changes: {changes}: {:?}", done.result);
+        let label = format!("changes: {changes}, busy: {is_busy}: {:?}", done.result);
+        let has_asked = !changes && !is_busy;
         assert_eq!(done.group_reads() > 0, changes, "{label}");
-        assert_eq!(done.writes.len(), usize::from(!changes), "{label}");
+        assert_eq!(done.writes.len(), usize::from(has_asked), "{label}");
         assert_eq!(done.result.is_err(), changes, "{label}");
     }
 }
