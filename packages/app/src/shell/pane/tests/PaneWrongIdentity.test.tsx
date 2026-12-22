@@ -259,6 +259,7 @@ test("a device that remembers wrong keys gets out of it as the advice says", asy
   const recoveryKey = await readPaneRecoveryKey(before.pane);
   await waitForLifecycleQuiet();
   const right = pinOf(storage, bobId)?.key;
+  invariant(typeof right === "string", "Expected Bob's remembered key.");
   const [oldEntry] = await devicesOf(before);
   invariant(oldEntry, "Expected the laptop's entry.");
 
@@ -288,18 +289,28 @@ test("a device that remembers wrong keys gets out of it as the advice says", asy
   await waitForMember(phone.pane, aliceId, true);
   await waitForMember(laptop.pane, aliceId, true);
 
-  expect(incidentsOf(storage)).toEqual([
-    {
-      code: "object_mismatch",
-      object_id: bobId,
-      object_kind: "user",
-      operation: "principal.group.rotate",
+  // The renewal is tried in the background, and the notice follows its result.
+  await waitFor(
+    () =>
+      expect(incidentsOf(storage)).toEqual([
+        {
+          code: "object_mismatch",
+          object_id: bobId,
+          object_kind: "user",
+          operation: "principal.group.rotate",
+        },
+      ]),
+    { timeout: 20_000 },
+  );
+  await waitFor(
+    () => {
+      const notices = Array.from(
+        laptop.pane.querySelectorAll(".security-incident-pane-banner"),
+      ).map((notice) => notice.textContent);
+      expect(notices.join()).toContain("the Security tab says what to do");
     },
-  ]);
-  const notices = Array.from(
-    laptop.pane.querySelectorAll(".security-incident-pane-banner"),
-  ).map((notice) => notice.textContent);
-  expect(notices.join()).toContain("the Security tab says what to do");
+    { timeout: 20_000 },
+  );
   const { bytes } = await exportLocalBackupViaEngineClient(engineOf(laptop), {
     databaseId: null,
     signingFingerprint: laptop.sdk().identity.signingFingerprint ?? "",

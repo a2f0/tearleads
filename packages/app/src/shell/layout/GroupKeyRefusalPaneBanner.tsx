@@ -54,6 +54,7 @@ export function GroupKeyRefusalPaneBannerView({
         }
         notices={shown}
         onDismiss={dismiss}
+        shownIn="pane"
       />
     </div>
   );

@@ -110,6 +110,19 @@ test(
 
     await recordIncident("rollback", "document.sync");
     await monitor.findByText("Server state went backwards");
+    // The way out of wrong keys comes after what is more urgent, and after the
+    // refused data that leads to it.
+    const shown =
+      view.getByRole("region", { name: "System Monitor" }).textContent ?? "";
+    const places = [
+      "Your changes may have been read",
+      "Server state went backwards",
+      "Data failed verification",
+      WRONG_KEYS_GUIDANCE.title,
+      "Last seen",
+    ].map((text) => shown.indexOf(text));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
     const table = view.getByRole("table", { name: "Security incidents" });
     await waitFor(() => {
       expect(within(table).getAllByRole("row")).toHaveLength(5);
@@ -197,6 +210,12 @@ test("the way out of wrong keys is shown once for several groups", () => {
   }));
   const view = render(<SystemMonitorSecurity />);
   expect(view.getAllByText(WRONG_KEYS_GUIDANCE.title)).toHaveLength(1);
+  // The notices are in the tab already, so they do not send the user there.
+  const text = view.container.textContent ?? "";
+  expect(text.split(`see “${WRONG_KEYS_GUIDANCE.title}” below`)).toHaveLength(
+    3,
+  );
+  expect(text).not.toContain("the Security tab");
   notices = notices.map((shown) => ({ ...shown, member: null }));
   view.rerender(<SystemMonitorSecurity />);
   expect(view.queryByText(WRONG_KEYS_GUIDANCE.title)).toBeNull();
