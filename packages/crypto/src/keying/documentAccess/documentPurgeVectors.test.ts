@@ -5,10 +5,7 @@ import {
   ORGANIZATION,
   verified,
 } from "../containerAccess/containerAccessVectors.testFixtures";
-import {
-  expectKeyingVectorFile,
-  type KeyingVectorCase,
-} from "../core/keyingVectors.testFixtures";
+import { expectVerifierVectorFile } from "../core/keyingVectors.testFixtures";
 import { documentPurgeEvidence } from "./documentAccessEvidence";
 import {
   CHILD,
@@ -282,17 +279,8 @@ const SCENES: readonly (readonly [string, Scene])[] = [
   ],
 ];
 
-function caseOf([name, scene]: readonly [string, Scene]): KeyingVectorCase {
-  const input = scene as unknown as VerifyDocumentPurgeEventInput;
-  return {
-    name: `${OP} of ${name}`,
-    op: OP,
-    args: { input: scene, crossing: documentPurgeEvidence(input) },
-  };
-}
-
 test("document purge events answer as their recorded vectors say", async () => {
-  await expectKeyingVectorFile(
+  await expectVerifierVectorFile<VerifyDocumentPurgeEventInput>(
     "document/document_purge.jsonl",
     [
       "verifyDocumentPurgeEvent, which answers true for an event it accepts.",
@@ -301,14 +289,9 @@ test("document purge events answer as their recorded vectors say", async () => {
       "Recorded from packages/crypto/src/keying/documentAccess at c03bd462e,",
       "before the core replaced it, under Bun 1.4.3.",
     ],
-    SCENES.map(caseOf),
-    {
-      [OP]: async (args: { input: VerifyDocumentPurgeEventInput }) => {
-        const result = await verifyDocumentPurgeEvent(args.input);
-        if (!result.ok) throw result.error;
-        return true;
-      },
-    },
-    { ignoreCrossing: true },
+    OP,
+    SCENES,
+    (input) => documentPurgeEvidence(input),
+    verifyDocumentPurgeEvent,
   );
 });

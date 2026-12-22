@@ -5,6 +5,7 @@ import { fixtureHash } from "../core/canonical.testFixtures";
 import type {
   AccessManifest,
   ContainerAccessEventBody,
+  ContainerDeleteAccessEventBody,
   DocumentAccessEventBody,
   DocumentPurgeAccessEventBody,
   KeyingCanonicalJson,
@@ -159,6 +160,7 @@ export async function createVerifiedAccessManifestCheckpointFixture(input: {
 async function trustFixtureSignature(
   body:
     | ContainerAccessEventBody
+    | ContainerDeleteAccessEventBody
     | DocumentAccessEventBody
     | DocumentPurgeAccessEventBody,
   event: Awaited<ReturnType<typeof signAccessEvent>>,
@@ -174,7 +176,7 @@ async function trustFixtureSignature(
 }
 
 export async function createVerifiedContainerAccessEvent(input: {
-  readonly body: ContainerAccessEventBody;
+  readonly body: ContainerAccessEventBody | ContainerDeleteAccessEventBody;
   readonly dependencyManifestHashes?: readonly string[];
   readonly objectId: string;
   readonly organizationId: string;

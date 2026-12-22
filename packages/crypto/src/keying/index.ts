@@ -18,6 +18,12 @@ export * from "./access/checkpointTypes";
 export * from "./containerAccess/containerAccess";
 export { MAX_CONTAINER_RECITATION_EPOCH } from "./containerAccess/containerAccessReciteBody";
 export * from "./containerAccess/containerAccessTypes";
+export {
+  type ContainerDeleteAccessEventBody,
+  normalizeContainerDeleteAccessEventBody,
+  type VerifyContainerDeleteEventInput,
+  verifyContainerDeleteEvent,
+} from "./containerAccess/containerDelete";
 export { verifyContainerParentEdge } from "./containerAccess/containerParentEdge";
 export { resolveContainerStatePathUserAccessLevel } from "./containerAccess/containerPathAccess";
 export {

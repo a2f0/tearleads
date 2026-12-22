@@ -5,6 +5,7 @@
 //! [`read_artifact`]. A refusal is an answer, carried in the response; only a
 //! request that is not well-formed is an RPC error.
 
+use tearleads_proto::v1 as proto;
 use tearleads_proto::v1::{
     AccessEventHashRequest, AccessEventHashResponse, AccessEventSigningInput,
     AccessEventSigningInputRequest, AccessEventSigningInputResponse, AccessEventVerified,
@@ -392,6 +393,20 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
         grants::resolve_path_access(&request)
     }
 
+    fn normalize_container_delete_body(
+        &self,
+        request: proto::NormalizeContainerDeleteBodyRequest,
+    ) -> Result<proto::NormalizeContainerDeleteBodyResponse, Self::Error> {
+        delete::normalize_body(&request)
+    }
+
+    fn verify_container_delete_event(
+        &self,
+        request: proto::VerifyContainerDeleteEventRequest,
+    ) -> Result<proto::VerifyContainerDeleteEventResponse, Self::Error> {
+        delete::verify_event(&request)
+    }
+
     fn verify_container_parent_edge(
         &self,
         request: VerifyContainerParentEdgeRequest,
@@ -447,6 +462,9 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
 #[path = "keying_container_checkpoint.rs"]
 mod checkpoint;
 use checkpoint::{path_within_one_part, whole_checkpoint_path};
+
+#[path = "keying_container_delete.rs"]
+mod delete;
 
 #[path = "keying_container_grants.rs"]
 mod grants;
