@@ -90,6 +90,7 @@ async function resolveGrantCommitUserTargets(
     const resolved = await resolveEngineUserEncryptionTarget({
       client: input.client,
       expectedSigningKeyFingerprint: expectedByUser.get(uid) ?? null,
+      organizationId: input.organizationId,
       useCachedPin: true,
       userId: uid,
     });

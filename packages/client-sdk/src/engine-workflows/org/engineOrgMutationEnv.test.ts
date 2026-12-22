@@ -13,16 +13,18 @@ afterEach(() => {
 const KEY = "AAAA";
 
 interface UserRequest {
+  readonly organizationId?: string;
   readonly userId?: string;
 }
 
-/** Signed policies say who Alice and Bob are, and none says who Eve is. */
+/** The policies of `org-1` say who Alice and Bob are, and none says who Eve is. */
 function setup() {
   const reads: Array<string | undefined> = [];
   spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
     async (_client, input) => {
-      const { userId } = input as UserRequest;
-      if (userId === "user-eve") return { found: false };
+      const { organizationId, userId } = input as UserRequest;
+      const isNamed = organizationId === "org-1" && userId !== "user-eve";
+      if (!isNamed) return { found: false };
       return {
         encapsulationKeyFingerprint: "enc-fp",
         encapsulationPublicKey: KEY,
@@ -54,6 +56,7 @@ function setup() {
         },
       }),
     },
+    organizationId: "org-1",
     readModel: {
       directoryUsers: [
         { signingKeyFingerprint: "fp-user-bob", userId: "user-bob" },

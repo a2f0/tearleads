@@ -413,6 +413,7 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
     assert_eq!(stage_id.as_deref(), Some("stage-1"));
 
     let OrgWorkflowSpec::ImportVerifiedUser {
+        organization_id,
         user_id,
         provenance,
         expected_signing_key_fingerprint,
@@ -423,6 +424,7 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
     } = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::ImportVerifiedUser,
         |r| {
+            r.organization_id = Some("org-1".to_owned());
             r.user_id = Some("u-2".to_owned());
             r.provenance = ProtoPinProvenance::Link.into();
             r.expected_signing_key_fingerprint = Some(HEX64_A.to_owned());
@@ -435,6 +437,7 @@ fn org_decoder_preserves_policy_history_and_verified_user_fields() {
     else {
         panic!("expected ImportVerifiedUser");
     };
+    assert_eq!(organization_id.as_deref(), Some("org-1"));
     assert_eq!(
         (user_id.as_str(), provenance, use_cached_pin, pin_only),
         ("u-2", IdentityPinProvenance::Link, true, true)

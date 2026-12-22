@@ -127,8 +127,8 @@ Each pin records how it was established:
   [fails closed](../../glossary/access.md#fail-closed) for users the device has
   not met. Policy signers are resolved before signatures are checked, so their
   first answers stay in memory, and resolving them alone pins nothing. A member's
-  answer is pinned only if it matches the bundle that a verified policy commits
-  to.
+  answer is pinned only if it matches the bundle that the policies of the
+  organization at hand commit to.
 
 Only `self` and `link` admit a user, apart from
 [roster vouching](#roster-vouching), which never changes a pin. Verifying a

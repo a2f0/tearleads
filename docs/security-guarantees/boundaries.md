@@ -150,13 +150,16 @@ transparency log.
   (historical signers may have departed; chains of observed identities cannot
   anchor themselves; pin mismatches hard-fail).
 - **No pin for an invented member:** Before an admin's change wraps a key for a
-  member whom the client has not met, the client asks the server who they are. It
-  asks only about somebody named in a current policy that it has verified, and pins
-  the answer only if it is the identity that the policy commits to
-  ([`user_identity_step.rs`](../../packages/core/crates/tearleads-engine/src/sync/user_identity_step.rs)).
-  Any other answer pins nothing and records a security incident. The change works
-  again as soon as the server answers truthfully. Somebody whom only a shared
-  folder names is checked by what the folder says, see below.
+  member whom the client has not met, the client asks the server who they are.
+  It asks only about somebody whom the organization of that change names, and
+  pins the answer only if it is the identity that this organization's groups
+  commit to. The organization's newest verified policy says which groups count,
+  and in which state
+  ([`group_commit_directory.rs`](../../packages/core/crates/tearleads-engine/src/admin/group_commit_directory.rs)).
+  What another organization's admins sign about the member counts for nothing.
+  Any other answer pins nothing and records a security incident. The change
+  works again as soon as the server answers truthfully. Somebody whom only a
+  shared folder names is checked by what the folder says, see below.
 - **No group key for an invented identity:** An `observed` pin can still be
   wrong: it may be older than that check, or belong to a signer whom the client
   accepted on first sight. The function that wraps a group's or an organization's
@@ -166,6 +169,16 @@ transparency log.
   If they differ, nothing is signed or sent, the error names the user, and the app
   records a security incident. A wrong pin is never replaced: until the local data
   is reset, the client gives that group no new key while the user is a member.
+- **One pin for all organizations:** A pin holds for the whole service. An admin
+  who works with the server can name a false identity in their own organization
+  for somebody whom the client has not met. The client pins it once its user
+  changes a group there that the person is in, or once it reads a policy there
+  that the false identity has signed. The person's other organizations still
+  give that identity no key, because their policies name the real one. But the
+  client then refuses the real one, so it cannot change the person's groups
+  there until the local data is reset. An [identity
+  link](../developer/client-sdk/trusted-user-identity.md#identity-links)
+  prevents this if the user has checked it before.
 - **Folders shared with a user directly:** The signed folder state cites a state
   of the user's devices. Before the sync renews a folder's key, it compares that
   state with the devices it has read for the user, also if the identity is pinned

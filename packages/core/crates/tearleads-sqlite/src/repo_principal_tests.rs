@@ -166,18 +166,21 @@ fn store_group(db: &mut NativeSqliteConnection, group: &str, version: i64, membe
 }
 
 #[test]
-fn the_current_policies_say_who_a_member_is() {
+fn the_policies_that_count_say_who_a_member_is() {
     let mut db = open_db();
     store_group(&mut db, "members", 1, &[["ann", "a1"], ["bob", "b1"]]);
     store_group(&mut db, "admins", 1, &[["ann", "a1"], ["eve", "e1"]]);
-    let mut named = |user: &str| get_signed_member_identity(&mut db, user).unwrap();
+    store_group(&mut db, "others", 1, &[["ann", "a2"], ["fay", "f2"]]);
+    let states = ["members-1", "admins-1", "not-held"];
+    let mut named = |user: &str| get_signed_member_identity(&mut db, &states, user).unwrap();
     assert_eq!(named("ann").as_deref(), Some("a1"));
     assert_eq!(named("eve").as_deref(), Some("e1"));
     assert_eq!(named("fay"), None);
 
     // Two policies that differ leave nobody to believe, and an old one says nothing.
     store_group(&mut db, "admins", 2, &[["ann", "a2"]]);
-    let mut named = |user: &str| get_signed_member_identity(&mut db, user).unwrap();
+    let states = ["members-1", "admins-2"];
+    let mut named = |user: &str| get_signed_member_identity(&mut db, &states, user).unwrap();
     assert_eq!(named("ann"), None);
     assert_eq!(named("bob").as_deref(), Some("b1"));
     assert_eq!(named("eve"), None);
