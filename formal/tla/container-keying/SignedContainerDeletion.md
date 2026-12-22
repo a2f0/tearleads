@@ -20,7 +20,7 @@ may lose that access. The signer `other` keeps it.
 | `RewriteInChange` | [`plan_group_grants_batch`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat_plan.rs) |
 | `HonestLeaveOut` / `DishonestLeaveOut` / `LeftOutOnlyByAnAdmin` | [`query_folders_to_rewrite`](../../../packages/core/crates/tearleads-engine/src/admin/granted_folders.rs), which takes the server's word today; the first negative control below is that state |
 | `Signed` | will be the counterpart of [`verify_document_purge_event`](../../../packages/core/crates/tearleads-core/src/keying/document/access/purge.rs) for a container |
-| `RefuseSignerRevokedSince` | what [`compare_path`](../../../packages/core/crates/tearleads-engine/src/sync/purge_path.rs) does for a document purge, and what must not be done here |
+| `KnownRevokedSince` / `RefuseSignerRevokedSince` | what [`still_allows`](../../../packages/core/crates/tearleads-engine/src/sync/purge_path.rs) does for a document purge, and what must not be done here |
 | `grantDropped` | [`livePrincipalContainerGrants`](../../../packages/api/src/workflows/principals/principalContainerGrants.ts) accepts a policy without the grant of a deleted container; the client keeps it today |
 
 ## Properties
@@ -37,7 +37,9 @@ out has a deletion signed by an admin at the states it cites.
 can do together: they can hide a live folder only from a device that has seen no
 state of it from after the revocation. `DroppedGrantNeedsUnseenRevocation` holds
 as well: a device that knows of the revocation leaves the folder out but keeps
-the grant, so the user hears of it.
+the grant, so the user hears of it. In the model a pinned state says who has
+access. A real checkpoint holds only its hash, and the design treats a device
+that cannot tell like one that knows of a revocation.
 
 [`SignedContainerDeletion.cfg`](./SignedContainerDeletion.cfg) has an honest
 server and explores 14,890 generated and 5,880 distinct states.

@@ -36,23 +36,28 @@ of its own, like `document.purge`.
 ```ts
 type ContainerDeleteAccessEventBody = {
   eventType: "container.delete";
-  containerManifestHash: string;
   authorizingContainerManifestHashes: string[];
 };
 ```
 
-- The path runs from the root folder to the deleted one and ends at
-  `containerManifestHash`, which is also the event's `previousManifestHash`.
+- The path runs from the root folder to the deleted one. Its last hash is also
+  the event's `previousManifestHash`, and the event names the folder itself as
+  its object.
 - The event's dependencies are exactly the hashes of that path.
 - The signer must be an admin through that path, with every group read at the
   state that the path cites.
 - A root folder and a folder with a system slot cannot be deleted. Both are part
   of the signed state, so the verifier refuses them too.
-- The path must not cite an older state of a folder than the deleted folder's own
-  state does.
 
 The verifier belongs in `tearleads-core`, next to the one for document purges.
-The API calls it through `@tearleads/crypto`, and the client engine directly.
+The API calls it through `@tearleads/crypto`, and the client engine directly. It
+sees one event and one path, and no history.
+
+One more rule needs the history: no folder on the path may be at an older state
+than one that a folder below it cites, be it as its parent or in the
+dependencies of its own events. The API meets it by accepting only current
+states. The client checks it with the code that does so for the path of a [live
+folder](./verification.md).
 
 ## The API
 
@@ -72,9 +77,18 @@ unsigned tombstones stay what they are: a hint for the listing.
 `POST /containers/writer-projections/query` answers `container_not_found` for a
 deleted folder. For a caller who may see the proof, that answer also carries it:
 the event, the path, the signed history that connects the path with older
-states, and the [policy evidence](../principals/projection-policy-evidence.md),
-which a batch shares. The planner of a key change asks this route already, so the
-proof costs no further request.
+states, and the [policy evidence](../principals/projection-policy-evidence.md).
+The planner of a key change asks this route already, so the proof costs no
+further request.
+
+The policy evidence is the proof's own and ends where the deletion does, as for
+a document purge: at the group states that the path cites, and the first signed
+directory that names each. It is not the evidence that a batch shares for its
+live folders. That one names the newest state of each group, which somebody who
+has left since must not get. The pages of a group's history are read with a
+grant for a scope of its own, `container-delete`. It checks the caller against
+the deletion and not against a live folder, and it never reaches past the states
+that the proof cites.
 
 Two kinds of caller may see it:
 
@@ -92,11 +106,24 @@ gone, the proof decides:
 
 | The proof | The folder | Its grant |
 | --- | --- | --- |
-| Valid, and as far as the device knows the signer is still an admin there | Left out | Dropped from the group's policy |
-| Valid, but the device knows that the signer has lost access since | Left out | Kept, and Sync Status names the folder as today |
+| Valid, and the signer is still an admin there as far as the device can tell | Left out | Dropped from the group's policy |
+| Valid, but the device cannot tell, or knows that the signer has lost access since | Left out | Kept, and Sync Status names the folder as today |
 | Missing, invalid, or for an older state of the folder than the device has verified | The change stops | Kept |
 
 An invalid proof and one for an older state are recorded as a security incident.
+
+The first row needs all of this:
+
+- The signer is an admin through the path with each of its groups read at the
+  newest state that the device has verified, and not only at the one that the
+  path cites. So a signer who has left such a group since falls into the second
+  row, also if no folder on the path has changed. That includes a group with a
+  grant on the deleted folder itself.
+- No folder on the path has a newer verified state on this device. A checkpoint
+  holds only the hash of such a state and not who has access. So for a newer one
+  the device reads the lowest live folder with a newer checkpoint once, and
+  checks the signer there. If that folder is deleted as well, or this user may
+  not read it, the device cannot tell.
 
 **The second row is the important one.** A document purge in that position is
 refused, because then a local copy merely stays. The same rule would lock the
