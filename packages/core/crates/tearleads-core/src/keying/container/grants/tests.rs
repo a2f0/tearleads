@@ -10,7 +10,7 @@ use crate::keying::container::access::{
 };
 use crate::keying::device::head::ReferencedUserDeviceHead;
 use crate::keying::enums::ManagedPrincipalKind;
-use crate::keying::vectors::{Arguments, replay};
+use crate::keying::vectors::{Arguments, replay, replay_event_verifier};
 use crate::keying::{Draft, JsValue, KeyingResult};
 
 fn hex<'t>(digest: [u8; 32]) -> Draft<'t> {
@@ -325,4 +325,14 @@ fn system_slot_topology_enforces_derived_organization_metadata_slot_and_fails_cl
             )
         );
     }
+}
+
+#[test]
+fn delete_events_answer_as_recorded() {
+    let ran = replay_event_verifier(
+        include_str!("../../vectors/container/container_delete.jsonl"),
+        "verifyContainerDeleteEvent",
+        verify_container_delete_event,
+    );
+    assert!(ran > 30, "{ran} vectors ran");
 }

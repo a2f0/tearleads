@@ -9,7 +9,7 @@ use crate::keying::container::access::{
     AccessManifest, AccessManifestCheckpointPath, Cited, HashedAccessManifest,
     check_access_manifest_local_checkpoint, hash_access_manifest, verify_access_manifest_snapshot,
 };
-use crate::keying::vectors::{Arguments, replay};
+use crate::keying::vectors::{Arguments, replay, replay_event_verifier};
 use crate::keying::{Draft, JsValue, KeyingResult, Obligations};
 
 fn hex<'t>(digest: [u8; 32]) -> Draft<'t> {
@@ -254,14 +254,10 @@ fn attachment_events_answer_as_the_typescript_did() {
 
 #[test]
 fn purge_events_answer_as_the_typescript_did() {
-    let ran = replay(
+    let ran = replay_event_verifier(
         include_str!("../../vectors/document/document_purge.jsonl"),
-        |operation, args| {
-            assert_eq!(operation, "verifyDocumentPurgeEvent");
-            let crossing = args.record("crossing");
-            verify_document_purge_event(crossing.get("body"), crossing.get("evidence"))?;
-            Ok(true.into())
-        },
+        "verifyDocumentPurgeEvent",
+        verify_document_purge_event,
     );
     assert!(ran > 35, "{ran} vectors ran");
 }
