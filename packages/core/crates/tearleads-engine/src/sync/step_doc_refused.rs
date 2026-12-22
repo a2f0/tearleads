@@ -256,7 +256,6 @@ impl DocumentSyncStepMachine {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(refreshed) => {
-                self.require_own_name(&refreshed)?;
                 self.doc_projection = Some(refreshed);
                 self.phase = DocSyncPhase::StartPass(if after_409_repair {
                     PassEntry::After409Repair
@@ -266,6 +265,12 @@ impl DocumentSyncStepMachine {
                 Ok(None)
             }
         }
+    }
+
+    /// The repair of the folders that `projection`, the copy held of the document, names.
+    pub(super) fn ancestor_repair(&self, projection: Value) -> Box<RepairDocumentAncestorsStep> {
+        let repair = RepairDocumentAncestorsStep::new(self.document_id.clone(), projection);
+        Box::new(repair.stored_as(&self.app_kind, &self.local_id))
     }
 
     /// Reads the document, its folders, and their groups again.

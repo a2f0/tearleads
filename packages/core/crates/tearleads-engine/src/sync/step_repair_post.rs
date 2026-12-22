@@ -84,7 +84,10 @@ impl RepairDocumentAncestorsStep {
                 self.phase = RepairPhase::RefreshDocumentProjection(sub);
                 Ok(SyncStepProgress::NeedHttp(req))
             }
-            SyncStepProgress::Done(refreshed) => Ok(SyncStepProgress::Done(refreshed)),
+            SyncStepProgress::Done(refreshed) => {
+                self.require_own_name(&refreshed)?;
+                Ok(SyncStepProgress::Done(refreshed))
+            }
         }
     }
 
