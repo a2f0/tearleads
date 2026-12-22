@@ -1,0 +1,92 @@
+# Direct grant key currency
+
+[`DirectGrantKeyCurrency.tla`](./DirectGrantKeyCurrency.tla) models a rule that
+is **not implemented yet**
+([#4262](https://github.com/a2f0/tearleads/issues/4262)): what happens to a
+folder that is shared directly with a user after that user removes a device. It
+decides which rules a client may apply before any code is written. The seams
+below are the code of today that each part describes or will extend.
+
+A removal gives the user a new key, and the removed device keeps the earlier
+ones. Groups follow: an administrator's device gives each of the user's groups a
+new key, and with it every folder that the group can open. A folder shared with
+the user by name keeps its key, wrapped for the user's old one, until something
+else replaces it. So the removed device can open the keys of documents that are
+written there afterwards, if it gets hold of the ciphertext. The API ends its
+sessions, so that takes a server that gives the data away. The scenario
+[`deviceRemovalDirectShare`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalDirectShare.test.ts)
+shows it with real keys.
+
+The model has a folder `top`, shared directly with the user, and a folder `leaf`
+in it. The device `capable` may write in both, so it can give `top` a new key.
+It stands for an administrator, for another writer, and for a device that the
+user still has, if the user may write there. The device `limited` was granted
+only `leaf`.
+
+| Model action or predicate | Production seam |
+| --- | --- |
+| `RemoveDevice` | [`commitUserDeviceState`](../../../packages/api/src/services/auth/userDeviceState.ts); it cannot carry new folder keys, because the user may only read the folder |
+| `Hear` | [`sync_user_device_chain`](../../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs) verifies the user's devices; the API already names the newest key in the organization's directory ([`runStampMemberKeyEpochChangeWorkflow`](../../../packages/api/src/workflows/organizations/memberKeyEpochChange.ts)), which the client does not read yet |
+| `RekeyTop` | [`build_container_rekey_plan`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_rekey.rs), which wraps for the current key of each person ([`refresh_user_device_heads`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_kek_rotate.rs)); [`assertUserRecipientKeysCurrent`](../../../packages/api/src/workflows/containers/mutations/shared/containerKek.ts) refuses an earlier one |
+| `RekeyBeforeWrite` / `OwesRekey` | [`StaleLevels`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/stale_levels.rs) finds the folders that need a new key before a write; it compares groups and parent folders, not people |
+| `LookAtDirectGrants` | [`rotate_stale_shared_org_groups`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation.rs), which looks at the wraps of group members only |
+| `RekeyRefused` | [`KeyLookState`](../../../packages/core/crates/tearleads-engine/src/admin/key_look_schedule.rs) records the same outcome for a group, such as a member whom nothing signed vouches for |
+| `RepairLeaf` / `LeafCurrent` | [`for_wrapping`](../../../packages/core/crates/tearleads-engine/src/sync/folder_key_currency.rs) and [`assertContainerKekParentEdgesCurrent`](../../../packages/api/src/access/shared/internal/containerKekTargets.ts), as in [InaccessibleIntermediateRepair](./InaccessibleIntermediateRepair.md) |
+| `HonestReadsAvailable` | [`loadUserRecipientKeysForContainerKek`](../../../packages/api/src/workflows/containers/writerProjection/kek.ts) accepts a wrap for a key that the user had earlier |
+
+## The rule for groups does not carry over
+
+A writer gives a folder a new key before writing there if a *group's* key has
+moved on. That is safe because the change of the group carries the new folder
+keys that writers further down depend on. A device removal carries nothing.
+`WaitForRekey` is the same rule applied to people, and it bricks `limited`: it
+cannot give `top` a new key, and nobody else has to.
+
+So the new key is something a device does if it can, and never a condition:
+
+- A device that has heard of the removal and may write in the folder gives it a
+  new key first, and then writes.
+- If that is refused, it writes under the old key, as today. A hint that the
+  server makes up or withholds changes nothing else.
+- A device that may not write in the folder writes below it as today.
+- An administrator's device looks at direct grants as well as at groups. That
+  ends the exposure in folders where only devices like `limited` write.
+
+## Properties
+
+`LimitedNeverStuck` and `CapableNeverStuck` are the
+[no-bricked-device](./NoBrickedDevice.md) half. Each assumes only that the
+device's own steps are fair. `HonestReadsAvailable` says that nobody is refused
+a read because of an outdated wrap.
+
+`NoAvoidableExposure` says what is gained: whatever a removed device can open was
+written by a device that had not heard of the removal, or that could not give
+the folder a new key. `KeyLookEndsExposure` depends on another device, the
+administrator's. It bounds how long the exposure lasts, and nobody waits for it.
+It does not hold for a user whom no administrator's device can vouch for.
+
+The [configuration](./DirectGrantKeyCurrency.cfg) allows three removals and
+explores 2,364 generated and 546 distinct states.
+
+## Negative controls
+
+Each control flips one constant in
+[`protocolDirectGrantKeyCurrencyNegativeControls.ts`](../../../scripts/protocol/protocolDirectGrantKeyCurrencyNegativeControls.ts).
+The first two together are the state of `main`:
+
+- `RekeyBeforeWrite = FALSE` violates `NoAvoidableExposure`.
+- `LookAtDirectGrants = FALSE` violates `KeyLookEndsExposure`.
+- `WaitForRekey = TRUE` violates `LimitedNeverStuck`.
+- `HoldWriteAfterRefusal = TRUE` violates `CapableNeverStuck`.
+- `RefuseStaleReads = TRUE` violates `HonestReadsAvailable`.
+
+## Boundary
+
+The model abstracts signatures, ciphertext and policies. It has one user with a
+direct grant and one granted folder below it. The new key of `top` must also
+carry the folders between it and any granted folder further down, which
+[InaccessibleIntermediateRepair](./InaccessibleIntermediateRepair.md) covers. It
+assumes that `capable` hears of the newest key before the API takes the new
+folder key, so a removal that lands in between costs another attempt; an
+implementation has to bound those and then write. Content written before the
+removal is not protected by any of this.
