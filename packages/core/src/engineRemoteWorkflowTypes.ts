@@ -112,7 +112,6 @@ export type EngineRemoteContainerMutationInput =
           }
         | {
             readonly operation: "revoke";
-            readonly claimToken: string;
             readonly projection: Readonly<Record<string, unknown>>;
             readonly subjectType: string;
             readonly subjectId: string;

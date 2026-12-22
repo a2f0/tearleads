@@ -185,12 +185,8 @@ fn decode_finish_device_pairing(
 fn decode_approve_device_pairing(
     req: &RemoteAuthWorkflowRequest,
 ) -> Result<AuthWorkflowSpec, EngineProtoError> {
-    let (user_id, root_signing_public_key, root_recovery_public_key, decoded_actor) =
+    let (user_id, root_signing_public_key, root_recovery_public_key, actor) =
         decode_device_actor_identity(req)?;
-    let actor = match decoded_actor {
-        OwnedDeviceActor::EnrolledDevice => None,
-        other => Some(other),
-    };
     Ok(AuthWorkflowSpec::ApproveDevicePairing {
         pairing_id: require_opt_non_empty(req.pairing_id.as_deref(), "pairingId")?.to_owned(),
         user_id,

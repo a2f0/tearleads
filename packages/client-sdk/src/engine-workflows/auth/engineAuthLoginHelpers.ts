@@ -91,6 +91,9 @@ async function resolveDeviceEnrollmentMode(
         userId: enrolled.enrollment.userId || userId || null,
       };
     }
+    // Also for a pending enrollment that follows a removal: it takes a session to
+    // confirm its keys or send them again, and it ends as `removed` if that device
+    // was removed meanwhile.
     return allowRootFallback
       ? { mode: "root", userId: userId || null }
       : { mode: "refused" };

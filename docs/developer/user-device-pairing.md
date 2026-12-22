@@ -142,6 +142,45 @@ compares the enrollment with its checkpoint of the user's device list, and reads
 the list from the API if it has moved on. A device that is no longer in the list
 signs nothing, and its stored keys are erased.
 
+## Changing the user's devices
+
+The engine picks who signs a change to the user's devices: a new name or
+description, a removal, a new key epoch, or the approval of a pairing. It goes by
+what the install has stored about its own device
+([`sync_stored_device.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_stored_device.rs)).
+The page passes on the root key if it holds one, and has no other say.
+
+| Stored | Who signs |
+| --- | --- |
+| The device is enrolled | that device, or the root key where the [limits](user-device-state.md#limits) leave the change to it |
+| Nothing, or a first enrollment that is not finished | the root key |
+| The device was removed | nobody (`device_removed`) |
+| An enrollment after a removal that is not finished | nobody (`enrollment_required`) |
+| The record cannot be read | nobody (`device_unreadable`) |
+
+The engine then reads the device list. An enrolled device has to be active on it,
+and the root key signs nothing if the list has this install's device as removed.
+That is how an install finds out about its removal: it then erases the keys of
+the device and stops live sync. It does the same when it removes its own device,
+also one whose enrollment never got an answer. The limits are compared with the
+same list, before a change is sent, so the root key is never a second try after
+the API has refused the device.
+
+The same holds for the group keys that an install rotates after a removal, where
+an enrolled device always signs. Live sync goes by the stored record alone.
+
+An install remembers its removal until it is a device again. If the API refuses
+the next enrollment, the record says once more that the device was removed, also
+after an earlier try that got no answer. A refusal that is not about the device,
+for example of a session that has ended, leaves that try unfinished, and the
+next one goes on with its keys. Only a refused first enrollment leaves no
+record. Restoring a backup does not touch the record. It is lost with the local
+database: if the user logs out without keeping the local data, destroys the key
+pair or resets the device. After that the install counts as a new one.
+
+This is a rule for the client. The API accepts a device list that the root key
+signed from anyone who holds that key.
+
 ## Logging out
 
 A paired or recovered install's log out always destroys its local data. Its

@@ -12,7 +12,6 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {
   EngineRemoteWorkflowError,
-  generateEngineClaimToken,
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
@@ -211,7 +210,6 @@ async function revokeEngineUserContainerGrant(input: {
       revoked = await runEngineRemoteContainerMutation(env.client, {
         author: env.credentials.author,
         callerKeys: env.callerKeys,
-        claimToken: generateEngineClaimToken(),
         groupPolicies,
         operation: "revoke",
         projection: entry.projection,

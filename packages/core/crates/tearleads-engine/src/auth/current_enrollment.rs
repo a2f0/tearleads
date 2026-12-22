@@ -7,6 +7,7 @@ use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
     save_user_device_enrollment,
 };
+use tearleads_core::keying::device::progress::UserDeviceChain;
 use zeroize::Zeroizing;
 
 use super::device_chain_pins::pinned_root_keys;
@@ -22,7 +23,7 @@ use crate::sync::device_keys::RecoveredUserKeyEpochs;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use crate::sync::step_recipient_refresh::withheld;
-use crate::sync::{SyncError, f64_to_u64};
+use crate::sync::{OwnDeviceFault, SyncError, f64_to_u64};
 
 const NOT_ENROLLED: &str = "this requires an enrolled user device encryption key";
 const REMOVED: &str = "this device was removed from the user's devices";
@@ -40,7 +41,7 @@ pub(crate) fn removed_enrollment(
         return None;
     }
     let mut removed = at_head(enrollment, synced, now_iso);
-    removed.status = DeviceEnrollmentStatus::Removed;
+    removed.mark_removed(now_iso);
     Some(removed)
 }
 
@@ -53,16 +54,32 @@ pub(crate) fn device_is_active(synced: &SyncedUserDeviceChain, device_id: &str) 
         .any(|device| device.active && device.device_id == device_id)
 }
 
-/// Fails if `device_id` signs for the user but was removed. The root key signs
-/// without a device.
-pub(crate) fn require_active_signer(
-    synced: &SyncedUserDeviceChain,
-    device_id: Option<&str>,
+/// Fails if this install's own device was removed from `chain`, the newest state of
+/// its user's devices. `signing_device_id` is the enrolled device that signs, which has
+/// to be active. The root key signs without one: then the stored device counts, since
+/// an enrollment whose answer was lost can have put it on the chain.
+pub(crate) fn require_own_device<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+    signing_device_id: Option<&str>,
+    chain: &UserDeviceChain,
 ) -> Result<(), SyncError> {
-    if device_id.is_none_or(|id| device_is_active(synced, id)) {
-        return Ok(());
+    let lists = |id: &str, active: bool| {
+        let mut devices = chain.devices.iter();
+        devices.any(|device| device.active == active && device.device_id == id)
+    };
+    let was_removed = match signing_device_id {
+        Some(id) => !lists(id, true),
+        None => get_user_device_enrollment(storage, api_origin, user_id)?.is_some_and(|row| {
+            row.status == DeviceEnrollmentStatus::Removed || lists(&row.device_id, false)
+        }),
+    };
+    if was_removed {
+        let user_id = user_id.to_owned();
+        return Err(OwnDeviceFault::Removed { user_id }.into());
     }
-    Err(SyncError::protocol(REMOVED))
+    Ok(())
 }
 
 /// `enrollment` with every key epoch that the device was given, and those secrets.

@@ -332,9 +332,7 @@ pub(super) fn cited(request: &Value) -> &Value {
 fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
     let with_bob =
         json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
-    let of_bob = json!({
-        "subjectType": "user", "subjectId": BOB_ID, "claimToken": "0123456789abcdef",
-    });
+    let of_bob = json!({ "subjectType": "user", "subjectId": BOB_ID });
     for (operation, change, enrolled) in [
         ("share", &with_bob, false),
         ("share", &with_bob, true),

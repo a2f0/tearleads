@@ -7,7 +7,6 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { errorMessage as unknownErrorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
   readNonEmptyString,
@@ -18,9 +17,8 @@ import {
 import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import { mapDeviceDescriptorInput } from "./engineAuthSessionHelpers";
 import {
-  extractApprovedRootIdentity,
+  offerDeviceActor,
   parseEngineDeviceDescriptor,
-  resolveMutationActor,
   resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
 import {
@@ -40,12 +38,6 @@ export {
   regenerateEngineTwoFactorRecoveryCodes,
   subscribeEngineTwoFactorStatus,
 } from "./engineTwoFactorWorkflow";
-export {
-  extractApprovedRootIdentity,
-  parseEngineDeviceDescriptor,
-  resolveMutationActor,
-  resolveRootPublicKeys,
-};
 
 type UserDeviceList = Awaited<ReturnType<Tearleads["devices"]["list"]>>;
 type RenameDeviceOutcome = Awaited<ReturnType<Tearleads["devices"]["rename"]>>;
@@ -101,32 +93,6 @@ interface DeviceMutationCredentials {
   readonly userId: string;
 }
 
-async function resolvePreferredDeviceActor(
-  client: EngineClient,
-  tearleads: Tearleads,
-  apiBaseUrl?: string | undefined,
-  explicitUserId?: string | null | undefined,
-): Promise<EngineRemoteDeviceActorInput> {
-  const userId = explicitUserId ?? tearleads.session.userId;
-  const trustDomain = apiBaseUrl ? resolveCanonicalApiOrigin(apiBaseUrl) : null;
-  if (userId && trustDomain) {
-    const enrolled = await client
-      .dispatch({
-        identityTrustDomain: trustDomain,
-        method: "getDeviceEnrollment",
-        userId,
-      })
-      .catch(() => null);
-    if (
-      enrolled?.kind === "deviceEnrollment" &&
-      enrolled.enrollment?.status === "enrolled"
-    ) {
-      return { kind: "enrolledDevice" };
-    }
-  }
-  return resolveMutationActor(tearleads.identity) ?? { kind: "enrolledDevice" };
-}
-
 async function runDeviceMutation<TSuccess>(
   client: EngineClient,
   tearleads: Tearleads,
@@ -134,7 +100,6 @@ async function runDeviceMutation<TSuccess>(
     creds: DeviceMutationCredentials,
   ) => EngineRemoteAuthWorkflowInput,
   onSuccess: (data: Readonly<Record<string, unknown>>) => TSuccess,
-  apiBaseUrl?: string | undefined,
 ): Promise<
   | TSuccess
   | { readonly status: "not_active" }
@@ -152,16 +117,11 @@ async function runDeviceMutation<TSuccess>(
       status: "unavailable",
     };
   }
-  const actor = await resolvePreferredDeviceActor(
-    client,
-    tearleads,
-    apiBaseUrl,
-  );
   try {
     const data = await runEngineRemoteAuthWorkflow(
       client,
       buildInput({
-        actor,
+        actor: offerDeviceActor(tearleads.identity),
         rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
         rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
         userId,
@@ -186,7 +146,6 @@ export function renameEngineDevice(
   tearleads: Tearleads,
   deviceId: string,
   label: string | null,
-  apiBaseUrl?: string | undefined,
 ): Promise<RenameDeviceOutcome> {
   return runDeviceMutation(
     client,
@@ -198,7 +157,6 @@ export function renameEngineDevice(
       targetDeviceId: deviceId,
     }),
     () => ({ label, status: "renamed" as const }),
-    apiBaseUrl,
   );
 }
 
@@ -207,7 +165,6 @@ export function updateEngineDeviceDescriptor(
   tearleads: Tearleads,
   deviceId: string,
   descriptor: UserDeviceDescriptor | null,
-  apiBaseUrl?: string | undefined,
 ): Promise<UpdateDeviceDescriptorOutcome> {
   return runDeviceMutation(
     client,
@@ -219,12 +176,10 @@ export function updateEngineDeviceDescriptor(
       targetDeviceId: deviceId,
     }),
     () => ({ descriptor, status: "updated" as const }),
-    apiBaseUrl,
   );
 }
 
 interface KeyRotationOptions {
-  readonly apiBaseUrl?: string | undefined;
   readonly includeAllMembers?: boolean | undefined;
   readonly organizationId?: string | null | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -245,16 +200,10 @@ async function runKeyRotation(
   if (!userId || !organizationId || !rootPub) {
     return {};
   }
-  const actor = await resolvePreferredDeviceActor(
-    client,
-    tearleads,
-    options?.apiBaseUrl,
-    userId,
-  );
   return runEngineRemoteOrgWorkflow(
     client,
     {
-      actor,
+      actor: offerDeviceActor(tearleads.identity),
       ...(includeAllMembers ? { includeAllMembers } : {}),
       operation: "flushPersonalOrgRotation",
       organizationId,
@@ -319,7 +268,6 @@ export async function removeEngineDevice(
   client: EngineClient,
   tearleads: Tearleads,
   deviceId: string,
-  apiBaseUrl?: string | undefined,
 ): Promise<RemoveDeviceOutcome> {
   const outcome = await runDeviceMutation(
     client,
@@ -337,7 +285,6 @@ export async function removeEngineDevice(
       }
       return { status: "removed" as const, thisInstall };
     },
-    apiBaseUrl,
   );
   if (
     outcome.status === "removed" &&
@@ -347,7 +294,6 @@ export async function removeEngineDevice(
     const personalOrgRotated = await flushEnginePersonalOrgRotation(
       client,
       tearleads,
-      { apiBaseUrl },
     ).catch(() => false);
     reportDeviceRemoval(client, { personalOrgRotated });
     return { ...outcome, personalOrgRotated };

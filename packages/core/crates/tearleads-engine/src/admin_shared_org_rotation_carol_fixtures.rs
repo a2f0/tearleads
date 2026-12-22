@@ -144,6 +144,7 @@ impl CarolWithTwoDevices {
                 device_id: &device_id,
                 signing_secret_key: &signing_key,
                 encapsulation_secret_key: &decryption_key,
+                root_key: None,
             },
             &phone_id,
             NOW_ISO,

@@ -33,7 +33,6 @@ export {
 export {
   extractApprovedRootIdentity,
   parseEngineDeviceDescriptor,
-  resolveMutationActor,
   resolveRootPublicKeys,
 } from "./auth/engineDeviceIdentityHelpers";
 export {

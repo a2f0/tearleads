@@ -5,7 +5,6 @@ import { removeEngineDevice } from "./engineDevicesAndTwoFactor";
 import { getGroupKeyRefusals } from "./engineGroupKeyRefusals";
 import {
   ALICE,
-  API_BASE_URL,
   CONNECTED,
   cleanUp,
   cleanups,
@@ -147,7 +146,7 @@ describe("shared organizations", () => {
     await until(() => engine.rotations().length === 1);
     await settle();
     expect(
-      await removeEngineDevice(engine.client, tearleads, "phone", API_BASE_URL),
+      await removeEngineDevice(engine.client, tearleads, "phone"),
     ).toMatchObject({ personalOrgRotated: true });
     await until(() => engine.rotations().length === 3);
     expect(engine.rotations()).toEqual([TEAM, PERSONAL, TEAM]);

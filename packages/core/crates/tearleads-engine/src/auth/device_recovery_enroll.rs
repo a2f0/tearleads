@@ -410,8 +410,7 @@ fn persist_pending_recovery_row<S: StoragePort + ?Sized>(
             || remove_device_ids.iter().any(|id| id == &prev.device_id);
         if being_replaced {
             let mut scrubbed = prev.clone();
-            scrubbed.status = DeviceEnrollmentStatus::Removed;
-            now_iso.clone_into(&mut scrubbed.updated_at);
+            scrubbed.mark_removed(now_iso);
             let _ = save_user_device_enrollment(storage, &scrubbed, false)?;
         }
     }

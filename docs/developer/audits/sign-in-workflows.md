@@ -47,14 +47,13 @@ zero afterwards.
 
 | Secret | Sent with | Built in |
 | --- | --- | --- |
-| Both root key pairs | `register`, `enrollDevice` | `buildRootKeysFromIdentity` ([`engineAuthSessionHelpers.ts:83`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)), `resolveMutationActor` ([`engineDeviceIdentityHelpers.ts:56`](../../../packages/client-sdk/src/engine-workflows/auth/engineDeviceIdentityHelpers.ts)) |
-| Both root key pairs | `renameDevice`, `updateDeviceDescriptor`, `removeDevice` and the rotation after it, whenever the identity holds them, even on an enrolled install. The SDK looks for the enrolled device only when it gets `apiBaseUrl`, and the app passes none ([`useDevicesSectionActions.ts:84`](../../../packages/app/src/mini-apps/identity-manager/devices/useDevicesSectionActions.ts)) | `resolvePreferredDeviceActor` (`engineDevicesAndTwoFactor.ts:98`) |
-| Both root key pairs | `approveDevicePairing`, whenever the identity holds them, even on an enrolled install | `enginePairingAndDevices.ts:330` |
+| Both root key pairs | `register`, `enrollDevice` | `buildRootKeysFromIdentity` ([`engineAuthSessionHelpers.ts:83`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)) |
+| Both root key pairs | `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing` and the group rotations, whenever the identity holds them, even on an enrolled install. The engine uses them only where no device was ever enrolled, or past the limits of the device list ([who signs](../user-device-pairing.md#changing-the-users-devices)) | `offerDeviceActor` ([`engineDeviceIdentityHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineDeviceIdentityHelpers.ts)) |
 | Root signing key | `login` while the install is not enrolled | [`engineAuthLoginHelpers.ts:182`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts) |
 | Root signing key | `twoFactorSetup`, `twoFactorEnable`, always | [`engineTwoFactorWorkflow.ts:170` and `:214`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) |
 | Root recovery key | `listDevices`, whenever the identity holds it, even on an enrolled install | [`engineDevicesAndTwoFactor.ts:70`](../../../packages/client-sdk/src/engine-workflows/auth/engineDevicesAndTwoFactor.ts) |
 | Seed phrase | `recoverWithSeedPhrase` | `enginePairingAndDevices.ts:378` |
-| Root signing key | Outside the two folders: `syncInstallCredentials` while the install is not enrolled, and organization changes always | `resolveSignerMaterial` ([`engineLiveSyncCredentials.ts:89`](../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)) |
+| Root signing key | Outside the two folders: `syncInstallCredentials` while the install is not enrolled (the engine refuses it after a removal), and organization changes always | `resolveSignerMaterial` ([`engineLiveSyncCredentials.ts:89`](../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)) |
 | Root recovery key | Outside the two folders: `syncInstallCredentials` and organization changes, whenever the identity holds it | `resolveEncryptionSecretKeys` (`engineLiveSyncCredentials.ts:128`) |
 
 These do come back to the page: the session token, the remembered two-factor
@@ -250,13 +249,11 @@ files" are `remote.proto`, `remote_operations.rs`, `workflow-policies.json` and
 changing too.
 
 1. **Start the rotations again** (done, for shared organizations with a daily
-   look). Send both operations from the SDK after an authenticated sync start and
-   after a membership refresh, with the enrolled device as the actor, so no
-   secret leaves the page. That needs `apiBaseUrl` in each call, or the SDK falls
-   back to the root keys. Delete the harness's own calls in the same PR, so that
-   the scenarios fail without the fix. Add the restart case for the install that
-   removed the device, and a recovery that removes the others. Changes
-   `engine-workflows/auth`, its callers and the
+   look). Send both operations from the SDK after an authenticated sync start
+   and after a membership refresh. Delete the harness's own calls in the same
+   PR, so that the scenarios fail without the fix. Add the restart case for the
+   install that removed the device, and a recovery that removes the others.
+   Changes `engine-workflows/auth`, its callers and the
    [scenarios](../../../packages/bob-and-alice/), and none of the shared files.
    Step 8 moves the trigger into the engine.
 2. **Sign organization changes with the device key.** Done, see
@@ -264,10 +261,9 @@ changing too.
 3. **Refuse an empty chain** in enrollment and recovery. Done (B7c).
 4. **Document the fresh-install limit** for a user's own devices. Done (B7c).
 5. **Drop the second derivation in recovery.** Pass `rootIdentity` through. SDK
-   only. In a second PR, make every device change use the enrolled device when
-   there is one: pass `apiBaseUrl` from the three callers in the app, do the same
-   lookup for `approveDevicePairing`, and test that an enrolled install with root
-   keys sends `enrolledDevice`.
+   only. The second PR of this step is done: every device change uses the
+   enrolled device when there is one, and no root key after a removal. The engine
+   [decides that](../user-device-pairing.md#changing-the-users-devices).
 6. **Drop the second bundle check**, and let `importVerifiedUser` return the
    bundle fingerprint for a new link. Its answer is JSON, so `remote.proto` stays
    as it is. The cached identities must carry the fingerprint too, and a link to

@@ -366,7 +366,7 @@ workflow families:
   `replay_diverged_outcome_unknown` with `serverMayHaveCommitted: true` if a
   mutating request already succeeded or returned an ambiguous status), and
   redact secret outputs (`secret`, `otpauthUri`, `recoveryCodes`,
-  `deviceToken`, `containerKekBase64`, `metadataDocumentDekBase64`) from
+  `deviceToken`) from
   broadcast `syncStatus.lastWorkflowResult` for one-shot retrieval via
   `takeRemoteWorkflowResult`, requiring an initiator-supplied `claimToken` nonce
   (16–256 chars, verified in constant time) up front on every secret-returning

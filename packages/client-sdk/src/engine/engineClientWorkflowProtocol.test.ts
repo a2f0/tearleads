@@ -180,7 +180,6 @@ describe("EngineClient workflow read-only classification and worker protocol val
             signerUserId: "u-1",
           },
           callerKeys: {},
-          claimToken: "initiator-nonce-0123456789abcdef",
           operation: "revoke",
         },
         method: "remoteContainerMutation",
@@ -280,11 +279,6 @@ describe("EngineClient workflow read-only classification and worker protocol val
         id: 15,
         input: { claimToken: "short", operation: "listSessions" },
         method: "remoteAuthWorkflow",
-      },
-      {
-        id: 16,
-        input: { operation: "revoke" },
-        method: "remoteContainerMutation",
       },
       {
         id: 17,

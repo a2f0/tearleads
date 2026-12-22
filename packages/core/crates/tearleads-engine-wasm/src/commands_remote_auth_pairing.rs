@@ -4,14 +4,9 @@
 //! `approveDevicePairing`).
 
 use serde_json::Value;
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, get_user_device_enrollment,
-};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_engine::auth::device_enrollment::decode_enrollment_keys;
-use tearleads_engine::auth::device_management::DeviceMutationActor;
 use tearleads_engine::auth::device_pairing::{
     DevicePairingPollOutcome, InitiatorPairingSession, InitiatorPairingState,
     approve_device_pairing, cancel_device_pairing, finish_device_pairing, inspect_device_pairing,
@@ -39,6 +34,7 @@ use crate::commands_remote_auth_parse::{parse_descriptor, parse_device_actor};
 use crate::host_bridge::EngineHostCallbacks;
 #[cfg(test)]
 use crate::remote_tape::{opt_bool_tri, req_b64_bytes};
+use crate::sync_stored_device::DeviceChangeSigner;
 
 #[cfg(test)]
 #[inline(never)]
@@ -74,26 +70,14 @@ pub(crate) fn parse_pairing_spec(
         "inspectDevicePairing" => Ok(AuthWorkflowSpec::InspectDevicePairing {
             pairing_token: Zeroizing::new(req_str(params, "pairingToken")?.to_owned()),
         }),
-        "approveDevicePairing" => {
-            let actor = if params
-                .get("actor")
-                .and_then(|a| a.get("kind"))
-                .and_then(Value::as_str)
-                == Some("enrolledDevice")
-            {
-                None
-            } else {
-                Some(parse_device_actor(params)?)
-            };
-            Ok(AuthWorkflowSpec::ApproveDevicePairing {
-                pairing_id: req_str(params, "pairingId")?.to_owned(),
-                user_id: req_str(params, "userId")?.to_owned(),
-                root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-                root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-                actor,
-                label: opt_str(params, "label")?.map(str::to_owned),
-            })
-        }
+        "approveDevicePairing" => Ok(AuthWorkflowSpec::ApproveDevicePairing {
+            pairing_id: req_str(params, "pairingId")?.to_owned(),
+            user_id: req_str(params, "userId")?.to_owned(),
+            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
+            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
+            actor: parse_device_actor(params)?,
+            label: opt_str(params, "label")?.map(str::to_owned),
+        }),
         other => Err((
             "invalid_params",
             format!("unknown device pairing operation '{other}'"),
@@ -169,7 +153,7 @@ pub(crate) fn execute_device_pairing<H: EngineHostCallbacks>(
             user_id,
             root_signing_public_key,
             root_recovery_public_key,
-            actor.as_ref(),
+            actor,
             label.as_deref(),
         ),
         _ => Err(SyncError::Protocol(
@@ -414,7 +398,7 @@ fn exec_approve_pairing<H: EngineHostCallbacks>(
     user_id: &str,
     root_signing_public_key: &[u8],
     root_recovery_public_key: &[u8],
-    actor: Option<&OwnedDeviceActor>,
+    actor: &OwnedDeviceActor,
     label: Option<&str>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let candidate = scratch
@@ -426,39 +410,7 @@ fn exec_approve_pairing<H: EngineHostCallbacks>(
                 "no inspected pairing candidate '{pairing_id}'; call inspectDevicePairing first"
             ))
         })?;
-    let enrolled_actor_owned: Option<OwnedDeviceActor> = if actor.is_none() {
-        let row =
-            get_user_device_enrollment(ctx.storage, api_origin, user_id)?.ok_or_else(|| {
-                SyncError::Protocol("no active enrolled device found to approve pairing".to_owned())
-            })?;
-        if row.status != DeviceEnrollmentStatus::Enrolled {
-            return Err(SyncError::Protocol(format!(
-                "local device enrollment is not active (status={})",
-                row.status.as_str()
-            )));
-        }
-        let keys = decode_enrollment_keys(&row)?;
-        Some(OwnedDeviceActor::Device {
-            device_id: keys.device_id,
-            signing_secret_key: keys.signing_secret_key,
-            encapsulation_secret_key: keys.encapsulation_secret_key,
-        })
-    } else {
-        None
-    };
-    let borrowed_actor: DeviceMutationActor<'_> = match (
-        actor.and_then(OwnedDeviceActor::borrow),
-        enrolled_actor_owned
-            .as_ref()
-            .and_then(OwnedDeviceActor::borrow),
-    ) {
-        (Some(a), _) | (None, Some(a)) => a,
-        (None, None) => {
-            return Err(SyncError::Protocol(
-                "missing pairing approver actor".to_owned(),
-            ));
-        }
-    };
+    let signer = DeviceChangeSigner::pick(ctx.storage, api_origin, user_id, actor)?;
     let outcome = approve_device_pairing(
         ctx.storage,
         ctx.client,
@@ -467,7 +419,7 @@ fn exec_approve_pairing<H: EngineHostCallbacks>(
         user_id,
         root_signing_public_key,
         root_recovery_public_key,
-        borrowed_actor,
+        signer.actor(),
         &candidate,
         label,
         ctx.now_iso,

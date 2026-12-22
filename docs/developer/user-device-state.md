@@ -401,12 +401,12 @@ against the checkpoint the install holds:
 
 - `list()`, `rename(deviceId, label)`, and `remove(deviceId)` inspect active
   devices, update sealed labels, and revoke a device (advancing the key epoch
-  and retrying on commit races).
+  and retrying on commit races). See
+  [who signs](user-device-pairing.md#changing-the-users-devices).
 - `startPairing()`, `inspectPairing()`, `approvePairing()`, `pollPairing()`,
   `finishPairing()`, `cancelPairing()`, and `recoverWithSeedPhrase()` handle
-  seedless public-key pairing and explicit cold recovery (see
-  [user-device-pairing.md](user-device-pairing.md) and
-  [user-device-descriptors.md](user-device-descriptors.md)).
+  seedless public-key [pairing](user-device-pairing.md) and explicit cold
+  recovery (see also [descriptors](user-device-descriptors.md)).
 
 After the commit the remover stores the new epoch's secret and head, or forgets
 its keys if it removed itself; seedless paired/recovered log out likewise tries
@@ -491,10 +491,10 @@ To prevent a compromised active device from exhausting those caps and locking
 out root recovery ([#3619](https://github.com/a2f0/tearleads/issues/3619)),
 device-signed transitions stop at lower soft caps (7168 states, 896 lifetime
 devices, and 3584 key epochs), reserving 1024 states, 128 lifetime devices,
-and 512 key epochs exclusively for root-signed states. Once a chain enters
-root-reserved headroom, active seedless devices continue signing in and
-syncing, while pairing, removal, or recovery beyond those caps requires the
-recovery phrase. Rate limits and all enforced device-chain bounds are
-summarized in [hard limits](../limits-hard.md#user-device-chains).
-History-preserving chain compaction for returning to unbounded device-signed
-management is tracked in [#3621](https://github.com/a2f0/tearleads/issues/3621).
+and 512 key epochs exclusively for root-signed states. Past those caps, active
+seedless devices continue signing in and syncing, while any change of the chain
+needs the recovery phrase. An active device that holds the root key
+[signs with it there](user-device-pairing.md#changing-the-users-devices). All
+bounds are in [hard limits](../limits-hard.md#user-device-chains). Chain
+compaction to return to unbounded device-signed management is tracked in
+[#3621](https://github.com/a2f0/tearleads/issues/3621).
