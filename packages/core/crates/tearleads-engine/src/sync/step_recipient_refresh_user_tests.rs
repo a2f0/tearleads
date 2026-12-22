@@ -37,7 +37,9 @@ use super::step_projection_checkpoints::accept_container_projection;
 use super::step_recipient_refresh_fixtures::{
     CLOCK, Folder, repair, repair_held_folder, repair_while, stop,
 };
-use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
+use super::step_recipient_refresh_tests::{
+    asks_below, asks_for, needs_a_key_below, needs_a_key_for,
+};
 use super::step_repair_stale_tests::lane_of;
 
 /// What the server says of Dana's devices before and after one was removed.
@@ -303,7 +305,7 @@ fn a_folder_that_changes_while_a_user_is_read_still_gets_a_key_for_them() {
         };
         let another_lane = another_lane_reads(&changed, &has_changed, &alice);
         let storage = &mut org.storage;
-        let done = repair_held_folder((&mut lane, storage), &folder, reads, another_lane);
+        let done = repair_held_folder((&mut lane, storage), &folder, reads, stop, another_lane);
         let label = format!("{unread:?}: {:?}", done.result);
         // The held copy is read again first, and then the changed folder.
         assert!(folder_reads.get() >= 2, "{label}");
@@ -325,17 +327,19 @@ fn a_folder_that_changes_while_a_user_is_read_still_gets_a_key_for_them() {
     }
 }
 
-/// Dana's folder could get a key for her newer one. While her devices are read, another lane
-/// reads that the folder below is shared with Erin now, who cannot be verified. That folder
-/// could not follow, and nobody could write in it, so Dana's keeps its key.
+/// Dana's folder could get a key for her newer one, for which the server wants one of the
+/// folder beside as well. While her devices or that folder are read, another lane reads that
+/// the folder below is shared with Erin now, who cannot be verified. That folder could not
+/// follow, and nobody could write in it, so Dana's keeps its key.
 #[test]
-fn a_folder_below_that_changes_while_a_user_is_read_is_looked_at_again() {
-    for erin_joins in [false, true] {
+fn a_folder_below_that_changes_during_a_repair_is_looked_at_again() {
+    for (changes_with, writes) in [("", 2), ("devices", 0), ("beside", 1)] {
         let dana = build_device_chain_fixture();
         let mut org = Organization::new();
         let (alice, mut lane) = lane_with_the_newer_key_of(&dana, &mut org);
         let above = shared_with(&dana, &alice).current;
         let below = folder_in(&mut SplitMixRng(9), &above, "ctr-below", &alice);
+        let beside = folder_in(&mut SplitMixRng(10), &above, "ctr-beside", &alice);
         let erin = UserActor::new(&mut TestRng(61), "org-1", "erin", "dev-e");
         let rng = &mut SplitMixRng(12);
         let (changed, _) = share_container_at(rng, &below, &alice, &erin, "read", SIGNED_AT);
@@ -346,21 +350,33 @@ fn a_folder_below_that_changes_while_a_user_is_read_is_looked_at_again() {
                 .url
                 .ends_with("/containers/writer-projections/query")
             {
+                if asks_for("ctr-beside", request) {
+                    has_changed.set(changes_with == "beside");
+                    return Some(encode_container_query_response(&[&beside]));
+                }
                 let shown = if has_changed.get() { &changed } else { &below };
                 let folder = if asks_below(request) { shown } else { &above };
                 return Some(encode_container_query_response(&[folder]));
             }
-            if !request.url.contains(dana.user_id) {
+            if request.body.is_empty() && !request.url.contains(dana.user_id) {
                 return Some(json_resp(404, &json!({ "error": "unknown" })));
             }
-            has_changed.set(erin_joins);
-            answer(&dana, true, request)
+            let devices = answer(&dana, true, request)?;
+            has_changed.set(changes_with == "devices");
+            Some(devices)
         };
         let another_lane = another_lane_reads(&changed, &has_changed, &alice);
         let storage = &mut org.storage;
-        let done = repair_held_folder((&mut lane, storage), &below, reads, another_lane);
-        let label = format!("Erin joins: {erin_joins}: {:?}", done.result);
+        let answer_write = |body: &Value| needs_a_key_for("ctr-beside", body);
+        let done = repair_held_folder(
+            (&mut lane, storage),
+            &below,
+            reads,
+            answer_write,
+            another_lane,
+        );
+        let label = format!("changes with {changes_with:?}: {:?}", done.result);
         assert!(done.result.is_ok(), "{label}");
-        assert_eq!(done.writes.len(), usize::from(!erin_joins), "{label}");
+        assert_eq!(done.writes.len(), writes, "{label}");
     }
 }

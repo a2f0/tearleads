@@ -17,7 +17,7 @@ use crate::sync_container_query_helpers::{
 };
 use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
 
-use super::{CLOCK, Repaired, stop};
+use super::{CLOCK, Repaired};
 
 /// Runs `lane`'s repair of `folder`. `reads` answers a request for a user or a
 /// group, and `answer` every write.
@@ -60,17 +60,18 @@ pub(in crate::sync) fn repair_document_while(
     repair_step_while(lane, storage, step, folder, reads, answer, meanwhile)
 }
 
-/// The repair of a `folder` that this device holds. The server takes no write.
+/// [`repair_while`] for a `folder` that this device holds.
 pub(in crate::sync) fn repair_held_folder(
     (lane, storage): (&mut DefaultSyncLaneExecutor, &mut NativeSqliteConnection),
     folder: &Value,
     reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
+    answer: impl FnMut(&Value) -> HttpResponse,
     meanwhile: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
 ) -> Repaired {
     let id = folder["containerId"].as_str().unwrap().to_owned();
     let step = RepairDocumentAncestorsStep::of_folder(id, folder.clone());
     let step = (step, &Value::Null);
-    repair_step_while(lane, storage, step, folder, reads, stop, meanwhile)
+    repair_step_while(lane, storage, step, folder, reads, answer, meanwhile)
 }
 
 fn repair_step_while(

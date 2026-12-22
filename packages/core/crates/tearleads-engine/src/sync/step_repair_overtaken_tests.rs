@@ -184,7 +184,16 @@ fn a_group_may_be_overtaken_after_a_write_that_carries_a_folder() {
 /// be written, also if the folder cannot be read.
 #[test]
 fn a_group_that_is_overtaken_stops_a_repair_for_somebodys_key() {
-    for (changes, is_busy) in [(false, false), (true, false), (false, true), (true, true)] {
+    // Which state of the group the server shows if it changes, whether the folder can be read,
+    // and how many keys are sent.
+    for (changes, is_busy, writes) in [
+        (None, false, 1),
+        (None, true, 0),
+        (Some(BEFORE), false, 0),
+        (Some(BEFORE), true, 0),
+        (Some(AFTER), false, 1),
+        (Some(AFTER), true, 1),
+    ] {
         let mut team = Team::new();
         let dana = build_device_chain_fixture();
         pin_fixture_root_identity(&mut team.here.storage, &dana);
@@ -202,23 +211,30 @@ fn a_group_that_is_overtaken_stops_a_repair_for_somebodys_key() {
         let (folder, _) = share_container_to(rng, &folder, &team.alice, &recipient, SIGNED_AT);
         let document = team.document_in(&folder);
 
-        let was_read = Cell::new(false);
+        let (was_read, was_busy) = (Cell::new(false), Cell::new(!is_busy));
         let reads = |request: &HttpRequest| {
             let is_folder = request
                 .url
                 .ends_with("/containers/writer-projections/query");
             was_read.set(was_read.get() || is_folder);
-            if is_folder && is_busy {
+            if is_folder && !was_busy.replace(true) {
                 return Some(json_resp(503, &json!({ "error": "busy" })));
             }
-            policy_answer(&team.served[BEFORE], request)
+            policy_answer(&team.served[changes.unwrap_or(BEFORE)], request)
         };
+        let newer = &team.states[AFTER];
+        let newer_version = i64::try_from(newer.version).unwrap();
         let meanwhile = |storage: &mut NativeSqliteConnection,
                          lane: &mut DefaultSyncLaneExecutor| {
-            if changes && was_read.take() {
-                let hash = "f".repeat(64);
+            if changes.is_some() && was_read.take() {
                 advance_principal_policy_checkpoint(
-                    storage, "group", TEAM, ORG, 5, &hash, SIGNED_AT,
+                    storage,
+                    "group",
+                    TEAM,
+                    ORG,
+                    newer_version,
+                    &newer.state_hash,
+                    SIGNED_AT,
                 )
                 .unwrap();
                 lane.note_trust_commit();
@@ -236,10 +252,12 @@ fn a_group_that_is_overtaken_stops_a_repair_for_somebodys_key() {
             refuse,
             meanwhile,
         );
-        let label = format!("changes: {changes}, busy: {is_busy}: {:?}", done.result);
-        let has_asked = !changes && !is_busy;
-        assert_eq!(done.group_reads() > 0, changes, "{label}");
-        assert_eq!(done.writes.len(), usize::from(has_asked), "{label}");
-        assert_eq!(done.result.is_err(), changes, "{label}");
+        let label = format!("changes: {changes:?}, busy: {is_busy}: {:?}", done.result);
+        assert_eq!(done.group_reads() > 0, changes.is_some(), "{label}");
+        assert_eq!(done.writes.len(), writes, "{label}");
+        assert_eq!(done.result.is_err(), changes.is_some(), "{label}");
+        if changes == Some(AFTER) {
+            assert_eq!(done.cited(), [newer.version], "{label}");
+        }
     }
 }
