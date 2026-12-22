@@ -40,8 +40,8 @@ Cryptography is abstracted: a verified head is the server's placement, and the
 SDK refuses a head that fails verification before either branch. A remote
 move between acceptance and the result is allowed, so a settled intent can
 briefly disagree with the server until hydration reconciles it, as production
-does. The model does not cover depth refusal
-([`revert_structural_move_refusal`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs)),
+does. The model does not cover a refusal for depth or a circle
+([`revert_structural_move_refusal`](../../../packages/core/crates/tearleads-engine/src/sync/reverted_moves.rs)),
 carried descendant rekeys, or recitation; adoption skips the recitation an
 accepted move schedules, which is best-effort and carries no correctness
 dependency.

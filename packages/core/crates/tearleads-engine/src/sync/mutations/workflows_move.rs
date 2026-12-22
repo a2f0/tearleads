@@ -12,7 +12,9 @@ use super::super::signed_places::assert_signed_child_place_is_known;
 use super::super::{SyncError, validate_path_segment};
 use super::ancestor_repair::{fetch_single_container_projection, projection_for_wrapping};
 use super::plan_helpers::read_projection_leaf;
-use super::plan_move_recite::{AppliedContainerMove, MovePlanOutcome, build_container_move_plan};
+use super::plan_move_recite::{
+    AppliedContainerMove, MovePlanOutcome, assert_move_is_not_circular, build_container_move_plan,
+};
 use super::stale_levels::StaleLevels;
 use super::workflows::{
     ContainerMutationContext, RotatedContainerResult, finish_rotation_workflow,
@@ -137,15 +139,19 @@ where
             && read_projection_leaf(src)?.parent_id
                 == Some(read_projection_leaf(dst)?.container_id))
     };
+    // No answer of the user about the folder's place would make a circle possible.
+    let check_place = |storage: &mut S, src: &Value, dst: &Value| -> Result<(), SyncError> {
+        let leaf = read_projection_leaf(src)?;
+        assert_move_is_not_circular(&leaf, &read_projection_leaf(dst)?)?;
+        if !check_child_place {
+            return Ok(());
+        }
+        let user_id = &ctx.author.signer_user_id;
+        assert_signed_child_place_is_known(storage, user_id, leaf.container_id, dst)
+    };
     let is_applied = applied_check(&source_projection, &dest_projection)?;
-    if !is_applied && check_child_place {
-        let cid = read_projection_leaf(&source_projection)?.container_id;
-        assert_signed_child_place_is_known(
-            storage,
-            &ctx.author.signer_user_id,
-            cid,
-            &dest_projection,
-        )?;
+    if !is_applied {
+        check_place(storage, &source_projection, &dest_projection)?;
     }
     if !is_applied
         && let Some(renewed) = projection_for_wrapping(
@@ -194,14 +200,8 @@ where
         dest_projection = refreshed;
     }
     let (source_projection, dest_projection) = (&*source_projection, &*dest_projection);
-    if check_child_place && !applied_check(source_projection, dest_projection)? {
-        let cid = read_projection_leaf(source_projection)?.container_id;
-        assert_signed_child_place_is_known(
-            storage,
-            &ctx.author.signer_user_id,
-            cid,
-            dest_projection,
-        )?;
+    if !applied_check(source_projection, dest_projection)? {
+        check_place(storage, source_projection, dest_projection)?;
     }
     let checkpoints = ctx.load_checkpoints(storage)?;
     let outcome = build_container_move_plan(

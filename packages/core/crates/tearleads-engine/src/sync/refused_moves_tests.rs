@@ -35,7 +35,7 @@ use super::projections_wire::HeldProjectionCitations;
 use super::step_projection_checkpoints::accept_container_projection;
 use super::step_repair_stale_tests::lane_of;
 
-fn move_intent(world: &mut World) -> LocalIntentRecord {
+pub(super) fn move_intent(world: &mut World) -> LocalIntentRecord {
     get_local_intent(&mut world.db, LocalIntentLane::ContainerMove, "ctr-child")
         .unwrap()
         .unwrap()
@@ -63,7 +63,7 @@ fn park_move(
     move_intent(world)
 }
 
-fn replay_with<F>(
+pub(super) fn replay_with<F>(
     world: &mut World,
     exec: &mut DefaultSyncLaneExecutor,
     intent: &LocalIntentRecord,
@@ -88,7 +88,7 @@ where
     )
 }
 
-fn replay_once(
+pub(super) fn replay_once(
     world: &mut World,
     exec: &mut DefaultSyncLaneExecutor,
     intent: &LocalIntentRecord,
@@ -103,7 +103,7 @@ fn replay_once(
     .unwrap()
 }
 
-fn seed_moved_child(world: &mut World, root: &str, dest: &str, seed: u8) {
+pub(super) fn seed_moved_child(world: &mut World, root: &str, dest: &str, seed: u8) {
     seed_container(&mut world.db, root, "org-1", None, true);
     seed_container(&mut world.db, "ctr-child", "org-1", Some(root), false);
     seed_container(&mut world.db, dest, "org-1", Some(root), false);

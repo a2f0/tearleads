@@ -66,7 +66,8 @@ pub struct ContainerRecitePlan {
 ///
 /// # Errors
 /// Returns [`SyncError::ContainerPathTooDeep`] if depth limit would be exceeded,
-/// [`SyncError::Keying`] on cycle/root/system/cross-org move, or [`SyncError`] on
+/// [`SyncError::ContainerMoveCycle`] on a move into the folder itself,
+/// [`SyncError::Keying`] on root/system/cross-org move, or [`SyncError`] on
 /// access/unwrap/signing failure.
 pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
@@ -279,6 +280,23 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
     })
 }
 
+/// Refuses to move a folder into itself or a folder inside it.
+pub(super) fn assert_move_is_not_circular(
+    leaf: &super::plan_helpers::ProjectionLeaf<'_>,
+    dest: &super::plan_helpers::ProjectionLeaf<'_>,
+) -> Result<(), SyncError> {
+    let is_inside = dest.path.iter().any(|b| {
+        b.get("state")
+            .and_then(|s| s.get("containerId"))
+            .and_then(Value::as_str)
+            == Some(leaf.container_id)
+    });
+    if is_inside {
+        return Err(SyncError::ContainerMoveCycle);
+    }
+    Ok(())
+}
+
 fn validate_move_invariants(
     leaf: &super::plan_helpers::ProjectionLeaf<'_>,
     dest: &super::plan_helpers::ProjectionLeaf<'_>,
@@ -298,18 +316,7 @@ fn validate_move_invariants(
             "container.move destination parent must belong to the same organization",
         )));
     }
-    if dest.path.iter().any(|b| {
-        b.get("state")
-            .and_then(|s| s.get("containerId"))
-            .and_then(Value::as_str)
-            == Some(leaf.container_id)
-    }) {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::ObjectMismatch,
-            "container.move destination parent cannot be the moved container or its descendant",
-        )));
-    }
-    Ok(())
+    assert_move_is_not_circular(leaf, dest)
 }
 
 fn collect_path_pins(path: &[Value]) -> Result<Vec<(String, String, u64, String)>, SyncError> {
