@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import type { DocumentStore } from "@tearleads/client-sdk";
 import { readDocument } from "./documentReads";
 import { expectAccess } from "./expectations";
 import { reportOldText } from "./oldTextReport";
@@ -41,11 +40,21 @@ test("a device that shows an old text says how the right one can be had", async 
       ...store.getSnapshot(),
       text: ++reads > 3 ? "draft 1" : "draft 0",
     }),
-  } as DocumentStore;
+  };
   expect(
     await reportOldText({ ...report, expected: "draft 1", store: latePage }),
   ).toContain("The right text appeared by itself");
   expect(
     await reportOldText({ ...report, expected: "draft 1", store: null }),
   ).toContain("The right text took one more pull.");
+
+  // A pull that fails does not lose the rest of the report.
+  await device.engine.close();
+  const failed = await reportOldText({
+    ...report,
+    expected: "draft 1",
+    store: null,
+  });
+  expect(failed).toContain("One more pull failed");
+  expect(failed).toContain("requests of all devices");
 });

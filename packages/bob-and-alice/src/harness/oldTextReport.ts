@@ -8,8 +8,11 @@ const LATE_MS = 1_000;
 /** Requests from this long before the read are part of the report. */
 const BEFORE_MS = 2_000;
 
+/** The part of an open page that shows its text. */
+type Page = Pick<DocumentStore, "getSnapshot">;
+
 async function shownWithin(
-  store: DocumentStore | null,
+  store: Page | null,
   expected: string,
 ): Promise<number | null> {
   if (!store) return null;
@@ -33,7 +36,7 @@ export async function reportOldText(input: {
   readonly document: SharedDocument;
   readonly expected: string;
   readonly readAt: number;
-  readonly store: DocumentStore | null;
+  readonly store: Page | null;
   readonly text: string | null;
   readonly world: World;
 }): Promise<string> {
@@ -51,11 +54,13 @@ export async function reportOldText(input: {
   const late = await shownWithin(store, expected);
   let outcome = `The right text appeared by itself ${late} ms later.`;
   if (late === null) {
-    const again = await readDocument(device, world.documentRef(document));
-    outcome =
-      again?.getSnapshot().text === expected
-        ? "The right text took one more pull."
-        : "The right text is missing after one more pull, too.";
+    outcome = await readDocument(device, world.documentRef(document)).then(
+      (again) =>
+        again?.getSnapshot().text === expected
+          ? "The right text took one more pull."
+          : "The right text is missing after one more pull, too.",
+      (error) => `One more pull failed: ${String(error)}`,
+    );
   }
   return [
     device.failure(
