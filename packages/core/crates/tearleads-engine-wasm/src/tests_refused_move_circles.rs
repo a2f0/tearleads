@@ -13,6 +13,7 @@ use tearleads_client::repos::typed_places::save_signed_place;
 
 use crate::host_bridge::HostStoragePort;
 use crate::tests_mutations::ROOT_ID;
+use crate::tests_owed_reads::seed_read_name;
 use crate::tests_refused_move_world::{
     DEST, ELSEWHERE, FOLDER, NOTHING, OTHER, World, listed, sent,
 };
@@ -182,11 +183,13 @@ fn a_folder_outlives_its_old_place_until_its_signed_head_is_read() {
 fn every_start_asks_for_a_folder_whose_place_is_in_doubt() {
     let mut world = World::new();
     was_signed_in(&world, FOLDER, DEST);
+    seed_read_name(world.host(), FOLDER, &format!("meta-{FOLDER}"));
     let _ = world.list_in(ELSEWHERE, vec![listed(FOLDER, ELSEWHERE, "admin")]);
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
     let mut storage = HostStoragePort::new(world.host());
     for sql in [
         "DELETE FROM container_metadata_revalidations",
+        "DELETE FROM documents WHERE app_kind='documents'",
         "UPDATE documents SET snapshot_end_version='AA==',sync_failure_code='sync_failed'",
     ] {
         let bindings = Vec::new();
