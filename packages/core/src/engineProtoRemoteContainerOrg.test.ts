@@ -3,7 +3,6 @@ import { buildRemoteContainerMutationRequest } from "./engineProtoRemoteContaine
 import {
   assertRemoteRoundTrips,
   BASE_CREDS,
-  CLAIM,
   CONTAINER_ID,
   type ExpectedRemoteOutcome,
   GROUP_COMMIT,
@@ -109,7 +108,6 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
         [
           {
             ...BASE_CREDS,
-            claimToken: CLAIM,
             operation: "revoke",
             projection: {},
             subjectId: USER_ID,
