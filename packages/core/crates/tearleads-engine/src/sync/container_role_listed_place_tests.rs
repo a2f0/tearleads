@@ -8,6 +8,7 @@ use tearleads_client::repos::containers::{
     ContainerRecord, get_container, get_unsynced_container_move_source, upsert_container,
 };
 use tearleads_client::repos::documents::{get_document, upsert_document};
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::super::container_roles_tests::{
@@ -15,6 +16,8 @@ use super::super::container_roles_tests::{
 };
 use super::super::{accept_held_name, confirm_signed_container};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, move_container};
+use crate::sync::containers_membership::needs_full_root_fallback_for_ids_item;
+use crate::sync::containers_types::ContainerParentIdItemWire;
 use crate::sync::listing_reads::{retain_confirmed_places, settle_listed_document_read};
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
@@ -39,6 +42,18 @@ fn read_head(db: &mut NativeSqliteConnection, parent_id: &str) {
     confirm_signed_container(db, &signed_state(parent_id, None), NOW).unwrap();
     settle_listed_document_read(db, CONTAINER_METADATA_APP_KIND, "folder", NAME, &json!({}))
         .unwrap();
+}
+
+/// Completes a read of the name of another folder.
+fn read_name_of(db: &mut NativeSqliteConnection, container_id: &str, document_id: &str) {
+    settle_listed_document_read(
+        db,
+        CONTAINER_METADATA_APP_KIND,
+        container_id,
+        document_id,
+        &json!({}),
+    )
+    .unwrap();
 }
 
 fn owes_read(db: &mut NativeSqliteConnection) -> bool {
@@ -148,11 +163,67 @@ fn a_listing_of_another_folder_leaves_the_read_owed() {
             .unwrap();
         "v1".clone_into(&mut name.snapshot_end_version);
         let _ = upsert_document(&mut db, &name).unwrap();
+        read_name_of(&mut db, "decoy", NAME);
     }
     read_head(&mut db, "root");
     let mut folders = vec![folder(&mut db)];
     retain_confirmed_places(&mut db, &mut folders).unwrap();
     assert_eq!(folders, [] as [ContainerRecord; 0]);
+}
+
+/// The server gave the folder the name document of another one. That one's reads count again as
+/// soon as the folder's own name document is known.
+#[test]
+fn a_folder_that_was_listed_with_the_name_of_another_one_leaves_it_no_debt() {
+    let mut db = open_db();
+    seed_container(&mut db, "elsewhere", "org-1", Some("root"), false);
+    let owes = |db: &mut NativeSqliteConnection| {
+        find_container_metadata_revalidation(db, "meta-other")
+            .unwrap()
+            .is_some()
+    };
+    confirm_signed_container(&mut db, &signed_state("root", None), NOW).unwrap();
+    let _ = list_under(&mut db, "elsewhere", listed(None, "meta-other"));
+    let mut other = listed(None, "meta-other");
+    "other".clone_into(&mut other.id);
+    let _ = list_under(&mut db, "root", other);
+    seed_document_stub(&mut db, CONTAINER_METADATA_APP_KIND, "other", "meta-other");
+    read_name_of(&mut db, "other", "meta-other");
+    assert!(owes(&mut db), "nothing has told yet whose name it is");
+
+    confirm_signed_container(&mut db, &signed_state("root", None), NOW).unwrap();
+    assert_eq!(folder(&mut db).metadata_document_id.as_deref(), Some(NAME));
+    read_name_of(&mut db, "other", "meta-other");
+    assert!(!owes(&mut db));
+}
+
+/// A sweep of ids lists everything again in full if one of them is news. The place that a
+/// folder was listed in before is none, and its signed one is, as only that takes it back.
+#[test]
+fn a_sweep_of_ids_asks_again_only_for_a_place_that_was_not_listed_before() {
+    let mut db = open_signed_db();
+    let mut is_news = |parent_id: &str| {
+        let item = ContainerParentIdItemWire {
+            id: "folder".to_owned(),
+            organization_id: "org-1".to_owned(),
+            parent_id: Some(parent_id.to_owned()),
+            effective_access_level: "admin".to_owned(),
+            system_slot: None,
+        };
+        let is_news = needs_full_root_fallback_for_ids_item(
+            &mut db,
+            &item,
+            &StringSet::new(),
+            &StringMap::new(),
+        );
+        let _ = list_page(&mut db, parent_id, listed(None, NAME), true);
+        is_news.unwrap()
+    };
+    assert!(!is_news("root"));
+    assert!(is_news("elsewhere"));
+    assert!(!is_news("elsewhere"));
+    assert!(is_news("root"));
+    assert!(!is_news("root"));
 }
 
 /// The server lies, or a replica answers that lags behind the listing.
@@ -232,6 +303,9 @@ fn a_signed_head_leaves_a_folder_where_the_user_is_moving_it() {
     let _ = list_under(&mut db, "elsewhere", listed(None, NAME));
     let source = get_unsynced_container_move_source(&mut db, "folder").unwrap();
     assert_eq!(source, Some(Some("elsewhere".to_owned())));
+    assert!(owes_read(&mut db), "a cancelled move goes back there");
+    let _ = list_page(&mut db, "elsewhere", listed(None, NAME), true);
+    assert!(owes_read(&mut db), "the same listing takes nothing back");
     confirm_signed_container(&mut db, &signed_state("elsewhere", None), NOW).unwrap();
     assert_eq!(parent(&mut db).as_deref(), Some("chosen"));
 }

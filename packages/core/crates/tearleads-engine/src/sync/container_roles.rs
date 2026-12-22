@@ -25,7 +25,7 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
-use crate::sync::listing_reads::{owes_place_read, was_listed_elsewhere};
+use crate::sync::listing_reads::{find_listed_elsewhere, owes_place_read};
 use crate::sync::refuted_roles::withdraw_work_for_lost_role;
 use crate::sync::signed_places::encode_readers_json;
 use crate::sync::step_projection::ProjectionTarget;
@@ -58,8 +58,9 @@ impl ListedContainer<'_> {
 }
 
 /// Leaves a folder in its signed place if the listing shows it in another one, also if the
-/// folder itself is new here: the head can have come with something in it. The user's own
-/// unsent move or create settles its place by itself.
+/// folder itself is new here: the head can have come with something in it. While the user's
+/// own move or create is unsent, the listed place counts as the one that it starts from, but
+/// it has to be read as well.
 fn hold_to_signed_place<'a, S: StoragePort + ?Sized>(
     tx: &mut S,
     item: &mut Cow<'a, ContainerSummaryWire>,
@@ -68,13 +69,15 @@ fn hold_to_signed_place<'a, S: StoragePort + ?Sized>(
     let Some(signed) = find_signed_parent(tx, &listed.id)? else {
         return Ok(ListedPlace::Accepted);
     };
-    if signed != item.parent_id && !has_unsynced_container_structural_intent(tx, &listed.id)? {
-        item.to_mut().parent_id = signed;
+    if signed != item.parent_id {
+        if !has_unsynced_container_structural_intent(tx, &listed.id)? {
+            item.to_mut().parent_id = signed;
+        }
         let parent_id = listed.parent_id.as_deref().unwrap_or_default();
         return Ok(ListedPlace::Elsewhere(parent_id));
     }
-    let was_elsewhere = was_listed_elsewhere(tx, &listed.id, &item.metadata_document_id)?;
-    Ok(if was_elsewhere {
+    let elsewhere = find_listed_elsewhere(tx, &listed.id, &item.metadata_document_id)?;
+    Ok(if elsewhere.is_some() {
         ListedPlace::TakenBack
     } else {
         ListedPlace::Accepted

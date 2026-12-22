@@ -144,29 +144,34 @@ fn listed_place(owed: &ContainerMetadataRevalidation) -> Option<(&str, &str)> {
     place.split_once('/')
 }
 
-/// Whether an earlier listing showed the folder in another place than its signed one, and
-/// that is still to be read.
-pub(super) fn was_listed_elsewhere<S: StoragePort + ?Sized>(
+/// Where an earlier listing showed the folder, if that was not its signed place and is still
+/// to be read. Empty for a root.
+pub(super) fn find_listed_elsewhere<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
     document_id: &str,
-) -> Result<bool, RepoError> {
+) -> Result<Option<String>, RepoError> {
     let owed = find_container_metadata_revalidation(storage, document_id)?;
     let place = owed.as_ref().and_then(listed_place);
-    Ok(place.is_some_and(|(folder, _)| folder == container_id))
+    Ok(place
+        .filter(|(folder_id, _)| *folder_id == container_id)
+        .map(|(_, parent_id)| parent_id.to_owned()))
 }
 
-/// Whether `owed` is about a place of the folder that its newest signed head does not confirm.
+/// Whether `owed` names a place that the newest signed head of its folder does not confirm.
+/// It says nothing any more once that folder turned out to have another name document.
 fn is_place_unconfirmed<S: StoragePort + ?Sized>(
     storage: &mut S,
-    container_id: &str,
     owed: &ContainerMetadataRevalidation,
 ) -> Result<bool, RepoError> {
-    let listed = match listed_place(owed) {
-        Some((folder, parent_id)) if folder == container_id => parent_id,
-        _ => return Ok(false),
+    let Some((folder_id, listed)) = listed_place(owed) else {
+        return Ok(false);
     };
-    let signed = find_signed_parent(storage, container_id)?;
+    let held = get_container(storage, folder_id)?;
+    if held.and_then(|held| held.metadata_document_id).as_ref() != Some(&owed.document_id) {
+        return Ok(false);
+    }
+    let signed = find_signed_parent(storage, folder_id)?;
     Ok(signed.is_some_and(|parent| parent.as_deref().unwrap_or_default() != listed))
 }
 
@@ -177,8 +182,10 @@ pub(super) fn owes_place_read<S: StoragePort + ?Sized>(
     document_id: &str,
 ) -> Result<bool, RepoError> {
     match find_container_metadata_revalidation(storage, document_id)? {
-        Some(owed) => is_place_unconfirmed(storage, container_id, &owed),
-        None => Ok(false),
+        Some(owed) if listed_place(&owed).is_some_and(|(id, _)| id == container_id) => {
+            is_place_unconfirmed(storage, &owed)
+        }
+        _ => Ok(false),
     }
 }
 
@@ -237,10 +244,12 @@ pub(super) fn owe_listed_metadata_read<S: StoragePort + ?Sized>(
     let (item, place) = (&accepted.item, accepted.place);
     let (document_id, count) = (&item.metadata_document_id, item.metadata_update_count);
     let owe = |tx: &mut S| {
-        let held = find_container_metadata_revalidation(tx, document_id)?;
         // Two folders cannot have the same name document, so one of the listings is wrong.
         // It must not take back what the other folder owes.
-        if held.is_some_and(|owed| listed_place(&owed).is_some_and(|(id, _)| id != item.id)) {
+        if let Some(owed) = find_container_metadata_revalidation(tx, document_id)?
+            && listed_place(&owed).is_some_and(|(id, _)| id != item.id)
+            && is_place_unconfirmed(tx, &owed)?
+        {
             return Ok(());
         }
         let revision = match place {
@@ -294,7 +303,7 @@ pub(super) fn settle_listed_document_read<S: StoragePort + ?Sized>(
     };
     if app_kind == CONTAINER_METADATA_APP_KIND {
         if let Some(owed) = find_container_metadata_revalidation(storage, document_id)?
-            && !is_place_unconfirmed(storage, local_id, &owed)?
+            && !is_place_unconfirmed(storage, &owed)?
             && has_read_updates(
                 storage,
                 app_kind,
