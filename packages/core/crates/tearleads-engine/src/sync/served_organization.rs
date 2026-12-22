@@ -17,7 +17,9 @@ use tearleads_client::repos::container_organization::{
     SignedContainerPlace, get_listed_container_organization, list_document_organizations,
     return_container_to_signed_place,
 };
-use tearleads_client::repos::containers::get_container_tombstone;
+use tearleads_client::repos::containers::{
+    get_container_tombstone, is_container_binding_superseded,
+};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringSet, sort_stable};
@@ -285,6 +287,10 @@ fn hold_container<S: StoragePort + ?Sized>(
     id: &str,
     served: &str,
 ) -> Result<Vec<FalseRecord>, SyncError> {
+    // Its states from before it left are still validly signed, and match its checkpoint.
+    if is_container_binding_superseded(storage, id, served)? {
+        return Err(served_elsewhere("folder"));
+    }
     let checkpoints = list_access_manifest_checkpoints_of_object(storage, "container", id)?;
     let (known, listed) = organization_of_folder(storage, id, checkpoints.first())?;
     if known.is_some_and(|known| known != served) {

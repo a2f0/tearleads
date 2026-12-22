@@ -2,7 +2,9 @@
 //! replacement rebind (`clear_remote_sync_state`), porting `remoteReset.ts`.
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::containers::record_superseded_container_binding;
+use tearleads_client::repos::containers::{
+    is_container_binding_superseded, record_superseded_container_binding,
+};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::remote_reset_clear::clear_derived_remote_tables;
@@ -23,6 +25,25 @@ pub use super::remote_reset_scope::{
 };
 use crate::sync::SyncError;
 
+/// Refuses a replacement that is the organization itself, or one that this device has left.
+/// All its folders would count as left, and could never be listed again.
+fn refuse_left_replacement<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    input: &RemoteResetInput,
+) -> Result<(), SyncError> {
+    let Some(new) = input.replacement.as_ref() else {
+        return Ok(());
+    };
+    let is_itself = new.organization_id == input.organization_id;
+    let (root, organization) = (&new.root_container_id, &new.organization_id);
+    if is_itself || is_container_binding_superseded(storage, root, organization)? {
+        return Err(SyncError::protocol(
+            "the replacement is an organization that was left",
+        ));
+    }
+    Ok(())
+}
+
 /// Clears server-derived sync state for `input.organization_id`, optionally
 /// rebinding surviving local containers, documents, and attachments to a fresh
 /// replacement organization under deterministic HKDF replacement IDs, and
@@ -32,8 +53,9 @@ use crate::sync::SyncError;
 /// `document_purge_checkpoints`, `trusted_user_identity_pins`) survive reset.
 ///
 /// # Errors
-/// Returns [`SyncError`] on invalid principal cache ownership, ID collision with
-/// another organization, CRDT decode failure, RNG failure, or storage error.
+/// Returns [`SyncError`] if the replacement is the organization itself or one that this
+/// device has left, on invalid principal cache ownership, ID collision with another
+/// organization, CRDT decode failure, RNG failure, or storage error.
 pub fn clear_remote_sync_state<S, R>(
     storage: &mut S,
     rng: &mut R,
@@ -44,6 +66,7 @@ where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
+    refuse_left_replacement(storage, input)?;
     run_sync_savepoint(storage, "clear_remote_sync_state", |tx| {
         let snapshot = load_remote_sync_state_snapshot(tx, &input.organization_id)?;
         let plans = build_reset_plans(tx, &snapshot.document_rows)?;
@@ -89,9 +112,7 @@ where
         let target_org_id = input
             .replacement
             .as_ref()
-            .map_or(input.organization_id.as_str(), |r| {
-                r.organization_id.as_str()
-            });
+            .map_or(&input.organization_id, |r| &r.organization_id);
         let merged_container_meta = reset_document_server_identity(
             tx,
             rng,
@@ -313,8 +334,13 @@ fn reset_container_server_identity<S: StoragePort + ?Sized>(
         }
         return Ok(());
     };
-    for cid in &snapshot.container_ids {
-        record_superseded_container_binding(tx, cid, &input.organization_id, now_iso)?;
+    // The organization itself counts too, for the folders that this device did not hold.
+    for left in snapshot
+        .container_ids
+        .iter()
+        .chain([&input.organization_id])
+    {
+        record_superseded_container_binding(tx, left, &input.organization_id, now_iso)?;
     }
     let mut remapped_rows: Vec<&ResetContainerRow> = Vec::new();
     for row in &snapshot.container_rows {

@@ -112,6 +112,11 @@ fn containers_tombstones_roots_and_superseded_bindings_enforce_guards() {
     .unwrap();
     record_superseded_container_binding(&mut conn, "child-1", "org-old", "2026-01-02").unwrap();
     assert!(is_container_binding_superseded(&mut conn, "child-1", "org-old").unwrap());
+    assert!(!is_container_binding_superseded(&mut conn, "other", "org-old").unwrap());
+    // An organization under its own id was replaced as a whole.
+    record_superseded_container_binding(&mut conn, "org-old", "org-old", "2026-01-02").unwrap();
+    assert!(is_container_binding_superseded(&mut conn, "other", "org-old").unwrap());
+    assert!(!is_container_binding_superseded(&mut conn, "other", "org-1").unwrap());
 
     let t1 =
         record_container_tombstone(&mut conn, "child-1", TombstoneReason::Deleted, "2026-01-03")
