@@ -270,7 +270,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Si
         let held =
             hold_listed_tombstones(tx, app_kind, tombstones, &item_updated_at_by_id, now_iso)?;
         page_discovered.extend(held.owed);
-        page_unplaced.extend(held.hidden);
+        page_unplaced.extend(held.held);
         skipped_for_placement |= held.skipped_for_placement;
         settled = finish_document_lane_page_state(
             tx,

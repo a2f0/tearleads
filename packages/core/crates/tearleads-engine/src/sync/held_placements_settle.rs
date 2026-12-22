@@ -5,15 +5,18 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
-use tearleads_client::repos::documents::{DocumentRecord, find_document_by_server_id};
+use tearleads_client::repos::documents::{
+    DocumentRecord, find_document_by_server_id, get_document,
+};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::tombstone_holds::{
-    ContainerDocumentTombstoneHold, delete_tombstone_holds_of_document,
+    ContainerDocumentTombstoneHold, delete_tombstone_hold, delete_tombstone_holds_of_document,
     list_tombstone_holds_of_document,
 };
 
 use super::evidence::{PlacementEvent, PlacementEvidence, next_placement_evidence};
+use super::known::list_known_holds;
 use super::listing::has_refused_move;
 use super::places::{
     evidence_of, is_in_recovery, show_in_a_shown_folder, store_evidence, wait_for_next_read_ms,
@@ -44,8 +47,25 @@ pub(super) fn waits_for_own_move<S: StoragePort + ?Sized>(
         .is_some_and(|intent| is_replayable_placement_intent(&intent) || is_cancelled(&intent)))
 }
 
+/// Whether the user has deleted the document since its head was asked for. Its holds
+/// then go as well, and the head has nothing to say.
+pub(in crate::sync) fn forget_deleted_note<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    let is_here = get_document(storage, app_kind, local_id)?.is_some()
+        || find_document_by_server_id(storage, app_kind, document_id)?.is_some();
+    if !is_here {
+        delete_tombstone_holds_of_document(storage, document_id)?;
+    }
+    Ok(!is_here)
+}
+
 /// Stores the epoch, hash, folders and access level that the verified head of a
-/// document gives, and decides the holds on its places.
+/// document gives, and decides the holds on its places that were `known` when that
+/// head was asked for.
 ///
 /// Another operation may have verified a newer head since this one was read. Then
 /// this one changes nothing, or it would undo what the newer one stored.
@@ -55,10 +75,13 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
     projection: &Value,
+    known: &[ContainerDocumentTombstoneHold],
     now_iso: &str,
 ) -> Result<(), SyncError> {
     run_sync_savepoint(storage, "settle_verified_head", |tx| {
-        if !document_manifest_is_current(tx, projection)? {
+        if forget_deleted_note(tx, app_kind, local_id, document_id)?
+            || !document_manifest_is_current(tx, projection)?
+        {
             return Ok(());
         }
         sync_document_access_metadata(tx, app_kind, local_id, document_id, projection, now_iso)?;
@@ -70,6 +93,7 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
             local_id,
             document_id,
             projection,
+            known,
             now_iso,
         )?)
     })
@@ -78,11 +102,14 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
 /// Decides the holds on the places of a note whose links have just been set to those
 /// of its verified `head`, and shows the note where that leaves it. A move made on
 /// this device decides instead.
+///
+/// A tombstone that was not `known` when the head was asked for waits for another.
 pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
     document_id: &str,
     head: &Value,
+    known: &[ContainerDocumentTombstoneHold],
     now_iso: &str,
 ) -> Result<(), RepoError> {
     if waits_for_own_move(tx, document_id)? {
@@ -94,7 +121,9 @@ pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
         .map_or(&[][..], Vec::as_slice);
     if !folders.is_empty() {
         for hold in list_tombstone_holds_of_document(tx, document_id)? {
-            decide_hold(tx, &hold, folders, now_iso)?;
+            if hold.is_claim() || known.contains(&hold) {
+                decide_hold(tx, &hold, folders, now_iso)?;
+            }
         }
     }
     let _ = recompute_documents_effective_access_for_server_ids(tx, &[document_id])?;
@@ -188,14 +217,18 @@ pub fn store_own_link_set<S: StoragePort + ?Sized>(
             Some(&Signatures::of_no_folder()),
             now_iso,
         )?;
-        if !list_tombstone_holds_of_document(tx, document_id)?.is_empty() {
-            delete_tombstone_holds_of_document(tx, document_id)?;
-            // One that is shown somewhere may be there for the rest of a move.
-            if let Some(doc) = find_document_by_server_id(tx, app_kind, document_id)?
-                && is_in_recovery(tx, &doc.local_id)?
-            {
-                show_in_a_shown_folder(tx, &doc.local_id, document_id, now_iso)?;
-            }
+        // A tombstone from after the start of the change can be about a later one.
+        let mut known = list_known_holds(tx, now_iso)?;
+        known.retain(|hold| hold.document_id == document_id);
+        for hold in &known {
+            delete_tombstone_hold(tx, document_id, &hold.container_id)?;
+        }
+        // One that is shown somewhere may be there for the rest of a move.
+        if !known.is_empty()
+            && let Some(doc) = find_document_by_server_id(tx, app_kind, document_id)?
+            && is_in_recovery(tx, &doc.local_id)?
+        {
+            show_in_a_shown_folder(tx, &doc.local_id, document_id, now_iso)?;
         }
         Ok(())
     })

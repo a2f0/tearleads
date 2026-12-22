@@ -78,8 +78,10 @@ fn a_tombstone_hold_hides_one_link_and_goes_with_it() {
         [hold("doc-1", 0, true), hold("doc-2", 3, false)]
     );
 
+    // Nor does one stay that hides nothing, if its document is gone.
+    save_tombstone_hold(&mut db, &hold("doc-gone", 0, false)).unwrap();
     replace_document_container_links(&mut db, "doc-1", &["ctr-2"], "t3").unwrap();
-    assert_eq!(prune_unlinked_tombstone_holds(&mut db).unwrap(), 1);
+    assert_eq!(prune_unlinked_tombstone_holds(&mut db).unwrap(), 2);
     assert_eq!(
         list_tombstone_holds_of_document(&mut db, "doc-1").unwrap(),
         []

@@ -170,11 +170,17 @@ fn a_new_note_is_shown_only_in_the_folder_that_lists_it() {
     assert_eq!(shell.effective_access_level, "read");
     assert_eq!(device.links(&note), [HOME]);
 
-    // Before the first read, neither another folder nor a tombstone changes that.
+    // Before the first read, neither another folder nor a tombstone changes that. That
+    // read answers the tombstone as well, and nothing else is asked for.
     let _ = device.list(OTHER, &[row], &[]);
     let listed = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
-    assert_eq!(listed.unplaced_document_ids, NONE);
+    assert_eq!(listed.unplaced_document_ids, ["doc-1"]);
+    let run = device.run(1, refuses(403));
+    assert_eq!(run.asked(), [] as [[&str; 1]; 0]);
+    assert_eq!(run.outcome().next_due_in_ms, Some(15 * 60 * 1_000));
     assert_eq!(device.links(&note), [HOME]);
+    let waits = Disputed { attempts: 0 };
+    assert_eq!(device.evidence(&note), [(HOME.to_owned(), waits)]);
 }
 
 /// A folder that this device loses takes its links along, and no head is read then.

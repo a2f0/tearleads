@@ -1,8 +1,10 @@
 //! When the lane that reads the heads of hidden notes runs.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use loro::LoroDoc;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
@@ -11,9 +13,11 @@ use tearleads_client::repos::tombstone_holds::{
 };
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use super::super::fixtures::{Device, HOME, Note, OTHER, heads_of, refuses, shown};
+use super::super::evidence::PlacementEvidence;
+use super::super::fixtures::{Device, HOME, Note, OTHER, heads_of, refuses, shown, takes_text};
 use super::super::step_held_placements::HeldPlacementOutcome;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::crdt::{encode_base64, export_updates_since};
 use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
 use crate::sync::coordinator_types::SyncStepReport;
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
@@ -31,6 +35,7 @@ const SYNC: &str = "/documents/doc-1/sync";
 const MINUTE_MS: u64 = 60 * 1000;
 /// 2026-04-01T00:00:00Z, when the notes of the fixtures were stored.
 const NOW_MS: u64 = 1_775_001_600_000;
+const NOW: &str = "2026-04-01T00:00:00.000Z";
 
 fn engine() -> SyncEngine {
     SyncEngine::new(SyncEngineConfig {
@@ -128,8 +133,7 @@ fn work(
     };
     let mut reports = Vec::new();
     while engine.scheduler_mut().has_runnable_work(NOW_MS) {
-        let now = "2026-04-01T00:00:00.000Z";
-        reports.push(engine.step(&mut deps, &mut device.lane, now).unwrap());
+        reports.push(engine.step(&mut deps, &mut device.lane, NOW).unwrap());
         assert!(reports.len() < 10, "{reports:?}");
     }
     let asked = http.requests.into_iter().map(|request| {
@@ -194,15 +198,7 @@ fn page_without(note: &Note, has_more: bool) -> Value {
 /// A server that has `note` without any text at its newest head, and answers the
 /// first listings with `pages`.
 fn server(note: &Note, pages: Vec<Value>) -> impl FnMut(&HttpRequest) -> HttpResponse + use<> {
-    let (head, mut pages) = (heads_of(&[note]), pages.into_iter());
-    let text = json!({
-        "documentId": note.id, "commitLsn": "0/0", "commitLsnMode": "untracked",
-        "acceptedOutgoingUpdateIds": [], "contentKeyBundles": [], "updates": [],
-        "pullPage": {
-            "hasMore": false, "nextCursor": null,
-            "throughUpdateCount": 0, "throughUpdateId": null,
-        },
-    });
+    let (head, text, mut pages) = (heads_of(&[note]), takes_text(note), pages.into_iter());
     move |request| {
         if request.url.ends_with(HEADS) {
             return head(request);
@@ -213,21 +209,28 @@ fn server(note: &Note, pages: Vec<Value>) -> impl FnMut(&HttpRequest) -> HttpRes
                 |page| json_resp(200, &page),
             );
         }
-        json_resp(200, &text)
+        text(request)
     }
 }
 
-/// The user types into the note, and that is not sent yet. It is no text that could
-/// be sent, but the head comes before that.
+/// The user types into the note, and that is not sent yet.
 fn type_into(device: &mut Device, note: &Note) {
+    type_again(device, note, 1);
+}
+
+fn type_again(device: &mut Device, note: &Note, n: u32) {
+    let id = format!("{n:08}-2222-4222-8222-222222222222");
+    let doc = LoroDoc::new();
+    doc.get_text("text").insert(0, "typed").unwrap();
+    doc.commit();
     let typed = DocumentHistoryUpdate {
-        id: "typed".to_owned(),
+        id: "11111111-1111-4111-8111-111111111111".to_owned(),
         app_kind: "documents".to_owned(),
         local_id: note.local_id.clone(),
-        update_data: "cGF5bG9hZA==".to_owned(),
+        update_data: encode_base64(&export_updates_since(&doc, None).unwrap()),
         created_at: "2026-04-01T00:00:00Z".to_owned(),
         state: HistoryUpdateState::QueuedLocal {
-            update_id: "typed".to_owned(),
+            update_id: id,
             partial: None,
             rekey_count: 0,
         },
@@ -262,11 +265,9 @@ fn a_sync_does_not_take_a_head_from_memory_once_a_listing_names_a_newer_one() {
         engine.request_document_sync(note.local_id.clone(), note.id.clone());
         let (asked, _) = work(&mut engine, &mut device, server(&note, Vec::new()));
         assert_eq!(asked[0], HEADS, "{has_edit}: {asked:?}");
-        if !has_edit {
-            assert_eq!(asked, [HEADS, SYNC]);
-            assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
-            assert!(!device.owes_read(&note));
-        }
+        assert_eq!(asked[1..], [SYNC], "{has_edit}");
+        assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
+        assert!(!device.owes_read(&note));
     }
 }
 
@@ -310,4 +311,112 @@ fn a_note_is_asked_for_also_if_a_later_page_of_the_listing_fails() {
     let (asked, _) = work(&mut engine, &mut device, server(&note, pages));
     assert_eq!(asked, [LISTING, LISTING, HEADS]);
     assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
+}
+
+/// A sync goes before the lane, and can find a head in memory that is older than the
+/// tombstone.
+#[test]
+fn a_head_in_memory_does_not_answer_a_later_tombstone() {
+    for has_edit in [false, true] {
+        let mut device = Device::new();
+        let mut note = device.note("doc-1");
+        let head = note.head().clone();
+        device
+            .lane
+            .prime_verified_doc_projection(note.id.clone(), head);
+        let mut engine = signed_in();
+        if has_edit {
+            // The first sync uses up what was left for it. An edit looks further.
+            engine.request_document_sync(note.local_id.clone(), note.id.clone());
+            let (asked, _) = work(&mut engine, &mut device, server(&note, Vec::new()));
+            assert_eq!(asked, [SYNC]);
+            type_into(&mut device, &note);
+        }
+        device.relinked(&mut note, Link, OTHER);
+        device.relinked(&mut note, Unlink, HOME);
+        let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
+        engine.request_document_sync(note.local_id.clone(), note.id.clone());
+        engine.request_held_placements(&mut device.world.db);
+        let (asked, reports) = work(&mut engine, &mut device, server(&note, Vec::new()));
+        assert!(
+            reports
+                .iter()
+                .all(|report| report.lane_succeeded == Some(true))
+        );
+        // An edit goes on with the old head, and leaves the question to the lane.
+        let expected = if has_edit {
+            [SYNC, HEADS]
+        } else {
+            [HEADS, SYNC]
+        };
+        assert_eq!(asked, expected, "{has_edit}");
+        assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
+        assert_eq!(device.evidence(&note), []);
+    }
+}
+
+/// A claim is only stored for a row that names the head which this device has verified.
+/// So the head in memory is the one that the row is about, or a newer one.
+#[test]
+fn a_head_in_memory_answers_a_claim() {
+    for has_edit in [false, true] {
+        let mut device = Device::new();
+        let note = device.note_in_both("doc-1");
+        let head = note.head().clone();
+        device
+            .lane
+            .prime_verified_doc_projection(note.id.clone(), head);
+        let mut engine = signed_in();
+        if has_edit {
+            engine.request_document_sync(note.local_id.clone(), note.id.clone());
+            let _ = work(&mut engine, &mut device, server(&note, Vec::new()));
+            type_into(&mut device, &note);
+        }
+        let db = &mut device.world.db;
+        replace_document_container_links(db, &note.id, &[OTHER], NOW).unwrap();
+        let _ = device.list(HOME, &[note.row(note.head())], &[]);
+        let claim = PlacementEvidence::Claimed { attempts: 0 };
+        assert_eq!(device.evidence(&note), [(HOME.to_owned(), claim)]);
+        engine.request_document_sync(note.local_id.clone(), note.id.clone());
+        engine.request_held_placements(&mut device.world.db);
+        let (asked, _) = work(&mut engine, &mut device, server(&note, Vec::new()));
+        assert_eq!(asked, [SYNC], "{has_edit}");
+        assert_eq!(device.shown(&note).folders, [OTHER, HOME]);
+        assert_eq!(device.evidence(&note), []);
+    }
+}
+
+/// The lane has given up on the head. An edit neither shows the note by an old one,
+/// nor asks for another each time. The user does, who opens the note.
+#[test]
+fn an_edit_does_not_ask_for_a_head_that_was_refused_eight_times() {
+    let mut device = Device::new();
+    let note = device.note("doc-1");
+    let head = note.head().clone();
+    device
+        .lane
+        .prime_verified_doc_projection(note.id.clone(), head);
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
+    let db = &mut device.world.db;
+    let mut hold = list_tombstone_holds_of_document(db, &note.id).unwrap();
+    hold[0].attempts = 8;
+    save_tombstone_hold(db, &hold[0]).unwrap();
+    let mut engine = signed_in();
+    for n in 1..4 {
+        type_again(&mut device, &note, n);
+        engine.request_document_sync(note.local_id.clone(), note.id.clone());
+        engine.request_held_placements(&mut device.world.db);
+        let (asked, _) = work(&mut engine, &mut device, server(&note, Vec::new()));
+        assert_eq!(asked, [SYNC], "{n}");
+        let given_up = PlacementEvidence::Hidden { attempts: 8 };
+        assert_eq!(device.evidence(&note), [(HOME.to_owned(), given_up)]);
+    }
+    let head = note.head().clone();
+    device
+        .lane
+        .prime_verified_doc_projection(note.id.clone(), head);
+    engine.request_document_sync(note.local_id.clone(), note.id.clone());
+    let (asked, _) = work(&mut engine, &mut device, server(&note, Vec::new()));
+    assert_eq!(asked, [HEADS, SYNC]);
+    assert_eq!(device.shown(&note), shown(&[HOME], Some(HOME)));
 }

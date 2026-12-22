@@ -393,19 +393,20 @@ impl DefaultSyncLaneExecutor {
     }
 
     /// Takes the projection prefetched for a document's next sync, on the same
-    /// condition as [`Self::cached_document_projection`].
+    /// condition as [`Self::cached_document_projection`], and unless a listing has
+    /// hidden the document since. An edit does not ask for that: it would each time.
     pub(super) fn take_prefetched_doc_projection<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         document_id: &str,
     ) -> Result<Option<Value>, SyncError> {
+        let Some(prefetched) = self.prefetched_doc_projections.remove(document_id) else {
+            return Ok(None);
+        };
         let app_kind = &self.default_app_kind;
-        match self.prefetched_doc_projections.remove(document_id) {
-            Some(cached) if is_held_head_current(storage, app_kind, document_id, &cached)? => {
-                Ok(Some(cached))
-            }
-            _ => Ok(None),
-        }
+        let is_usable = !self.is_hidden_since_head(storage, document_id)?
+            && is_held_head_current(storage, app_kind, document_id, &prefetched)?;
+        Ok(is_usable.then_some(prefetched))
     }
 }
 

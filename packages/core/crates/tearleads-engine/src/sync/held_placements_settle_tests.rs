@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
 use tearleads_client::repos::documents::update_document_projection_container;
 
-use super::evidence::PlacementEvidence::Disputed;
-use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, shown};
+use super::evidence::PlacementEvidence::{Disputed, Hidden};
+use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, list_into, shown};
 use super::store_own_link_set;
 use crate::sync::SyncError;
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
@@ -224,4 +224,18 @@ fn a_note_that_is_not_purged_is_shown_where_its_head_names_it() {
         (links.inside, links.outside),
         (vec![HOME.to_owned()], Vec::new())
     );
+}
+
+/// Another device takes the note out of the folder while this one adds it to another.
+#[test]
+fn an_own_change_does_not_answer_a_tombstone_that_came_after_its_start() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    let tomb = [note.tombstone(HOME, 1)];
+    let _ = list_into(&mut device.world.db, HOME, &[], &tomb, 1);
+    device.relinked(&mut note, Link, OTHER);
+    store_own(&mut device, &note, note.head()).unwrap();
+    let hidden = Hidden { attempts: 0 };
+    assert_eq!(device.evidence(&note), [(HOME.to_owned(), hidden)]);
+    assert_eq!(device.shown(&note).folders, [OTHER]);
 }

@@ -164,8 +164,8 @@ fn hold_in_folder<S: StoragePort + ?Sized>(
 /// What the tombstones of one page did.
 #[derive(Default)]
 pub(in crate::sync) struct ListedTombstones {
-    /// Notes that are hidden in the folder until their heads are read.
-    pub(in crate::sync) hidden: Vec<String>,
+    /// Notes with a new hold. Their heads decide it.
+    pub(in crate::sync) held: Vec<String>,
     /// Notes with a refused move, which owe a read like a changed row.
     pub(in crate::sync) owed: Vec<String>,
     /// Whether a queued move holds the listing back.
@@ -198,27 +198,66 @@ pub(in crate::sync) fn hold_listed_tombstones<S: StoragePort + ?Sized>(
         let Some(doc) = find_document_by_server_id(tx, app_kind, &tomb.document_id)? else {
             continue;
         };
-        match intent {
-            OwnMove::Queued | OwnMove::TakenBack => {}
-            OwnMove::Refused(intent) => {
-                if concerns_move(tx, &intent, tomb)? {
-                    // The head may be the same: then the note is still where it was.
-                    // One from memory does not pay this (`owes_newer_head`).
-                    let (local_id, id) = (&doc.local_id, &tomb.document_id);
-                    owe_first_document_read(tx, local_id, id, doc.access_epoch, now_iso)?;
-                    done.owed.push(id.clone());
-                }
+        let is_held = match intent {
+            // The read that settles a move which was taken back shows where the note is.
+            OwnMove::Queued | OwnMove::TakenBack => false,
+            OwnMove::Refused(intent) if !concerns_move(tx, &intent, tomb)? => false,
+            OwnMove::Refused(_) => {
+                // The head may be the same: then the note is still where it was.
+                // One from memory does not pay this (`owes_newer_head`).
+                let (local_id, id) = (&doc.local_id, &tomb.document_id);
+                owe_first_document_read(tx, local_id, id, doc.access_epoch, now_iso)?;
+                done.owed.push(id.clone());
+                hold_meanwhile(tx, tomb, now_iso)?
             }
-            // The first read of a note shows where it is.
-            OwnMove::None if doc.snapshot_end_version.is_empty() => {}
-            OwnMove::None => {
-                if hide_in_folder(tx, &doc, tomb, now_iso)? {
-                    done.hidden.push(tomb.document_id.clone());
-                }
+            OwnMove::None if doc.snapshot_end_version.is_empty() => {
+                hold_meanwhile(tx, tomb, now_iso)?
             }
+            OwnMove::None => hide_in_folder(tx, &doc, tomb, now_iso)?,
+        };
+        if is_held {
+            done.held.push(tomb.document_id.clone());
         }
     }
     Ok(done)
+}
+
+/// Holds the placement that `tomb` names, but does not hide the note there: another
+/// read decides that. It may have been asked for already, and be older than `tomb`.
+fn hold_meanwhile<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    tomb: &ContainerDocumentTombstoneWire,
+    now_iso: &str,
+) -> Result<bool, RepoError> {
+    let held = hold_in_folder(tx, &tomb.document_id, &tomb.container_id)?;
+    let event = Event::TombstoneListedMeanwhile;
+    store_tombstone(tx, held.as_ref(), tomb, event, now_iso)
+}
+
+/// Stores what `event` makes of the hold for `tomb`, if that is newer than the one held.
+fn store_tombstone<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    held: Option<&ContainerDocumentTombstoneHold>,
+    tomb: &ContainerDocumentTombstoneWire,
+    event: Event,
+    now_iso: &str,
+) -> Result<bool, RepoError> {
+    if held
+        .is_some_and(|held| !iso_timestamp_is_strictly_newer(&tomb.updated_at, &held.tombstoned_at))
+    {
+        return Ok(false);
+    }
+    let next = next_placement_evidence(evidence_of(held), event);
+    let row = ContainerDocumentTombstoneHold {
+        document_id: tomb.document_id.clone(),
+        container_id: tomb.container_id.clone(),
+        tombstoned_at: tomb.updated_at.clone(),
+        attempts: 0,
+        hidden: true,
+        updated_at: now_iso.to_owned(),
+    };
+    store_evidence(tx, &row, next, now_iso)?;
+    Ok(true)
 }
 
 /// Whether the tombstone is about a folder of the refused move, or one that shows
@@ -258,22 +297,9 @@ fn hide_in_folder<S: StoragePort + ?Sized>(
         let links = Vec::from_iter(linked.iter().map(String::as_str));
         replace_document_container_links(tx, &tomb.document_id, &links, now_iso)?;
     }
-    if held
-        .as_ref()
-        .is_some_and(|held| !iso_timestamp_is_strictly_newer(&tomb.updated_at, &held.tombstoned_at))
-    {
-        return Ok(false);
+    let is_held = store_tombstone(tx, held.as_ref(), tomb, Event::TombstoneListed, now_iso)?;
+    if is_held {
+        show_in_a_shown_folder(tx, &doc.local_id, &tomb.document_id, now_iso)?;
     }
-    let next = next_placement_evidence(evidence_of(held.as_ref()), Event::TombstoneListed);
-    let row = ContainerDocumentTombstoneHold {
-        document_id: tomb.document_id.clone(),
-        container_id: tomb.container_id.clone(),
-        tombstoned_at: tomb.updated_at.clone(),
-        attempts: 0,
-        hidden: true,
-        updated_at: now_iso.to_owned(),
-    };
-    store_evidence(tx, &row, next, now_iso)?;
-    show_in_a_shown_folder(tx, &doc.local_id, &tomb.document_id, now_iso)?;
-    Ok(true)
+    Ok(is_held)
 }

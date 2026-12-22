@@ -36,6 +36,7 @@ use crate::sync::executor_doc_adopt_tests::seed_projection;
 use crate::sync::invented_signer_batch_tests::answer_for;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::served_organization_tests::document_named;
+use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection_checkpoints::advance_document_manifest_checkpoint;
 use crate::sync::step_repair_stale_tests::lane_of;
@@ -53,6 +54,7 @@ pub(super) const HOME: &str = "ctr-root";
 pub(super) const OTHER: &str = "ctr-other";
 
 const KIND: &str = "documents";
+const ORIGIN: &str = "https://api.tearleads.test";
 pub(super) const NONE: [&str; 0] = [];
 
 /// The time `minutes` after the notes were stored.
@@ -211,15 +213,10 @@ impl Device {
 
     /// Stores what `head` says, as if it had been verified a while ago.
     pub(super) fn settle(&mut self, note: &Note, head: &Value) {
-        settle_document_by_verified_head(
-            &mut self.world.db,
-            KIND,
-            &note.local_id,
-            &note.id,
-            head,
-            &after(0),
-        )
-        .unwrap();
+        let (db, now) = (&mut self.world.db, after(0));
+        let known = list_tombstone_holds_of_document(db, &note.id).unwrap();
+        let (local, id) = (&note.local_id, &note.id);
+        settle_document_by_verified_head(db, KIND, local, id, head, &known, &now).unwrap();
     }
 
     /// Alice's other device puts the note into `folder`, or takes it out.
@@ -282,39 +279,14 @@ impl Device {
             .unwrap()
     }
 
-    /// Takes in one page about `folder`. Only a queued move holds its watermark back.
+    /// Takes in one page about `folder`.
     pub(super) fn list(
         &mut self,
         folder: &str,
         rows: &[ContainerDocumentSummaryWire],
         tombstones: &[ContainerDocumentTombstoneWire],
     ) -> DocumentLaneCrawlOutcome {
-        let lane = ContainerSyncLane::Documents(folder.to_owned());
-        let before = get_container_sync_watermark(&mut self.world.db, &lane).unwrap();
-        let page = before.map_or(1, |at| at.watermark_id.parse::<u32>().unwrap() + 1);
-        let watermark = SyncWatermarkWire {
-            id: page.to_string(),
-            updated_at: after(page),
-        };
-        let mut outcome = DocumentLaneCrawlOutcome::default();
-        let applied = apply_document_lane_page(
-            &mut self.world.db,
-            &mut TestRng(7),
-            folder,
-            &lane,
-            KIND,
-            rows,
-            tombstones,
-            Some(&watermark),
-            None,
-            &after(0),
-            &mut outcome,
-        );
-        assert!(applied.unwrap());
-        let stored = get_container_sync_watermark(&mut self.world.db, &lane).unwrap();
-        let is_stored = stored.is_some_and(|at| at.watermark_id == watermark.id);
-        assert_eq!(is_stored, !outcome.skipped_for_placement);
-        outcome
+        list_into(&mut self.world.db, folder, rows, tombstones, 0)
     }
 
     pub(super) fn shown(&mut self, note: &Note) -> Shown {
@@ -356,6 +328,33 @@ impl Device {
         upsert_container(&mut self.world.db, &row).unwrap();
     }
 
+    /// Syncs `note`, with `beside` before each step, and returns what was asked for.
+    pub(super) fn sync_beside(
+        &mut self,
+        note: &Note,
+        answer: impl FnMut(&HttpRequest) -> HttpResponse,
+        mut beside: impl FnMut(&mut NativeSqliteConnection),
+    ) -> Vec<String> {
+        let mut http = DynamicMockHttp::new(answer);
+        let mut step = DocumentSyncStepMachine::new(KIND, &*note.local_id, &*note.id);
+        run_step_machine_blocking(
+            &mut self.lane,
+            &mut self.world.db,
+            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xB0B),
+            &mut self.held,
+            &after(0),
+            |deps, incoming| {
+                beside(deps.storage);
+                step.step(deps, incoming)
+            },
+        )
+        .unwrap();
+        let paths = http.requests.iter().map(|sent| &sent.url[ORIGIN.len()..]);
+        paths.map(str::to_owned).collect()
+    }
+
     /// Runs the lane once, `minutes` after the notes were stored.
     pub(super) fn run(
         &mut self,
@@ -392,6 +391,65 @@ impl Device {
             requests: http.requests,
             result,
         }
+    }
+}
+
+/// Takes in one page about `folder`, `minutes` after the notes were stored. Only a
+/// queued move holds its watermark back.
+pub(super) fn list_into(
+    db: &mut NativeSqliteConnection,
+    folder: &str,
+    rows: &[ContainerDocumentSummaryWire],
+    tombstones: &[ContainerDocumentTombstoneWire],
+    minutes: u32,
+) -> DocumentLaneCrawlOutcome {
+    let lane = ContainerSyncLane::Documents(folder.to_owned());
+    let before = get_container_sync_watermark(db, &lane).unwrap();
+    let page = before.map_or(1, |at| at.watermark_id.parse::<u32>().unwrap() + 1);
+    let watermark = SyncWatermarkWire {
+        id: page.to_string(),
+        updated_at: after(page),
+    };
+    let mut outcome = DocumentLaneCrawlOutcome::default();
+    let applied = apply_document_lane_page(
+        db,
+        &mut TestRng(7),
+        folder,
+        &lane,
+        KIND,
+        rows,
+        tombstones,
+        Some(&watermark),
+        None,
+        &after(minutes),
+        &mut outcome,
+    );
+    assert!(applied.unwrap());
+    let stored = get_container_sync_watermark(db, &lane).unwrap();
+    let is_stored = stored.is_some_and(|at| at.watermark_id == watermark.id);
+    assert_eq!(is_stored, !outcome.skipped_for_placement);
+    outcome
+}
+
+/// Takes what a sync sends, and has nothing new for it.
+pub(super) fn takes_text(note: &Note) -> impl Fn(&HttpRequest) -> HttpResponse + use<> {
+    let id = note.id.clone();
+    move |request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let sent = body["outgoingUpdates"].as_array().cloned();
+        let sent = sent.unwrap_or_default();
+        json_resp(
+            200,
+            &json!({
+                "documentId": id, "commitLsn": "0/0", "commitLsnMode": "untracked",
+                "acceptedOutgoingUpdateIds": Vec::from_iter(sent.iter().map(|one| &one["id"])),
+                "contentKeyBundles": [], "updates": [],
+                "pullPage": {
+                    "hasMore": false, "nextCursor": null,
+                    "throughUpdateCount": 0, "throughUpdateId": null,
+                },
+            }),
+        )
     }
 }
 

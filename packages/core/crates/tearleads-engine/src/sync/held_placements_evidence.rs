@@ -36,8 +36,9 @@ pub(super) enum PlacementEvidence {
     Linked,
     /// A link and a tombstone that no head has refuted: the note is not shown here.
     Hidden { attempts: i64 },
-    /// A link and a tombstone that a verified head has refuted once: shown, and
-    /// asked again later, because an honest head can lag the listing.
+    /// A tombstone that does not hide the note. A verified head has refuted it once,
+    /// and is asked for again later, because an honest one can lag the listing. Or no
+    /// head was asked for since, and something else shows the note meanwhile.
     Disputed { attempts: i64 },
     /// No link, but a listing names the note here. A folder that this device lost took
     /// its links along, and is back.
@@ -51,6 +52,9 @@ pub(super) enum PlacementEvidence {
 pub(super) enum PlacementEvent {
     /// A listing has a tombstone newer than the one held.
     TombstoneListed,
+    /// The same, while something else waits for a head already: the first read of the
+    /// note, or a refused move of this device. The note is shown as before until then.
+    TombstoneListedMeanwhile,
     /// A verified head does not name the folder.
     HeadOmitsFolder,
     /// A verified head names the folder.
@@ -79,8 +83,11 @@ pub(super) const fn next_placement_evidence(
         (Is::Claimed { attempts }, Event::HeadRefused) => Is::Claimed {
             attempts: attempts.saturating_add(1),
         },
-        (Is::Linked | Is::Hidden { .. }, Event::TombstoneListed) => Is::Hidden { attempts: 0 },
-        (Is::Disputed { .. }, Event::TombstoneListed) => Is::Disputed { attempts: 0 },
+        (Is::Linked | Is::Hidden { .. }, Event::TombstoneListed)
+        | (Is::Hidden { .. }, Event::TombstoneListedMeanwhile) => Is::Hidden { attempts: 0 },
+        (Is::Disputed { .. }, Event::TombstoneListed) | (_, Event::TombstoneListedMeanwhile) => {
+            Is::Disputed { attempts: 0 }
+        }
         (Is::Hidden { attempts } | Is::Disputed { attempts }, Event::HeadNamesFolder) => {
             Is::Disputed {
                 attempts: attempts.saturating_add(1),

@@ -170,12 +170,14 @@ impl DocumentSyncStepMachine {
         recorded_failure: Option<(&str, &str)>,
     ) -> Result<(), SyncError> {
         let proj = self.current_projection()?;
+        let known = deps.exec.take_known_holds(&self.document_id);
         settle_document_by_verified_head(
             deps.storage,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
             proj,
+            &known,
             deps.env.now_iso,
         )?;
         let new_rev = random_uuid_v4(deps.rng)?;

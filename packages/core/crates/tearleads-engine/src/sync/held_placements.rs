@@ -12,6 +12,11 @@ mod evidence;
 #[cfg(test)]
 #[path = "held_placements_fixtures.rs"]
 mod fixtures;
+#[cfg(test)]
+#[path = "held_placements_in_flight_tests.rs"]
+mod in_flight_tests;
+#[path = "held_placements_known.rs"]
+mod known;
 #[path = "held_placements_listing.rs"]
 mod listing;
 #[cfg(test)]
@@ -30,9 +35,13 @@ mod step_held_placements;
 #[path = "step_held_placements_tests.rs"]
 mod step_held_placements_tests;
 
+pub(super) use known::KnownHolds;
+pub(crate) use known::list_known_holds;
 pub(super) use listing::{hold_listed_tombstones, show_listed_placement, shows_listed_head};
 pub use places::asks_when_opened;
 pub(crate) use settle::settle_document_by_verified_head;
 pub use settle::store_own_link_set;
-pub(super) use settle::{decide_places_by_head, is_held_head_current, owes_newer_head};
+pub(super) use settle::{
+    decide_places_by_head, forget_deleted_note, is_held_head_current, owes_newer_head,
+};
 pub use step_held_placements::{HeldPlacementOutcome, HeldPlacementStep};

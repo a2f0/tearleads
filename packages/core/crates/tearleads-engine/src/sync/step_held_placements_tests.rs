@@ -4,18 +4,29 @@
 use std::cell::Cell;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::HttpRequest;
+use tearleads_client::ports::{
+    HttpRequest, PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort,
+};
 use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, save_tombstone_hold,
 };
 use tearleads_core::canonical::StringSet;
 
 use super::evidence::PlacementEvidence::{Disputed, Hidden};
-use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, answers, heads_of, refuses, shown};
+use super::fixtures::{
+    Device, HOME, NONE, Note, OTHER, after, answers, heads_of, list_into, refuses, shown,
+};
+use super::step_held_placements::HeldPlacementStep;
 use super::store_own_link_set;
+use crate::blobs::PureRustBulkCrypto;
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
+use crate::sync::projections_citations::HeldProjectionCitations;
+use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection_checkpoints::advance_document_manifest_checkpoint;
+use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
 use crate::sync_transport_tests::json_resp;
+use crate::test_support::FixedClock;
+use tearleads_sqlite::NativeSqliteConnection;
 
 const MINUTE_MS: u64 = 60 * 1000;
 
@@ -355,4 +366,88 @@ fn a_hold_on_a_folder_that_a_head_has_taken_away_is_forgotten() {
     assert_eq!(run.asked(), [] as [Vec<String>; 0]);
     assert_eq!(device.evidence(&note), []);
     assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
+}
+
+/// Remembers which rows of `documents` were read by the server's id.
+struct LookedUp<'a> {
+    db: &'a mut NativeSqliteConnection,
+    ids: Vec<String>,
+}
+
+impl StoragePort for LookedUp<'_> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        if query.sql.contains(r#"FROM "documents""#) {
+            let ids = query.bindings.iter().filter_map(|value| match value {
+                SqlValue::Text(id) if id.starts_with("doc-") => Some(id.clone()),
+                _ => None,
+            });
+            self.ids.extend(ids);
+        }
+        self.db.exec(query)
+    }
+
+    fn exec_many(&mut self, sql: &str, batch: &[Vec<SqlValue>]) -> Result<u64, PortError> {
+        self.db.exec_many(sql, batch)
+    }
+}
+
+/// One run reads 32 heads. It does not look at the notes after those, but a further
+/// folder of one of the 32 belongs to the same read.
+#[test]
+fn a_run_looks_up_only_the_notes_that_it_asks_for() {
+    let mut device = Device::new();
+    let first = device.note_in_both("doc-00");
+    let _ = device.list(OTHER, &[], &[first.tombstone(OTHER, 0)]);
+    // One refusal later, that hold comes after all new ones.
+    let _ = device.run(0, refuses(403));
+    let mut gone = vec![first.tombstone(HOME, 0)];
+    for n in 1..40 {
+        gone.push(device.note(&format!("doc-{n:02}")).tombstone(HOME, 0));
+    }
+    let _ = device.list(HOME, &[], &gone);
+    let mut http = DynamicMockHttp::new(refuses(403));
+    let mut storage = LookedUp {
+        db: &mut device.world.db,
+        ids: Vec::new(),
+    };
+    let mut step = HeldPlacementStep::new(StringSet::new());
+    let mut looked_up = None;
+    let _ = run_step_machine_blocking(
+        &mut device.lane,
+        &mut storage,
+        &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(0xB0B),
+        &mut HeldProjectionCitations::default(),
+        &after(15),
+        |deps, incoming| {
+            if incoming.is_some() && looked_up.is_none() {
+                looked_up = Some(deps.storage.ids.clone());
+            }
+            step.step(deps, incoming)
+        },
+    )
+    .unwrap();
+    assert_eq!(http.requests.len(), 1);
+    let mut looked_up = looked_up.unwrap();
+    looked_up.sort_unstable();
+    looked_up.dedup();
+    assert_eq!(looked_up.len(), 32, "{looked_up:?}");
+    let refused = |folder: &str, attempts| (folder.to_owned(), Hidden { attempts });
+    let holds = [refused(HOME, 1), refused(OTHER, 2)];
+    assert_eq!(device.evidence(&first), holds);
+}
+
+/// The clock was set back after the listing. The head was still asked for after it.
+#[test]
+fn a_clock_that_was_set_back_delays_no_answer() {
+    let mut device = Device::new();
+    let mut note = device.note("doc-1");
+    device.relinked(&mut note, Link, OTHER);
+    device.relinked(&mut note, Unlink, HOME);
+    let tomb = [note.tombstone(HOME, 0)];
+    let _ = list_into(&mut device.world.db, HOME, &[], &tomb, 5);
+    let _ = device.run(0, heads_of(&[&note]));
+    assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
+    assert_eq!(device.evidence(&note), []);
 }

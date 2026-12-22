@@ -17,7 +17,7 @@ that brought the news, and is not counted here.
 | The server refuses the head, or still names the folder | 1 after 15 minutes, then after 30 minutes, 1 hour and so on up to 16 hours, and none after the eighth |
 | The user opens a note that such a folder hides, also after the eighth | 1 |
 | Somebody moves a note to a folder that this device lists too | 1, or none if the read that the other folder's listing owes comes first |
-| A note is removed that this device never read | None |
+| A note is removed that this device never read | None, or 1 if its first read was on its way already |
 | This device linked or unlinked a note, and lists its folders | The read of a changed note, once |
 | A folder that the device had lost is back, and lists notes that the device still has | 1 request for up to 32 of these notes, once |
 

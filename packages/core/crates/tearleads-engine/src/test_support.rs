@@ -21,6 +21,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, save_current_principal_policy_bundle,
 };
+use tearleads_client::repos::tombstone_holds::list_tombstone_holds_of_document;
 use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::auth::register::RegisteredIdentity;
@@ -357,7 +358,9 @@ pub(crate) fn read_document_head(
         },
     });
     let (local_id, now) = (row.unwrap().local_id, "2026-06-01T00:00:00.000Z");
-    settle_document_by_verified_head(db, app_kind, &local_id, document_id, &head, now).unwrap();
+    let known = list_tombstone_holds_of_document(db, document_id).unwrap();
+    settle_document_by_verified_head(db, app_kind, &local_id, document_id, &head, &known, now)
+        .unwrap();
 }
 
 /// Registration has just signed the root, so this device trusts it at once.

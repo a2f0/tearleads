@@ -209,7 +209,8 @@ pub fn delete_tombstone_holds_of_document<S: StoragePort + ?Sized>(
 
 /// Deletes the holds of placements that are gone, for example because the
 /// document was purged or its folder removed. A claim has no link to go with, so it
-/// goes with the document or the folder itself.
+/// goes with the document or the folder itself. So does a tombstone that hides
+/// nothing and that no head was asked about: one on the way may still name the folder.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -223,7 +224,7 @@ pub fn prune_unlinked_tombstone_holds<S: StoragePort + ?Sized>(
                  SELECT 1 FROM "document_container_projection" link
                  WHERE link.document_id = {TABLE}.document_id
                    AND link.container_id = {TABLE}.container_id)
-               AND NOT (tombstoned_at = ''
+               AND NOT ((tombstoned_at = '' OR (hidden = 0 AND attempts = 0))
                  AND EXISTS (SELECT 1 FROM "documents" doc
                              WHERE doc.document_id = {TABLE}.document_id)
                  AND EXISTS (SELECT 1 FROM "containers" folder

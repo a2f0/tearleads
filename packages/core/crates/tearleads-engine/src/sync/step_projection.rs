@@ -8,6 +8,7 @@ use tearleads_core::canonical::StringSet;
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
+use tearleads_client::repos::tombstone_holds::ContainerDocumentTombstoneHold;
 
 use super::SyncError;
 use super::executor_peer_warmup::PeerChainWarmupStep;
@@ -17,6 +18,7 @@ use super::executor_trust::{
     used_citations_non_empty,
 };
 use super::held_people::HeldPeople;
+use super::held_placements::list_known_holds;
 use super::projections::evict_cited_or_clear;
 use super::projections_citations::UsedHeldCitations;
 use super::step_http::{
@@ -82,6 +84,7 @@ pub(super) struct FetchVerifiedProjectionStep {
     phase: ProjectionStepPhase,
     pub(super) rollback: RollbackCheck,
     pub(super) verified_extra_ids: StringSet,
+    known_holds: Vec<ContainerDocumentTombstoneHold>,
 }
 
 impl fmt::Debug for FetchVerifiedProjectionStep {
@@ -113,6 +116,7 @@ impl FetchVerifiedProjectionStep {
             phase: ProjectionStepPhase::StartQuery,
             rollback: RollbackCheck::new(),
             verified_extra_ids: StringSet::new(),
+            known_holds: Vec::new(),
         }
     }
 
@@ -328,8 +332,9 @@ impl FetchVerifiedProjectionStep {
     #[inline(never)]
     fn start_query_request<P: StepPorts>(
         &mut self,
-        deps: &StepRuntimeDeps<'_, P>,
+        deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<tearleads_client::ports::HttpRequest, SyncError> {
+        self.known_holds = list_known_holds(deps.storage, deps.env.now_iso)?;
         let (endpoint, body, has_citations) =
             build_projection_query_body(&self.target, deps.held_citations)?;
         let body_val = Value::Object(body.clone());
@@ -456,6 +461,9 @@ impl FetchVerifiedProjectionStep {
         let verified_extras =
             accept_and_commit_projection(deps, &target, projection, verified, staged, held)?;
         self.verified_extra_ids = verified_extras.iter().map(|(eid, _)| eid.clone()).collect();
+        for head in std::iter::once(projection).chain(verified_extras.iter().map(|(_, one)| one)) {
+            deps.exec.keep_known_holds(&self.known_holds, head);
+        }
         match &*target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
                 cache_verified_document_projection(deps.held_citations, projection);

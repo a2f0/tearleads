@@ -88,9 +88,10 @@ fn unreconciled_parked_move_keeps_targets_across_source_tombstone_and_cancels_cl
         )
         .unwrap()
     );
-    // The note stays where the user put it, and owes a read that settles the move.
+    // The note stays where the user put it, and owes a read that settles the move. One
+    // that is on its way already may do so without an answer to the tombstone.
     assert_eq!(outcome.discovered_document_ids, ["doc-tomb-park"]);
-    assert_eq!(outcome.unplaced_document_ids, [] as [&str; 0]);
+    assert_eq!(outcome.unplaced_document_ids, ["doc-tomb-park"]);
     assert_eq!(
         list_shown_document_container_links(&mut conn, "doc-tomb-park").unwrap(),
         ["archive"]

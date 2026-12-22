@@ -89,7 +89,8 @@ folders.
 | Names the document in a folder without a link, at the known head | Its head is read, and only that puts it there. A folder that the device lost took its links along, so this is how they return with it |
 | Names a document new to the device | It is linked to the folder that lists it, and to no other, until its first read |
 | Says that a document has left a folder (a tombstone) | The document is hidden in that folder and its head is read |
-| Says so of a document that the device never read, or does not have in that folder | Nothing |
+| Says so of a document that the device never read | It stays where it is until its first read, which decides |
+| Says so of a document that the device does not have in that folder | Nothing |
 | Lists the document in the folder again, no earlier than the tombstone | It is shown there again |
 
 The listing's watermark advances in every case, and one document whose head
@@ -97,9 +98,17 @@ cannot be read holds back no other. A move that is still queued on this device
 decides where the document is shown until the server has answered it. A listing
 that concerns a refused move makes the document owe a read.
 
-A sync that finds the head of the document in memory does not use it once a
-listing has named a newer one, or while a refused move is owed a read. That read
-settles the move even if the head is still the same.
+A head that is in memory, or was already on its way, can be older than the listing:
+
+- **The listing names a newer head.** A sync does not use the one in memory.
+- **A refused move is owed a read.** The same. That read settles the move even if
+  the head has not changed.
+- **A tombstone.** Only a head that was asked for after it decides about it. Each
+  query notes which tombstones are known, and an older head leaves the others as
+  they are. A sync that sends an edit still goes on with the head in memory, and
+  the lane below reads the next one. Any other sync reads the head again first.
+- **A row for a folder without a link.** It names the head that is verified and
+  stored, so a current head in memory decides about it.
 
 ### A document that a listing says is gone
 
@@ -111,8 +120,8 @@ head is known.
 
 The sync lane `held:placements` reads the heads, up to 32 in one request, right
 after the listing, also if the listing breaks off after the page that hid them.
-Every other read of the head decides the same, for example the one before a
-permanent deletion that then does not go ahead:
+Every other read of the head that began after the tombstone decides the same, for
+example the one before a permanent deletion that then does not go ahead:
 
 - **The head omits the folder.** The link goes, and the hold with it.
 - **The head still names the folder.** The document is shown there again and
@@ -123,6 +132,11 @@ permanent deletion that then does not go ahead:
   the wait doubles each time, up to 16 hours.
 - **No answer** (offline, a server error, a timeout). Nothing is counted, and the
   lane tries again like every other.
+
+A tombstone for a document that was never read, or that has a refused move, waits
+in the same table without hiding the document (`hidden = 0`). The read that the
+document owes decides about it. If that read was on its way already, the lane reads
+the head once more.
 
 A document that is listed in a folder without a link waits in the same table and
 is read in the same way, with an empty `tombstoned_at`. Until the head names the
@@ -137,7 +151,8 @@ document" is no proof of a deletion: only a
 Whatever this device changes in the meantime wins over a head that was asked for
 before: a head is compared with the
 [checkpoint](../../glossary/sync.md#checkpoint) again when it is stored, and an
-older one is ignored.
+older one is ignored. A document that the user has deleted meanwhile gets no link
+and keeps no hold.
 
 What this costs is in
 [notes that leave a folder](../../sync/request-budgets/notes-that-leave-a-folder.md).

@@ -47,6 +47,9 @@ fn only_a_verified_head_removes_a_placement() {
             Removed
         ]
     );
+    let waits = Disputed { attempts: 0 };
+    let listed = after(Event::TombstoneListedMeanwhile);
+    assert_eq!(listed, [waits, Hidden { attempts: 0 }, waits, waits, waits]);
     assert_eq!(
         after(Event::HeadNamesFolder),
         [
