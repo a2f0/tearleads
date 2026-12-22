@@ -17,6 +17,9 @@ use crate::tests_sync_credentials_device::{removed_install, run_sql};
 #[path = "tests_remote_device_limits.rs"]
 mod device_limits;
 
+#[path = "tests_remote_device_refused_enrollment.rs"]
+mod refused_enrollment;
+
 /// The last one takes the device away that the others are about.
 const CHANGES: [&str; 5] = [
     "renameDevice",
@@ -187,6 +190,7 @@ impl Install {
         );
         let is_sent = !started["pendingHttpRequestId"].is_null();
         let done = drive_workflow(&self.host, &mut self.state, server, started);
+        self.effects = done["effects"].clone();
         (is_sent, done["lastWorkflowResult"].clone())
     }
 }
@@ -415,6 +419,25 @@ fn a_removed_device_rotates_no_group_with_the_root_key() {
     let (is_sent, result) = install.rotate_groups(&mut server, &keys);
     assert!(!is_sent, "{result}");
     assert_eq!(result["errorCode"], "device_removed", "{result}");
+}
+
+/// That is no incident, so who shows those is not told of one.
+#[test]
+fn a_group_rotation_that_nobody_can_sign_is_no_incident() {
+    let cases = [
+        ("pending", "enrollment_required"),
+        ("unknown", "device_unreadable"),
+    ];
+    for (stored, code) in cases {
+        let (mut server, keys) = setup();
+        let mut install = Install::from(enroll_root(&mut server, &keys));
+        let store = format!("UPDATE \"user_device_enrollments\" SET status = '{stored}'");
+        run_sql(&install.host, &store);
+        let (_, result) = install.rotate_groups(&mut server, &keys);
+        assert_eq!(result["errorCode"], code, "{result}");
+        let told = install.effects.to_string();
+        assert!(!told.contains("system-monitor"), "{told}");
+    }
 }
 
 /// It reads the user's devices first, and goes no further.

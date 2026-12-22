@@ -22,6 +22,18 @@ fn zeroize_enrollment_secrets(row: &mut UserDeviceEnrollment) {
     row.key_epoch_secrets.zeroize();
 }
 
+/// The row that says that the device of `prev` was removed. The repository stores
+/// such a row without any key.
+fn removed_row(prev: &UserDeviceEnrollment, updated_at: &str) -> UserDeviceEnrollment {
+    let mut row = UserDeviceEnrollment {
+        status: DeviceEnrollmentStatus::Removed,
+        updated_at: updated_at.to_owned(),
+        ..prev.clone()
+    };
+    zeroize_enrollment_secrets(&mut row);
+    row
+}
+
 /// Pending `user_device_enrollments` row (plus optional pending rotation marker
 /// for recovery with `removeOtherDevices`) extracted from a yielding tape step
 /// immediately ahead of `PUT /auth/device-state`.
@@ -148,21 +160,7 @@ pub(crate) fn keep_pending_device_enrollment<S: StoragePort + ?Sized>(
                 && prev.status != DeviceEnrollmentStatus::Removed
                 && prev.device_id != pre.enrollment.device_id
             {
-                let scrubbed = UserDeviceEnrollment {
-                    identity_trust_domain: prev.identity_trust_domain.clone(),
-                    user_id: prev.user_id.clone(),
-                    status: DeviceEnrollmentStatus::Removed,
-                    device_id: prev.device_id.clone(),
-                    signing_public_key: String::new(),
-                    signing_private_key: String::new(),
-                    encapsulation_public_key: String::new(),
-                    encapsulation_secret_key: String::new(),
-                    key_epoch_secrets: "[]".to_owned(),
-                    chain_version: prev.chain_version,
-                    chain_state_hash: prev.chain_state_hash.clone(),
-                    updated_at: now_iso.to_owned(),
-                };
-                let _ = save_user_device_enrollment(tx, &scrubbed, false)?;
+                let _ = save_user_device_enrollment(tx, &removed_row(prev, now_iso), false)?;
             }
             let _ = save_user_device_enrollment(tx, &pre.enrollment, true)?;
             if let Some(epoch) = pre.pending_rotation_epoch {
@@ -246,10 +244,6 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
     if !all_puts_clearly_refused {
         return Ok(false);
     }
-    let reused_prior_pending = replay.prior_enrollment.as_ref().is_some_and(|prev| {
-        prev.status == DeviceEnrollmentStatus::Pending
-            && prev.device_id == replay.precommitted_device_id
-    });
     let latest_put_non_conflict_refusal = replay
         .put_step_indices
         .last()
@@ -260,16 +254,26 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
                 Ok(resp) if (400..500).contains(&resp.status) && resp.status != 409
             )
         });
-    // When this run reused a prior `Pending` row with the same `device_id`,
-    // delete it only when the latest PUT tried to add that device and got a
+    // A prior `Pending` row does not come back if its device will not join the chain.
+    // That is so if this run made keys for another device, as the chain had that one
+    // as removed. It is also so if the latest PUT tried to add the device and got a
     // non-409 4xx refusal. A 409 conflict (which can mean an earlier run's PUT
     // committed that device) or a non-adding PUT restores `prior_enrollment`.
-    let refusal_target =
-        if reused_prior_pending && replay.adds_pending_device && latest_put_non_conflict_refusal {
-            None
-        } else {
-            replay.prior_enrollment.as_ref()
-        };
+    let given_up = replay.prior_enrollment.as_ref().filter(|prev| {
+        prev.status == DeviceEnrollmentStatus::Pending
+            && (prev.device_id != replay.precommitted_device_id
+                || (replay.adds_pending_device && latest_put_non_conflict_refusal))
+    });
+    // Only a first enrollment leaves nothing behind. Without a row, the root key signs.
+    let is_first = given_up.is_some_and(|prev| {
+        prev.chain_version == 0 && prev.device_id == replay.precommitted_device_id
+    });
+    let removed = given_up.map(|prev| removed_row(prev, &prev.updated_at));
+    let refusal_target = if is_first {
+        None
+    } else {
+        removed.as_ref().or(replay.prior_enrollment.as_ref())
+    };
     run_in_commit_savepoint(storage, |tx| {
         let erased = restore_precommitted_user_device_enrollment(
             tx,

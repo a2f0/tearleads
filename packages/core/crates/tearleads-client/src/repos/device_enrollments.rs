@@ -205,12 +205,13 @@ fn validate_enrollment_transition(
             "cannot insert removed enrollment without prior state for {scope}"
         ))),
         (Some(existing), next_status) if existing.status == DeviceEnrollmentStatus::Removed => {
+            // A pending row without a state stands for a first enrollment.
             let valid_recovery = allow_recovery_replacement
                 && next.device_id != existing.device_id
                 && ((next_status == DeviceEnrollmentStatus::Enrolled
                     && next.chain_version > existing.chain_version)
                     || (next_status == DeviceEnrollmentStatus::Pending
-                        && next.chain_version >= existing.chain_version));
+                        && next.chain_version >= existing.chain_version.max(1)));
             if valid_recovery {
                 Ok((next.chain_version, next.chain_state_hash.clone()))
             } else {

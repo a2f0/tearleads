@@ -431,7 +431,10 @@ fn finish_tape_phase<S: StoragePort + ?Sized>(
             Err(err) => {
                 let payload = encode_sync_error_payload(&err, may_have_committed);
                 let invalidate_slices = refusal_slices(spec, &err);
-                if matches!(err, SyncError::Keying(_) | SyncError::OwnDevice(_)) {
+                if matches!(
+                    err,
+                    SyncError::Keying(_) | SyncError::OwnDevice(OwnDeviceFault::Removed { .. })
+                ) {
                     *kept_err = Some(err);
                 }
                 RemoteStepOutcome::Finished {

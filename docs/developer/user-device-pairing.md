@@ -168,6 +168,13 @@ refused the device.
 The same holds for the group keys that an install rotates after a removal, where
 an enrolled device always signs. Live sync goes by the stored record alone.
 
+An install remembers its removal until it is a device again. If the API refuses
+the next enrollment, the record says once more that the device was removed, also
+after an earlier try that got no answer. Only a refused first enrollment leaves
+no record. Restoring a backup does not touch the record. It is lost with the
+local database: if the user logs out without keeping the local data, destroys
+the key pair or resets the device. After that the install counts as a new one.
+
 This is a rule for the client. The API accepts a device list that the root key
 signed from anyone who holds that key.
 

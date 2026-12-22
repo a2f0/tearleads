@@ -252,14 +252,21 @@ export function buildLiveSyncTarget(params: {
 
 /**
  * The enrolled device signs where there is one, and the root key where none was
- * ever enrolled. The root key does not stand in for a removed device.
+ * ever enrolled. The root key does not stand in for a removed device, nor for one
+ * that is about to take its place. Only a first enrollment starts without a state of
+ * the user's devices, and the engine refuses the root key during any other.
  */
 export function resolveLiveSyncSigner(
   enrollment: EngineDeviceEnrollmentSummary | null,
   crypto: SigningCrypto | null,
   signingFingerprint: string | null,
 ): LiveSyncSigner | null {
-  if (enrollment?.status === "removed") return null;
+  if (
+    enrollment?.status === "removed" ||
+    (enrollment?.status === "pending" && enrollment.chainVersion > 0)
+  ) {
+    return null;
+  }
   if (enrollment?.status === "enrolled") {
     return {
       deviceId: enrollment.deviceId,

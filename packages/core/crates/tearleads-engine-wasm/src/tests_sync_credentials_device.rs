@@ -26,7 +26,7 @@ use crate::tests_remote_unanswered_recovery::{phrase_root_keys, start_recovery};
 const ROOT_SIGNER: &str = "dev-test";
 
 /// Starts sync as a page that knows of no enrolled device, with the root key.
-fn install_root_key(
+pub(crate) fn install_root_key(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     keys: &RootKeys,
