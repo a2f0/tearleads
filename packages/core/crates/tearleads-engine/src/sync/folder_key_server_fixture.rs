@@ -1,7 +1,7 @@
 //! A server for the folders of [`super::fixture`].
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde_json::{Value, json};
@@ -46,6 +46,10 @@ pub(super) struct Server {
     next_document: RefCell<Option<(Value, &'static str)>>,
     /// The only person whom it says something of.
     person: Option<Rc<DeviceChainFixture>>,
+    /// Whether it says of everybody else that there is no such user.
+    knows_nobody: bool,
+    /// Whether it takes the next folder key and answers with an error.
+    loses_an_answer: Cell<bool>,
 }
 
 impl Server {
@@ -57,6 +61,8 @@ impl Server {
             refused_rekey: None,
             next_document: RefCell::new(None),
             person: None,
+            knows_nobody: false,
+            loses_an_answer: Cell::new(false),
         }
     }
 
@@ -72,6 +78,16 @@ impl Server {
 
     pub(super) fn introducing(mut self, person: &Rc<DeviceChainFixture>) -> Self {
         self.person = Some(Rc::clone(person));
+        self
+    }
+
+    pub(super) fn losing_the_first_answer(self) -> Self {
+        self.loses_an_answer.set(true);
+        self
+    }
+
+    pub(super) fn knowing_nobody(mut self) -> Self {
+        self.knows_nobody = true;
         self
     }
 
@@ -153,6 +169,9 @@ impl Server {
         {
             return answer;
         }
+        if self.knows_nobody && req.url.contains("/auth/") {
+            return status_resp(404, &json!({ "error": "User not found" }));
+        }
         let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
         if req.url.ends_with("/containers/writer-projections/query") {
             let asked = body["containerIds"].as_array().unwrap();
@@ -180,7 +199,11 @@ impl Server {
             return status_resp(*status, body);
         }
         if let Some(url) = req.url.strip_suffix("/rekey") {
-            return self.rekey(&json!(url.rsplit('/').next()), &body);
+            let taken = self.rekey(&json!(url.rsplit('/').next()), &body);
+            if self.loses_an_answer.take() {
+                return status_resp(503, &json!({ "error": "lost" }));
+            }
+            return taken;
         }
         if req.url.ends_with("/link") || req.url.ends_with("/unlink") {
             return json_resp(200, &json!({}));

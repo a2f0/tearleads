@@ -47,7 +47,11 @@ pub(super) fn needs_repair<P: StepPorts>(
     doc_projection: &Value,
 ) -> Result<bool, SyncError> {
     match StaleDocumentFolders::of(deps.storage, doc_projection, deps.exec.group_policies()) {
-        Ok(stale) => Ok(!stale.linked.is_empty()),
+        Ok(stale) => Ok(!stale.linked.is_empty()
+            || !deps
+                .exec
+                .document_folders_owed_to_people(doc_projection)
+                .is_empty()),
         // The repair reads the group again before it compares.
         Err(SyncError::RecipientBehind(_)) => Ok(true),
         Err(err) => Err(err),
@@ -161,6 +165,8 @@ impl RepairDocumentAncestorsStep {
         }
         self.was_stale = !stale.linked.is_empty();
         self.targets = stale.linked.into();
+        let owed = deps.exec.document_folders_owed_to_people(projection);
+        self.targets.extend(owed);
         self.phase = RepairPhase::NextTarget;
         Ok(())
     }

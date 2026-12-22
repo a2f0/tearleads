@@ -2,9 +2,7 @@
 
 [`DirectGrantKeyCurrency.tla`](./DirectGrantKeyCurrency.tla) models what happens
 to a folder that is shared directly with a user after that user removes a device
-([#4262](https://github.com/a2f0/tearleads/issues/4262)). The administrator's part
-is implemented. The new key before a write is **not implemented yet**: the seam
-of `RekeyBeforeWrite` is the code that it will extend.
+([#4262](https://github.com/a2f0/tearleads/issues/4262)).
 
 A removal gives the user a new key, and the removed device keeps the earlier
 ones. Groups follow: an administrator's device gives each of the user's groups a
@@ -28,9 +26,9 @@ only `leaf`.
 | `RemoveDevice` | [`commitUserDeviceState`](../../../packages/api/src/services/auth/userDeviceState.ts); it cannot carry new folder keys, because the user may only read the folder |
 | `Hear` | [`sync_user_device_chain`](../../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs) verifies the user's devices; the API already names the newest key in the organization's directory ([`runStampMemberKeyEpochChangeWorkflow`](../../../packages/api/src/workflows/organizations/memberKeyEpochChange.ts)), which the client does not read yet |
 | `RekeyTop` | [`build_container_rekey_plan`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_rekey.rs), which wraps for the current key of each person ([`refresh_user_device_heads`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_kek_rotate.rs)); [`assertUserRecipientKeysCurrent`](../../../packages/api/src/workflows/containers/mutations/shared/containerKek.ts) refuses an earlier one |
-| `RekeyBeforeWrite` / `OwesRekey` | [`StaleLevels`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/stale_levels.rs) finds the folders that need a new key before a write; it compares groups and parent folders, not people |
+| `RekeyBeforeWrite` / `OwesRekey` | [`folder_keys_owed_to_people`](../../../packages/core/crates/tearleads-engine/src/sync/people_with_newer_keys.rs) finds the folders on the path of a write that name an older key of a person than this device has verified, and that its user may change. [`StaleLevels`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/stale_levels.rs), which refuses a write, still compares groups and parent folders only |
 | `LookAtDirectGrants` | [`renew_directly_shared_folders`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs), which reads the folders that the organization's directory lists for a user with a new key. The directory is not signed, so the model assumes that it names the folder |
-| `RekeyRefused` | [`DirectFolder`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs), such as for a reader whom nothing signed vouches for. The folder keeps its key, and a later look tries again |
+| `RekeyRefused` | [`DirectFolder`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs), such as for a reader whom nothing signed vouches for. The folder keeps its key, and a later look tries again. Before a write it is [`keep_key_after`](../../../packages/core/crates/tearleads-engine/src/sync/step_repair_people.rs), which goes on with the write and remembers for which key of the person it failed |
 | `RepairLeaf` / `LeafCurrent` | [`for_wrapping`](../../../packages/core/crates/tearleads-engine/src/sync/folder_key_currency.rs) and [`assertContainerKekParentEdgesCurrent`](../../../packages/api/src/access/shared/internal/containerKekTargets.ts), as in [InaccessibleIntermediateRepair](./InaccessibleIntermediateRepair.md) |
 | `HonestReadsAvailable` | [`loadUserRecipientKeysForContainerKek`](../../../packages/api/src/workflows/containers/writerProjection/kek.ts) accepts a wrap for a key that the user had earlier |
 
@@ -46,9 +44,14 @@ So the new key is something a device does if it can, and never a condition:
 
 - A device that has heard of the removal and may write in the folder gives it a
   new key first, and then writes.
-- If that is refused, it writes under the old key, as today. A hint that the
-  server makes up or withholds changes nothing else.
-- A device that may not write in the folder writes below it as today.
+- If that is refused, it writes under the old key. It tries again once the person
+  has a newer key or the app was restarted, or with the next write if the answer
+  says nothing about the key. A hint that the server makes up or withholds changes
+  nothing else.
+- It does not try if a reader of a folder further down the path cannot be
+  verified. The new key leaves that folder outdated, so it needs one too, and
+  without it the device could not write there any more.
+- A device that may not write in the folder writes below it as before.
 - An administrator's device looks at direct grants as well as at groups. That
   ends the exposure in folders where only devices like `limited` write.
 
@@ -72,7 +75,8 @@ explores 2,364 generated and 546 distinct states.
 
 Each control flips one constant in
 [`protocolDirectGrantKeyCurrencyNegativeControls.ts`](../../../scripts/protocol/protocolDirectGrantKeyCurrencyNegativeControls.ts).
-The first is the state of `main`:
+The first two are the state from before
+[#4262](https://github.com/a2f0/tearleads/issues/4262):
 
 - `RekeyBeforeWrite = FALSE` violates `NoAvoidableExposure`.
 - `LookAtDirectGrants = FALSE` violates `KeyLookEndsExposure`.

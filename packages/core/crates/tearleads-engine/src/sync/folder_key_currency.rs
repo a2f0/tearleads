@@ -44,6 +44,9 @@ mod new_device_tests;
 #[path = "folder_key_new_document.rs"]
 pub(super) mod new_document;
 #[cfg(test)]
+#[path = "folder_key_people_tests.rs"]
+mod people_tests;
+#[cfg(test)]
 #[path = "folder_key_public_path_tests.rs"]
 mod public_path_tests;
 #[cfg(test)]

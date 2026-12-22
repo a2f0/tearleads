@@ -11,16 +11,13 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
-use super::mutations::stale_levels::StaleLevels;
-use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::container_projection_is_current;
 use super::step_recipient_refresh::{
-    DeferredSignerRefreshStep, OutdatedRecipients, RecipientReads, RecipientRefreshStep,
+    DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_carried::build_primary_rekey_request;
-use super::step_repair_targets::{RepairStepError, classify_rekey_error};
+use super::step_repair_people::OptionalRekey;
+use super::step_repair_targets::RepairStepError;
 use super::verified_read::RollbackCheck;
 
 pub(super) struct TargetRepairState {
@@ -149,6 +146,10 @@ pub(super) struct RepairDocumentAncestorsStep {
     pub(super) policy_reads: RecipientReads,
     /// Judges the folders that a rekey carries. Other steps fetch the rest.
     pub(super) rollback: RollbackCheck,
+    /// The new key that is being made although nothing depends on it.
+    pub(super) optional: Option<OptionalRekey>,
+    /// Folders that no such key is made for any more.
+    pub(super) tried: StringSet,
     pub(super) phase: RepairPhase,
 }
 
@@ -190,6 +191,8 @@ impl RepairDocumentAncestorsStep {
             repaired_containers: Vec::new(),
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
+            optional: None,
+            tried: StringSet::new(),
             phase,
         }
     }
@@ -207,11 +210,16 @@ impl RepairDocumentAncestorsStep {
     pub(super) fn step_classified<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        incoming: Option<Result<HttpResponse, PortError>>,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<Value>, RepairStepError> {
         self.rollback.resume(deps.exec.trust_commit_epoch());
-        let progress = self.advance(deps, incoming, warmed_users);
+        let progress = loop {
+            match self.advance(deps, incoming.take(), warmed_users) {
+                Err(err) => self.keep_key_after(deps, err)?,
+                progress => break progress,
+            }
+        };
         if matches!(
             self.phase,
             RepairPhase::AwaitRekeyPost(_) | RepairPhase::AwaitCarriedRekeyPost { .. }
@@ -369,127 +377,9 @@ impl RepairDocumentAncestorsStep {
         Ok(None)
     }
 
-    fn inspect_target<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut target: Box<TargetRepairState>,
-    ) -> Result<Option<HttpRequest>, RepairStepError> {
-        let groups = deps.exec.group_policies();
-        let stale = match StaleLevels::of(deps.storage, &target.projection, groups) {
-            Ok(stale) => stale,
-            Err(err) => {
-                self.read_groups_again(deps, err, RepairPhase::InspectTarget(target))?;
-                return Ok(None);
-            }
-        };
-        if !target.refetched && !stale.newer_group_keys.is_empty() {
-            self.phase = RepairPhase::RefetchFolder {
-                known: stale.newer_group_keys,
-                sub: Box::new(FetchVerifiedProjectionStep::container(
-                    target.container_id.clone(),
-                )),
-                target,
-            };
-            return Ok(None);
-        }
-        let Some(stale_level_id) = stale.container_ids.into_iter().next() else {
-            if self.document_id.is_none() {
-                self.result = Some(target.projection);
-            }
-            return Ok(None);
-        };
-        if target.iterations >= MAX_CONTAINER_PATH_LENGTH {
-            return Err(SyncError::Protocol(format!(
-                "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"
-            ))
-            .into());
-        }
-        target.iterations = target.iterations.saturating_add(1);
-        if !target.repaired_set.insert(stale_level_id.clone()) {
-            return Err(SyncError::Protocol(format!(
-                "ancestor KEK repair failed to advance stale container {stale_level_id}"
-            ))
-            .into());
-        }
-        if stale_level_id == target.container_id {
-            let stale_proj = target.projection.clone();
-            return self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj);
-        }
-        self.phase = RepairPhase::FetchStaleLevelContainer {
-            target,
-            sub: Box::new(FetchVerifiedProjectionStep::container(
-                stale_level_id.clone(),
-            )),
-            stale_level_id,
-        };
-        Ok(None)
-    }
-
     pub(super) fn record_repaired(&mut self, cid: &str) {
         if !self.repaired_containers.iter().any(|c| c == cid) {
             self.repaired_containers.push(cid.to_owned());
         }
-    }
-
-    pub(super) fn plan_and_start_rekey<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        target: Box<TargetRepairState>,
-        stale_level_id: String,
-        stale_proj: Value,
-    ) -> Result<Option<HttpRequest>, RepairStepError> {
-        let outdated = OutdatedRecipients::of_folder(deps, &stale_proj)?;
-        if !outdated.is_empty() {
-            self.rollback.query_sent();
-            self.phase = RepairPhase::RefreshRecipients {
-                target,
-                stale_level_id,
-                stale_proj,
-                refresh: RecipientRefreshStep::new(outdated),
-            };
-            return Ok(None);
-        }
-        self.submit_primary_rekey(deps, target, stale_level_id, stale_proj)
-    }
-
-    pub(super) fn submit_primary_rekey<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        target: Box<TargetRepairState>,
-        stale_level_id: String,
-        stale_proj: Value,
-    ) -> Result<Option<HttpRequest>, RepairStepError> {
-        // Its recipients may have been read meanwhile, and one of them removed.
-        if !container_projection_is_current(deps.storage, &stale_proj)? {
-            self.read_target_again(target, &stale_level_id);
-            return Ok(None);
-        }
-        let (endpoint, plan, req) =
-            build_primary_rekey_request(deps, &stale_proj).map_err(|err| {
-                classify_rekey_error(deps.exec, &target.projection, &stale_level_id, err)
-            })?;
-        self.phase = RepairPhase::AwaitRekeyPost(Box::new(RekeyContext {
-            target,
-            stale_level_id,
-            stale_proj,
-            endpoint,
-            primary_plan: Box::new(plan),
-        }));
-        Ok(Some(req))
-    }
-
-    /// Starts over with a folder, as the copy of `stale_level_id` is outdated.
-    pub(super) fn read_target_again(
-        &mut self,
-        mut target: Box<TargetRepairState>,
-        stale_level_id: &str,
-    ) {
-        let _ = target.repaired_set.remove(stale_level_id);
-        self.phase = RepairPhase::RefreshTarget {
-            sub: Box::new(FetchVerifiedProjectionStep::container(
-                target.container_id.clone(),
-            )),
-            target,
-        };
     }
 }

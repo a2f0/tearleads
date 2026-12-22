@@ -119,11 +119,11 @@ impl StaleLevels {
     }
 }
 
-pub(super) fn container_id(level: &Value) -> Option<&str> {
+pub(crate) fn container_id(level: &Value) -> Option<&str> {
     level.get("containerId").and_then(Value::as_str)
 }
 
-pub(super) fn path_states(projection: &Value) -> impl Iterator<Item = &Value> {
+pub(crate) fn path_states(projection: &Value) -> impl Iterator<Item = &Value> {
     let path = projection.get("path").and_then(Value::as_array);
     let path = path.into_iter().flatten();
     path.map(|bundle| bundle.get("state").unwrap_or(&Value::Null))
