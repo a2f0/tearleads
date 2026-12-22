@@ -25,8 +25,8 @@ impl Installs {
     }
 
     /// Bob's own.
-    fn bobs(&self) -> Option<String> {
-        Some(self.server.fx.bob.signing_fp.clone())
+    fn bobs(&self) -> String {
+        self.server.fx.bob.signing_fp.clone()
     }
 
     /// Asks who Bob is, as the page does. Returns what the engine does first.
@@ -96,7 +96,7 @@ fn a_member_whom_the_server_makes_up_is_not_taken_for_the_real_one() {
     installs.posing = None;
     let commit = installs.change_group();
     assert_eq!(members(&commit, "groupPolicy"), [BOB_ID, USER_ID]);
-    assert_eq!(installs.pinned(), installs.bobs());
+    assert_eq!(installs.pinned(), Some(installs.bobs()));
 }
 
 #[test]
@@ -121,14 +121,14 @@ fn a_member_whom_a_signed_policy_names_is_pinned_and_known_from_then_on() {
     let mut installs = Installs::with_bob_in_the_group();
     let imported = installs.import_bob();
     assert_eq!(imported["ok"], true, "{imported}");
-    assert_eq!(installs.pinned(), installs.bobs());
+    assert_eq!(installs.pinned(), Some(installs.bobs()));
     assert_eq!(installs.incidents(), json!([]));
 
     // What the server says of him later changes nothing.
     installs.posing = Some(gen_keys(0xe1));
     let again = installs.ask_who_bob_is();
     assert_eq!(again["activeHttpRequestIds"], json!([]), "{again}");
-    assert_eq!(installs.pinned(), installs.bobs());
+    assert_eq!(installs.pinned(), Some(installs.bobs()));
 }
 
 /// The page may ask before it has loaded a policy that names the person. Then the
