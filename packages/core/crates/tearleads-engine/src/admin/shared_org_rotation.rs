@@ -53,7 +53,8 @@ pub struct SharedOrgRotationOutcome {
     /// Groups that have a new key, including one that an earlier run committed
     /// without learning of it.
     pub rotated_group_ids: Vec<String>,
-    /// Folders shared with a user by name that have a new key.
+    /// Folders shared with a user by name that have a new key, and those above them that
+    /// got one first.
     pub renewed_folder_ids: Vec<String>,
     /// Whether the caller has to run the rotation again.
     pub state: KeyLookState,

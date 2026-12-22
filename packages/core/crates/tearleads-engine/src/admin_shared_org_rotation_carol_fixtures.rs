@@ -73,6 +73,7 @@ impl CarolWithTwoDevices {
         let dir = TempTestDir::new(name);
         let mut db = open_chacha_db(&dir, "client.db", 0x12);
         let clock = FixedClock(1_775_000_000_000);
+        let count_before = chain.links.len();
         let enrolled = enroll_user_device(
             &mut db,
             &mut authed_chain_client(chain, &clock, CAROL),
@@ -86,6 +87,8 @@ impl CarolWithTwoDevices {
         )
         .unwrap();
         assert!(matches!(enrolled, DeviceEnrollmentOutcome::Enrolled { .. }));
+        // `TestRng` soon repeats itself, and then this is a device that she already has.
+        assert_eq!(chain.links.len(), count_before + 1, "use another seed");
         RosterDevice {
             _dir: dir,
             db,

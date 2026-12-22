@@ -121,6 +121,8 @@ mod admin_shared_org_rotation_recipient_tests;
 #[cfg(test)]
 mod admin_shared_org_rotation_refusal_tests;
 #[cfg(test)]
+mod admin_shared_org_rotation_retry_tests;
+#[cfg(test)]
 mod admin_shared_org_rotation_tests;
 #[cfg(test)]
 mod admin_unknown_signer_tests;

@@ -108,6 +108,7 @@ mod roster_vouching_session;
 pub mod shared_org_rotation;
 mod shared_org_rotation_current_groups;
 mod shared_org_rotation_direct;
+mod shared_org_rotation_direct_renewal;
 mod shared_org_rotation_groups;
 pub(crate) mod shared_org_rotation_members;
 mod shared_org_rotation_policies;
