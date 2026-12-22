@@ -13,7 +13,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::org_read_model::{
     OrgContainerGrantSubject, load_org_container_grants,
 };
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use super::granted_folders::says_deleted;
@@ -31,7 +31,7 @@ use super::shared_org_rotation_refusals::{explain_refused_folder, is_temporary, 
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, GroupPrincipalPolicyRef,
-    path_container_ids, recite_held_pinned_descendants, rekey_container,
+    recite_held_pinned_descendants, rekey_container,
 };
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{
@@ -171,13 +171,11 @@ fn wrapped_people(projection: &Value) -> Result<Vec<WrappedMember>, SyncError> {
         .collect()
 }
 
-/// Verifies that `projection` is the folder `folder_id` and returns whether its key is
-/// wrapped for a replaced one.
+/// Verifies `projection` and returns whether its key is wrapped for a replaced one.
 fn is_outdated<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &ContainerMutationContext<'_>,
     trust: &ResolvedRotationTrust,
-    folder_id: &str,
     projection: &Value,
 ) -> Result<bool, SyncError> {
     let organization_id = ctx.author.organization_id.as_str();
@@ -191,11 +189,8 @@ fn is_outdated<S: StoragePort + ?Sized>(
             &trust.unreadable_groups,
         )
     })?;
-    let signed = |field| leaf_state(projection)?.get(field)?.as_str();
-    if signed("containerId") != Some(folder_id) {
-        return Err(SyncError::protocol("the server shows another folder"));
-    }
-    if signed("organizationId") != Some(organization_id) {
+    let owner = leaf_state(projection).and_then(|state| state.get("organizationId")?.as_str());
+    if owner != Some(organization_id) {
         return Err(SyncError::protocol(
             "the server lists a folder of another organization",
         ));
@@ -324,15 +319,7 @@ where
             &api_origin,
             &batch,
         )?;
-        let mut changed = StringSet::new();
         for (folder_id, projection) in outdated {
-            // Its own key or one above it has just changed, so it is read again.
-            if path_container_ids(&projection)
-                .iter()
-                .any(|id| changed.contains(id))
-            {
-                continue;
-            }
             let people = wrapped_people(&projection)?;
             let user_ids: Vec<String> = people.iter().map(|it| it.user_id.clone()).collect();
             if client.as_sync_client().requests_sent() >= run.stop_at
@@ -347,6 +334,7 @@ where
                 continue;
             }
             let ctx = groups.context(trust, run);
+            // It reads the folder again if a folder above it has just changed.
             let result = rekey_container(
                 storage,
                 client.as_sync_client_mut(),
@@ -368,7 +356,6 @@ where
             let carried = rekeyed.ack.carried_rekeys.iter();
             let mut new: Vec<String> = carried.map(|ack| ack.container_id.clone()).collect();
             new.push(folder_id.clone());
-            changed.extend(new.iter().cloned());
             effects.evicted_container_ids.extend(new.iter().cloned());
             renewed.push(folder_id.clone());
             let _ = look.direct_folders.insert(folder_id, DirectFolder::Settled);
@@ -421,7 +408,7 @@ where
                 container_id,
                 projection,
                 ..
-            } => match is_outdated(storage, &ctx, trust, &container_id, &projection) {
+            } => match is_outdated(storage, &ctx, trust, &projection) {
                 Ok(true) => {
                     outdated.push((container_id, projection));
                     continue;

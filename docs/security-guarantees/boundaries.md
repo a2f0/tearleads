@@ -72,6 +72,13 @@ transparency log.
   creates and rotates nothing. A rotation does not save what it found out, so a
   server that then takes the removal back is believed until the device reads its
   own devices elsewhere.
+- **Folders shared by name:** After a member removes a device, an
+  administrator's install gives the folders that are shared with this member by
+  name [new keys](../developer/client-sdk/runtime-behavior.md#shared-organizations).
+  It finds them through the organization's directory, which is not signed. A
+  server can leave a folder out, and that folder then keeps a key that the
+  removed device can open. A false entry gives nobody a key, because the readers
+  come from the folder's signed state.
 - **Containers a device has not seen:** With no checkpoint there is nothing to
   compare. The server can then serve an older state of a container, or a
   different root with the same id signed by anyone whose identity the device has

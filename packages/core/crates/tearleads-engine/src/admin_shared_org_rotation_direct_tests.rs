@@ -123,7 +123,8 @@ fn a_key_that_a_removed_device_signs_is_wrapped_for_nothing() {
 /// with the phone's list.
 #[test]
 fn a_list_without_the_removal_is_refused_by_whoever_has_seen_it() {
-    for has_seen_the_removal in [true, false] {
+    // One new key makes the list as long as the real one, and two make it longer.
+    for (has_seen_the_removal, new_keys) in [(true, 1), (true, 2), (false, 1)] {
         let mut rng = TestRng(155);
         let (mut carol, mut org) = after_a_removal(&mut rng, &[FOLDER]);
         if has_seen_the_removal {
@@ -132,7 +133,7 @@ fn a_list_without_the_removal_is_refused_by_whoever_has_seen_it() {
             let (_, refusals) = org.rotate_what_is_possible(&mut rng);
             assert_eq!(kept_folders(&refusals), [FOLDER]);
         }
-        let branch = carol.branch_of_the_phone(&mut rng);
+        let branch = carol.branch_of_the_phone(&mut rng, new_keys);
         org.http.show_devices(CAROL, &branch);
         org.now_ms += 60 * 60 * 1000;
 
@@ -140,7 +141,7 @@ fn a_list_without_the_removal_is_refused_by_whoever_has_seen_it() {
         let renewed = &org.http.renewed_folders;
         if has_seen_the_removal {
             assert_eq!(refusals[0].user_id.as_deref(), Some(CAROL));
-            assert_eq!(*renewed, [""; 0]);
+            assert_eq!(*renewed, [""; 0], "{new_keys}");
             assert_eq!(org.http.folder_epoch(FOLDER, CAROL), 1);
         } else {
             assert!(refusals.is_empty(), "{refusals:?}");

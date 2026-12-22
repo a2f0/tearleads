@@ -274,8 +274,8 @@ run as exclusive workflows, so concurrent user writes wait.
 
 The one idle-start exception: once per 24 hours, an administrator's install
 [reads every member's keys](request-budgets/shared-key-look.md) (one request
-each). Until then a removed device can still read shared groups (up to a day, or
-longer if no administrator's client runs).
+each). Until then a removed device can still read shared groups and folders (up
+to a day, or longer if no administrator's client runs).
 
 ## Explorer refresh and rebuild
 

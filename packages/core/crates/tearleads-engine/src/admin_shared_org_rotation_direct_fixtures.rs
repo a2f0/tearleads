@@ -48,6 +48,11 @@ fn leaf_state(folder: &Value) -> &Value {
     &folder["path"].as_array().unwrap().last().unwrap()["state"]
 }
 
+fn parent_hash(folder: &Value) -> Option<&Value> {
+    let above = folder["path"].as_array().unwrap().iter().rev().nth(1)?;
+    Some(&above["manifestHash"])
+}
+
 impl SharedOrgHttp {
     /// Answers with the folders that were asked for. One that is not there was deleted.
     pub(crate) fn show_folders(&self, body: &[u8]) -> HttpResponse {
@@ -75,6 +80,12 @@ impl SharedOrgHttp {
         let request: Value = serde_json::from_slice(body).unwrap();
         let is_it = |folder: &&mut Value| folder["containerId"] == folder_id;
         let folder = self.folders.iter_mut().find(is_it).unwrap();
+        // The API refuses a change that builds on an earlier state of the parent.
+        let current = parent_hash(folder).unwrap_or(&Value::Null);
+        assert_eq!(
+            request["body"]["parentManifestHash"], *current,
+            "{folder_id}"
+        );
         let state = leaf_state(folder);
         let parent_id = state["parentContainerId"].as_str();
         let ack = ack_from_mutation_request(&request, Some(state), None, parent_id, None);
@@ -315,10 +326,16 @@ impl CarolWithTwoDevices {
         chain
     }
 
-    /// Her devices as if the phone had not been removed. It signs a new key on top of
-    /// the state before that.
-    pub(crate) fn branch_of_the_phone(&mut self, rng: &mut TestRng) -> StatefulDeviceChainHttp {
-        self.carol.renew_key(rng, &mut self.phone);
+    /// Her devices as if the phone had not been removed. It signs `new_keys` new keys on
+    /// top of the state before that.
+    pub(crate) fn branch_of_the_phone(
+        &mut self,
+        rng: &mut TestRng,
+        new_keys: usize,
+    ) -> StatefulDeviceChainHttp {
+        for _ in 0..new_keys {
+            self.carol.renew_key(rng, &mut self.phone);
+        }
         self.phone.chain.clone()
     }
 }
