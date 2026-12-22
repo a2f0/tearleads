@@ -256,6 +256,7 @@ impl DocumentSyncStepMachine {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(refreshed) => {
+                self.require_own_name(&refreshed)?;
                 self.doc_projection = Some(refreshed);
                 self.phase = DocSyncPhase::StartPass(if after_409_repair {
                     PassEntry::After409Repair
@@ -292,6 +293,7 @@ impl DocumentSyncStepMachine {
                             return Ok(Some(request));
                         }
                         Ok(SyncStepProgress::Done(doc_proj)) => {
+                            self.require_own_name(&doc_proj)?;
                             // Read-only projections intentionally omit `linkedContainerPublicPaths`
                             // for unshared co-linked folders (`writerProjection.ts`), so write
                             // access is decided from all served verified paths and their groups.

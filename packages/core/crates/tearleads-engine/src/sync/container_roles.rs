@@ -191,9 +191,8 @@ pub(in crate::sync) fn is_signed_name_of(
         && signed_head_naming(projection, container_id, document_id).is_some()
 }
 
-/// Fails if `projection` is not the name of the folder `local_id`. To be asked before a
-/// name is read or written, as the server can answer differently each time. Other
-/// documents pass.
+/// Fails if `projection` is not the name of the folder `local_id`. To be asked of every
+/// copy of a name, as the server can answer differently each time. Other documents pass.
 pub(in crate::sync) fn require_signed_name(
     app_kind: &str,
     local_id: &str,

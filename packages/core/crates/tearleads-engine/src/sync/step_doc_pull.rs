@@ -366,6 +366,12 @@ impl DrainPullPagesStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         stale_attempt: u32,
     ) -> Result<Option<HttpRequest>, SyncError> {
+        require_signed_name(
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            &self.doc_projection,
+        )?;
         let (mut frontier, mut sent_cursor) = if let Some(verify) = self.verify.as_mut() {
             verify.restart();
             (
@@ -373,12 +379,6 @@ impl DrainPullPagesStep {
                 None,
             )
         } else {
-            require_signed_name(
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                &self.doc_projection,
-            )?;
             let doc_peer_id =
                 deps.exec
                     .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;

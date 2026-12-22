@@ -110,6 +110,7 @@ impl DocumentSyncStepMachine {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
+                self.require_own_name(&refreshed)?;
                 match kind {
                     ProjectionRefreshKind::StateStale => {
                         self.doc_projection = Some(refreshed);

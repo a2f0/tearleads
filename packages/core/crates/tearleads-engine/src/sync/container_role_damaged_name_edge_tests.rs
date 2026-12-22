@@ -203,6 +203,7 @@ fn expect_untouched(
 }
 
 const DAMAGE: &str = "Decode error";
+const NOT_THE_NAME: &str = "names another metadata document";
 const OTHER_FOLDER: &str = "ctr-other";
 
 /// Makes the stored history that of `local_id`.
@@ -368,62 +369,17 @@ fn the_name_of_another_folder_is_not_stored() {
     let whole = DrainPullPagesStep::verify_raw(kind, folder, name, Value::Null);
     let damage = Box::new(SyncError::protocol(DAMAGE));
 
-    for (phase, error, reads) in [
-        (
-            DocSyncPhase::RefreshProjection {
-                kind: ProjectionRefreshKind::StateStale,
-                sub: asked_again(),
-            },
-            "names another metadata document",
-            0,
-        ),
-        (
-            read_pages(usual, PullFinishAction::FinalizeSync),
-            "names another metadata document",
-            0,
-        ),
-        (
-            read_pages(whole, PullFinishAction::ReplaceDamagedName(damage)),
-            DAMAGE,
-            1,
-        ),
+    let stale = ProjectionRefreshKind::StateStale;
+    let sub = asked_again();
+
+    for phase in [
+        DocSyncPhase::RefreshProjection { kind: stale, sub },
+        read_pages(usual, PullFinishAction::FinalizeSync),
+        read_pages(whole, PullFinishAction::ReplaceDamagedName(damage)),
     ] {
         let mut sync = DocumentSyncStepMachine::new(KIND, OTHER_FOLDER, NAME);
         sync.phase = phase;
-        expect_untouched(&mut server, &mut device, sync, error, reads);
-    }
-}
-
-/// The same for a copy that is not damaged, and a new name that waits to be sent.
-#[test]
-fn the_name_of_another_folder_is_neither_read_nor_changed() {
-    let ids = || [KIND, OTHER_FOLDER, NAME].map(str::to_owned);
-    let [kind, folder, name] = ids();
-    let pages = DrainPullPagesStep::pull_all(kind, folder, name, Value::Null);
-    let asked_after = |kind| DocSyncPhase::RefreshProjection {
-        kind,
-        sub: asked_again(),
-    };
-    for (seed, phase) in [
-        (145, read_pages(pages, PullFinishAction::FinalizeSync)),
-        (146, asked_after(ProjectionRefreshKind::ConflictThenPull)),
-        (
-            147,
-            asked_after(ProjectionRefreshKind::After409DescendantRepair),
-        ),
-    ] {
-        let (mut server, mut device, _) = renamed_elsewhere(seed);
-        device.rename("Costs").unwrap();
-        give_to(&mut device, KIND, OTHER_FOLDER);
-        let waiting = format!("UPDATE document_history_updates SET local_id = '{OTHER_FOLDER}'");
-        assert_eq!(device.sql(&waiting).rows_affected, 1);
-        let mut sync = DocumentSyncStepMachine::new(KIND, OTHER_FOLDER, NAME);
-        sync.phase = phase;
-
-        let error = "names another metadata document";
-        expect_untouched(&mut server, &mut device, sync, error, 0);
-
-        assert_eq!(server.updates.len(), 2, "nothing is sent");
+        expect_untouched(&mut server, &mut device, sync, NOT_THE_NAME, 0);
     }
 }
 
@@ -492,6 +448,9 @@ fn a_damaged_note_stays_as_it_is() {
 
     expect_untouched(&mut server, &mut device, note, DAMAGE, 0);
 }
+
+#[path = "container_role_moved_name_tests.rs"]
+mod container_role_moved_name_tests;
 
 #[path = "container_role_put_off_tests.rs"]
 mod container_role_put_off_tests;
