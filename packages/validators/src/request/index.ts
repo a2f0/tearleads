@@ -50,6 +50,8 @@ export {
   isInitiateMultipartBlobStageRequest,
 } from "./blob";
 export {
+  type ContainerDeleteRequest,
+  ContainerDeleteRequestSchema,
   type ContainerMutationRequest,
   ContainerMutationRequestSchema,
   type ContainerReciteRequest,

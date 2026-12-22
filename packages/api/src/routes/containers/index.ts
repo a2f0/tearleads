@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { createContainerDeleteRoute } from "./delete";
 import { createContainerKekLogRoute } from "./kekLog";
 import { createListContainerDocumentLanesRoute } from "./listContainerDocumentLanes";
 import { createListContainerParentLanesRoute } from "./listContainerParentLanes";
@@ -34,6 +35,7 @@ export function createContainersRouter({
   );
   containersRouter.route("/", createContainerMutationsRoute(routeDeps));
   containersRouter.route("/", createContainerReciteRoute(routeDeps));
+  containersRouter.route("/", createContainerDeleteRoute(routeDeps));
   containersRouter.route(
     "/",
     createContainerWriterProjectionRoute({ requireAuth, runtime }),

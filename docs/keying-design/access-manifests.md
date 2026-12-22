@@ -221,8 +221,8 @@ attachment binding events plus the linked documents' verified target sets.
 - `container.recite`: signer must have admin access to the container path.
 - `container.delete`: signer must have admin access to the container through the
   whole path that the event names. It is terminal, so no manifest follows it. A
-  root container and one with a system slot cannot be deleted. The verifier
-  exists, but the API and the client do not use this event yet.
+  root container and one with a system slot cannot be deleted. The API
+  accepts this event, but the client does not sign it yet.
 - `document.link`: signer must have write access to the document through at
   least one current linked container and write access to the target container.
 - `document.unlink`: signer must have write access to the document through at

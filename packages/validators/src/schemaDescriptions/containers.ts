@@ -1,6 +1,7 @@
 import { describeSchema } from "../jsonSchemaAnnotations";
 import {
   ContainerCreateWithMetadataDocumentRequestSchema,
+  ContainerDeleteRequestSchema,
   ContainerMutationRequestSchema,
   ContainerReciteRequestSchema,
   ContainerRotationRequestSchema,
@@ -129,6 +130,11 @@ describeSchema(
 describeSchema(
   ContainerCreateWithMetadataDocumentResponseSchema,
   "Acknowledges a container and its metadata document.",
+);
+
+describeSchema(
+  ContainerDeleteRequestSchema,
+  "A signed `container.delete` whose body cites the container's exact current path, from its root.",
 );
 
 describeSchema(ContainerDeleteResponseSchema, "Confirms a container deletion.");
