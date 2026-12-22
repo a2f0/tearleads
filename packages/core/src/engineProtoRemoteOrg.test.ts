@@ -411,10 +411,20 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           ORGANIZATION_READ,
         ],
         [{ ...HISTORY_PAGE, beforeVersion: 40 }, ORGANIZATION_READ],
+        // No signed policy names this person, so the server is not asked.
         [
           {
             operation: "importVerifiedUser",
             provenance: "observed",
+            userId: OTHER_USER_ID,
+          },
+          { kind: "local", ok: true },
+        ],
+        [
+          {
+            expectedBundleFingerprint: HEX64_A,
+            operation: "importVerifiedUser",
+            provenance: "link",
             userId: USER_ID,
           },
           {
@@ -452,7 +462,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           },
         ],
       ];
-      expect(cases).toHaveLength(27);
+      expect(cases).toHaveLength(28);
 
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
         host.remoteOrgWorkflow(input),
