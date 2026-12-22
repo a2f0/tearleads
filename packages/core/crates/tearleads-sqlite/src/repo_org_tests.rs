@@ -52,6 +52,27 @@ pub(super) fn sample_enrollment(
     }
 }
 
+/// The removed row has no state either, but the next one would pass for the first
+/// enrollment of this install without one.
+#[test]
+fn an_enrollment_after_a_removal_names_a_state() {
+    let mut db = open_db();
+    let row = |id, status, version| sample_enrollment(id, status, version, "");
+    for status in [
+        DeviceEnrollmentStatus::Pending,
+        DeviceEnrollmentStatus::Removed,
+    ] {
+        let _ = save_user_device_enrollment(&mut db, &row("dev-1", status, 0), false).unwrap();
+    }
+    let mut next = row("dev-2", DeviceEnrollmentStatus::Pending, 0);
+    assert!(matches!(
+        save_user_device_enrollment(&mut db, &next, true),
+        Err(RepoError::Conflict(_))
+    ));
+    next.chain_version = 1;
+    assert!(save_user_device_enrollment(&mut db, &next, true).is_ok());
+}
+
 #[test]
 fn device_enrollment_lifecycle_scrubbing_and_personal_org_rotations() {
     let mut db = open_db();
@@ -135,16 +156,6 @@ fn device_enrollment_lifecycle_scrubbing_and_personal_org_rotations() {
     .unwrap();
     assert_eq!(removed_pending.status, DeviceEnrollmentStatus::Removed);
     assert_eq!(removed_pending.signing_private_key, "");
-    // That row has no state, but the next enrollment has to name one: without, it would
-    // pass for the first of this install.
-    let mut next = sample_enrollment("dev-q", DeviceEnrollmentStatus::Pending, 0, "");
-    next.user_id = "user-pending".to_owned();
-    assert!(matches!(
-        save_user_device_enrollment(&mut db, &next, true),
-        Err(RepoError::Conflict(_))
-    ));
-    next.chain_version = 1;
-    assert!(save_user_device_enrollment(&mut db, &next, true).is_ok());
 
     assert!(matches!(
         save_user_device_enrollment(
