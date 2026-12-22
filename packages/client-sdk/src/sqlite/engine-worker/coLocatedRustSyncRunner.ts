@@ -334,12 +334,6 @@ export class CoLocatedRustSyncEffectRunner {
       return;
     }
     if (outcome.ok) {
-      reportPaymentRequired(this.onPaymentRequired, {
-        body: outcome.body,
-        method: init.method ?? "GET",
-        status: outcome.status,
-        url,
-      });
       await this.deliverCallback(gen, (engine) =>
         engine.syncDeliverHttpResponse(requestId, {
           body: outcome.body,
@@ -347,6 +341,16 @@ export class CoLocatedRustSyncEffectRunner {
           status: outcome.status,
         }),
       );
+      // The host may answer by resetting the engine's waits, so the engine has to
+      // know of the refusal first.
+      if (this.generation === gen) {
+        reportPaymentRequired(this.onPaymentRequired, {
+          body: outcome.body,
+          method: init.method ?? "GET",
+          status: outcome.status,
+          url,
+        });
+      }
       return;
     }
     await this.deliverCallback(gen, (engine) =>

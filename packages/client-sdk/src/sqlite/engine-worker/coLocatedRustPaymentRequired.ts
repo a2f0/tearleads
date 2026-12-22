@@ -5,7 +5,7 @@ const PULL_BATCH_PATH = "/documents/pulls/query";
  * How the API writes a refused item of a batched pull. JSON escapes the quotes
  * inside a string, so the contents of a document cannot look like one.
  */
-const REFUSED_PULL_ITEM = '"status":402';
+const REFUSED_PULL_ITEM = /"status"\s*:\s*402/;
 
 interface AnsweredSyncRequest {
   readonly body: Uint8Array;
@@ -66,7 +66,7 @@ export function organizationsRefusedForPayment(
   }
   const text = new TextDecoder().decode(request.body);
   // Pages can be large, and nearly none of them holds a refusal.
-  const batch = text.includes(REFUSED_PULL_ITEM) ? parseJson(text) : null;
+  const batch = REFUSED_PULL_ITEM.test(text) ? parseJson(text) : null;
   const results = isPlainRecord(batch) ? prop(batch, "results") : null;
   return Array.isArray(results)
     ? namedOnce(results.map(readRefusedPullItem))
@@ -85,7 +85,7 @@ export function reportPaymentRequired(
     try {
       listener(organizationId);
     } catch {
-      // Host listeners must never keep a response from the engine.
+      // A host listener must never stop the runner.
     }
   }
 }

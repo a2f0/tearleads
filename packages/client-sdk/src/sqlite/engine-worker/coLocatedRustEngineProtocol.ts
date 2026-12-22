@@ -32,6 +32,7 @@ import {
   type EngineHttpMetricEvent,
   isEngineHttpMetricEvent,
 } from "./coLocatedRustSyncHttp";
+import { isNonEmptyString } from "./coLocatedRustWorkerValidators";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 export {
@@ -282,7 +283,7 @@ export function isCoLocatedRustEnginePushEvent(
     );
   }
   if (event === "paymentRequired") {
-    return typeof prop(data, "organizationId") === "string";
+    return isNonEmptyString(prop(data, "organizationId"));
   }
   if (event === "syncStatus") {
     return isPlainRecord(prop(data, "status"));

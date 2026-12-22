@@ -81,6 +81,8 @@ describe("organizationsRefusedForPayment", () => {
   test("reads a refusal only from the answer to a batched pull", () => {
     const refused = JSON.stringify({ results: [refusedItem("d", "org-1")] });
     expect(askedForPulls(refused)).toEqual(["org-1"]);
+    const spaced = JSON.stringify(JSON.parse(refused), null, 2);
+    expect(askedForPulls(spaced)).toEqual(["org-1"]);
     expect(askedForPulls(refused, { method: "GET" })).toEqual([]);
     expect(
       organizationsRefusedForPayment({
@@ -97,9 +99,11 @@ describe("organizationsRefusedForPayment", () => {
 test("only a named organization crosses from the worker and between tabs", () => {
   const pushed = { event: "paymentRequired", organizationId: "org-1" };
   expect(isCoLocatedRustEnginePushEvent(pushed)).toBe(true);
-  expect(
-    isCoLocatedRustEnginePushEvent({ ...pushed, organizationId: null }),
-  ).toBe(false);
+  for (const organizationId of [null, ""]) {
+    expect(isCoLocatedRustEnginePushEvent({ ...pushed, organizationId })).toBe(
+      false,
+    );
+  }
 
   const relayed = {
     epoch: 1,
@@ -108,6 +112,8 @@ test("only a named organization crosses from the worker and between tabs", () =>
     type: "payment-required",
   };
   expect(isRustCrossTabMessage(relayed)).toBe(true);
-  expect(isRustCrossTabMessage({ ...relayed, organizationId: 7 })).toBe(false);
+  for (const organizationId of [7, ""]) {
+    expect(isRustCrossTabMessage({ ...relayed, organizationId })).toBe(false);
+  }
   expect(isRustCrossTabMessage({ ...relayed, epoch: undefined })).toBe(false);
 });

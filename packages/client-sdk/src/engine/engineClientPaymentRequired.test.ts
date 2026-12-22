@@ -46,18 +46,18 @@ test("a client hears which organization the engine's request was refused for", a
   }
 });
 
-/** A runner with one request in flight, which `answer` settles. */
-function runnerWithOneRequest(onPaymentRequired: (id: string) => void) {
+/** A runner with one request in flight, which `settle` answers. */
+function runnerWithOneRequest(
+  onPaymentRequired: (id: string) => void,
+  onDelivery: () => void = () => {},
+) {
   let answer: (response: Response) => void = () => {};
   const response = new Promise<Response>((resolve) => {
     answer = resolve;
   });
-  let delivered = 0;
   const runner = new CoLocatedRustSyncEffectRunner(
     {
-      runSerializedSyncCallback: async () => {
-        delivered += 1;
-      },
+      runSerializedSyncCallback: async () => onDelivery(),
     },
     { fetchImpl: () => response, onPaymentRequired },
   );
@@ -78,25 +78,35 @@ function runnerWithOneRequest(onPaymentRequired: (id: string) => void) {
     answer(value);
     await new Promise((resolve) => setTimeout(resolve, 10));
   };
-  return { delivered: () => delivered, runner, settle };
+  return { runner, settle };
 }
 
-test("a listener that throws does not keep the refusal from the engine", async () => {
-  const heard: string[] = [];
-  const { delivered, runner, settle } = runnerWithOneRequest((id) => {
-    heard.push(id);
-    throw new Error("the host failed");
-  });
+// The host answers a refusal by resetting the engine's waits. A reset that comes
+// before the engine knows of the refusal does nothing.
+test("the engine knows of a refusal before the host hears of it", async () => {
+  const order: string[] = [];
+  const { runner, settle } = runnerWithOneRequest(
+    (id) => {
+      order.push(id);
+      throw new Error("the host failed");
+    },
+    () => order.push("engine"),
+  );
   await settle(paymentRequired("org-1"));
   runner.stop();
-  expect(heard).toEqual(["org-1"]);
-  expect(delivered()).toBe(1);
+  expect(order).toEqual(["engine", "org-1"]);
 });
 
-test("a refusal that arrives after sync stopped is not reported", async () => {
+test("a refusal is not reported once sync stopped", async () => {
   const heard: string[] = [];
-  const { runner, settle } = runnerWithOneRequest((id) => heard.push(id));
-  runner.stop();
-  await settle(paymentRequired("org-1"));
+  const early = runnerWithOneRequest((id) => heard.push(id));
+  early.runner.stop();
+  await early.settle(paymentRequired("org-1"));
+
+  const during = runnerWithOneRequest(
+    (id) => heard.push(id),
+    () => during.runner.stop(),
+  );
+  await during.settle(paymentRequired("org-1"));
   expect(heard).toEqual([]);
 });

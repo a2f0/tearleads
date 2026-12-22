@@ -6,6 +6,7 @@ import {
   prop,
 } from "./coLocatedRustEngineValidators";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
+import { isNonEmptyString } from "./coLocatedRustWorkerValidators";
 
 /** The leader as tabs of another engine see it. */
 export interface OtherEngineLeader {
@@ -200,7 +201,7 @@ export function isRustCrossTabMessage(
       return (
         typeof prop(data, "leaderId") === "string" &&
         typeof prop(data, "epoch") === "number" &&
-        typeof prop(data, "organizationId") === "string"
+        isNonEmptyString(prop(data, "organizationId"))
       );
     case "sync-status":
       return (
