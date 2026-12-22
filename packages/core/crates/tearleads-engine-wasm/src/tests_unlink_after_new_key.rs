@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::canonical::StringMap;
@@ -153,6 +154,12 @@ impl World {
         (asked, None)
     }
 
+    fn incident_codes(&self) -> Vec<String> {
+        let mut storage = HostStoragePort::new(&self.host);
+        let incidents = list_security_incidents(&mut storage, 10).unwrap();
+        incidents.into_iter().map(|it| it.code).collect()
+    }
+
     fn is_queued(&self) -> bool {
         let mut storage = HostStoragePort::new(&self.host);
         let lane = LocalIntentLane::DocumentPlacement;
@@ -177,6 +184,7 @@ fn a_note_is_read_again_before_it_gets_its_key_for_the_folder_it_stays_in() {
     let reads = asked.iter().filter(|path| *path == NOTE_READ);
     assert_eq!(reads.count(), 2, "{asked:?}");
     assert!(!world.is_queued());
+    assert_eq!(world.incident_codes(), Vec::<String>::new());
 }
 
 #[test]
@@ -187,4 +195,5 @@ fn a_note_stays_where_it_is_while_the_server_holds_back_its_present_state() {
     let reads = asked.iter().filter(|path| *path == NOTE_READ);
     assert_eq!(reads.count(), 2, "{asked:?}");
     assert!(world.is_queued());
+    assert_eq!(world.incident_codes(), ["rollback"]);
 }

@@ -20,9 +20,10 @@ use super::document_link_set_helpers::{
     persist_link_set_local_ack, prepare_blob_rewraps, target_wrap_from_container_projection,
 };
 use super::document_link_set_load::{
-    authorizing_path_refs_for_link_set, check_idempotent_link_set, container_path_refs,
-    evict_link_set_projections, load_current_document, load_target_container_projection,
-    read_link_target_role, resolve_next_link_targets, unchanged_link_set,
+    LinkSetAttempts, assert_folders_not_overtaken, authorizing_path_refs_for_link_set,
+    check_idempotent_link_set, container_path_refs, load_current_document,
+    load_target_container_projection, read_link_target_role, resolve_next_link_targets,
+    unchanged_link_set,
 };
 use super::document_stale_heal_support::VerifiedDocWrapTarget;
 use super::document_write::random_uuid_v4;
@@ -37,11 +38,8 @@ use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::projections_citations::HeldProjectionCitations;
 use super::recipient_checkpoints::Recipient;
 use super::refuted_roles::ensure_destination_role_unchanged;
-use super::step_projection_checkpoints::document_projection_is_current;
 use super::step_recipient_refresh::MutationPorts;
 use super::validate_path_segment;
-
-const MAX_LINK_SET_ATTEMPTS: usize = 3;
 
 /// Operation kind for [`mutate_document_link_set`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +156,7 @@ fn prepare_link_set_submission<S, H, K, C, R>(
     target_container_id: &str,
     op: DocumentLinkSetOp,
     doc_proj: &Value,
-    target_proj: Value,
+    mut target_proj: Value,
     parsed: &ParsedDocLinkState<'_>,
     attachments: &mut LinkedAttachments,
     ask_again: bool,
@@ -171,12 +169,12 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let target_proj = if op == DocumentLinkSetOp::Unlink {
-        // Nothing is encrypted for the folder that the document leaves.
-        target_proj
-    } else {
-        ports.folder_for_moved_note(document_id, target_proj, now_iso)?
-    };
+    // Nothing is encrypted for a folder that the document leaves.
+    if op == DocumentLinkSetOp::Link {
+        target_proj = ports.folder_for_moved_note(document_id, target_proj, now_iso)?;
+        // That can also have renewed a folder that the document is in.
+        assert_folders_not_overtaken(ports.storage, doc_proj)?;
+    }
     // Loading or renewing `target_proj` may warm a newer group key, or the
     // server may have returned a stale linked folder after repair.
     let stale = StaleDocumentFolders::of(ports.storage, doc_proj, ports.exec.group_policies())?;
@@ -281,9 +279,8 @@ fn post_and_commit_link_set<S, H, K, C, R>(
     path: &str,
     document_id: &str,
     sub: PreparedLinkSetSubmission,
-    can_retry_conflict: bool,
     now_iso: &str,
-) -> Result<Option<DocumentLinkSetOutcome>, SyncError>
+) -> Result<DocumentLinkSetOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -291,31 +288,26 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    match ports.client.post_json(path, Some(&sub.req_body), true) {
-        Ok(_) => {
-            persist_link_set_local_ack(
-                ports.storage,
-                "documents",
-                document_id,
-                &sub.next_linked_ids,
-                &sub.next_manifest_hash,
-                ManifestEpoch::of_projection(&sub.primed_projection)?,
-                now_iso,
-            )?;
-            ports
-                .exec
-                .prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);
-            Ok(Some(DocumentLinkSetOutcome {
-                document_id: document_id.to_owned(),
-                linked_container_ids: sub.next_linked_ids,
-                manifest_hash: sub.next_manifest_hash,
-                content_key_epoch: sub.final_ck_epoch,
-                mutated: true,
-            }))
-        }
-        Err(SyncError::HttpStatus { status: 409, .. }) if can_retry_conflict => Ok(None),
-        Err(err) => Err(err),
-    }
+    let _ = ports.client.post_json(path, Some(&sub.req_body), true)?;
+    persist_link_set_local_ack(
+        ports.storage,
+        "documents",
+        document_id,
+        &sub.next_linked_ids,
+        &sub.next_manifest_hash,
+        ManifestEpoch::of_projection(&sub.primed_projection)?,
+        now_iso,
+    )?;
+    ports
+        .exec
+        .prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);
+    Ok(DocumentLinkSetOutcome {
+        document_id: document_id.to_owned(),
+        linked_container_ids: sub.next_linked_ids,
+        manifest_hash: sub.next_manifest_hash,
+        content_key_epoch: sub.final_ck_epoch,
+        mutated: true,
+    })
 }
 
 /// Executes one verified `POST /documents/{id}/link` or `/unlink` server
@@ -384,11 +376,11 @@ where
     validate_path_segment(target_container_id, "targetContainerId")?;
     let op = change.op;
     let path = format!("/documents/{document_id}/{}", op.route());
-    let mut conflicts = 0_usize;
-    let mut evidence = Evidence::Cached;
+    let mut attempts = LinkSetAttempts::of(document_id, target_container_id);
     let mut attachments = LinkedAttachments::default();
     let chosen_role = read_link_target_role(ports.storage, op, target_container_id)?;
     loop {
+        let evidence = attempts.evidence;
         let may_use_cache = evidence == Evidence::Cached;
         let checked = evidence.held(ports.exec, document_id, target_container_id);
         let (doc_proj, doc_from_cache) =
@@ -420,12 +412,20 @@ where
             may_use_cache,
             now_iso,
         )?;
+        // The target's path also shows the folders above it, and the document can be in those.
+        match assert_folders_not_overtaken(ports.storage, &doc_proj) {
+            Err(behind @ SyncError::RecipientBehind(_)) => {
+                attempts.start_over(ports.exec, behind)?;
+                continue;
+            }
+            compared => compared?,
+        }
         match assert_link_set_author_access(ports.exec, op, &doc_proj, &target_proj, &parsed) {
             Err(denied @ SyncError::ContainerAuthorAccess(_)) => {
                 let folders = [&doc_proj, &target_proj];
                 let next = checked.next(ports, folders, &parsed.org_id, now_iso)?;
-                evidence = next.ok_or(denied)?;
-                evict_link_set_projections(ports.exec, document_id, target_container_id);
+                attempts.evidence = next.ok_or(denied)?;
+                attempts.read_again(ports.exec);
                 continue;
             }
             access => access?,
@@ -434,8 +434,7 @@ where
             && op != DocumentLinkSetOp::Unlink
             && ports.would_wait_for_moved_note(document_id, &target_proj)?
         {
-            evidence = evidence.max(Evidence::Served);
-            evict_link_set_projections(ports.exec, document_id, target_container_id);
+            attempts.read_again(ports.exec);
             continue;
         }
         let sub = match prepare_link_set_submission(
@@ -451,11 +450,14 @@ where
             now_iso,
         ) {
             Ok(sub) => sub,
+            Err(behind @ SyncError::RecipientBehind(Recipient::Folder(_))) => {
+                attempts.start_over(ports.exec, behind)?;
+                continue;
+            }
             Err(err)
                 if matches!(err, SyncError::Crypto(_) | SyncError::Keying(_)) && doc_from_cache =>
             {
-                evidence = evidence.max(Evidence::Served);
-                evict_link_set_projections(ports.exec, document_id, target_container_id);
+                attempts.read_again(ports.exec);
                 continue;
             }
             Err(err) => return Err(err),
@@ -464,22 +466,12 @@ where
         if !change.is_wanted_for(ports.storage, ports.client.requests_sent(), &doc_proj)? {
             return Ok(unchanged_link_set(document_id, &parsed));
         }
-        let is_last = conflicts + 1 == MAX_LINK_SET_ATTEMPTS;
-        // A read may also have shown a later state of a folder that the document stays in.
-        // The document's key was then wrapped for a folder key that somebody removed since
-        // still has.
-        if document_projection_is_current(ports.storage, &doc_proj)? {
-            let sent = post_and_commit_link_set(ports, &path, document_id, sub, !is_last, now_iso)?;
-            if let Some(outcome) = sent {
-                return Ok(outcome);
+        match post_and_commit_link_set(ports, &path, document_id, sub, now_iso) {
+            Err(conflict @ SyncError::HttpStatus { status: 409, .. }) => {
+                attempts.start_over(ports.exec, conflict)?;
             }
-        } else if is_last {
-            let folder = Recipient::Folder(target_container_id.to_owned());
-            return Err(SyncError::RecipientBehind(folder));
+            done => return done,
         }
-        conflicts += 1;
-        evidence = evidence.max(Evidence::Served);
-        evict_link_set_projections(ports.exec, document_id, target_container_id);
     }
 }
 

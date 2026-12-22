@@ -34,7 +34,8 @@ pub enum Recipient {
     CitedGroup(Box<ExpectedPrincipalHead>),
     /// An organization, by `principalId`.
     Organization(String),
-    /// A folder, by `containerId`, that this device has not verified yet.
+    /// A folder, by `containerId`, that this device has not verified yet, or has
+    /// verified a later state of.
     Folder(String),
 }
 

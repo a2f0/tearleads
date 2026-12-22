@@ -10,19 +10,20 @@ use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_stale_projection_helpers::{folder_in, rekeyed};
-use crate::sync_container_test_helpers::{SplitMixRng, UserActor};
-use crate::test_support::TestRng;
+use crate::sync_container_test_helpers::UserActor;
+use crate::test_support::{TestRng, seed_founder};
 
 use super::DocumentLinkSetOp;
+use crate::sync::SyncError;
 use crate::sync::content_key_signer_device::Device;
-use crate::sync::content_key_signer_fixture::{
-    BundleSpec, DOC, content_key_bundle, document_projection, link_document,
-};
-use crate::sync::content_key_signer_folder::{FIRST_KEY, Folder, twin};
+use crate::sync::content_key_signer_fixture::{DOC, ORG, SIGNED_AT, document_made_in};
+use crate::sync::content_key_signer_folder::{Folder, twin};
 use crate::sync::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::mutations::rebase_container_writer_projection;
 use crate::sync::mutations::wraps::unwrap_container_kek_path_for_mutation;
+use crate::sync::recipient_checkpoints::Recipient;
 use crate::sync::verified_read::is_rollback_refusal;
 
 /// The folder that Bob was removed from, and the one below it, each in all its states:
@@ -69,25 +70,13 @@ impl Nested {
     /// `at` that time. It is in the one below only for an unlink.
     fn served(&self, op: DocumentLinkSetOp, at: usize) -> Value {
         let (above, below) = (&self.above, &self.below);
-        let rng = &mut SplitMixRng(0xD0C);
-        let mut note = link_document(rng, &above[BEFORE], &self.alice, &FIRST_KEY, None);
         let mut made_in = vec![&above[BEFORE]];
         let mut current = vec![&above[at]];
         if op == DocumentLinkSetOp::Unlink {
-            let first = Some(&note);
-            note = link_document(rng, &below[BEFORE], &self.alice, &FIRST_KEY, first);
             made_in.push(&below[BEFORE]);
             current.push(&below[at]);
         }
-        let spec = BundleSpec {
-            signer: &self.alice,
-            epoch: 1,
-            key: &FIRST_KEY,
-            opening: &made_in,
-            targets: &made_in,
-        };
-        let bundle = content_key_bundle(&mut SplitMixRng(3), &note, &spec);
-        document_projection(&note, &current, &made_in, &bundle)
+        document_made_in(&self.alice, &made_in, &current)
     }
 
     /// Whether Bob opens the key of the note that a change was sent with.
@@ -165,6 +154,35 @@ fn an_unlink_is_left_for_later_while_its_folders_go_on_changing() {
     });
     let err = pass.result.unwrap_err();
     assert!(err.is_transient_failure(), "{err}");
+    // The one that the note was read too early for, not the one that showed it.
+    let behind =
+        matches!(&err, SyncError::RecipientBehind(Recipient::Folder(id)) if id == "ctr-root");
+    assert!(behind, "{err}");
     assert_eq!(pass.pushed, Vec::<Value>::new());
     assert_eq!(reads.get(), 3);
+}
+
+/// Bob may only read the folder that the note is in when the note is read. Alice lets
+/// him write there before he has the folder below it, which shows that.
+#[test]
+fn a_link_is_not_denied_over_access_that_was_given_after_the_note_was_read() {
+    let mut folder = Folder::new();
+    let (alice, bob) = (twin(&folder.alice), twin(&folder.bob));
+    let reader = folder.shared_with_bob("read");
+    let (rng, write) = (&mut folder.rng, "write");
+    let (writer, _) = share_container_at(rng, &reader, &alice, &bob, write, SIGNED_AT);
+    let below = folder_in(&mut TestRng(41), &reader, "ctr-below", &alice);
+    let below = rebase_container_writer_projection(&below, &writer).unwrap();
+
+    let mut device = Device::new(&bob, &[&alice, &bob]);
+    seed_founder(&mut device.storage, ORG, "alice");
+    let reads = Cell::new(0);
+    let (op, target) = (DocumentLinkSetOp::Link, || below.clone());
+    let pass = device.relink_with(op, target, || {
+        let is_first = reads.replace(reads.get() + 1) == 0;
+        let now = if is_first { &reader } else { &writer };
+        document_made_in(&alice, &[&reader], &[now])
+    });
+    assert!(pass.result.is_ok(), "{:?}", pass.result);
+    assert_eq!((pass.pushed.len(), reads.get()), (1, 2));
 }

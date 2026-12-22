@@ -8,6 +8,7 @@ use tearleads_core::canonical::{StringSet, compare_canonical_strings};
 
 use super::SyncError;
 use super::document_link_set::{DocumentLinkSetOp, DocumentLinkSetOutcome};
+use super::document_link_set_authority::Evidence;
 use super::document_link_set_bundle::ParsedDocLinkState;
 use super::document_link_set_helpers::persist_link_set_local_ack;
 use super::document_stale_heal_support::{
@@ -18,7 +19,9 @@ use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
 use super::manifest_epoch::ManifestEpoch;
+use super::recipient_checkpoints::Recipient;
 use super::refuted_roles::{ensure_destination_role_unchanged, fetch_and_verify_destination};
+use super::step_projection_checkpoints::{linked_folder_paths, overtaken_level};
 use super::step_recipient_refresh::MutationPorts;
 use super::step_repair::RepairDocumentAncestorsStep;
 
@@ -34,13 +37,69 @@ pub(super) fn read_link_target_role<S: StoragePort + ?Sized>(
         .and_then(|held| held.system_slot))
 }
 
-pub(super) fn evict_link_set_projections(
-    exec: &mut DefaultSyncLaneExecutor,
-    document_id: &str,
-    target_container_id: &str,
-) {
-    exec.remove_verified_doc_projection(document_id);
-    exec.remove_verified_container_projection(target_container_id);
+/// Refuses a verified document that shows an earlier state of one of its folders than
+/// this device has verified since. A key for that state may be one that somebody
+/// removed meanwhile still has, and it says nothing about access that was given
+/// meanwhile.
+///
+/// # Errors
+/// Returns [`SyncError::RecipientBehind`] with that folder.
+pub(super) fn assert_folders_not_overtaken<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document: &Value,
+) -> Result<(), SyncError> {
+    for folder in linked_folder_paths(document) {
+        if let Some(id) = overtaken_level(storage, folder)? {
+            return Err(SyncError::RecipientBehind(Recipient::Folder(id)));
+        }
+    }
+    Ok(())
+}
+
+const MAX_LINK_SET_ATTEMPTS: usize = 3;
+
+/// The attempts of one change. Each reads the document and the target folder.
+pub(super) struct LinkSetAttempts<'a> {
+    document_id: &'a str,
+    target_container_id: &'a str,
+    pub(super) evidence: Evidence,
+    /// How many of them ended because something had changed since it was read.
+    overtaken: usize,
+}
+
+impl<'a> LinkSetAttempts<'a> {
+    pub(super) const fn of(document_id: &'a str, target_container_id: &'a str) -> Self {
+        Self {
+            document_id,
+            target_container_id,
+            evidence: Evidence::Cached,
+            overtaken: 0,
+        }
+    }
+
+    /// The next attempt asks the server for both.
+    pub(super) fn read_again(&mut self, exec: &mut DefaultSyncLaneExecutor) {
+        self.evidence = self.evidence.max(Evidence::Served);
+        exec.remove_verified_doc_projection(self.document_id);
+        exec.remove_verified_container_projection(self.target_container_id);
+    }
+
+    /// [`Self::read_again`] after the document or a folder has changed.
+    ///
+    /// # Errors
+    /// Returns `why` if that was the last attempt.
+    pub(super) fn start_over(
+        &mut self,
+        exec: &mut DefaultSyncLaneExecutor,
+        why: SyncError,
+    ) -> Result<(), SyncError> {
+        self.overtaken += 1;
+        if self.overtaken == MAX_LINK_SET_ATTEMPTS {
+            return Err(why);
+        }
+        self.read_again(exec);
+        Ok(())
+    }
 }
 
 pub(super) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
