@@ -16,30 +16,17 @@ use tearleads_client::repos::container_roles::{
     SignedContainerIdentity, confirm_container_identity, find_container_role_claim,
     is_container_identity_proven, save_container_role_claim,
 };
-use tearleads_client::repos::containers::{
-    ContainerRecord, has_unsynced_container_structural_intent,
-};
+use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::listed_places::{compare_listed_place, find_listed_place};
 use tearleads_client::repos::refuted_container_roles::is_slot_seeking_signed_owner;
-use tearleads_client::repos::typed_places::{find_signed_parent, save_signed_place};
+use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
-use crate::sync::listing_reads::{find_listed_elsewhere, owes_place_read};
 use crate::sync::refuted_roles::withdraw_work_for_lost_role;
 use crate::sync::signed_places::encode_readers_json;
 use crate::sync::step_projection::ProjectionTarget;
-
-/// What a listing says about the place of a folder.
-#[derive(Clone, Copy)]
-pub(in crate::sync) enum ListedPlace<'a> {
-    /// No signed head that was read here names another parent.
-    Accepted,
-    /// The newest one names another parent than this listed one. Empty for a root.
-    Elsewhere(&'a str),
-    /// As `Accepted`, but an earlier listing showed the folder elsewhere.
-    TakenBack,
-}
 
 /// A listed folder as far as this device may believe it.
 pub(in crate::sync) struct ListedContainer<'a> {
@@ -47,41 +34,15 @@ pub(in crate::sync) struct ListedContainer<'a> {
     pub(in crate::sync) item: Cow<'a, ContainerSummaryWire>,
     /// The listing gives the folder a role that no signed head confirms yet.
     is_role_unproven: bool,
-    pub(in crate::sync) place: ListedPlace<'a>,
+    /// The newest signed head that was read here names another parent than the listing.
+    pub(in crate::sync) is_elsewhere: bool,
 }
 
 impl ListedContainer<'_> {
     /// Whether only a signed head can tell if the listing is right.
     pub(in crate::sync) fn is_unproven(&self) -> bool {
-        self.is_role_unproven || !matches!(self.place, ListedPlace::Accepted)
+        self.is_role_unproven || self.is_elsewhere
     }
-}
-
-/// Leaves a folder in its signed place if the listing shows it in another one, also if the
-/// folder itself is new here: the head can have come with something in it. While the user's
-/// own move or create is unsent, the listed place counts as the one that it starts from, but
-/// it has to be read as well.
-fn hold_to_signed_place<'a, S: StoragePort + ?Sized>(
-    tx: &mut S,
-    item: &mut Cow<'a, ContainerSummaryWire>,
-    listed: &'a ContainerSummaryWire,
-) -> Result<ListedPlace<'a>, RepoError> {
-    let Some(signed) = find_signed_parent(tx, &listed.id)? else {
-        return Ok(ListedPlace::Accepted);
-    };
-    if signed != item.parent_id {
-        if !has_unsynced_container_structural_intent(tx, &listed.id)? {
-            item.to_mut().parent_id = signed;
-        }
-        let parent_id = listed.parent_id.as_deref().unwrap_or_default();
-        return Ok(ListedPlace::Elsewhere(parent_id));
-    }
-    let elsewhere = find_listed_elsewhere(tx, &listed.id, &item.metadata_document_id)?;
-    Ok(if elsewhere.is_some() {
-        ListedPlace::TakenBack
-    } else {
-        ListedPlace::Accepted
-    })
 }
 
 /// Replaces what a listing may not decide with what the device holds, and
@@ -94,11 +55,17 @@ pub(in crate::sync) fn accept_listed_container<'a, S: StoragePort + ?Sized>(
 ) -> Result<ListedContainer<'a>, RepoError> {
     let (mut item, is_role_unproven) =
         accept_listed_identity(tx, listed, held, has_unsynced_create)?;
-    let place = hold_to_signed_place(tx, &mut item, listed)?;
+    // The head can have come with something in the folder, so this holds for a folder
+    // that is new here as well.
+    let signed = compare_listed_place(tx, &listed.id, item.parent_id.as_deref())?;
+    let is_elsewhere = signed.is_some();
+    if let Some(parent_id) = signed {
+        item.to_mut().parent_id = parent_id;
+    }
     Ok(ListedContainer {
         item,
         is_role_unproven,
-        place,
+        is_elsewhere,
     })
 }
 
@@ -312,7 +279,7 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
         return Ok(None);
     };
     confirm_signed_container(storage, state, now_iso)?;
-    let is_outdated = owes_place_read(storage, container_id, document_id)?;
+    let is_outdated = find_listed_place(storage, container_id)?.is_some();
     Ok((!is_outdated).then_some(projection))
 }
 

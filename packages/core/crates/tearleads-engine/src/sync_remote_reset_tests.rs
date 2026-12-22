@@ -3,7 +3,9 @@
 use loro::LoroDoc;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::is_container_binding_superseded;
+use tearleads_client::repos::listed_places::compare_listed_place;
 use tearleads_client::repos::local_sync_notices::record_folders_left_out;
+use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
@@ -86,12 +88,9 @@ fn seed_containers_and_metadata(db: &mut tearleads_sqlite::NativeSqliteConnectio
         db,
         r#"INSERT INTO "containers" ("id", "parent_id", "organization_id", "display_name", "server_created_at", "local_created_at", "local_updated_at")
            VALUES (?1, NULL, ?2, 'Root', ?3, ?3, ?3), (?4, ?1, ?2, 'Projects', ?3, ?3, ?3)"#,
-        vec![
-            SqlValue::Text(OLD_ROOT.to_owned()),
-            SqlValue::Text(OLD_ORG.to_owned()),
-            SqlValue::Text(NOW_ISO.to_owned()),
-            SqlValue::Text(OLD_CHILD.to_owned()),
-        ],
+        [OLD_ROOT, OLD_ORG, NOW_ISO, OLD_CHILD]
+            .map(|value| SqlValue::Text(value.to_owned()))
+            .to_vec(),
     );
     let (meta_upd, meta_vv) = make_meta_updates("Projects", Some("lucide:folder"));
     exec(
@@ -321,6 +320,13 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
             exec(&mut db, insert, vec![SqlValue::Text(removed.to_owned())]);
         }
     }
+    let lost_folder = r#"INSERT INTO "container_sync_watermarks" (lane_kind, lane_id, watermark_id) VALUES ('container_organization', 'gone', ?1)"#;
+    let old_org = vec![SqlValue::Text(OLD_ORG.to_owned())];
+    exec(&mut db, lost_folder, old_org);
+    for folder in [OLD_CHILD, "gone", "ctr-elsewhere"] {
+        save_signed_place(&mut db, folder, None, "[]").unwrap();
+        let _ = compare_listed_place(&mut db, folder, Some("listed")).unwrap();
+    }
     let mut rng = TestRng(81);
     let secret = Zeroizing::new([0x55_u8; 32]);
 
@@ -346,8 +352,13 @@ fn clear_remote_sync_state_replacement_derives_ids_remaps_self_contact_and_prese
     assert_eq!(res.queued_container_create_count, 2);
     assert_eq!(res.queued_document_update_count, 3);
     assert_eq!(res.queued_attachment_upload_count, 1);
-    for table in ["container_hydration_tombstones", "container_restorations"] {
-        let left = format!(r#"SELECT group_concat("container_id") AS ids FROM "{table}""#);
+    for (table, id) in [
+        ("container_hydration_tombstones", "container_id"),
+        ("container_restorations", "container_id"),
+        ("container_signed_places", "id"),
+        ("container_listed_places", "id"),
+    ] {
+        let left = format!(r#"SELECT group_concat("{id}") AS ids FROM "{table}""#);
         let left = query_val(&mut db, &left, Vec::new(), "ids");
         assert_eq!(left, SqlValue::Text("ctr-elsewhere".to_owned()), "{table}");
     }

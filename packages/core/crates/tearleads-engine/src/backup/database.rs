@@ -17,11 +17,12 @@ pub use super::validation::validate_backup_schema;
 const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize", "_config"];
 
 /// Tables belonging strictly to this install (never exported, never dropped or
-/// overwritten on restore), matching `DEVICE_LOCAL_TABLE_NAMES`. `local_repairs`
-/// and `container_signed_places` are emptied by a restore so repairs rerun and
-/// signed folder places fail closed until heads are re-verified.
+/// overwritten on restore), matching `DEVICE_LOCAL_TABLE_NAMES`. `local_repairs`,
+/// `container_signed_places` and `container_listed_places` are emptied by a restore
+/// so repairs rerun and signed folder places fail closed until heads are re-verified.
 pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "blob_thumbnails",
+    "container_listed_places",
     "container_signed_places",
     "folders_left_out",
     "local_repairs",
@@ -463,6 +464,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         // Verified signed places are derived from signed heads; clear them on
         // restore so older snapshots never roll back revoked readers.
         let _ = exec_plain(storage, "DROP TABLE IF EXISTS \"container_signed_places\"")?;
+        let _ = exec_plain(storage, "DROP TABLE IF EXISTS \"container_listed_places\"")?;
         // The backup can be older than a table, and the engine keeps running.
         ensure_all_client_tables(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
         reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;

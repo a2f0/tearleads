@@ -8,6 +8,7 @@ use tearleads_client::repos::container_roles::{
     list_claimed_child_roles, list_container_role_claims,
 };
 use tearleads_client::repos::containers::{get_container, list_all_containers};
+use tearleads_client::repos::waiting_moves::wake_blocked_cancelled_container_moves_in_tx;
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
@@ -254,6 +255,13 @@ impl WasmSyncRuntime {
             find_container_role_claim(&mut storage, container_id),
             Ok(None)
         );
+        // The head can have taken the folder out of the way of a move that goes back.
+        if wake_blocked_cancelled_container_moves_in_tx(&mut storage, &now_iso)
+            .is_ok_and(|woken| woken > 0)
+        {
+            self.intent_replay_wait = IntentReplayWaitState::Idle;
+            self.engine.request_local_intents_replay();
+        }
         let was_claim_settled = is_settled && self.claimed_role_ids.remove(container_id);
         let folder = get_container(&mut storage, container_id).ok().flatten();
         let next_name = folder

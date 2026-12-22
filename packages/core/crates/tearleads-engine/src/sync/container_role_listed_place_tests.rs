@@ -4,10 +4,9 @@
 
 use serde_json::json;
 use tearleads_client::repos::container_reconcile::find_container_metadata_revalidation;
-use tearleads_client::repos::containers::{
-    ContainerRecord, get_container, get_unsynced_container_move_source, upsert_container,
-};
+use tearleads_client::repos::containers::{get_unsynced_container_move_source, upsert_container};
 use tearleads_client::repos::documents::{get_document, upsert_document};
+use tearleads_client::repos::listed_places::{find_listed_place, list_folders_in_doubt};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -18,7 +17,7 @@ use super::super::{accept_held_name, confirm_signed_container};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, move_container};
 use crate::sync::containers_membership::needs_full_root_fallback_for_ids_item;
 use crate::sync::containers_types::ContainerParentIdItemWire;
-use crate::sync::listing_reads::{retain_confirmed_places, settle_listed_document_read};
+use crate::sync::listing_reads::settle_listed_document_read;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 const NAME: &str = "meta-signed";
@@ -44,16 +43,11 @@ fn read_head(db: &mut NativeSqliteConnection, parent_id: &str) {
         .unwrap();
 }
 
-/// Completes a read of the name of another folder.
-fn read_name_of(db: &mut NativeSqliteConnection, container_id: &str, document_id: &str) {
-    settle_listed_document_read(
-        db,
-        CONTAINER_METADATA_APP_KIND,
-        container_id,
-        document_id,
-        &json!({}),
-    )
-    .unwrap();
+/// The folders that a permanent deletion leaves out.
+fn in_doubt(db: &mut NativeSqliteConnection) -> Vec<String> {
+    let mut ids: Vec<String> = list_folders_in_doubt(db).unwrap().into_iter().collect();
+    ids.sort();
+    ids
 }
 
 fn owes_read(db: &mut NativeSqliteConnection) -> bool {
@@ -125,9 +119,7 @@ fn a_folder_whose_name_was_never_read_is_held_to_its_signed_place_too() {
         assert_eq!(asked, [("folder".to_owned(), NAME.to_owned())], "{held}");
         assert_eq!(parent(&mut db).as_deref(), Some("root"), "{held}");
         assert!(owes_read(&mut db), "{held}");
-        let mut folders = vec![folder(&mut db)];
-        retain_confirmed_places(&mut db, &mut folders).unwrap();
-        assert!(folders.is_empty(), "{held}");
+        assert_eq!(in_doubt(&mut db), ["folder"], "{held}");
     }
 }
 
@@ -139,17 +131,15 @@ fn a_page_without_a_watermark_takes_the_listed_place_back_too() {
     read_head(&mut db, "root");
     assert!(owes_read(&mut db));
 
-    let asked = list_page(&mut db, "root", listed(None, NAME), true);
-    assert_eq!(asked, [("folder".to_owned(), NAME.to_owned())]);
+    let _ = list_page(&mut db, "root", listed(None, NAME), true);
+    assert_eq!(in_doubt(&mut db), [] as [String; 0]);
     read_head(&mut db, "root");
     assert!(!owes_read(&mut db));
-    let asked = list_page(&mut db, "root", listed(None, NAME), true);
-    assert_eq!(asked, [] as [(String, String); 0], "nothing is left to ask");
 }
 
 /// The server gives another folder the same name document.
 #[test]
-fn a_listing_of_another_folder_leaves_the_read_owed() {
+fn a_listing_of_another_folder_leaves_the_place_in_doubt() {
     let mut db = open_signed_db();
     let _ = list_under(&mut db, "elsewhere", listed(None, NAME));
     for (parent_id, count) in [("root", 0), ("elsewhere", 5)] {
@@ -163,38 +153,17 @@ fn a_listing_of_another_folder_leaves_the_read_owed() {
             .unwrap();
         "v1".clone_into(&mut name.snapshot_end_version);
         let _ = upsert_document(&mut db, &name).unwrap();
-        read_name_of(&mut db, "decoy", NAME);
+        settle_listed_document_read(
+            &mut db,
+            CONTAINER_METADATA_APP_KIND,
+            "decoy",
+            NAME,
+            &json!({}),
+        )
+        .unwrap();
     }
     read_head(&mut db, "root");
-    let mut folders = vec![folder(&mut db)];
-    retain_confirmed_places(&mut db, &mut folders).unwrap();
-    assert_eq!(folders, [] as [ContainerRecord; 0]);
-}
-
-/// The server gave the folder the name document of another one. That one's reads count again as
-/// soon as the folder's own name document is known.
-#[test]
-fn a_folder_that_was_listed_with_the_name_of_another_one_leaves_it_no_debt() {
-    let mut db = open_db();
-    seed_container(&mut db, "elsewhere", "org-1", Some("root"), false);
-    let owes = |db: &mut NativeSqliteConnection| {
-        find_container_metadata_revalidation(db, "meta-other")
-            .unwrap()
-            .is_some()
-    };
-    confirm_signed_container(&mut db, &signed_state("root", None), NOW).unwrap();
-    let _ = list_under(&mut db, "elsewhere", listed(None, "meta-other"));
-    let mut other = listed(None, "meta-other");
-    "other".clone_into(&mut other.id);
-    let _ = list_under(&mut db, "root", other);
-    seed_document_stub(&mut db, CONTAINER_METADATA_APP_KIND, "other", "meta-other");
-    read_name_of(&mut db, "other", "meta-other");
-    assert!(owes(&mut db), "nothing has told yet whose name it is");
-
-    confirm_signed_container(&mut db, &signed_state("root", None), NOW).unwrap();
-    assert_eq!(folder(&mut db).metadata_document_id.as_deref(), Some(NAME));
-    read_name_of(&mut db, "other", "meta-other");
-    assert!(!owes(&mut db));
+    assert_eq!(in_doubt(&mut db), ["folder"]);
 }
 
 /// A sweep of ids lists everything again in full if one of them is news. The place that a
@@ -247,21 +216,15 @@ fn a_head_that_does_not_confirm_the_listed_place_leaves_the_read_owed() {
 fn a_permanent_deletion_leaves_out_a_folder_that_was_listed_elsewhere() {
     let mut db = open_signed_db();
     seed_container(&mut db, "inside", "org-1", Some("folder"), false);
-    let mut deletable = |listed_under: &str| {
-        let _ = list_under(&mut db, listed_under, listed(None, NAME));
-        let ids = ["inside", "folder", "elsewhere"];
-        let mut folders = ids
-            .map(|id| get_container(&mut db, id).unwrap().unwrap())
-            .to_vec();
-        retain_confirmed_places(&mut db, &mut folders).unwrap();
-        folders
-            .into_iter()
-            .map(|folder| folder.id)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(deletable("root"), ["inside", "folder", "elsewhere"]);
-    assert_eq!(deletable("elsewhere"), ["elsewhere"]);
-    assert_eq!(deletable("root"), ["inside", "folder", "elsewhere"]);
+    let none: [&str; 0] = [];
+    for (parent_id, left_out) in [
+        ("root", none.as_slice()),
+        ("elsewhere", &["folder", "inside"]),
+        ("root", &none),
+    ] {
+        let _ = list_under(&mut db, parent_id, listed(None, NAME));
+        assert_eq!(in_doubt(&mut db), left_out);
+    }
 }
 
 /// It was read before the folder was listed elsewhere, so it cannot say whether that is right.
@@ -293,7 +256,8 @@ fn a_signed_head_puts_a_folder_right_that_was_first_listed_elsewhere() {
     assert_eq!(parent(&mut db).as_deref(), Some("root"));
 }
 
-/// The user's own unsent move stays visible, whatever the head says meanwhile.
+/// The user's own unsent move stays visible, whatever the head says meanwhile. Cancelled, it
+/// goes back to the signed place, as a listing alone cannot say where that is.
 #[test]
 fn a_signed_head_leaves_a_folder_where_the_user_is_moving_it() {
     let mut db = open_signed_db();
@@ -301,11 +265,21 @@ fn a_signed_head_leaves_a_folder_where_the_user_is_moving_it() {
     let _ = move_container(&mut db, &mut TestRng(7), "folder", "chosen", NOW).unwrap();
 
     let _ = list_under(&mut db, "elsewhere", listed(None, NAME));
-    let source = get_unsynced_container_move_source(&mut db, "folder").unwrap();
-    assert_eq!(source, Some(Some("elsewhere".to_owned())));
-    assert!(owes_read(&mut db), "a cancelled move goes back there");
+    let mut source =
+        |db: &mut NativeSqliteConnection| get_unsynced_container_move_source(db, "folder").unwrap();
+    assert_eq!(source(&mut db), Some(Some("root".to_owned())));
     let _ = list_page(&mut db, "elsewhere", listed(None, NAME), true);
-    assert!(owes_read(&mut db), "the same listing takes nothing back");
+    let doubt = find_listed_place(&mut db, "folder").unwrap();
+    assert_eq!(doubt, Some(Some("elsewhere".to_owned())));
+    assert!(owes_read(&mut db));
+
     confirm_signed_container(&mut db, &signed_state("elsewhere", None), NOW).unwrap();
     assert_eq!(parent(&mut db).as_deref(), Some("chosen"));
+    assert_eq!(source(&mut db), Some(Some("elsewhere".to_owned())));
+    assert_eq!(find_listed_place(&mut db, "folder").unwrap(), None);
+
+    let mut of_another_organization = signed_state("root", None);
+    of_another_organization["organizationId"] = json!("org-bob");
+    confirm_signed_container(&mut db, &of_another_organization, NOW).unwrap();
+    assert_eq!(source(&mut db), Some(Some("elsewhere".to_owned())));
 }

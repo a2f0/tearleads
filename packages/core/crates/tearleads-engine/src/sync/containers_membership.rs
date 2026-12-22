@@ -11,13 +11,13 @@ use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone, get_unsynced_container_move_source,
     has_unsynced_container_structural_intent,
 };
+use tearleads_client::repos::listed_places::find_listed_place;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::containers::container_roles::is_listed_role_known;
 use super::containers_types::ContainerParentIdItemWire;
-use super::listing_reads::find_listed_elsewhere;
 use super::refused_moves;
 
 /// Result of reconciling a completed root-membership sweep, including whether
@@ -87,12 +87,8 @@ pub fn needs_full_root_fallback_for_ids_item<S: StoragePort + ?Sized>(
     if let Some(held) = get_container(storage, &item.id)? {
         // A folder that was listed outside its signed place stays there until its head is read.
         // The same listing asks for nothing more, and any other one takes that back.
-        let listed_before = match held.metadata_document_id.as_deref() {
-            Some(document_id) => find_listed_elsewhere(storage, &item.id, document_id)?,
-            None => None,
-        };
-        let parent_mismatch = if let Some(parent_id) = listed_before {
-            parent_id != item.parent_id.as_deref().unwrap_or_default()
+        let parent_mismatch = if let Some(listed) = find_listed_place(storage, &item.id)? {
+            listed != item.parent_id
         } else if let Some(move_source) = get_unsynced_container_move_source(storage, &item.id)? {
             move_source != item.parent_id
         } else {

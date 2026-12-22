@@ -49,9 +49,16 @@ Part of the [protocol specification](../protocol-specification.md)
   the newest verified manifest does not name the listed parent, unless a later
   listing agrees with that manifest. A folder that is new to the client is shown
   where it is listed until its first manifest arrives. A folder that the user is
-  creating or moving stays where the user put it until that has settled.
-  While the read is owed, a permanent deletion **MUST** leave out the folder and
-  all that is in it.
+  creating or moving stays where the user put it until that has settled, and a
+  cancelled move takes it back to its signed place.
+
+  Until the two agree, a permanent deletion of a folder or of the Trash **MUST**
+  leave out the listed folder and all that is in it. The deletion of a single
+  document is checked against that document's freshly read manifest instead. A
+  folder that is empty on the server may be deleted, as nothing is lost with it.
+  If the signed parent is removed meanwhile, the client **MUST NOT** remove the
+  folder with it, unless the listed parent is removed as well: the server lists
+  a moved folder only once.
 
   If a verified manifest takes away a role that the client had stored, the
   client **MUST NOT** encrypt or send anything that was queued for the folder

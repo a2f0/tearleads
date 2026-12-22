@@ -5,6 +5,10 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::{get_container, upsert_container};
+use tearleads_client::repos::intents::{
+    CANCELLED_HOLD_KIND, LocalIntentHold, LocalIntentSyncStatus, upsert_local_intent,
+};
+use tearleads_client::repos::typed_places::save_signed_place;
 
 use crate::host_bridge::HostStoragePort;
 use crate::tests_mutations::ROOT_ID;
@@ -92,4 +96,57 @@ fn two_moves_that_close_a_circle_do_not_wait_for_each_other() {
     moves.sort();
 
     assert_eq!(moves, [sent(FOLDER), sent(OTHER)]);
+}
+
+/// The newest signed head that was read here puts `folder` in `parent`.
+fn was_signed_in(world: &World, folder: &str, parent: &str) {
+    was_listed_in(world, folder, parent);
+    let mut storage = HostStoragePort::new(world.host());
+    save_signed_place(&mut storage, folder, Some(parent), "[]").unwrap();
+}
+
+/// The listing alone frees nothing, so the signed head has to wake the move.
+#[test]
+fn a_cancelled_move_goes_back_once_a_signed_head_has_freed_its_way() {
+    let mut world = World::new();
+    was_signed_in(&world, ELSEWHERE, FOLDER);
+    world.serve_in_each_other(&[ELSEWHERE, FOLDER]);
+    world.move_folder(FOLDER, DEST);
+    let mut waiting = world.queued_move(FOLDER).unwrap();
+    ELSEWHERE.clone_into(&mut waiting.target_container_id);
+    waiting.sync_status = LocalIntentSyncStatus::Blocked;
+    waiting.failure_code = Some("container_cycle".to_owned());
+    waiting.hold = LocalIntentHold::Held {
+        kind: CANCELLED_HOLD_KIND.to_owned(),
+        since: waiting.updated_at.clone(),
+    };
+    upsert_local_intent(&mut HostStoragePort::new(world.host()), &waiting).unwrap();
+
+    let moves = world.list(vec![listed(ELSEWHERE, ROOT_ID, "admin")]);
+
+    assert_eq!(moves, NOTHING);
+    assert_eq!(world.parent_of(ELSEWHERE).as_deref(), Some(ROOT_ID));
+    assert_eq!(world.queued_move(FOLDER), None);
+    assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+}
+
+/// Another device took `FOLDER` out of `DEST` and then deleted `DEST`. The signed head of
+/// `FOLDER` cannot be read at first.
+#[test]
+fn a_folder_outlives_its_old_place_until_its_signed_head_is_read() {
+    for reason in ["deleted", "access_revoked"] {
+        let mut world = World::new();
+        was_signed_in(&world, FOLDER, DEST);
+        let _ = world.list_in(ELSEWHERE, vec![listed(FOLDER, ELSEWHERE, "admin")]);
+        assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST));
+
+        world.remove(DEST, reason);
+        assert_eq!(world.parent_of(DEST), None);
+        assert_eq!(world.parent_of(FOLDER).as_deref(), Some(DEST), "{reason}");
+
+        world.serve_in_each_other(&[ELSEWHERE, FOLDER]);
+        world.relaunch();
+        let _ = world.run();
+        assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
+    }
 }

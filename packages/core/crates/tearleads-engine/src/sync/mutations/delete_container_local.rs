@@ -8,6 +8,7 @@ use tearleads_client::repos::containers::{
     list_all_containers, record_container_tombstone,
 };
 use tearleads_client::repos::documents::delete_document_local_records;
+use tearleads_client::repos::listed_places::list_folders_in_doubt;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::delete_container_search_entry;
 use tearleads_core::canonical::StringSet;
@@ -356,6 +357,19 @@ pub fn purge_container_tree_local<S: StoragePort + ?Sized>(
         return Err(SyncError::protocol(
             "subtree contains synced items and requires remote purge",
         ));
+    }
+    let ids = to_delete.iter().map(|c| c.id.clone());
+    // Somebody may have restored a folder around it.
+    if list_folders_in_doubt(storage)?.contains(root_id) {
+        return Ok(PurgeContainerOutcome {
+            root_container_id: root_id.to_owned(),
+            purged_document_count: 0,
+            unlinked_document_count: 0,
+            kept_document_count: docs.len(),
+            kept_container_ids: ids.collect(),
+            deleted_container_ids: Vec::new(),
+            not_reached: None,
+        });
     }
     let mut purged_document_count = 0_usize;
     for doc in &docs {

@@ -105,6 +105,7 @@ fn a_restored_backup_is_repaired_whatever_was_repaired_before() {
 #[test]
 fn restoring_backup_drops_container_signed_places() {
     use tearleads_client::backup::table::{BackupRow, BackupSqlValue, BackupTable};
+    use tearleads_client::repos::listed_places::{compare_listed_place, find_listed_place};
     use tearleads_client::repos::typed_places::save_signed_place;
 
     use crate::backup::database::restore_backup_database;
@@ -116,6 +117,7 @@ fn restoring_backup_drops_container_signed_places() {
     };
     let mut src = open_chacha_db(&dir, "src.db", 0x66);
     save_signed_place(&mut src, "folder", None, r#"["user:alice","user:revoked"]"#).unwrap();
+    let _ = compare_listed_place(&mut src, "folder", Some("elsewhere")).unwrap();
     let mut blobs = MemoryBlobStore::new();
     let exported = export_local_backup(
         &mut src,
@@ -138,15 +140,16 @@ fn restoring_backup_drops_container_signed_places() {
 
     let archive = decode_backup_archive(&PureRustBulkCrypto, &exported.bytes, None).unwrap();
     assert!(
-        archive
-            .tables
-            .iter()
-            .all(|table| table.name != "container_signed_places"),
+        archive.tables.iter().all(
+            |table| !["container_signed_places", "container_listed_places"]
+                .contains(&table.name.as_str())
+        ),
         "container_signed_places must not be exported in backups"
     );
 
     let mut dst = open_chacha_db(&dir, "dst.db", 0x67);
     save_signed_place(&mut dst, "folder", None, r#"["user:alice","user:revoked"]"#).unwrap();
+    let _ = compare_listed_place(&mut dst, "folder", Some("elsewhere")).unwrap();
     let _ = restore_local_backup(
         &mut dst,
         &mut blobs,
@@ -168,6 +171,7 @@ fn restoring_backup_drops_container_signed_places() {
         rows.rows.is_empty(),
         "container_signed_places must be empty after backup restore"
     );
+    assert_eq!(find_listed_place(&mut dst, "folder").unwrap(), None);
 
     // Even a legacy archive explicitly containing `container_signed_places` must not restore it.
     let mut legacy_tables = archive.tables;

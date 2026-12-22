@@ -3,7 +3,9 @@
 
 use super::container_access::CONTAINER_METADATA_APP_KIND;
 use super::containers::{ContainerRecord, get_container};
-use super::containers_removal::has_unsynced_container_structural_intent;
+use super::containers_removal::{
+    has_unsynced_container_structural_intent, update_unsynced_container_move_source,
+};
 use super::documents::get_document;
 use super::refuted_container_roles::{is_slot_seeking_signed_owner, record_refuted_listed_role};
 use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
@@ -272,6 +274,12 @@ fn store_signed_identity<S: StoragePort + ?Sized>(
         ],
     )?;
     save_container_role_claim(storage, signed.container_id, None)?;
+    // The user's own move of the folder starts from there. It goes back there if it is
+    // cancelled, so a listing alone cannot say it.
+    if is_in_signed_org {
+        let _ =
+            update_unsynced_container_move_source(storage, signed.container_id, signed.parent_id)?;
+    }
     let stored_slot =
         get_container(storage, signed.container_id)?.and_then(|held| held.system_slot);
     if believed.is_none() {

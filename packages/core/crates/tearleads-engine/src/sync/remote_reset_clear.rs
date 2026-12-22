@@ -50,6 +50,7 @@ pub(super) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
     for (table, col) in [
         ("refuted_container_roles", "container_id"),
         ("container_signed_places", "id"),
+        ("container_listed_places", "id"),
     ] {
         tx.exec(&SqlQuery {
             sql: format!(
@@ -147,10 +148,12 @@ fn clear_container_and_placement_rows<S: StoragePort + ?Sized>(
                 bindings: vec![SqlValue::Text(cid.clone())],
             })?;
         }
-        tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "container_signed_places" WHERE "id" = ?1"#.to_owned(),
-            bindings: vec![SqlValue::Text(cid.clone())],
-        })?;
+        for table in ["container_signed_places", "container_listed_places"] {
+            tx.exec(&SqlQuery {
+                sql: format!(r#"DELETE FROM "{table}" WHERE "id" = ?1"#),
+                bindings: vec![SqlValue::Text(cid.clone())],
+            })?;
+        }
         forget_typed_places(tx, CONTAINER_METADATA_APP_KIND, cid)?;
     }
     for did in &snapshot.old_document_ids {

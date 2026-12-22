@@ -19,6 +19,7 @@ use super::container_access::{
 use super::container_organization::remember_container_organizations;
 use super::containers::{TombstoneReason, record_container_tombstone};
 use super::intents::CANCELLED_HOLD_KIND;
+use super::listed_places::list_listed_places;
 use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
 
 /// Result of a discovery-quarantine savepoint (`quarantine_containers_discovery_preserving`).
@@ -78,6 +79,7 @@ fn collect_quarantine_entries<'a, S: StoragePort + ?Sized>(
     preserved_ids: &StringSet,
 ) -> Result<Vec<(String, &'a str)>, RepoError> {
     let move_origins = load_unsynced_move_origin_parents(tx)?;
+    let listed_places = list_listed_places(tx)?;
     let mut edges: Vec<(String, String, &'a str)> = Vec::new();
     let mut quarantined = StringSet::new();
     let mut entries: Vec<(String, &'a str)> = Vec::new();
@@ -104,10 +106,11 @@ fn collect_quarantine_entries<'a, S: StoragePort + ?Sized>(
         }
     }
 
-    // Prune preserved containers and folders only placed under a removed
+    // Prune preserved containers, folders only placed under a removed
     // destination by an unsynced move whose origin parent survives outside the
-    // quarantined set. Iterates to a fixpoint so moves entirely inside the
-    // quarantined subtree (origin also quarantined) still cascade cleanly.
+    // quarantined set, and folders that a listing has shown outside that set
+    // since. Iterates to a fixpoint so moves entirely inside the quarantined
+    // subtree (origin also quarantined) still cascade cleanly.
     loop {
         let mut changed = false;
         for (parent, child, updated_at) in &edges {
@@ -121,6 +124,14 @@ fn collect_quarantine_entries<'a, S: StoragePort + ?Sized>(
                 .get(child)
                 .is_some_and(|origin| !quarantined.contains(origin))
             {
+                continue;
+            }
+            // It is still shown in its last signed place, and nothing lists it again.
+            if listed_places.get(child).is_some_and(|listed| {
+                listed
+                    .as_ref()
+                    .is_none_or(|parent| !quarantined.contains(parent))
+            }) {
                 continue;
             }
             let _ = quarantined.insert(child.clone());
@@ -162,7 +173,8 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
 /// containers returned alongside an ancestor's tombstone on the same discovery
 /// page or paired sweep) unless that container is also explicitly named in
 /// `removals`. Also stops cascading across optimistic local move edges whose
-/// origin parent is not quarantined.
+/// origin parent is not quarantined, and at folders that a listing has shown in
+/// another one that is not.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
@@ -232,14 +244,13 @@ fn delete_container_rows_and_roles<S: StoragePort + ?Sized>(
         id_rows,
     )?;
     if clear_refuted_roles {
-        let _ = tx.exec_many(
+        for sql in [
             r#"DELETE FROM "container_signed_places" WHERE id = ?1"#,
-            id_rows,
-        )?;
-        let _ = tx.exec_many(
+            r#"DELETE FROM "container_listed_places" WHERE id = ?1"#,
             r#"DELETE FROM "refuted_container_roles" WHERE container_id = ?1"#,
-            id_rows,
-        )?;
+        ] {
+            let _ = tx.exec_many(sql, id_rows)?;
+        }
     }
     Ok(())
 }

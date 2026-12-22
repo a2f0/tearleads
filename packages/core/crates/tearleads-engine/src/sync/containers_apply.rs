@@ -202,7 +202,7 @@ fn apply_parent_lane_items_in_tx<S: StoragePort + ?Sized>(
         let is_paused_org = opts.paused_org_ids.contains(&item.organization_id);
         if !is_paused_org {
             buf.woken_creates |=
-                refused_moves::wake_if_listed_elsewhere(tx, &refused, item, opts.now_iso)?;
+                refused_moves::wake_if_listed_elsewhere(tx, &refused, listed, opts.now_iso)?;
         }
         let has_pending_structural = has_unsynced_create
             || (existing.is_some() && has_unsynced_container_structural_intent(tx, &item.id)?);

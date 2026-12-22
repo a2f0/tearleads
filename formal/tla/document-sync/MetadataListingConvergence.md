@@ -106,7 +106,8 @@ minimum commit positions and replica lag (the forced read uses the stored
 commit position as its floor, as a hint-forced read does, and a read served by
 a lagging replica leaves a cursor below the owed count, so the debt stays),
 several containers per lane, lane paging, access changes, and the read that a
-folder listed outside its signed parent owes. That debt is kept in the same row,
-with the folder and the listed parent after the count in its `revision`, and
+folder listed outside its signed parent owes. That debt is a row like any other,
+but
 [`settle_listed_document_read`](../../../packages/core/crates/tearleads-engine/src/sync/listing_reads.rs)
-settles it only once the verified head names that parent.
+settles it only once `container_listed_places` no longer names the folder: the
+verified head names the listed parent, or a later listing agrees with that head.

@@ -22,9 +22,12 @@ use crate::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,
 };
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
-use crate::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
+use crate::tests_live_sync::{
+    DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, empty_sync_ok_response, setup_authed_engine,
+};
 use crate::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, call_ok, deliver_http_json, find_http_effect,
+    ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok, deliver_http_json,
+    find_http_effect,
 };
 use crate::tests_mutations::ROOT_ID;
 
@@ -41,6 +44,8 @@ pub(crate) struct Server {
     /// The verified projection batch of each folder it serves. It refuses to
     /// show any other.
     pub(crate) folders: BTreeMap<String, Value>,
+    /// The same for the documents that hold the names of folders.
+    pub(crate) names: BTreeMap<String, Value>,
     /// Its answer to a move, and to a question about a folder it does not serve.
     pub(crate) refusal: Value,
     /// HTTP status returned for `/move` requests (defaults to 403).
@@ -68,6 +73,19 @@ impl Server {
         }
         if path.ends_with("/containers/parent-lanes/query") {
             return (200, self.listing(body));
+        }
+        if path.ends_with("/documents/writer-projections/query")
+            && let [id] = body["documentIds"].as_array().unwrap().as_slice()
+            && let Some(batch) = self.names.get(id.as_str().unwrap())
+        {
+            return (200, batch.clone());
+        }
+        if let Some(id) = path.strip_prefix("/documents/")
+            && let Some(id) = id.strip_suffix("/sync")
+        {
+            let mut answer = empty_sync_ok_response(&[]);
+            answer["documentId"] = json!(id);
+            return (200, answer);
         }
         if path.contains("/organization-memberships") {
             return (200, json!({ "memberships": [], "revision": "rev-0" }));
@@ -150,6 +168,7 @@ impl World {
         }
         let server = Server {
             folders: BTreeMap::new(),
+            names: BTreeMap::new(),
             refusal: json!({ "error": "denied" }),
             move_status: 403,
             listed: Vec::new(),
@@ -212,7 +231,8 @@ impl World {
         let _ = self.server.folders.insert(folder.to_owned(), batch);
     }
 
-    /// Serves `folders`, the first one made in the root and each other one in the one before it.
+    /// Serves `folders` with their names, the first one made in the root and each other one
+    /// in the one before it.
     pub(crate) fn serve_in_each_other(&mut self, folders: &[&str]) {
         let rng = &mut HostRng::new(&self.host);
         let mut made: Vec<ContainerFixture> = Vec::new();
@@ -230,6 +250,17 @@ impl World {
                 &self.actor,
                 None,
             );
+            let name_id = format!("meta-{folder}");
+            let name = build_doc_projection_for_container(
+                rng,
+                ORG_ID,
+                folder,
+                &next,
+                Some(within.1),
+                &name_id,
+                &self.actor,
+            );
+            let _ = self.server.names.insert(name_id, name.projection);
             made.push(next);
             let path: Vec<_> = [&self.root].into_iter().chain(&made).collect();
             let batch = projection_batch(ORG_ID, &path);

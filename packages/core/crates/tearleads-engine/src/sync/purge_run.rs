@@ -8,10 +8,10 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, get_document_projection, list_document_container_links,
 };
+use tearleads_client::repos::listed_places::list_folders_in_doubt;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
-use super::listing_reads::retain_confirmed_places;
 use super::mutations::{collect_subtree_containers_leaf_first, local_container_content};
 use super::purge_placement::{ExpectedPurgePlacement, PlacementLinks, enclosing_trash};
 use super::purge_selection::PurgeSelection;
@@ -184,10 +184,10 @@ impl PurgeRun {
         if root.is_some_and(|root| root.parent_id.as_deref() == expected.root_parent_id())
             && enclosing_trash(storage, root_id)?.as_deref() == expected.trash_id()
         {
-            let (_, mut shown) = collect_subtree_containers_leaf_first(storage, root_id, false)?;
-            retain_confirmed_places(storage, &mut shown)?;
+            let (_, shown) = collect_subtree_containers_leaf_first(storage, root_id, false)?;
+            let in_doubt = list_folders_in_doubt(storage)?;
             let mut shown: Vec<String> = shown.into_iter().map(|folder| folder.id).collect();
-            shown.retain(|id| expected.folders().contains(id));
+            shown.retain(|id| expected.folders().contains(id) && !in_doubt.contains(id));
             folders = tearleads_core::canonical::StringSet::from_iter(shown);
         }
         Ok(expected.narrowed_to(folders))
