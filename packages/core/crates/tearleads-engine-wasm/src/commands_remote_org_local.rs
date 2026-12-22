@@ -55,17 +55,6 @@ pub(crate) enum OrgWorkflowSpec {
         signing_public_key: Vec<u8>,
         read_model_cursor: Option<String>,
     },
-    CreateOrganization {
-        user_id: String,
-        organization_id: String,
-        root_container_id: String,
-        request_body: Value,
-        creation_intent: Option<String>,
-        replaces_organization_id: Option<String>,
-        #[cfg(feature = "billing")]
-        native_subscription_restore: bool,
-        replacement_signer_public_key: Option<Vec<u8>>,
-    },
     ProvisionOrganization {
         user_id: String,
         organization_profile_name: Option<String>,
@@ -114,10 +103,7 @@ pub(crate) enum OrgWorkflowSpec {
         principal_type: String,
         principal_id: String,
         pinned_state_hash: Option<String>,
-        grant: Option<String>,
-        known_current_state: Option<Value>,
         signers: Vec<PrincipalPolicySignerKey>,
-        stage_id: Option<String>,
     },
     LoadPolicyHistoryPage(Box<PolicyHistoryPageRead>),
     ImportVerifiedUser {

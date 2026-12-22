@@ -305,45 +305,30 @@ fn complete_native_restore_rejects_mismatched_session_user() {
 }
 
 #[test]
-fn non_finalize_create_org_rejects_restore_with_replaces_org_id() {
-    let mut bad_proto = RemoteOrgWorkflowRequest::default();
-    bad_proto.set_operation(RemoteOrgWorkflowOperation::CreateOrganization);
-    bad_proto.finalize_replacement = false;
-    bad_proto.native_subscription_restore = true;
-    bad_proto.user_id = Some(TEST_USER_ID.to_owned());
-    bad_proto.organization_id = Some("org-restored".to_owned());
-    bad_proto.root_container_id = Some("root-restored".to_owned());
-    bad_proto.request_body_json = Some("{}".to_owned());
-    bad_proto.replaces_organization_id = Some("org-purged".to_owned());
-    let proto_err = decode_remote_org_workflow_request(&bad_proto)
+fn create_organization_creates_nothing() {
+    let mut proto = RemoteOrgWorkflowRequest::default();
+    proto.set_operation(RemoteOrgWorkflowOperation::CreateOrganization);
+    proto.user_id = Some(TEST_USER_ID.to_owned());
+    proto.replaces_organization_id = Some("org-purged".to_owned());
+    let proto_err = decode_remote_org_workflow_request(&proto)
         .err()
-        .expect("non-finalize proto createOrganization must reject combining flags");
+        .expect("only a replacement or a store restore can be finished");
     assert!(
-        proto_err
-            .message
-            .contains("nativeSubscriptionRestore cannot be combined"),
+        proto_err.message.contains("requires 'finalizeReplacement'"),
         "unexpected proto error: {}",
         proto_err.message
     );
+    proto.finalize_replacement = true;
+    assert!(decode_remote_org_workflow_request(&proto).is_ok());
 
     let json_err = parse_extended_org_workflow_spec(
         "createOrganization",
-        &json!({
-            "finalizeReplacement": false,
-            "nativeSubscriptionRestore": true,
-            "userId": TEST_USER_ID,
-            "organizationId": "org-restored",
-            "rootContainerId": "root-restored",
-            "requestBody": {},
-            "replacesOrganizationId": "org-purged",
-        }),
+        &json!({ "userId": TEST_USER_ID, "replacesOrganizationId": "org-purged" }),
     )
     .err()
-    .expect("non-finalize createOrganization must reject combining flags");
+    .expect("only a replacement or a store restore can be finished");
     assert!(
-        json_err
-            .1
-            .contains("nativeSubscriptionRestore cannot be combined"),
+        json_err.1.contains("requires 'finalizeReplacement'"),
         "unexpected json error: {}",
         json_err.1
     );

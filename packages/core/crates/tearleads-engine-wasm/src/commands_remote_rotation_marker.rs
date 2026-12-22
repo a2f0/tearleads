@@ -204,9 +204,7 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
             _ => Ok(None),
         },
         RemoteTapeSpec::OrgWorkflow(org) => {
-            let (OrgWorkflowSpec::ProvisionOrganization { user_id, .. }
-            | OrgWorkflowSpec::CreateOrganization { user_id, .. }) = &**org
-            else {
+            let OrgWorkflowSpec::ProvisionOrganization { user_id, .. } = &**org else {
                 return Ok(None);
             };
             read_org_provisioning_attempt(storage, user_id, request)

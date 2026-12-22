@@ -47,8 +47,8 @@ function applyCreateOrgFields(
 ): void {
   req.operation = RemoteOrgWorkflowOperation.CREATE_ORGANIZATION;
   req.userId = input.userId;
-  if (input.finalizeReplacement === true && input.nativeSubscriptionRestore) {
-    req.finalizeReplacement = true;
+  req.finalizeReplacement = true;
+  if (input.nativeSubscriptionRestore) {
     req.nativeSubscriptionRestore = true;
     req.organizationId = input.organizationId;
     return;
@@ -59,17 +59,7 @@ function applyCreateOrgFields(
       "replacementSignerPublicKeyBase64",
     );
   }
-  if (input.finalizeReplacement === true) {
-    req.finalizeReplacement = true;
-    req.replacesOrganizationId = input.replacesOrganizationId;
-    return;
-  }
-  req.finalizeReplacement = false;
-  req.organizationId = input.organizationId;
-  req.rootContainerId = input.rootContainerId;
-  req.requestBodyJson = JSON.stringify(input.requestBody);
-  req.nativeSubscriptionRestore = input.nativeSubscriptionRestore ?? false;
-  copyOptStringFields(req, input, ["creationIntent", "replacesOrganizationId"]);
+  req.replacesOrganizationId = input.replacesOrganizationId;
 }
 
 function applyFlushRotationFields(
@@ -110,8 +100,6 @@ function applyLeaveOrgFields(
   req.organizationId = input.organizationId;
   if ("withdraw" in input) {
     req.withdraw = input.withdraw;
-  } else if ("leaveRequest" in input) {
-    req.leaveRequestJson = JSON.stringify(input.leaveRequest);
   } else {
     req.membersHead = encodePrincipalHeadRef(input.membersHead);
     if ("actor" in input) {
@@ -132,10 +120,7 @@ function applyPolicyHistoryFields(
   req.principalId = input.principalId;
   req.principalType = input.principalType;
   req.policySigners = encodePolicySigners(input.signers);
-  copyOptStringFields(req, input, ["pinnedStateHash", "grant", "stageId"]);
-  if (input.knownCurrentState != null) {
-    req.knownCurrentStateJson = JSON.stringify(input.knownCurrentState);
-  }
+  copyOptStringFields(req, input, ["pinnedStateHash"]);
 }
 
 function applyPolicyHistoryPageFields(

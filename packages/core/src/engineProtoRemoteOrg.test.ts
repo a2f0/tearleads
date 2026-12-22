@@ -239,16 +239,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         ],
         [
           {
-            operation: "createOrganization",
-            organizationId: ORG_ID,
-            requestBody: { name: "Acme" },
-            rootContainerId: CONTAINER_ID,
-            userId: USER_ID,
-          },
-          { errorIncludes: "provisioning_attempt", kind: "local", ok: false },
-        ],
-        [
-          {
             finalizeReplacement: true,
             operation: "createOrganization",
             replacesOrganizationId: ORG_ID,
@@ -282,18 +272,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
             kind: "http",
             method: "DELETE",
             path: `/organization-memberships/${ORG_ID}/leave-request`,
-          },
-        ],
-        [
-          {
-            leaveRequest: { reason: "done" },
-            operation: "leaveOrganization",
-            organizationId: ORG_ID,
-          },
-          {
-            errorIncludes: "leave request missing membersHead",
-            kind: "local",
-            ok: false,
           },
         ],
         [

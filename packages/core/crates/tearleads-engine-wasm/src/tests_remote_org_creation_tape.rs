@@ -396,98 +396,37 @@ fn list_user_organizations_clears_ordinary_attempt_and_preserves_replacement_att
     assert_ne!(second_body["organizationId"], first_org_id);
 }
 
-fn start_direct_create(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    org_id: &str,
-    root_id: &str,
-    extra: &Value,
-) -> (Value, u64, Value) {
-    let body = json!({ "userId": "u-1", "organizationId": org_id, "rootContainerId": root_id });
-    let mut params = json!({
-        "operation": "createOrganization", "userId": "u-1",
-        "organizationId": org_id, "rootContainerId": root_id, "requestBody": body,
-    });
-    for (k, v) in extra.as_object().unwrap() {
-        params[k] = v.clone();
-    }
-    let started = call_ok(host, state, "remoteOrgWorkflow", &params);
-    let (req_id, method, url, _) = first_http(&started);
-    assert_eq!(method, "POST");
-    assert!(url.ends_with("/organizations"));
-    (started, req_id, body)
-}
-
 #[test]
-fn create_organization_workflow_precommits_replacement_and_native_restore_keys() {
-    let (host, mut state) = setup_sync(true);
-
-    // 1) Ordinary createOrganization pre-commits under organizationId and clears on 200.
-    let ord_org = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-    let (_, req_id, ord_body) = start_direct_create(
-        &host,
-        &mut state,
-        ord_org,
-        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-        &json!({ "creationIntent": "intent-direct" }),
-    );
-    assert!(has_attempt_key(&host, ord_org));
-    deliver_created_org(&host, &mut state, req_id, &ord_body, ord_org);
-    assert_eq!(attempt_count(&host), 0);
-
-    // 2) Purged-org replacement pre-commits under replacesOrganizationId before response and replays.
-    let rep_key = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    let rep_org = "11111111-1111-4111-8111-111111111111";
-    let (_, rep_req_id, _) = start_direct_create(
-        &host,
-        &mut state,
-        rep_org,
-        "22222222-2222-4222-8222-222222222222",
-        &json!({ "replacesOrganizationId": rep_key }),
-    );
-    assert!(has_attempt_key(&host, rep_key));
-    assert!(has_attempt(&host, "u-1", rep_org));
-    let rep_503 = deliver_json(
-        &host,
-        &mut state,
-        rep_req_id,
-        503,
-        &json!({ "error": "unavailable" }),
-    );
-    assert_eq!(rep_503["lastWorkflowResult"]["ok"], false);
-    assert!(has_attempt_key(&host, rep_key));
-    let (rep_retry, retry_req_id, _) = start_direct_create(
-        &host,
-        &mut state,
-        "33333333-3333-4333-8333-333333333333",
-        "44444444-4444-4444-8444-444444444444",
-        &json!({ "replacesOrganizationId": rep_key }),
-    );
-    assert_eq!(
-        decode_send_http_body(&rep_retry, retry_req_id)["organizationId"],
-        rep_org
-    );
-    let _ = deliver_json(
-        &host,
-        &mut state,
-        retry_req_id,
-        503,
-        &json!({ "error": "unavailable" }),
-    );
-
-    // 3) Native subscription restore pre-commits under its restore key and stays until finalized.
-    #[cfg(feature = "billing")]
-    {
-        let r_org = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-        let (_, r_req_id, r_body) = start_direct_create(
+fn a_replacement_is_kept_under_the_replaced_organization_and_sent_again() {
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let keys = RootKeys::new();
+    let (host, mut state) = enroll_root(&mut server, &keys);
+    let replaced = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let start = |state: &mut WasmEngineState| {
+        call_ok(
             &host,
-            &mut state,
-            r_org,
-            "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-            &json!({ "nativeSubscriptionRestore": true }),
-        );
-        assert!(has_attempt_key(&host, "native-subscription-restore:u-1"));
-        deliver_created_org(&host, &mut state, r_req_id, &r_body, r_org);
-        assert!(has_attempt_key(&host, "native-subscription-restore:u-1"));
-    }
+            state,
+            "remoteOrgWorkflow",
+            &json!({
+                "operation": "provisionOrganization",
+                "userId": TEST_USER_ID,
+                "organizationProfileName": "Book club",
+                "replacesOrganizationId": replaced,
+            }),
+        )
+    };
+
+    let started = start(&mut state);
+    let (_, req_id, body) = drive_until_org_post(&host, &mut state, &mut server, started);
+    let new_org_id = body["organizationId"].as_str().unwrap();
+    assert!(has_attempt_key(&host, replaced));
+    assert!(has_attempt(&host, TEST_USER_ID, new_org_id));
+    let unavailable = json!({ "error": "unavailable" });
+    let failed = deliver_json(&host, &mut state, req_id, 503, &unavailable);
+    assert_eq!(failed["lastWorkflowResult"]["data"]["outcome"], "failed");
+    assert!(has_attempt_key(&host, replaced));
+
+    let again = start(&mut state);
+    let (_, _, sent_again) = drive_until_org_post(&host, &mut state, &mut server, again);
+    assert_eq!(sent_again, body);
 }

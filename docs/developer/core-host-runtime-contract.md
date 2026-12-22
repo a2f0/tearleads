@@ -360,8 +360,7 @@ objects** that originate from or are signed for the REST API. Hosts treat these
 fields as opaque JSON without mutating key names or schema structure:
 
 - **Request fields** (`OpenGroupNameRequest.projection_json`, `metadata_projection_json`,
-  `projection_json`, `pairing_session_handoff_json`, `request_body_json`,
-  `leave_request_json`, `known_current_state_json`): carry both
+  `projection_json`, `pairing_session_handoff_json`): carry both
   `[(require_well_formed) = true]` and `[(zeroize) = true]`.
 - **Workflow result payload** (`data_json` on `TakeRemoteWorkflowResultResponse`
   and `RemoteWorkflowResult`, the `remote_workflow` arm of
