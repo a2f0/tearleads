@@ -36,6 +36,13 @@ pub(crate) fn settled_restart() -> RequestBudget {
         .exactly(FOLDER_LISTING, 1)
 }
 
+/// What a reconnect costs when nothing changed.
+pub(crate) fn settled_reconnect() -> RequestBudget {
+    RequestBudget::none()
+        .exactly(WS_TICKET, 1)
+        .exactly(FOLDER_LISTING, 1)
+}
+
 /// What `sent` costs with the read of one note or folder, resolved by
 /// `projection`.
 pub(crate) fn and_reads_one(sent: RequestBudget, projection: &str) -> RequestBudget {

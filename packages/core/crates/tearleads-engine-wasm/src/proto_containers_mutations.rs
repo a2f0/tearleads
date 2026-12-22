@@ -30,7 +30,7 @@ use crate::commands_container_mutations::{
 use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::proto_containers_recovery::{
-    encode_projection_node, reconcile_editing_sessions_refresh, usize_to_u64,
+    encode_projection_node, metadata_edit_error, reconcile_editing_sessions_refresh, usize_to_u64,
 };
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
@@ -185,7 +185,7 @@ pub(crate) fn handle_rename_container<H: EngineHostCallbacks>(
         &writer,
         &now_iso,
     )
-    .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
+    .map_err(|err| metadata_edit_error(ctx, container_id, &err))?;
     auto_enqueue_metadata_sync(ctx.state, &node.id, node.metadata_document_id.as_deref());
     ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
     Ok(RenameContainerResponse {
@@ -216,7 +216,7 @@ pub(crate) fn handle_set_container_icon<H: EngineHostCallbacks>(
         &writer,
         &now_iso,
     )
-    .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
+    .map_err(|err| metadata_edit_error(ctx, container_id, &err))?;
     auto_enqueue_metadata_sync(ctx.state, &node.id, node.metadata_document_id.as_deref());
     ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
     Ok(SetContainerIconResponse {
