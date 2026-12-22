@@ -77,28 +77,28 @@ unsigned tombstones stay what they are: a hint for the listing.
 `POST /containers/writer-projections/query` answers `container_not_found` for a
 deleted folder. For a caller who may see the proof, that answer also carries it:
 the event, the path, the signed history that connects the path with older
-states, and the [policy evidence](../principals/projection-policy-evidence.md).
-The planner of a key change asks this route already, so the proof costs no
-further request.
+states, and the policy evidence. The planner of a key change asks this route
+already, so the proof costs no further request.
 
-The policy evidence is the proof's own and ends where the deletion does, as for
-a document purge: at the group states that the path cites, and the first signed
-directory that names each. It is not the evidence that a batch shares for its
-live folders. That one names the newest state of each group, which somebody who
-has left since must not get. The pages of a group's history are read with a
-grant for a scope of its own, `container-delete`. It checks the caller against
-the deletion and not against a live folder, and it never reaches past the states
-that the proof cites.
+Only the current admins of the organization may see it, and only if the last
+state of the folder grants a group access. The API lets nobody else change a
+group, so nobody else needs the proof. It must not depend on who could read the
+folder when it was deleted: an admin who came later has to change the group as
+well. They see the ids, grants and members of the folders on the path, but no
+names and no keys. The grants of a folder and the policies of its groups only
+change together, so no policy names a deleted folder whose last state names no
+group.
 
-Two kinds of caller may see it:
-
-- Those who could read the folder when it was deleted, as for a document purge.
-- The current admins of the organization, if a group had a grant to the folder
-  when it was deleted, or if the current policy of a group still names the
-  folder. They have to change that group's key, also if they came later. The
-  second case matters where the folder had dropped the grant first: without the
-  proof, that group could not be changed any more. They see the ids, grants and
-  members of the folders on the path, but no names and no keys.
+The policy evidence is [that of a live
+folder](../principals/projection-policy-evidence.md). It has the current
+directory of the organization, and the history of each cited group up to the
+last state that a directory names, also for a deleted group. It must not end at
+the deletion, as the evidence for a document purge does. An admin's device may
+have verified a newer state of such a group and lost the history since, for
+example by restoring a backup. It has to refuse evidence that ends before that
+state, and then nobody could change the group on this device any more. The pages
+of these histories are read with the scope `organization`, which exists and
+checks on every page that the caller is still a member.
 
 Everybody else gets the plain answer of today.
 
@@ -123,10 +123,12 @@ folder that is new to the device.
 The first row needs all of this:
 
 - The signer is an admin through the path with each of its groups read at the
-  newest state that the device has verified, and not only at the one that the
-  path cites. So a signer who has left such a group since falls into the second
-  row, also if no folder on the path has changed. That includes a group with a
-  grant on the deleted folder itself.
+  state that the current directory of the organization names, and not at the one
+  that the path cites. The device has verified that directory to change the
+  group. A group that it no longer names gives nobody access, although the last
+  state of a deleted group still lists its members. So a signer who has left
+  such a group since falls into the second row, also if no folder on the path
+  has changed. That includes a group with a grant on the deleted folder itself.
 - If the device has verified a newer state of a folder above the deleted one,
   the signer is still an admin there. A checkpoint holds only the hash of a
   state and not who has access. So the device reads the lowest of these folders
@@ -194,9 +196,7 @@ Each step is a pull request of its own and leaves `main` working.
 2. The event and its verifier in `tearleads-core`, its wrapper in
    `@tearleads/crypto`, and shared test vectors.
 3. The API: the signed route beside the unsigned one, and the proof in the
-   projection query. The grant for a group's history has two bits for its scope,
-   and four scopes use them up. The fifth needs a wider field and a new version
-   of the grant's format.
+   projection query.
 4. The client engine signs deletions, and the unsigned route goes away.
 5. The client engine demands the proof in key changes and drops old grants. This
    is the step that needs the reset. It updates TLP-06, the security boundary
