@@ -156,7 +156,7 @@ transparency log.
   commit to. The organization's newest verified policy says which groups count,
   and in which state
   ([`group_commit_directory.rs`](../../packages/core/crates/tearleads-engine/src/admin/group_commit_directory.rs)).
-  What another organization's admins sign about the member counts for nothing.
+  What another organization's admins sign about the member does not count here.
   Any other answer pins nothing and records a security incident. The change
   works again as soon as the server answers truthfully. Somebody whom only a
   shared folder names is checked by what the folder says, see below.
@@ -169,16 +169,16 @@ transparency log.
   If they differ, nothing is signed or sent, the error names the user, and the app
   records a security incident. A wrong pin is never replaced: until the local data
   is reset, the client gives that group no new key while the user is a member.
-- **One pin for all organizations:** A pin holds for the whole service. An admin
-  who works with the server can name a false identity in their own organization
-  for somebody whom the client has not met. The client pins it once its user
-  changes a group there that the person is in, or once it reads a policy there
-  that the false identity has signed. The person's other organizations still
-  give that identity no key, because their policies name the real one. But the
-  client then refuses the real one, so it cannot change the person's groups
-  there until the local data is reset. An [identity
-  link](../developer/client-sdk/trusted-user-identity.md#identity-links)
-  prevents this if the user has checked it before.
+- **One pin for all organizations:** A pin holds for the whole service. The server
+  and an admin of an organization that the user belongs to can together get a
+  false identity pinned for somebody whom the client has not met. The admin names
+  it in a signed policy. The client pins it when its user changes a group there
+  that the person is in, or only reads a policy there that the false identity
+  signed. Groups of other organizations give it no key, because their policies
+  name the real one. But the client then refuses the real one too, so it cannot
+  change those groups until the local data is reset. An [identity
+  link](../developer/client-sdk/trusted-user-identity.md#identity-links) that the
+  user has checked before prevents this.
 - **Folders shared with a user directly:** The signed folder state cites a state
   of the user's devices. Before the sync renews a folder's key, it compares that
   state with the devices it has read for the user, also if the identity is pinned
