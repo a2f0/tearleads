@@ -2,13 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import type { ContainerContentsStore } from "@tearleads/client-sdk";
 import { isDocumentSyncStateStaleErrorResponse } from "@tearleads/validators/response";
 import { act, cleanup } from "@testing-library/react";
-import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
 import { ContainerTreeProbe } from "../../../../test/helpers/dual-pane/ContainerTreeProbe";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   getPaneRoot,
   getPaneUserId,
-  POST_SHARE_NETWORK_IDLE_QUIET_MS,
   POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   renderDualPane,
   waitForDualPaneProvisioning,
@@ -31,6 +29,7 @@ import {
 } from "../../../../test/helpers/proxiedApiRequestBudget";
 import { documentSyncIntentCounts } from "../../../../test/helpers/proxiedApiRequestMetrics";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 import type { PaneSide } from "../dual-pane";
 
 // Separate navigation from mutation so UI reads cannot conceal sync churn.
@@ -130,30 +129,10 @@ test(
     const rightPane = getPaneRoot(view, "right");
 
     await waitForDualPaneProvisioning(leftPane, rightPane);
-    // Contacts is promoted after authentication, separately from the eager
-    // Trash provisioning. Wait for both panes' promotion before measuring
-    // navigation so its container creation is not attributed to org manager.
-    await waitForCondition(
-      () =>
-        listProxiedApiRequests().filter(
-          (request) =>
-            request.method === "POST" &&
-            request.status === 200 &&
-            request.url.includes("/containers/with-metadata-document"),
-        ).length >= 2,
-      "Both panes did not promote Contacts to remote sync.",
-      POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-    );
-    // Settle both panes' provisioning/backfill so the admin-add slice measured
-    // below is isolated from unrelated background convergence churn.
-    let provisioningSettled = false;
-    await act(async () => {
-      provisioningSettled = await waitForAppTestRuntimeToSettle({
-        apiQuietMs: POST_SHARE_NETWORK_IDLE_QUIET_MS,
-        timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-      });
-    });
-    expect(provisioningSettled).toBe(true);
+    // After authentication, each pane promotes Contacts and then uploads its own
+    // contact into it. Wait for both, and settle, so that the slices measured
+    // below count neither as a request of org manager.
+    await waitForPersonalBootstrap(2);
     // Login can precede reconciliation of the device-local root into the
     // registered root. Capture the shared parent only after startup settles.
     const founderRootId = trees
