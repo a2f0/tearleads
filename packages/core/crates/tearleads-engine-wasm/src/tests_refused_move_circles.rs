@@ -165,6 +165,7 @@ fn a_folder_outlives_its_old_place_until_its_signed_head_is_read() {
 
         world.serve_in_each_other(&[ELSEWHERE, FOLDER]);
         world.relaunch();
+        world.confirm_connection();
         let _ = world.run();
         assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
     }
@@ -194,6 +195,7 @@ fn every_start_asks_for_a_folder_whose_place_is_in_doubt() {
 
     world.serve_in_each_other(&[ELSEWHERE, FOLDER]);
     world.relaunch();
+    world.confirm_connection();
     let _ = world.run();
 
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));

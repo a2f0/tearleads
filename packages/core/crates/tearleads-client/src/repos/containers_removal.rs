@@ -19,7 +19,7 @@ use super::container_access::{
 use super::container_organization::remember_container_organizations;
 use super::containers::{TombstoneReason, record_container_tombstone};
 use super::containers_removal_walk::collect_quarantine_entries;
-use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, run_in_savepoint};
 
 /// Result of a discovery-quarantine savepoint (`quarantine_containers_discovery_preserving`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

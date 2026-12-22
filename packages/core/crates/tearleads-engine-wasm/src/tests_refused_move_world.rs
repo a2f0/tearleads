@@ -30,6 +30,7 @@ use crate::tests_live_sync_fixtures::{
     find_http_effect,
 };
 use crate::tests_mutations::ROOT_ID;
+use crate::tests_wave8b_runtime::send_known_containers_ack;
 
 pub(crate) const FOLDER: &str = "20000000-0000-4000-8000-000000000071";
 pub(crate) const OTHER: &str = "20000000-0000-4000-8000-000000000072";
@@ -156,6 +157,8 @@ pub(crate) struct World {
     pub(crate) server: Server,
     actor: LiveActor,
     root: ContainerFixture,
+    /// The last frame that the engine sent over the connection.
+    sent_frame: Option<String>,
 }
 
 impl World {
@@ -182,6 +185,7 @@ impl World {
             server,
             actor,
             root,
+            sent_frame: None,
         };
         for id in FOLDERS {
             world.serve_under(id, ROOT_ID);
@@ -296,7 +300,12 @@ impl World {
     }
 
     pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+        let done = call_ok(&self.host, &mut self.state, method, params);
+        let mut effects = done["effects"].as_array().into_iter().flatten();
+        if let Some(frame) = effects.find_map(|effect| effect["text"].as_str()) {
+            self.sent_frame = Some(frame.to_owned());
+        }
+        done
     }
 
     pub(crate) fn move_folder(&mut self, folder: &str, parent: &str) {
@@ -348,6 +357,14 @@ impl World {
         let _ = self.call("syncOnWsOpen", &json!({}));
     }
 
+    /// The server confirms the connection. Only then does the engine ask for what it
+    /// has missed.
+    pub(crate) fn confirm_connection(&mut self) {
+        let declared = self.sent_frame.take().expect("the held folders");
+        let confirmed = send_known_containers_ack(&self.host, &mut self.state, &declared);
+        let _ = self.answer_all(confirmed);
+    }
+
     /// Launch ordering where credentials are installed before the first session.
     pub(crate) fn relaunch_credentials_first(&mut self) -> Vec<String> {
         self.state = WasmEngineState::new();
@@ -382,14 +399,8 @@ impl World {
     pub(crate) fn run(&mut self) -> Vec<String> {
         let before = self.server.requests.len();
         for _ in 0..60 {
-            let mut step = self.call("syncStep", &json!({}));
-            let mut at_rest = true;
-            while let Some((id, _, url, body)) = find_http_effect(&step) {
-                at_rest = false;
-                let (status, answer) = self.server.answer(&url, &body);
-                step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
-            }
-            if at_rest {
+            let step = self.call("syncStep", &json!({}));
+            if !self.answer_all(step) {
                 let sent = self.server.requests[before..].iter();
                 return sent
                     .filter(|path| path.ends_with("/move"))
@@ -398,6 +409,17 @@ impl World {
             }
         }
         panic!("the engine never came to rest: {:?}", self.server.requests);
+    }
+
+    /// Answers the request in `step` and each that follows. Returns whether there was one.
+    fn answer_all(&mut self, mut step: Value) -> bool {
+        let mut was_asked = false;
+        while let Some((id, _, url, body)) = find_http_effect(&step) {
+            was_asked = true;
+            let (status, answer) = self.server.answer(&url, &body);
+            step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
+        }
+        was_asked
     }
 
     /// Lets an hour pass in steps short enough to meet every retry timer.
