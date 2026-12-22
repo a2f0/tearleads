@@ -22,6 +22,11 @@ export const ORG_MANAGER_SECTIONS: ReadonlyArray<
   >
 > = [
   {
+    icon: BuildingsIcon,
+    label: ORG_MANAGER_LABELS.organization,
+    view: "organization",
+  },
+  {
     contextMenuTarget: "directory",
     icon: UsersIcon,
     label: ORG_MANAGER_LABELS.directory,
@@ -34,11 +39,6 @@ export const ORG_MANAGER_SECTIONS: ReadonlyArray<
     view: "groups",
   },
   { icon: KeyIcon, label: ORG_MANAGER_LABELS.grants, view: "grants" },
-  {
-    icon: BuildingsIcon,
-    label: ORG_MANAGER_LABELS.organization,
-    view: "organization",
-  },
   { icon: ChartBarIcon, label: ORG_MANAGER_LABELS.usage, view: "usage" },
   { icon: CreditCardIcon, label: ORG_MANAGER_LABELS.billing, view: "billing" },
 ];

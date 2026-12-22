@@ -128,6 +128,13 @@
   margin-bottom: var(--space-sm);
 }
 
+.org-manager-organization-id {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
 .org-manager-detail-tab-panel {
   padding-top: var(--space-md);
 }

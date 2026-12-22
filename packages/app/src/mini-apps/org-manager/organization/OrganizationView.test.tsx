@@ -237,7 +237,8 @@ test("changing organizations starts a new profile document lookup", async () => 
 });
 
 // The header shortens the ID, and a touch screen never shows the tooltip, so
-// tapping the shortened value is the one way to reach the full ID.
+// the copy button is the one way to reach the full ID. It is the shared icon
+// button, which carries the standard control size.
 test("the header copies the full organization ID behind the shortened value", async () => {
   const copied: string[] = [];
   Object.defineProperty(navigator, "clipboard", {
@@ -254,15 +255,16 @@ test("the header copies the full organization ID behind the shortened value", as
     const view = renderOrganizationView({ organizationId });
     await act(async () => undefined);
 
-    const value = view.getByRole("button", {
-      name: `Copy ${ORG_MANAGER_LABELS.organizationId}`,
+    expect(view.getByText("5b0c1e2a-7...4b7c90").title).toBe(organizationId);
+    const copy = view.getByRole("button", {
+      name: ORG_MANAGER_LABELS.copyOrganizationIdAction,
     });
-    expect(value.textContent).toBe("5b0c1e2a-7...4b7c90");
-    fireEvent.click(value);
+    expect(copy.classList.contains("mini-app-icon-button")).toBe(true);
+    fireEvent.click(copy);
 
     expect(copied).toEqual([organizationId]);
     await waitFor(() => {
-      expect(value.getAttribute("title")).toBe("Copied to clipboard");
+      expect(copy.getAttribute("title")).toBe("Copied to clipboard");
     });
   } finally {
     Reflect.deleteProperty(navigator, "clipboard");
