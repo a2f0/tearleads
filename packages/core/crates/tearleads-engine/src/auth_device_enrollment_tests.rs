@@ -42,7 +42,7 @@ pub(crate) fn gen_root_keys<R: RngPort>(rng: &mut R) -> RootKeyMaterial {
 }
 
 /// Stateful in-memory device-chain server for enrollment/management/pairing tests.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct StatefulDeviceChainHttp {
     pub(crate) links: Vec<Value>,
     pub(crate) head: Option<Value>,

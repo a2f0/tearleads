@@ -90,6 +90,7 @@ async function resolveGrantCommitUserTargets(
     const resolved = await resolveEngineUserEncryptionTarget({
       client: input.client,
       expectedSigningKeyFingerprint: expectedByUser.get(uid) ?? null,
+      organizationId: input.organizationId,
       useCachedPin: true,
       userId: uid,
     });
@@ -137,12 +138,13 @@ async function submitGroupContainerGrant(
     orgBundle.currentPayload.ciphertext,
   );
   const adminsBundle = await loadAdminsBundle(input, descriptor);
-  const targets = await resolveGrantCommitUserTargets(input, adminsBundle);
+  // These say who the people are whom a folder is shared with.
   await loadRemainingGroupPolicies(
     input,
     { descriptor, signers: input.signers },
     [input.groupId, descriptor.adminGroupId],
   );
+  const targets = await resolveGrantCommitUserTargets(input, adminsBundle);
   const readModelCursor =
     input.readModel.state?.cursor ?? input.readModel.appliedCursor ?? undefined;
   return submitEngineGroupCommit(

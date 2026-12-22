@@ -29,7 +29,7 @@ use crate::admin::key_look_schedule::{
     record_finished_key_look,
 };
 use crate::admin::shared_org_rotation::KeyLookState;
-use crate::admin::shared_org_rotation_refusals::KeyRefusal;
+use crate::admin::shared_org_rotation_refusals::{KeyHolder, KeyRefusal};
 use crate::admin_roster_vouching_fixtures::{DAVE, RosterUser};
 use crate::auth::device_enrollment::encode_key_epoch_secrets;
 use crate::sync::executor::DefaultSyncLaneExecutor;
@@ -353,7 +353,7 @@ fn an_unfinished_look_does_not_count() {
 fn a_refused_member_is_tried_again_once_somebody_is_verified_who_can_end_it() {
     let mut install = Install::new(&["alice", "bob", "carol"], &["alice", "carol"]);
     let refused = KeyLookState::Refused(vec![KeyRefusal {
-        group_id: "members".to_owned(),
+        holder: KeyHolder::Group("members".to_owned()),
         user_id: Some("bob".to_owned()),
         error: SyncError::protocol("nobody vouches").into(),
     }]);
@@ -389,7 +389,7 @@ fn a_refused_group_is_remembered_and_tried_again() {
     const MINUTE_MS: i64 = 60 * 1000;
     let mut install = Install::new(&["alice", "bob"], &["alice"]);
     let refused = KeyLookState::Refused(vec![KeyRefusal {
-        group_id: "members".to_owned(),
+        holder: KeyHolder::Group("members".to_owned()),
         user_id: Some("bob".to_owned()),
         error: SyncError::protocol("nobody vouches").into(),
     }]);
@@ -450,7 +450,7 @@ fn a_refused_first_look_records_newly_cached_newer_keys_before_backing_off() {
     install.cache_group("design", &["alice", "bob"], 1);
     install.verify_chain_of_bob(2);
     let refused = KeyLookState::Refused(vec![KeyRefusal {
-        group_id: "design".to_owned(),
+        holder: KeyHolder::Group("design".to_owned()),
         user_id: Some("bob".to_owned()),
         error: SyncError::protocol("nobody vouches").into(),
     }]);

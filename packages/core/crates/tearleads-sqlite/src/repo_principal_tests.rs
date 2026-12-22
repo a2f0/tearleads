@@ -20,8 +20,9 @@ use tearleads_client::repos::principal_policy::{
     claim_principal_mutation_journal, clear_principal_mutation_journal,
     delete_principal_policy_caches_by_ids, delete_principal_policy_caches_for_principals,
     find_indexed_bundle_heads, get_current_principal_policy_bundle, get_principal_mutation_journal,
-    list_all_principal_policy_bundles, load_current_and_retained_bundles,
-    retain_principal_policy_bundle, save_current_principal_policy_bundle,
+    get_signed_member_identity, list_all_principal_policy_bundles,
+    load_current_and_retained_bundles, retain_principal_policy_bundle,
+    save_current_principal_policy_bundle,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -147,6 +148,42 @@ fn principal_policy_bundles_references_and_mutation_journal() {
         list_all_principal_policy_bundles(&mut db).unwrap(),
         Vec::new()
     );
+}
+
+/// Stores a policy of `group` with `members`, each a user and their identity.
+fn store_group(db: &mut NativeSqliteConnection, group: &str, version: i64, members: &[[&str; 2]]) {
+    let mut bundle = sample_policy_bundle(&format!("{group}-{version}"), "fp");
+    group.clone_into(&mut bundle.principal_id);
+    let entry = |[user, identity]: &[&str; 2]| {
+        format!(r#"{{"userId":"{user}","identityBundleFingerprint":"{identity}"}}"#)
+    };
+    let entries: Vec<String> = members.iter().map(entry).collect();
+    bundle.current_projection_json = format!("[{}]", entries.join(","));
+    assert!(
+        save_current_principal_policy_bundle(db, &bundle, version, Some(version - 1), None, &[])
+            .unwrap()
+    );
+}
+
+#[test]
+fn the_policies_that_count_say_who_a_member_is() {
+    let mut db = open_db();
+    store_group(&mut db, "members", 1, &[["ann", "a1"], ["bob", "b1"]]);
+    store_group(&mut db, "admins", 1, &[["ann", "a1"], ["eve", "e1"]]);
+    store_group(&mut db, "others", 1, &[["ann", "a2"], ["fay", "f2"]]);
+    let states = ["members-1", "admins-1", "not-held"];
+    let mut named = |user: &str| get_signed_member_identity(&mut db, &states, user).unwrap();
+    assert_eq!(named("ann").as_deref(), Some("a1"));
+    assert_eq!(named("eve").as_deref(), Some("e1"));
+    assert_eq!(named("fay"), None);
+
+    // Two policies that differ leave nobody to believe, and an old one says nothing.
+    store_group(&mut db, "admins", 2, &[["ann", "a2"]]);
+    let states = ["members-1", "admins-2"];
+    let mut named = |user: &str| get_signed_member_identity(&mut db, &states, user).unwrap();
+    assert_eq!(named("ann"), None);
+    assert_eq!(named("bob").as_deref(), Some("b1"));
+    assert_eq!(named("eve"), None);
 }
 
 #[test]

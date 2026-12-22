@@ -65,6 +65,7 @@ pub mod policy_history_directory;
 /// Organization display policy history, directory payload hash verification, and diffs.
 pub mod policy_history_org;
 mod policy_history_page;
+mod policy_history_page_held;
 /// Resumable read of one page of policy history for display.
 pub mod policy_history_page_step;
 pub(crate) mod policy_history_persist;
@@ -106,7 +107,12 @@ mod roster_vouching_history;
 mod roster_vouching_session;
 /// Shared-organization automatic stale group key-epoch rotation.
 pub mod shared_org_rotation;
+mod shared_org_rotation_current_groups;
+mod shared_org_rotation_direct;
+mod shared_org_rotation_direct_renewal;
+mod shared_org_rotation_groups;
 pub(crate) mod shared_org_rotation_members;
 mod shared_org_rotation_policies;
 pub mod shared_org_rotation_refusals;
+mod shared_org_rotation_served_folder;
 mod wire;

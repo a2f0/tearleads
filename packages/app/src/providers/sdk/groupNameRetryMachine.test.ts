@@ -101,6 +101,32 @@ test("a hidden page reads once it is shown, but not before the pause is over", (
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+test("what is due waits until nothing holds it back", () => {
+  let paused = true;
+  retry.stop();
+  retry = createGroupNameRetry(read, () => paused);
+  missNames(10_000);
+  finishSync();
+  jest.advanceTimersByTime(HOUR_MS);
+  retry.resume();
+  expect(read).toHaveBeenCalledTimes(0);
+  paused = false;
+  retry.resume();
+  expect(read).toHaveBeenCalledTimes(1);
+
+  // The end of a pause is no sync, and does not shorten the wait.
+  missNames(20_000);
+  jest.advanceTimersByTime(HOUR_MS);
+  retry.resume();
+  expect(read).toHaveBeenCalledTimes(1);
+  missNames(20_000);
+  finishSync();
+  retry.resume();
+  expect(read).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(20_000);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
 test("without a finished sync nothing is read, however long it takes", () => {
   missNames(10_000);
   jest.advanceTimersByTime(HOUR_MS);

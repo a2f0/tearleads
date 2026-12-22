@@ -48,11 +48,15 @@ export const EMPTY_STORED_DOCUMENT: StoredDocument = {
   text: "",
 };
 
-const UNDATED = {
+/** What a row holds beside its cells, if nothing is known of who wrote it. */
+export const UNKNOWN_WRITER = {
   createdAt: null,
   createdBy: null,
+  createdByPeer: null,
+  fieldEditors: {},
   updatedAt: null,
   updatedBy: null,
+  updatedByPeer: null,
 };
 
 export function applyFakeEdit(
@@ -74,7 +78,7 @@ export function applyFakeEdit(
       const others = document.rows.filter((row) => row.id !== edit.rowId);
       const held = document.rows.find((row) => row.id === edit.rowId);
       const fields = { ...held?.fields, ...edit.fields };
-      const row = { ...UNDATED, fields, id: edit.rowId };
+      const row = { ...UNKNOWN_WRITER, fields, id: edit.rowId };
       return { ...document, rows: [...others, row] };
     }
     default:
@@ -90,7 +94,7 @@ export function applyFakeRestore(
 ): Partial<StoredDocument> {
   const survivingIds = new Set(held.rows.map((row) => row.id));
   const rows = (content.rows ?? []).map((row) => ({
-    ...UNDATED,
+    ...UNKNOWN_WRITER,
     fields: { ...row.fields },
     id: survivingIds.has(row.id) ? row.id : nextRowId(),
   }));

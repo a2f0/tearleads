@@ -7,7 +7,9 @@ import { isPlainRecord, readRecordField } from "../engineRemoteWorkflow";
 
 type HistoryEntry = OrganizationGroupPolicyHistory["entries"][number];
 type MemberChange = HistoryEntry["changes"][number];
-type GrantChange = OrganizationPolicyGroupChange["grantChanges"][number];
+type GrantChange = NonNullable<
+  OrganizationPolicyGroupChange["grantChanges"]
+>[number];
 
 type EngineRecord = Readonly<Record<string, unknown>>;
 
@@ -90,10 +92,20 @@ function parseGrantChange(item: EngineRecord): GrantChange {
 function parseGroupChange(item: EngineRecord): OrganizationPolicyGroupChange {
   const count = (field: string) =>
     readNullable(item, field, () => readCount(item, field));
+  const changes = readNullable(item, "changes", () =>
+    readList(item, "changes", parseMemberChange),
+  );
+  const grantChanges = readNullable(item, "grantChanges", () =>
+    readList(item, "grantChanges", parseGrantChange),
+  );
+  // A group's details are there as a whole or not at all.
+  if ((changes === null) !== (grantChanges === null)) {
+    throw invalid("grantChanges");
+  }
   return {
-    changes: readList(item, "changes", parseMemberChange),
+    changes,
     changeType: readOneOf(item, "changeType", GROUP_CHANGES),
-    grantChanges: readList(item, "grantChanges", parseGrantChange),
+    grantChanges,
     groupId: readString(item, "groupId"),
     keyEpoch: readCount(item, "keyEpoch"),
     previousKeyEpoch: count("previousKeyEpoch"),

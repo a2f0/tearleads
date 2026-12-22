@@ -48,7 +48,12 @@ export function OrganizationPolicyChanges({
             <strong title={change.groupId}>
               {groupChangeLabels[change.changeType]}: {name}
             </strong>
-            {change.changes.map((member) => (
+            {change.changes === null && (
+              <span className="org-manager-hint">
+                {ORG_MANAGER_LABELS.policyGroupDetailsGone}
+              </span>
+            )}
+            {change.changes?.map((member) => (
               <PolicyHistoryChange
                 key={`${member.userId}:${member.changeType}`}
                 change={member}
@@ -56,7 +61,7 @@ export function OrganizationPolicyChanges({
                 profileDisplayNamesByUserId={profileDisplayNamesByUserId}
               />
             ))}
-            {change.grantChanges.map((grant) => (
+            {change.grantChanges?.map((grant) => (
               <span key={grant.containerId} title={grant.containerId}>
                 {ORG_MANAGER_LABELS.policyContainerAccess}:{" "}
                 {compactFingerprint(grant.containerId)} (

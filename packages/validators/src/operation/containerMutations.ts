@@ -4,6 +4,7 @@ import { organizationProvisioningContainerKeyringRefinement } from "../organizat
 import { organizationReadModelResponseRuntimeRefinements } from "../organizationReadModelRefinements";
 import {
   ContainerCreateWithMetadataDocumentRequestSchema,
+  ContainerDeleteRequestSchema,
   ContainerMutationRequestSchema,
   ContainerReciteRequestSchema,
   ContainerRotationRequestSchema,
@@ -153,12 +154,31 @@ export const moveContainerOperation = defineContainerRotationOperation({
   path: "/containers/{containerId}/move",
 });
 
-export const deleteContainerOperation = defineJsonOperation({
-  auth: "session",
-  ...operationFailures([400, 401, 402, 403, 404, 409, 500], {
+const containerDeletionFailures = operationFailures(
+  [400, 401, 402, 403, 404, 409, 500],
+  {
     404: ContainerNotFoundErrorResponseSchema,
     409: ContainerMutationFailureResponseSchema,
-  }),
+  },
+);
+
+export const signedDeleteContainerOperation = defineJsonOperation({
+  auth: "session",
+  body: ContainerDeleteRequestSchema,
+  ...containerDeletionFailures,
+  id: "containers.signedDelete",
+  summary: "Delete a container with a signed event",
+  description:
+    "Deletes an empty folder through a signed `container.delete` event that cites its exact current path, and keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.",
+  method: "POST",
+  params: ContainerMutationPathParamsSchema,
+  path: "/containers/{containerId}/delete",
+  responses: { 200: ContainerDeleteResponseSchema },
+});
+
+export const deleteContainerOperation = defineJsonOperation({
+  auth: "session",
+  ...containerDeletionFailures,
   id: "containers.delete",
   summary: "Delete a container",
   description:

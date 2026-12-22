@@ -1,4 +1,5 @@
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
+import type { VerifiedAccessEvent } from "../access/accessEventTypes";
 import type { VerifyContainerAccessManifestInput } from "../access/accessManifestVerificationTypes";
 import {
   principalPolicyDirectoryEvidence,
@@ -203,6 +204,23 @@ export interface ContainerAccessManifestEvidence {
   readonly principalPolicies: Readonly<Record<string, unknown>> | undefined;
 }
 
+/** A verified event as the core reads it: its hash and what it says. */
+export function eventEvidence(event: VerifiedAccessEvent) {
+  const signed = event?.event;
+  return {
+    eventHash: event?.eventHash,
+    event: {
+      objectKind: signed?.objectKind,
+      eventType: signed?.eventType,
+      objectId: signed?.objectId,
+      organizationId: signed?.organizationId,
+      previousManifestHash: signed?.previousManifestHash,
+      signerUserId: signed?.signerUserId,
+      dependencyManifestHashes: signed?.dependencyManifestHashes,
+    },
+  };
+}
+
 /**
  * The verified values `verifyContainerAccessManifest` is handed, as the core
  * reads them.
@@ -218,18 +236,7 @@ export function containerAccessManifestEvidence({
 }: VerifyContainerAccessManifestInput): ContainerAccessManifestEvidence {
   return {
     body: event.body,
-    event: {
-      eventHash: event.eventHash,
-      event: {
-        objectKind: event.event.objectKind,
-        eventType: event.event.eventType,
-        objectId: event.event.objectId,
-        organizationId: event.event.organizationId,
-        previousManifestHash: event.event.previousManifestHash,
-        signerUserId: event.event.signerUserId,
-        dependencyManifestHashes: event.event.dependencyManifestHashes,
-      },
-    },
+    event: eventEvidence(event),
     previousManifest: previousManifest
       ? {
           manifestHash: previousManifest.manifestHash,

@@ -18,6 +18,7 @@ import type { DocumentRestoreContent } from "../../data/documents/documentRestor
 import type { EngineClient } from "../../engine";
 import type { DocumentSnapshot } from "../../stores/documents/types";
 import { parseEngineAccessLevel } from "./engineDocumentQueryMappers";
+import { mapEngineDocumentRow } from "./engineDocumentRow";
 
 const LOCAL_ATTACHMENT_BLOB_PREFIX = "blob-local-";
 const SEED_ATTACHMENT_BLOB_PREFIX = "blob-seed-";
@@ -108,17 +109,7 @@ export function mapEngineSessionToDocumentSnapshot(
     ready: true,
     ...(session.relinkedElsewhere ? { relinkedElsewhere: true as const } : {}),
     ...(session.deferInitialUpdate ? { waitsForFile: true as const } : {}),
-    rows: session.rows.map((row) => ({
-      createdAt: row.createdAt ?? "",
-      createdBy: row.createdBy ?? "",
-      createdByPeer: null,
-      fieldEditors: {},
-      fields: { ...row.fields },
-      id: row.id,
-      updatedAt: row.updatedAt ?? "",
-      updatedBy: row.updatedBy ?? "",
-      updatedByPeer: null,
-    })),
+    rows: session.rows.map(mapEngineDocumentRow),
     ...(session.seedTag ? { seedTag: session.seedTag } : {}),
     structuredFields: { ...session.structuredFields },
     syncing: extras.syncing,

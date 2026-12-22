@@ -11,6 +11,9 @@ use tearleads_engine::auth::device_enrollment::{RootKeyMaterial, author_genesis_
 
 use super::*;
 
+#[path = "tests_remote_org_invented_members.rs"]
+mod invented_members;
+
 /// Repeats one byte, so that a chain of devices starts with the key in [`TestKeys`].
 struct Same(u8);
 
@@ -21,6 +24,26 @@ impl RngPort for Same {
     }
 }
 
+/// The devices of whoever has `keys`, as the server lists them, and the hash of their
+/// state. The first device keeps `epoch_secret`.
+fn first_device(keys: &TestKeys, epoch_secret: u8) -> (Value, String) {
+    let root = RootKeyMaterial {
+        signing_public_key: keys.verify_key.clone(),
+        signing_secret_key: Zeroizing::new(keys.sign_key.clone()),
+        recovery_public_key: keys.encap_key.clone(),
+        recovery_secret_key: Zeroizing::new(keys.decap_key.clone()),
+    };
+    let rng = &mut Same(epoch_secret);
+    let crypto = &PureRustBulkCrypto;
+    let first = author_genesis_device_state(crypto, rng, BOB_ID, &root, None, None, NOW_ISO);
+    let first = first.unwrap().bundle;
+    let listed = json!({
+        "head": { "userId": BOB_ID, "version": 1, "stateHash": first.state_hash },
+        "links": [first.bundle_json["link"]],
+    });
+    (listed, first.state_hash)
+}
+
 /// Alice's device, and the server with what another admin has done since.
 struct Installs {
     device: Groups,
@@ -28,6 +51,8 @@ struct Installs {
     /// What the server lists of Bob's devices, and the key that they have.
     bobs_devices: Value,
     bobs_key: Value,
+    /// Whose keys and devices the server passes off as Bob's.
+    posing: Option<TestKeys>,
     /// Whether the server lists Bob as active, as disabled, or not at all.
     status: Option<&'static str>,
     /// How often the list has changed.
@@ -47,30 +72,19 @@ impl Installs {
         // The other admin makes other keys than the founder did.
         server.host.start_rng_at(3_000_000);
         let bob = &mut server.fx.bob;
-        let root = RootKeyMaterial {
-            signing_public_key: bob.verify_key.clone(),
-            signing_secret_key: Zeroizing::new(bob.sign_key.clone()),
-            recovery_public_key: bob.encap_key.clone(),
-            recovery_secret_key: Zeroizing::new(bob.decap_key.clone()),
-        };
         let mut keys = gen_keys(0x99);
-        let rng = &mut Same(keys.epoch_secret[0]);
-        let crypto = &PureRustBulkCrypto;
-        let first = author_genesis_device_state(crypto, rng, BOB_ID, &root, None, None, NOW_ISO);
-        let first = first.unwrap().bundle;
-        bob.device_hash.clone_from(&first.state_hash);
-        keys.device_hash.clone_from(&first.state_hash);
+        let (bobs_devices, device_hash) = first_device(bob, keys.epoch_secret[0]);
+        bob.device_hash.clone_from(&device_hash);
+        keys.device_hash.clone_from(&device_hash);
         bob.verify_as(&server.host, BOB_ID);
         server.fx.alice.verify_as(&server.host, USER_ID);
         server.directory_hash = newest(&server, ORG_ID);
         let mut installs = Self {
             device: Groups::new(),
             server,
-            bobs_devices: json!({
-                "head": { "userId": BOB_ID, "version": 1, "stateHash": first.state_hash },
-                "links": [first.bundle_json["link"]],
-            }),
+            bobs_devices,
             bobs_key: target_json(BOB_ID, &keys),
+            posing: None,
             status: None,
             changes: 0,
             is_down: false,
@@ -81,7 +95,7 @@ impl Installs {
         }
         installs.device = downloaded(&installs.server);
         let device = &mut installs.device;
-        device.fx.bob.device_hash.clone_from(&first.state_hash);
+        device.fx.bob.device_hash = device_hash;
         device.fx.alice.verify_as(&device.host, USER_ID);
         installs.read_list();
         assert_eq!(installs.listed().is_some(), status.is_some());
@@ -113,6 +127,11 @@ impl Installs {
         self.changes += 1;
     }
 
+    /// The keys that the server says are Bob's.
+    fn served_bob(&self) -> &TestKeys {
+        self.posing.as_ref().unwrap_or(&self.server.fx.bob)
+    }
+
     /// Bob gave Alice his identity link.
     fn link_bob(&self) {
         pin_identity(&self.device.host, BOB_ID, &self.device.fx.bob);
@@ -132,7 +151,10 @@ impl Installs {
         };
         let fx = &self.server.fx;
         let mut users = vec![user(USER_ID, "active", &fx.alice)];
-        users.extend(self.status.map(|status| user(BOB_ID, status, &fx.bob)));
+        users.extend(
+            self.status
+                .map(|status| user(BOB_ID, status, self.served_bob())),
+        );
         let state = |id: &str| {
             let served = served_policy(&self.server.host, id);
             let mut state = served["currentState"].clone();
@@ -185,7 +207,7 @@ impl Installs {
             }
             let is_list = url.contains("/read-model");
             let answer = if url.contains("/auth/user-identity/") {
-                let bob = &self.server.fx.bob;
+                let bob = self.served_bob();
                 json!({
                     "userId": BOB_ID,
                     "signingPublicKey": encode_canonical_base64(&bob.verify_key),
@@ -194,7 +216,10 @@ impl Installs {
                     "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&bob.encap_key)),
                 })
             } else if url.contains("/auth/device-states/") {
-                self.bobs_devices.clone()
+                let made_up = |keys| first_device(keys, 0xe5).0;
+                self.posing
+                    .as_ref()
+                    .map_or_else(|| self.bobs_devices.clone(), made_up)
             } else if is_list {
                 self.list()
             } else {
@@ -254,8 +279,8 @@ impl Installs {
         checked["data"]["status"].clone()
     }
 
-    /// Loads the newest policies and Bob's devices, and asks to add him to `group`.
-    fn add_bob(&mut self, group: &str) -> Value {
+    /// Loads the newest policies.
+    fn load_policies(&mut self) {
         let nobody = gen_keys(0xb1);
         for id in [ADMIN_GRP, GROUP_ID, MEMBER_GRP] {
             let server = &self.server.host;
@@ -265,6 +290,11 @@ impl Installs {
         let organization = newest(&self.device, ORG_ID);
         assert_eq!(organization, newest(&self.server, ORG_ID));
         self.device.directory_hash = organization;
+    }
+
+    /// Loads the newest policies and Bob's devices, and asks to add him to `group`.
+    fn add_bob(&mut self, group: &str) -> Value {
+        self.load_policies();
         let Groups { host, fx, .. } = &self.device;
         fx.bob.pin_as(host, BOB_ID, IdentityPinProvenance::Observed);
         let change = self.with_bob(group);

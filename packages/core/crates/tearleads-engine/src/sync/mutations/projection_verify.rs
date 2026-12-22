@@ -402,7 +402,17 @@ const MISSING_TRUSTED_SIGNER_PREFIX: &str = "missing trusted ML-DSA-87 public ke
 /// Whether `err` indicates that a projection event signer's trusted public key is missing.
 #[must_use]
 pub fn is_missing_projection_signer(err: &SyncError) -> bool {
-    matches!(err, SyncError::Crypto(msg) if msg.starts_with(MISSING_TRUSTED_SIGNER_PREFIX))
+    missing_projection_signer(err).is_some()
+}
+
+/// The user whose key [`is_missing_projection_signer`] misses.
+#[must_use]
+pub(crate) fn missing_projection_signer(err: &SyncError) -> Option<&str> {
+    let SyncError::Crypto(message) = err else {
+        return None;
+    };
+    let signer = message.strip_prefix(MISSING_TRUSTED_SIGNER_PREFIX)?;
+    signer.split('/').next()
 }
 
 pub(super) fn resolve_signer_pk<'a>(

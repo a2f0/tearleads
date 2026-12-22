@@ -1,19 +1,23 @@
 import {
   DeleteContainerError,
   type DeleteContainerOutcome,
+} from "../../workflows/containers/containerDeletion";
+import {
+  type DeleteContainerInput,
+  type DeleteSignedContainerInput,
   deleteContainer as runDeleteContainerWorkflow,
+  deleteSignedContainer as runDeleteSignedContainerWorkflow,
 } from "../../workflows/containers/deleteContainer";
-import type { ApiServiceRuntime } from "../runtime";
+import { createDatabaseWorkflowService } from "../databaseWorkflowService";
 
-export { DeleteContainerError };
+export { DeleteContainerError, type DeleteContainerOutcome };
 
-export function deleteContainer(
-  runtime: ApiServiceRuntime,
-  input: {
-    readonly containerId: string;
-    readonly requiredAncestorId?: string | undefined;
-    readonly userId: string;
-  },
-): Promise<DeleteContainerOutcome> {
-  return runDeleteContainerWorkflow(runtime.db, input);
-}
+export const deleteContainer = createDatabaseWorkflowService<
+  DeleteContainerInput,
+  DeleteContainerOutcome
+>(runDeleteContainerWorkflow);
+
+export const deleteSignedContainer = createDatabaseWorkflowService<
+  DeleteSignedContainerInput,
+  DeleteContainerOutcome
+>(runDeleteSignedContainerWorkflow);

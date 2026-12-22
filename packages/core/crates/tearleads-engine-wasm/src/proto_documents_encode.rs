@@ -134,13 +134,31 @@ pub(crate) fn encode_raw_field_value(value: RawFieldValue) -> DocumentRawFieldVa
 }
 
 pub(crate) fn encode_row_data(row: DocumentRow) -> DocumentRowData {
+    // Without `..`, so that a new field does not compile until it is sent.
+    let DocumentRow {
+        id,
+        fields,
+        created_by,
+        created_at,
+        updated_by,
+        updated_at,
+        updated_by_peer,
+        created_by_peer,
+        field_editors,
+    } = row;
     DocumentRowData {
-        id: row.id,
-        fields: row.fields.into_iter().collect::<HashMap<_, _>>(),
-        created_by: Some(row.created_by),
-        created_at: Some(row.created_at),
-        updated_by: Some(row.updated_by),
-        updated_at: Some(row.updated_at),
+        id,
+        fields: fields.into_iter().collect::<HashMap<_, _>>(),
+        created_by: Some(created_by),
+        created_at: Some(created_at),
+        updated_by: Some(updated_by),
+        updated_at: Some(updated_at),
+        created_by_peer: created_by_peer.map(|peer| peer.to_string()),
+        updated_by_peer: updated_by_peer.map(|peer| peer.to_string()),
+        field_editors: field_editors
+            .into_iter()
+            .filter_map(|(key, peer)| Some((key, peer?.to_string())))
+            .collect(),
     }
 }
 

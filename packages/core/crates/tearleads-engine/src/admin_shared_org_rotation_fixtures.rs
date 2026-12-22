@@ -27,6 +27,7 @@ pub(crate) use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, MEMBER_GRP, NOW_ISO, ORG_ID, ORIGIN,
 };
 use crate::admin_roster_vouching_fixtures::{RosterDevice, RosterUser, add_member, init_group};
+use crate::admin_shared_org_rotation_direct_fixtures::rekeyed_folder;
 use crate::admin_shared_org_rotation_history_fixtures::{
     NewestStates, STATES_PER_PAGE, member_states, one_page_of, organization_states,
 };
@@ -34,7 +35,6 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SessionContext;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{SyncError, hex_lower};
-use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
@@ -68,9 +68,9 @@ pub(crate) enum Failure {
 
 /// Answers for one organization, and takes new states of its groups.
 pub(crate) struct SharedOrgHttp {
-    users: BTreeMap<String, (Value, Value)>,
+    pub(crate) users: BTreeMap<String, (Value, Value)>,
     /// Device lists that are shown once, before the ones in `users`.
-    shown_first: BTreeMap<String, Value>,
+    pub(crate) shown_first: BTreeMap<String, Value>,
     /// States by principal id, oldest first.
     pub(crate) policies: BTreeMap<String, Vec<StoredPolicy>>,
     /// The folders that `Members` may read, by id.
@@ -80,6 +80,8 @@ pub(crate) struct SharedOrgHttp {
     pub(crate) requests: Vec<String>,
     /// The groups that got a new key, in order.
     pub(crate) rotated: Vec<String>,
+    /// The folders that got a new key by themselves, in order.
+    pub(crate) renewed_folders: Vec<String>,
     /// For the next rotations; the ones after them succeed.
     pub(crate) fates: Vec<CommitFate>,
     last_commit: Option<(Value, Value)>,
@@ -250,8 +252,10 @@ impl HttpPort for SharedOrgHttp {
             return Ok(json_resp(200, &first));
         }
         if path == FOLDER_QUERY {
-            let folders: Vec<&Value> = self.folders.iter().collect();
-            return Ok(encode_container_query_response(&folders));
+            return Ok(self.show_folders(&request.body));
+        }
+        if let Some(folder_id) = rekeyed_folder(path) {
+            return Ok(self.rekey_folder(folder_id, &request.body));
         }
         if request.method == HttpMethod::Put {
             let group_id = path
@@ -342,6 +346,7 @@ impl SharedOrg {
             failures: Vec::new(),
             requests: Vec::new(),
             rotated: Vec::new(),
+            renewed_folders: Vec::new(),
             fates: Vec::new(),
             last_commit: None,
             shows_old_lists: false,

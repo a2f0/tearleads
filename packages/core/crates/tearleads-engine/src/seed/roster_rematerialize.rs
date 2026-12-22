@@ -195,6 +195,7 @@ where
         user_targets: remat.mutation_ctx.user_targets,
         user_chain_histories: remat.mutation_ctx.user_chain_histories,
         group_policies: merged_policies,
+        unread_groups: None,
         signer_public_keys: remat.mutation_ctx.signer_public_keys,
         now_iso: remat.mutation_ctx.now_iso,
     };
@@ -342,6 +343,7 @@ where
         user_targets: remat.mutation_ctx.user_targets,
         user_chain_histories: remat.mutation_ctx.user_chain_histories,
         group_policies: merged_policies,
+        unread_groups: None,
         signer_public_keys: remat.mutation_ctx.signer_public_keys,
         now_iso: remat.mutation_ctx.now_iso,
     };

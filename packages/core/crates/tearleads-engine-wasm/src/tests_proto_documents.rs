@@ -9,6 +9,7 @@ use serde_json::json;
 use tearleads_client::ports::{BulkCryptoPort as _, SqlQuery, StoragePort as _};
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::crdt::document_shape::DocumentRow;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     DeleteDocumentRequest, DeleteDocumentResponse, DocumentAttachmentInput, DocumentRowInput,
@@ -25,7 +26,9 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_proto::v1::ErrorCode;
 
+use crate::commands_sessions_encode::encode_rows;
 use crate::host_bridge::HostStoragePort;
+use crate::proto_documents_encode::encode_row_data;
 use crate::tests_live_sync_fixtures::LiveActor;
 use crate::tests_proto_containers::{TestRes, boot_root, create_child, run_json_cmd};
 use crate::tests_proto_dispatch::ProtoHarness;
@@ -399,4 +402,49 @@ fn proto_documents_local_and_remote_purge() -> TestRes {
                     .is_some_and(|s| s.contains("srv-doc-1"))
     )));
     Ok(())
+}
+
+/// A peer id can be larger than the numbers that JavaScript holds exactly.
+#[test]
+fn a_row_is_sent_with_the_peers_that_wrote_it() {
+    let row = DocumentRow {
+        id: "home".to_owned(),
+        fields: ["city", "label"]
+            .map(|key| (key.to_owned(), "typed".to_owned()))
+            .into_iter()
+            .collect(),
+        created_by: "user-ada".to_owned(),
+        created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+        updated_by: "user-ben".to_owned(),
+        updated_at: "2026-01-02T00:00:00.000Z".to_owned(),
+        created_by_peer: Some(7),
+        updated_by_peer: Some(u64::MAX),
+        field_editors: [("city", Some(u64::MAX)), ("label", None)]
+            .map(|(key, peer)| (key.to_owned(), peer))
+            .into_iter()
+            .collect(),
+    };
+    let last_peer = "18446744073709551615";
+
+    assert_eq!(
+        encode_rows(std::slice::from_ref(&row)),
+        [json!({
+            "id": "home",
+            "fields": { "city": "typed", "label": "typed" },
+            "createdBy": "user-ada",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "createdByPeer": "7",
+            "updatedBy": "user-ben",
+            "updatedAt": "2026-01-02T00:00:00.000Z",
+            "updatedByPeer": last_peer,
+            "fieldEditors": { "city": last_peer },
+        })]
+    );
+    let sent = encode_row_data(row);
+    assert_eq!(sent.created_by.as_deref(), Some("user-ada"));
+    assert_eq!(sent.created_by_peer.as_deref(), Some("7"));
+    assert_eq!(sent.updated_by.as_deref(), Some("user-ben"));
+    assert_eq!(sent.updated_by_peer.as_deref(), Some(last_peer));
+    let editors = HashMap::from([("city".to_owned(), last_peer.to_owned())]);
+    assert_eq!(sent.field_editors, editors);
 }

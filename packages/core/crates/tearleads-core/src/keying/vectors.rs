@@ -168,3 +168,19 @@ pub(crate) fn replay(
         })
         .count()
 }
+
+/// Runs every vector of `file` through `verify`, which takes the body of an event
+/// and the evidence for it. The vectors are all of `operation`, which answers true
+/// for an event it accepts.
+pub(crate) fn replay_event_verifier(
+    file: &str,
+    operation: &str,
+    verify: impl for<'t> Fn(JsValue<'t>, JsValue<'t>) -> KeyingResult<()>,
+) -> usize {
+    replay(file, |recorded, args| {
+        assert_eq!(recorded, operation);
+        let crossing = args.record("crossing");
+        verify(crossing.get("body"), crossing.get("evidence"))?;
+        Ok(true.into())
+    })
+}

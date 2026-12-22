@@ -55,7 +55,7 @@ function PolicyHistoryEntry({
       !(
         "groupChanges" in entry &&
         entry.groupChanges?.some((group) =>
-          group.changes.some(
+          group.changes?.some(
             (member) =>
               member.userId === change.userId &&
               member.changeType === change.changeType &&

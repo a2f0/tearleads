@@ -145,6 +145,7 @@ type AccessEvent = {
     | "attachment.bind"
     | "attachment.detach"
     | "container.create"
+    | "container.delete"
     | "container.grant"
     | "container.move"
     | "container.recite"

@@ -118,9 +118,11 @@ disable one guard each:
   recheck (`AbortCollect`) refuses a held head below the durable pin.
 
 Public projection sources follow the completed-stage rule:
-[`fetch_and_verify_projection_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
-skips its pinned read once progress is complete, and every read that does occur
-checks the returned head artifacts against the private root. Hints are lossy, so
+[`PolicyHistoryPageReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs)
+fetches a group's history only if the verified history on the device lacks a
+version that the page needs, and
+[`PolicyHistoryReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs)
+verifies every page that it fetches. Hints are lossy, so
 `FreshPerOperation` rests on the discovery read alone; hint eviction only
 shortens reuse inside an operation. The model abstracts signatures, pages, the
 public/private split, the producer lease, and concurrent recovery writers; the

@@ -290,6 +290,9 @@ const EVENT_TYPES = [
   "document.unlink",
 ] as const;
 
+/** Event types that came later: last in a list, so no recorded case is renumbered. */
+const LATER_EVENT_TYPES = ["container.delete"] as const;
+
 /** Every name some enum accepts, and names none does. */
 const NAMES: readonly unknown[] = [
   ...EVENT_TYPES,
@@ -297,6 +300,7 @@ const NAMES: readonly unknown[] = [
   ...["admin", "read", "write", "aes-256-gcm-hkdf-sha256-record-key"],
   ...["", "Blob", "blob ", "container.", "document.rename", "owner"],
   ...["read\ud800", null, undefined, 1, ["blob"], { name: "blob" }],
+  ...LATER_EVENT_TYPES,
 ];
 
 const enumCases: KeyingVectorCase[] = [
@@ -307,7 +311,7 @@ const enumCases: KeyingVectorCase[] = [
       args: { value, label: "thing" },
     })),
   ),
-  ...EVENT_TYPES.map((eventType) => ({
+  ...[...EVENT_TYPES, ...LATER_EVENT_TYPES].map((eventType) => ({
     name: `expectedObjectKindForEventType of ${eventType}`,
     op: "expectedObjectKindForEventType",
     args: { eventType },
@@ -322,7 +326,7 @@ const enumOperations: KeyingVectorOperations = {
     ]),
   ),
   expectedObjectKindForEventType: (args: {
-    eventType: (typeof EVENT_TYPES)[number];
+    eventType: (typeof EVENT_TYPES | typeof LATER_EVENT_TYPES)[number];
   }) => expectedObjectKindForEventType(args.eventType),
 };
 

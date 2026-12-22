@@ -301,6 +301,7 @@ function isAccessEventType(value: string): value is AccessEventType {
     value === "attachment.bind" ||
     value === "attachment.detach" ||
     value === "container.create" ||
+    value === "container.delete" ||
     value === "container.grant" ||
     value === "container.move" ||
     value === "container.recite" ||

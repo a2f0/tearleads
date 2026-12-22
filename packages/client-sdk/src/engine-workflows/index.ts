@@ -141,6 +141,7 @@ export {
   parseEngineAccessLevel,
   parseSyncRefusalCode,
 } from "./documents/engineDocumentQueryMappers";
+export { mapEngineDocumentRow } from "./documents/engineDocumentRow";
 export {
   type EngineDocumentCloseMode,
   type EngineDocumentSessionEffect,
@@ -287,6 +288,7 @@ export {
 export { commitEngineGroupContainerGrant } from "./org/engineGroupGrantCommit";
 export {
   cacheEngineCustomGroupName,
+  engineGroupNameRetryDelay,
   hydrateEngineCustomGroupNames,
 } from "./org/engineGroupNameHydration";
 export { listEngineLocalOrganizations } from "./org/engineLocalOrganizations";

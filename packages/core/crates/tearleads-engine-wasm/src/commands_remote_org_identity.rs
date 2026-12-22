@@ -5,9 +5,10 @@
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::identity_pins::{
-    TrustedUserIdentityPin, get_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_engine::admin::group_commit::directory_member_identity;
 use tearleads_engine::admin::policy_history::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
 };
@@ -58,10 +59,7 @@ pub(crate) fn prepare_load_policy_history(
         principal_type,
         principal_id,
         pinned_state_hash,
-        grant,
-        known_current_state,
         signers,
-        stage_id,
     } = spec
     else {
         return Err(SyncError::Protocol(
@@ -73,15 +71,9 @@ pub(crate) fn prepare_load_policy_history(
         organization_id,
         principal_type,
         principal_id,
-        source: match grant {
-            Some(grant) => PolicyHistorySource::Projection {
-                grant,
-                known_current_state,
-            },
-            None => PolicyHistorySource::Principal {
-                pinned_state_hash,
-                stage_id,
-            },
+        source: PolicyHistorySource::Principal {
+            pinned_state_hash,
+            stage_id: None,
         },
         signers: merge_trusted_signers(signers, executor),
         external_authority: None,
@@ -187,13 +179,22 @@ pub(crate) fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_fou
     val
 }
 
+fn not_found() -> PreparedRead {
+    PreparedRead::Local((tearleads_engine::json_obj! { "found": false }, Vec::new()))
+}
+
 /// Answers from the local pin when the caller allows it, or prepares the fetch.
+///
+/// A pin is never replaced, and the server can make people up. So it is not asked who
+/// somebody is until a signed policy of the caller's organization names their identity,
+/// unless the caller has their identity link. The signed-in user is pinned already.
 pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     spec: &OrgWorkflowSpec,
 ) -> Result<PreparedRead, SyncError> {
     let OrgWorkflowSpec::ImportVerifiedUser {
+        organization_id,
         user_id,
         provenance,
         expected_signing_key_fingerprint,
@@ -211,15 +212,13 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         signing_key_fingerprint: expected_signing_key_fingerprint.as_deref(),
         encapsulation_key_fingerprint: expected_encapsulation_key_fingerprint.as_deref(),
         bundle_fingerprint: expected_bundle_fingerprint.as_deref(),
+        signed_bundle_fingerprint: None,
     };
     if *pin_only {
         let Some(cached) = get_trusted_user_identity_pin(storage, api_origin, user_id)?
             .filter(|pin| pin.provenance >= *provenance)
         else {
-            return Ok(PreparedRead::Local((
-                tearleads_engine::json_obj! { "found": false },
-                Vec::new(),
-            )));
+            return Ok(not_found());
         };
         verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
         return Ok(PreparedRead::Local((
@@ -242,6 +241,19 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
             fetch: UserIdentityReadStep::new(user_id, *provenance, expected),
         });
     }
+    let mut signed = None;
+    if *provenance == IdentityPinProvenance::Observed {
+        if let Some(organization_id) = organization_id {
+            signed = directory_member_identity(storage, organization_id, user_id)?;
+        }
+        if signed.is_none() {
+            return Ok(not_found());
+        }
+    }
+    let expected = ExpectedUserIdentityFingerprints {
+        signed_bundle_fingerprint: signed.as_deref(),
+        ..expected
+    };
     Ok(PreparedRead::Remote(VerifiedRead::UserIdentity(
         UserIdentityReadStep::new(user_id, *provenance, expected),
     )))

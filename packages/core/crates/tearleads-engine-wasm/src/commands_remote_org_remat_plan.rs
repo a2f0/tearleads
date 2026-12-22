@@ -70,6 +70,7 @@ impl RematMutationInputs<'_> {
             user_targets: self.user_targets,
             user_chain_histories: self.user_chain_histories,
             group_policies: self.group_policies,
+            unread_groups: None,
             signer_public_keys: signers,
             now_iso: self.now_iso,
         }
@@ -350,6 +351,7 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
         user_targets: ctx.user_targets,
         user_chain_histories: ctx.user_chain_histories,
         group_policies: &member_policies,
+        unread_groups: None,
         signer_public_keys: ctx.signer_public_keys,
         now_iso: ctx.now_iso,
     };

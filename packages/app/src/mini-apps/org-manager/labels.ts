@@ -218,6 +218,7 @@ export const ORG_MANAGER_LABELS = {
   policyGroupDeleted: "Group deleted",
   policyGroupDetailsUnavailable:
     "Group change details are unavailable. Try Refresh when online.",
+  policyGroupDetailsGone: "Details are no longer available.",
   policyUpdated: "Policy updated.",
   policyKeyRotated: "Group key rotated",
   policyContainerAccess: "Folder access",

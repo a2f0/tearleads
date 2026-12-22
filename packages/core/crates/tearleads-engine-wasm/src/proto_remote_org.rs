@@ -21,9 +21,6 @@ use crate::proto_remote_auth_shared::{
     decode_device_actor, decode_operation_enum, decode_org_profile_and_containers, opt_string,
     require_bytes,
 };
-use crate::proto_remote_containers::{
-    decode_json_object_str, decode_opt_json_object, decode_req_json_object,
-};
 use crate::proto_remote_org_groups::decode_group_commit;
 use crate::proto_remote_org_shared::{
     decode_leave_members_head_proto, decode_policy_signers_proto, decode_principal_signer_proto,
@@ -72,66 +69,63 @@ fn decode_profile_document_id_update(
     }
 }
 
-fn decode_create_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, EngineProtoError> {
-    let replaces_organization_id = opt_string(
-        req.replaces_organization_id.as_deref(),
-        "replacesOrganizationId",
-    )?;
-    let replacement_signer_public_key = decode_opt_non_empty_bytes(
-        req.replacement_signer_public_key.as_ref(),
-        "replacementSignerPublicKey",
-    )?;
-    let user_id = require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned();
-    #[cfg(not(feature = "billing"))]
+/// Whether the request restores a store subscription, which replaces no organization.
+#[cfg(feature = "billing")]
+fn decode_native_restore(req: &RemoteOrgWorkflowRequest) -> Result<bool, EngineProtoError> {
+    if req.native_subscription_restore && req.replaces_organization_id.is_some() {
+        return Err(EngineProtoError::invalid_argument(
+            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId",
+        ));
+    }
+    Ok(req.native_subscription_restore)
+}
+
+#[cfg(not(feature = "billing"))]
+fn refuse_native_restore(req: &RemoteOrgWorkflowRequest) -> Result<(), EngineProtoError> {
     if req.native_subscription_restore {
         return Err(EngineProtoError::invalid_argument(
             "nativeSubscriptionRestore is unavailable in this build",
         ));
     }
-    #[cfg(feature = "billing")]
-    if req.native_subscription_restore && replaces_organization_id.is_some() {
+    Ok(())
+}
+
+/// Finishes a replacement or a store restore. `provisionOrganization` creates organizations.
+fn decode_create_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, EngineProtoError> {
+    if !req.finalize_replacement {
         return Err(EngineProtoError::invalid_argument(
-            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId",
+            "createOrganization requires 'finalizeReplacement'",
         ));
     }
-    if req.finalize_replacement {
-        #[cfg(feature = "billing")]
-        if req.native_subscription_restore {
-            return Ok(OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
-                user_id,
-                organization_id: require_opt_non_empty(
-                    req.organization_id.as_deref(),
-                    "organizationId",
-                )?
-                .to_owned(),
-            });
-        }
-        let replaced = replaces_organization_id.ok_or_else(|| {
-            EngineProtoError::invalid_argument(
-                "finalizeReplacement requires 'replacesOrganizationId'",
-            )
-        })?;
-        return Ok(OrgWorkflowSpec::FinalizeOrganizationReplacement {
-            replaces_organization_id: replaced,
+    let replaces_organization_id = opt_string(
+        req.replaces_organization_id.as_deref(),
+        "replacesOrganizationId",
+    )?;
+    let signer_public_key = decode_opt_non_empty_bytes(
+        req.replacement_signer_public_key.as_ref(),
+        "replacementSignerPublicKey",
+    )?;
+    let user_id = require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned();
+    #[cfg(not(feature = "billing"))]
+    refuse_native_restore(req)?;
+    #[cfg(feature = "billing")]
+    if decode_native_restore(req)? {
+        return Ok(OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
             user_id,
-            signer_public_key: replacement_signer_public_key,
+            organization_id: require_opt_non_empty(
+                req.organization_id.as_deref(),
+                "organizationId",
+            )?
+            .to_owned(),
         });
     }
-    Ok(OrgWorkflowSpec::CreateOrganization {
-        user_id,
-        organization_id: require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?
-            .to_owned(),
-        root_container_id: require_opt_non_empty(
-            req.root_container_id.as_deref(),
-            "rootContainerId",
-        )?
-        .to_owned(),
-        request_body: decode_req_json_object(req.request_body_json.as_deref(), "requestBody")?,
-        creation_intent: opt_string(req.creation_intent.as_deref(), "creationIntent")?,
+    let replaces_organization_id = replaces_organization_id.ok_or_else(|| {
+        EngineProtoError::invalid_argument("finalizeReplacement requires 'replacesOrganizationId'")
+    })?;
+    Ok(OrgWorkflowSpec::FinalizeOrganizationReplacement {
         replaces_organization_id,
-        #[cfg(feature = "billing")]
-        native_subscription_restore: req.native_subscription_restore,
-        replacement_signer_public_key,
+        user_id,
+        signer_public_key,
     })
 }
 
@@ -139,22 +133,14 @@ fn decode_provision_org(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
     #[cfg(not(feature = "billing"))]
-    if req.native_subscription_restore {
-        return Err(EngineProtoError::invalid_argument(
-            "nativeSubscriptionRestore is unavailable in this build",
-        ));
-    }
+    refuse_native_restore(req)?;
+    #[cfg(feature = "billing")]
+    let native_subscription_restore = decode_native_restore(req)?;
     let user_id = require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned();
     let replaces_organization_id = opt_string(
         req.replaces_organization_id.as_deref(),
         "replacesOrganizationId",
     )?;
-    #[cfg(feature = "billing")]
-    if req.native_subscription_restore && replaces_organization_id.is_some() {
-        return Err(EngineProtoError::invalid_argument(
-            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId",
-        ));
-    }
     let profile = decode_org_profile_and_containers(
         req.organization_profile_name.as_deref(),
         req.roster_profile_nickname.as_deref(),
@@ -167,7 +153,7 @@ fn decode_provision_org(
         system_containers: profile.system_containers,
         replaces_organization_id,
         #[cfg(feature = "billing")]
-        native_subscription_restore: req.native_subscription_restore,
+        native_subscription_restore,
     })
 }
 
@@ -175,18 +161,13 @@ fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, E
     let organization_id =
         require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?.to_owned();
     let has_sign_fields = req.members_head.is_some() || req.signer.is_some() || req.actor.is_some();
-    let modes = usize::from(req.withdraw)
-        + usize::from(req.leave_request_json.is_some())
-        + usize::from(has_sign_fields);
-    if modes != 1 {
+    if req.withdraw == has_sign_fields {
         return Err(EngineProtoError::invalid_argument(
-            "leaveOrganization requires exactly one mode: withdraw, leaveRequest, or membersHead with signer or actor",
+            "leaveOrganization requires exactly one mode: withdraw, or membersHead with signer or actor",
         ));
     }
     let payload = if req.withdraw {
         LeaveOrgPayload::Withdraw
-    } else if let Some(raw_leave) = req.leave_request_json.as_deref() {
-        LeaveOrgPayload::PreSigned(decode_json_object_str(raw_leave, "leaveRequest")?)
     } else if req.actor.is_some() {
         let actor = decode_device_actor(req.actor.as_ref())?;
         if req.signer.is_some() || !matches!(actor, OwnedDeviceActor::EnrolledDevice) {
@@ -220,13 +201,7 @@ fn decode_load_policy_history(
             .to_owned(),
         principal_id: require_opt_non_empty(req.principal_id.as_deref(), "principalId")?.to_owned(),
         pinned_state_hash: opt_string(req.pinned_state_hash.as_deref(), "pinnedStateHash")?,
-        grant: opt_string(req.grant.as_deref(), "grant")?,
-        known_current_state: decode_opt_json_object(
-            req.known_current_state_json.as_deref(),
-            "knownCurrentState",
-        )?,
         signers: decode_policy_signers_proto(&req.policy_signers)?,
-        stage_id: opt_string(req.stage_id.as_deref(), "stageId")?,
     })
 }
 
@@ -280,6 +255,7 @@ fn decode_import_verified_user(
         "expectedBundleFingerprint",
     )?;
     Ok(OrgWorkflowSpec::ImportVerifiedUser {
+        organization_id: opt_string(req.organization_id.as_deref(), "organizationId")?,
         user_id,
         provenance,
         expected_signing_key_fingerprint,

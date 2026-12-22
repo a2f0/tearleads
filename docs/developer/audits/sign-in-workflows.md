@@ -113,7 +113,7 @@ wrote itself.
 | `login`, `twoFactorSetup`, `twoFactorEnable` | A signature names the API's origin, the key and one challenge, so it is no use elsewhere | The user id, organization and root folder are the server's word. A user id that disagrees with the pinned key is refused. The sync lane only acts on a named root folder that it has already synced |
 | Skipping enrollment | The server can repeat an old head and hide a newer one. That is withholding, which no client can detect | The same |
 | `flushPersonalOrgRotation` | Policies and containers are compared with their checkpoints. A fresh install has the documented cold-start limit | Refused |
-| `importVerifiedUser` | Keys never change, so there is no older answer | Refused for a link, which carries the fingerprint. Pinned as `observed` otherwise, which is not enough to add a contact or a new member |
+| `importVerifiedUser` | Keys never change, so there is no older answer | Refused for a link, which carries the fingerprint. Without one, refused unless the verified policies of the caller's organization name the same identity. It is then pinned as `observed`, which is not enough to add a contact or a new member |
 | `listSessions`, `twoFactorStatus` | The server can hide a session or misreport the status | The same. Nothing is signed or wrapped from either |
 
 ## Gaps

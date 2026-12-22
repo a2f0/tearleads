@@ -34,15 +34,10 @@ pub(super) const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 /// The cached policy of a group or of the organization, as the server answers a
 /// request for it.
 fn served_policy(host: &NativeCallbackHost, id: &str) -> Value {
-    let kind = if id == ORG_ID {
-        "organization"
-    } else {
-        "group"
-    };
     let mut storage = HostStoragePort::new(host);
-    let held = get_current_principal_policy_bundle(&mut storage, kind, id)
-        .unwrap()
-        .unwrap();
+    let mut held = |kind| get_current_principal_policy_bundle(&mut storage, kind, id).unwrap();
+    let held = held("organization").or_else(|| held("group")).unwrap();
+    let kind = &held.principal_type;
     let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
     let mut served = json!({ "principalType": kind, "principalId": id });
     for (name, stored) in [

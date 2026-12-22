@@ -4,10 +4,9 @@
 //! next pass can replay cleanly. Certain handoff rows have to outlive that:
 //! - A key-rotation marker (`RemoveDevice` / `RotateDeviceKeyEpoch`), so an app
 //!   that closes before the answer arrives still rotates the user's groups.
-//! - An organization provisioning attempt (`ProvisionOrganization` /
-//!   `CreateOrganization`), so an app that closes while `POST /organizations`
-//!   is in flight replays the same signed request instead of creating a second
-//!   organization.
+//! - An organization provisioning attempt (`ProvisionOrganization`), so an app
+//!   that closes while `POST /organizations` is in flight replays the same
+//!   signed request instead of creating a second organization.
 //! - A pending device enrollment (`EnrollDevice` / `RecoverWithSeedPhrase`),
 //!   so an app that closes while `PUT /auth/device-state` is in flight reuses
 //!   the stored keys instead of enrolling a second device, while a clear `4xx`
@@ -204,9 +203,7 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
             _ => Ok(None),
         },
         RemoteTapeSpec::OrgWorkflow(org) => {
-            let (OrgWorkflowSpec::ProvisionOrganization { user_id, .. }
-            | OrgWorkflowSpec::CreateOrganization { user_id, .. }) = &**org
-            else {
+            let OrgWorkflowSpec::ProvisionOrganization { user_id, .. } = &**org else {
                 return Ok(None);
             };
             read_org_provisioning_attempt(storage, user_id, request)

@@ -55,6 +55,7 @@ const EVENT_TYPES: readonly (readonly [string, string])[] = [
   ["attachment.bind", "blob"],
   ["attachment.detach", "blob"],
   ["container.create", "container"],
+  ["container.delete", "container"],
   ["container.grant", "container"],
   ["container.move", "container"],
   ["container.recite", "container"],

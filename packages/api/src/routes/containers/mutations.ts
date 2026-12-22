@@ -2,7 +2,6 @@ import type { AccessEventType } from "@tearleads/crypto";
 import {
   type ContainerMutationPathParams,
   createContainerWithMetadataDocumentOperation,
-  deleteContainerOperation,
   moveContainerOperation,
   operationRoutePath,
   rekeyContainerOperation,
@@ -13,21 +12,15 @@ import type {
   ContainerCreateWithMetadataDocumentRequest,
   ContainerRotationRequest,
 } from "@tearleads/validators/request";
-import {
-  CONTAINER_NOT_FOUND_ERROR_CODE,
-  type ContainerCreateWithMetadataDocumentResponse,
-  type ContainerDeleteResponse,
-  type ContainerRotationResponse,
-  type ContainerShareResponse,
+import type {
+  ContainerCreateWithMetadataDocumentResponse,
+  ContainerRotationResponse,
+  ContainerShareResponse,
 } from "@tearleads/validators/response";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
-import {
-  DeleteContainerError,
-  deleteContainer,
-} from "../../services/containers/deleteContainer";
 import {
   ContainerMutationError,
   createContainerWithMetadataDocument,
@@ -40,7 +33,6 @@ import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { publishDocumentUpdateCreatedEvent } from "../documents/mutationEvents";
-import { respondToStatusError } from "../errorResponse";
 import {
   publishCarriedContainerRekeys,
   publishContainerMutationCreated,
@@ -260,61 +252,6 @@ async function createContainerWithMetadataDocumentResponse(input: {
   return response;
 }
 
-function addDeleteContainerRoute({
-  publish,
-  requireAuth,
-  route,
-  runtime,
-}: ContainerMutationsRouteDeps & { readonly route: Hono<SessionEnv> }): void {
-  route.on(
-    deleteContainerOperation.method,
-    operationRoutePath(deleteContainerOperation),
-    requireAuth,
-    pathParamsValidator(deleteContainerOperation.params),
-    queryParamsValidator(deleteContainerOperation.query),
-    async (c) => {
-      const session = c.get("session");
-      const { containerId } = c.req.valid("param");
-
-      try {
-        const { ancestorIds, parentId, response } = await deleteContainer(
-          runtime,
-          {
-            containerId,
-            requiredAncestorId: c.req.valid("query").requiredAncestorId,
-            userId: session.userId,
-          },
-        );
-        // The container is gone; evict any socket holding it directly, then
-        // notify sockets covering its parent via an ancestor root so they
-        // refresh the parent's child listing. Best-effort: the delete is
-        // already committed, so a publish failure must not turn it into a 500.
-        try {
-          await publish({ type: "access_changed", containerId });
-          await publish({
-            type: "container_deleted",
-            ancestorIds: [...ancestorIds],
-            containerId,
-            origin: { sessionId: session.id, userId: session.userId },
-            parentId,
-          });
-        } catch (publishError) {
-          console.error(
-            "Failed to publish container delete notification:",
-            publishError,
-          );
-        }
-        return c.json<ContainerDeleteResponse>(response);
-      } catch (error) {
-        return respondToStatusError(c, error, DeleteContainerError, {
-          code: CONTAINER_NOT_FOUND_ERROR_CODE,
-          status: 404,
-        });
-      }
-    },
-  );
-}
-
 export function createContainerMutationsRoute({
   publish,
   requireAuth,
@@ -370,7 +307,6 @@ export function createContainerMutationsRoute({
     expectedEventType: "container.move",
     operation: moveContainerOperation,
   });
-  addDeleteContainerRoute(routeDeps);
 
   return route;
 }

@@ -2,17 +2,16 @@
 //! that is in one container is purged by an event an admin of that container
 //! signs, which names the whole path that makes the signer one.
 
-use super::evidence::{LinkSetEvidence, list, property};
-use crate::keying::container::grants::{
-    ContainerPath, EventEvidence, container_access_level_rank, container_access_level_value_rank,
-    container_path_access, require_container_path_last,
-};
+use super::evidence::{LinkSetEvidence, property};
+use crate::keying::container::grants::terminal::TerminalEvent;
+use crate::keying::container::grants::{ContainerPath, EventEvidence};
 use crate::keying::document::js::{is_str, is_string, strictly_equal};
-use crate::keying::enums::{AccessEventType, AccessObjectKind, ContainerAccessLevel};
+use crate::keying::enums::{AccessEventType, AccessObjectKind};
 use crate::keying::principal::policy::PrincipalPolicyDirectory;
-use crate::keying::reader::{assert_exact_keys, read_hash_array, read_hash_string, read_string};
+use crate::keying::reader::{assert_exact_keys, read_hash_string, read_string};
 use crate::keying::{Draft, JsString, JsValue, KeyingResult, KeyingVerificationCode, refuse};
 
+const EVENT: TerminalEvent = TerminalEvent::DOCUMENT_PURGE;
 const BODY: &str = "document.purge event body";
 
 /// The body of a `document.purge` event.
@@ -47,31 +46,7 @@ impl<'t> DocumentPurgeAccessEventBody<'t> {
             ],
             BODY,
         )?;
-        let hashes = read_hash_array(
-            record.get("authorizingContainerManifestHashes"),
-            "document.purge event body.authorizingContainerManifestHashes",
-        )?;
-        if hashes.is_empty() {
-            return missing("document purge authorization path hashes are required");
-        }
-        let mut distinct = hashes.clone();
-        crate::canonical::sort_stable(&mut distinct);
-        distinct.dedup();
-        if distinct.len() != hashes.len() {
-            return refuse(
-                KeyingVerificationCode::DuplicateEntry,
-                "document purge authorization path hashes contain a duplicate",
-            );
-        }
-        if !is_str(
-            record.get("eventType"),
-            AccessEventType::DocumentPurge.as_str(),
-        ) {
-            return refuse(
-                KeyingVerificationCode::InvalidDomain,
-                "document purge event body must use document.purge",
-            );
-        }
+        let hashes = EVENT.read_path(record)?;
         Ok(Self {
             authorizing_container_manifest_hashes: hashes,
             container_id: read_string(record, "containerId", BODY)?,
@@ -157,18 +132,7 @@ fn assert_dependencies(
     if hashes.last() != Some(&body.container_manifest_hash) {
         return missing("document purge authorization path does not end at its container head");
     }
-    let mut expected = hashes.clone();
-    crate::canonical::sort_stable(&mut expected);
-    let cited = list(event.dependency_manifest_hashes)?;
-    if cited.len() != expected.len()
-        || cited
-            .iter()
-            .zip(&expected)
-            .any(|(cited, expected)| !is_str(cited, expected))
-    {
-        return missing("document purge event must bind exactly its authorizing container path");
-    }
-    Ok(())
+    EVENT.assert_binds(event, hashes)
 }
 
 /// `requirePurgeAuthorization`: the path the verifier holds is the one the
@@ -181,35 +145,8 @@ fn require_authorization<'t>(
     path: &ContainerPath<'t>,
     principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<()> {
-    let path = path.entries();
-    let container = require_container_path_last(path, "document.purge authorization")?;
-    let rooted = path.first().is_some_and(|root| {
-        root.parent_container_id.is_null() && root.parent_manifest_hash.is_null()
-    });
-    if !rooted {
-        return missing("document purge authorization path must start at a root container");
-    }
     let hashes = &body.authorizing_container_manifest_hashes;
-    let unsigned = "document purge authorization path does not match the signed path";
-    let mut parent = None;
-    for (index, manifest) in path.iter().enumerate() {
-        if !hashes
-            .get(index)
-            .is_some_and(|hash| is_str(manifest.manifest_hash, hash))
-        {
-            return missing(unsigned);
-        }
-        if !strictly_equal(manifest.organization_id, document.organization_id) {
-            return mismatch("document purge authorization path crosses organizations");
-        }
-        if parent.is_some_and(|parent| !strictly_equal(manifest.parent_container_id, parent)) {
-            return missing("document purge authorization path is not contiguous");
-        }
-        parent = Some(manifest.container_id);
-    }
-    if hashes.len() != path.len() {
-        return missing(unsigned);
-    }
+    let container = EVENT.require_path(path, hashes, document.organization_id)?;
     if !is_string(container.container_id, body.container_id)
         || !is_str(container.manifest_hash, body.container_manifest_hash)
     {
@@ -217,29 +154,7 @@ fn require_authorization<'t>(
             "document.purge authorization path does not end at the signed container manifest",
         );
     }
-    if !strictly_equal(container.organization_id, document.organization_id) {
-        return mismatch(
-            "document.purge authorization container belongs to the wrong organization",
-        );
-    }
-    let access = container_path_access(
-        path,
-        event.signer_user_id,
-        Some("historical container authorization"),
-        None,
-        principal_policies,
-    )?;
-    let admin = container_access_level_rank(ContainerAccessLevel::Admin);
-    if access
-        .level
-        .is_none_or(|level| container_access_level_value_rank(level) < admin)
-    {
-        return refuse(
-            KeyingVerificationCode::Unauthorized,
-            "document.purge authorization signer lacks admin access",
-        );
-    }
-    Ok(())
+    EVENT.require_admin(event, path, principal_policies)
 }
 
 /// `verifyDocumentPurgeEvent`: holds a verified `document.purge` event to

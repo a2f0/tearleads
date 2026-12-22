@@ -137,56 +137,10 @@ fn seed_replacement_attempt(host: &crate::test_host::NativeCallbackHost, auth_ob
 }
 
 #[test]
-fn remote_org_create_and_finalize_replacement() {
+fn remote_org_finalizes_a_replacement() {
     let (host, mut state) = setup_sync(true);
     let alice = gen_keys(0x61);
-    let base_body = json!({
-        "userId": USER_ID, "organizationId": NEW_ORG_ID, "rootContainerId": ROOT_CTR_ID,
-        "adminGroupId": ADMIN_GRP, "memberGroupId": MEMBER_GRP
-    });
-
-    let c1 = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({ "operation": "createOrganization", "userId": USER_ID, "organizationId": NEW_ORG_ID, "rootContainerId": ROOT_CTR_ID, "requestBody": base_body }),
-    );
-    let (req, m, u, _) = first_http(&c1);
-    assert_eq!(m, "POST");
-    assert!(u.ends_with("/organizations"));
-    let c1_done = deliver_json(
-        &host,
-        &mut state,
-        req,
-        200,
-        &create_org_resp(NEW_ORG_ID, &Value::Null),
-    );
-    assert_eq!(c1_done["lastWorkflowResult"]["data"]["outcome"], "created");
-
     let auth_obj = build_signed_replacement_auth(&host, &alice);
-    let mut rep_body = base_body;
-    rep_body["replacementAuthorization"] = auth_obj.clone();
-    let rep_start = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "createOrganization", "userId": USER_ID, "organizationId": NEW_ORG_ID,
-            "rootContainerId": ROOT_CTR_ID, "replacesOrganizationId": OLD_ORG_ID,
-            "replacementSignerPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-            "requestBody": rep_body
-        }),
-    );
-    let (rep_id, _, _, _) = first_http(&rep_start);
-    let rep_done = deliver_json(
-        &host,
-        &mut state,
-        rep_id,
-        200,
-        &create_org_resp(NEW_ORG_ID, &auth_obj),
-    );
-    assert_eq!(rep_done["lastWorkflowResult"]["data"]["outcome"], "created");
-
     seed_replacement_attempt(&host, &auth_obj);
     let fin_start = call_ok(
         &host,

@@ -11,7 +11,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::admin::personal_org_rotation::PersonalOrgRotationEffects;
 use tearleads_engine::admin::shared_org_rotation::{KeyLookState, SharedOrgRotationOutcome};
-use tearleads_engine::admin::shared_org_rotation_refusals::KeyRefusal;
+use tearleads_engine::admin::shared_org_rotation_refusals::{KeyHolder, KeyRefusal};
 use tearleads_engine::sync::{SyncError, hex_lower};
 
 use crate::commands_remote_org_admission::encode_shared_rotation;
@@ -232,17 +232,21 @@ fn a_shared_rotation_that_is_not_due_sends_nothing() {
 fn the_answer_to_a_shared_rotation_says_whether_to_run_it_again() {
     const ROTATED: &[&str] = &["org-manager", "explorer", "system-monitor"];
     const REFUSED: &[&str] = &["system-monitor"];
-    let answer = |rotated: &[&str], state: KeyLookState, refused_now: bool| {
+    let answer_for = |rotated: &[&str], renewed: &[&str], state, refused_now| {
+        let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
         encode_shared_rotation(&SharedOrgRotationOutcome {
-            rotated_group_ids: rotated.iter().map(|id| (*id).to_owned()).collect(),
+            rotated_group_ids: owned(rotated),
+            renewed_folder_ids: owned(renewed),
             state,
             refused_now,
             effects: PersonalOrgRotationEffects::default(),
         })
     };
+    let answer =
+        |rotated: &[&str], state, refused_now| answer_for(rotated, &[], state, refused_now);
     let refused = || {
         KeyLookState::Refused(vec![KeyRefusal {
-            group_id: "team".to_owned(),
+            holder: KeyHolder::Group("team".to_owned()),
             user_id: Some(DAVE.to_owned()),
             error: SyncError::protocol("nobody vouches").into(),
         }])
@@ -285,4 +289,30 @@ fn the_answer_to_a_shared_rotation_says_whether_to_run_it_again() {
             .unwrap()
             .contains("nobody vouches")
     );
+
+    // A folder that got a new key by itself has changed for whoever shows it.
+    let (data, slices) = answer_for(&[], &["folder"], KeyLookState::Finished, false);
+    assert_eq!(data["status"], "rotated");
+    assert_eq!(data["rotatedGroupIds"], json!([]));
+    assert_eq!(slices, ROTATED);
+}
+
+/// Whoever tells the user about groups must not take a folder for one.
+#[test]
+fn the_refusal_of_a_folder_names_no_group() {
+    let refusal = KeyRefusal {
+        holder: KeyHolder::Folder("folder".to_owned()),
+        user_id: None,
+        error: SyncError::protocol("not allowed").into(),
+    };
+    let (data, _) = encode_shared_rotation(&SharedOrgRotationOutcome {
+        rotated_group_ids: Vec::new(),
+        renewed_folder_ids: Vec::new(),
+        state: KeyLookState::Refused(vec![refusal]),
+        refused_now: true,
+        effects: PersonalOrgRotationEffects::default(),
+    });
+    let refusal = &data["refusals"][0];
+    assert_eq!(refusal["containerId"], "folder");
+    assert_eq!(refusal["groupId"], json!(null));
 }

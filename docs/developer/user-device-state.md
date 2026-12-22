@@ -177,9 +177,9 @@ never holds the recovery phrase.
 
 Rotating the user encryption key stops a removed device from unwrapping
 anything wrapped afterwards. Personal organization `Admins`/`Members` keys
-rotate immediately on removal (with durable pending retry). Stale shared groups
-rotate once an administrator's install looks at the members' keys, which can
-take a day, so removed devices lose access to subsequent container KEK epochs.
+rotate immediately on removal (with durable pending retry). Stale shared groups,
+and folders shared by name, get new keys within about a day, once an
+administrator's install looks, so removed devices lose subsequent KEK epochs.
 
 ## Verifying a chain
 

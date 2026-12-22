@@ -48,6 +48,7 @@ keying_names! {
         AttachmentBind => "attachment.bind",
         AttachmentDetach => "attachment.detach",
         ContainerCreate => "container.create",
+        ContainerDelete => "container.delete",
         ContainerGrant => "container.grant",
         ContainerMove => "container.move",
         ContainerRecite => "container.recite",
