@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 
 use crate::materializer::DocumentMaterializationInput;
 
+use super::containers::container_roles::{names_another_document, require_signed_name};
 use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::device_keys::EpochSecretMap;
 use super::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page};
@@ -134,24 +135,12 @@ pub(super) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?
     now_iso: &str,
 ) -> Result<bool, SyncError> {
     if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-        if super::containers::container_roles::is_signed_name_of(
-            doc_projection,
-            local_id,
-            document_id,
-        ) {
-            return Ok(true);
-        }
         // The folder was corrected, and its own document is asked for next.
-        if super::containers::container_roles::names_another_document(
-            doc_projection,
-            local_id,
-            document_id,
-        ) {
+        if names_another_document(doc_projection, local_id, document_id) {
             return Ok(false);
         }
-        return Err(SyncError::protocol(
-            "the folder's signed head names another metadata document",
-        ));
+        require_signed_name(app_kind, local_id, document_id, doc_projection)?;
+        return Ok(true);
     }
     if super::executor_doc_adopt_move::is_superseded_doc_row(
         storage,

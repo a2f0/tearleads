@@ -22,6 +22,7 @@ use tearleads_client::repos::refuted_container_roles::is_slot_seeking_signed_own
 use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
+use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
 use crate::sync::refuted_roles::withdraw_work_for_lost_role;
@@ -188,6 +189,25 @@ pub(in crate::sync) fn is_signed_name_of(
 ) -> bool {
     projection.get("documentManifest").is_some()
         && signed_head_naming(projection, container_id, document_id).is_some()
+}
+
+/// Fails if `projection` is not the name of the folder `local_id`. To be asked before a
+/// name is read or written, as the server can answer differently each time. Other
+/// documents pass.
+pub(in crate::sync) fn require_signed_name(
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    projection: &Value,
+) -> Result<(), SyncError> {
+    if app_kind != CONTAINER_METADATA_APP_KIND
+        || is_signed_name_of(projection, local_id, document_id)
+    {
+        return Ok(());
+    }
+    Err(SyncError::protocol(
+        "the folder's signed head names another metadata document",
+    ))
 }
 
 /// Whether a verified answer to a name query holds the folder itself, because its

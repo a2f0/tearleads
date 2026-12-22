@@ -7,6 +7,7 @@ use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
+use super::containers::container_roles::require_signed_name;
 use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::document_push::DocumentPushOutcome;
 use super::document_queue_merge::coalesce_queued_local_updates;
@@ -56,10 +57,7 @@ impl DocumentSyncStepMachine {
                 )));
             }
             self.pass_count = self.pass_count.saturating_add(1);
-            let proj = self
-                .doc_projection
-                .as_ref()
-                .ok_or_else(|| SyncError::protocol("missing verified doc projection"))?;
+            let proj = self.current_projection()?;
             let held = HeldNote {
                 app_kind: &self.app_kind,
                 local_id: &self.local_id,
@@ -79,6 +77,9 @@ impl DocumentSyncStepMachine {
             )? {
                 return Ok(None);
             }
+        } else {
+            let proj = self.current_projection()?;
+            require_signed_name(&self.app_kind, &self.local_id, &self.document_id, proj)?;
         }
         if self.outgoing == OutgoingWrites::ReadOnly {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;

@@ -10,6 +10,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
+use super::containers::container_roles::require_signed_name;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
@@ -372,6 +373,12 @@ impl DrainPullPagesStep {
                 None,
             )
         } else {
+            require_signed_name(
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                &self.doc_projection,
+            )?;
             let doc_peer_id =
                 deps.exec
                     .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
