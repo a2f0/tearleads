@@ -5134,7 +5134,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Principal identity format of the stored artifacts. Rows keep the\ndefault `1`; a backup restore refuses any other value as obsolete."
+          "description": "Principal identity format of the stored artifacts. Always `1`."
         },
         {
           "name": "serialized_artifacts",
@@ -6337,7 +6337,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
+          "description": "Format of the principal identity data in this row. Always `1`."
         },
         {
           "name": "entry_json",
@@ -6557,7 +6557,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
+          "description": "Format of the principal identity data in this row. Always `1`."
         },
         {
           "name": "head_json",
@@ -6677,7 +6677,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
+          "description": "Format of the principal identity data in this row. Always `1`."
         },
         {
           "name": "current_json",
@@ -6939,7 +6939,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
+          "description": "Format of the principal identity data in this row. Always `1`."
         },
         {
           "name": "serialized_request",
@@ -7135,7 +7135,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Format of the principal identity data in this row. Always `1`;\nrestoring a backup row with any other value is refused."
+          "description": "Format of the principal identity data in this row. Always `1`."
         },
         {
           "name": "current_state_json",
