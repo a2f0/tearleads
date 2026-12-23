@@ -180,7 +180,7 @@ impl WasmSyncRuntime {
         };
         let last_ok_body = last_ok_body(completed);
 
-        let mut executor_scratch = self.executor.clone();
+        let mut executor_scratch = self.executor_for_step(input);
         let mut kept_err: Option<SyncError> = None;
         let mut precommit = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
@@ -269,6 +269,15 @@ impl WasmSyncRuntime {
         step_result
     }
 
+    /// The executor, with what it held when the workflow began if that is pinned.
+    fn executor_for_step(&self, input: &TapeStepInput<'_>) -> Option<DefaultSyncLaneExecutor> {
+        let mut executor = self.executor.clone()?;
+        if let Some(pinned) = input.pinned {
+            executor.restore_pinned_projections(pinned);
+        }
+        Some(executor)
+    }
+
     /// Drops the held folders if the workflow failed after it may have written. The server has
     /// newer ones then. This device verified them and forgot them again, so an older copy
     /// would pass for the newest.
@@ -314,8 +323,11 @@ impl WasmSyncRuntime {
                 if let Some(scratch) = auth_scratch {
                     scratch.commit_to_runtime(self).apply_to_payload(payload);
                 }
-                if !is_logout && executor_scratch.is_some() {
-                    self.executor = executor_scratch;
+                if !is_logout && let Some(mut executor) = executor_scratch {
+                    if let Some(pinned) = input.pinned {
+                        executor.release_pinned_projections(pinned);
+                    }
+                    self.executor = Some(executor);
                 }
                 if let Some(initial) = input.initial_held {
                     apply_held_citations_delta(

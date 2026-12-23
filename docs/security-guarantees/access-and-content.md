@@ -44,7 +44,8 @@ derivation:
   signed](../sync/document-purge-verification.md#before-a-purge-is-signed)). A
   server that withholds a newer head from this device can still have the device
   sign for the older one, but the API refuses that purge unless it is dishonest
-  too. Deleting an empty folder is unsigned, so this does not cover it.
+  too. An empty folder is deleted the same way: the client signs its verified
+  path, and only if the expected folder is on it.
 
 ### Parent Pins, Path Citations, And Lineage Floors
 

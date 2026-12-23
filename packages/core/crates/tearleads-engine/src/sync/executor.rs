@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 use super::SyncError;
 use super::device_chain::SyncedUserDeviceChain;
 use super::document_sync_types::{DocumentSyncResponseWire, WriterKeyIdentity};
+pub use super::executor_cache_eviction::PinnedProjections;
 use super::executor_chains::{
     TrustedUserChainHistory, register_chain_snapshot_signers, register_synced_chain_signers,
 };
