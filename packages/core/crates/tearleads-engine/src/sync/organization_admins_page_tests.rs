@@ -137,8 +137,12 @@ impl Install {
     fn assert_the_stored_forgery_is_refused(&mut self) {
         let group = self.group;
         assert_eq!(self.checkpoint(group), Some(2));
-        let document = self.document_in(&self.folder.current, 1);
         self.assert_false(group, group);
+        self.assert_nobody_gets_a_key_by_the_forgery();
+    }
+
+    fn assert_nobody_gets_a_key_by_the_forgery(&mut self) {
+        let document = self.document_in(&self.folder.current, 1);
         let rekeyed = self.rekey_folder();
         let keys = self.folder_keys_the_server_opens(&rekeyed.writes);
         assert_eq!((keys.len(), opens(&keys, &document)), (0, false));
@@ -204,8 +208,10 @@ fn a_forged_state_that_an_earlier_version_stored_is_refused() {
     }
 }
 
+/// The backup leaves the state out. It says how far this device has read the group, and
+/// the server has nothing that is as new.
 #[test]
-fn a_forged_state_from_a_restored_backup_is_refused() {
+fn a_backup_of_a_forged_state_gives_nobody_a_key() {
     for group in [ADMIN_GRP, MEMBER_GRP] {
         let mut install = Install::with_the_forgery_stored("group-authority-page-backup", group);
         let mut blobs = MemoryBlobStore::new();
@@ -243,7 +249,13 @@ fn a_forged_state_from_a_restored_backup_is_refused() {
         )
         .unwrap();
         install.restart();
-        install.assert_the_stored_forgery_is_refused();
+        assert_eq!(install.checkpoint(group), Some(2));
+        let read = install.load_for_the_sync(group);
+        assert!(
+            matches!(&read, Err(err) if is_rollback_refusal(err)),
+            "{read:?}"
+        );
+        install.assert_nobody_gets_a_key_by_the_forgery();
     }
 }
 

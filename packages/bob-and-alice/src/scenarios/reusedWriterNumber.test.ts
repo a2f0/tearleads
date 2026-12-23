@@ -1,8 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import type { DocumentStore } from "@tearleads/client-sdk";
 import { discardEngineDocumentLocalState } from "@tearleads/client-sdk/engine-workflows";
 import type { Device } from "../harness/device";
-import { readText } from "../harness/documentReads";
+import { openAsHeld, readText } from "../harness/documentReads";
 import { until } from "../harness/until";
 import { type SharedDocument, World } from "../harness/world";
 import type { User } from "../harness/worldTypes";
@@ -37,23 +36,6 @@ async function noteOnTwoDevices() {
   const phone = await current.newDevice(alice);
   expect(await readText(phone, current.documentRef(document))).toBe(START);
   return { alice, current, document, laptop, phone };
-}
-
-/** Opens the note as the device has it, without asking the server first. */
-async function openAsHeld(
-  device: Device,
-  document: SharedDocument,
-): Promise<DocumentStore> {
-  const { containerId, documentId } = document;
-  const localId =
-    await device.sdk.documents.findLocalIdByDocumentId(documentId);
-  if (!localId) throw device.failure("does not list the note");
-  const store = device.sdk.documents.open(
-    { containerId, documentId, localId },
-    { remoteSyncMode: "on-demand" },
-  );
-  await store.ensureInitialized();
-  return store;
 }
 
 /** Adds `text` to the note on a device that first reads what the others sent. */
