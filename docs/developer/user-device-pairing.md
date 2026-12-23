@@ -112,10 +112,9 @@ reload or restart in two ways:
   containers derive from the keys that sign-in yields. A session that names a
   user was signed out on purpose and stays signed out.
 
-A sign-in that fails (the device was removed, the network is down, or its
-device key is gone) leaves the install signed out with the reason and the way
-out (log in, pair it again, or restore the recovery key), not a sign-in in
-progress.
+A sign-in that fails leaves the install signed out with the reason and the way
+out, not a sign-in in progress: restore the recovery key if the device was
+removed, or else log in, pair it again, or restore the recovery key.
 
 Live sync gets no key at all, not even the root key of an install that has one,
 while the install's own record of its device says `removed` or cannot be read
