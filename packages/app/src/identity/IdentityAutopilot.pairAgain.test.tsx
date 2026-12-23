@@ -107,6 +107,12 @@ test(
     await clickOnScreen("Pair with another account");
     await screen.findByLabelText("This device's pairing code", {}, TIMEOUT);
     expect(sentSince(0, "POST", "/auth/device-pairing")).toHaveLength(1);
+    await clickOnScreen("New code");
+    await waitFor(
+      () =>
+        expect(sentSince(0, "POST", "/auth/device-pairing")).toHaveLength(2),
+      TIMEOUT,
+    );
     await clickOnScreen("Close");
 
     await openPairing(install);

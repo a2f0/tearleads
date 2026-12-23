@@ -113,10 +113,8 @@ fn a_pairing_that_is_finished_twice_keeps_its_device() {
     let spec = approval(&keys);
     let Install { host, state, .. } = &mut laptop;
     let pairing_id = approve_pairing(
-        host,
-        state,
-        &phone.host,
-        &mut phone.state,
+        (&*host, &mut *state),
+        (&phone.host, &mut phone.state),
         &mut server,
         &spec,
     );
@@ -159,7 +157,12 @@ fn finish_with_a_device_in_use(
     let before = enrollment(&laptop.host);
     let spec = approval(keys);
     let Install { host, state, .. } = &mut laptop;
-    let pairing_id = approve_pairing(host, state, &phone.host, &mut phone.state, server, &spec);
+    let pairing_id = approve_pairing(
+        (&*host, &mut *state),
+        (&phone.host, &mut phone.state),
+        server,
+        &spec,
+    );
     assert_eq!(
         active_chain_device_ids(server).len(),
         3,

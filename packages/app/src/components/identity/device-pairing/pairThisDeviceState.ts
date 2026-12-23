@@ -12,13 +12,8 @@ export type PairThisDeviceCopyStatus =
 
 const COPY_IDLE: PairThisDeviceCopyStatus = { status: "idle" };
 
-export type PairThisDeviceState =
-  | {
-      /** Pairs with whatever account approves, though this install has its own. */
-      readonly anyAccount?: boolean | undefined;
-      readonly request: symbol;
-      readonly status: "starting";
-    }
+type PairThisDeviceStep =
+  | { readonly request: symbol; readonly status: "starting" }
   /** The server knows this install's device, so it signs in instead. */
   | { readonly status: "still-registered" }
   | {
@@ -56,6 +51,11 @@ export type PairThisDeviceState =
       readonly pairingId?: string | null | undefined;
       readonly status: "error";
     };
+
+export type PairThisDeviceState = PairThisDeviceStep & {
+  /** Pairs with whatever account approves, though this install has its own. */
+  readonly anyAccount?: boolean | undefined;
+};
 
 export type PairThisDeviceEvent =
   | {
@@ -291,7 +291,7 @@ function transitionAwaitingEvent(
   }
 }
 
-export function transitionPairThisDevice(
+function transitionStep(
   state: PairThisDeviceState,
   event: PairThisDeviceEvent,
 ): PairThisDeviceState {
@@ -332,4 +332,15 @@ export function transitionPairThisDevice(
     case "complete-failed":
       return transitionCompletionEvent(state, event);
   }
+}
+
+/** The choice of another account holds for the whole pairing, also for a new code. */
+export function transitionPairThisDevice(
+  state: PairThisDeviceState,
+  event: PairThisDeviceEvent,
+): PairThisDeviceState {
+  const next = transitionStep(state, event);
+  return state.anyAccount && next !== state
+    ? { ...next, anyAccount: true }
+    : next;
 }

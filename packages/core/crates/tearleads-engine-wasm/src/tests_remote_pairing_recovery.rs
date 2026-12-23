@@ -99,13 +99,11 @@ pub(super) fn start_inspected_pairing(
     pair_id
 }
 
-/// Pairs the install `init_host` up to where it knows of the approval. Returns the id of
-/// the pairing.
+/// Pairs the first install up to where it knows that the second one has approved. Returns
+/// the id of the pairing.
 pub(super) fn approve_pairing(
-    init_host: &NativeCallbackHost,
-    init_state: &mut WasmEngineState,
-    approver_host: &NativeCallbackHost,
-    approver_state: &mut WasmEngineState,
+    (init_host, init_state): (&NativeCallbackHost, &mut WasmEngineState),
+    (approver_host, approver_state): (&NativeCallbackHost, &mut WasmEngineState),
     server: &mut MockAuthServer,
     spec: &PairingApprovalSpec<'_>,
 ) -> String {
@@ -149,10 +147,8 @@ pub(super) fn pair_device(
     spec: &PairingApprovalSpec<'_>,
 ) {
     let pair_id = approve_pairing(
-        init_host,
-        init_state,
-        approver_host,
-        approver_state,
+        (init_host, &mut *init_state),
+        (approver_host, approver_state),
         server,
         spec,
     );
