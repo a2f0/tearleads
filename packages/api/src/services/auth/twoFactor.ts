@@ -12,6 +12,7 @@ import {
   type TwoFactorSetupResponse,
   type TwoFactorStatusResponse,
 } from "@tearleads/validators/response";
+import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { readTwoFactorSecretKey } from "../../utils/serverSecrets";
 import { checkSecondFactorCode } from "../../workflows/auth/twoFactor/codeCheck";
 import { issueTwoFactorDeviceToken } from "../../workflows/auth/twoFactor/deviceTrust";
@@ -136,13 +137,34 @@ async function revokeUserSessions(
   keepSessionId: string | null,
 ): Promise<void> {
   const live = await sessions.listUserSessions({ currentToken: "", userId });
-  await Promise.all(
+  const ended = await Promise.allSettled(
     live
       .filter((session) => session.id !== keepSessionId)
       .map((session) =>
         sessions.destroyUserSession({ sessionId: session.id, userId }),
       ),
   );
+  const failures = ended.flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : [],
+  );
+  if (failures.length > 0) {
+    throw new AggregateError(failures, "Failed to end every session");
+  }
+}
+
+/**
+ * Waits for a session change that follows turning two-factor on. Two-factor is
+ * stored by then, and only this answer carries the recovery codes, so a failure
+ * is reported and not answered. A session that stays unverified, or open, is
+ * refused within one activity interval by the check of its standing.
+ */
+async function reportFailedChange(change: Promise<unknown>): Promise<void> {
+  try {
+    await change;
+  } catch (error) {
+    console.error("Failed to change a session for two-factor:", error);
+    reportBackgroundFailure(error);
+  }
 }
 
 export async function getTwoFactorStatus(
@@ -322,11 +344,18 @@ export async function enableTwoFactor(
     });
   }
 
-  await sessions.updateSessionTwoFactorStanding({
-    sessionToken: caller.sessionToken,
-    standing: { twoFactorRequiredOrganizationIds: [], twoFactorVerified: true },
-  });
-  await revokeUserSessions(sessions, caller.userId, caller.sessionId);
+  await reportFailedChange(
+    sessions.updateSessionTwoFactorStanding({
+      sessionToken: caller.sessionToken,
+      standing: {
+        twoFactorRequiredOrganizationIds: [],
+        twoFactorVerified: true,
+      },
+    }),
+  );
+  await reportFailedChange(
+    revokeUserSessions(sessions, caller.userId, caller.sessionId),
+  );
   const deviceToken = request.rememberDevice
     ? await issueTwoFactorDeviceToken(runtime.keyValueStore, {
         enabledAt,

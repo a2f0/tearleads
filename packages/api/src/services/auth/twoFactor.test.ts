@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
@@ -239,4 +239,76 @@ test("checkSecondFactorCode against a stale secret record does not penalize a ne
   const after = await loadTwoFactorRecord(db, user.userId);
   expect(after?.failedAttempts).toBe(0);
   expect(after?.lastUsedStep).toBe(active.lastUsedStep);
+});
+
+/** Turns two-factor on with a session store that fails, and checks the answer. */
+async function enableWithSessions(sessions: Partial<TwoFactorSessionStore>) {
+  const user = createTestUser();
+  await registerAndAuthenticateWithOrganization(user);
+  const runtime = getDefaultApiServiceRuntime();
+  const caller = callerFor(user);
+  const setup = await beginTwoFactorSetup(
+    runtime,
+    caller,
+    await signedTwoFactorSetupBody(user),
+  );
+  const pending = await loadTwoFactorRecord(db, user.userId);
+  if (!pending) throw new Error("expected pending record");
+  const consoleError = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const answer = await enableTwoFactor(
+      runtime,
+      { ...createTestSessions(), ...sessions },
+      caller,
+      {
+        code: await currentTotpCodeForRecord(pending),
+        rememberDevice: false,
+        rootSignature: signedTwoFactorEnableSignature(
+          user,
+          setup.setupChallenge,
+        ),
+        setupChallenge: setup.setupChallenge,
+      },
+    );
+    expect(answer).toMatchObject({ enabled: true });
+    expect(answer.recoveryCodes).toHaveLength(10);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+  } finally {
+    consoleError.mockRestore();
+  }
+  const active = await loadTwoFactorRecord(db, user.userId);
+  expect(active?.enabledAt).not.toBeNull();
+}
+
+const openSessions = async () =>
+  ["sess-1", "sess-2", "sess-3"].map((id) => ({ id }));
+
+test("a session that cannot be marked as verified does not cost the recovery codes", async () => {
+  const ended: string[] = [];
+  await enableWithSessions({
+    destroyUserSession: async ({ sessionId }) => {
+      ended.push(sessionId);
+      return true;
+    },
+    listUserSessions: openSessions,
+    updateSessionTwoFactorStanding: async () => {
+      throw new Error("session store unavailable");
+    },
+  });
+  expect(ended).toEqual(["sess-2", "sess-3"]);
+});
+
+test("a session that cannot be ended costs neither the codes nor the end of the others", async () => {
+  const ended: string[] = [];
+  await enableWithSessions({
+    destroyUserSession: async ({ sessionId }) => {
+      if (sessionId === "sess-2") throw new Error("session store unavailable");
+      // The answer has to wait for this one, although the other has failed.
+      await Bun.sleep(20);
+      ended.push(sessionId);
+      return true;
+    },
+    listUserSessions: openSessions,
+  });
+  expect(ended).toEqual(["sess-3"]);
 });
