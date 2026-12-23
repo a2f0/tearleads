@@ -57,9 +57,8 @@ where
     let api_origin = client.api_origin().to_owned();
     let fresh_device = generate_user_device_keys(rng)?;
     // Each try compares this one with the list. A try stores the next device in its place.
-    let installed_id = get_user_device_enrollment(storage, &api_origin, user_id)?
-        .filter(|row| row.status != DeviceEnrollmentStatus::Removed)
-        .map(|row| row.device_id);
+    let installed_id =
+        get_user_device_enrollment(storage, &api_origin, user_id)?.map(|row| row.device_id);
 
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
         let can_retry = attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS;

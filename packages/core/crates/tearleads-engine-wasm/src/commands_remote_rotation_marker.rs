@@ -94,7 +94,7 @@ pub(crate) fn restore_precommit_for_replay<S: StoragePort + ?Sized>(
         restore_org_attempt_for_replay(tx, org)?;
     }
     if let Some(enrollment) = replay.device_enrollment.as_deref() {
-        enroll_precommit::restore_enrollment_for_replay(tx, enrollment)?;
+        enroll_precommit::restore_enrollment_for_replay(tx, enrollment, replay.found_removal)?;
     }
     Ok(())
 }

@@ -12,6 +12,9 @@ use crate::tests_sync_credentials_device::install_root_key;
 #[path = "tests_remote_device_found_removal.rs"]
 mod found_removal;
 
+#[path = "tests_remote_pairing_again.rs"]
+mod pairing_again;
+
 /// A refusal of the device state itself.
 const FORBIDDEN: (u16, &str) = (403, "user_device_state_unauthorized");
 /// Somebody else has changed the devices in the meantime.

@@ -30,6 +30,8 @@ pub use super::device_pairing_approver::{
     ApprovedDevicePairingOutcome, DevicePairingCandidate, approve_device_pairing,
     inspect_device_pairing,
 };
+pub use super::device_pairing_replace::require_stored_device_unknown;
+use super::device_pairing_replace::{lists_stored_device, withdraw_paired_device};
 use super::device_pairing_types::persist_paired_enrollment_atomically;
 pub use super::device_pairing_types::{
     ApprovedPairingPayload, DevicePairingPollOutcome, FinishedDevicePairing, InitiatorPairingEvent,
@@ -43,7 +45,7 @@ use super::{
 use crate::sync::auth::{AuthenticateOptions, authenticate_with_signing_key};
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::{SyncError, artifact_from_json, hex_lower, is_sha256_hex};
+use crate::sync::{OwnDeviceFault, SyncError, artifact_from_json, hex_lower, is_sha256_hex};
 
 /// Starts a multi-device pairing rendezvous on a new device via unauthenticated
 /// `POST /auth/device-pairing`, returning an [`InitiatorPairingSession`] with its
@@ -398,6 +400,17 @@ where
         return Err(SyncError::protocol(
             "paired device is not active in the verified device chain",
         ));
+    }
+    let paired_id = &session.device_keys.device_id;
+    let user_id = &approved.user_id;
+    if lists_stored_device(storage, &api_origin, user_id, paired_id, &snap.chain)? {
+        let withdrawn =
+            withdraw_paired_device(storage, client, crypto, rng, session, approved, now_iso);
+        if withdrawn.is_err() {
+            // The device stays on the list then, but nobody is signed in as it.
+            client.revoke_token_best_effort(&authenticated.session.token);
+        }
+        return Err(OwnDeviceFault::StillRegistered.into());
     }
     let recovered = fetch_and_open_user_device_keys(
         client,

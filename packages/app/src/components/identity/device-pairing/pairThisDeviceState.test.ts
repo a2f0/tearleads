@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   createInitialPairThisDeviceState,
+  type PairThisDeviceState,
   transitionPairThisDevice,
 } from "./pairThisDeviceState";
 
@@ -203,4 +204,83 @@ test("handles poll-failed and expired transitions and supports restarting", () =
     message: "Cannot reach rendezvous",
     status: "error",
   });
+});
+
+test("a device that is still registered signs in, or pairs with another account", () => {
+  const first = Symbol("first");
+  const starting = createInitialPairThisDeviceState(first);
+  const event = { request: first, type: "still-registered" } as const;
+  const refused = transitionPairThisDevice(starting, event);
+  expect(refused).toEqual({ status: "still-registered" });
+
+  const second = Symbol("second");
+  const again = transitionPairThisDevice(refused, {
+    anyAccount: true,
+    request: second,
+    type: "start",
+  });
+  expect(again).toEqual({
+    anyAccount: true,
+    request: second,
+    status: "starting",
+  });
+  expect(transitionPairThisDevice(again, event)).toBe(again);
+});
+
+/** Shows the code of a pairing with whatever account approves. */
+function awaitAnyAccount(): PairThisDeviceState {
+  const request = Symbol("any-account");
+  const starting = transitionPairThisDevice(
+    { status: "still-registered" },
+    { anyAccount: true, request, type: "start" },
+  );
+  return transitionPairThisDevice(starting, {
+    pairing: PAIRING,
+    request,
+    type: "started",
+  });
+}
+
+function expectAnyAccountOnRetry(state: PairThisDeviceState): void {
+  const request = Symbol("retry");
+  expect(transitionPairThisDevice(state, { request, type: "start" })).toEqual({
+    anyAccount: true,
+    request,
+    status: "starting",
+  });
+}
+
+test("a new code still pairs with another account", () => {
+  expectAnyAccountOnRetry(awaitAnyAccount());
+});
+
+test("a new code after an expiry or an error still pairs with another account", () => {
+  const awaiting = awaitAnyAccount();
+  const pairingId = PAIRING.pairingId;
+  expectAnyAccountOnRetry(
+    transitionPairThisDevice(awaiting, {
+      message: "Expired",
+      pairingId,
+      type: "expired",
+    }),
+  );
+
+  const request = Symbol("finish");
+  const confirming = transitionPairThisDevice(awaiting, {
+    pairingId,
+    signingFingerprint: "a".repeat(64),
+    type: "approved",
+    userId: "user-1",
+  });
+  const completing = transitionPairThisDevice(confirming, {
+    request,
+    type: "confirm-approval",
+  });
+  expectAnyAccountOnRetry(
+    transitionPairThisDevice(completing, {
+      message: "Refused",
+      request,
+      type: "complete-failed",
+    }),
+  );
 });

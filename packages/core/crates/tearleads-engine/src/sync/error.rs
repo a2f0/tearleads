@@ -208,6 +208,9 @@ pub enum OwnDeviceFault {
     /// It has no enrolled device, and was not given a key that may sign instead.
     #[error("this device is not enrolled, so it cannot sign for its user")]
     NotEnrolled,
+    /// Its device is in use, so a pairing puts no other one in its place.
+    #[error("this device is still registered with its account")]
+    StillRegistered,
     /// What it stored of its device cannot be read, so it may have been removed.
     #[error("the stored keys of this device cannot be read: {0}")]
     Unreadable(String),
@@ -220,6 +223,7 @@ impl OwnDeviceFault {
         match self {
             Self::Removed { .. } => "device_removed",
             Self::NotEnrolled => "enrollment_required",
+            Self::StillRegistered => "device_still_registered",
             Self::Unreadable(_) => "device_unreadable",
         }
     }
