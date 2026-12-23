@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::documents::{DocumentRecord, get_document};
 use tearleads_proto::engine::v1::{
     DocumentSecurity, LoadDocumentSummaryRequest, LoadDocumentSummaryResponse,
 };
@@ -85,11 +85,21 @@ impl Device {
         call_ok(&self.host, &mut self.state, method, params)
     }
 
-    /// The peer that this device writes the note with.
-    fn own_peer(&self) -> u64 {
+    fn row(&self) -> DocumentRecord {
         let mut storage = HostStoragePort::new(&self.host);
         let row = get_document(&mut storage, "documents", NOTE).unwrap();
-        let salt = row.expect("the note").peer_salt;
+        row.expect("the note")
+    }
+
+    fn text(&mut self) -> String {
+        let note = json!({ "appKind": "documents", "localId": NOTE });
+        let read = self.call("readDocument", &note);
+        read["text"].as_str().unwrap().to_owned()
+    }
+
+    /// The peer that this device writes the note with.
+    fn own_peer(&self) -> u64 {
+        let salt = self.row().peer_salt;
         let user = Some(USER_ID);
         tearleads_engine::sync::derive_record_peer_id(RUNTIME_SEED, user, NOTE, salt.as_deref())
             .unwrap()
@@ -97,7 +107,7 @@ impl Device {
 
     /// A note that Alice wrote with the peer `peer_id`, signed by her.
     fn update_by_alice(&self, update_id: &str, peer_id: u64) -> Value {
-        let text = note_written_by_peer(peer_id, "Written by somebody else");
+        let text = note_written_by_peer(peer_id, BY_ALICE);
         sign_remote_update(
             &self.host,
             ORG_ID,
@@ -131,6 +141,9 @@ impl Device {
             updates.last().map_or(Value::Null, |it| it["id"].clone());
         change(&mut answer);
         let _ = deliver_http_json(&self.host, &mut self.state, id, 200, &answer);
+        // The last step of a pull stores the hash. One that is refused does not get there.
+        let is_applied = self.row().access_state_hash.is_some();
+        assert!(is_applied, "the pull was refused");
     }
 
     /// Lists the folder, in which the note has the signed state `HASH` of `epoch`.
@@ -177,6 +190,7 @@ impl Device {
     }
 }
 
+const BY_ALICE: &str = "Written by somebody else";
 const FIRST: &str = "77777777-8888-4999-8aaa-bbbbbbbbbbb1";
 const SECOND: &str = "77777777-8888-4999-8aaa-bbbbbbbbbbb2";
 
@@ -206,35 +220,31 @@ fn an_update_with_a_peer_of_its_own_is_no_notice() {
     let mut device = Device::with_shared_note();
     let honest = device.update_by_alice(FIRST, 99_991);
     device.sync(&[honest], |_| {});
+    let text = device.text();
+    assert!(text.contains(BY_ALICE), "{text}");
     assert_eq!(device.security().peer_preemption_count, 0);
 }
 
-/// A note that was only pulled holds the first epoch as a placeholder.
+/// A new row holds the first epoch as a placeholder.
 #[test]
 fn an_access_epoch_is_only_named_with_the_signed_state_it_belongs_to() {
     let mut device = Device::with_shared_note();
-    device.sync(&[], |_| {});
-    let mut storage = HostStoragePort::new(&device.host);
-    let row = get_document(&mut storage, "documents", NOTE)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (row.document_id.as_deref(), row.access_epoch),
-        (Some(DOC_ID), 1)
-    );
-    assert_eq!(row.access_state_hash, None);
+    let row = device.row();
+    assert_eq!((row.access_epoch, row.access_state_hash), (1, None));
     assert_eq!(device.security().access_epoch, None);
 
+    device.sync(&[], |_| {});
+    assert_eq!(device.security().access_epoch, Some(1));
     device.list_folder(3);
     assert_eq!(device.security().access_epoch, Some(3));
 }
 
 #[test]
 fn a_commit_position_is_only_named_if_the_server_keeps_one() {
-    for (mode, expected) in [("untracked", None), ("tracked", Some("0/7"))] {
+    for (mode, sent, expected) in [("untracked", "0/0", None), ("tracked", "0/7", Some("0/7"))] {
         let mut device = Device::with_shared_note();
         device.sync(&[], |answer| {
-            answer["commitLsn"] = json!("0/7");
+            answer["commitLsn"] = json!(sent);
             answer["commitLsnMode"] = json!(mode);
         });
         assert_eq!(
