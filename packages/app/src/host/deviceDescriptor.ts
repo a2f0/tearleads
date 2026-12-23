@@ -19,9 +19,9 @@ import { capacitorNativePlatform } from "./isCapacitor";
 
 /**
  * What this install is, for the descriptor it seals into its user's device
- * chain when it registers, recovers, or asks to be paired. It is a best guess
- * from the build target and the user agent; pairing shows it to the user on
- * the approving device to confirm or correct.
+ * chain when it registers, recovers, asks to be paired, or is added by a
+ * sign-in. It is a best guess from the build target and the user agent; pairing
+ * shows it to the user on the approving device to confirm or correct.
  */
 
 /** Safari, and Chromium without hints, freeze macOS at this version. */

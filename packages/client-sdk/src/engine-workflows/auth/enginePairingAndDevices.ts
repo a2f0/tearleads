@@ -39,6 +39,7 @@ import {
   DEVICE_STILL_REGISTERED_REASON,
   isDeviceStillRegistered,
 } from "./engineDevicePairingStart";
+import { updateEngineDeviceDescriptor } from "./engineDevicesAndTwoFactor";
 import { runRustEngineSeedPhraseRecoveryWith } from "./engineSeedRecoveryOrchestrator";
 
 interface EngineInspectedCandidateBinding {
@@ -273,6 +274,35 @@ export async function inspectEngineDevicePairing(
   }
 }
 
+/**
+ * The engine adds the device with what it reported about itself. A correction by
+ * the approver is written after that, as one from the Devices list is.
+ */
+async function saveCorrectedDescriptor(
+  client: EngineClient,
+  tearleads: Tearleads,
+  { deviceId, reportedDescriptor }: DevicePairingCandidate,
+  descriptor: ApproveDevicePairingOptions["descriptor"],
+): Promise<string | null> {
+  if (
+    descriptor === undefined ||
+    (descriptor?.platform === reportedDescriptor?.platform &&
+      descriptor?.os === reportedDescriptor?.os)
+  ) {
+    return null;
+  }
+  const outcome = await updateEngineDeviceDescriptor(
+    client,
+    tearleads,
+    deviceId,
+    descriptor,
+  );
+  if (outcome.status === "updated") return null;
+  return outcome.status === "not_active"
+    ? "The device is no longer active."
+    : outcome.reason;
+}
+
 export async function approveEngineDevicePairing(
   client: EngineClient,
   tearleads: Tearleads,
@@ -310,11 +340,18 @@ export async function approveEngineDevicePairing(
       userId,
     });
     engineInspectedCandidates.delete(candidate);
+    const descriptorError = await saveCorrectedDescriptor(
+      client,
+      tearleads,
+      candidate,
+      options?.descriptor,
+    );
     return {
       deviceId:
         readNonEmptyString(readRecordField(data, "deviceId")) ??
         candidate.deviceId,
       status: "approved",
+      ...(descriptorError ? { descriptorError } : {}),
     };
   } catch (error: unknown) {
     if (error instanceof EngineRemoteWorkflowError && error.status === 404) {

@@ -27,6 +27,7 @@ import {
 import type { CreateNetworkStatusFn } from "../../host/AppHostConfig";
 import { getApiRequestMetrics } from "../api/apiRequestMetrics";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
+import { useDetectDeviceDescriptor } from "../host/useDetectDeviceDescriptor";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { LOCAL_BLOB_STORE_SCOPE_NAMESPACE } from "../local-keyring/localKeyringScopes";
 import { useLog } from "../logging/LogProvider";
@@ -293,6 +294,7 @@ function useRegisterContextCallback<T>(
 
 export function TearleadsProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
+  const detectDeviceDescriptor = useDetectDeviceDescriptor();
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
   const { syncEnabled } = useSyncMode();
@@ -314,6 +316,7 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
         hostConfig.localIdentityNamespace,
       ),
       blobStoreFactory,
+      detectDeviceDescriptor,
       documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
       loadDocumentFinalVoidUpdateIds: (documentId) =>
         documentFinalVoidUpdateIdsLoaderRef.current?.(documentId) ??
