@@ -1,6 +1,8 @@
 //! A folder that a listing has hidden a document in is never the first to show it.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::path::Path;
+
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
 use tearleads_client::repos::containers::{delete_containers_cascade, upsert_container};
 use tearleads_client::repos::documents::{
@@ -120,20 +122,26 @@ fn a_document_that_every_folder_hides_has_no_first_folder() {
 }
 
 /// The head could not be read once. The tombstone stays for as long as something waits
-/// for the next answer.
+/// for the next answer. One that hides the note stays only for a move, which has taken the
+/// link and may give it back.
 #[test]
 fn a_tombstone_without_its_link_stays_while_something_waits_for_the_head() {
     let settled = LocalIntentHold::Held {
         kind: PLACEMENT_RECONCILED_HOLD_KIND.to_owned(),
         since: NOW.to_owned(),
     };
+    let waits = || Some(LocalIntentHold::None);
     let cases = [
-        ("nothing", "v2", None, 1),
-        ("the first read", "", None, 0),
-        ("a refused move", "v2", Some(LocalIntentHold::None), 0),
-        ("a move that is settled", "v2", Some(settled), 1),
+        ("nothing", "v2", None, (false, 1), 1),
+        ("its own read", "v2", None, (false, 0), 0),
+        ("the first read", "", None, (false, 1), 0),
+        ("a refused move", "v2", waits(), (false, 1), 0),
+        ("a move that is settled", "v2", Some(settled), (false, 1), 1),
+        ("its own read, hidden", "v2", None, (true, 0), 1),
+        ("the first read, hidden", "", None, (true, 1), 1),
+        ("a move, hidden", "v2", waits(), (true, 1), 0),
     ];
-    for (what, version, own_move, pruned) in cases {
+    for (what, version, own_move, (hidden, attempts), pruned) in cases {
         let mut conn = hidden_in_one(&["c-2"], NOW);
         let folder = sample_container(HIDDEN, None, "admin", true);
         upsert_container(&mut conn, &folder).unwrap();
@@ -147,8 +155,8 @@ fn a_tombstone_without_its_link_stays_while_something_waits_for_the_head() {
             document_id: DOC.to_owned(),
             container_id: HIDDEN.to_owned(),
             tombstoned_at: NOW.to_owned(),
-            attempts: 1,
-            hidden: false,
+            attempts,
+            hidden,
             updated_at: NOW.to_owned(),
         };
         save_tombstone_hold(&mut conn, &hold).unwrap();
@@ -177,4 +185,64 @@ fn a_claim_hides_no_folder() {
     assert_eq!(shown, [(); 2].map(|()| Some(HIDDEN.to_owned())));
     let folders = list_shown_document_container_links(&mut conn, DOC).unwrap();
     assert_eq!(folders, ["c-0", HIDDEN]);
+}
+
+/// How often each file names the table with the links, hidden ones included. A new
+/// query has to choose: `shown_links_sql` if it is about what the user sees or agrees to,
+/// and this list if it is about rights, or keeps the rows themselves.
+const NAMES_ALL_LINKS: [(&str, usize); 27] = [
+    ("tearleads-cli/src/online_sync_refusals.rs", 2),
+    ("tearleads-client/src/repos/container_access.rs", 1),
+    ("tearleads-client/src/repos/container_access_docs.rs", 5),
+    ("tearleads-client/src/repos/container_hierarchy.rs", 2),
+    ("tearleads-client/src/repos/container_organization.rs", 1),
+    ("tearleads-client/src/repos/containers_removal.rs", 2),
+    ("tearleads-client/src/repos/document_discovery_heads.rs", 1),
+    ("tearleads-client/src/repos/document_projections.rs", 7),
+    ("tearleads-client/src/repos/documents.rs", 3),
+    ("tearleads-client/src/repos/intent_ops.rs", 1),
+    ("tearleads-client/src/repos/refuted_container_roles.rs", 3),
+    ("tearleads-client/src/repos/tombstone_holds.rs", 3),
+    ("tearleads-client/src/repos/typed_places.rs", 1),
+    ("tearleads-client/src/repos/waiting_moves.rs", 2),
+    ("tearleads-engine-wasm/src/sync_intent_documents.rs", 1),
+    ("tearleads-engine-wasm/src/sync_workflow_codec.rs", 1),
+    ("tearleads-engine/src/backup/anchors_reconcile.rs", 1),
+    ("tearleads-engine/src/editing/document_relink.rs", 1),
+    ("tearleads-engine/src/editing/document_relink_intent.rs", 1),
+    ("tearleads-engine/src/editing/recovery_folders.rs", 1),
+    ("tearleads-engine/src/sync/coordinator_restorations.rs", 1),
+    ("tearleads-engine/src/sync/executor_doc_adopt.rs", 1),
+    ("tearleads-engine/src/sync/executor_doc_adopt_cleanup.rs", 1),
+    ("tearleads-engine/src/sync/executor_doc_adopt_move.rs", 2),
+    ("tearleads-engine/src/sync/local_root_reconcile_fold.rs", 4),
+    ("tearleads-engine/src/sync/remote_reset_clear.rs", 2),
+    ("tearleads-engine/src/sync/remote_reset_scope.rs", 1),
+];
+
+#[test]
+fn a_new_query_for_links_has_to_say_whether_it_wants_the_hidden_ones() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut found = Vec::new();
+    let mut folders = vec![crates.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.strip_prefix(crates).unwrap().to_str().unwrap();
+            let left_out = ["/test", "_test", "/schema", "/seed", "/target"];
+            if left_out.iter().any(|part| name.contains(part)) {
+                continue;
+            }
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|end| end == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let times = text.matches("document_container_projection").count();
+                found.extend((times > 0).then(|| (name.to_owned(), times)));
+            }
+        }
+    }
+    found.sort();
+    let expected = NAMES_ALL_LINKS.map(|(name, times)| (name.to_owned(), times));
+    assert_eq!(found, expected);
 }

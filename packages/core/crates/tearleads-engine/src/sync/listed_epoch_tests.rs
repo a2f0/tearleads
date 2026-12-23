@@ -143,7 +143,9 @@ fn a_peers_move_after_several_key_renewals_reaches_the_new_folder() {
         ["shared"]
     );
     let next = head(4, 3, &["archive"]);
-    settle_document_by_verified_head(&mut db, "documents", "loc-1", "doc-1", &next, NOW).unwrap();
+    let is_settled =
+        settle_document_by_verified_head(&mut db, "documents", "loc-1", "doc-1", &next, NOW);
+    assert!(is_settled.unwrap());
     assert_eq!(
         list_document_container_links(&mut db, "doc-1").unwrap(),
         ["archive"]

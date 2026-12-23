@@ -52,6 +52,12 @@ impl ContainerDocumentTombstoneHold {
     pub const fn is_claim(&self) -> bool {
         self.tombstoned_at.is_empty()
     }
+
+    /// Whether the document is not shown in this container, if it is linked to it.
+    #[must_use]
+    pub const fn hides_link(&self) -> bool {
+        self.hidden && !self.is_claim()
+    }
 }
 
 fn parse_hold_row(row: &SqlRow) -> Result<ContainerDocumentTombstoneHold, RepoError> {
@@ -229,9 +235,10 @@ pub fn delete_tombstone_holds_of_document<S: StoragePort + ?Sized>(
 
 /// Deletes the holds of placements that are gone, for example because the
 /// document was purged or its folder removed. A claim has no link to go with, so it
-/// goes with the document or the folder itself. So does a tombstone that hides nothing
-/// while something waits for its answer: a head on the way may still name the folder, a
-/// refused move goes back to where a head says, and a first read shows the document.
+/// goes with the document or the folder itself. So does a tombstone while a move of this
+/// device took the link: a move that is refused or taken back brings it back. And so does
+/// one that hides nothing while something else waits for its answer: a head on the way may
+/// still name the folder, and a first read shows the document.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -249,11 +256,12 @@ pub fn prune_unlinked_tombstone_holds<S: StoragePort + ?Sized>(
                    SELECT 1 FROM "documents" doc
                    WHERE doc.document_id = {TABLE}.document_id
                      AND ({TABLE}.tombstoned_at = '' OR ({TABLE}.hidden = 0
-                       AND ({TABLE}.attempts = 0 OR doc.snapshot_end_version = '' OR EXISTS (
+                         AND ({TABLE}.attempts = 0 OR doc.snapshot_end_version = ''))
+                       OR EXISTS (
                          SELECT 1 FROM "local_intents" move
                          WHERE move.lane = 'document.placement'
                            AND move.subject_id = {TABLE}.document_id
-                           AND COALESCE(move.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}')))))
+                           AND COALESCE(move.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}')))
                  AND EXISTS (SELECT 1 FROM "containers" folder
                              WHERE folder.id = {TABLE}.container_id))"#
         ),

@@ -1,17 +1,22 @@
 //! What a verified head decides, and what an own change of the folders stores.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::Cell;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
 use tearleads_client::repos::documents::{
-    replace_document_container_links, update_document_projection_container,
+    delete_document_local_records, replace_document_container_links,
+    update_document_projection_container,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::evidence::PlacementEvidence::{Claimed, Disputed, Hidden};
 use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, list_into, shown};
 use super::store_own_link_set;
 
+use crate::editing::{RelinkDocumentInput, relink_document};
 use crate::sync::SyncError;
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
 use crate::sync::document_link_set_helpers::persist_link_set_local_ack;
@@ -36,6 +41,42 @@ fn verified(device: &mut Device, note: &Note) -> Vec<String> {
         .into_iter()
         .map(|head| head.manifest_hash)
         .collect()
+}
+
+/// The user deletes the note, or moves it, while its head is on the way to the lane. That
+/// head decides nothing then, and is not one to go on with.
+#[test]
+fn a_head_that_decides_nothing_is_not_reported_as_settled() {
+    let waits = [(HOME.to_owned(), Hidden { attempts: 0 })];
+    for (is_deleted, expected) in [(true, &[][..]), (false, &waits)] {
+        let mut device = Device::new();
+        let note = device.note("doc-1");
+        let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
+        let steps = Cell::new(0);
+        let run = device.run_beside(&StringSet::new(), 0, heads_of(&[&note]), |db, _| {
+            steps.set(steps.get() + 1);
+            if steps.get() == 2 && is_deleted {
+                assert!(delete_document_local_records(db, "documents", &note.local_id).unwrap());
+            } else if steps.get() == 2 {
+                let input = RelinkDocumentInput {
+                    local_id: Some(&note.local_id),
+                    document_id: Some(&note.id),
+                    target_container_id: Some(OTHER),
+                    source_container_id: None,
+                    add_container_ids: &[],
+                    remove_container_ids: &[],
+                    replace_linked_containers: false,
+                    now_iso: &after(0),
+                };
+                let _ = relink_document(db, &mut SplitMixRng(3), &input).unwrap();
+            }
+        });
+        assert_eq!(run.asked(), [["doc-1"]]);
+        assert_eq!(run.outcome().settled_document_ids, NONE);
+        let kept = device.lane.cached_verified_doc_projection(&note.id);
+        assert!(kept.is_none(), "{is_deleted}");
+        assert_eq!(device.evidence(&note), expected);
+    }
 }
 
 #[test]

@@ -5,8 +5,8 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, get_document_projection, list_document_container_links,
-    replace_document_container_links, upsert_document_projection,
+    DocumentProjectionRecord, delete_document_projection, get_document_projection,
+    list_document_container_links, replace_document_container_links, upsert_document_projection,
 };
 use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, list_shown_document_container_links, save_tombstone_hold,
@@ -389,32 +389,40 @@ fn a_new_session_asks_for_a_head_that_the_last_one_did_not_get() {
 /// have left meanwhile.
 #[test]
 fn a_save_does_not_move_a_synced_note() {
-    let mut device = Device::with_notes(1);
-    let id = device.heads[0].0.clone();
-    let mut storage = HostStoragePort::new(&device.host);
-    let summary = DocumentProjectionRecord {
-        local_id: "note-00".to_owned(),
-        document_id: Some(id.clone()),
-        container_id: Some(NEXT.to_owned()),
-        organization_id: Some(ORG_ID.to_owned()),
-        document_kind: "note".to_owned(),
-        icon: None,
-        title: String::new(),
-        updated_at: SINCE.to_owned(),
-    };
-    upsert_document_projection(&mut storage, &summary, "", None).unwrap();
-    replace_document_container_links(&mut storage, &id, &[NEXT], SINCE).unwrap();
-    let note = json!({
-        "localId": "note-00", "documentId": id, "containerId": HOME, "organizationId": ORG_ID,
-        "documentKind": "note", "text": "later", "runtimePeerSeed": live::RUNTIME_SEED,
-    });
-    let _ = call_ok(&device.host, &mut device.state, "saveDocument", &note);
-    let mut storage = HostStoragePort::new(&device.host);
-    let saved = get_document_projection(&mut storage, "note-00").unwrap();
-    assert_eq!(saved.unwrap().container_id.as_deref(), Some(NEXT));
-    // Such a row names the document by the device's own ID, so no head corrects it.
-    let of_its_own = list_document_container_links(&mut storage, "note-00").unwrap();
-    assert_eq!(of_its_own, [] as [String; 0]);
+    // Also if this device has not stored yet what the note looks like.
+    for is_stored in [true, false] {
+        let mut device = Device::with_notes(1);
+        let id = device.heads[0].0.clone();
+        let mut storage = HostStoragePort::new(&device.host);
+        let summary = DocumentProjectionRecord {
+            local_id: "note-00".to_owned(),
+            document_id: Some(id.clone()),
+            container_id: Some(NEXT.to_owned()),
+            organization_id: Some(ORG_ID.to_owned()),
+            document_kind: "note".to_owned(),
+            icon: None,
+            title: String::new(),
+            updated_at: SINCE.to_owned(),
+        };
+        if is_stored {
+            upsert_document_projection(&mut storage, &summary, "", None).unwrap();
+        } else {
+            delete_document_projection(&mut storage, "note-00").unwrap();
+        }
+        replace_document_container_links(&mut storage, &id, &[NEXT], SINCE).unwrap();
+        let note = json!({
+            "localId": "note-00", "documentId": id, "containerId": HOME, "text": "later",
+            "organizationId": ORG_ID, "documentKind": "note", "runtimePeerSeed": live::RUNTIME_SEED,
+        });
+        let _ = call_ok(&device.host, &mut device.state, "saveDocument", &note);
+        let mut storage = HostStoragePort::new(&device.host);
+        let saved = get_document_projection(&mut storage, "note-00").unwrap();
+        let folder = saved.unwrap().container_id;
+        assert_eq!(folder.as_deref(), Some(NEXT), "{is_stored}");
+        // Such a row names the document by the device's own ID, so no head corrects it.
+        let of_its_own = list_document_container_links(&mut storage, "note-00").unwrap();
+        assert_eq!(of_its_own, [] as [String; 0]);
+    }
 }
 
 #[test]

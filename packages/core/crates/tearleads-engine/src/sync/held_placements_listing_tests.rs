@@ -2,18 +2,23 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
-use tearleads_client::repos::containers::quarantine_containers_discovery;
+use tearleads_client::repos::containers::{
+    clear_container_tombstone_if_generation, get_container_tombstone,
+    quarantine_containers_discovery,
+};
 use tearleads_client::repos::documents::{
     delete_document_local_records, find_document_by_server_id, replace_document_container_links,
 };
 use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 
 use super::asks_when_opened;
+use super::evidence::MAX_REFUSED_HEAD_READS;
 use super::evidence::PlacementEvidence::{Claimed, Disputed, Hidden};
 use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, refuses, shown};
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
 use crate::sync::executor_doc_adopt_tests::park_move_as_denied;
 use crate::sync::step_projection_checkpoints::advance_document_manifest_checkpoint;
+use crate::test_support::seed_container;
 
 /// The epoch, the hash and the access level that the device has for the note.
 fn state(device: &mut Device, note: &Note) -> (i64, Option<String>, String) {
@@ -94,6 +99,11 @@ fn a_tombstone_hides_a_note_in_one_of_its_folders() {
         let listed = device.list(HOME, &[], &[note.tombstone(HOME, minutes)]);
         assert_eq!(listed.unplaced_document_ids, NONE);
     }
+    // Nor is a newer row of the folder that still shows the note an answer to it.
+    let mut row = note.row(note.head());
+    row.updated_at = after(2);
+    let _ = device.list(OTHER, &[row], &[]);
+    assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
 }
 
 #[test]
@@ -210,6 +220,44 @@ fn a_note_that_lost_a_link_together_with_the_folder_gets_it_back() {
     assert_eq!(run.asked(), [["doc-1"]]);
     assert_eq!(device.evidence(&note), []);
     assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
+}
+
+/// No head could be read, and then the folder went with its links. The tombstone asks for
+/// nothing any more, and must not keep the note away once the folder is back.
+#[test]
+fn a_tombstone_from_before_the_folder_was_lost_does_not_count_once_it_is_back() {
+    let mut device = Device::new();
+    let note = device.note_in_both("doc-1");
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
+    let mut minutes = 1;
+    for _ in 0..MAX_REFUSED_HEAD_READS {
+        let _ = device.run(minutes, refuses(403));
+        minutes += 40 * 60;
+    }
+    let used_up = |attempts| [(HOME.to_owned(), Hidden { attempts })];
+    let of_no_link = used_up(MAX_REFUSED_HEAD_READS);
+    assert_eq!(device.evidence(&note), of_no_link);
+    let at = after(2);
+    let db = &mut device.world.db;
+    let lost = quarantine_containers_discovery(db, &[(HOME, &at)]).unwrap();
+    assert_eq!(lost, [HOME]);
+    assert_eq!(device.evidence(&note), of_no_link);
+
+    let organization_id = device.world.alice.author.organization_id.clone();
+    let db = &mut device.world.db;
+    let lost = get_container_tombstone(db, HOME).unwrap().unwrap();
+    assert!(clear_container_tombstone_if_generation(db, HOME, lost.generation).unwrap());
+    seed_container(db, HOME, &organization_id, None, true);
+    let mut row = note.row(note.head());
+    row.updated_at = after(3);
+    let listed = device.list(HOME, &[row], &[]);
+    assert_eq!(listed.unplaced_document_ids, ["doc-1"]);
+    let claim = Claimed { attempts: 0 };
+    assert_eq!(device.evidence(&note), [(HOME.to_owned(), claim)]);
+    let run = device.run(minutes, heads_of(&[&note]));
+    assert_eq!(run.asked(), [["doc-1"]]);
+    assert_eq!(device.links(&note), [OTHER, HOME]);
+    assert_eq!(device.evidence(&note), []);
 }
 
 #[test]

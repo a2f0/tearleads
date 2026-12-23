@@ -5,6 +5,8 @@
 //! the signed head and the signed folder path decide whether it still holds,
 //! and whether the folder shown as the Trash is one.
 
+use std::sync::OnceLock;
+
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
@@ -43,6 +45,9 @@ pub struct ExpectedPurgePlacement {
     root: Option<(String, Option<String>)>,
     /// The Trash that the selection is in.
     trash_id: Option<String>,
+    /// How many requests a purge of one document had sent when it was let go. The
+    /// workflow starts over after every answer, and must not stop then any more.
+    let_go_at: OnceLock<usize>,
 }
 
 /// A document's signed links, split by [`ExpectedPurgePlacement`].
@@ -86,6 +91,7 @@ impl ExpectedPurgePlacement {
             folders,
             root: Some((root.id.clone(), root.parent_id.clone())),
             trash_id: enclosing_trash(storage, &root.id)?,
+            let_go_at: OnceLock::new(),
         })
     }
 
@@ -100,10 +106,12 @@ impl ExpectedPurgePlacement {
             folders,
             root: Some((root_id, parent_id)),
             trash_id,
+            let_go_at: OnceLock::new(),
         }
     }
 
-    /// One document, in the folders where this device shows it.
+    /// One document, in the folders where this device shows it. The first folder is
+    /// never one that hides it, so one in Recovery is expected nowhere, and stays.
     ///
     /// # Errors
     /// Returns [`RepoError`] on SQLite failure.
@@ -132,7 +140,26 @@ impl ExpectedPurgePlacement {
             folders,
             root: None,
             trash_id,
+            let_go_at: OnceLock::new(),
         })
+    }
+
+    /// The same place for one document, or none if this device shows it in no expected
+    /// folder or in another one by now, when `requests` requests were sent: the user or a
+    /// listing can have taken it out while the server answered.
+    pub(super) fn of_document_at<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        (requests, local_id, document_id): (usize, &str, &str),
+    ) -> Result<Self, RepoError> {
+        if self.let_go_at.get() != Some(&requests) {
+            let now = Self::document(storage, local_id, document_id)?.folders;
+            if now.is_empty() || !now.iter().all(|folder| self.folders.contains(folder)) {
+                return Ok(self.narrowed_to(StringSet::new()));
+            }
+            let _ = self.let_go_at.set(requests);
+        }
+        Ok(self.clone())
     }
 
     pub(super) const fn folders(&self) -> &StringSet {

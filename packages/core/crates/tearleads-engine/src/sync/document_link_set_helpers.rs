@@ -475,7 +475,8 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                         .map_or_else(String::new, |doc| doc.local_id),
                 };
                 store_links_of_head(tx, &local_id, &intent.subject_id, head, now_iso)?;
-                decide_places_by_head(tx, &local_id, &intent.subject_id, head, now_iso)?;
+                let subject = &intent.subject_id;
+                let _ = decide_places_by_head(tx, &local_id, subject, head, now_iso)?;
             } else if !already_refuted {
                 request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso)?;
             }

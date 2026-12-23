@@ -361,7 +361,8 @@ pub(crate) fn read_document_head(
     let (local_id, now) = (row.unwrap().local_id, "2026-06-01T00:00:00.000Z");
     let known = list_tombstone_holds_of_document(db, document_id).unwrap();
     note_known_holds(&mut head, &known);
-    settle_document_by_verified_head(db, app_kind, &local_id, document_id, &head, now).unwrap();
+    let id = document_id;
+    let _ = settle_document_by_verified_head(db, app_kind, &local_id, id, &head, now).unwrap();
 }
 
 /// Registration has just signed the root, so this device trusts it at once.

@@ -22,7 +22,8 @@ use super::evidence::MAX_REFUSED_HEAD_READS;
 use super::known::note_known_holds;
 use super::places::wait_for_next_read_ms;
 use super::settle::{
-    count_refused_read, make_way_for_own_move, settle_document_by_verified_head, waits_for_own_move,
+    count_refused_read, make_way_for_waiting_move, settle_document_by_verified_head,
+    waits_for_own_move,
 };
 use crate::sync::SyncError;
 use crate::sync::container_restorations::container_restore_answer::{
@@ -190,7 +191,7 @@ impl HeldPlacementStep {
                 continue;
             };
             if waits_for_own_move(deps.storage, &hold.document_id)? {
-                make_way_for_own_move(deps.storage, &hold.document_id, deps.env.now_iso)?;
+                make_way_for_waiting_move(deps.storage, &hold.document_id, deps.env.now_iso)?;
             } else if was_never_read(&doc) {
                 // That read is owed already, and decides the hold as well.
             } else if self.is_paused(deps.storage, &doc.local_id, &hold)? {
@@ -325,7 +326,7 @@ impl HeldPlacementStep {
         // Whatever the clock says: it may have been set back since they were stored.
         note_known_holds(&mut projection, &head.holds);
         let app_kind = deps.exec.default_app_kind();
-        settle_document_by_verified_head(
+        let is_settled = settle_document_by_verified_head(
             deps.storage,
             app_kind,
             &head.local_id,
@@ -333,6 +334,10 @@ impl HeldPlacementStep {
             &projection,
             deps.env.now_iso,
         )?;
+        // The user has deleted or moved the note meanwhile, or a newer head was verified.
+        if !is_settled {
+            return Ok(());
+        }
         // A hold that is still the same was not decided, for example because the head
         // names no folder at all. It would otherwise be due again at once, for ever.
         count_refused_read(deps.storage, &head.holds, deps.env.now_iso)?;

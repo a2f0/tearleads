@@ -167,7 +167,7 @@ impl DocumentSyncStepMachine {
         recorded_failure: Option<(&str, &str)>,
     ) -> Result<(), SyncError> {
         let proj = self.current_projection()?;
-        settle_document_by_verified_head(
+        let _ = settle_document_by_verified_head(
             deps.storage,
             &self.app_kind,
             &self.local_id,

@@ -205,9 +205,10 @@ impl DefaultSyncLaneExecutor {
     }
 
     /// Reads the document's verified head and, only if it is still where it is
-    /// `expected`, signs and submits `POST /documents/{document_id}/purge` and
-    /// commits the returned terminal purge proof in SQLite. A note that is held for
-    /// somebody else's document is freed from it and kept.
+    /// `expected` and still shown there, signs and submits
+    /// `POST /documents/{document_id}/purge` and commits the returned terminal purge
+    /// proof in SQLite. A note that is held for somebody else's document is freed from
+    /// it and kept.
     ///
     /// # Errors
     /// Returns [`SyncError`] on projection verification, HTTP, signature, or SQLite failure.
@@ -241,6 +242,8 @@ impl DefaultSyncLaneExecutor {
         if is_freed_before_purge(self, storage, rng, client, note, &head, now_iso)? {
             return Ok(DocumentPurgeOutcome::Kept);
         }
+        let shown_now = (client.requests_sent(), local_id, document_id);
+        let expected = expected.of_document_at(storage, shown_now)?;
         submit_and_commit_document_purge(
             self,
             storage,
@@ -250,7 +253,7 @@ impl DefaultSyncLaneExecutor {
             local_id,
             document_id,
             &head,
-            expected,
+            &expected,
             now_iso,
         )
     }

@@ -209,7 +209,8 @@ pub(super) fn show_where_head_names<S: StoragePort + ?Sized>(
             return Ok(());
         }
         store_links_of_head(tx, local_id, document_id, doc_projection, now_iso)?;
-        decide_places_by_head(tx, local_id, document_id, doc_projection, now_iso)
+        let _ = decide_places_by_head(tx, local_id, document_id, doc_projection, now_iso)?;
+        Ok(())
     })
 }
 

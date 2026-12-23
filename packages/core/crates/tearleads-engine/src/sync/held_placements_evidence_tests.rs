@@ -74,8 +74,12 @@ fn only_a_verified_head_removes_a_placement() {
     let listed = after(Event::ListedAgain);
     assert_eq!(listed, [Linked, Linked, Linked, claim, claim]);
     let refuted = Disputed { attempts: 3 };
-    let moved = after(Event::MovedByUser);
+    let moved = after(Event::MovedByUser { is_chosen: true });
     assert_eq!(moved, [Linked, waits, refuted, Removed, Removed]);
+    // The folder still hides the note, and its head may be asked for again.
+    let moved = after(Event::MovedByUser { is_chosen: false });
+    let hidden = Hidden { attempts: 0 };
+    assert_eq!(moved, [Linked, hidden, refuted, Removed, Removed]);
 }
 
 #[test]

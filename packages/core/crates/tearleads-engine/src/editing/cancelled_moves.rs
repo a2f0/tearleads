@@ -28,7 +28,7 @@ use super::EditingError;
 use super::document_relink::RelinkDocumentResult;
 use super::document_relink_intent::{
     ParkedPlacementState, classify_parked_placement_state, fallback_primary_container,
-    is_replayable_placement_intent, load_relink_doc_and_links, write_relink_projections,
+    is_replayable_placement_intent, load_placed_document, write_relink_projections,
 };
 
 /// Whether the user has cancelled this move, so that only a read is left to do.
@@ -123,7 +123,8 @@ fn validate_cancel_restored_state<S: StoragePort + ?Sized>(
 
 /// Pure cancel for `relink_document`. Dismisses a `Reconciled` parked intent.
 /// Any other is queued as cancelled, with the document back in the folders where
-/// the server is known to have had it, until a read shows where it is.
+/// the server is known to have had it, until a read shows where it is. One that the
+/// user has moved out of Recovery is back there, as nothing else shows it.
 pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
     rng: &mut R,
@@ -131,13 +132,14 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: R
     document_id: Option<&str>,
     now_iso: &str,
 ) -> Result<RelinkDocumentResult, EditingError> {
-    let (doc_row, proj, current_links) = load_relink_doc_and_links(storage, local_id, document_id)?;
-    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
+    let placed = load_placed_document(storage, local_id, document_id)?;
+    let existing_primary = placed.primary();
+    let current_links = placed.links();
     let mut result = RelinkDocumentResult {
-        local_id: doc_row.local_id,
-        document_id: doc_row.document_id,
-        primary_container_id: fallback_primary_container(None, existing_primary, &current_links),
-        linked_container_ids: current_links.iter().cloned().collect(),
+        local_id: placed.row.local_id.clone(),
+        document_id: placed.row.document_id.clone(),
+        primary_container_id: fallback_primary_container(None, existing_primary, &placed.shown),
+        linked_container_ids: placed.shown.iter().cloned().collect(),
         changed: false,
         intent_enqueued: false,
     };
@@ -146,7 +148,7 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: R
     };
 
     let next_id = random_uuid_v4(rng)?;
-    let expected_org = proj.as_ref().and_then(|p| p.organization_id.as_deref());
+    let expected_org = placed.organization_id();
     let mut inner_err: Option<EditingError> = None;
     let sp = run_in_savepoint(storage, "cancel_document_placement", |tx| {
         let Some(prev) = get_local_intent(tx, LocalIntentLane::DocumentPlacement, &server_doc_id)?
@@ -197,15 +199,14 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: R
             existing_primary,
             &restored,
         );
-        let links: Vec<String> = restored.into_iter().collect();
-        let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
-        write_relink_projections(
+        let shown = write_relink_projections(
             tx,
             &result.local_id,
             Some(&server_doc_id),
             &primary,
             expected_org,
-            &link_refs,
+            &restored,
+            &StringSet::new(),
             now_iso,
         )?;
         replace_intent_link_targets(tx, &prev.id, &next_id, &targets)?;
@@ -216,13 +217,13 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized, R: R
         };
         let cancelled = LocalIntentRecord {
             intent_type,
-            target_container_id: primary.clone(),
+            target_container_id: primary,
             source_container_id: None,
             ..prev
         };
         queue_as_cancelled(tx, next_id.clone(), cancelled, now_iso)?;
         let _ = recompute_documents_effective_access_for_server_ids(tx, &[&server_doc_id])?;
-        (result.primary_container_id, result.linked_container_ids) = (primary, links);
+        (result.primary_container_id, result.linked_container_ids) = (shown.primary, shown.folders);
         (result.changed, result.intent_enqueued) = (true, true);
         Ok(())
     });

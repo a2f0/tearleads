@@ -337,10 +337,13 @@ fn a_note_that_the_user_moves_meanwhile_is_not_read() {
     assert_eq!(run.asked(), [] as [Vec<String>; 0]);
     assert_eq!(run.outcome().next_due_in_ms, Some(15 * MINUTE_MS));
     assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
-    // The folder that the user has left still lists the note.
-    let listed = device.list(HOME, &[note.row(note.head())], &[]);
-    assert_eq!(listed.unplaced_document_ids, NONE);
-    assert_eq!(device.evidence(&note), []);
+    // The folder that the user has left still lists the note, which ends the tombstone.
+    // Once more, and it is one that could claim the note, but the move decides alone.
+    for _ in 0..2 {
+        let listed = device.list(HOME, &[note.row(note.head())], &[]);
+        assert_eq!(listed.unplaced_document_ids, NONE);
+        assert_eq!(device.evidence(&note), []);
+    }
 }
 
 #[test]

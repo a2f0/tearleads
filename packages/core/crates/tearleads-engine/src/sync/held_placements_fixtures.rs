@@ -218,7 +218,7 @@ impl Device {
         let known = list_tombstone_holds_of_document(db, &note.id).unwrap();
         note_known_holds(&mut head, &known);
         let (local, id) = (&note.local_id, &note.id);
-        settle_document_by_verified_head(db, KIND, local, id, &head, &now).unwrap();
+        let _ = settle_document_by_verified_head(db, KIND, local, id, &head, &now).unwrap();
     }
 
     /// Alice's other device puts the note into `folder`, or takes it out.

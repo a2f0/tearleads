@@ -123,25 +123,25 @@ struct SavePlace<'a> {
     organization_id: Option<String>,
 }
 
-/// A save says where a document is that only this device has. Once it is synced, its
-/// signed head does, or a move that the user has made. The page may still show the
-/// folder that it has left.
+/// A save says where a document is that only this device has. Once it has a `server_id`,
+/// its signed head does, or a move that the user has made. The page may still show the
+/// folder that it has left. One that is shown nowhere yet waits for its head.
 fn resolve_save_place<'a, H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
-    is_synced: bool,
+    server_id: Option<&str>,
     container_id: Option<&'a str>,
     fallback_org_id: Option<&str>,
 ) -> Result<SavePlace<'a>, (&'static str, String)> {
     let links =
         list_document_container_links(storage, local_id).map_err(crate::cmd_errors::repo_err)?;
     let stored = get_document_projection(storage, local_id).map_err(crate::cmd_errors::repo_err)?;
-    let placed = stored.as_ref().filter(|_| is_synced);
-    let container_id = container_id.filter(|_| placed.is_none());
+    let placed = stored.as_ref().filter(|_| server_id.is_some());
+    let container_id = container_id.filter(|_| server_id.is_none());
     let primary = match (container_id, placed) {
         (Some(chosen), _) => Some(chosen.to_owned()),
         (None, Some(placed)) => placed.container_id.clone(),
-        (None, None) => list_shown_document_container_links(storage, local_id)
+        (None, None) => list_shown_document_container_links(storage, server_id.unwrap_or(local_id))
             .map_err(crate::cmd_errors::repo_err)?
             .into_iter()
             .next(),
@@ -280,9 +280,7 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     let place = resolve_save_place(
         &mut storage,
         input.local_id,
-        existing
-            .as_ref()
-            .is_some_and(|doc| doc.document_id.is_some()),
+        existing.as_ref().and_then(|doc| doc.document_id.as_deref()),
         input.container_id,
         input.organization_id,
     )?;

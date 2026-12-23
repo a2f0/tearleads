@@ -23,6 +23,9 @@ use crate::tests_remote_purge_placement::{
     HOME, SIGNED_TRASH, engine_with_trash_tree, run_purge, serving, signed_with,
 };
 
+#[path = "tests_remote_purge_hidden.rs"]
+mod hidden;
+
 /// The user moves `folder` to `target`, which is not sent yet.
 pub(crate) fn move_folder_here(
     host: &NativeCallbackHost,

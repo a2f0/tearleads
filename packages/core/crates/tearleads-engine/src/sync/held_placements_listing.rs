@@ -107,7 +107,9 @@ fn is_linked<S: StoragePort + ?Sized>(
 /// not older than a tombstone shows the note in the folder again.
 ///
 /// A folder that this device lost took its links along, without a head. Now that it
-/// is back, the head says which of the listed notes are in it.
+/// is back, the head says which of the listed notes are in it. A tombstone from before
+/// that went with the link, even if its row is still here. One that a move of the user
+/// has taken the link from still counts.
 pub(in crate::sync) fn show_listed_placement<S: StoragePort + ?Sized>(
     tx: &mut S,
     container_id: &str,
@@ -123,13 +125,14 @@ pub(in crate::sync) fn show_listed_placement<S: StoragePort + ?Sized>(
         }
         return Ok(false);
     }
+    let is_linked = is_linked(tx, &item.id, container_id)?;
     let hold = match hold_in_folder(tx, &item.id, container_id)? {
         Some(hold) if iso_timestamp_is_strictly_newer(&hold.tombstoned_at, &item.updated_at) => {
             return Ok(false);
         }
-        Some(hold) => hold,
-        None if is_linked(tx, &item.id, container_id)? => return Ok(false),
-        None => ContainerDocumentTombstoneHold {
+        Some(hold) if is_linked || hold.is_claim() || !has_no_move => hold,
+        None if is_linked => return Ok(false),
+        _ => ContainerDocumentTombstoneHold {
             document_id: item.id.clone(),
             container_id: container_id.to_owned(),
             tombstoned_at: String::new(),

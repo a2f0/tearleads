@@ -142,15 +142,19 @@ the head once more. A refused read does not end this: the tombstone stays for as
 long as the first read or the refused move waits, also without a link to its
 folder.
 
-When the user moves a document that a folder hides, no folder hides it any longer,
-but the tombstones stay in the same way. If the server refuses the move, the
-document goes back to the folders of the verified head, and the lane reads the
-next one right after that. If the server takes the move, the next head ends them.
+When the user moves a document out of Recovery, the move also takes it out of the
+folders that hide it here, because its head may still name them. It is then in the
+target alone. A folder that is only added leaves the others as they are, also the
+hidden ones, whose tombstones wait until the change is settled. If the user takes
+the change back, or the server refuses it, the document is where it was before,
+and the lane reads the next head right after that. Only a folder that the user
+chooses stops hiding the document at once.
 
 A document that is listed in a folder without a link waits in the same table and
 is read in the same way, with an empty `tombstoned_at`. Until the head names the
 folder, it is neither shown there nor linked. Such a row hides no link: any
-current head answers it, also the one of the device's own change.
+current head answers it, also the one of the device's own change. It replaces a
+tombstone that is left from a link that is gone, for example with its folder.
 
 After the eighth read that settles nothing, the device stops asking. It asks
 again when a listing names the document, and when the user opens it while it is
@@ -176,6 +180,30 @@ page still shows.
 
 What this costs is in
 [notes that leave a folder](../../sync/request-budgets/notes-that-leave-a-folder.md).
+
+### What the user sees decides what they agree to
+
+The hidden link is there for the head to confirm, and for the right to edit. It
+says nothing about what the user wants, so these go by the folders that show the
+document (`shown_links_sql`):
+
+- **Permanent deletion.** Emptying the Trash or deleting a folder in it takes the
+  documents that are shown there, each only if its signed head has it there as
+  well. One that is hidden there stays in Recovery with its unsent edits, also if
+  a tombstone hides it while the deletion runs. Before the request for it, that
+  counts as kept; after it, the server has deleted the document.
+- **A folder that only hides documents counts as empty.** Their heads may stay out
+  of reach for good, so the user can still delete it. The server refuses that
+  while a document is linked to the folder, and the folder is then reported as
+  kept. If the folder goes, its links go, and the documents stay in Recovery.
+- **What is typed, attached or taken back** may go to the readers of the folders
+  that showed the document then. If the head turns out to name a hidden folder as
+  well, the work waits until the user agrees
+  ([held places](../../sync/edge-cases.md)).
+
+Every other read of `document_container_projection` sees hidden links as well. A
+test in `tearleads-sqlite` lists the files that read the table directly, so a new
+one has to choose.
 
 ### Reading policies for a head
 

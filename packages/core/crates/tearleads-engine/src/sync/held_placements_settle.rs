@@ -5,6 +5,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_discovery::find_document_listing_revalidation;
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
 use tearleads_client::repos::documents::{
     DocumentRecord, find_document_by_server_id, get_document,
 };
@@ -14,6 +15,7 @@ use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, delete_tombstone_hold, delete_tombstone_holds_of_document,
     list_tombstone_holds_of_document,
 };
+use tearleads_core::canonical::StringSet;
 
 use super::evidence::{PlacementEvent, PlacementEvidence, next_placement_evidence};
 use super::known::{list_known_holds, may_answer};
@@ -48,22 +50,40 @@ pub(super) fn waits_for_own_move<S: StoragePort + ?Sized>(
         .is_some_and(|intent| is_replayable_placement_intent(&intent) || is_cancelled(&intent)))
 }
 
-/// Hides the note nowhere, now that the user has chosen its folders. The tombstones
-/// stay: if the server refuses the move, only a head that was asked for after them says
-/// where the note is.
+/// Shows the note in the folders of `chosen`, which the user has moved it to. It stays
+/// hidden in others. The tombstones stay as well: if the server refuses the move, only a
+/// head that is asked for after it says where the note is. The move answers a claim.
 pub(crate) fn make_way_for_own_move<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
+    chosen: &StringSet,
     now_iso: &str,
 ) -> Result<(), RepoError> {
     for hold in list_tombstone_holds_of_document(storage, document_id)? {
-        if hold.hidden {
-            let evidence = evidence_of(Some(&hold));
-            let next = next_placement_evidence(evidence, PlacementEvent::MovedByUser);
+        let is_chosen = chosen.contains(&hold.container_id);
+        let evidence = evidence_of(Some(&hold));
+        let next = next_placement_evidence(evidence, PlacementEvent::MovedByUser { is_chosen });
+        if next != evidence {
             store_evidence(storage, &hold, next, now_iso)?;
         }
     }
     Ok(())
+}
+
+/// Does the same for a move that waits already, for a hold that came after it.
+pub(super) fn make_way_for_waiting_move<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let intent = get_local_intent(storage, LocalIntentLane::DocumentPlacement, document_id)?;
+    let ids = Vec::from_iter(intent.map(|intent| intent.id));
+    let targets = list_intent_link_targets(storage, &ids)?;
+    let targets = targets.into_sorted_vec().into_iter();
+    let targets = targets.flat_map(|(_, targets)| targets);
+    let chosen = targets.filter(|target| target.operation == IntentLinkOperation::Link);
+    let chosen = StringSet::from_iter(chosen.map(|target| target.container_id));
+    make_way_for_own_move(storage, document_id, &chosen, now_iso)
 }
 
 /// Whether the user has deleted the document since its head was asked for. Its holds
@@ -87,7 +107,8 @@ pub(in crate::sync) fn forget_deleted_note<S: StoragePort + ?Sized>(
 /// was asked for.
 ///
 /// Another operation may have verified a newer head since this one was read. Then
-/// this one changes nothing, or it would undo what the newer one stored.
+/// this one changes nothing, or it would undo what the newer one stored. Returns
+/// whether it has decided where the document is.
 pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -95,16 +116,16 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
     document_id: &str,
     projection: &Value,
     now_iso: &str,
-) -> Result<(), SyncError> {
+) -> Result<bool, SyncError> {
     run_sync_savepoint(storage, "settle_verified_head", |tx| {
         if forget_deleted_note(tx, app_kind, local_id, document_id)?
             || !document_manifest_is_current(tx, projection)?
         {
-            return Ok(());
+            return Ok(false);
         }
         sync_document_access_metadata(tx, app_kind, local_id, document_id, projection, now_iso)?;
         if app_kind == CONTAINER_METADATA_APP_KIND {
-            return Ok(());
+            return Ok(true);
         }
         Ok(decide_places_by_head(
             tx,
@@ -118,7 +139,7 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
 
 /// Decides the holds on the places of a note whose links have just been set to those
 /// of its verified `head`, and shows the note where that leaves it. A move made on
-/// this device decides instead.
+/// this device decides instead. Returns whether the head has decided.
 ///
 /// A tombstone that was not there when the head was asked for waits for another.
 pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
@@ -127,9 +148,9 @@ pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
     document_id: &str,
     head: &Value,
     now_iso: &str,
-) -> Result<(), RepoError> {
+) -> Result<bool, RepoError> {
     if waits_for_own_move(tx, document_id)? {
-        return Ok(());
+        return Ok(false);
     }
     let folders = head
         .pointer("/documentManifest/state/linkedContainerIds")
@@ -143,7 +164,8 @@ pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
         }
     }
     let _ = recompute_documents_effective_access_for_server_ids(tx, &[document_id])?;
-    show_in_a_shown_folder(tx, local_id, document_id, now_iso)
+    show_in_a_shown_folder(tx, local_id, document_id, now_iso)?;
+    Ok(true)
 }
 
 fn decide_hold<S: StoragePort + ?Sized>(
