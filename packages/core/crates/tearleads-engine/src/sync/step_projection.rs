@@ -59,7 +59,7 @@ enum ProjectionStepPhase {
     /// The answer came with others.
     Answered {
         projection: Value,
-        used_citations: UsedHeldCitations,
+        used: UsedHeldCitations,
     },
     AwaitQuery {
         body: Map<String, Value>,
@@ -155,7 +155,7 @@ impl FetchVerifiedProjectionStep {
         let mut step = Self::new(ProjectionTarget::DeletedContainer(container_id.into()));
         step.phase = ProjectionStepPhase::Answered {
             projection: proof,
-            used_citations,
+            used: used_citations,
         };
         step
     }
@@ -250,12 +250,8 @@ impl FetchVerifiedProjectionStep {
                     let req = self.start_query_request(deps)?;
                     return Ok(SyncStepProgress::NeedHttp(req));
                 }
-                ProjectionStepPhase::Answered {
-                    projection,
-                    used_citations,
-                } => {
-                    let none = Vec::new();
-                    self.read_signers(deps, projection, none, used_citations, warmed_users)?;
+                ProjectionStepPhase::Answered { projection, used } => {
+                    self.read_signers(deps, projection, Vec::new(), used, warmed_users)?;
                 }
                 ProjectionStepPhase::AwaitQuery {
                     body,
