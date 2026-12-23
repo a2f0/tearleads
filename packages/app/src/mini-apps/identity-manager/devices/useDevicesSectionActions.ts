@@ -12,6 +12,8 @@ import {
 import { type Dispatch, useCallback, useEffect, useEffectEvent } from "react";
 import { descriptorFromDraft } from "../../../components/identity/device-descriptor/deviceDescriptorText";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useIsIdentityEngineOpening } from "../../../providers/engine/useIsIdentityEngineOpening";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import {
   useTearleads,
@@ -192,6 +194,8 @@ export function useDevicesSectionActions(
 ) {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const engineOpening = useIsIdentityEngineOpening();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const scope = useTearleadsRuntime().state.domainScope;
   const { log, logError } = useLog();
 
@@ -201,9 +205,12 @@ export function useDevicesSectionActions(
       if (tearleads.domainScope !== scope) return;
       const request = Symbol("list-devices");
       dispatch({ error, request, type: "load" });
+      // Still loading: the section reads again once the engine has opened or
+      // failed.
+      if (engineOpening) return;
       try {
         const devices = engineClient
-          ? await listEngineDevices(engineClient, tearleads)
+          ? await listEngineDevices(engineClient, tearleads, apiBaseUrl)
           : await tearleads.devices.list();
         if (tearleads.domainScope !== scope) return;
         dispatch({ devices, request, type: "loaded" });
@@ -217,7 +224,15 @@ export function useDevicesSectionActions(
         });
       }
     },
-    [dispatch, engineClient, logError, scope, tearleads],
+    [
+      apiBaseUrl,
+      dispatch,
+      engineClient,
+      engineOpening,
+      logError,
+      scope,
+      tearleads,
+    ],
   );
 
   // Read at call time, so a new logger or SDK reference never restarts a commit.

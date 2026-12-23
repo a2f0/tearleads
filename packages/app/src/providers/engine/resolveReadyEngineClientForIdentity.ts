@@ -44,6 +44,21 @@ export function resolveReadyEngineClientForIdentity(
 }
 
 /**
+ * Whether the engine of the active identity is still to come, so that a read
+ * which needs it should wait. Not so once it is ready or has failed.
+ */
+export function isEngineOpeningForIdentity(
+  snapshot: EngineHostSnapshot,
+  signingFingerprint: string,
+): boolean {
+  return (
+    snapshot.engineState.status !== "error" &&
+    snapshot.lifecycle.runtimeState?.status !== "error" &&
+    resolveReadyEngineClientForIdentity(snapshot, signingFingerprint) === null
+  );
+}
+
+/**
  * Resolves the ready `EngineClient` for logout, waiting briefly if the local
  * Rust engine database is still opening after a fresh page load so paired-device
  * self-revocation does not fall back prematurely to plain `POST /auth/logout`.
