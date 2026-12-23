@@ -12,7 +12,10 @@ use tearleads_proto::engine::v1::{
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
-use crate::tests_child_projection_fixtures::{Reader, build_shared_container_fixture};
+use crate::tests_child_projection_fixtures::{
+    Reader, build_container_fixture, build_shared_container_fixture, projection_batch,
+};
+use crate::tests_foreign_doc_create::seed_local_doc;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::signed_updates::{note_written_by_peer, sign_remote_update};
 use crate::tests_live_sync::{
@@ -24,7 +27,9 @@ use crate::tests_live_sync_fixtures::{
     deliver_http_json, find_http_effect, install_credentials_with_foreign_signer,
 };
 use crate::tests_moved_note_place::nothing_listed;
+use crate::tests_mutations::{ROOT_ID, upsert_root};
 use crate::tests_proto_dispatch::call_proto;
+use crate::tests_remote_mutations_fixtures::build_doc_create_ack;
 
 const NOTE: &str = "note-shared";
 const HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -237,6 +242,38 @@ fn a_commit_position_is_only_named_if_the_server_keeps_one() {
             expected,
             "{mode}"
         );
+    }
+}
+
+/// Such a server says `0/0`, and the answer to a create is stored without its mode.
+#[test]
+fn a_note_made_here_has_no_commit_position_if_the_server_keeps_none() {
+    for (mode, sent, expected) in [("untracked", "0/0", None), ("tracked", "0/7", Some("0/7"))] {
+        let (host, mut state, actor) = setup_authed_engine(false);
+        upsert_root(&host, &mut state);
+        seed_local_doc(&host, &mut state, "local", "Written on this device");
+        let root = build_container_fixture(&mut HostRng::new(&host), ORG_ID, ROOT_ID, &actor);
+        let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let (id, _, url, _) = find_http_effect(&step).expect("the query for the folder");
+        assert!(
+            url.ends_with("/containers/writer-projections/query"),
+            "{url}"
+        );
+        let served = projection_batch(ORG_ID, &[&root]);
+        let step = deliver_http_json(&host, &mut state, id, 200, &served);
+        let (id, _, url, body) = find_http_effect(&step).expect("the note is sent");
+        assert!(url.ends_with("/documents"), "{url}");
+        let mut answer = build_doc_create_ack(&body);
+        assert!(answer["initialSync"].is_object(), "the text goes with it");
+        answer["initialSync"]["commitLsn"] = json!(sent);
+        answer["initialSync"]["commitLsnMode"] = json!(mode);
+        let _ = deliver_http_json(&host, &mut state, id, 200, &answer);
+
+        let answer: LoadDocumentSummaryResponse =
+            call_proto(&host, &mut state, LOAD, &asked_for("local")).unwrap();
+        assert!(answer.document.unwrap().document_id.is_some(), "{mode}");
+        let security = answer.security.unwrap();
+        assert_eq!(security.last_commit_lsn.as_deref(), expected, "{mode}");
     }
 }
 

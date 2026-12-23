@@ -48,10 +48,12 @@ const LIST_IN_CONTAINER_SQL: &str = concat!(
     "p.container_id = ?1 ORDER BY p.updated_at DESC, p.local_id ASC"
 );
 
-/// An empty hash is no hash, as in [`decode_extra_meta`].
+/// An empty hash is no hash, as in [`decode_extra_meta`]. The position `0/0` is none: a
+/// server that keeps no track of commits says it, and the answer to a create is stored
+/// without a look at that.
 const SECURITY_SQL: &str = r#"SELECT
        CASE WHEN d.access_state_hash <> '' THEN d.access_epoch END AS access_epoch,
-       d.last_commit_lsn,
+       NULLIF(d.last_commit_lsn, '0/0') AS last_commit_lsn,
        (SELECT COUNT(*) FROM "document_peer_preemptions" n
         WHERE n.app_kind = d.app_kind AND n.local_id = d.local_id) AS peer_preemption_count
 FROM "documents" d WHERE d.app_kind = 'documents' AND d.local_id = ?1"#;
