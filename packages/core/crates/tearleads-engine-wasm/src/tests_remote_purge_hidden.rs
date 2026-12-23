@@ -82,7 +82,7 @@ fn emptying_the_trash_spares_a_note_that_is_hidden_there() {
 fn deleting_a_folder_spares_a_note_that_is_hidden_in_it() {
     let mut trash = LargeTrash::with(0, 2);
     hide(&trash.host, ["b-doomed-000", &doomed_id(0)], EARLIER);
-    let (data, ops) = trash.purge_folder(PARENT);
+    let (data, ops) = trash.delete_folder("purgeContainer", PARENT, None);
     assert!(!ops.iter().any(|op| op.contains(&doomed_id(0))), "{ops:?}");
     assert_eq!(data["purgedDocumentCount"], 2);
     assert!(is_in_recovery(&trash.host, "b-doomed-000"));
