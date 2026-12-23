@@ -9,6 +9,7 @@ import {
 } from "../providers/crypto/CryptoSessionProvider";
 import { useLog } from "../providers/logging/LogProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
+import { useTearleadsExternalValue } from "../providers/sdk/useTearleadsSubscription";
 import {
   INITIAL_AUTHENTICATE_ACTION_STATE,
   transitionAuthenticateAction,
@@ -104,7 +105,10 @@ export interface AuthenticateAction {
    */
   readonly authenticate: (twoFactor?: SessionTwoFactorCode) => Promise<boolean>;
   readonly authenticating: boolean;
-  /** A human reason for the most recent failure, or null when there is none. */
+  /**
+   * A human reason for the most recent failure, or for a sign-out that came
+   * without an attempt here; null when there is none.
+   */
   readonly error: string | null;
   readonly clearError: () => void;
   /**
@@ -125,6 +129,10 @@ export function useAuthenticateAction(): AuthenticateAction {
   const { login, loginWithSecondFactor } = useCryptoSession();
   const { logError } = useLog();
   const tearleads = useTearleads();
+  const deviceRemoved = useTearleadsExternalValue(
+    tearleads.session.subscribe,
+    () => tearleads.session.deviceSignInRemoved,
+  );
   const [state, dispatch] = useReducer(
     transitionAuthenticateAction,
     INITIAL_AUTHENTICATE_ACTION_STATE,
@@ -201,11 +209,16 @@ export function useAuthenticateAction(): AuthenticateAction {
     dispatch({ type: "dismissed" });
   }, []);
 
+  // A session that ended by itself, as a removed device's does, had no attempt
+  // here to fail, so its reason comes from the session.
+  const signedOutReason =
+    state.status === "idle" && deviceRemoved ? DEVICE_REMOVED_MESSAGE : null;
+
   return {
     authenticate,
     authenticating: state.status === "authenticating",
     clearError,
-    error: state.status === "failed" ? state.message : null,
+    error: state.status === "failed" ? state.message : signedOutReason,
     twoFactorPrompt: state.status === "idle" ? null : state.prompt,
   };
 }
