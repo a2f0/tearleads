@@ -32,6 +32,7 @@ use crate::commands_contacts::{
     load_contact_documents,
 };
 use crate::commands_document_digests::{digest_document_folders, digest_documents};
+use crate::commands_document_summaries::with_security;
 use crate::commands_held_places::confirm_held_place_proto;
 use crate::commands_pending_writes::list_pending_writes_core;
 use crate::commands_queries::{
@@ -162,9 +163,9 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         let local_id = require_non_empty(&request.local_id, "localId")?;
         let row = load_document_summary_core(self.host, local_id, request.require_hydrated)
             .map_err(EngineProtoError::from_cmd_err)?;
-        Ok(LoadDocumentSummaryResponse {
-            document: self.encode_summary(row)?,
-        })
+        let document = self.encode_summary(row)?;
+        with_security(&mut HostStoragePort::new(self.host), document)
+            .map_err(EngineProtoError::from_cmd_err)
     }
 
     fn find_document_summary(

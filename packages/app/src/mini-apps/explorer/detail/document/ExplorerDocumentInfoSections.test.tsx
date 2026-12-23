@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import type { DocumentInfo } from "@tearleads/client-sdk";
 import {
   cleanup,
   fireEvent,
@@ -21,6 +22,7 @@ import {
   createDocumentInfo,
   createRemoteInfo,
 } from "./ExplorerDocumentInfoSections.testFixtures";
+import { ExplorerDocumentInfoSecurityTab } from "./ExplorerDocumentInfoSecuritySections";
 
 const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
   Navigator.prototype,
@@ -301,4 +303,66 @@ test("document info copies the full id behind a shortened value", async () => {
   await waitFor(() => {
     expect(value.getAttribute("title")).toBe("Copied to clipboard");
   });
+});
+
+function documentInfo(local: Partial<DocumentInfo["local"]>): DocumentInfo {
+  const info = createDocumentInfo({ attachments: [], remoteInfo: null });
+  return { ...info, local: { ...info.local, ...local } };
+}
+
+function securityRows(local: Partial<DocumentInfo["local"]>) {
+  const view = render(
+    <ExplorerDocumentInfoSecurityTab documentInfo={documentInfo(local)} />,
+  );
+  return readKeyValueRows(view.container);
+}
+
+// The whole list, so that a line which nothing is stored for cannot come back.
+test("local security shows the values that this device holds", () => {
+  expect(
+    securityRows({
+      accessEpoch: 3,
+      accessStateHash: "state-hash",
+      lastCommitLsn: "0/7",
+    }),
+  ).toEqual({
+    [EXPLORER_LABELS.documentInfoAccessEpochRow]: "3",
+    [EXPLORER_LABELS.documentInfoAccessStateHashRow]: "state-hash",
+    [EXPLORER_LABELS.documentInfoLastCommitRow]: "0/7",
+  });
+});
+
+test("local security leaves a value empty that this device does not hold", () => {
+  expect(
+    securityRows({
+      accessEpoch: null,
+      accessStateHash: null,
+      lastCommitLsn: null,
+    }),
+  ).toEqual({
+    [EXPLORER_LABELS.documentInfoAccessEpochRow]: "-",
+    [EXPLORER_LABELS.documentInfoAccessStateHashRow]: "-",
+    [EXPLORER_LABELS.documentInfoLastCommitRow]: "-",
+  });
+});
+
+test("a document says how many updates have reused this device's peer", () => {
+  for (const [peerPreemptionCount, shown] of [
+    [0, undefined],
+    [2, "2"],
+  ] as const) {
+    const { container, unmount } = render(
+      <ExplorerDocumentInfoGeneralSection
+        containerName="Folder"
+        documentInfo={documentInfo({ peerPreemptionCount })}
+        localId="local-document-1"
+      />,
+    );
+    expect(
+      readKeyValueRows(container)[
+        EXPLORER_LABELS.documentInfoPeerPreemptionsRow
+      ],
+    ).toBe(shown);
+    unmount();
+  }
 });
