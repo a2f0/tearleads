@@ -248,7 +248,10 @@ test("a device removed before its first sign-in gets no session", async () => {
     .update(userDevices)
     .set({ removedVersion: 2 })
     .where(eq(userDevices.userId, user.userId));
-  expect((await answer(user, challenge)).status).toBe(404);
+  const refused = await answer(user, challenge);
+  expect(refused.status).toBe(404);
+  // The text that tells an install so, as in challenge.test.ts.
+  expect((await refused.json()).error).toBe("Unknown fingerprint");
 });
 
 test("a removal that missed the session ends it within a minute", async () => {

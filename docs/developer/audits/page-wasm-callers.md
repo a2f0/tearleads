@@ -92,7 +92,7 @@ These run after the database opens and can wait for an answer.
 
 | Caller | Reached from | RPC |
 | --- | --- | --- |
-| Two-factor setup and enable signatures | [`useTwoFactorPanel.ts:82` and `:108`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts), only when there is no engine client | `RemoteAuthWorkflow`, two-factor setup and enable; the panel already prefers it |
+| Two-factor setup and enable signatures | [`useTwoFactorPanel.ts:93` and `:119`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts), only when there is no engine client | `RemoteAuthWorkflow`, two-factor setup and enable; the panel already prefers it |
 | Own identity link | [`useIdentityLinks.ts:55`](../../../packages/app/src/providers/identity-links/useIdentityLinks.ts), and `:38` only when there is no engine client; [`usePublishIdentityLink.ts:41`](../../../packages/app/src/shell/pane/dual-pane/usePublishIdentityLink.ts) | none; needs one fingerprint, a SHA-256 over a framed tuple |
 | Security incident id | [`securityIncidents/index.ts:118`](../../../packages/client-sdk/src/client/securityIncidents/index.ts), from a failed check while document info loads | `RecordSecurityIncident` |
 | Backup file header | [`BackupRestoreController.ts:261`](../../../packages/app/src/mini-apps/backup-restore/BackupRestoreController.ts) | `InspectBackup`, but it takes the whole archive; the page wants one flag from the header |

@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useState } from "react";
+import { rowWritersByPeer } from "../../../test/helpers/rowWriters";
 import type { TodoRowContext } from "./TodoItemRow";
 import { TodoListProgress, TodoListSections } from "./TodoListParts";
 import { todoModel, todoRow } from "./todoRows.testUtils";
@@ -21,7 +22,7 @@ function createRowContext(
     onOpen: () => undefined,
     onToggle: () => undefined,
     renderEditor: () => null,
-    resolveRowWriter: () => null,
+    resolveRowWriter: rowWritersByPeer({}),
     today: "2026-11-30",
     ...overrides,
   };

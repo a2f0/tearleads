@@ -9,13 +9,23 @@ export interface DeferredEnrollmentTarget {
   readonly userId: string;
 }
 
+/**
+ * How an enrollment after a sign-in ended. `confirmed` is one that had been
+ * stored without an answer, `unchanged` needed no request or could not be sent.
+ */
+export type RootLoginEnrollmentOutcome =
+  | "confirmed"
+  | "enrolled"
+  | "removed"
+  | "unchanged";
+
 type DeferredEnrollmentListener = (
   target: DeferredEnrollmentTarget | null,
 ) => void;
 
 interface ClientEnrollmentState {
   enrollmentChain: Promise<void>;
-  inFlightRootLogin: Promise<void> | null;
+  inFlightRootLogin: Promise<RootLoginEnrollmentOutcome> | null;
   readonly listeners: Set<DeferredEnrollmentListener>;
   pendingTarget: DeferredEnrollmentTarget | null;
 }
@@ -69,8 +79,8 @@ export function runSerializedClientEnrollment<T>(
  */
 export function runDeduplicatedRootLoginEnrollment(
   client: EngineClient,
-  work: () => Promise<void>,
-): Promise<void> {
+  work: () => Promise<RootLoginEnrollmentOutcome>,
+): Promise<RootLoginEnrollmentOutcome> {
   const state = getOrCreateClientEnrollmentState(client);
   if (state.inFlightRootLogin) return state.inFlightRootLogin;
   const run = runSerializedClientEnrollment(client, work).finally(() => {
