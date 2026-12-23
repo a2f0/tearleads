@@ -180,10 +180,7 @@ impl WasmSyncRuntime {
         };
         let last_ok_body = last_ok_body(completed);
 
-        let mut executor_scratch = self.executor.clone();
-        if let (Some(executor), Some(pinned)) = (&mut executor_scratch, input.pinned) {
-            executor.restore_pinned_projections(pinned);
-        }
+        let mut executor_scratch = self.executor_for_step(input);
         let mut kept_err: Option<SyncError> = None;
         let mut precommit = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
@@ -270,6 +267,15 @@ impl WasmSyncRuntime {
         );
         self.drop_copies_after_undone_write(&step_result, completed);
         step_result
+    }
+
+    /// The executor, with what it held when the workflow began if that is pinned.
+    fn executor_for_step(&self, input: &TapeStepInput<'_>) -> Option<DefaultSyncLaneExecutor> {
+        let mut executor = self.executor.clone()?;
+        if let Some(pinned) = input.pinned {
+            executor.restore_pinned_projections(pinned);
+        }
+        Some(executor)
     }
 
     /// Drops the held folders if the workflow failed after it may have written. The server has

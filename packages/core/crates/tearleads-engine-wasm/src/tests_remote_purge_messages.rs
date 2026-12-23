@@ -9,7 +9,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use super::*;
 use crate::tests_live_sync_fixtures::call_ok;
-use crate::tests_remote_purge::ONLY;
+use crate::tests_remote_purge::{KEEP, SHARED};
 
 fn executor(trash: &LargeTrash) -> &DefaultSyncLaneExecutor {
     let sync = trash.state.sync.as_ref().unwrap();
@@ -86,18 +86,20 @@ fn a_kept_folder_that_was_changed_during_the_run_is_forgotten() {
     assert!(!holds_folder(&trash, kept));
 }
 
+/// A document in several folders is taken out of one by the state that the device holds.
 #[test]
-fn a_document_is_deleted_if_its_folder_is_changed_before_the_answer() {
+fn a_document_is_taken_out_if_its_folder_is_changed_before_the_answer() {
     let mut trash = LargeTrash::with(0, 0);
-    let (data, _) = trash.run_with(&Value::Null, Some(ONLY), None);
+    trash.shared_is_linked = true;
+    let (data, _) = trash.run_with(&Value::Null, Some(SHARED), None);
     assert_eq!(data["keptDocumentCount"], 1, "{data}");
-    let held = executor(&trash).cached_verified_doc_projection(ONLY);
+    let held = executor(&trash).cached_verified_doc_projection(SHARED);
     assert!(held.is_some());
-    let folders = [TRASH, PARENT, CHILD].map(str::to_owned);
+    let folders = [TRASH, PARENT, CHILD, KEEP].map(str::to_owned);
     let tell = |host: &NativeCallbackHost, state: &mut WasmEngineState, _: &str| {
         tell_of_change(host, state, &folders);
     };
-    let (data, _) = trash.run_with(&Value::Null, None, Some(&tell));
-    assert_eq!(data["keptDocumentCount"], 0, "{data}");
-    assert!(!trash.is_shown("l-only"));
+    let (data, ops) = trash.run_with(&Value::Null, None, Some(&tell));
+    assert!(ops[0].starts_with("UNLINK:"), "{ops:?}");
+    assert_eq!(data["unlinkedDocumentCount"], 1, "{data}");
 }
