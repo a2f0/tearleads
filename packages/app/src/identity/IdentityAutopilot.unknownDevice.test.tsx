@@ -131,6 +131,23 @@ async function clickAddThisDevice(install: Install, window: HTMLElement) {
   await waitForLifecycleQuiet();
 }
 
+/**
+ * Logs out without keeping the local data. The page offers what a press then
+ * does from the start, and not only once the emptied database is read.
+ */
+async function logOutDeletingData(install: Install): Promise<void> {
+  let sawLogin = false;
+  const observer = new MutationObserver(() => {
+    sawLogin ||=
+      within(install.pane).queryByRole("button", { name: "Login" }) !== null;
+  });
+  observer.observe(install.pane, { childList: true, subtree: true });
+  await logOut(install, false);
+  observer.disconnect();
+  within(install.pane).getByRole("button", { name: "Add This Device" });
+  expect(sawLogin).toBe(false);
+}
+
 for (const lost of ["at the log out", "with its database"] as const) {
   test(
     `a removed install that lost its device keys ${lost} is added again by one click and not by itself`,
@@ -144,7 +161,7 @@ for (const lost of ["at the log out", "with its database"] as const) {
       const device = await storedDevice(install);
       await writeNote(install, EARLIER_NOTE);
       await waitForLifecycleQuiet();
-      if (lost === "at the log out") await logOut(install, false);
+      if (lost === "at the log out") await logOutDeletingData(install);
       else await loseDatabase(install, config);
       await removeOtherDevice(other);
 

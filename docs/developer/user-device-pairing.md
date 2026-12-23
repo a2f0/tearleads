@@ -225,3 +225,10 @@ revocation cannot finish in time — for example while offline — the log out
 falls back to a plain session logout and still wipes local data so the user is
 never trapped signed in; the entry can then be removed from another signed-in
 device's Devices list.
+
+An install with the root key may keep its local data, and its Login button then
+signs in as the same device. If the data is deleted, the device key goes too.
+The page says so from the moment the session ends, and not only once the emptied
+database is open again: the button is "Add This Device", and one press is enough.
+After a reload the page has to read the database first and says Login until then.
+A press in that short time sends nothing, and the next one adds the install.

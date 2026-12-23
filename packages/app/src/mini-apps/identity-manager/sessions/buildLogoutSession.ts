@@ -10,6 +10,21 @@ import { waitForEngineClientForLogout } from "../../../providers/engine/resolveR
 export const DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE =
   "We couldn't confirm this device was removed from your account's Devices list. Check Devices on another signed-in device and remove it if it is still listed.";
 
+/**
+ * Has the session say whether a log out deleted the device keys, so that the
+ * page offers to add this install before the emptied database is open again.
+ * An install without the root key cannot add itself.
+ */
+export function sayDeviceKeysDeleted({
+  identity,
+  session,
+}: Pick<Tearleads, "identity" | "session">): (deleted: boolean) => void {
+  return (deleted) => {
+    if (identity.signingKeyPair === null) return;
+    session.setContext({ signInRefusal: deleted ? "device_unknown" : null });
+  };
+}
+
 function wrapFallbackWithRevokeNotice(
   alwaysWipesLocalData: boolean,
   onDeviceRevokeNotConfirmed: (() => void) | undefined,
