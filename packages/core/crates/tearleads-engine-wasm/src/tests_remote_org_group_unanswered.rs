@@ -10,7 +10,7 @@ use tearleads_client::repos::principal_policy::{
 
 use super::*;
 use crate::commands_remote_org_group_keys::adopt_committed_groups;
-use crate::tests_remote_auth_ops::start_app;
+use crate::tests_remote_auth_ops::{call_raw, start_app};
 use crate::tests_sync_credentials_device::run_sql;
 
 const REFUSED: &str = "because the server refused it. Look at the group and try again.";
@@ -126,6 +126,15 @@ fn send_again(groups: &mut Groups, status: u16, history: Option<&[Value]>) -> (V
     (sent, result["data"]["outcome"].clone())
 }
 
+/// The server's answer that the change of `body` was made.
+fn receipts(body: &Value) -> Value {
+    ["memberPolicy", "groupPolicy", "organizationPolicy"]
+        .into_iter()
+        .filter(|name| body[name].is_object())
+        .map(|name| (name.to_owned(), receipt(&body[name])))
+        .collect()
+}
+
 #[test]
 fn a_change_is_saved_before_it_is_sent() {
     let bob = json!({ "userId": BOB_ID });
@@ -203,6 +212,31 @@ fn a_change_stays_saved_while_nobody_knows() {
     }
 }
 
+/// The page may ask for the next change, or for the saved one again, while the first is
+/// still on its way.
+#[test]
+fn a_second_change_leaves_the_first_one_saved() {
+    let (mut groups, _) = after(1);
+    let (id, _, body) = ask_for(&mut groups, "addUserToGroup", &add_bob());
+    let first = saved_rows(&groups);
+    assert_eq!(first.len(), 1);
+    let recover = recovery(&groups);
+    for (operation, change) in [
+        ("deleteGroup", &json!({})),
+        ("policyJournalRecover", &recover),
+    ] {
+        let asked = groups.request(operation, change);
+        let Groups { host, state, .. } = &mut groups;
+        let refused = call_raw(host, state, "remoteOrgWorkflow", &asked);
+        assert_eq!(refused["code"], "sync_http_busy", "{operation}: {refused}");
+        assert_eq!(saved_rows(&groups), first, "{operation}");
+    }
+    let done = deliver_json(&groups.host, &mut groups.state, id, 200, &receipts(&body));
+    let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
+    assert_eq!(outcome, "committed", "{done}");
+    assert_eq!((saved(&groups), told(&groups)), (0, Vec::new()));
+}
+
 /// An ID in place of a name says nothing to the user.
 #[test]
 fn a_name_that_is_not_on_this_device_is_left_out() {
@@ -243,12 +277,7 @@ fn a_late_answer_does_not_put_an_older_state_back() {
     let (mut groups, _) = after(1);
     let (id, _, body) = ask_for(&mut groups, "addUserToGroup", &add_bob());
     let unanswered = saved_rows(&groups).remove(0);
-    let names = ["memberPolicy", "groupPolicy", "organizationPolicy"];
-    let answer: Value = names
-        .into_iter()
-        .filter(|name| body[name].is_object())
-        .map(|name| (name.to_owned(), receipt(&body[name])))
-        .collect();
+    let answer = receipts(&body);
     let _ = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
     let added = compute_authored_policy_head(&body["organizationPolicy"]);
     groups.directory_hash = added.unwrap().state_hash;
