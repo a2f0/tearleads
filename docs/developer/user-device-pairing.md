@@ -132,6 +132,11 @@ reload or restart in two ways:
   containers derive from the keys that sign-in yields. A session that names a
   user was signed out on purpose and stays signed out.
 
+An install that holds the root key and whose database names the account does not
+wait either: if it was closed before its first downloads arrived, it could not
+finish bootstrap without that sign-in. An identity that is not known here waits,
+because bootstrap makes a new account's folders before it registers.
+
 A sign-in that fails leaves the install signed out with the reason and the way
 out, not a sign-in in progress: pair it again or restore the recovery key, or log
 in once more if the device was not removed.

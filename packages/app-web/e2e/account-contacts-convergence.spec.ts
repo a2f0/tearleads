@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { createFirstIdentity } from "./createFirstIdentity";
+import { interruptFirstStart } from "./interruptedFirstStart";
 import { expectSynced, pairPhone } from "./pairedDevice";
 import { revealRecoveryPassphrase } from "./recoveryQrCamera";
 import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "./signedInServer";
@@ -15,8 +16,9 @@ import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "./signedInServer";
  * failed — Document create conflict belongs to another container or
  * organization" with its changes stuck.
  *
- * These run the two ways a fresh install joins an account that already has
- * Contacts: signing in again after destroying the device's data, and pairing.
+ * These run the ways a fresh install joins an account that already has
+ * Contacts: signing in again after destroying the device's data, pairing, and
+ * the recovery phrase, on a device closed before its first downloads arrived.
  *
  * The last runs the first launch itself. It makes Contacts before the account
  * exists, on the earlier slot, and must upload it on the current one: two
@@ -259,6 +261,36 @@ test("a paired device uses the account's Contacts folder", async ({
     await expectOneContactsFolder(paired);
   } finally {
     await phone.close();
+  }
+});
+
+test("a device closed before its first downloads signs in by itself and uses the account's Contacts folder", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(420_000);
+  await createSyncedAccount(page);
+  await page.goto("/app/identity-manager/recovery-key");
+  const phrase = await revealRecoveryPassphrase(page);
+  const device = await browser.newContext({ baseURL: SIGNED_IN_APP_URL });
+  try {
+    const restored = await device.newPage();
+    const activity = watchInstall(restored);
+    await interruptFirstStart(restored, phrase);
+    const signIn = restored.waitForRequest(
+      `${SIGNED_IN_API_URL}/auth/challenge`,
+    );
+    await openIdentityManager(restored);
+    await signIn;
+    await restored.goto("/");
+    await expectSynced(restored);
+
+    expect(activity.folderUploads).toEqual([]);
+    expect(activity.syncFailures).toEqual([]);
+    await expectOneContactsFolder(restored);
+    await expectOneSelfContact(restored);
+  } finally {
+    await device.close();
   }
 });
 
