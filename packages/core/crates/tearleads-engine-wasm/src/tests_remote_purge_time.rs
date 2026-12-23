@@ -15,6 +15,9 @@ use crate::tests_remote_purge::{CHILD, PARENT, TRASH};
 use crate::tests_remote_purge_continuation::{LargeTrash, move_home};
 use crate::tests_remote_purge_meanwhile::add_home;
 
+#[path = "tests_remote_purge_messages.rs"]
+mod messages;
+
 /// How long the SDK waits for one run (`DEFAULT_WORKFLOW_TIMEOUT_MS`).
 const CALLER_WAITS_MS: u64 = 30_000;
 

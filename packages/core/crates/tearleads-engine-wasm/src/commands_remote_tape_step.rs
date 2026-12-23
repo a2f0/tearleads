@@ -181,6 +181,9 @@ impl WasmSyncRuntime {
         let last_ok_body = last_ok_body(completed);
 
         let mut executor_scratch = self.executor.clone();
+        if let (Some(executor), Some(pinned)) = (&mut executor_scratch, input.pinned) {
+            executor.restore_pinned_projections(pinned);
+        }
         let mut kept_err: Option<SyncError> = None;
         let mut precommit = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
@@ -314,8 +317,11 @@ impl WasmSyncRuntime {
                 if let Some(scratch) = auth_scratch {
                     scratch.commit_to_runtime(self).apply_to_payload(payload);
                 }
-                if !is_logout && executor_scratch.is_some() {
-                    self.executor = executor_scratch;
+                if !is_logout && let Some(mut executor) = executor_scratch {
+                    if let Some(pinned) = input.pinned {
+                        executor.release_pinned_projections(pinned);
+                    }
+                    self.executor = Some(executor);
                 }
                 if let Some(initial) = input.initial_held {
                     apply_held_citations_delta(

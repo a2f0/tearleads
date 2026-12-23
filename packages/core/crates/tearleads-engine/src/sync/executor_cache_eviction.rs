@@ -7,10 +7,11 @@
 //! path was evicted mid-replay, and replays only matching evictions on commit.
 
 use std::collections::VecDeque;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use serde_json::Value;
 
+use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 
 const MAX_RECENT_EVICTIONS: usize = 64;
@@ -37,6 +38,43 @@ pub(super) struct ProjectionCacheState {
     recent_evictions: VecDeque<(u64, CacheEvictionScope)>,
     pub(super) replay_eviction_since: Option<u64>,
     pub(super) trust_commit_epoch: u64,
+}
+
+/// What an executor held when a workflow began.
+///
+/// A realtime message can make the executor forget a folder or a document while the
+/// server answers. A workflow that starts over after every answer would then ask for
+/// something else than before, and fail although the server has done what it asked.
+/// To go by what it held is safe: the server refuses what is out of date, as it does
+/// if the message comes a moment later.
+#[derive(Clone, Debug)]
+pub struct PinnedProjections {
+    containers: StringMap<Value>,
+    documents: StringMap<Value>,
+    eviction_epoch: u64,
+}
+
+impl DefaultSyncLaneExecutor {
+    /// Takes down what this executor holds now.
+    #[must_use]
+    pub fn pin_projections(&self) -> PinnedProjections {
+        PinnedProjections {
+            containers: self.verified_container_projections.clone(),
+            documents: self.verified_doc_projections.clone(),
+            eviction_epoch: self.cache_eviction_epoch(),
+        }
+    }
+
+    /// Goes back to what was held when the workflow began.
+    pub fn restore_pinned_projections(&mut self, pinned: &PinnedProjections) {
+        self.verified_container_projections = pinned.containers.clone();
+        self.verified_doc_projections = pinned.documents.clone();
+    }
+
+    /// Forgets what the device was told to forget since the workflow began.
+    pub fn release_pinned_projections(&mut self, pinned: &PinnedProjections) {
+        self.replay_evictions_since(pinned.eviction_epoch);
+    }
 }
 
 impl ProjectionCacheState {

@@ -190,9 +190,10 @@ pub(super) fn fetch_and_verify_container_projections_batch<
         exec.prime_verified_container_projection(primary_id.clone(), primary);
         for eid in extra_ids {
             if !step.verified_extra_ids.contains(eid) {
-                let _ = fetch_and_verify_container_projection(
+                let extra = fetch_and_verify_container_projection(
                     exec, storage, client, held, eid, now_iso,
                 )?;
+                exec.prime_verified_container_projection(eid.clone(), extra);
             }
         }
     }
