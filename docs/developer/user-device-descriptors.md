@@ -25,8 +25,8 @@ An install describes itself at registration and recovery, and when a sign-in
 adds it to the chain. For the sign-in its host sets `detectDeviceDescriptor` in
 [`TearleadsOptions`](../../packages/client-sdk/src/TearleadsOptions.ts), which
 the SDK asks each time it sends an enrollment. A sign-in never fails for want of
-an answer: the entry then has no descriptor. The standalone Rust CLI passes
-`cli` and its operating system's name
+an answer, and waits two seconds for it at most: the entry then has no
+descriptor. The standalone Rust CLI passes `cli` and its operating system's name
 ([`cli_device_descriptor()`](../../packages/core/crates/tearleads-cli/src/cmd_register.rs))
 when registering an account (and authenticates subsequent commands directly
 with the recovery key without enrolling extra ephemeral devices), so CLI
