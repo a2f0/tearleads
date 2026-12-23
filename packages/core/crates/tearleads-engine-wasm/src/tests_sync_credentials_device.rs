@@ -134,6 +134,17 @@ fn live_sync_stops_as_it_looks_for_the_keys_of_a_device_that_is_gone() {
     }
 }
 
+/// Live sync runs for one user. The removal of another user's device leaves it alone.
+#[test]
+fn live_sync_goes_on_after_the_removal_of_another_users_device() {
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let (host, mut state) = enroll_root(&mut server, &RootKeys::new());
+    go_live(&host, &mut state);
+    let runtime = state.sync.as_mut().unwrap();
+    runtime.remember_own_removal(&host, "user-other", "2026-01-01T00:00:00.000Z");
+    assert!(is_live(&state));
+}
+
 /// The enrollment does not need live sync, which waits until it is finished.
 #[test]
 fn a_removed_install_goes_live_once_its_unanswered_enrollment_is_finished() {

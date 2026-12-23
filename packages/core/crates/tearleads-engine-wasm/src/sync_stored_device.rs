@@ -11,7 +11,7 @@ use tearleads_engine::auth::device_management::DeviceMutationActor;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
-use crate::commands_sync_creds::refresh_live_executor_enrollment_keys;
+use crate::commands_remote_rotation_marker::TapePrecommitReplay;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -90,6 +90,14 @@ impl WasmSyncRuntime {
         }
     }
 
+    /// Stops live sync, with the keys it holds, if it runs for the user whose device was
+    /// removed here. That does not wait for a record that says so.
+    pub(crate) fn stop_for_removed(&mut self, user_id: &str) {
+        if self.engine.config().user_id == user_id {
+            self.executor = None;
+        }
+    }
+
     /// Keeps what a workflow found out before it failed, which undid its writes: the
     /// user's devices no longer list this one. Live sync stops with it.
     pub(crate) fn remember_own_removal<H: EngineHostCallbacks>(
@@ -106,6 +114,24 @@ impl WasmSyncRuntime {
             // Refused for a row that says so already.
             let _ = save_user_device_enrollment(&mut storage, &row, false);
         }
-        refresh_live_executor_enrollment_keys(host, self);
+        self.stop_for_removed(user_id);
+    }
+
+    /// Keeps the removal that a recovery found, before it sends its next request.
+    pub(crate) fn keep_found_removal<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        user_id: &str,
+        now_iso: &str,
+        replay: &mut TapePrecommitReplay,
+    ) {
+        replay.found_removal = true;
+        if replay.device_enrollment.is_none() {
+            self.remember_own_removal(host, user_id, now_iso);
+        } else {
+            // The keys of the next device are stored already. The old ones are only in
+            // `replay`, which needs them to repeat the first try.
+            self.stop_for_removed(user_id);
+        }
     }
 }
