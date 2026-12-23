@@ -53,8 +53,6 @@ use super::verified_read::run_verified_read;
 mod repairs;
 #[path = "step_recipient_refresh_report.rs"]
 mod report;
-#[path = "restored_group_tests.rs"]
-mod restored_group_tests;
 
 pub(super) use self::repairs::{repair, repair_document_while, repair_held_folder, repair_while};
 pub(super) use self::report::{Repaired, cited_version, cites_an_older_group};
@@ -428,3 +426,6 @@ pub(super) fn share_from_the_page(
         .map(drop)
     })
 }
+
+#[path = "restored_group_tests.rs"]
+mod restored_group_tests;
