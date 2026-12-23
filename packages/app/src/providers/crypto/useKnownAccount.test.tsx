@@ -4,7 +4,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import * as IdentityProvider from "../identity/IdentityProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
-import { useLacksDeviceKeys } from "./useLacksDeviceKeys";
+import { type KnownAccount, useKnownAccount } from "./useKnownAccount";
 
 afterEach(cleanup);
 
@@ -30,6 +30,13 @@ function mockInstall(
   ];
 }
 
+const NOT_ASKED = {
+  accountBinding: "unknown",
+  lacksDeviceKeys: false,
+} as const;
+const NOT_READ_YET = { ...NOT_ASKED, accountBinding: "reading" } as const;
+const NO_ACCOUNT = { ...NOT_ASKED, accountBinding: "unbound" } as const;
+
 /** What the page is told, before the database was read and after. */
 async function answersFor(install: typeof WIPED) {
   const { boundUserId, device, rootKey, ...snapshot } = install;
@@ -48,7 +55,7 @@ async function answersFor(install: typeof WIPED) {
   });
   try {
     const { result } = renderHook(() =>
-      useLacksDeviceKeys(client, "https://api.test"),
+      useKnownAccount(client, "https://api.test"),
     );
     const before = result.current;
     // The record is read once the account is known.
@@ -61,20 +68,40 @@ async function answersFor(install: typeof WIPED) {
 }
 
 test("an install that knows its account and has no device keys for it says so once it has looked", async () => {
-  expect(await answersFor(WIPED)).toEqual([false, true]);
+  expect(await answersFor(WIPED)).toEqual([
+    NOT_READ_YET,
+    { accountBinding: "unbound", lacksDeviceKeys: true },
+  ]);
   const byDatabase = { ...WIPED, boundUserId: "user", userId: null };
-  expect(await answersFor(byDatabase)).toEqual([false, true]);
+  expect(await answersFor(byDatabase)).toEqual([
+    NOT_READ_YET,
+    { accountBinding: "bound", lacksDeviceKeys: true },
+  ]);
 });
 
-for (const [name, change] of [
-  ["is signed in", { isAuthenticated: true }],
-  ["holds no root key", { rootKey: false }],
-  ["does not know an account yet", { userId: null }],
-  ["has a device", { device: "enrolled" }],
-  ["is still being added", { device: "pending" }],
+for (const [name, change, before, after] of [
+  ["is signed in", { isAuthenticated: true }, NOT_ASKED, NOT_ASKED],
+  ["holds no root key", { rootKey: false }, NOT_ASKED, NOT_ASKED],
+  ["knows no account", { userId: null }, NOT_READ_YET, NO_ACCOUNT],
+  ["has a device", { device: "enrolled" }, NOT_READ_YET, NO_ACCOUNT],
+  ["is still being added", { device: "pending" }, NOT_READ_YET, NO_ACCOUNT],
 ] as const) {
   test(`an install that ${name} is not offered as a new device`, async () => {
-    expect(await answersFor({ ...WIPED, ...change })).toEqual([false, false]);
+    expect(await answersFor({ ...WIPED, ...change })).toEqual([before, after]);
+  });
+}
+
+for (const [name, change, accountBinding] of [
+  ["a device of the account", { device: "enrolled" }, "bound"],
+  ["signed in", { isAuthenticated: true }, "unknown"],
+  ["without the root key", { rootKey: false }, "unknown"],
+] as const) {
+  test(`the binding of an install that is ${name} is ${accountBinding}`, async () => {
+    const install = { ...WIPED, boundUserId: "user", userId: null, ...change };
+    expect((await answersFor(install)).at(-1)).toEqual({
+      accountBinding,
+      lacksDeviceKeys: false,
+    });
   });
 }
 
@@ -94,19 +121,29 @@ for (const readsFirst of [true, false]) {
       },
     });
     try {
-      const view = renderHook(() =>
-        useLacksDeviceKeys(client, "https://api.test"),
-      );
+      const answers: KnownAccount[] = [];
+      const view = renderHook(() => {
+        const answer = useKnownAccount(client, "https://api.test");
+        answers.push(answer);
+        return answer;
+      });
       if (readsFirst) {
         await act(async () => firstRead.resolve());
         await act(async () => undefined);
-        expect(view.result.current).toBe(true);
+        expect(view.result.current.accountBinding).toBe("bound");
+        expect(view.result.current.lacksDeviceKeys).toBe(true);
       }
       identity.signingFingerprint = "second";
+      answers.length = 0;
       view.rerender();
       await act(async () => firstRead.resolve());
       await act(async () => undefined);
-      expect(view.result.current).toBe(false);
+      // Not even for one render, in which the autopilot could start a run.
+      expect(answers.map(({ accountBinding }) => accountBinding)).not.toContain(
+        "bound",
+      );
+      // The second identity's read failed.
+      expect(view.result.current).toEqual(NOT_ASKED);
     } finally {
       for (const spy of spies) spy.mockRestore();
     }

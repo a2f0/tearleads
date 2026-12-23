@@ -15,8 +15,9 @@ import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "./signedInServer";
  * failed — Document create conflict belongs to another container or
  * organization" with its changes stuck.
  *
- * These run the two ways a fresh install joins an account that already has
- * Contacts: signing in again after destroying the device's data, and pairing.
+ * These run the ways a fresh install joins an account that already has
+ * Contacts: signing in again after destroying the device's data, pairing, and
+ * the recovery phrase, on a device closed before its first downloads arrived.
  *
  * The last runs the first launch itself. It makes Contacts before the account
  * exists, on the earlier slot, and must upload it on the current one: two
@@ -259,6 +260,65 @@ test("a paired device uses the account's Contacts folder", async ({
     await expectOneContactsFolder(paired);
   } finally {
     await phone.close();
+  }
+});
+
+/** Joins with the phrase, gets no document's content, and loses its session. */
+async function interruptFirstStart(page: Page, phrase: string): Promise<void> {
+  const context = page.context();
+  const contents = /\/documents\/(pulls\/query|[^/]+\/sync)$/u;
+  await context.route(contents, (route) => route.abort());
+  await page.goto("/app/identity-manager");
+  const restore = { exact: true, name: "Restore identity" };
+  await page.getByRole("button", restore).first().click({ timeout: 60_000 });
+  await page
+    .getByRole("textbox", { name: "Recovery passphrase" })
+    .first()
+    .fill(phrase);
+  const added = page.waitForResponse(
+    (response) =>
+      response.url() === `${SIGNED_IN_API_URL}/auth/device-state` &&
+      response.request().method() === "PUT" &&
+      response.ok(),
+  );
+  await page.getByRole("button", { name: "Restore from passphrase" }).click();
+  await added;
+  await openIdentityManager(page);
+  await context.unrouteAll({ behavior: "ignoreErrors" });
+  // Before the next page load, so that the page left cannot store it again.
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("session-lost")) return;
+    sessionStorage.setItem("session-lost", "yes");
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("tearleads.local-session:"))
+        localStorage.removeItem(key);
+    }
+  });
+}
+
+test("a device closed before its first downloads signs in by itself and uses the account's Contacts folder", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(420_000);
+  await createSyncedAccount(page);
+  await page.goto("/app/identity-manager/recovery-key");
+  const phrase = await revealRecoveryPassphrase(page);
+  const device = await browser.newContext({ baseURL: SIGNED_IN_APP_URL });
+  try {
+    const restored = await device.newPage();
+    const activity = watchInstall(restored);
+    await interruptFirstStart(restored, phrase);
+    await openIdentityManager(restored);
+    await restored.goto("/");
+    await expectSynced(restored);
+
+    expect(activity.folderUploads).toEqual([]);
+    expect(activity.syncFailures).toEqual([]);
+    await expectOneContactsFolder(restored);
+    await expectOneSelfContact(restored);
+  } finally {
+    await device.close();
   }
 });
 
