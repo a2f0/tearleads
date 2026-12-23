@@ -69,6 +69,9 @@ pub struct PersonalOrgRotationEffects {
     pub evicted_container_ids: StringSet,
     /// `(compound_request, server_response)` pairs committed for `Admins` / `Members`.
     pub committed_requests: Vec<(Value, Value)>,
+    /// Whether a saved change that the server refused was settled. Whoever shows groups or
+    /// notices has to look again, also if nothing was rotated.
+    pub settled_change: bool,
 }
 
 impl std::fmt::Debug for PersonalOrgRotationEffects {
@@ -77,6 +80,7 @@ impl std::fmt::Debug for PersonalOrgRotationEffects {
             .field("new_kek_count", &self.new_keks.len())
             .field("evicted_container_ids", &self.evicted_container_ids)
             .field("committed_requests", &self.committed_requests.len())
+            .field("settled_change", &self.settled_change)
             .finish()
     }
 }
@@ -99,7 +103,8 @@ pub struct PersonalOrgRotationOutcome {
 pub enum PendingPersonalOrgRotationFlushOutcome {
     /// Neither a satisfied pending marker nor stale personal-org envelopes existed.
     None,
-    /// Rotation completed (or cleared a satisfied marker whose envelopes were already current).
+    /// Rotation completed (or cleared a satisfied marker whose envelopes were already current,
+    /// or settled a saved change).
     Rotated {
         /// Whether `Admins` group was rotated.
         rotated_admins: bool,
@@ -151,7 +156,7 @@ where
         now_epoch_ms,
     )?;
     let api_origin = client.as_sync_client().api_origin();
-    resent.settle(
+    effects.settled_change = resent.settle(
         storage,
         api_origin,
         actor,
@@ -373,7 +378,7 @@ where
     if has_satisfied_pending_marker && let Ok(ep_i64) = i64::try_from(target_key_epoch) {
         let _ = clear_pending_personal_org_rotation(storage, &api_origin, actor.user_id, ep_i64)?;
     }
-    if outcome.skipped && !has_satisfied_pending_marker {
+    if outcome.skipped && !has_satisfied_pending_marker && !outcome.effects.settled_change {
         return Ok(PendingPersonalOrgRotationFlushOutcome::None);
     }
     Ok(PendingPersonalOrgRotationFlushOutcome::Rotated {

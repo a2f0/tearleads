@@ -12,8 +12,8 @@
 //!   the stored keys instead of enrolling a second device, while a clear `4xx`
 //!   server refusal erases those pending keys.
 //! - The signed request of a group change (`GroupCommit`), so an app that closes
-//!   before the answer arrives can send the same request again, while a clear `4xx`
-//!   server refusal takes it away.
+//!   before the answer arrives can send the same request again, while a clear
+//!   refusal by the server takes it away.
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
@@ -24,7 +24,9 @@ use tearleads_client::repos::principal_policy::{
 };
 use tearleads_client::repos::{device_enrollments as enroll_repo, org_ops};
 use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::admin::policy_journal::principal_mutation_journal_scope_id;
+use tearleads_engine::admin::policy_journal::{
+    is_initial_refusal_status, principal_mutation_journal_scope_id,
+};
 use tearleads_engine::auth::unanswered_rotation::{UnansweredRotation, settle_unanswered_rotation};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
@@ -118,8 +120,9 @@ pub(crate) fn restore_precommit_for_replay<S: StoragePort + ?Sized>(
 }
 
 /// Cleans up pre-committed candidate keys, or a kept group change, when a workflow
-/// ends without succeeding and every mutating commit step received a clear `4xx`
-/// refusal. A removal that the workflow found stays.
+/// ends without succeeding and every mutating commit step received a clear refusal:
+/// any `4xx` for the keys, and for a group change what
+/// [`is_initial_refusal_status`] names. A removal that the workflow found stays.
 pub(crate) fn cleanup_refused_precommit<S: StoragePort + ?Sized>(
     storage: &mut S,
     replay: &TapePrecommitReplay,
@@ -127,9 +130,9 @@ pub(crate) fn cleanup_refused_precommit<S: StoragePort + ?Sized>(
 ) -> Result<bool, SyncError> {
     if let Some(kept) = replay.group_change.as_deref() {
         let is_refused = completed.len() > kept.step_index
-            && !completed
-                .iter()
-                .any(RecordedHttpStep::server_may_have_committed);
+            && completed.iter().filter(|step| step.mutating).all(|step| {
+                matches!(&step.response, Ok(answer) if is_initial_refusal_status(answer.status))
+            });
         return Ok(is_refused && clear_principal_mutation_journal(storage, &kept.row)?);
     }
     let Some(enrollment) = replay.device_enrollment.as_deref() else {

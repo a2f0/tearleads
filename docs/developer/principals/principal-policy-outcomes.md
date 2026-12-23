@@ -119,8 +119,10 @@ The [organization's signed
 history](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal_settlement.rs)
 does. Every saved change carries the organization's next signed state, which
 the server stores in the same transaction, one state for each version. After a
-refusal with 400, 402, 403, 404 or 409, or for a missing second factor or a
-suspended account, the engine reads and verifies that history:
+refusal with 400, 401, 402, 403, 404 or 409, or for a missing second factor or a
+suspended account, the engine reads and verifies that history. A 401 only says
+that the session has ended. The history cannot be read without one either, so
+the record then stays.
 
 - The state of the saved change is there. The change was made, and its record
   goes.

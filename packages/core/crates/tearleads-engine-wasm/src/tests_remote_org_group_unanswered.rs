@@ -256,7 +256,7 @@ fn a_name_that_is_not_on_this_device_is_left_out() {
 /// cannot go on with it. Only a refusal says that the change was not made.
 #[test]
 fn a_change_that_cannot_go_on_stays_saved_unless_it_was_refused() {
-    for (status, kept) in [(200, 1), (503, 1), (409, 0)] {
+    for (status, kept) in [(200, 1), (503, 1), (404, 1), (408, 1), (429, 1), (409, 0)] {
         let (mut groups, _) = after(1);
         let (id, ..) = ask_for(&mut groups, "addUserToGroup", &add_bob());
         let forget =

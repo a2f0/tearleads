@@ -268,8 +268,8 @@ where
 }
 
 impl ResentChange {
-    /// Settles the change by `history` if the server refused it. The rotation would find it
-    /// in its way.
+    /// Settles the change by `history` if the server refused it, and returns whether it was.
+    /// The rotation would find it in its way.
     ///
     /// # Errors
     /// Like [`settle_refused_change`].
@@ -281,9 +281,9 @@ impl ResentChange {
         organization_id: &str,
         history: &VerifiedPrincipalHistorySummary,
         now_iso: &str,
-    ) -> Result<(), SyncError> {
+    ) -> Result<bool, SyncError> {
         if !self.is_refused {
-            return Ok(());
+            return Ok(false);
         }
         let scope = build_rotation_journal_scope(api_origin, organization_id, actor);
         settle_refused_change(
@@ -292,6 +292,7 @@ impl ResentChange {
             actor.signer_signing_public_key,
             history,
             now_iso,
-        )
+        )?;
+        Ok(true)
     }
 }

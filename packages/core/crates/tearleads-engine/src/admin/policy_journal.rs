@@ -445,16 +445,19 @@ fn dispatch_mutation_http<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     }
 }
 
+/// Whether `status`, in answer to the first request for a change, says that it was not made.
+/// Something between this device and the server may have answered with any other.
+#[must_use]
+pub const fn is_initial_refusal_status(status: u16) -> bool {
+    matches!(status, 400 | 401 | 402 | 403 | 409)
+}
+
 pub(super) fn is_known_initial_refusal(err: &SyncError) -> bool {
     match err {
         #[cfg(feature = "billing")]
         SyncError::PaymentRequired { .. } => true,
-        SyncError::AccountSuspended(_)
-        | SyncError::TwoFactorRequired { .. }
-        | SyncError::HttpStatus {
-            status: 400 | 401 | 402 | 403 | 409,
-            ..
-        } => true,
+        SyncError::AccountSuspended(_) | SyncError::TwoFactorRequired { .. } => true,
+        SyncError::HttpStatus { status, .. } if is_initial_refusal_status(*status) => true,
         _ => err.proves_preparation_rollback(),
     }
 }

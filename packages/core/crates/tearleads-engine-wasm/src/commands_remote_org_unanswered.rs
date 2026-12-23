@@ -12,7 +12,6 @@ use tearleads_engine::admin::policy_journal::{
 use tearleads_engine::admin::policy_journal_settlement::{
     is_resend_refusal, read_organization_history, settle_refused_change,
 };
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 
 use crate::commands_remote_org_groups::CommitResult;

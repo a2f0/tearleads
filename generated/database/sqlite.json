@@ -4559,7 +4559,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "What the automatic action was. `container_move_reverted` is the only\nkind stored here, and a row of an unknown kind is skipped when notices are listed."
+          "description": "What the notice is about. `container_move_reverted` and\n`group_change_not_made` are stored here, and a row of an unknown kind is skipped when\nnotices are listed."
         },
         {
           "name": "organization_id",

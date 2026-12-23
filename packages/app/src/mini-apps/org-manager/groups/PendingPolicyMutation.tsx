@@ -71,8 +71,6 @@ export function PendingPolicyMutation(props: {
   const group = props.groups.find(
     (group) => group.groupId === pending?.groupId,
   );
-  // A change is saved before it is sent, so one that is under way is there as well.
-  if (props.mutating) return null;
   if (!selected)
     return snapshot.error ? (
       <MiniAppStatus tone="error">{snapshot.error}</MiniAppStatus>

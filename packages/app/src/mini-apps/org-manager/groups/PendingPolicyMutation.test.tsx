@@ -170,14 +170,20 @@ test("Org Manager exposes a saved change and retries it without abandoning it", 
 
 test("a change that is under way is not shown as a saved one", async () => {
   const f = await fixture();
-  const view = render(f.ui("org-a", null, true));
-  await waitFor(() => expect(f.read).toHaveBeenCalled());
-  await act(async () => {});
+  const view = render(f.ui());
   const saved = { name: "Saved access change" };
-  expect(view.queryByRole("region", saved)).toBeNull();
-  // It ended without an answer.
-  view.rerender(f.ui("org-a", null, false));
   expect(await view.findByRole("region", saved)).toBeTruthy();
+  view.rerender(f.ui("org-a", null, true));
+  await act(async () => {});
+  expect(view.queryByRole("region", saved)).toBeNull();
+  // It ended. What was read before it started does not come back.
+  const delayed = Promise.withResolvers<AuthoredPrincipalMutation | null>();
+  f.read.mockImplementation(() => delayed.promise);
+  view.rerender(f.ui("org-a", null, false));
+  await act(async () => {});
+  expect(view.queryByRole("region", saved)).toBeNull();
+  await act(async () => delayed.resolve(f.mutation));
+  expect(view.queryByRole("region", saved)).not.toBeNull();
 });
 
 test("an unreadable saved request offers an explicit discard action", async () => {

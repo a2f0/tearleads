@@ -303,7 +303,7 @@ where
         }
     };
     let api_origin = client.as_sync_client().api_origin().to_owned();
-    resent.settle(
+    effects.settled_change = resent.settle(
         storage,
         &api_origin,
         actor,

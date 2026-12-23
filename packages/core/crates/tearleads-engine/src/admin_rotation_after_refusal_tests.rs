@@ -5,7 +5,11 @@
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::device_enrollments::get_pending_personal_org_rotation;
 use tearleads_client::repos::local_sync_notices::list_local_sync_notices;
+use tearleads_client::repos::principal_policy::{
+    PrincipalMutationJournalRow, claim_principal_mutation_journal, get_principal_mutation_journal,
+};
 
+use crate::admin::personal_org_rotation::PendingPersonalOrgRotationFlushOutcome;
 use crate::admin_personal_org_rotation_tests::{
     build_user_keys_map, run_flush, setup_with_admin_grants,
 };
@@ -30,6 +34,17 @@ fn saved_and_told<S: StoragePort>(db: &mut S) -> (i64, Vec<String>) {
     let notices = list_local_sync_notices(db).unwrap();
     let told = notices.into_iter().map(|notice| notice.message).collect();
     (*saved, told)
+}
+
+/// The change that is saved in `db`.
+fn saved_row<S: StoragePort>(db: &mut S) -> PrincipalMutationJournalRow {
+    let sql = r#"SELECT "scope_id" FROM "principal_mutation_journal""#.to_owned();
+    let bindings = Vec::new();
+    let found = db.exec(&SqlQuery { sql, bindings }).unwrap();
+    let Some(SqlValue::Text(id)) = found.rows[0].columns.get("scope_id") else {
+        panic!("no saved change");
+    };
+    get_principal_mutation_journal(db, id).unwrap().unwrap()
 }
 
 /// An organization whose two groups both need a new key, because Alice removed a device.
@@ -95,6 +110,27 @@ fn a_shared_rotation_waits_while_nobody_knows() {
     }
 }
 
+/// Both groups have their new keys, and only the answer to the last one is missing.
+#[test]
+fn a_shared_rotation_says_that_it_settled_a_change_and_rotated_nothing() {
+    let mut rng = TestRng(204);
+    let mut org = SharedOrg::create(&mut rng, &[]);
+    org.renew_founders_key(&mut rng);
+    let first = org.rotate(&mut rng).unwrap();
+    assert!(!first.effects.settled_change);
+    org.http.fates = vec![CommitFate::AnswerIsLost];
+    let _ = org.rotate(&mut rng).unwrap_err();
+    assert_eq!(org.http.rotated, [ADMIN_GRP, MEMBER_GRP]);
+    assert_eq!(saved_and_told(&mut org.bob_device.db), (1, Vec::new()));
+
+    org.http
+        .fail(&commit_of(MEMBER_GRP), Failure::Status(403), 1);
+    let settled = org.rotate(&mut rng).unwrap();
+    assert_eq!(settled.rotated_group_ids, Vec::<String>::new());
+    assert!(settled.effects.settled_change);
+    assert_eq!(saved_and_told(&mut org.bob_device.db), (0, Vec::new()));
+}
+
 #[test]
 fn a_rotation_after_a_device_removal_goes_on_after_a_refusal() {
     let mut rng = TestRng(203);
@@ -106,6 +142,7 @@ fn a_rotation_after_a_device_removal_goes_on_after_a_refusal() {
     let err = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor).unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
     assert_eq!(saved_and_told(&mut db), (1, Vec::new()));
+    let unanswered = saved_row(&mut db);
 
     http.refusals = vec![409];
     let _ = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor).unwrap();
@@ -113,4 +150,25 @@ fn a_rotation_after_a_device_removal_goes_on_after_a_refusal() {
     assert_eq!(saved_and_told(&mut db), (0, Vec::new()));
     let marker = get_pending_personal_org_rotation(&mut db, ORIGIN, actor.user_id);
     assert_eq!(marker.unwrap(), None);
+
+    // With nothing left to rotate, a change that was settled still has to be announced.
+    let nothing = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor).unwrap();
+    assert!(matches!(
+        nothing,
+        PendingPersonalOrgRotationFlushOutcome::None
+    ));
+    claim_principal_mutation_journal(&mut db, &unanswered).unwrap();
+    http.refusals = vec![409];
+    let settled = run_flush(&mut db, &mut http, &mut rng, &mut held, &actor).unwrap();
+    let PendingPersonalOrgRotationFlushOutcome::Rotated {
+        rotated_admins,
+        rotated_members,
+        effects,
+    } = settled
+    else {
+        panic!("nobody hears of the settled change");
+    };
+    assert!(!rotated_admins && !rotated_members && effects.settled_change);
+    assert_eq!(http.commit_count, 2);
+    assert_eq!(saved_and_told(&mut db), (0, Vec::new()));
 }
