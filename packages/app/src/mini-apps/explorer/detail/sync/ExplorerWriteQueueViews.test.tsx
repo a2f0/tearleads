@@ -71,19 +71,26 @@ test("explains why an errored entry is stuck in its detail view", () => {
   expect(view.getAllByText("Offline note").length).toBeGreaterThan(0);
 });
 
+function countRows(label: string, write: Parameters<typeof operation>[0]) {
+  const view = renderEntry({
+    items: [item({ operations: [operation(write)] })],
+  });
+  const rows = view.queryAllByText(label);
+  view.unmount();
+  return rows.length;
+}
+
 test("an operation shows its last attempt only after there was one", () => {
-  const attempts = (lastAttemptedAt: string | null) => {
-    const view = renderEntry({
-      items: [item({ operations: [operation({ lastAttemptedAt })] })],
-    });
-    const rows = view.queryAllByText(
-      EXPLORER_LABELS.writeQueueEntryLastAttemptRow,
-    );
-    view.unmount();
-    return rows.length;
-  };
-  expect(attempts(null)).toBe(0);
-  expect(attempts(CREATED_AT)).toBe(1);
+  const label = EXPLORER_LABELS.writeQueueEntryLastAttemptRow;
+  expect(countRows(label, { lastAttemptedAt: null })).toBe(0);
+  expect(countRows(label, { lastAttemptedAt: CREATED_AT })).toBe(1);
+});
+
+test("an operation shows the time of a change only if there is one", () => {
+  // The entry itself always has that line.
+  const label = EXPLORER_LABELS.writeQueueEntryUpdatedRow;
+  expect(countRows(label, { updatedAt: null })).toBe(1);
+  expect(countRows(label, { updatedAt: CREATED_AT })).toBe(2);
 });
 
 test("a file does not claim to have had no error", () => {

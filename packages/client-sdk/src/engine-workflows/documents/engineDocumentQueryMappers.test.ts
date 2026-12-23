@@ -112,6 +112,16 @@ test("a file that waits says when it was added, and no time of a change", () => 
   expect(entry).toMatchObject({ ...times, operations: [times] });
 });
 
+test("a later write gives the time of a change that a file does not have", () => {
+  const entryOf = (queuedUpdates: EnginePendingWritesResult["queuedUpdates"]) =>
+    mapEnginePendingWrites({
+      ...pendingWrites({ pendingAttachments: [file], queuedUpdates }),
+      localIntents: [{ ...movedNote, updatedAt: "moved-at" }],
+    })[0];
+  expect(entryOf([])?.updatedAt).toBe("moved-at");
+  expect(entryOf([text])?.updatedAt).toBe(CREATED_AT);
+});
+
 test("a later write names the organization that an earlier one did not", () => {
   const [entry] = mapEnginePendingWrites(
     pendingWrites({

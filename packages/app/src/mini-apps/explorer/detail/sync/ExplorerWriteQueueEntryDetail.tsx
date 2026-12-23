@@ -320,12 +320,14 @@ function ExplorerWriteQueueEntryOperationsSection(params: {
             >
               {formatEntryDateTime(operation.createdAt)}
             </MiniAppKeyValueRow>
-            <MiniAppKeyValueRow
-              label={EXPLORER_LABELS.writeQueueEntryUpdatedRow}
-              title={operation.updatedAt}
-            >
-              {formatEntryDateTime(operation.updatedAt)}
-            </MiniAppKeyValueRow>
+            {operation.updatedAt !== null ? (
+              <MiniAppKeyValueRow
+                label={EXPLORER_LABELS.writeQueueEntryUpdatedRow}
+                title={operation.updatedAt}
+              >
+                {formatEntryDateTime(operation.updatedAt)}
+              </MiniAppKeyValueRow>
+            ) : null}
           </MiniAppKeyValueList>
         );
       })}

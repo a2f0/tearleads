@@ -248,6 +248,7 @@ function ensurePendingWriteEntry(
     itemsByKey.set(key, entry);
   }
   entry.organizationId ??= init.organizationId;
+  entry.updatedAt ??= init.updatedAt;
   return entry;
 }
 
@@ -454,6 +455,7 @@ function addHeldPlaceToPendingWrites(
       name: null,
       namespace: objectKind === "unknown" ? held.appKind : null,
       objectKind,
+      // A held place has no organization of its own.
       organizationId: null,
       remoteId: null,
       updatedAt: null,
