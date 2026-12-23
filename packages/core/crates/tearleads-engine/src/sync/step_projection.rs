@@ -317,11 +317,7 @@ impl FetchVerifiedProjectionStep {
                                     && used_citations_non_empty(&used_citations)
                                     && !is_checkpoint_conflict(&err) =>
                             {
-                                deps.held_citations.evict_used(&used_citations);
-                                // Whoever could not be read is asked for again as well.
-                                warmed_users.clear();
-                                self.attempt = 1;
-                                self.phase = ProjectionStepPhase::StartQuery;
+                                self.ask_again(deps, &used_citations, warmed_users);
                             }
                             Err(err) => {
                                 self.refetch_or_record(
@@ -335,11 +331,7 @@ impl FetchVerifiedProjectionStep {
                         }
                     }
                     Err(_) if self.attempt == 0 && used_citations_non_empty(&used_citations) => {
-                        deps.held_citations.evict_used(&used_citations);
-                        // Whoever could not be read is asked for again as well.
-                        warmed_users.clear();
-                        self.attempt = 1;
-                        self.phase = ProjectionStepPhase::StartQuery;
+                        self.ask_again(deps, &used_citations, warmed_users);
                     }
                     Err(err) => self
                         .refetch_unless_final(err, true, warmed_users)
@@ -347,6 +339,18 @@ impl FetchVerifiedProjectionStep {
                 },
             }
         }
+    }
+
+    fn ask_again<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        used_citations: &UsedHeldCitations,
+        warmed_users: &mut StringSet,
+    ) {
+        deps.held_citations.evict_used(used_citations);
+        warmed_users.clear(); // Whoever could not be read is asked for again as well.
+        self.attempt = 1;
+        self.phase = ProjectionStepPhase::StartQuery;
     }
 
     #[inline(never)]
