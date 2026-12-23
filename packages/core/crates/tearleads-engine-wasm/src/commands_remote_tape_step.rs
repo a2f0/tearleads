@@ -225,8 +225,8 @@ impl WasmSyncRuntime {
                 &mut kept_err,
             )
         });
-        if let Some(removed) = auth_scratch.as_mut().and_then(|s| s.removed_device.take()) {
-            self.keep_found_removal(removed, precommit_replay, &mut step_result);
+        if let Some(user_id) = auth_scratch.as_mut().and_then(|s| s.removed_for.take()) {
+            self.keep_found_removal(host, &user_id, input.now_iso, precommit_replay);
         }
         if let Some(precommit) = &precommit
             && completed.len() < MAX_REMOTE_WORKFLOW_STEPS
@@ -246,6 +246,7 @@ impl WasmSyncRuntime {
             RemoteStepOutcome::Finished { ok: false, .. } | RemoteStepOutcome::Diverged { .. }
         ) {
             let _ = cleanup_refused_precommit(&mut storage, precommit_replay, completed);
+            precommit_replay.tell_of_removal(&mut step_result);
         }
         if let Some(SyncError::OwnDevice(OwnDeviceFault::Removed { user_id })) = &kept_err {
             self.remember_own_removal(host, user_id, input.now_iso);

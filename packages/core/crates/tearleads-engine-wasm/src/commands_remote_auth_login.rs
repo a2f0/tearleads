@@ -385,7 +385,7 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
         },
         ctx.now_iso,
     );
-    scratch.removed_device = found_removed.into_inner();
+    scratch.removed_for = found_removed.into_inner();
     match outcome? {
         SeedPhraseRecoveryOutcome::InvalidSeedPhrase { reason } => Ok((
             tearleads_engine::json_obj! {

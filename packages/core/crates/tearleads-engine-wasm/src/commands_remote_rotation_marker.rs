@@ -70,8 +70,21 @@ pub(crate) fn restore_org_attempt_for_replay<S: StoragePort + ?Sized>(
 pub(crate) struct TapePrecommitReplay {
     pub(crate) org_attempt: Option<Box<OrgAttemptReplayState>>,
     pub(crate) device_enrollment: Option<Box<enroll_precommit::DeviceEnrollmentReplayState>>,
-    /// The record of the device that was stored here, if the run found that it was removed.
-    pub(crate) removed_device: Option<enroll_repo::UserDeviceEnrollment>,
+    /// Whether the run found that the device that was stored here is removed.
+    pub(crate) found_removal: bool,
+}
+
+impl TapePrecommitReplay {
+    /// Has the page look again after a failed `step` if the run found a removal.
+    pub(crate) fn tell_of_removal(&self, step: &mut RemoteStepOutcome) {
+        if let RemoteStepOutcome::Finished {
+            invalidate_slices, ..
+        } = step
+            && self.found_removal
+        {
+            invalidate_slices.push("runtime");
+        }
+    }
 }
 
 /// Restores all pre-committed tables inside a tape-replay savepoint to the
@@ -97,17 +110,15 @@ pub(crate) fn cleanup_refused_precommit<S: StoragePort + ?Sized>(
     replay: &TapePrecommitReplay,
     completed: &[RecordedHttpStep],
 ) -> Result<bool, SyncError> {
-    let is_erased = match replay.device_enrollment.as_deref() {
-        Some(enrollment) => enroll_precommit::erase_refused_pending_enrollment_if_clear(
-            storage, enrollment, completed,
-        )?,
-        None => false,
+    let Some(enrollment) = replay.device_enrollment.as_deref() else {
+        return Ok(false);
     };
-    if let Some(removed) = &replay.removed_device {
-        // Refused if the keys of the next device are stored, as it may be enrolled by now.
-        let _ = enroll_repo::save_user_device_enrollment(storage, removed, false);
-    }
-    Ok(is_erased)
+    enroll_precommit::erase_refused_pending_enrollment_if_clear(
+        storage,
+        enrollment,
+        replay.found_removal,
+        completed,
+    )
 }
 
 /// Durable row a step has written inside its savepoint, to be kept when its

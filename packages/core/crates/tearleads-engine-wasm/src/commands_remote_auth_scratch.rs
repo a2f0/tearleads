@@ -2,7 +2,6 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::device_enrollments::UserDeviceEnrollment;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
@@ -62,8 +61,8 @@ pub(crate) struct AuthRuntimeScratch {
     pub(crate) session_transition: AuthSessionTransition,
     pub(crate) authenticated_root: Option<(String, String, String)>,
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
-    /// The device stored here, if a recovery found that it was removed.
-    pub(crate) removed_device: Option<UserDeviceEnrollment>,
+    /// The user whose device was stored here, if a recovery found that it was removed.
+    pub(crate) removed_for: Option<String>,
 }
 
 /// Copy of the active pairings that commits only those a workflow changed, so
@@ -153,7 +152,7 @@ impl AuthRuntimeScratch {
             session_transition: AuthSessionTransition::Unchanged,
             authenticated_root: None,
             primed_bootstrap: None,
-            removed_device: None,
+            removed_for: None,
         }
     }
 

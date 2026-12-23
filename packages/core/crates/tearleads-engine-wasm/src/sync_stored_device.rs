@@ -13,7 +13,6 @@ use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
 use crate::commands_remote_rotation_marker::TapePrecommitReplay;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::remote_tape::RemoteStepOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) type EnrolledDevice = (UserDeviceEnrollment, GeneratedDeviceKeys);
@@ -118,23 +117,21 @@ impl WasmSyncRuntime {
         self.stop_for_removed(user_id);
     }
 
-    /// Has a recovery remember that the device stored here was `removed`, for when it
-    /// fails and its writes are undone. If `step` ends it so, the page looks again.
-    pub(crate) fn keep_found_removal(
+    /// Keeps the removal that a recovery found, before it sends its next request.
+    pub(crate) fn keep_found_removal<H: EngineHostCallbacks>(
         &mut self,
-        removed: UserDeviceEnrollment,
+        host: &H,
+        user_id: &str,
+        now_iso: &str,
         replay: &mut TapePrecommitReplay,
-        step: &mut RemoteStepOutcome,
     ) {
-        self.stop_for_removed(&removed.user_id);
-        replay.removed_device = Some(removed);
-        if let RemoteStepOutcome::Finished {
-            ok: false,
-            invalidate_slices,
-            ..
-        } = step
-        {
-            invalidate_slices.push("runtime");
+        replay.found_removal = true;
+        if replay.device_enrollment.is_none() {
+            self.remember_own_removal(host, user_id, now_iso);
+        } else {
+            // The keys of the next device are stored already. The old ones are only in
+            // `replay`, which needs them to repeat the first try.
+            self.stop_for_removed(user_id);
         }
     }
 }

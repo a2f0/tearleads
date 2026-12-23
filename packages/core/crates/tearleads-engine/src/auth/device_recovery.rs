@@ -48,9 +48,9 @@ pub struct SeedPhraseRecoveryOptions<'a> {
     /// Optional active root signing key fingerprint guard; refuses switching to a
     /// different account when already bound locally.
     pub expected_root_fingerprint: Option<&'a str>,
-    /// Takes the record of this install's device if the recovery finds that it was
+    /// Takes the user's id if the recovery finds that the device stored here was
     /// removed. The caller keeps that, also if the recovery then fails.
-    pub found_removed: Option<&'a Cell<Option<UserDeviceEnrollment>>>,
+    pub found_removed: Option<&'a Cell<Option<String>>>,
 }
 
 impl std::fmt::Debug for SeedPhraseRecoveryOptions<'_> {

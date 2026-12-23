@@ -9,8 +9,13 @@ use crate::tests_remote_unanswered_enrollment::{active_chain_device_ids, read_en
 use crate::tests_remote_unanswered_rotation::pending;
 use crate::tests_sync_credentials_device::install_root_key;
 
+#[path = "tests_remote_device_found_removal.rs"]
+mod found_removal;
+
 /// A refusal of the device state itself.
 const FORBIDDEN: (u16, &str) = (403, "user_device_state_unauthorized");
+/// Somebody else has changed the devices in the meantime.
+const CONFLICT: (u16, &str) = (409, "user_device_state_conflict");
 
 /// Drives an enrollment or a recovery up to its device state, which the server refuses.
 fn refuse(
@@ -67,14 +72,19 @@ fn removed_live_install() -> (MockAuthServer, RootKeys, Install, String) {
     (server, keys, install, device_id)
 }
 
-/// The install knows that `device_id` was removed, and holds none of its keys. The page
-/// has to look again.
-fn expect_stopped(install: &mut Install, keys: &RootKeys, device_id: &str) {
+/// The install knows that `device_id` was removed, and holds none of its keys.
+fn expect_removed(install: &Install, device_id: &str) {
     let row = enrollment(&install.host);
     assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
     assert_eq!(row.device_id, device_id);
     assert_eq!(row.signing_private_key, "");
     assert_eq!(row.encapsulation_secret_key, "");
+    assert_eq!(row.key_epoch_secrets, "[]");
+}
+
+/// The same, and live sync has ended with it. The page has to look again.
+fn expect_stopped(install: &mut Install, keys: &RootKeys, device_id: &str) {
+    expect_removed(install, device_id);
     assert!(!is_live(&install.state), "live sync holds no keys");
     let told = install.effects.to_string();
     assert!(told.contains("\"runtime\""), "{told}");
@@ -135,7 +145,7 @@ fn an_install_can_enroll_again_after_a_refused_enrollment() {
 /// Its refusal puts back what was stored before, but not without the removal.
 #[test]
 fn a_refused_recovery_keeps_the_removal_that_it_found() {
-    for refusal in [FORBIDDEN, (409, "user_device_state_conflict")] {
+    for refusal in [FORBIDDEN, CONFLICT] {
         let mut server = MockAuthServer::new(TEST_USER_ID);
         let keys = phrase_root_keys();
         let (mut install, _) = removed_before_it_knew(&mut server, &keys);
@@ -155,7 +165,7 @@ fn a_refused_recovery_keeps_the_removal_that_it_found() {
 /// The same goes for an enrolled device, also if the recovery removes the others.
 #[test]
 fn a_refused_recovery_keeps_the_removal_of_an_enrolled_device() {
-    for refusal in [FORBIDDEN, (409, "user_device_state_conflict")] {
+    for refusal in [FORBIDDEN, CONFLICT] {
         for remove_others in [false, true] {
             let (mut server, keys, mut install, device_id) = removed_live_install();
             let started = start_recovery(&install.host, &mut install.state, remove_others);
@@ -244,7 +254,7 @@ fn a_recovery_without_an_answer_keeps_its_keys_after_it_found_a_removal() {
 /// Nobody removed this device, so the user can go on with it.
 #[test]
 fn a_refused_recovery_gives_back_the_device_that_it_would_have_replaced() {
-    for refusal in [FORBIDDEN, (409, "user_device_state_conflict")] {
+    for refusal in [FORBIDDEN, CONFLICT] {
         let (mut server, _, mut install) = live_install();
         let before = enrollment(&install.host);
         let started = start_recovery(&install.host, &mut install.state, true);

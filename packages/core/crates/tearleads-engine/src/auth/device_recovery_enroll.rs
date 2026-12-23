@@ -56,6 +56,10 @@ where
 {
     let api_origin = client.api_origin().to_owned();
     let fresh_device = generate_user_device_keys(rng)?;
+    // Each try compares this one with the list. A try stores the next device in its place.
+    let installed_id = get_user_device_enrollment(storage, &api_origin, user_id)?
+        .filter(|row| row.status != DeviceEnrollmentStatus::Removed)
+        .map(|row| row.device_id);
 
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
         let can_retry = attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS;
@@ -67,6 +71,7 @@ where
             &api_origin,
             user_id,
             root_keys,
+            installed_id.as_deref(),
             &fresh_device,
             options,
             now_iso,
@@ -89,6 +94,7 @@ fn try_enroll_recovered_device_once<S, H, K, C, R>(
     api_origin: &str,
     user_id: &str,
     root_keys: &RootKeyMaterial,
+    installed_id: Option<&str>,
     fresh_device: &GeneratedDeviceKeys,
     options: &SeedPhraseRecoveryOptions<'_>,
     now_iso: &str,
@@ -112,7 +118,14 @@ where
     else {
         return Err(SyncError::EmptyDeviceChain);
     };
-    let stored = read_stored_device(storage, api_origin, user_id, &snap, options, now_iso)?;
+    if let Some(device_id) = installed_id.filter(|id| was_removed(&snap, id)) {
+        // The caller has to know, also if the write fails.
+        if let Some(found) = options.found_removed {
+            found.set(Some(user_id.to_owned()));
+        }
+        mark_stored_device_removed(storage, api_origin, user_id, device_id, now_iso)?;
+    }
+    let stored = get_user_device_enrollment(storage, api_origin, user_id)?;
     let prior_secrets: Vec<Zeroizing<[u8; 32]>> = match fetch_and_open_user_device_keys(
         client,
         crypto,
@@ -192,32 +205,27 @@ where
     )
 }
 
-/// Reads what this install has stored about its device. If the list has that one as
-/// removed, the record says so from here on, and the caller of the recovery is told.
-fn read_stored_device<S: StoragePort + ?Sized>(
+fn was_removed(snap: &VerifiedDeviceChainSnapshot, device_id: &str) -> bool {
+    let mut devices = snap.chain.devices.iter();
+    devices.any(|d| d.device_id == device_id && !d.active)
+}
+
+/// Has the record say that `device_id` was removed, unless it is about the next device.
+fn mark_stored_device_removed<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     user_id: &str,
-    snap: &VerifiedDeviceChainSnapshot,
-    options: &SeedPhraseRecoveryOptions<'_>,
+    device_id: &str,
     now_iso: &str,
-) -> Result<Option<UserDeviceEnrollment>, SyncError> {
-    let mut stored = get_user_device_enrollment(storage, api_origin, user_id)?;
-    if let Some(row) = &mut stored
+) -> Result<(), SyncError> {
+    if let Some(mut row) = get_user_device_enrollment(storage, api_origin, user_id)?
+        && row.device_id == device_id
         && row.status != DeviceEnrollmentStatus::Removed
-        && snap
-            .chain
-            .devices
-            .iter()
-            .any(|d| d.device_id == row.device_id && !d.active)
     {
         row.mark_removed(now_iso);
-        let _ = save_user_device_enrollment(storage, row, false)?;
-        if let Some(found) = options.found_removed {
-            found.set(Some(row.clone()));
-        }
+        let _ = save_user_device_enrollment(storage, &row, false)?;
     }
-    Ok(stored)
+    Ok(())
 }
 
 fn collect_devices_to_remove(
