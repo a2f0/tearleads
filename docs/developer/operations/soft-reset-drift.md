@@ -10,8 +10,9 @@ are unchanged.
 In the PostgreSQL stack only, managed `update` entries in `resource_drift`
 may differ in these explicitly listed response fields:
 
-- `restapi_object.database`: `default_branch_table_count`, `ready`,
-  `schema_last_updated_at`, `state`, `updated_at`.
+- `restapi_object.database`: `default_branch_table_count`,
+  `open_deploy_requests_count`, `ready`, `schema_last_updated_at`, `state`,
+  `updated_at`.
 - `restapi_object.main_protection`: `has_roles`, `latest_image_version`,
   `ready`, `schema_last_updated_at`, `stale_schema`, `state`, `updated_at`.
 
