@@ -2,7 +2,11 @@ import type {
   EngineDocumentSessionSnapshot,
   EngineOpenDocumentSessionInput,
 } from "@tearleads/core/engine-wasm";
-import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
+import type { EngineUnstoredDocument } from "../engineDocumentWritesRegistry";
+import {
+  type EngineDocumentStoreState,
+  unsavedReasonOf,
+} from "./engineDocumentStoreState";
 import {
   type EngineDocumentTypedTextEvent,
   transitionEngineDocumentTypedText,
@@ -16,6 +20,21 @@ function changeTypedText(
   event: EngineDocumentTypedTextEvent,
 ): void {
   state.typedText = transitionEngineDocumentTypedText(state.typedText, event);
+}
+
+/** The document, if something was typed into it before it is stored. */
+export function unstoredDocumentOf(
+  localId: string,
+  state: EngineDocumentStoreState,
+): EngineUnstoredDocument | null {
+  const { config, engineSession, typedText } = state;
+  const isTyped =
+    typedText.status !== "none" || unsavedReasonOf(state) !== null;
+  if (config.creation !== "on-first-write" || engineSession || !isTyped) {
+    return null;
+  }
+  const { containerId, documentId } = config;
+  return { containerId, documentId, localId };
 }
 
 /** Shows a document that the engine does not hold as empty and writable. */

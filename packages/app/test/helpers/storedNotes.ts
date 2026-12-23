@@ -9,22 +9,23 @@ export function engineOf(install: Install) {
 }
 
 /**
- * Runs `before` ahead of every request that opens this note. The request waits
- * for it, and is refused if it throws.
+ * Runs `before` ahead of every request that opens this note, or any if null.
+ * The request waits for it, and is refused if it throws.
  */
 export function beforeOpening(
   install: Install,
-  noteId: string,
-  before: (creates: boolean) => Promise<void>,
+  noteId: string | null,
+  before: (creates: boolean, documentId?: string | null) => Promise<void>,
 ): void {
   const client = engineOf(install);
   const send = client.dispatch.bind(client);
   client.dispatch = (async (command: Parameters<typeof send>[0]) => {
     if (
       command.method === "openDocumentSession" &&
-      command.params.localId === noteId
+      (noteId === null || command.params.localId === noteId)
     ) {
-      await before(command.params.createIfMissing !== false);
+      const { createIfMissing, documentId } = command.params;
+      await before(createIfMissing !== false, documentId);
     }
     return send(command);
   }) as typeof client.dispatch;

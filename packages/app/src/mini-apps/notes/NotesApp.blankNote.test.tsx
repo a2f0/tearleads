@@ -1,4 +1,5 @@
 import { afterEach, expect, onTestFinished, test } from "bun:test";
+import { hasPendingEngineDocumentWrites } from "@tearleads/client-sdk/engine-workflows";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import { interact } from "../../../test/helpers/dual-pane/dualPaneCore";
 import { openMiniApp } from "../../../test/helpers/dual-pane/dualPaneMiniAppKit";
@@ -97,12 +98,7 @@ test(
     await pressNewNote(window);
     await pressNewNote(window);
     expect(rowTitles(window)).toEqual([BLANK]);
-    await interact(() => {
-      fireEvent.click(
-        within(window).getByRole("button", { name: "Close window" }),
-      );
-    });
-    await waitForLifecycleQuiet();
+    await closeWindow(window);
     expect(await storedNotes(install)).toEqual([]);
     const written = listProxiedApiRequests()
       .slice(sentBefore)
@@ -225,6 +221,87 @@ test.each(["slow", "refused"] as const)(
     expect(rowTitles(window)).toEqual(["Bread"]);
     expect((await findNoteEditor(window)).value).toBe("Bread");
     expect((await storedNoteTexts(install)).sort()).toEqual(both);
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+);
+
+/** "Milk" is stored. "Bread" is refused, or the engine takes its time. */
+async function openUnstoredNote(fate: "refused" | "slow") {
+  const { install, window } = await openBlankNote();
+  await typeNote(window, "Milk");
+  await waitFor(() => expect(rowTitles(window)).toEqual(["Milk"]), TIMEOUT);
+  await pressNewNote(window);
+  await expectBlankPage(window);
+  const works = Promise.withResolvers<void>();
+  const disk = { full: fate === "refused" };
+  beforeOpening(install, null, async (creates) => {
+    if (creates && disk.full) throw new Error("disk full");
+    if (creates && fate === "slow") await works.promise;
+  });
+  await typeNote(window, "Bread");
+  const repairDisk = () => {
+    disk.full = false;
+    works.resolve();
+  };
+  return { install, repairDisk, window };
+}
+
+async function selectNote(window: HTMLElement, name: string): Promise<void> {
+  const row = await within(window).findByRole("button", { name });
+  await interact(() => {
+    fireEvent.click(row);
+  });
+  await waitForLifecycleQuiet();
+}
+
+async function closeWindow(window: HTMLElement): Promise<void> {
+  await interact(() => {
+    fireEvent.click(
+      within(window).getByRole("button", { name: "Close window" }),
+    );
+  });
+  await waitForLifecycleQuiet();
+}
+
+test.each(["refused", "slow"] as const)(
+  "text that is not stored can be reached after every way out: %s",
+  async (fate) => {
+    const { install, repairDisk, window } = await openUnstoredNote(fate);
+    const expectBread = async (root: HTMLElement) =>
+      expect((await findNoteEditor(root)).value).toBe("Bread");
+    await selectNote(window, "Milk");
+    expect((await findNoteEditor(window)).value).toBe("Milk");
+    expect(rowTitles(window)).toEqual([BLANK, "Milk"]);
+    await selectNote(window, BLANK);
+    await expectBread(window);
+
+    // Only a stored note can be moved.
+    await moveToTrash(window, BLANK);
+    await waitForLifecycleQuiet();
+    expect(rowTitles(window)).toEqual([BLANK, "Milk"]);
+    await expectBread(window);
+
+    await pressNewNote(window);
+    await expectBlankPage(window);
+    expect(rowTitles(window)).toEqual([BLANK, BLANK, "Milk"]);
+    await closeWindow(window);
+    // The browser asks before it leaves the page.
+    expect(hasPendingEngineDocumentWrites(engineOf(install))).toBe(true);
+    const next = await openMiniApp(install.pane, "Notes");
+    await expectBread(next);
+    expect(rowTitles(next)).toEqual([BLANK, "Milk"]);
+
+    repairDisk();
+    const text = fate === "refused" ? "Bread and butter" : "Bread";
+    if (fate === "refused") await typeNote(next, text);
+    await waitFor(
+      () => expect(rowTitles(next)).toEqual([text, "Milk"]),
+      TIMEOUT,
+    );
+    await waitForLifecycleQuiet();
+    expect((await findNoteEditor(next)).value).toBe(text);
+    expect((await storedNoteTexts(install)).sort()).toEqual([text, "Milk"]);
+    expect(hasPendingEngineDocumentWrites(engineOf(install))).toBe(false);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );

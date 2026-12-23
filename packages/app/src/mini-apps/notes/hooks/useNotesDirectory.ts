@@ -210,7 +210,7 @@ function useWasListed(noteId: string | null, isListed: boolean): boolean {
   return current.wasListed;
 }
 
-/** The listed notes, and first the one that is shown and is not stored yet. */
+/** The listed notes, and first the blank one if that is shown. */
 function useNotesWithShownOne(input: {
   draft: DocumentSummary;
   explicitSelection: ActiveNoteSelection | null;
@@ -224,9 +224,28 @@ function useNotesWithShownOne(input: {
   const documentId = explicitSelection?.documentId ?? null;
   const wasListed = useWasListed(shownNoteId, isListed);
   return useMemo(() => {
-    if (shownNoteId === null || wasListed) return notes;
+    const isUnstored = notes.some((note) => note.id === shownNoteId);
+    if (shownNoteId === null || wasListed || isUnstored) return notes;
     return [{ ...draft, containerId, documentId, id: shownNoteId }, ...notes];
   }, [containerId, documentId, draft, notes, shownNoteId, wasListed]);
+}
+
+/** First the notes with text that is not stored, then the stored ones. */
+function useListedNotes(
+  unstoredNotes: ReadonlyArray<DocumentSummary>,
+  notes: ReadonlyArray<DocumentSummary>,
+  isContainerTrashed: (containerId: string | null | undefined) => boolean,
+): ReadonlyArray<DocumentSummary> {
+  // Notes are listed app-wide by kind, so a note moved to Trash (here or via the
+  // Explorer) still comes back from documents.list. Hide trashed notes so
+  // "Move to Trash" removes the note from the directory, matching the Explorer.
+  return useMemo(
+    () => [
+      ...unstoredNotes,
+      ...notes.filter((note) => !isContainerTrashed(note.containerId)),
+    ],
+    [isContainerTrashed, notes, unstoredNotes],
+  );
 }
 
 export function useNotesDirectory({
@@ -249,24 +268,18 @@ export function useNotesDirectory({
     loadErrorMessage: "Notes: failed to load notes.",
     sortSummaries: compareNoteSummaries,
   });
-  const { draft, takeDraft } = useNotesDraft({
+  const { draft, takeDraft, unstoredNotes } = useNotesDraft({
     containerId,
     notes,
     scope: domainScope,
   });
   const { isContainerTrashed, moveToTrash } = useDocumentTrash();
-  // Notes are listed app-wide by kind, so a note moved to Trash (here or via the
-  // Explorer) still comes back from documents.list. Hide trashed notes so
-  // "Move to Trash" removes the note from the directory, matching the Explorer.
-  const storedNotes = useMemo(
-    () => notes.filter((note) => !isContainerTrashed(note.containerId)),
-    [isContainerTrashed, notes],
-  );
+  const listedNotes = useListedNotes(unstoredNotes, notes, isContainerTrashed);
   const { selectedNoteId, setSelectedNoteId } = useSyncSelectedNote({
     autoSelectInitialNote,
     emptyNoteId: draft.id,
     explicitNoteId,
-    notes: storedNotes,
+    notes: listedNotes,
     ready,
     selectNoteRoute,
   });
@@ -285,7 +298,7 @@ export function useNotesDirectory({
     draft,
     explicitSelection,
     isListed: notes.some((note) => note.id === selectedNoteId),
-    notes: storedNotes,
+    notes: listedNotes,
     shownNoteId: ready ? selectedNoteId : null,
   });
   const isBlankNote = useCallback(

@@ -27,6 +27,7 @@ import {
   unsavedFieldPatch,
 } from "./engineDocumentTypedFields";
 import { createEngineDocumentWriter } from "./engineDocumentWrites";
+import { unstoredDocumentOf } from "./engineUnstoredDocument";
 
 export type { EngineDocumentStoreOptions };
 
@@ -354,6 +355,7 @@ export function getOrCreateEngineDocumentStore(
       if (unsavedReasonOf(state) !== null) return "failed";
       return state.slowWriteCount > 0 ? "waiting" : "none";
     },
+    unstored: () => unstoredDocumentOf(localId, state),
   });
   return store;
 }

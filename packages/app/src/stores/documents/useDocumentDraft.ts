@@ -1,5 +1,5 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { createDocumentDraft } from "./documentDraft";
 
 export function useDocumentDraft({
@@ -29,10 +29,5 @@ export function useDocumentDraft({
     current = createState();
     setStored(current);
   }
-  const resetDraft = useCallback(() => {
-    const draft = createDocumentDraft({ containerId, documentKind });
-    setStored({ scope, containerId, documentKind, draft });
-    return draft;
-  }, [containerId, documentKind, scope]);
-  return { draft: current.draft, resetDraft };
+  return { draft: current.draft };
 }

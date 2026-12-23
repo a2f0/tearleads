@@ -6,16 +6,26 @@ import type { EngineClient } from "../engine";
  */
 export type EngineUnsavedDocuments = "failed" | "none" | "waiting";
 
+/** A document that is not stored, although something was typed into it here. */
+export interface EngineUnstoredDocument {
+  readonly containerId: string | null;
+  readonly documentId: string | null;
+  readonly localId: string;
+}
+
 export interface EngineDocumentWriteProbe {
   readonly hasQueuedWrites: () => boolean;
   readonly hasUnsavedLocalEdits: () => boolean;
   readonly unsaved: () => EngineUnsavedDocuments;
+  readonly unstored: () => EngineUnstoredDocument | null;
 }
 
 interface EngineDocumentWrites {
   readonly listeners: Set<() => void>;
   readonly probes: Map<string, EngineDocumentWriteProbe>;
   unsaved: EngineUnsavedDocuments;
+  /** The one that was opened last comes first. */
+  unstored: ReadonlyArray<EngineUnstoredDocument>;
 }
 
 const writesByClient = new WeakMap<EngineClient, EngineDocumentWrites>();
@@ -23,7 +33,12 @@ const writesByClient = new WeakMap<EngineClient, EngineDocumentWrites>();
 function getOrCreateWrites(client: EngineClient): EngineDocumentWrites {
   let writes = writesByClient.get(client);
   if (!writes) {
-    writes = { listeners: new Set(), probes: new Map(), unsaved: "none" };
+    writes = {
+      listeners: new Set(),
+      probes: new Map(),
+      unsaved: "none",
+      unstored: [],
+    };
     writesByClient.set(client, writes);
   }
   return writes;
@@ -54,8 +69,16 @@ export function refreshEngineUnsavedDocuments(client: EngineClient): void {
   const unsaved =
     (["failed", "waiting"] as const).find((state) => states.includes(state)) ??
     "none";
-  if (unsaved === writes.unsaved) return;
+  const unstored = Array.from(writes.probes.values(), (probe) =>
+    probe.unstored(),
+  )
+    .filter((document) => document !== null)
+    .reverse();
+  const isSameList =
+    JSON.stringify(unstored) === JSON.stringify(writes.unstored);
+  if (unsaved === writes.unsaved && isSameList) return;
   writes.unsaved = unsaved;
+  if (!isSameList) writes.unstored = unstored;
   for (const listener of Array.from(writes.listeners)) listener();
 }
 
@@ -65,6 +88,19 @@ export function readEngineUnsavedDocuments(
   return client ? getOrCreateWrites(client).unsaved : "none";
 }
 
+const NONE_UNSTORED: ReadonlyArray<EngineUnstoredDocument> = [];
+
+/**
+ * The documents that are created with their first write, and hold something
+ * that is not stored yet or could not be. No list of the engine has them.
+ */
+export function readEngineUnstoredDocuments(
+  client: EngineClient | null,
+): ReadonlyArray<EngineUnstoredDocument> {
+  return client ? getOrCreateWrites(client).unstored : NONE_UNSTORED;
+}
+
+/** Tells about a change of either of the two answers above. */
 export function subscribeEngineUnsavedDocuments(
   client: EngineClient,
   listener: () => void,

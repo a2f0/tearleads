@@ -1,4 +1,9 @@
 import { expect, test } from "bun:test";
+import type { EngineClientCommandResult } from "../../engine";
+import {
+  readEngineUnstoredDocuments,
+  subscribeEngineUnsavedDocuments,
+} from "../engineDocumentWritesRegistry";
 import {
   type EngineDocumentSessionState,
   transitionEngineDocumentSession,
@@ -234,25 +239,83 @@ test("a stored document is not blank while it opens, or if that is refused", asy
   expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(false);
 });
 
-test("a late refusal says nothing of the request that came after it", async () => {
-  const { engine, store } = await openBlank();
-  const late = Promise.withResolvers<never>();
-  const { dispatch } = engine.client;
-  engine.client.dispatch = () => late.promise;
-  const writes = [store.setText("M")];
+test.each(["refusal", "find"] as const)(
+  "a late %s says nothing of the request that came after it",
+  async (answer) => {
+    const { engine, store } = await openBlank();
+    const late = Promise.withResolvers<EngineClientCommandResult>();
+    const found = await engine.client.dispatch({
+      method: "openDocumentSession",
+      params: { createIfMissing: true, localId: "note-2" },
+    });
+    if (found.kind !== "documentSessionSnapshot")
+      throw new Error("No session.");
+    const { dispatch } = engine.client;
+    engine.client.dispatch = () => late.promise;
+    const writes = [store.setText("M")];
+    await turns();
+    writes.push(store.setText("Milk"));
+    engine.client.dispatch = dispatch;
+    // The next engine stores the text, and is lost before it can say so.
+    engine.nextCreations.push("lost-after");
+    engine.replace();
+    if (answer === "find") {
+      late.resolve({
+        ...found,
+        snapshot: { ...found.snapshot, created: false },
+      });
+    } else {
+      late.reject(new Error("[INTERNAL] [repo_error] disk failure"));
+    }
+    await turns();
+    expect(engine.text(NOTE)).toBe("Milk");
+    engine.store(NOTE, { text: "Milk!" });
+    writes.push(store.setText("Milk and bread"));
+    await Promise.all(writes);
+    expect(engine.text(NOTE)).toBe("Milk! and bread");
+  },
+);
+
+test("a document with text is reported until it is stored", async () => {
+  const engine = new ReplaceableEngine();
+  const place = { containerId: "c-2", documentId: "server-1" };
+  const store = storeOf(engine, { ...FIRST_WRITE, ...place });
+  const reported = () => readEngineUnstoredDocuments(engine.client);
+  const changes: unknown[] = [];
+  subscribeEngineUnsavedDocuments(engine.client, () =>
+    changes.push(reported()),
+  );
+  const release = store.retainSession();
   await turns();
-  writes.push(store.setText("Milk"));
-  engine.client.dispatch = dispatch;
-  // The next engine stores the text, and is lost before it can say so.
-  engine.nextCreations.push("lost-after");
-  engine.replace();
-  late.reject(new Error("[INTERNAL] [repo_error] disk failure"));
+  expect(reported()).toEqual([]);
+  engine.nextCreations.push("refused");
+  const write = store.setText("M");
+  const unstored = [{ ...place, localId: NOTE }];
+  expect(reported()).toEqual(unstored);
+  await write;
+  release();
   await turns();
-  expect(engine.text(NOTE)).toBe("Milk");
-  engine.store(NOTE, { text: "Milk!" });
-  writes.push(store.setText("Milk and bread"));
-  await Promise.all(writes);
-  expect(engine.text(NOTE)).toBe("Milk! and bread");
+  expect(reported()).toEqual(unstored);
+  store.retainSession();
+  await store.setText("Milk");
+  expect(reported()).toEqual([]);
+  expect(changes.at(-1)).toEqual([]);
+  // One that was stored and is deleted now can never be stored again.
+  engine.disk.delete(NOTE);
+  await store.setText("Milk and bread");
+  expect(store.getSnapshot().unsaved).toBe("deleted");
+  expect(reported()).toEqual([]);
+
+  // Only a document that waits for its first write is missing in every list.
+  const other = getOrCreateEngineDocumentStore(
+    engine.client,
+    "note-2",
+    makeDocumentsRuntime(),
+  );
+  engine.nextCreations.push("refused");
+  await other.setText("Bread");
+  expect(other.getSnapshot().unsaved).toBe("refused");
+  expect(reported()).toEqual([]);
 });
 
 test("a document with an unsaved field is not blank", async () => {

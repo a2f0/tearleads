@@ -241,6 +241,63 @@ test(
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );
 
+test.each(["stored", "refused"] as const)(
+  "text typed at an address is there after Back, also if it is left at once: %s",
+  async (fate) => {
+    const { address, noteId, phone } = await openBlankAddress();
+    beforeOpening(phone, noteId, async (creates) => {
+      if (creates && fate === "refused") throw new Error("disk full");
+    });
+    const editor = await findNoteEditor(phone.pane);
+    await interact(() => {
+      fireEvent.change(editor, { target: { value: "Typed here." } });
+      window.history.pushState(null, "", "/app/notes/note/another-note");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitForLifecycleQuiet();
+    expect((await findNoteEditor(phone.pane)).value).toBe("");
+    expect(await storedNoteTexts(phone)).toEqual(
+      fate === "stored" ? ["Typed here."] : [],
+    );
+    await goTo(address);
+    expect((await findNoteEditor(phone.pane)).value).toBe("Typed here.");
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "a refused note that is selected in the list keeps its place on the server",
+  async () => {
+    const { address, phone } = await openBlankAddress();
+    const { documentContainerId } = phone.sdk().session;
+    const [noteId, documentId] = [crypto.randomUUID(), crypto.randomUUID()];
+    const createdAs: unknown[] = [];
+    beforeOpening(phone, noteId, async (creates, target) => {
+      if (!creates) return;
+      createdAs.push(target);
+      throw new Error("disk full");
+    });
+    const folder = `/app/notes/containers/${documentContainerId}`;
+    await goTo(`${folder}/documents/${noteId}/remote/${documentId}`);
+    await typeNote(phone.pane, "Typed here.");
+    await goTo(address);
+    const name = "Untitled note";
+    const rows = within(phone.pane).getAllByRole("button", { name });
+    expect(rows).toHaveLength(2);
+    await interact(() => {
+      fireEvent.click(rows[1] as HTMLElement);
+    });
+    await waitForLifecycleQuiet();
+    expect((await findNoteEditor(phone.pane)).value).toBe("Typed here.");
+    await typeNote(phone.pane, "Typed here again.");
+    await waitFor(
+      () => expect(createdAs).toEqual([documentId, documentId]),
+      TIMEOUT,
+    );
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+);
+
 test(
   "New Note at the address of a note that is not here starts another one",
   async () => {

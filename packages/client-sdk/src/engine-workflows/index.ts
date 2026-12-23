@@ -195,8 +195,10 @@ export { raceWithAbort } from "./engineClientQueue";
 export {
   type EngineDocumentWriteProbe,
   type EngineUnsavedDocuments,
+  type EngineUnstoredDocument,
   hasPendingEngineDocumentWrites,
   readEngineUnsavedDocuments,
+  readEngineUnstoredDocuments,
   refreshEngineUnsavedDocuments,
   registerEngineDocumentWriteProbe,
   subscribeEngineUnsavedDocuments,

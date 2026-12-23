@@ -3,9 +3,14 @@ import type {
   DomainScope,
   EngineClient,
 } from "@tearleads/client-sdk";
-import { isOpenEngineDocumentBlank } from "@tearleads/client-sdk/engine-workflows";
+import {
+  isOpenEngineDocumentBlank,
+  readEngineUnstoredDocuments,
+  subscribeEngineUnsavedDocuments,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useTearleadsExternalValue } from "../../../providers/sdk/useTearleadsSubscription";
 import { createDocumentDraft } from "../../../stores/documents/documentDraft";
 
 /** The blank note that a window shows, for each open database. */
@@ -24,6 +29,31 @@ function shownDraftOf(
     : null;
 }
 
+/** The notes with text that is not stored yet, or could not be. */
+function useUnstoredNotes(
+  engineClient: EngineClient | null,
+  draft: DocumentSummary,
+  notes: ReadonlyArray<DocumentSummary>,
+): ReadonlyArray<DocumentSummary> {
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      engineClient
+        ? subscribeEngineUnsavedDocuments(engineClient, listener)
+        : () => undefined,
+    [engineClient],
+  );
+  const unstored = useTearleadsExternalValue(subscribe, () =>
+    readEngineUnstoredDocuments(engineClient),
+  );
+  return useMemo(
+    () =>
+      unstored
+        .filter(({ localId }) => !notes.some((note) => note.id === localId))
+        .map(({ localId, ...place }) => ({ ...draft, ...place, id: localId })),
+    [draft, notes, unstored],
+  );
+}
+
 /**
  * The note that is shown when there is none, or none yet. It is only in memory:
  * the first thing written into it stores it, and then the next draft follows.
@@ -32,7 +62,11 @@ export function useNotesDraft(input: {
   containerId: string | null;
   notes: ReadonlyArray<DocumentSummary>;
   scope: DomainScope;
-}): { draft: DocumentSummary; takeDraft: () => DocumentSummary } {
+}): {
+  draft: DocumentSummary;
+  takeDraft: () => DocumentSummary;
+  unstoredNotes: ReadonlyArray<DocumentSummary>;
+} {
   const { containerId, notes, scope } = input;
   const engineClient = useIdentityEngineClient();
   const [held, setHeld] = useState(() => ({
@@ -67,6 +101,7 @@ export function useNotesDraft(input: {
   return {
     draft: useMemo(() => ({ ...draft, containerId }), [containerId, draft]),
     takeDraft,
+    unstoredNotes: useUnstoredNotes(engineClient, draft, notes),
   };
 }
 
