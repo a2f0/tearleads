@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, renderHook } from "@testing-library/react";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type {
   DirectoryRefreshOptions,
@@ -23,10 +24,23 @@ const localDirectoryState = {
   readModelCursor: "cursor-1",
 };
 
+const directoryStateWithGroups = {
+  ...localDirectoryState,
+  groups: ["group-a", "group-b"].map((groupId) => ({
+    currentState: { stateHash: `state of ${groupId}` },
+    groupId,
+  })),
+};
+
 function createRefresherHarness(input: {
   readonly loadDirectoryAndGroups: () => Promise<unknown>;
+  readonly loadGroupDetails?: (groupId: string) => Promise<void>;
   readonly loadLocalDirectoryAndGroups: () => Promise<unknown>;
+  readonly openGroupId?: string;
 }) {
+  const detailReads: string[] = [];
+  const shownMembers: unknown[] = [];
+  const selectedGroupIdRef = { current: input.openGroupId ?? null };
   const directoryValues: unknown[] = [];
   const errors: Array<string | null> = [];
   const settledValues: boolean[] = [];
@@ -39,17 +53,23 @@ function createRefresherHarness(input: {
         userId: "00000000-0000-4000-8000-00000000001a",
       },
     },
-    beginRequest: (_key: string) => () => true,
+    beginRequest: createOrgManagerRequestGuard(),
     canLoadAuthenticatedOrgData: true,
     dataUsageRef: { current: null },
     orgManagerActions: {
       loadDirectoryAndGroups: input.loadDirectoryAndGroups,
       loadDirectoryAndGroupsAfterMutation: input.loadDirectoryAndGroups,
+      loadGroupContainers: async () => ({}),
+      loadGroupPresentationDetails: async (groupId: string) => {
+        detailReads.push(groupId);
+        await input.loadGroupDetails?.(groupId);
+        return { members: `members of ${groupId}`, policyHistory: null };
+      },
       loadLocalDirectoryAndGroups: input.loadLocalDirectoryAndGroups,
     },
     resetSelectedRosterUser: noop,
     selectGroup: noop,
-    selectedGroupIdRef: { current: null },
+    selectedGroupIdRef,
     selectedGroupStateHashRef: { current: null },
     selectedUserIdRef: { current: null },
     skippedGroupDetailsEffectRef: { current: null },
@@ -74,18 +94,27 @@ function createRefresherHarness(input: {
     setLoading: noop,
     setLoadingUserDetail: noop,
     setMemberGroupId: noop,
-    setMembers: noop,
+    setMembers: (value: unknown) => {
+      shownMembers.push(value);
+    },
     setOrganizationPolicyHistory: noop,
     setReadModelCursor: noop,
     sendDialogEvent: noop,
     setUserDetail: noop,
-    view: "directory",
+    view: input.openGroupId ? "groups" : "directory",
   } as unknown as Parameters<typeof useOrgManagerRefreshers>[0];
   const view = renderHook(() => useOrgManagerRefreshers(params));
   return {
+    detailReads,
     directoryValues,
     errors,
+    openGroup: (groupId: string) => {
+      selectedGroupIdRef.current = groupId;
+      return view.result.current.refreshSelectedGroupDetails(groupId);
+    },
+    refreshOrgManager: () => view.result.current.refreshOrgManager(),
     settledValues,
+    shownMembers,
     refreshDirectoryAndGroups: (
       options?: DirectoryRefreshOptions,
     ): Promise<DirectoryRefreshResult> =>
@@ -176,4 +205,60 @@ test("a pass that does not manage the loading flag still settles the scope", asy
   await harness.refreshDirectoryAndGroups({ manageLoading: false });
 
   expect(harness.settledValues).toEqual([true]);
+});
+
+test("a refresh that a background read overtakes keeps the open group", async () => {
+  const harness = createRefresherHarness({
+    loadDirectoryAndGroups: async () => directoryStateWithGroups,
+    loadLocalDirectoryAndGroups: async () => directoryStateWithGroups,
+    openGroupId: "group-a",
+  });
+
+  const refresh = harness.refreshOrgManager();
+  await harness.refreshDirectoryAndGroups({ localOnly: true });
+  await refresh;
+
+  expect(harness.shownMembers).toEqual(["members of group-a"]);
+});
+
+test("a late refresh does not replace a group that was opened after it", async () => {
+  const slowGroup = Promise.withResolvers<void>();
+  const harness = createRefresherHarness({
+    loadDirectoryAndGroups: async () => directoryStateWithGroups,
+    loadGroupDetails: async (groupId) => {
+      if (groupId === "group-a") await slowGroup.promise;
+    },
+    loadLocalDirectoryAndGroups: async () => directoryStateWithGroups,
+    openGroupId: "group-a",
+  });
+
+  const refresh = harness.refreshOrgManager();
+  await waitFor(() => expect(harness.detailReads).toEqual(["group-a"]));
+  await harness.openGroup("group-b");
+  slowGroup.resolve();
+  await refresh;
+
+  expect(harness.shownMembers).toEqual(["members of group-b"]);
+});
+
+test("a refresh that a newer one replaced does not read the group again", async () => {
+  const slowDirectory = Promise.withResolvers<void>();
+  let remoteReads = 0;
+  const harness = createRefresherHarness({
+    loadDirectoryAndGroups: async () => {
+      remoteReads += 1;
+      if (remoteReads === 1) await slowDirectory.promise;
+      return directoryStateWithGroups;
+    },
+    loadLocalDirectoryAndGroups: async () => directoryStateWithGroups,
+    openGroupId: "group-a",
+  });
+
+  const older = harness.refreshOrgManager();
+  await waitFor(() => expect(remoteReads).toBe(1));
+  await harness.refreshOrgManager();
+  slowDirectory.resolve();
+  await older;
+
+  expect(harness.detailReads).toEqual(["group-a"]);
 });
