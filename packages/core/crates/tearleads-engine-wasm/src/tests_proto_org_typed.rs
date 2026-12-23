@@ -213,6 +213,7 @@ fn stored_read_model() -> ApplyOrgReadModelInput {
             disabled_by_user_id: None,
             leave_request: None,
             two_factor_required: false,
+            user_key_epoch: None,
         }]),
         groups: Some(vec![OrgGroupRow {
             organization_id: organization_id.clone(),
