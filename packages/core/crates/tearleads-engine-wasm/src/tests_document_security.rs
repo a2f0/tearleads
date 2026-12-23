@@ -29,6 +29,15 @@ use crate::tests_proto_dispatch::call_proto;
 const NOTE: &str = "note-shared";
 const HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+const LOAD: &str = "tearleads.engine.v1.EngineQueryService/LoadDocumentSummary";
+
+fn asked_for(local_id: &str) -> LoadDocumentSummaryRequest {
+    LoadDocumentSummaryRequest {
+        local_id: local_id.to_owned(),
+        require_hydrated: false,
+    }
+}
+
 /// Bob's device, with a note in a folder that Alice shares with him.
 struct Device {
     host: NativeCallbackHost,
@@ -42,21 +51,22 @@ impl Device {
         let (host, mut state, bob) = setup_authed_engine(false);
         let alice = LiveActor::new(19, ORG_ID, "alice-owner", "dev-alice");
         install_credentials_with_foreign_signer(&host, &mut state, &bob, &alice, RUNTIME_SEED);
-        let mut rng = HostRng::new(&host);
-        let writers = [Reader::Admin(&alice.target), Reader::Admin(&bob.target)];
-        let folder = build_shared_container_fixture(
-            &mut rng,
-            ORG_ID,
-            CTR_ID,
-            None,
-            None,
-            &alice.author,
-            &writers,
-        );
-        let served = build_doc_projection_for_container(
-            &mut rng, ORG_ID, CTR_ID, &folder, None, DOC_ID, &alice,
-        );
-        drop(rng);
+        let served = {
+            let mut rng = HostRng::new(&host);
+            let writers = [Reader::Admin(&alice.target), Reader::Admin(&bob.target)];
+            let folder = build_shared_container_fixture(
+                &mut rng,
+                ORG_ID,
+                CTR_ID,
+                None,
+                None,
+                &alice.author,
+                &writers,
+            );
+            build_doc_projection_for_container(
+                &mut rng, ORG_ID, CTR_ID, &folder, None, DOC_ID, &alice,
+            )
+        };
         seed_synced_note(&host, &mut state, NOTE, "Written on this device");
         Self {
             host,
@@ -151,13 +161,8 @@ impl Device {
     }
 
     fn security_of(&mut self, local_id: &str) -> Option<DocumentSecurity> {
-        let method = "tearleads.engine.v1.EngineQueryService/LoadDocumentSummary";
-        let request = LoadDocumentSummaryRequest {
-            local_id: local_id.to_owned(),
-            require_hydrated: false,
-        };
         let answer: LoadDocumentSummaryResponse =
-            call_proto(&self.host, &mut self.state, method, &request).unwrap();
+            call_proto(&self.host, &mut self.state, LOAD, &asked_for(local_id)).unwrap();
         assert_eq!(answer.document.is_some(), answer.security.is_some());
         answer.security
     }
@@ -248,6 +253,15 @@ fn a_note_that_was_never_sent_has_no_values() {
         Some(DocumentSecurity::default())
     );
     assert_eq!(device.security_of("no-such-note"), None);
+}
+
+#[test]
+fn a_document_without_a_row_in_documents_has_no_values() {
+    let mut device = super::seeded().unwrap();
+    let answer: LoadDocumentSummaryResponse =
+        device.call(LOAD, &asked_for("projection-only")).unwrap();
+    assert!(answer.document.is_some());
+    assert_eq!(answer.security, Some(DocumentSecurity::default()));
 }
 
 /// The values belong to the server copy that a reset takes away.

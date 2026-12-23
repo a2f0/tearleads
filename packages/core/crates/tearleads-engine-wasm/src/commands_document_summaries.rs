@@ -57,6 +57,7 @@ const SECURITY_SQL: &str = r#"SELECT
 FROM "documents" d WHERE d.app_kind = 'documents' AND d.local_id = ?1"#;
 
 /// Answers for one document, with what this device knows of its signed state and its sync.
+/// A document that has no `documents` row has none of these values.
 #[inline(never)]
 pub(crate) fn with_security<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -76,7 +77,10 @@ pub(crate) fn with_security<S: StoragePort + ?Sized>(
         last_commit_lsn: sql_str(row, "last_commit_lsn"),
         peer_preemption_count: sql_u64(row, "peer_preemption_count"),
     });
-    Ok(LoadDocumentSummaryResponse { document, security })
+    Ok(LoadDocumentSummaryResponse {
+        document,
+        security: Some(security.unwrap_or_default()),
+    })
 }
 
 /// Decodes the extra columns of one [`summaries_sql`] row.
