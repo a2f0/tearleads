@@ -16,6 +16,19 @@ export class SignInDatabaseUnavailableError extends Error {
   }
 }
 
+export interface SignInOptions {
+  /**
+   * A person asked to use this install with the account again, so one that has no
+   * device keys for it may add itself. No sign-in that starts by itself says so.
+   */
+  readonly addDevice?: boolean | undefined;
+}
+
+interface SignInAttempt extends SignInOptions {
+  readonly challengeHex?: string | undefined;
+  readonly twoFactor?: SessionTwoFactorCode | undefined;
+}
+
 /**
  * The SDK refuses a sign-in while the local database is not ready: the
  * install's device key is stored there, and it never signs in with a root key
@@ -59,10 +72,7 @@ export function useCryptoAuthActions(
   }, [tearleads]);
 
   const authenticate = useCallback(
-    async (
-      challengeHex?: string,
-      twoFactor?: SessionTwoFactorCode,
-    ): Promise<boolean> => {
+    async (attempt: SignInAttempt): Promise<boolean> => {
       if (
         !tearleads.identity.signingKeyPair &&
         !tearleads.identity.rootIdentity
@@ -86,13 +96,13 @@ export function useCryptoAuthActions(
             activeEngineClient,
             tearleads,
             apiBaseUrl,
-            {
-              challengeHex,
-              twoFactor,
-            },
+            attempt,
           );
         }
-        return await tearleads.session.login(challengeHex, twoFactor);
+        return await tearleads.session.login(
+          attempt.challengeHex,
+          attempt.twoFactor,
+        );
       } finally {
         releaseHold?.();
       }
@@ -105,19 +115,27 @@ export function useCryptoAuthActions(
       tearleads,
     ],
   );
-  const login = useCallback(() => authenticate(), [authenticate]);
+  const login = useCallback(
+    (options?: SignInOptions) => authenticate({ ...options }),
+    [authenticate],
+  );
+  const loginWithChallenge = useCallback(
+    (challengeHex: string) => authenticate({ challengeHex }),
+    [authenticate],
+  );
   const loginWithSecondFactor = useCallback(
-    (twoFactor: SessionTwoFactorCode) => authenticate(undefined, twoFactor),
+    (twoFactor: SessionTwoFactorCode, options?: SignInOptions) =>
+      authenticate({ ...options, twoFactor }),
     [authenticate],
   );
 
   return useMemo(
     () => ({
       login,
-      loginWithChallenge: authenticate,
+      loginWithChallenge,
       loginWithSecondFactor,
       logout,
     }),
-    [authenticate, login, loginWithSecondFactor, logout],
+    [login, loginWithChallenge, loginWithSecondFactor, logout],
   );
 }

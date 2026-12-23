@@ -1,5 +1,6 @@
 import type { EngineRemoteTwoFactorInput } from "@tearleads/core/engine-wasm";
 import { bytesToBase64 } from "@tearleads/encoding";
+import type { SessionSignInRefusal } from "../../client/session/sessionTypes";
 import {
   createDocumentSignerDeviceId,
   DOCUMENTS_APP_KIND,
@@ -34,7 +35,7 @@ export type EngineLoginKeyResolution =
   | { readonly mode: "root"; readonly userId: string | null }
   | {
       readonly mode: "refused";
-      readonly reason?: "device_removed" | undefined;
+      readonly reason?: SessionSignInRefusal | undefined;
     };
 
 export async function resolveBoundUserIdStrictly(
@@ -67,7 +68,7 @@ async function resolveDeviceEnrollmentMode(
   client: EngineClient,
   identityTrustDomain: string,
   userId: string,
-  allowRootFallback: boolean,
+  rootKey: { readonly addDevice: boolean } | null,
 ): Promise<EngineLoginKeyResolution> {
   try {
     const enrolled = await client.dispatch({
@@ -85,12 +86,16 @@ async function resolveDeviceEnrollmentMode(
         userId: enrolled.enrollment.userId || userId || null,
       };
     }
+    if (!rootKey) return { mode: "refused" };
+    // The root key would add this install as a new device. It was one before, so
+    // a person has to ask for that.
+    if (!enrolled.enrollment && !rootKey.addDevice) {
+      return { mode: "refused", reason: "device_unknown" };
+    }
     // Also for a pending enrollment that follows a removal: it takes a session to
     // confirm its keys or send them again, and it ends as `removed` if that device
     // was removed meanwhile.
-    return allowRootFallback
-      ? { mode: "root", userId: userId || null }
-      : { mode: "refused" };
+    return { mode: "root", userId: userId || null };
   } catch {
     return { mode: "refused" };
   }
@@ -101,16 +106,21 @@ async function resolveDeviceEnrollmentMode(
  * root key, or must fail closed — matching `installDeviceHooks.ts` /
  * `sessionDeviceSignIn.ts` (#3580). A missing trust domain, an unreachable
  * binding/enrollment lookup, or a `removed` enrollment NEVER falls back to
- * signing with the root key.
+ * signing with the root key. Nor does an install that knows its account but has
+ * no device keys for it, unless a person asked to `addDevice`. An account that
+ * is not known here yet is being created, or its recovery phrase was entered.
  */
 export async function resolveEngineLoginKey(
   client: EngineClient,
   apiBaseUrl: string,
   tearleads: Tearleads,
-  hasRegistrationChallenge: boolean,
+  signIn: {
+    readonly addDevice?: boolean | undefined;
+    readonly challengeHex?: string | undefined;
+  } = {},
 ): Promise<EngineLoginKeyResolution> {
   const { signingKeyPair } = tearleads.identity;
-  if (hasRegistrationChallenge) {
+  if (signIn.challengeHex) {
     return signingKeyPair
       ? { mode: "root", userId: tearleads.session.userId }
       : { mode: "refused" };
@@ -129,7 +139,7 @@ export async function resolveEngineLoginKey(
       client,
       identityTrustDomain,
       bound.userId ?? "",
-      false,
+      null,
     );
   }
   if (!bound.userId) return { mode: "root", userId: null };
@@ -137,7 +147,7 @@ export async function resolveEngineLoginKey(
     client,
     identityTrustDomain,
     bound.userId,
-    true,
+    { addDevice: signIn.addDevice === true },
   );
 }
 

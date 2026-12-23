@@ -44,8 +44,13 @@ function AccountSignInPanel({
   const { signingFingerprint } = useIdentity();
   const { status: databaseStatus } = useDatabase();
   const { generation, registration } = useAutoProvisioningStatus();
-  const { authenticate, authenticating, error, twoFactorPrompt } =
-    useAuthenticateAction();
+  const {
+    addDeviceLabel,
+    authenticate,
+    authenticating,
+    error,
+    twoFactorPrompt,
+  } = useAuthenticateAction();
   const failedStep = signingFingerprint === null ? generation : registration;
   const reason =
     error ?? (failedStep.status === "failed" ? failedStep.message : null);
@@ -60,6 +65,7 @@ function AccountSignInPanel({
         <DatabaseFailedRecovery />
       ) : (
         <AccountSignInAction
+          addDeviceLabel={addDeviceLabel}
           authenticate={authenticate}
           authenticating={authenticating}
           canAuthenticate={signingFingerprint !== null}
@@ -72,12 +78,14 @@ function AccountSignInPanel({
 }
 
 function AccountSignInAction({
+  addDeviceLabel,
   authenticate,
   authenticating,
   canAuthenticate,
   reason,
   twoFactorPrompt,
 }: {
+  addDeviceLabel: AuthenticateAction["addDeviceLabel"];
   authenticate: AuthenticateAction["authenticate"];
   authenticating: boolean;
   canAuthenticate: boolean;
@@ -97,7 +105,7 @@ function AccountSignInAction({
           loading={authenticating}
           onClick={() => void authenticate()}
         >
-          {authenticating ? "Logging in..." : "Login"}
+          {authenticating ? "Logging in..." : (addDeviceLabel ?? "Login")}
         </MiniAppButton>
       )}
       {reason && (

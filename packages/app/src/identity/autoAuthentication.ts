@@ -84,6 +84,10 @@ export const AUTO_SIGN_IN_INCOMPLETE_MESSAGE =
 export const DEVICE_REMOVED_MESSAGE =
   "This device is no longer registered with your account. It may have been removed. To use it again, pair it from a signed-in device, or restore your recovery key in Identity Manager.";
 
+/** An install with the root key that has no device keys for its account. */
+export const DEVICE_UNKNOWN_MESSAGE =
+  "This device has no keys for your account. Its data was deleted here, or it was removed.";
+
 /** What a paired install that cannot sign in with its device key can do. */
 export const DEVICE_KEY_RECOVERY_HINT =
   "If it keeps failing, pair this device again from a signed-in device, or restore your recovery key in Identity Manager.";

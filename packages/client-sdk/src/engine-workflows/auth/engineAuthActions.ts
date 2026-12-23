@@ -1,6 +1,7 @@
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import type { SessionTwoFactorCode, UserSession } from "../../client";
+import type { SessionSignInRefusal } from "../../client/session/sessionTypes";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { LegalTermsOutdatedError } from "../../workflows/registration/legalTermsOutdatedError";
@@ -45,10 +46,13 @@ function asStringArray(value: unknown): string[] {
     : [];
 }
 
-function failEngineLogin(tearleads: Tearleads, removed: boolean): false {
+function failEngineLogin(
+  tearleads: Tearleads,
+  signInRefusal: SessionSignInRefusal = null,
+): false {
   clearEngineSessionAuth(tearleads.session, {
-    preservePendingInitialSignIn: !removed,
-    signInRefusal: removed ? "device_removed" : null,
+    preservePendingInitialSignIn: true,
+    signInRefusal,
   });
   tearleads.log("Authentication failed");
   return false;
@@ -73,7 +77,7 @@ async function finalizeEngineLogin(
       tearleads,
     });
     if (!isCurrent()) return false;
-    if (!settled.ok) return failEngineLogin(tearleads, true);
+    if (!settled.ok) return failEngineLogin(tearleads, settled.signInRefusal);
     data = settled.data;
   }
   const applied = applyAuthenticatedEngineSession(tearleads, data);
@@ -94,6 +98,11 @@ export async function loginViaEngine(
   tearleads: Tearleads,
   apiBaseUrl: string,
   options: {
+    /**
+     * A person asked to use this install with the account again, so one that has
+     * no device keys for it may add itself. Without it, that is refused.
+     */
+    readonly addDevice?: boolean | undefined;
     readonly challengeHex?: string | undefined;
     readonly twoFactor?: SessionTwoFactorCode | undefined;
   } = {},
@@ -107,16 +116,13 @@ export async function loginViaEngine(
     client,
     apiBaseUrl,
     tearleads,
-    Boolean(options.challengeHex),
+    options,
   );
   if (!isCurrent()) {
     return false;
   }
   if (keyResolution.mode === "refused") {
-    return failEngineLogin(
-      tearleads,
-      keyResolution.reason === "device_removed",
-    );
+    return failEngineLogin(tearleads, keyResolution.reason);
   }
 
   tearleads.log(
@@ -149,14 +155,14 @@ export async function loginViaEngine(
     }
     return failEngineLogin(
       tearleads,
-      signInRefusalOf(error, keyResolution.mode) !== null,
+      signInRefusalOf(error, keyResolution.mode),
     );
   }
   if (!isCurrent()) {
     return false;
   }
   if (!data) {
-    return failEngineLogin(tearleads, false);
+    return failEngineLogin(tearleads);
   }
   return finalizeEngineLogin(
     client,

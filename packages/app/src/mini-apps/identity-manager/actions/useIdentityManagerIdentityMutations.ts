@@ -38,6 +38,7 @@ export function useIdentityManagerIdentityMutations({
   // result object, whose identity changes every render and would defeat the
   // useCallback memoization below.
   const {
+    addDeviceLabel,
     authenticate: runAuthenticate,
     authenticating,
     clearError: clearAuthError,
@@ -108,6 +109,7 @@ export function useIdentityManagerIdentityMutations({
 
   return {
     ...destroyDialog,
+    addDeviceLabel,
     authenticate,
     handleRegisterIdentity,
     identityBusy,

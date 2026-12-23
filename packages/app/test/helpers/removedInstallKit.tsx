@@ -143,14 +143,22 @@ export async function clickOnScreen(name: string): Promise<void> {
   });
 }
 
-/** Signs out by hand, and keeps the local data with the device in it. */
-export async function logOut(install: Install): Promise<void> {
+/** Signs out by hand, and keeps the local data with the device in it, or not. */
+export async function logOut(
+  install: Install,
+  keepsLocalData = true,
+): Promise<void> {
   const window = await openIdentityManagerForPane(install.pane);
   const toolbar = within(window).getByRole("toolbar", { name: "Toolbar" });
   await interact(() => {
     fireEvent.click(within(toolbar).getByRole("button", { name: "Log Out" }));
   });
   const dialog = await within(install.pane).findByRole("dialog");
+  if (!keepsLocalData) {
+    await interact(() => {
+      fireEvent.click(within(dialog).getByRole("checkbox"));
+    });
+  }
   await interact(() => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Log Out" }));
   });

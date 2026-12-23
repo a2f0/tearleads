@@ -187,6 +187,49 @@ test("a first sign-in with the root key signs in once", async () => {
   expect(tearleads.session.authToken).toBe("tok-1");
 });
 
+describe("an install that knows its account and has no keys for it", () => {
+  test("adds itself only if a person asked for it", async () => {
+    for (const knownFrom of ["session", "database"] as const) {
+      const { engine, signIn, tearleads } = await install([], {
+        knowsAccount: knownFrom === "database",
+      });
+      if (knownFrom === "session") {
+        tearleads.session.setContext({ userId: ENROLLMENT_USER_ID });
+      }
+      expect(await signIn()).toBe(false);
+      expect(tearleads.session.snapshot.signInRefusal).toBe("device_unknown");
+      // It knows without the server, which hears of no attempt.
+      expect(engine.signInKeys).toEqual([]);
+
+      expect(await signIn({ addDevice: true })).toBe(true);
+      expect(engine.signInKeys).toEqual(["root"]);
+      expect(engine.enrollCalls).toBe(1);
+      expect(tearleads.session.snapshot.signInRefusal).toBeNull();
+    }
+  });
+
+  test("does not add itself when its session ends", async () => {
+    const { engine, tearleads } = await install([]);
+    tearleads.session.setContext(STALE_SESSION);
+    expect(await tearleads.session.renewExpired()).toBe(false);
+    expect(tearleads.session.snapshot).toMatchObject({
+      authToken: null,
+      isAuthenticated: false,
+      signInRefusal: "device_unknown",
+    });
+    expect(engine.signInKeys).toEqual([]);
+  });
+
+  test("stays out if it knows that it was removed", async () => {
+    const { engine, signIn, tearleads } = await install([], {
+      storedStatus: "removed",
+    });
+    expect(await signIn({ addDevice: true })).toBe(false);
+    expect(tearleads.session.snapshot.signInRefusal).toBe("device_removed");
+    expect(engine.signInKeys).toEqual([]);
+  });
+});
+
 test("an install that lost its registration's challenge signs in as its device", async () => {
   const { engine, signIn, tearleads } = await install([], {
     onSignIn: (count) =>

@@ -35,6 +35,7 @@ import {
 } from "./useBootstrapCryptoSessionContainer";
 import {
   SignInDatabaseUnavailableError,
+  type SignInOptions,
   useCryptoAuthActions,
 } from "./useCryptoAuthActions";
 import { useEngineAuthBindings } from "./useEngineAuthBindings";
@@ -70,10 +71,13 @@ export interface CryptoSessionContextValue {
    * used instead of registering a duplicate one on every reload.
    */
   sessionRestoreSettled: boolean;
-  login: () => Promise<boolean>;
+  login: (options?: SignInOptions) => Promise<boolean>;
   loginWithChallenge: (challengeHex: string) => Promise<boolean>;
   /** Signs in with the code an identity with two-factor on was asked for. */
-  loginWithSecondFactor: (twoFactor: SessionTwoFactorCode) => Promise<boolean>;
+  loginWithSecondFactor: (
+    twoFactor: SessionTwoFactorCode,
+    options?: SignInOptions,
+  ) => Promise<boolean>;
   logout: () => void;
   /**
    * Leaves a signed-out record that keeps this identity's root

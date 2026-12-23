@@ -463,11 +463,12 @@ test("keeps login-mode two-factor prompt alive across page-hide and completes vi
     });
   });
   expect(ok).toBe(true);
-  expect(loginWithSecondFactor).toHaveBeenCalledWith({
-    code: "654321",
-    method: "totp",
-    rememberDevice: true,
-  });
+  // Who entered the phrase asked for the account here, with a code or without.
+  expect(login).toHaveBeenCalledWith({ addDevice: true });
+  expect(loginWithSecondFactor).toHaveBeenCalledWith(
+    { code: "654321", method: "totp", rememberDevice: true },
+    { addDevice: true },
+  );
   expect(recoverWithSeedPhrase).not.toHaveBeenCalled();
   expect(view.result.current.twoFactorPrompt).toBeNull();
   expect(feedback.setStatus).toHaveBeenCalledWith("Recovery key restored.");
