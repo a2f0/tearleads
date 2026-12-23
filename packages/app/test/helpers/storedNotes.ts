@@ -31,6 +31,21 @@ export function beforeOpening(
   }) as typeof client.dispatch;
 }
 
+/** Lets the list of documents wait until the returned function is called. */
+export function holdDocumentList(install: Install): () => void {
+  const client = engineOf(install);
+  const send = client.dispatch.bind(client);
+  const released = Promise.withResolvers<void>();
+  client.dispatch = (async (command: Parameters<typeof send>[0]) => {
+    const { method } = command;
+    if (method === "digestDocuments" || method === "listAllDocuments") {
+      await released.promise;
+    }
+    return send(command);
+  }) as typeof client.dispatch;
+  return released.resolve;
+}
+
 /** The local ID and the text of every note that the install has stored. */
 export async function storedNotes(install: Install) {
   const client = engineOf(install);

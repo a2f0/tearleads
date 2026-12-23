@@ -33,8 +33,13 @@ export function unstoredDocumentOf(
   if (config.creation !== "on-first-write" || engineSession || !isTyped) {
     return null;
   }
-  const { containerId, documentId } = config;
-  return { containerId, documentId, localId };
+  const { containerId, documentId, initialDocumentKind } = config;
+  return {
+    containerId,
+    documentId,
+    documentKind: initialDocumentKind,
+    localId,
+  };
 }
 
 /** Shows a document that the engine does not hold as empty and writable. */

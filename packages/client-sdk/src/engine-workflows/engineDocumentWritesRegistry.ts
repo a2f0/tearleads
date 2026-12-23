@@ -1,3 +1,4 @@
+import type { StoredDocumentKind } from "../data/documents/documentKindTypes";
 import type { EngineClient } from "../engine";
 
 /**
@@ -10,6 +11,7 @@ export type EngineUnsavedDocuments = "failed" | "none" | "waiting";
 export interface EngineUnstoredDocument {
   readonly containerId: string | null;
   readonly documentId: string | null;
+  readonly documentKind: StoredDocumentKind;
   readonly localId: string;
 }
 

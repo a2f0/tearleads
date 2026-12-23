@@ -34,6 +34,8 @@ function resolveSelectedNoteId(
   explicitNoteId: string | null,
   emptyNoteId: string,
 ): string {
+  // A window has a route of its own, so this holds there too. It keeps a note
+  // selected that has just been stored, until the list hears of it.
   if (explicitNoteId) {
     return explicitNoteId;
   }

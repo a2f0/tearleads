@@ -48,6 +48,7 @@ function useUnstoredNotes(
   return useMemo(
     () =>
       unstored
+        .filter(({ documentKind }) => documentKind === draft.documentKind)
         .filter(({ localId }) => !notes.some((note) => note.id === localId))
         .map(({ localId, ...place }) => ({ ...draft, ...place, id: localId })),
     [draft, notes, unstored],

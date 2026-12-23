@@ -1,5 +1,9 @@
 import { afterEach, expect, onTestFinished, test } from "bun:test";
-import { hasPendingEngineDocumentWrites } from "@tearleads/client-sdk/engine-workflows";
+import {
+  hasPendingEngineDocumentWrites,
+  readEngineUnstoredDocuments,
+  registerEngineDocumentWriteProbe,
+} from "@tearleads/client-sdk/engine-workflows";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import { interact } from "../../../test/helpers/dual-pane/dualPaneCore";
 import { openMiniApp } from "../../../test/helpers/dual-pane/dualPaneMiniAppKit";
@@ -27,6 +31,7 @@ import {
   engineOf,
   findNoteEditor,
   hasNoteEditor,
+  holdDocumentList,
   storedNotes,
   storedNoteTexts,
   typeNote,
@@ -290,17 +295,42 @@ test.each(["refused", "slow"] as const)(
     const next = await openMiniApp(install.pane, "Notes");
     await expectBread(next);
     expect(rowTitles(next)).toEqual([BLANK, "Milk"]);
+    // What another app could not store is no note.
+    registerEngineDocumentWriteProbe(engineOf(install), "a-contact", {
+      hasQueuedWrites: () => false,
+      hasUnsavedLocalEdits: () => false,
+      unsaved: () => "none",
+      unstored: () => ({
+        containerId: null,
+        documentId: null,
+        documentKind: "contact",
+        localId: "a-contact",
+      }),
+    });
 
+    const showList = holdDocumentList(install);
     repairDisk();
     const text = fate === "refused" ? "Bread and butter" : "Bread";
     if (fate === "refused") await typeNote(next, text);
+    const client = engineOf(install);
     await waitFor(
-      () => expect(rowTitles(next)).toEqual([text, "Milk"]),
+      () => expect(readEngineUnstoredDocuments(client)).toHaveLength(1),
       TIMEOUT,
     );
     await waitForLifecycleQuiet();
+    // It is stored, and the list does not have it yet.
+    expect(rowTitles(next)).toEqual([BLANK, "Milk"]);
     expect((await findNoteEditor(next)).value).toBe(text);
-    expect((await storedNoteTexts(install)).sort()).toEqual([text, "Milk"]);
+    const longer = `${text} now`;
+    await typeNote(next, longer);
+    showList();
+    await waitFor(
+      () => expect(rowTitles(next)).toEqual([longer, "Milk"]),
+      TIMEOUT,
+    );
+    await waitForLifecycleQuiet();
+    expect((await findNoteEditor(next)).value).toBe(longer);
+    expect((await storedNoteTexts(install)).sort()).toEqual([longer, "Milk"]);
     expect(hasPendingEngineDocumentWrites(engineOf(install))).toBe(false);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,

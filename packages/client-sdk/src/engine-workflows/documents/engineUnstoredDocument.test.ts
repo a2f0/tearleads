@@ -290,7 +290,7 @@ test("a document with text is reported until it is stored", async () => {
   expect(reported()).toEqual([]);
   engine.nextCreations.push("refused");
   const write = store.setText("M");
-  const unstored = [{ ...place, localId: NOTE }];
+  const unstored = [{ ...place, documentKind: "note", localId: NOTE }];
   expect(reported()).toEqual(unstored);
   await write;
   release();
