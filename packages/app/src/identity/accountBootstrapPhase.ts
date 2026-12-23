@@ -61,7 +61,8 @@ export interface AccountBootstrapInput {
   readonly legalTerms: LegalTermsRequirement;
   /**
    * True when this install knows its account and has no device keys for it. The
-   * autopilot does not add it, so the page has to offer that.
+   * autopilot adds it only after its recovery phrase was entered, so the page
+   * has to offer that.
    */
   readonly lacksDeviceKeys?: boolean | undefined;
   readonly localIdentityRestoreSettled: boolean;
