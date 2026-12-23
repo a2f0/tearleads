@@ -53,20 +53,9 @@ const RETIREMENT_COLUMNS: &[&str] = &[
     "policy_state_hash",
 ];
 
-fn provenance_rank(row: &BackupRow) -> Result<(&str, u8), BackupError> {
-    let provenance = require_string(row, "provenance", IDENTITY_PIN_LABEL)?;
-    let rank = match provenance {
-        "observed" => 0,
-        "link" => 1,
-        "self" => 2,
-        _ => {
-            return Err(BackupError::invalid(
-                "Trusted identity pin backup has an unsupported provenance value",
-            ));
-        }
-    };
-    Ok((provenance, rank))
-}
+/// How this device treats a person it knows only from a file: as one that a server
+/// named. Nobody has checked their keys here.
+const FROM_A_FILE: &str = "observed";
 
 fn validate_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
     let _ = require_string(row, "identity_trust_domain", IDENTITY_PIN_LABEL)?;
@@ -91,13 +80,25 @@ fn validate_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
     let _ = require_string(row, "encapsulation_public_key", IDENTITY_PIN_LABEL)?;
     let _ = require_hash(row, "encapsulation_key_fingerprint", IDENTITY_PIN_LABEL)?;
     let _ = require_timestamp_ms(row, "first_seen_at", IDENTITY_PIN_LABEL)?;
-    let _ = provenance_rank(row)?;
+    if !["observed", "link", "self"].contains(&require_string(
+        row,
+        "provenance",
+        IDENTITY_PIN_LABEL,
+    )?) {
+        return Err(BackupError::invalid(
+            "Trusted identity pin backup has an unsupported provenance value",
+        ));
+    }
     Ok(())
 }
 
-/// Monotonically merges `trusted_user_identity_pins` tables without changing
-/// pinned keys or demoting provenance, enforcing one user per signing key per
-/// trust domain.
+/// Merges `trusted_user_identity_pins` tables without changing pinned keys,
+/// enforcing one user per signing key per trust domain.
+///
+/// How a pin was established is what this device did itself: it holds the keys, or it
+/// checked an identity link. A file proves neither, and `self` decides which root
+/// folder is the user's. So a pin keeps its provenance, whatever the file says, and one
+/// that only the file has becomes `observed`.
 ///
 /// # Errors
 ///
@@ -130,7 +131,7 @@ pub fn merge_trusted_identity_pins(
 
     let mut current_rows = read_rows(current)?;
     for (key, restored_row) in read_rows(restored)?.into_entries() {
-        if let Some(mut current_row) = current_rows.get(&key).cloned() {
+        if let Some(current_row) = current_rows.get(&key) {
             let changed: Vec<&str> = IDENTITY_PIN_IMMUTABLE
                 .iter()
                 .copied()
@@ -142,20 +143,10 @@ pub fn merge_trusted_identity_pins(
                     changed.join(", ")
                 )));
             }
-            let (restored_prov, restored_rank) = provenance_rank(&restored_row)?;
-            let (_, current_rank) = provenance_rank(&current_row)?;
-            if restored_rank > current_rank {
-                current_row.set(
-                    "provenance",
-                    BackupSqlValue::String(restored_prov.to_owned()),
-                );
-                current_rows.insert(key, current_row);
-            }
         } else {
-            current_rows.insert(
-                key,
-                project_backup_row(&template.columns, &restored_row, None),
-            );
+            let mut row = project_backup_row(&template.columns, &restored_row, None);
+            row.set("provenance", BackupSqlValue::String(FROM_A_FILE.to_owned()));
+            current_rows.insert(key, row);
         }
     }
 

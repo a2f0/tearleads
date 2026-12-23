@@ -426,3 +426,6 @@ pub(super) fn share_from_the_page(
         .map(drop)
     })
 }
+
+#[path = "restored_group_tests.rs"]
+mod restored_group_tests;

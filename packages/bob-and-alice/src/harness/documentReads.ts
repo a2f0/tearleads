@@ -19,6 +19,23 @@ export async function hasUnsentEdit(
   return pending.some((row) => row.remoteId === documentId);
 }
 
+/** Opens the note as the device has it, without asking the server first. */
+export async function openAsHeld(
+  device: Device,
+  document: { readonly containerId: string; readonly documentId: string },
+): Promise<DocumentStore> {
+  const { containerId, documentId } = document;
+  const localId =
+    await device.sdk.documents.findLocalIdByDocumentId(documentId);
+  if (!localId) throw device.failure("does not list the note");
+  const store = device.sdk.documents.open(
+    { containerId, documentId, localId },
+    { remoteSyncMode: "on-demand" },
+  );
+  await store.ensureInitialized();
+  return store;
+}
+
 async function discover(
   device: Device,
   document: DocumentRef,
