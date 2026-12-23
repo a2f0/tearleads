@@ -9,10 +9,12 @@
   ],
   "identityPins": [
     {"label":"observed-and-observed","current":{"keyFingerprint":1,"provenance":"observed"},"restored":{"keyFingerprint":1,"provenance":"observed"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"observed"}},
-    {"label":"observed-upgrades-to-link","current":{"keyFingerprint":1,"provenance":"observed"},"restored":{"keyFingerprint":1,"provenance":"link"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"link"}},
-    {"label":"link-upgrades-to-self","current":{"keyFingerprint":1,"provenance":"link"},"restored":{"keyFingerprint":1,"provenance":"self"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"self"}},
-    {"label":"self-does-not-demote-to-observed","current":{"keyFingerprint":1,"provenance":"self"},"restored":{"keyFingerprint":1,"provenance":"observed"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"self"}},
-    {"label":"link-does-not-demote-to-observed","current":{"keyFingerprint":1,"provenance":"link"},"restored":{"keyFingerprint":1,"provenance":"observed"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"link"}},
+    {"label":"file-does-not-raise-observed-to-link","current":{"keyFingerprint":1,"provenance":"observed"},"restored":{"keyFingerprint":1,"provenance":"link"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"observed"}},
+    {"label":"file-does-not-raise-link-to-self","current":{"keyFingerprint":1,"provenance":"link"},"restored":{"keyFingerprint":1,"provenance":"self"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"link"}},
+    {"label":"file-does-not-lower-self","current":{"keyFingerprint":1,"provenance":"self"},"restored":{"keyFingerprint":1,"provenance":"observed"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"self"}},
+    {"label":"file-does-not-lower-link","current":{"keyFingerprint":1,"provenance":"link"},"restored":{"keyFingerprint":1,"provenance":"observed"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"link"}},
+    {"label":"unknown-link-becomes-observed","current":null,"restored":{"keyFingerprint":1,"provenance":"link"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"observed"}},
+    {"label":"unknown-self-becomes-observed","current":null,"restored":{"keyFingerprint":1,"provenance":"self"},"expect":{"status":"ok","keyFingerprint":1,"provenance":"observed"}},
     {"label":"fingerprint-conflict-refused","current":{"keyFingerprint":1,"provenance":"self"},"restored":{"keyFingerprint":2,"provenance":"self"},"expect":{"status":"error","code":"pin_conflict"}}
   ],
   "purgeCheckpoints": [

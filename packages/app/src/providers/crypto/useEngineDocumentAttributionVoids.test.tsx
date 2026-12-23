@@ -15,6 +15,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { type PropsWithChildren, StrictMode, useEffect } from "react";
 import { versionOf } from "../../../test/helpers/attributionReads";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { ServerCopy } from "../../stores/documents/serverCopy";
 import { useAttributionRangesForDocument } from "../../stores/documents/useDocumentAttributionRanges";
 import { useRowWritersForDocument } from "../../stores/documents/useDocumentRowWriters";
@@ -138,11 +139,14 @@ function setupAttributionHarness() {
     "useOptionalEngineHost",
   ).mockReturnValue(null);
   const spies = [
-    spyOn(AppHostConfigProvider, "useAppHostConfig").mockReturnValue({
-      apiBaseUrl: TEST_API_ORIGIN,
-      createBlobStore: () => createMemoryBlobStore(),
-      localIdentityNamespace: "test-ns",
-    } as unknown as ReturnType<typeof AppHostConfigProvider.useAppHostConfig>),
+    spyOn(AppHostConfigProvider, "useAppHostConfig").mockReturnValue(
+      createHostConfigForTest({
+        apiBaseUrl: TEST_API_ORIGIN,
+        createBlobStore: () => createMemoryBlobStore(),
+        localIdentityNamespace: "test-ns",
+        wsUrl: "",
+      }),
+    ),
     spyOn(LocalKeyringLockProvider, "useLocalKeyringLock").mockReturnValue({
       createLocalKeyring: () => {
         throw new Error("unused");

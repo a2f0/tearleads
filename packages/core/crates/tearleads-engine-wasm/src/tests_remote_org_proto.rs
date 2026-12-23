@@ -122,17 +122,25 @@ fn org_decoder_preserves_sync_usage_deletions_journal_and_membership_fields() {
         scope,
         signing_public_key,
         read_model_cursor,
+        signers,
     } = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::PolicyJournalRecover,
         |r| {
             r.scope = Some(sample_scope());
             r.signing_public_key = Some(vec![9; 4]);
             r.read_model_cursor = Some("cur-1".to_owned());
+            r.policy_signers = vec![RemotePolicyHistorySigner {
+                user_id: "u-1".to_owned(),
+                signing_public_key: vec![9; 4],
+                ..RemotePolicyHistorySigner::default()
+            }];
         },
     ))
     else {
         panic!("expected PolicyJournalRecover");
     };
+    assert_eq!(signers.len(), 1);
+    assert_eq!(signers.first().unwrap().user_id, "u-1");
     assert_eq!(scope.organization_id, "org-1");
     assert_eq!(signing_public_key, vec![9; 4]);
     assert_eq!(read_model_cursor.as_deref(), Some("cur-1"));

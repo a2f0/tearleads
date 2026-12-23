@@ -28,7 +28,7 @@ use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_verified_read::{PreparedRead, ReadOutput, VerifiedRead};
 
 /// Adds the signers the sync executor already trusts to the caller's.
-fn merge_trusted_signers(
+pub(crate) fn merge_trusted_signers(
     mut signers: Vec<PrincipalPolicySignerKey>,
     executor: Option<&DefaultSyncLaneExecutor>,
 ) -> Vec<PrincipalPolicySignerKey> {

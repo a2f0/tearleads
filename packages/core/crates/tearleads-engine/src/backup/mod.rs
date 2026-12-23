@@ -15,10 +15,13 @@ pub mod database;
 pub mod decoder;
 mod decoder_chunks;
 mod decoder_stream;
+mod device_tables;
 mod gzip;
 /// End-to-end streaming `export_local_backup_to_sink` and
 /// `restore_local_backup_from_source` orchestrators (with slice wrappers).
 pub mod pipeline;
+#[cfg(test)]
+pub(crate) mod prepared_file;
 /// Backup DDL, migration ledger, and principal-identity format validation.
 pub mod validation;
 

@@ -17,6 +17,7 @@ import {
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import {
+  buildEnrollDeviceInput,
   buildRootKeysFromIdentity,
   ensureUnauthenticatedEngineSyncActive,
 } from "./engineAuthSessionHelpers";
@@ -297,11 +298,10 @@ async function runRootDeviceEnrollment(input: {
         session: { issuedAtMs: Date.now(), token, userId },
       });
     });
-    const data = await runEngineRemoteAuthWorkflow(client, {
-      operation: "enrollDevice",
-      rootKeys,
-      userId,
-    });
+    const data = await runEngineRemoteAuthWorkflow(
+      client,
+      await buildEnrollDeviceInput(input.tearleads, rootKeys, userId),
+    );
     clearDeferredEnrollmentNeeded(client, userId);
     return readEnrollmentOutcome(data);
   } catch (error: unknown) {

@@ -470,3 +470,6 @@ fn each_listed_root_costs_one_request_and_is_known_after_a_restart() {
         }
     }
 }
+
+#[path = "tests_restored_backup.rs"]
+pub(crate) mod restored_backup;

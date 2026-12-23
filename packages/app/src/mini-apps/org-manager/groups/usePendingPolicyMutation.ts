@@ -59,7 +59,9 @@ export function usePendingPolicyMutation(input: {
     }
   }, [actions, input.organizationId]);
   useEffect(() => {
-    void refresh();
+    // A change is saved before it is sent, so one that is under way is there as well.
+    if (input.mutating) setSaved(null);
+    else void refresh();
     return () => {
       generation.current += 1;
     };

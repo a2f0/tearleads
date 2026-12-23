@@ -17,6 +17,7 @@ import type {
   DocumentSummary,
   DocumentValidationIssue,
 } from "./generated/tearleads/engine/v1/documents_pb";
+import type { LoadDocumentSummaryResponse } from "./generated/tearleads/engine/v1/queries_pb";
 import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
 export function toRequiredBigInt(
@@ -187,6 +188,25 @@ export function mapBlameReport(
           })),
         }
       : null,
+  };
+}
+
+/** The answer for one document, or null without it. */
+export function mapLoadedDocumentSummary({
+  document,
+  security,
+}: LoadDocumentSummaryResponse): EngineWasmDocumentSummary | null {
+  if (!document) return null;
+  return {
+    ...mapDocumentSummary(document),
+    security: security && {
+      accessEpoch:
+        security.accessEpoch === undefined
+          ? null
+          : Number(security.accessEpoch),
+      lastCommitLsn: security.lastCommitLsn ?? null,
+      peerPreemptionCount: Number(security.peerPreemptionCount),
+    },
   };
 }
 

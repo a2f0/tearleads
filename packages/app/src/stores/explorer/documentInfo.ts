@@ -102,6 +102,12 @@ function describeQueuedText(
   };
 }
 
+const NO_SECURITY_VALUES = {
+  accessEpoch: null,
+  lastCommitLsn: null,
+  peerPreemptionCount: 0,
+};
+
 export async function loadEngineLocalDocumentInfo(
   engineClient: EngineClient,
   localId: string,
@@ -138,24 +144,17 @@ export async function loadEngineLocalDocumentInfo(
   const queuedText = describeQueuedText(pendingUpdate, pendingAttachments);
   const hasDocumentId = Boolean(summary?.documentId);
   const local: DocumentInfoLocalDetails = {
-    accessEpoch: null,
-    accessStateHash: null,
+    ...(summary?.security ?? NO_SECURITY_VALUES),
+    accessStateHash: summary?.accessStateHash ?? null,
     ...(summary?.avatar ? { avatar: summary.avatar } : {}),
     containerId: summary?.containerId ?? null,
     documentId: summary?.documentId ?? null,
     documentKind: summary?.documentKind ?? null,
-    hasContentKeyBundle: hasDocumentId,
-    hasDocumentKekTargets: hasDocumentId,
-    hasDocumentManifestBundle: hasDocumentId,
     icon: summary?.icon ?? null,
-    lastCommitLsn: null,
-    localDocumentManifestHash: null,
     localId,
-    peerPreemptionCount: 0,
     pendingAttachmentByteLength,
     pendingAttachmentCount: pendingAttachments.length,
     ...queuedText,
-    syncCategory: null,
     syncStatus: resolveDocumentLocalSyncStatus({
       hasDocumentId,
       hasPendingWork:
@@ -377,23 +376,16 @@ export function useExplorerDocumentInfoLoader(input: {
         return {
           attachments: [],
           local: {
-            accessEpoch: null,
+            ...NO_SECURITY_VALUES,
             accessStateHash: null,
             containerId: null,
             documentId: null,
             documentKind: null,
-            hasContentKeyBundle: false,
-            hasDocumentKekTargets: false,
-            hasDocumentManifestBundle: false,
             icon: null,
-            lastCommitLsn: null,
-            localDocumentManifestHash: null,
             localId,
-            peerPreemptionCount: 0,
             pendingAttachmentByteLength: 0,
             pendingAttachmentCount: 0,
             pendingUpdateCount: 0,
-            syncCategory: null,
             syncFailureAttemptedAt: null,
             syncFailureCode: null,
             syncFailureMessage: null,

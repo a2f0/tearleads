@@ -50,6 +50,8 @@ pub mod documents;
 mod dormant_metadata;
 /// Records of permanent deletions that contradict what this device verified.
 pub mod false_deletions;
+/// The notice that a saved change of a group was not made.
+pub mod group_change_notices;
 /// Durable document checkpoint + tail/queue history and compaction repositories.
 pub mod history;
 mod history_queries;
