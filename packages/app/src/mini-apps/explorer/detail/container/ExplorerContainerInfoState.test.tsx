@@ -219,7 +219,7 @@ test("useExplorerContainerInfo reloads when the reload token changes", async () 
 
   act(() => {
     view.result.current.setDraftShareAccessLevel("admin");
-    view.result.current.setDraftShareGroupId("draft-group");
+    view.result.current.setDraftShareGroupId("group-2");
   });
 
   view.rerender({ reloadToken: "synced" });
@@ -228,7 +228,7 @@ test("useExplorerContainerInfo reloads when the reload token changes", async () 
     expect(requestedContainerIds).toEqual(["container-1", "container-1"]);
     expect(view.result.current.containerInfo?.remoteInfo).not.toBeNull();
     expect(view.result.current.draftShareAccessLevel).toBe("admin");
-    expect(view.result.current.draftShareGroupId).toBe("draft-group");
+    expect(view.result.current.draftShareGroupId).toBe("group-2");
   });
 });
 

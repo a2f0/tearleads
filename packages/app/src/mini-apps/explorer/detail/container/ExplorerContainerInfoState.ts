@@ -9,17 +9,21 @@ import { isFolderKeyNotRenewedError } from "@tearleads/client-sdk/engine-workflo
 import {
   type FormEvent,
   useCallback,
+  useEffect,
   useReducer,
   useRef,
   useState,
 } from "react";
 import { runAfterBusyPaint } from "../../../../components/mini-app/MiniAppLayout";
+import { useContainerAccessChanges } from "../../../../stores/explorer/containerAccessChanges";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
+import { createContainerInfoRefresh } from "../../../../stores/explorer/containerInfoRefreshMachine";
 import { EXPLORER_LABELS } from "../../labels";
 import { useContainerInfoOrganizationGroups } from "./explorerContainerInfoGroups";
 import {
   DEFAULT_SHARE_ACCESS_LEVEL,
   type ExplorerShareScope,
+  getDraftShareGroupId,
   INITIAL_CONTAINER_INFO_RELOAD_STATE,
   isBlockingContainerInfoReload,
   type ReloadExplorerContainerInfo,
@@ -120,6 +124,40 @@ function useContainerInfoReloadState() {
   };
 }
 
+/**
+ * Runs `load` when the panel shows another folder or scope, and again, quietly,
+ * when the folder's sync status changes or the access to a folder may have
+ * changed elsewhere. Returns the panel's way to run it.
+ */
+function useContainerInfoReloads(params: {
+  containerId: string;
+  load: ReloadExplorerContainerInfo;
+  presentationScope: object | null | undefined;
+  reloadToken: string | null | undefined;
+}): ReloadExplorerContainerInfo {
+  const { load, presentationScope } = params;
+  const refreshRef = useRef<() => void>(() => undefined);
+  const [refresh] = useState(() =>
+    createContainerInfoRefresh(() => refreshRef.current()),
+  );
+  const reload = useCallback<ReloadExplorerContainerInfo>(
+    (options) => refresh.track(() => load(options)),
+    [load, refresh],
+  );
+  refreshRef.current = () => {
+    if (presentationScope !== null) void reload({ preserveDrafts: true });
+  };
+  useContainerAccessChanges(refresh.changed);
+  useEffect(() => refresh.stop, [refresh]);
+  useContainerInfoAutoReload({
+    containerId: params.containerId,
+    presentationScope,
+    reloadContainerInfo: reload,
+    reloadToken: params.reloadToken,
+  });
+  return reload;
+}
+
 export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const {
     containerId,
@@ -140,7 +178,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const [draftShareAccessLevel, setDraftShareAccessLevel] = useState(
     DEFAULT_SHARE_ACCESS_LEVEL,
   );
-  const [draftShareGroupId, setDraftShareGroupId] = useState("");
+  const [pickedGroupId, setPickedGroupId] = useState<string | null>(null);
   const { dispatchReload, isLoadingContainerInfo } =
     useContainerInfoReloadState();
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -154,11 +192,10 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
     projection: organizationReadModelProjection,
     revision: organizationReadModelRevision,
     setContainerInfo: setScopedContainerInfo,
-    setDraftShareGroupId,
   });
   const requestIdRef = useRef(0);
 
-  const reloadContainerInfo = useCallback(
+  const load = useCallback(
     (options: ReloadExplorerContainerInfoOptions = {}) =>
       reloadExplorerContainerInfo(
         {
@@ -166,25 +203,23 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
           containerInfoRef,
           dispatchReload,
           isMountedRef,
-          loadContainerInfo: (requestedContainerId, onGroupsLoading) =>
-            loadContainerInfoRef.current(requestedContainerId, onGroupsLoading),
+          loadContainerInfo: (...args) => loadContainerInfoRef.current(...args),
           organizationGroupsRef: liveGroups,
           requestIdRef,
           setContainerInfo: setScopedContainerInfo,
           setContainerInfoError,
           setDraftShareAccessLevel,
-          setDraftShareGroupId,
           setPanelError,
+          setPickedGroupId,
         },
         options,
       ),
     [containerId, dispatchReload, setScopedContainerInfo],
   );
-
-  useContainerInfoAutoReload({
+  const reloadContainerInfo = useContainerInfoReloads({
     containerId,
+    load,
     presentationScope: organizationReadModelScope,
-    reloadContainerInfo,
     reloadToken,
   });
 
@@ -196,14 +231,16 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
     draftShareAccessLevel: hasCurrentPresentationScope
       ? draftShareAccessLevel
       : DEFAULT_SHARE_ACCESS_LEVEL,
-    draftShareGroupId: hasCurrentPresentationScope ? draftShareGroupId : "",
+    draftShareGroupId: hasCurrentPresentationScope
+      ? getDraftShareGroupId(containerInfo, pickedGroupId)
+      : "",
     isLoadingContainerInfo: hasCurrentPresentationScope
       ? isLoadingContainerInfo
       : false,
     panelError: hasCurrentPresentationScope ? panelError : null,
     reloadContainerInfo,
     setDraftShareAccessLevel,
-    setDraftShareGroupId,
+    setDraftShareGroupId: setPickedGroupId,
     setPanelError,
   };
 }

@@ -116,21 +116,23 @@ export function replaceContainerInfoOrganizationGroups(
     : info;
 }
 
-function nextDraftShareGroupId(
-  info: ContainerInfo,
-  currentGroupId: string,
-  resetDrafts: boolean,
+/**
+ * The group a share goes to: the one the user picked, or the first one before
+ * any pick. A pick that is gone or has got access since leaves none, so that a
+ * share never goes to a group that nobody chose.
+ */
+export function getDraftShareGroupId(
+  info: ContainerInfo | null,
+  pickedGroupId: string | null,
 ): string {
-  const shareableGroups = info.remoteInfo
+  const shareableGroups = info?.remoteInfo
     ? getContainerInfoShareableGroups(info.remoteInfo)
     : [];
-  if (
-    !resetDrafts &&
-    shareableGroups.some((group) => group.groupId === currentGroupId)
-  ) {
-    return currentGroupId;
-  }
-  return shareableGroups[0]?.groupId ?? "";
+  const group =
+    pickedGroupId === null
+      ? shareableGroups[0]
+      : shareableGroups.find(({ groupId }) => groupId === pickedGroupId);
+  return group?.groupId ?? "";
 }
 
 export function useMountedRef() {
@@ -150,21 +152,14 @@ export function commitContainerInfo(params: {
   info: ContainerInfo;
   options?: ReloadExplorerContainerInfoOptions;
   setContainerInfo: (info: ContainerInfo) => void;
-  setDraftShareGroupId: (updater: (current: string) => string) => void;
 }) {
-  const options = params.options ?? {};
   const updatedInfo = upsertContainerInfoGrant(
     params.info,
-    options.optimisticGrant ?? null,
+    params.options?.optimisticGrant ?? null,
     params.containerId,
   );
   params.containerInfoRef.current = updatedInfo;
   params.setContainerInfo(updatedInfo);
-  if (!options.preserveDrafts) {
-    params.setDraftShareGroupId((current) =>
-      nextDraftShareGroupId(updatedInfo, current, options.resetDrafts ?? false),
-    );
-  }
 }
 
 export function useContainerInfoAutoReload(params: {
@@ -266,10 +261,10 @@ interface ContainerInfoReloadRuntime {
   readonly setContainerInfo: (info: ContainerInfo | null) => void;
   readonly setContainerInfoError: (error: string | null) => void;
   readonly setDraftShareAccessLevel: (value: ContainerShareAccessLevel) => void;
-  readonly setDraftShareGroupId: (
-    value: string | ((current: string) => string),
-  ) => void;
   readonly setPanelError: (error: string | null) => void;
+  readonly setPickedGroupId: (
+    value: string | null | ((current: string | null) => string | null),
+  ) => void;
 }
 
 function isCurrentRequest(
@@ -284,7 +279,7 @@ function isCurrentRequest(
 function resetContainerInfoState(runtime: ContainerInfoReloadRuntime): void {
   runtime.containerInfoRef.current = null;
   runtime.setContainerInfo(null);
-  runtime.setDraftShareGroupId("");
+  runtime.setPickedGroupId(null);
   runtime.setDraftShareAccessLevel(DEFAULT_SHARE_ACCESS_LEVEL);
   runtime.setPanelError(null);
 }
@@ -294,7 +289,8 @@ function resetContainerInfoState(runtime: ContainerInfoReloadRuntime): void {
  * the ones already on screen, so that a refresh does not blank them. It asks for
  * no names while the organization's live projection has them, since those would
  * be discarded. Live names go away only when the scope changes, and the panel
- * then loads again or shows nothing.
+ * then loads again or shows nothing. Access data on screen stays when a load
+ * has none, as while offline.
  */
 async function loadInfoWithKnownGroups(
   runtime: ContainerInfoReloadRuntime,
@@ -302,10 +298,10 @@ async function loadInfoWithKnownGroups(
   readonly groupsLoading: GroupsLoading | null;
   readonly info: ContainerInfo;
 }> {
-  const shown = runtime.containerInfoRef.current?.remoteInfo?.groups;
+  const shown = runtime.containerInfoRef.current?.remoteInfo ?? null;
   const pending: { groups: GroupsLoading | null } = { groups: null };
   const hasLiveNames = runtime.organizationGroupsRef.current !== null;
-  const info = await runtime.loadContainerInfo(
+  const loaded = await runtime.loadContainerInfo(
     runtime.containerId,
     hasLiveNames
       ? null
@@ -315,8 +311,9 @@ async function loadInfoWithKnownGroups(
           void groups.catch(() => undefined);
         },
   );
+  const info = loaded.remoteInfo ? loaded : { ...loaded, remoteInfo: shown };
   const live = runtime.organizationGroupsRef.current;
-  const groups = live ?? (pending.groups ? shown : null);
+  const groups = live ?? (pending.groups ? shown?.groups : null);
   return {
     groupsLoading: pending.groups,
     info: groups ? replaceContainerInfoOrganizationGroups(info, groups) : info,
@@ -345,7 +342,6 @@ async function mergeOrganizationGroups(
       containerInfoRef: runtime.containerInfoRef,
       info: replaceContainerInfoOrganizationGroups(info, groups),
       setContainerInfo: runtime.setContainerInfo,
-      setDraftShareGroupId: runtime.setDraftShareGroupId,
     });
   } catch (error) {
     // Live names make this load's failure irrelevant.
@@ -356,23 +352,30 @@ async function mergeOrganizationGroups(
   }
 }
 
+/** Shows a grant that was just made, before the server's answer has it. */
+function showOptimisticGrant(
+  runtime: ContainerInfoReloadRuntime,
+  info: ContainerInfo,
+  optimisticGrant: ExplorerContainerInfoGrant,
+): void {
+  commitContainerInfo({
+    containerId: runtime.containerId,
+    containerInfoRef: runtime.containerInfoRef,
+    info,
+    options: { optimisticGrant },
+    setContainerInfo: runtime.setContainerInfo,
+  });
+  // The group just shared with is not the pick for the next share.
+  runtime.setPickedGroupId((picked) =>
+    picked === optimisticGrant.subjectId ? null : picked,
+  );
+}
+
 export async function reloadExplorerContainerInfo(
   runtime: ContainerInfoReloadRuntime,
   options: ReloadExplorerContainerInfoOptions,
 ): Promise<void> {
   const requestId = runtime.requestIdRef.current + 1;
-  const commitInfo = (
-    info: ContainerInfo,
-    commitOptions: ReloadExplorerContainerInfoOptions = {},
-  ) =>
-    commitContainerInfo({
-      containerId: runtime.containerId,
-      containerInfoRef: runtime.containerInfoRef,
-      info,
-      options: commitOptions,
-      setContainerInfo: runtime.setContainerInfo,
-      setDraftShareGroupId: runtime.setDraftShareGroupId,
-    });
   runtime.requestIdRef.current = requestId;
   const reloadMode: ContainerInfoReloadMode =
     options.preserveDrafts &&
@@ -382,20 +385,29 @@ export async function reloadExplorerContainerInfo(
       : "blocking";
   runtime.dispatchReload({ mode: reloadMode, requestId, type: "start" });
   runtime.organizationGroupsRef.setLoadError(null);
-  runtime.setContainerInfoError(null);
+  if (reloadMode === "blocking") {
+    runtime.setContainerInfoError(null);
+  }
   if (options.resetDrafts) {
     resetContainerInfoState(runtime);
   }
-  const optimisticInfo = runtime.containerInfoRef.current;
-  if (options.optimisticGrant && !options.resetDrafts && optimisticInfo) {
-    commitInfo(optimisticInfo, { optimisticGrant: options.optimisticGrant });
+  const shown = runtime.containerInfoRef.current;
+  if (options.optimisticGrant && shown) {
+    showOptimisticGrant(runtime, shown, options.optimisticGrant);
   }
   try {
     const { groupsLoading, info } = await loadInfoWithKnownGroups(runtime);
     if (!isCurrentRequest(runtime, requestId)) {
       return;
     }
-    commitInfo(info, options);
+    commitContainerInfo({
+      containerId: runtime.containerId,
+      containerInfoRef: runtime.containerInfoRef,
+      info,
+      options,
+      setContainerInfo: runtime.setContainerInfo,
+    });
+    runtime.setContainerInfoError(null);
     if (groupsLoading) {
       void mergeOrganizationGroups(runtime, requestId, groupsLoading);
     }
@@ -403,10 +415,7 @@ export async function reloadExplorerContainerInfo(
     if (!isCurrentRequest(runtime, requestId)) {
       return;
     }
-    if (!options.optimisticGrant || !runtime.containerInfoRef.current) {
-      runtime.containerInfoRef.current = null;
-      runtime.setContainerInfo(null);
-    }
+    // Any info still on screen stays there, beside the error.
     runtime.setContainerInfoError(unknownErrorMessage(error));
   } finally {
     if (isCurrentRequest(runtime, requestId)) {

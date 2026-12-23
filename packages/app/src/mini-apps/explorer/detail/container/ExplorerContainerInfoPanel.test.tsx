@@ -278,6 +278,11 @@ test("a group share binds the label displayed at submit", async () => {
       { expectedGroupName: "Auditors", groupId: "group-3" },
     ]);
   });
+  // The next share starts with the first group again.
+  await waitFor(() => {
+    const group = view.getByRole("combobox", { name: "Group" });
+    expect(group.textContent).toBe("Writers");
+  });
 });
 
 // The default selection the panel makes on load carries its label too, so
