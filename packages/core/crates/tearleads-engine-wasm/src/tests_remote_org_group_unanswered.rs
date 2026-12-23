@@ -99,9 +99,10 @@ fn recovery(groups: &Groups) -> Value {
     })
 }
 
-/// Sends the saved change again, which the server answers with `status`. Then it shows
-/// `history`, or fails if there is none.
+/// Opens the app again, which sends the saved change once more. The server answers with
+/// `status`. Then it shows `history`, or fails if there is none.
 fn send_again(groups: &mut Groups, status: u16, history: Option<&[Value]>) -> (Value, Value) {
+    groups.state = start_app(&groups.host, USER_ID, true);
     let recover = recovery(groups);
     let (id, _, sent) = ask_for(groups, "policyJournalRecover", &recover);
     let (server, _) = setup_sync(true);
@@ -145,8 +146,6 @@ fn a_change_is_saved_before_it_is_sent() {
         assert_ne!(method, "GET", "{operation}");
         assert_eq!(saved(&groups), 1, "{operation}");
 
-        // The app is closed, and opened again.
-        groups.state = start_app(&groups.host, USER_ID, true);
         let (sent, outcome) = send_again(&mut groups, 403, Some(&states));
         assert_eq!(sent, body, "{operation}");
         assert_eq!(outcome, "settled");
@@ -244,10 +243,12 @@ fn a_late_answer_does_not_put_an_older_state_back() {
     let (mut groups, _) = after(1);
     let (id, _, body) = ask_for(&mut groups, "addUserToGroup", &add_bob());
     let unanswered = saved_rows(&groups).remove(0);
-    let answer = json!({
-        "groupPolicy": receipt(&body["groupPolicy"]),
-        "organizationPolicy": receipt(&body["organizationPolicy"]),
-    });
+    let names = ["memberPolicy", "groupPolicy", "organizationPolicy"];
+    let answer: Value = names
+        .into_iter()
+        .filter(|name| body[name].is_object())
+        .map(|name| (name.to_owned(), receipt(&body[name])))
+        .collect();
     let _ = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
     let added = compute_authored_policy_head(&body["organizationPolicy"]);
     groups.directory_hash = added.unwrap().state_hash;
