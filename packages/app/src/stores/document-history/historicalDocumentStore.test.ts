@@ -78,6 +78,13 @@ test("a past version keeps the live document's identity, access and sync state",
   });
 });
 
+test("a past version does not say what is unsent before the live document is open", () => {
+  const live = { ...LIVE, documentId: null, ready: false };
+  expect(
+    historicalDocumentSnapshot(live, PAST).hasPendingLocalWrites,
+  ).toBeUndefined();
+});
+
 test("a past attachment resolves bytes only while the live slot still holds them", () => {
   const snapshot = historicalDocumentSnapshot(LIVE, PAST);
 

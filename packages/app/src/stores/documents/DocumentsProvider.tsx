@@ -56,10 +56,7 @@ export interface AppDocumentContextValue extends DocumentContextValue {
    * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
    */
   readonly engineSlice: EngineSliceView<"document-session"> | null;
-  /**
-   * What the server has of the document. Only the opened document says it:
-   * before, a missing `documentId` may mean that the host does not know it.
-   */
+  /** What the server has of the document. */
   readonly serverCopy: ServerCopy;
 }
 
@@ -423,7 +420,7 @@ export function useDocument(): AppDocumentContextValue {
       canAttach: effectiveSnapshot.canAttach && !readOnly,
       canWrite: effectiveSnapshot.canWrite && !readOnly,
       engineSlice,
-      serverCopy: snapshot.ready ? serverCopyOf(snapshot) : "unsettled",
+      serverCopy: serverCopyOf(snapshot),
     }),
     [effectiveSnapshot, engineSlice, readOnly, snapshot, store],
   );

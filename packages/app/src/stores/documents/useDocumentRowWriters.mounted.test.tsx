@@ -10,8 +10,9 @@ import {
 import {
   attributionResponse,
   holdAttributionReads,
+  rowsWrittenBy,
 } from "./attribution.testUtils";
-import type { ServerCopy } from "./serverCopy";
+import { serverCopyOf } from "./serverCopy";
 import * as RowWriters from "./useDocumentRowWriters";
 
 afterEach(() => {
@@ -26,14 +27,18 @@ function setup() {
     currentAuthorId: "reader-1",
     documentId: "doc-1" as string | null,
     enabled: true,
-    serverCopy: "complete" as ServerCopy,
+    hasPendingLocalWrites: false as boolean | undefined,
+    rows: rowsWrittenBy("7"),
     syncing: false,
   };
   const renders: Array<RowWriters.RowWriter> = [];
   function mount(wrapper?: ComponentType<PropsWithChildren>) {
     return renderHook(
       (props) => {
-        const resolve = RowWriters.useRowWritersForDocument(props);
+        const resolve = RowWriters.useRowWritersForDocument({
+          ...props,
+          serverCopy: serverCopyOf(props),
+        });
         renders.push(resolve("7"));
         return resolve;
       },
@@ -103,10 +108,10 @@ test("a row's own name counts only for the reader of an unsent document", () => 
   view.rerender({
     ...fixture.input,
     documentId: null,
-    serverCopy: "unsettled",
+    hasPendingLocalWrites: undefined,
   });
   expect(view.result.current("7", "reader-1")).toEqual(UNKNOWN_WRITER);
-  view.rerender({ ...fixture.input, documentId: null, serverCopy: "none" });
+  view.rerender({ ...fixture.input, documentId: null });
   expect(view.result.current("7", "reader-1")).toEqual(
     provenWriter("reader-1"),
   );

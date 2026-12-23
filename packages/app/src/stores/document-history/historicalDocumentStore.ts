@@ -47,7 +47,9 @@ export function historicalDocumentSnapshot(
     documentKind: view.documentKind,
     effectiveAccessLevel: live.effectiveAccessLevel,
     fieldValidationIssues: view.fieldValidationIssues,
-    hasPendingLocalWrites: live.hasPendingLocalWrites,
+    // The version is always ready. Whether the server has the document is only
+    // known from the live one, once that is open.
+    hasPendingLocalWrites: live.ready ? live.hasPendingLocalWrites : undefined,
     icon: live.icon,
     ready: true,
     rows: view.rows,

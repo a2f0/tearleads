@@ -60,10 +60,17 @@ const TWO_SIGNERS_AT_7 = [
   { ...segment("7", "user-bob", "fp-bob"), startCounter: 5, endCounter: 9 },
 ];
 
-test.each(["complete", "unsettled"] as const)(
-  "resolves a peer to its server-verified writer, the server copy being %s",
-  (serverCopy) => {
-    const resolve = createRowWriterResolver(ALICE_AT_7, serverCopy);
+const NO_PEERS: ReadonlySet<string> = new Set();
+const PEERS: ReadonlySet<string> = new Set(["7", "9"]);
+
+test.each([
+  { coveredPeers: PEERS },
+  { coveredPeers: NO_PEERS },
+  { coveredPeers: null },
+])(
+  "resolves a peer to its server-verified writer with %o",
+  ({ coveredPeers }) => {
+    const resolve = createRowWriterResolver(ALICE_AT_7, coveredPeers);
 
     expect(resolve("7")).toEqual(provenWriter("user-alice"));
     // The name in the row does not matter.
@@ -77,20 +84,27 @@ test.each([
   { peer: "7", segments: TWO_SIGNERS_AT_7, why: "a peer with two signers" },
   { peer: "7", segments: NO_SIGNATURES, why: "a document without signatures" },
 ])(
-  "$why is unproven only when the server has all changes",
+  "$why is unproven only when the server had all changes",
   ({ peer, segments }) => {
-    const complete = createRowWriterResolver(segments, "complete");
+    const complete = createRowWriterResolver(segments, PEERS);
     expect(complete(peer)).toEqual(UNPROVEN_WRITER);
     // Nor does the name in the row stand in for a signature.
     expect(complete(peer, "user-alice")).toEqual(UNPROVEN_WRITER);
 
-    const unsettled = createRowWriterResolver(segments, "unsettled");
+    const unsettled = createRowWriterResolver(segments, null);
     expect(unsettled(peer, "user-alice")).toEqual(UNKNOWN_WRITER);
   },
 );
 
+test("a peer that the read does not cover is not unproven", () => {
+  const resolve = createRowWriterResolver(NO_SIGNATURES, new Set(["7"]));
+
+  expect(resolve("7")).toEqual(UNPROVEN_WRITER);
+  expect(resolve("9", "user-alice")).toEqual(UNKNOWN_WRITER);
+});
+
 test("nothing is unproven while no signatures are read", () => {
-  const resolve = createRowWriterResolver(null, "complete");
+  const resolve = createRowWriterResolver(null, PEERS);
 
   expect(resolve("7", "user-alice")).toEqual(UNKNOWN_WRITER);
   expect(resolve(null)).toEqual(UNKNOWN_WRITER);

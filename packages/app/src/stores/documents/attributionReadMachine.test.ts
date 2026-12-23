@@ -2,16 +2,43 @@ import { expect, test } from "bun:test";
 import {
   type AttributionReadState,
   currentAttributionResult,
+  followAttributionRead,
   hasAttributionReadSettled,
   heldAttributionResult,
+  startAttributionRead,
   transitionAttributionRead,
 } from "./attributionReadMachine";
 
 const scopeA = {};
 const scopeB = {};
+const NO_PEERS: ReadonlySet<string> = new Set();
 function request(scope: object, documentId = "doc") {
-  return { documentId, scope };
+  return { coveredPeers: NO_PEERS, documentId, scope };
 }
+
+test("a read starts in each scope and after each completed sync, and covers the peers of then", () => {
+  const scope = { documentId: "doc-1" };
+  const early = { coveredPeers: NO_PEERS, scope, syncing: false };
+  const late = { ...early, coveredPeers: new Set(["7"]) };
+  const first = startAttributionRead(early);
+  expect(first.request).toEqual(request(scope, "doc-1"));
+
+  // What was read earlier does not cover a peer that is only seen later.
+  expect(followAttributionRead(first, late)).toBe(first);
+  const syncing = followAttributionRead(first, { ...late, syncing: true });
+  expect(syncing.request).toBe(first.request);
+  const synced = followAttributionRead(syncing, late);
+  expect(synced.request).not.toBe(first.request);
+  expect(synced.request?.coveredPeers).toBe(late.coveredPeers);
+  expect(synced.request?.scope).toBe(scope);
+
+  const other = { documentId: "doc-2" };
+  const moved = followAttributionRead(synced, { ...early, scope: other });
+  expect(moved.request).toEqual(request(other, "doc-2"));
+  const none = followAttributionRead(moved, { ...early, scope: null });
+  expect(none.request).toBeNull();
+  expect(followAttributionRead(none, { ...early, scope: null })).toBe(none);
+});
 
 // Exhaustive transition matrix and 8-row refresh table live in
 // `cargo test -p tearleads-viewmodels` (`slices/tests_documents.rs`).

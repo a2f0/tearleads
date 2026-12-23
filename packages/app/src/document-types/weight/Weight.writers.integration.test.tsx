@@ -121,8 +121,10 @@ test("a sent weight log names nobody for the entries that wait to be sent", asyn
   try {
     await log.addWeightInTheNameOf("user-alice", "180");
     await log.addWeight("181");
-    expect(log.captured.document?.documentId).toBe("remote-weight-writers");
-    expect(log.captured.document?.serverCopy).toBe("unsettled");
+    expect(log.captured.document?.serverCopy).toMatchObject({
+      documentId: "remote-weight-writers",
+      status: "unsettled",
+    });
     expect(await shownWriters("Entry 1")).toEqual(["", ""]);
     expect(await shownWriters("Entry 2")).toEqual(["", ""]);
   } finally {

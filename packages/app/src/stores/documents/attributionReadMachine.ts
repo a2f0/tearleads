@@ -14,6 +14,58 @@ export interface AttributionReadRequest {
    * another document or session.
    */
   readonly scope: object;
+  /**
+   * The peers on screen when the read started, if the server had all of their
+   * changes then. Only of these can the read find that they have no signature:
+   * the server may have got the changes of another one after it.
+   */
+  readonly coveredPeers: ReadonlySet<string>;
+}
+
+/** The request that a reader is at, and whether its document was syncing. */
+export interface AttributionReadCursor {
+  readonly request: AttributionReadRequest | null;
+  readonly syncing: boolean;
+}
+
+/** What a reader sees while it renders. Its scope is null with nothing to read. */
+export interface AttributionReadView {
+  readonly coveredPeers: ReadonlySet<string>;
+  readonly scope: { readonly documentId: string } | null;
+  readonly syncing: boolean;
+}
+
+/** A new read of what the reader sees now. */
+export function startAttributionRead({
+  coveredPeers,
+  scope,
+  syncing,
+}: AttributionReadView): AttributionReadCursor {
+  return {
+    request:
+      scope === null
+        ? null
+        : { coveredPeers, documentId: scope.documentId, scope },
+    syncing,
+  };
+}
+
+/**
+ * Starts another read in another scope, and after each completed sync: it can
+ * bring rows of peers that the last read does not know, whose signatures the
+ * server has by then. Otherwise the reader stays at its request.
+ */
+export function followAttributionRead(
+  cursor: AttributionReadCursor,
+  view: AttributionReadView,
+): AttributionReadCursor {
+  const synced = cursor.syncing && !view.syncing;
+  if (synced || (cursor.request?.scope ?? null) !== view.scope) {
+    return startAttributionRead(view);
+  }
+  return cursor.syncing === view.syncing
+    ? cursor
+    : { ...cursor, syncing: view.syncing };
 }
 
 /**

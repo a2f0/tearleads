@@ -1,4 +1,4 @@
-import { writerByPeerId } from "@tearleads/client-sdk";
+import { type DocumentRow, writerByPeerId } from "@tearleads/client-sdk";
 import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
 import { useCallback, useMemo } from "react";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
@@ -27,8 +27,8 @@ const NO_SEGMENTS: AttributionSegments = [];
  *   original authorship; or the reader, in a document that was never sent.
  * - `unknown`: not known yet. The signatures are not read (offline, signed out,
  *   loading, truncated), or changes are still on their way to or from the server.
- * - `unproven`: the server has the whole document and all signatures are read,
- *   but the peer has none, or has those of several identities.
+ * - `unproven`: the server has the whole document and all signatures were read
+ *   after that, but the peer has none, or has those of several identities.
  */
 export type RowWriter =
   | { readonly status: "proven"; readonly userId: string }
@@ -63,23 +63,23 @@ export function selectAttributionSegments(
 // or null when none is read. Pure, so the resolution rules are testable without
 // the SDK context: a peer whose ops span conflicting identities maps to null in
 // `writerByPeerId`, and an unknown peer is absent from the map. Neither is
-// proven, nor is a null peer (a row Loro never recorded an editor for), but only
-// a complete server copy makes that a finding.
+// proven, nor is a null peer (a row Loro never recorded an editor for). That is
+// a finding only for the `coveredPeers` of the read, and for none while they are
+// null: the server copy is not complete.
 export function createRowWriterResolver(
   segments: AttributionSegments | null,
-  serverCopy: ServerCopy,
+  coveredPeers: ReadonlySet<string> | null,
 ): RowWriterResolver {
   if (segments === null) {
     return () => UNKNOWN_WRITER;
   }
   const writerByPeer = writerByPeerId(segments);
-  const unresolved =
-    serverCopy === "complete" ? UNPROVEN_WRITER : UNKNOWN_WRITER;
   return (peer) => {
     const writer = peer === null ? null : writerByPeer.get(peer);
-    return writer
-      ? { status: "proven", userId: writer.writerUserId }
-      : unresolved;
+    if (writer) return { status: "proven", userId: writer.writerUserId };
+    return coveredPeers !== null && (peer === null || coveredPeers.has(peer))
+      ? UNPROVEN_WRITER
+      : UNKNOWN_WRITER;
   };
 }
 
@@ -100,13 +100,12 @@ export function createUnsentRowWriterResolver(
 // attribution request — no new endpoint) and expose a peer -> verified-writer
 // resolver. `enabled` lets a caller skip the fetch when the result is unused.
 export function useDocumentRowWriters(enabled: boolean): RowWriterResolver {
-  const { currentAuthorId, documentId, serverCopy, syncing } = useDocument();
+  const { currentAuthorId, rows, serverCopy } = useDocument();
   return useRowWritersForDocument({
     currentAuthorId,
-    documentId,
     enabled,
+    rows,
     serverCopy,
-    syncing,
   });
 }
 
@@ -126,8 +125,18 @@ export function useDocumentAttributionSegments(
       enabled,
       holdAcrossRefresh: true,
       syncing,
-    }) ?? NO_SEGMENTS
+    }).segments ?? NO_SEGMENTS
   );
+}
+
+/** Every peer that a page can ask for: of the rows and of their cells. */
+function peersOf(rows: ReadonlyArray<DocumentRow>): ReadonlySet<string> {
+  const peers = rows.flatMap((row) => [
+    row.createdByPeer,
+    row.updatedByPeer,
+    ...Object.values(row.fieldEditors),
+  ]);
+  return new Set(peers.filter((peer) => peer !== null));
 }
 
 // Contacts and other hosts can request attribution without a DocumentProvider.
@@ -136,36 +145,58 @@ export function useDocumentAttributionSegments(
 // synced ops reveal a second signing identity on that peer, peer-level row
 // writers stay fail-closed (`currentAttributionResult`) while a post-sync
 // refresh is in flight.
-export function useRowWritersForDocument(input: {
+export function useRowWritersForDocument({
+  currentAuthorId,
+  enabled,
+  rows,
+  serverCopy,
+}: {
   currentAuthorId: string | null;
-  documentId: string | null;
-  serverCopy: ServerCopy;
-  syncing: boolean;
   enabled: boolean;
+  rows: ReadonlyArray<DocumentRow>;
+  serverCopy: ServerCopy;
 }): RowWriterResolver {
-  const { currentAuthorId, serverCopy } = input;
-  const segments = useAttributionSegmentsForDocument({
-    ...input,
+  const { status } = serverCopy;
+  const peers = useMemo(() => peersOf(rows), [rows]);
+  const { readAgain, request, segments } = useAttributionSegmentsForDocument({
+    coveredPeers: status === "complete" ? peers : undefined,
+    documentId: status === "none" ? null : serverCopy.documentId,
+    enabled,
     holdAcrossRefresh: false,
+    syncing: status === "unsettled" && serverCopy.syncing,
   });
-  return useMemo(
+  const coveredPeers =
+    status === "complete" && request !== null ? request.coveredPeers : null;
+  const resolve = useMemo(
     () =>
-      serverCopy === "none"
+      status === "none"
         ? createUnsentRowWriterResolver(currentAuthorId)
-        : createRowWriterResolver(segments, serverCopy),
-    [currentAuthorId, serverCopy, segments],
+        : createRowWriterResolver(segments, coveredPeers),
+    [coveredPeers, currentAuthorId, segments, status],
   );
+  // The document is sent, but its signatures were read before, or before a row
+  // came. After an ordinary sync they have every peer already. If one is
+  // missing, only another read can tell whether it has none.
+  if (
+    coveredPeers !== null &&
+    segments !== null &&
+    [...peers].some((peer) => resolve(peer).status === "unknown")
+  ) {
+    readAgain();
+  }
+  return resolve;
 }
 
 function useAttributionSegmentsForDocument(input: {
+  coveredPeers?: ReadonlySet<string> | undefined;
   documentId: string | null;
   syncing: boolean;
   enabled: boolean;
   holdAcrossRefresh: boolean;
-}): AttributionSegments | null {
+}) {
   const { containerContents } = useTearleads();
   const { holdAcrossRefresh } = input;
-  const request = useAttributionRequest(input);
+  const { readAgain, request } = useAttributionRequest(input);
   const load = useCallback(
     async ({ documentId }: AttributionReadRequest) => {
       const response = await containerContents
@@ -182,7 +213,11 @@ function useAttributionSegmentsForDocument(input: {
     [containerContents, holdAcrossRefresh],
   );
   const state = useAttributionRead(request, load);
-  return holdAcrossRefresh
-    ? heldAttributionResult(state, request)
-    : currentAttributionResult(state, request);
+  return {
+    readAgain,
+    request,
+    segments: holdAcrossRefresh
+      ? heldAttributionResult(state, request)
+      : currentAttributionResult(state, request),
+  };
 }

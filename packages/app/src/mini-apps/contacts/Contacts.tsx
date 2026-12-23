@@ -1,3 +1,4 @@
+import type { DocumentRow } from "@tearleads/client-sdk";
 import { isEngineDocumentStore } from "@tearleads/client-sdk/engine-workflows";
 import { useWindowFileMenuItem, useWindowSidebar } from "@tearleads/windowing";
 import { useEffect, useState } from "react";
@@ -15,6 +16,8 @@ import { ContactsListHome } from "./ContactsSidebar";
 import { ContactsDetailPanel } from "./detail/ContactsDetailPanel";
 import { useContactsModel } from "./hooks/useContactsModel";
 import { CONTACTS_LABELS } from "./labels";
+
+const NO_ROWS: ReadonlyArray<DocumentRow> = [];
 
 export function Contacts() {
   return (
@@ -46,12 +49,11 @@ function ContactsDetailRoute({
   }, [selectedStore]);
   const resolveAddressWriter = useRowWritersForDocument({
     currentAuthorId: model.currentUserId,
-    documentId: selected?.documentId ?? null,
-    serverCopy: serverCopyOf(selected ?? {}),
     enabled:
       model.route === "selection" &&
       selected?.rows?.some(isContactAddressRow) === true,
-    syncing: selected?.syncing ?? false,
+    rows: selected?.rows ?? NO_ROWS,
+    serverCopy: serverCopyOf(selected ?? {}),
   });
   return (
     <ContactsDetailPanel

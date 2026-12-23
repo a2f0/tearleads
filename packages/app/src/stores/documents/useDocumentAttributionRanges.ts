@@ -208,7 +208,7 @@ export function useAttributionRangesForDocument(input: {
   enabled: boolean;
 }): DocumentAttributionRanges | null {
   const { containerContents } = useTearleads();
-  const request = useAttributionRequest(input);
+  const { request } = useAttributionRequest(input);
   const load = useCallback(
     (
       { documentId }: AttributionReadRequest,

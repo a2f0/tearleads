@@ -9,9 +9,13 @@ import {
   type AttributionReadEvent,
   type AttributionReadRequest,
   type AttributionReadState,
+  followAttributionRead,
   heldAttributionResult,
+  startAttributionRead,
   transitionAttributionRead,
 } from "./attributionReadMachine";
+
+const NO_PEERS: ReadonlySet<string> = new Set();
 
 // Attribution is a synced-remote, authenticated, online concern that also
 // depends on the local engine/DB being ready to supply final void verdicts so
@@ -37,16 +41,24 @@ export function shouldFetchAttribution(input: {
  * the session, or a completed sync should start another, and null when there
  * is nothing to fetch. Its `scope` changes only with the document or the
  * session. Readers key their read on the request's identity.
+ *
+ * `readAgain` starts another read of the same, and is called while rendering,
+ * when the result does not say enough. See `coveredPeers` of the request.
  */
 export function useAttributionRequest({
+  coveredPeers = NO_PEERS,
   documentId,
   syncing,
   enabled,
 }: {
+  coveredPeers?: ReadonlySet<string> | undefined;
   documentId: string | null;
   syncing: boolean;
   enabled: boolean;
-}): AttributionReadRequest | null {
+}): {
+  readonly readAgain: () => void;
+  readonly request: AttributionReadRequest | null;
+} {
   const { containerContents } = useTearleads();
   const runtime = useTearleadsRuntime();
   const engineHost = useOptionalEngineHost();
@@ -65,19 +77,6 @@ export function useAttributionRequest({
     : null;
   const dbReady =
     dbStatus === "ready" && (engineHost === null || engineClient !== null);
-
-  // Re-fetch after each sync cycle completes: a sync can pull in rows written by
-  // peers the current segment set does not yet cover, whose server attribution
-  // is now available. This runs while rendering, so that no frame shows what
-  // was read before the sync as if it were the answer for the state after it.
-  const [sync, setSync] = useState({ completions: 0, syncing });
-  if (sync.syncing !== syncing) {
-    setSync({
-      completions: sync.completions + (syncing ? 0 : 1),
-      syncing,
-    });
-  }
-  const syncCompletions = sync.completions;
 
   const canFetch = shouldFetchAttribution({
     dbReady,
@@ -115,13 +114,16 @@ export function useAttributionRequest({
       domainScope,
     ],
   );
-  return useMemo(
-    () =>
-      scope === null
-        ? null
-        : { documentId: scope.documentId, scope, syncCompletions },
-    [scope, syncCompletions],
-  );
+  // This runs while rendering, so that no frame shows what was read before a
+  // sync as if it were the answer for the state after it.
+  const view = { coveredPeers, scope, syncing };
+  const [cursor, setCursor] = useState(() => startAttributionRead(view));
+  const next = followAttributionRead(cursor, view);
+  if (next !== cursor) setCursor(next);
+  return {
+    readAgain: () => setCursor(startAttributionRead(view)),
+    request: next.request,
+  };
 }
 
 /** What a read is told when it starts. */

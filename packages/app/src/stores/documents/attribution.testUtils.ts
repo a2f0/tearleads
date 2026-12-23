@@ -1,5 +1,9 @@
 import { spyOn } from "bun:test";
-import { createDomainScope, type Tearleads } from "@tearleads/client-sdk";
+import {
+  createDomainScope,
+  type DocumentRow,
+  type Tearleads,
+} from "@tearleads/client-sdk";
 import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
 import { act } from "@testing-library/react";
 import * as Runtime from "../../providers/sdk/TearleadsProvider";
@@ -36,6 +40,21 @@ export function mockAttributionRuntime(containerContents: object) {
     },
     runtime,
   };
+}
+
+/** One row for each peer, which wrote all of it. */
+export function rowsWrittenBy(...peers: string[]): DocumentRow[] {
+  return peers.map((peer) => ({
+    createdAt: "",
+    createdBy: "",
+    createdByPeer: peer,
+    fieldEditors: {},
+    fields: {},
+    id: `row-${peer}`,
+    updatedAt: "",
+    updatedBy: "",
+    updatedByPeer: peer,
+  }));
 }
 
 /** A complete response in which peer 7 has one signed uploader. */

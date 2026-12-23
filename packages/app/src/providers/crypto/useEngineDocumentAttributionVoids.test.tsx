@@ -382,10 +382,9 @@ test("engineHost snapshot gating fails closed while opening or mismatched and re
   function AttributionReaders() {
     const resolveWriter = useRowWritersForDocument({
       currentAuthorId: null,
-      documentId: TEST_DOC_ID,
       enabled: true,
-      syncing: false,
-      serverCopy: "complete",
+      rows: [],
+      serverCopy: { documentId: TEST_DOC_ID, status: "complete" },
     });
     const ranges = useAttributionRangesForDocument({
       documentId: TEST_DOC_ID,
