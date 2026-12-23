@@ -14,7 +14,7 @@ import {
   INITIAL_LOGOUT_NOTICE_STATE,
   transitionLogoutNotice,
 } from "../actions/logoutNoticeState";
-import { buildLogoutSession } from "./buildLogoutSession";
+import { buildLogoutSession, sayDeviceKeysDeleted } from "./buildLogoutSession";
 
 test("buildLogoutSession revokes only device-key-only installs and skips engine wait for root installs", async () => {
   const apiBaseUrl = "https://api.example.test";
@@ -272,3 +272,31 @@ test("transitionLogoutNotice preserves same-identity notice and clears on sign-i
     INITIAL_LOGOUT_NOTICE_STATE,
   );
 });
+
+for (const [name, holdsRootKey, refusal] of [
+  ["an install with the root key", true, "device_unknown"],
+  ["a paired install", false, null],
+] as const) {
+  test(`the session of ${name} says that its device keys are gone only if it can add itself`, async () => {
+    const tearleads = await createTestTearleads({
+      authenticated: false,
+      organizationId: "org-1",
+      userId: "user-1",
+    });
+    try {
+      const { session } = tearleads;
+      const say = sayDeviceKeysDeleted({
+        identity: holdsRootKey
+          ? tearleads.identity
+          : ({ signingKeyPair: null } as typeof tearleads.identity),
+        session,
+      });
+      say(true);
+      expect(session.snapshot.signInRefusal).toBe(refusal);
+      say(false);
+      expect(session.snapshot.signInRefusal).toBeNull();
+    } finally {
+      tearleads.dispose();
+    }
+  });
+}

@@ -376,7 +376,6 @@
     "src/routes/blobs/bindContentKeyReadback.test.ts": 451,
     "src/routes/organizations/presentationFailureCodes.test.ts": 442,
     "src/services/blobs/attachmentFullPath.integration.test.ts": 434,
-    "src/routes/containers/deleteScope.test.ts": 419,
     "src/services/billing/organizationBillingManagement.test.ts": 419,
     "src/routes/containers/containerNotFoundCodes.test.ts": 417,
     "src/routes/billing/organizationBilling.purgeRecovery.test.ts": 411,

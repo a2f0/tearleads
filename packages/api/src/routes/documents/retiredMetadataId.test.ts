@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
+import { deleteContainerAs } from "../../../test/helpers/containerDelete";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { postDocumentPurge } from "../../../test/helpers/documentPurge";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
@@ -31,10 +32,7 @@ test("a deleted container's metadata document ID cannot start a new document his
       },
       body: JSON.stringify(request),
     });
-  const deleted = await routeApp.request(`/containers/${child.containerId}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
+  const deleted = await deleteContainerAs(child.containerId, owner);
   expect(deleted.status).toBe(200);
   const recreated = await postDocument(
     await createDocumentRequest({ owner, documentId, root }),

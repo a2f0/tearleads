@@ -11,6 +11,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 
 use crate::admin_roster_vouching_fixtures::ORG_ID as ORG;
+use crate::backup::prepared_file::PreparedFile;
 use crate::editing::{
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
     DocumentSessionWriteAccess, OpenDocumentSessionOptions,
@@ -121,6 +122,30 @@ fn deleted_by_a_new(person: &Person, mover: &Person, has_left: bool, case: &str)
 fn a_new_person_may_delete_if_the_verified_group_names_their_identity() {
     deleted_by_a_new(&CAROL_, &CAROL_, false, "a member of the team");
     deleted_by_a_new(&CAROL_, &CAROL_, true, "somebody who has left the team");
+}
+
+/// What this device had stored of the team is gone after a restore, and nothing else
+/// says who Carol is.
+#[test]
+fn a_restored_device_reads_the_team_again_before_a_new_person_may_delete() {
+    let mut world = World::new();
+    world.sync_note();
+    world.read_folder(TRASH).unwrap();
+    let file = PreparedFile::of(&mut world.db);
+    file.restore_onto(&mut world.db).unwrap();
+    world.restart();
+    world.move_note(&CAROL_, TRASH);
+    world.delete_note(&CAROL_);
+
+    let policies = std::mem::take(&mut world.people.policies);
+    assert!(world.ask_for_proof().is_err(), "{:?}", world.asked);
+    assert!(world.has_note() && !world.trusts(&CAROL_));
+
+    world.people.policies = policies;
+    world.asked.clear();
+    let mut world = goes(world, "the server has the team again");
+    assert!(world.trusts(&CAROL_));
+    assert!(world.reads_of(POLICY) > 0, "{:?}", world.asked);
 }
 
 #[test]

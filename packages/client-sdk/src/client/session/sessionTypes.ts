@@ -16,7 +16,13 @@ export interface ClearRemoteSyncStateResult {
   readonly resetDocumentCount: number;
 }
 
-export type SessionSignInRefusal = "device_removed" | null;
+/**
+ * `device_removed`: this install's device was removed from the account.
+ * `device_unknown`: this install knows its account and has no device keys for
+ * it, since its data was deleted or its device was removed. It holds the root
+ * key, so it can add itself again, which only a person may ask for.
+ */
+export type SessionSignInRefusal = "device_removed" | "device_unknown" | null;
 
 export interface SessionContext {
   /**
@@ -41,7 +47,7 @@ export interface SessionContext {
    * can finish on reload without undoing explicit logouts.
    */
   pendingInitialSignIn?: boolean | undefined;
-  /** Reason the latest sign-in attempt was refused, when known. */
+  /** Why this install cannot sign in as it is, when known. */
   signInRefusal?: SessionSignInRefusal | undefined;
   /** The token a remembered device signs in with in place of a code. */
   twoFactorDeviceToken?: string | null | undefined;
@@ -84,7 +90,7 @@ export interface SessionSnapshot {
    * completed. Cleared on sign-in, explicit logout, refusal, or identity reset.
    */
   pendingInitialSignIn: boolean;
-  /** Reason the latest sign-in attempt was refused, or null when clear. */
+  /** Why this install cannot sign in as it is, or null when clear. */
   signInRefusal: SessionSignInRefusal;
   /**
    * Issued when a sign-in with a typed second factor asked to remember this

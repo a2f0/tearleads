@@ -22,6 +22,7 @@ import type {
   Session,
   SessionContext,
   SessionListener,
+  SessionSignInRefusal,
   SessionSnapshot,
   UserSession,
 } from "./sessionTypes";
@@ -32,7 +33,7 @@ export type EngineShellSessionRenewalResult =
       readonly status: "renewed";
     }
   | {
-      readonly signInRefusal?: "device_removed" | null | undefined;
+      readonly signInRefusal?: SessionSignInRefusal | undefined;
       readonly status: "refused";
     }
   /** The engine is still renewing, so the session stays as it is for now. */
@@ -342,7 +343,7 @@ export class EngineShellSession implements Session {
   }
 
   private clearRenewalRefused(
-    signInRefusal: "device_removed" | null = null,
+    signInRefusal: SessionSignInRefusal = null,
   ): void {
     this.commitContext(
       {

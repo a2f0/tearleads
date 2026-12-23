@@ -207,10 +207,12 @@ current-format local backup restore. Restore monotonically merges identity pins,
 principal policy [checkpoints](../../glossary/sync.md#checkpoint), and
 [access manifest](../../glossary/access.md#access-manifest) checkpoints, and aborts
 on overlapping conflicts, including a backup that binds a pinned signing key to
-a different user. Pin keys never change on restore; an overlapping pin keeps the
-higher provenance of the two, so a backup can raise `observed` to `link` but
-never lower one. Older backup formats, including those without pin provenance,
-are rejected. Deliberately purging or recreating the local database resets this
+a different user. Pin keys never change on restore, and neither does the
+provenance of an overlapping pin. A pin that only the backup has comes in as
+`observed`, whatever the file says, because a file proves no check. So on a new
+device the user verifies identity links again, and the sign-in marks their own
+pin as `self`. Older backup formats, including those without pin provenance, are
+rejected. Deliberately purging or recreating the local database resets this
 security history and should be presented to users as a security reset.
 
 Local content backup restore does not establish a remote login. After
@@ -231,11 +233,10 @@ Password-protected backups authenticate their contents with AES-GCM. Opting out
 of a password removes both encryption and integrity protection: anyone with the
 file can read or modify it. Restore enforces the device's existing pin and
 checkpoint conflict rules, but imports previously unseen trust scopes from
-the backup. A modified unencrypted backup can therefore seed new trust pins or
-checkpoints, or mark a pin as `link` or `self` and so admit that user,
-especially on a fresh device. Such a restore relies on the user
-trusting the file's origin and integrity; structural validation does not
-authenticate its contents.
+the backup. A modified unencrypted backup can therefore seed new `observed`
+pins or checkpoints, especially on a fresh device, but it admits nobody. Such a
+restore relies on the user trusting the file's origin and integrity; structural
+validation does not authenticate its contents.
 
 Encryption authenticates the file against the supplied password, not the
 identity of its author. Users must trust the source of a backup in either

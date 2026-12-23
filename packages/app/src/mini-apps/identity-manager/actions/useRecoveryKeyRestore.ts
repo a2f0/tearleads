@@ -14,6 +14,7 @@ import {
 } from "../../../identity/useAuthenticateAction";
 import { useRecoveryKeyPrivacy } from "../../../identity/useRecoveryKeyPrivacy";
 import {
+  type CryptoSessionContextValue,
   useCryptoSession,
   useOptionalCryptoAuthHold,
 } from "../../../providers/crypto/CryptoSessionProvider";
@@ -123,7 +124,7 @@ function handleRequestError(input: {
 
 async function executeInitialRestoreRequest(input: {
   readonly controller: RecoveryRestoreController;
-  readonly login: () => Promise<boolean>;
+  readonly login: CryptoSessionContextValue["login"];
   readonly onStage: (pending: PendingTwoFactorRestore) => void;
   readonly passphrase: string;
   readonly recoverWithSeedPhrase: ReturnType<
@@ -136,7 +137,8 @@ async function executeInitialRestoreRequest(input: {
   await input.restoreSeedPhrase(input.passphrase);
   if (!input.controller.isCurrentRequest(input.request)) return "superseded";
   input.onStage("login");
-  const signedIn = await input.login();
+  // Entering the phrase asks for the account on this install.
+  const signedIn = await input.login({ addDevice: true });
   if (!input.controller.isCurrentRequest(input.request)) return "superseded";
   if (signedIn || !input.tearleads.session.deviceSignInRemoved) {
     return "restored";
@@ -217,9 +219,7 @@ function useInitialRecoveryRestore(controller: RecoveryRestoreController) {
 
 async function executeTwoFactorVerification(input: {
   readonly controller: RecoveryRestoreController;
-  readonly loginWithSecondFactor: (
-    twoFactor: SessionTwoFactorCode,
-  ) => Promise<boolean>;
+  readonly loginWithSecondFactor: CryptoSessionContextValue["loginWithSecondFactor"];
   readonly passphrase: string | null;
   readonly pending: PendingTwoFactorRestore;
   readonly recoverWithSeedPhrase: ReturnType<
@@ -243,7 +243,9 @@ async function executeTwoFactorVerification(input: {
       twoFactor: input.twoFactor,
     });
   }
-  const ok = await input.loginWithSecondFactor(input.twoFactor);
+  const ok = await input.loginWithSecondFactor(input.twoFactor, {
+    addDevice: true,
+  });
   if (!ok && input.controller.isCurrentRequest(input.request)) {
     input.controller.feedback.setError(
       "Could not sign in with that verification code.",

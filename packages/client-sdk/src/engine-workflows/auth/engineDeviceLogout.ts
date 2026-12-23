@@ -240,8 +240,8 @@ export async function finalizeLocalEngineLogout(input: {
   const sameIdentity = () => tearleads.identity.snapshot === identitySnapshot;
   const sameSignInStill = input.sameSignIn();
   // Preserve confirmed local cleanup when a concurrent session renewal
-  // refusal (reason `device_removed` or `null`) signed out this same
-  // identity while logout was in flight, matching `Session.logoutRemote`.
+  // refusal, for any reason, signed out this same identity while logout was in
+  // flight, matching `Session.logoutRemote`.
   const signedOutByConcurrentRefusal =
     sameIdentity() &&
     !sameSignInStill &&

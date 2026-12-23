@@ -1,0 +1,205 @@
+//! For every table of the local database: whether a restore takes the rows of the
+//! file, keeps those of this device, or leaves none.
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use tearleads_client::backup::table::is_security_anchor_table_name;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
+use tearleads_client::schema::{TableKind, all_tables};
+use tearleads_sqlite::NativeSqliteConnection;
+
+use super::super::database::{exec_plain, read_backup_database};
+use super::super::prepared_file::PreparedFile;
+use super::{KEPT_BY_A_RESTORE, is_device_local_table_name};
+use crate::test_support::{TempTestDir, open_chacha_db};
+
+/// The tables whose rows a restore takes from the file. Before a table is added here,
+/// ask what a row in it can do that somebody else has written: nothing in the engine
+/// may take it as checked.
+///
+/// The security anchors are in no list. A restore merges them, and what is on this
+/// device wins.
+const TAKEN_FROM_THE_FILE: &[&str] = &[
+    // The user's documents and folders, which are what a backup is for. A folder or a
+    // document of the server is verified again before anything is encrypted for it.
+    "contact_projection",
+    "containers",
+    "document_attachment_blob_projection",
+    "document_avatar_projection",
+    "document_calendar_index",
+    "document_calendar_items",
+    "document_container_projection",
+    "document_history_checkpoints",
+    "document_history_updates",
+    "document_loro_isolation",
+    "document_loro_windows",
+    "document_peer_preemptions",
+    "document_projection",
+    "document_projection_text",
+    "document_recorded_attachment_slots",
+    "document_void_updates",
+    "documents",
+    "dormant_container_metadata",
+    // Work that waits to be sent. Nothing in it is signed: this device signs it when it
+    // goes out.
+    "document_intent_link_targets",
+    "document_pending_attachments",
+    "document_typed_places",
+    "local_intents",
+    // What the server said, unsigned. The page shows it until it is read again.
+    "container_role_claims",
+    "organization_data_usage_snapshots",
+    "organization_presentation_denials",
+    // What the sync asks for next, and what it hides. A wrong row costs a read, or hides
+    // something until the synced state is built again. How far a document was read comes
+    // from the file with its content: they fit only each other.
+    "container_document_tombstone_holds",
+    "container_hydration_tombstones",
+    "container_metadata_revalidations",
+    "container_restorations",
+    // Without the marks of the listings, see `the_server_lists_everything_after_a_restore`.
+    "container_sync_watermarks",
+    "document_lane_revalidations",
+    "document_listing_revalidations",
+    "document_sync_progress",
+    "dormant_metadata_sweep_requests",
+    "organization_sync_pauses",
+    "organization_sync_resume_resets",
+    "refuted_container_roles",
+    "superseded_container_bindings",
+    // Made from the rows above.
+    "container_search_content",
+    "document_search_content",
+    // Checked against the steps that this version knows.
+    "local_schema_migrations",
+];
+
+/// A value for `column` that a restore can read.
+fn value_for(column: &str, kind: &str, whose: &str) -> SqlValue {
+    let text = match column {
+        "sync_failure_code" => return SqlValue::Null,
+        json if json.ends_with("_json") => "[]".to_owned(),
+        _ => whose.to_owned(),
+    };
+    if kind.eq_ignore_ascii_case("TEXT") {
+        SqlValue::Text(text)
+    } else {
+        SqlValue::Integer(1)
+    }
+}
+
+/// Puts one row into `table` whose names are all `whose`.
+fn put_row(db: &mut NativeSqliteConnection, table: &str, whose: &str) {
+    let info = exec_plain(db, &format!("PRAGMA table_info(\"{table}\")")).unwrap();
+    let text = |row: &tearleads_client::ports::SqlRow, name: &str| match row.columns.get(name) {
+        Some(SqlValue::Text(text)) => text.clone(),
+        other => panic!("{table}.{name}: {other:?}"),
+    };
+    let columns: Vec<String> = info.rows.iter().map(|row| text(row, "name")).collect();
+    let bindings = info.rows.iter().zip(&columns);
+    let bindings = bindings.map(|(row, column)| value_for(column, &text(row, "type"), whose));
+    let marks = vec!["?"; columns.len()].join(", ");
+    let sql = format!(
+        "INSERT INTO \"{table}\" (\"{}\") VALUES ({marks})",
+        columns.join("\", \"")
+    );
+    let bindings = bindings.collect();
+    let put = db.exec(&SqlQuery { sql, bindings });
+    assert!(put.is_ok(), "{table}: {put:?}");
+}
+
+/// Whose rows are in `table`.
+fn owners(db: &mut NativeSqliteConnection, table: &str) -> Vec<&'static str> {
+    let rows = exec_plain(db, &format!("SELECT * FROM \"{table}\"")).unwrap();
+    let has = |whose: &str| {
+        let mut values = rows.rows.iter().flat_map(|row| row.columns.values());
+        values.any(|value| *value == SqlValue::Text(whose.to_owned()))
+    };
+    ["device", "file"]
+        .into_iter()
+        .filter(|it| has(it))
+        .collect()
+}
+
+/// A table that is new and in neither list fails here.
+#[test]
+fn a_restore_takes_from_the_file_only_what_no_reader_takes_as_checked() {
+    let dir = TempTestDir::new("backup-tables");
+    let mut device = open_chacha_db(&dir, "device.db", 0x71);
+    let mut elsewhere = open_chacha_db(&dir, "elsewhere.db", 0x72);
+    let tables: Vec<&str> = all_tables()
+        .into_iter()
+        .filter(|it| it.kind == TableKind::Table && !is_security_anchor_table_name(it.name))
+        .map(|it| it.name)
+        .collect();
+    for name in TAKEN_FROM_THE_FILE {
+        assert!(tables.contains(name), "{name} is no table");
+    }
+    for name in &tables {
+        if *name != "local_schema_migrations" {
+            put_row(&mut device, name, "device");
+            put_row(&mut elsewhere, name, "file");
+        }
+    }
+
+    let file = PreparedFile::of(&mut elsewhere);
+    file.restore_onto(&mut device).unwrap();
+    for name in &tables {
+        let expected: &[&str] = if *name == "local_schema_migrations" {
+            &[]
+        } else if TAKEN_FROM_THE_FILE.contains(name) {
+            &["file"]
+        } else if KEPT_BY_A_RESTORE.contains(name) {
+            &["device"]
+        } else {
+            &[]
+        };
+        assert_eq!(owners(&mut device, name), expected, "{name}");
+    }
+}
+
+/// A mark in the file would keep the server from sending the places that it has, and the
+/// device would show those of the file for good.
+#[test]
+fn the_server_lists_everything_after_a_restore() {
+    let dir = TempTestDir::new("backup-marks");
+    let mut device = open_chacha_db(&dir, "device.db", 0x71);
+    let mut elsewhere = open_chacha_db(&dir, "elsewhere.db", 0x72);
+    let lanes = [
+        ContainerSyncLane::Parent(None),
+        ContainerSyncLane::Parent(Some("folder".to_owned())),
+        ContainerSyncLane::Documents("folder".to_owned()),
+    ];
+    for db in [&mut device, &mut elsewhere] {
+        for lane in &lanes {
+            let (kind, id) = lane.to_key_parts();
+            let mark = format!(
+                "INSERT INTO container_sync_watermarks VALUES ('{kind}','{id}','now','last',2,'now','now')"
+            );
+            let _ = exec_plain(db, &mark).unwrap();
+            assert!(get_container_sync_watermark(db, lane).unwrap().is_some());
+        }
+    }
+    let file = PreparedFile::of(&mut elsewhere);
+    file.restore_onto(&mut device).unwrap();
+    for lane in &lanes {
+        assert_eq!(
+            get_container_sync_watermark(&mut device, lane).unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn an_export_leaves_out_the_tables_that_a_restore_ignores() {
+    let dir = TempTestDir::new("backup-tables-exported");
+    let mut device = open_chacha_db(&dir, "device.db", 0x71);
+    let exported = read_backup_database(&mut device).unwrap().tables;
+    let left_out = |name: &str| !exported.iter().any(|it| it.name == name);
+    for table in all_tables() {
+        let is_local = is_device_local_table_name(table.name);
+        if table.kind == TableKind::Table {
+            assert_eq!(left_out(table.name), is_local, "{}", table.name);
+        }
+    }
+}

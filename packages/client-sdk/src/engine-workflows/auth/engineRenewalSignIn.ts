@@ -44,17 +44,12 @@ export async function renewSessionViaEngine(
     client,
     apiBaseUrl,
     tearleads,
-    false,
   );
   if (!needsSignIn()) {
     return null;
   }
   if (keyResolution.mode === "refused") {
-    return {
-      signInRefusal:
-        keyResolution.reason === "device_removed" ? "device_removed" : null,
-      status: "refused",
-    };
+    return { signInRefusal: keyResolution.reason, status: "refused" };
   }
   // The engine may still renew before this sign-in gets its turn. Both work:
   // the later one replaces the other, at the cost of one more sign-in.

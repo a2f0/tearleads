@@ -147,12 +147,14 @@ Two things have no signed links to compare:
 
 - **A document that was never sent** goes by the signed path of the folder it is
   in, which is read again first.
-- **An empty folder** is deleted by an unsigned request. The API refuses it if the
-  folder is no longer below the expected one. A folder inside the Trash is deleted
-  only once the Trash has been verified, by a document purged from it or by its
-  own signed path. If a folder in the Trash was selected, its path is read again
-  for this. Empty folders inside a folder selected outside the Trash, which the
-  app does not offer, are deleted without this check.
+- **An empty folder** is deleted by a [signed
+  event](../keying-design/signed-container-deletion.md) that names its whole path.
+  The client signs only if the expected folder is on the path that it has
+  verified, and the API refuses the event if that path is no longer the current
+  one. Then the client reads the path and checks it once more. A folder inside
+  the Trash is deleted only once the Trash has been verified, by a document purged
+  from it or by its own signed path. If a folder in the Trash was selected, its
+  path is read again for this.
 
 If the signed path that decides cannot be read, nothing is deleted on it, also
 when the server only says that the folder is gone.
@@ -173,6 +175,9 @@ the documents, the folders, and where they were. A run that has no requests left
 hands back what it has not reached, and the caller starts the next run with that
 ([`engineContainerPurge.ts`](../../packages/client-sdk/src/engine-workflows/containers/engineContainerPurge.ts)).
 
+- A run reads the folders that it still has requests to delete in one request. If
+  that alone takes up its time, it deletes one of them all the same, so that every
+  run gets further.
 - Nothing about the deletion is stored. If the app closes between two runs, what
   was purged is gone, the rest is still in the Trash, and emptying the Trash again
   starts a new deletion.

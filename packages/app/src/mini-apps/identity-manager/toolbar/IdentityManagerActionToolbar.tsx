@@ -11,6 +11,8 @@ export type IdentityBusyState =
   | null;
 
 export interface IdentityActionToolbarProps {
+  /** Replaces "Login" when signing in adds this install to the account. */
+  readonly addDeviceLabel: string | null;
   readonly canAuthenticate: boolean;
   readonly canGenerateKey: boolean;
   readonly canRegisterCurrentIdentity: boolean;
@@ -23,6 +25,7 @@ export interface IdentityActionToolbarProps {
 }
 
 export function IdentityActionToolbar({
+  addDeviceLabel,
   canAuthenticate,
   canGenerateKey,
   canRegisterCurrentIdentity,
@@ -53,7 +56,9 @@ export function IdentityActionToolbar({
           onClick={() => void handleAuthenticate()}
         >
           {/* A sign-in can wait on the local database, so it says it runs. */}
-          {identityBusy === "authenticate" ? "Logging in..." : "Login"}
+          {identityBusy === "authenticate"
+            ? "Logging in..."
+            : (addDeviceLabel ?? "Login")}
         </MiniAppButton>
       )}
     </MiniAppToolbar>

@@ -1,5 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { type Tearleads, TwoFactorLoginError } from "@tearleads/client-sdk";
+import {
+  type SessionSnapshot,
+  type SessionTwoFactorCode,
+  type Tearleads,
+  TwoFactorLoginError,
+} from "@tearleads/client-sdk";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
@@ -18,6 +23,7 @@ import * as TearleadsProvider from "../providers/sdk/TearleadsProvider";
 import {
   DEVICE_KEY_RECOVERY_HINT,
   DEVICE_REMOVED_MESSAGE,
+  DEVICE_UNKNOWN_MESSAGE,
 } from "./autoAuthentication";
 import { IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE } from "./identityAcknowledgmentMismatch";
 import {
@@ -30,14 +36,14 @@ import {
 afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 /** What the action reads of a signed-out session. */
-function signedOutSession(deviceSignInRemoved: boolean) {
-  return { deviceSignInRemoved, subscribe: () => () => undefined };
+function signedOutSession(signInRefusal: SessionSnapshot["signInRefusal"]) {
+  return { snapshot: { signInRefusal }, subscribe: () => () => undefined };
 }
 
 /** Lets the action run online with this sign-in, without any provider. */
 function mockSignIn(
   cryptoSession: Partial<CryptoSessionProvider.CryptoSessionContextValue>,
-  session = signedOutSession(false),
+  session = signedOutSession(null),
 ) {
   return [
     spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue(
@@ -83,7 +89,7 @@ test("a refused login names a removed device and a paired install's way out", as
   const sdk = {
     identity: { signingFingerprint: "root", signingKeyPair: null },
     network: { online: true },
-    session: signedOutSession(true),
+    session: signedOutSession("device_removed"),
   };
   const spies = [
     spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue({
@@ -107,7 +113,7 @@ test("a refused login names a removed device and a paired install's way out", as
     expect(view.result.current.authenticating).toBe(false);
     expect(view.result.current.error).toBe(DEVICE_REMOVED_MESSAGE);
     // The next identity does not inherit it from the attempt either.
-    sdk.session.deviceSignInRemoved = false;
+    sdk.session.snapshot.signInRefusal = null;
     view.rerender();
     expect(view.result.current.error).toBeNull();
 
@@ -126,7 +132,7 @@ test("the reason for a sign-out makes room for an attempt", async () => {
   const answer = Promise.withResolvers<boolean>();
   const spies = mockSignIn(
     { login: () => answer.promise },
-    signedOutSession(true),
+    signedOutSession("device_removed"),
   );
   try {
     const view = renderHook(() => useAuthenticateAction());
@@ -145,6 +151,78 @@ test("the reason for a sign-out makes room for an attempt", async () => {
   }
 });
 
+const ADD_THIS_DEVICE = {
+  addDeviceLabel: "Add This Device",
+  error: DEVICE_UNKNOWN_MESSAGE,
+};
+
+test("a button that adds this device says so, also after a failure and with a code", async () => {
+  const allowed: unknown[] = [];
+  const spies = mockSignIn({
+    lacksDeviceKeys: true,
+    login: async (options) => {
+      allowed.push(options?.addDevice);
+      if (allowed.length === 1) return false;
+      throw new TwoFactorLoginError("two_factor_required");
+    },
+    loginWithSecondFactor: async (_code, options) => {
+      allowed.push(options?.addDevice);
+      return true;
+    },
+  });
+  try {
+    const view = renderHook(() => useAuthenticateAction());
+    const signIn = (code?: SessionTwoFactorCode) =>
+      act(async () => {
+        await view.result.current.authenticate(code);
+      });
+    expect(view.result.current).toMatchObject(ADD_THIS_DEVICE);
+    await signIn();
+    expect(view.result.current).toMatchObject({
+      ...ADD_THIS_DEVICE,
+      error: "Authentication failed.",
+    });
+    act(() => view.result.current.clearError());
+    expect(view.result.current).toMatchObject(ADD_THIS_DEVICE);
+    await signIn();
+    expect(view.result.current.twoFactorPrompt).toBe("two_factor_required");
+    await signIn({ code: "123456", method: "totp", rememberDevice: false });
+    expect(allowed).toEqual([true, true, true]);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+});
+
+test("a Login that finds no keys for the account adds nothing, and the next click does", async () => {
+  const allowed: unknown[] = [];
+  const session = signedOutSession(null);
+  const spies = mockSignIn(
+    {
+      login: async (options) => {
+        allowed.push(options?.addDevice);
+        const added = options?.addDevice === true;
+        session.snapshot.signInRefusal = added ? null : "device_unknown";
+        return added;
+      },
+    },
+    session,
+  );
+  try {
+    const view = renderHook(() => useAuthenticateAction());
+    const signIn = () =>
+      act(async () => {
+        await view.result.current.authenticate();
+      });
+    expect(view.result.current.addDeviceLabel).toBeNull();
+    await signIn();
+    expect(view.result.current).toMatchObject(ADD_THIS_DEVICE);
+    await signIn();
+    expect(allowed).toEqual([false, true]);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+});
+
 for (const [name, failure, shown] of [
   [
     "goes before an earlier failure",
@@ -158,7 +236,7 @@ for (const [name, failure, shown] of [
   ],
 ] as const) {
   test(`the reason for a sign-out ${name}`, async () => {
-    const session = signedOutSession(false);
+    const session = signedOutSession(null);
     const spies = mockSignIn({ login: () => Promise.reject(failure) }, session);
     try {
       const view = renderHook(() => useAuthenticateAction());
@@ -167,7 +245,7 @@ for (const [name, failure, shown] of [
       });
       expect(view.result.current.error).not.toBeNull();
       // Another place in the app finds out that the device was removed.
-      session.deviceSignInRemoved = true;
+      session.snapshot.signInRefusal = "device_removed";
       view.rerender();
       expect(view.result.current.error).toBe(shown);
     } finally {
@@ -196,7 +274,7 @@ test("a login refused for a different acknowledged account is not reported as a 
     } as unknown as ReturnType<typeof LogProvider.useLog>),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       network: { online: false },
-      session: signedOutSession(false),
+      session: signedOutSession(null),
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   ];
   try {

@@ -105,15 +105,16 @@ that `utf16_rank` in `tearleads-core` is strictly injective and order-isomorphic
 to lexicographic UTF-16 code-unit order across all valid Unicode scalar values
 (`utf16Rank_lt_iff_utf16CodeUnits_lexLt`, `utf16Rank_injective`).
 [`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) proves
-per-scope-key anti-rollback, equivocation refusal, provenance non-demotion,
-immutable key / purge / founder binding, commutativity, and idempotence over the
-modeled immutable/monotonic columns of the `.tbu` v19 security-anchor restore
-merges in `tearleads-client` (timestamp columns such as `updated_at` and
-`first_seen_at` retain the live local row on equal-epoch/pin ties and are
-outside the symbolic model). Every theorem pins its axiom footprint with
-`#guard_msgs` on `#print axioms` (using Lean's standard `[propext, Quot.sound]`
-plus `Classical.choice` via `omega` on the arithmetic/order theorems; zero
-`sorryAx`), passes `leanchecker-paranoid`, and exports
+per-scope-key anti-rollback, equivocation refusal, immutable key / purge /
+founder binding, commutativity (except for identity pins, where this device's
+own row decides), idempotence, and that a file has no say in the provenance of
+an identity pin, over the modeled immutable/monotonic columns of the `.tbu` v19
+security-anchor restore merges in `tearleads-client` (timestamp columns such as
+`updated_at` and `first_seen_at` retain the live local row on equal-epoch/pin
+ties and are outside the symbolic model). Every theorem pins its axiom footprint
+with `#guard_msgs` on `#print axioms` (using Lean's standard `[propext,
+Quot.sound]` plus `Classical.choice` via `omega` on the arithmetic/order
+theorems; zero `sorryAx`), passes `leanchecker-paranoid`, and exports
 [`vectors/backup_anchors.json`](vectors/backup_anchors.json), which
 [`lean_backup_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs)
 replays directly through the production Rust crates under `cargo test`.
@@ -253,12 +254,12 @@ verification (`ok`, `object_mismatch`, `rollback`, `equivocation`,
   and the crypto package tests.
 
 `lake exe backup-anchor-vectors` prints
-[`vectors/backup_anchors.json`](vectors/backup_anchors.json), containing 24
-cases across five sections: 4 `accessCheckpoints`, 6 `identityPins`, 4
+[`vectors/backup_anchors.json`](vectors/backup_anchors.json), containing 26
+cases across five sections: 4 `accessCheckpoints`, 8 `identityPins`, 4
 `purgeCheckpoints`, 4 `founders`, and 6 `canonicalOrdering`:
 
 - [`lean_backup_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs)
-  replays all 24 cases directly against `tearleads-client`'s monotonic `.tbu`
+  replays all 26 cases directly against `tearleads-client`'s monotonic `.tbu`
   v19 restore merges and `tearleads-core`'s `compare_canonical_strings` under
   `cargo test` (`bun run --cwd packages/core test:fuzz` / `test:rust`). This
   fixture is replayed in Rust only and is not part of TypeScript's
@@ -393,7 +394,7 @@ and
   production code on bounded inputs: sizes through 32 leaves plus mutations
   through 16 leaves for transparency (Rust and TypeScript), 11 path-access, 11
   checkpoint, and 7 KEK lineage cases for Gate F4 access algebra (Rust and
-  TypeScript), 24 canonical-ordering and `.tbu` v19 backup security-anchor
+  TypeScript), 26 canonical-ordering and `.tbu` v19 backup security-anchor
   cases (Rust only), 61 sync create-adoption, reconciliation-target, and
   system-slot fold cases (Rust only), and 988 HTTP slot and workflow admission
   cases (Rust only). A production divergence that shows only outside those

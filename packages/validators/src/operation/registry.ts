@@ -27,7 +27,6 @@ import {
   rekeyContainerOperation,
   revokeContainerOperation,
   shareContainerOperation,
-  signedDeleteContainerOperation,
 } from "./containerMutations";
 import {
   getContainerKekLogOperation,
@@ -209,7 +208,6 @@ export const protocolOperations: readonly [
   typeof rekeyContainerOperation,
   typeof revokeContainerOperation,
   typeof shareContainerOperation,
-  typeof signedDeleteContainerOperation,
   typeof queryContainerWriterProjectionsOperation,
   typeof queryDocumentWriterProjectionsOperation,
   typeof createOrganizationOperation,
@@ -315,7 +313,6 @@ export const protocolOperations: readonly [
   rekeyContainerOperation,
   revokeContainerOperation,
   shareContainerOperation,
-  signedDeleteContainerOperation,
   queryContainerWriterProjectionsOperation,
   queryDocumentWriterProjectionsOperation,
   createOrganizationOperation,

@@ -59,7 +59,7 @@ export function IdentityManagerSignInGate({
           >
             {identityMutations.identityBusy === "authenticate"
               ? "Logging in..."
-              : "Login"}
+              : (identityMutations.addDeviceLabel ?? "Login")}
           </MiniAppButton>
         </MiniAppToolbar>
       )}

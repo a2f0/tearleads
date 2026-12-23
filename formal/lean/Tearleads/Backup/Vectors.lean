@@ -35,27 +35,34 @@ def accessMergeCases : List AccessMergeCase := [
 
 structure IdentityPinCase where
   label : String
-  current : IdentityPinRow
+  /-- This device's own row, if it has one. -/
+  current : Option IdentityPinRow
   restored : IdentityPinRow
 
 def identityPinCases : List IdentityPinCase := [
   { label := "observed-and-observed",
-    current := { keyFingerprint := 1, provenance := .observed },
+    current := some { keyFingerprint := 1, provenance := .observed },
     restored := { keyFingerprint := 1, provenance := .observed } },
-  { label := "observed-upgrades-to-link",
-    current := { keyFingerprint := 1, provenance := .observed },
+  { label := "file-does-not-raise-observed-to-link",
+    current := some { keyFingerprint := 1, provenance := .observed },
     restored := { keyFingerprint := 1, provenance := .link } },
-  { label := "link-upgrades-to-self",
-    current := { keyFingerprint := 1, provenance := .link },
+  { label := "file-does-not-raise-link-to-self",
+    current := some { keyFingerprint := 1, provenance := .link },
     restored := { keyFingerprint := 1, provenance := .self } },
-  { label := "self-does-not-demote-to-observed",
-    current := { keyFingerprint := 1, provenance := .self },
+  { label := "file-does-not-lower-self",
+    current := some { keyFingerprint := 1, provenance := .self },
     restored := { keyFingerprint := 1, provenance := .observed } },
-  { label := "link-does-not-demote-to-observed",
-    current := { keyFingerprint := 1, provenance := .link },
+  { label := "file-does-not-lower-link",
+    current := some { keyFingerprint := 1, provenance := .link },
     restored := { keyFingerprint := 1, provenance := .observed } },
+  { label := "unknown-link-becomes-observed",
+    current := none,
+    restored := { keyFingerprint := 1, provenance := .link } },
+  { label := "unknown-self-becomes-observed",
+    current := none,
+    restored := { keyFingerprint := 1, provenance := .self } },
   { label := "fingerprint-conflict-refused",
-    current := { keyFingerprint := 1, provenance := .self },
+    current := some { keyFingerprint := 1, provenance := .self },
     restored := { keyFingerprint := 2, provenance := .self } }
 ]
 
@@ -127,14 +134,20 @@ def accessCaseJson (c : AccessMergeCase) : String :=
   s!"\"restored\":\{\"epoch\":{c.restored.epoch},\"manifestHash\":{c.restored.manifestHash}}," ++
   s!"\"expect\":{outcome}}"
 
+def identityPinJson (row : IdentityPinRow) : String :=
+  s!"\{\"keyFingerprint\":{row.keyFingerprint},\"provenance\":\"{row.provenance.name}\"}"
+
 def identityPinCaseJson (c : IdentityPinCase) : String :=
   let outcome := match mergeIdentityPin c.current c.restored with
     | .ok row =>
       s!"\{\"status\":\"ok\",\"keyFingerprint\":{row.keyFingerprint},\"provenance\":\"{row.provenance.name}\"}"
     | .error err => s!"\{\"status\":\"error\",\"code\":\"{err.name}\"}"
+  let current := match c.current with
+    | some row => identityPinJson row
+    | none => "null"
   s!"\{\"label\":\"{c.label}\"," ++
-  s!"\"current\":\{\"keyFingerprint\":{c.current.keyFingerprint},\"provenance\":\"{c.current.provenance.name}\"}," ++
-  s!"\"restored\":\{\"keyFingerprint\":{c.restored.keyFingerprint},\"provenance\":\"{c.restored.provenance.name}\"}," ++
+  s!"\"current\":{current}," ++
+  s!"\"restored\":{identityPinJson c.restored}," ++
   s!"\"expect\":{outcome}}"
 
 def purgeCaseJson (c : PurgeCase) : String :=

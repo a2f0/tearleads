@@ -84,6 +84,7 @@ function getIdentitySectionActions({
   registration,
 }: IdentityManagerModel): IdentityActionToolbarProps {
   return {
+    addDeviceLabel: identityMutations.addDeviceLabel,
     canAuthenticate,
     canGenerateKey: !localKeyringLocked,
     canRegisterCurrentIdentity: registration.canRegisterCurrentIdentity,

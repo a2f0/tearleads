@@ -12,7 +12,10 @@ import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import { useIdentity } from "../identity/IdentityProvider";
-import { ENGINE_BACKUP_STREAM_CHUNK_BYTES } from "./engineBackupStreaming";
+import {
+  ENGINE_BACKUP_STREAM_CHUNK_BYTES,
+  hidesRestoredFolders,
+} from "./engineBackupStreaming";
 import { useLocalBackupOperations } from "./useLocalBackupOperations";
 
 afterEach(cleanup);
@@ -224,7 +227,7 @@ test("useLocalBackupOperations streams export and multi-chunk restore through En
   // Encrypted multi-chunk streaming restore splits source > 256 KiB and passes canonical trustDomain.
   const payload = new Uint8Array(ENGINE_BACKUP_STREAM_CHUNK_BYTES + 128);
   payload.fill(0x7c);
-  const summary = await backup.restoreLocalBackup({
+  const { foldersAreHidden, summary } = await backup.restoreLocalBackup({
     password: "passphrase-123",
     source: createBlobByteSource(payload),
   });
@@ -235,6 +238,8 @@ test("useLocalBackupOperations streams export and multi-chunk restore through En
     rowCount: 15,
     tableCount: 5,
   });
+  // This engine does not say which root is the user's.
+  expect(foldersAreHidden).toBe(false);
   expect(fake.restoredChunks).toHaveLength(2);
   expect(fake.restoredChunks[0]?.byteLength).toBe(
     ENGINE_BACKUP_STREAM_CHUNK_BYTES,
@@ -285,3 +290,41 @@ test("useLocalBackupOperations calls abortBackupSession when streaming export or
 
   view.unmount();
 });
+
+test.each([
+  ["the engine knows the user's root", "known", ["/"], false],
+  ["the install made its root itself", "local", ["/"], false],
+  ["the restored root is not checked yet", null, ["/", "Plans"], true],
+  ["the backup had no folder", null, [], false],
+] as const)(
+  "folders are hidden after a restore only if a new root covers them: %s",
+  async (_, root, names, isHidden) => {
+    const { client } = createFakeEngineClient({
+      dispatch: async (command) =>
+        command.method === "getOrganizationRoot"
+          ? {
+              kind: "organizationRoot",
+              root: {
+                localRootContainerId: root === "local" ? "root" : null,
+                rootContainerId: root === "known" ? "root" : null,
+              },
+            }
+          : {
+              containers: names.map((name) => ({
+                displayName: name,
+                effectiveAccessLevel: "admin",
+                id: name,
+                localUpdatedAt: "2026-01-01T00:00:00Z",
+                organizationId: "org-1",
+                parentId: name === "/" ? null : "/",
+                rootLaneMember: true,
+                systemSlot: null,
+              })),
+              kind: "containers",
+            },
+    });
+    expect(await hidesRestoredFolders(client, "https://api.test")).toBe(
+      isHidden,
+    );
+  },
+);
