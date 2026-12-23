@@ -338,7 +338,12 @@ impl WasmSyncRuntime {
                 Ok(VerifiedReadProgress::Done(output.encode()))
             }
             Err(err) => {
-                record_read_incident(&mut storage, &api_origin, st, &err);
+                let second_history = match &st.read {
+                    VerifiedRead::DeviceState(read) => read.second_history(&err),
+                    _ => None,
+                };
+                let refusal = second_history.as_ref().unwrap_or(&err);
+                record_read_incident(&mut storage, &api_origin, st, refusal);
                 Err(err)
             }
         }

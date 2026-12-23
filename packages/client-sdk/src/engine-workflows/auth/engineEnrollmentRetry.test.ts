@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
+import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import {
   ENROLLMENT_API_BASE_URL as API_BASE_URL,
   createEnrollmentTestEngine,
@@ -7,6 +8,7 @@ import {
   ENROLLMENT_USER_ID as USER_ID,
 } from "../../../test/helpers/client/enrollmentTestEngine";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
+import { DETECTION_LIMIT_MS } from "../../client/runtime/deviceDescriptorDetection";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { ensureRootLoginDeviceEnrolled } from "./engineAuthLoginHelpers";
@@ -15,12 +17,13 @@ import { bindEngineDeferredEnrollmentRetry } from "./engineEnrollmentRetry";
 const cleanups: Array<() => void> = [];
 
 afterEach(() => {
+  jest.useRealTimers();
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-async function createShell(
-  options: Parameters<typeof createRootShell>[0] = {},
-) {
+type ShellOptions = NonNullable<Parameters<typeof createRootShell>[0]>;
+
+async function createShell(options: ShellOptions = {}) {
   const tearleads = await createRootShell(options);
   cleanups.push(() => tearleads.dispose());
   return tearleads;
@@ -34,6 +37,8 @@ async function waitFor(predicate: () => boolean, label: string) {
   }
   throw new Error(`Timed out waiting for ${label}`);
 }
+
+const UNSEALABLE = { os: "Linux\u0007", platform: "web" } as const;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -54,6 +59,7 @@ function enrollRoot(
 async function setupFailedLoginCase(params: {
   readonly answers: EnrollAnswer[];
   readonly delaysMs: readonly number[];
+  readonly detectDeviceDescriptor?: ShellOptions["detectDeviceDescriptor"];
   readonly expectedError: string;
   readonly logger?: typeof quietLogger | undefined;
   readonly onEnroll?: () => Promise<void>;
@@ -66,6 +72,7 @@ async function setupFailedLoginCase(params: {
     ...(params.onLogout ? { onLogout: params.onLogout } : {}),
   });
   const tearleads = await createShell({
+    detectDeviceDescriptor: params.detectDeviceDescriptor,
     engine: params.renews === false ? undefined : engine.client,
     logger: params.logger ?? quietLogger,
   });
@@ -108,6 +115,106 @@ function bounceOnline(tearleads: Tearleads) {
   tearleads.network.setOnline(false);
   tearleads.network.setOnline(true);
 }
+
+describe("a device that a sign-in adds", () => {
+  test("says what it is, also when a retry adds it", async () => {
+    const { engine } = await setupFailedLoginCase({
+      answers: [
+        { error: "service unavailable", kind: "error", status: 503 },
+        { kind: "enrolled" },
+      ],
+      delaysMs: [10],
+      detectDeviceDescriptor: async () => ({ os: "iOS 19", platform: "ios" }),
+      expectedError: "service unavailable",
+    });
+    await waitFor(
+      () => engine.enrollmentStatus === "enrolled",
+      "deferred enrollment to succeed",
+    );
+    expect(engine.enrolledDescriptors).toEqual([
+      { os: "iOS 19", platform: "ios" },
+      { os: "iOS 19", platform: "ios" },
+    ]);
+  });
+
+  /** A host that tells `answers` in turn, and then never answers again. */
+  function silentHost(...answers: UserDeviceDescriptor[]) {
+    const asked = Promise.withResolvers<void>();
+    return {
+      asked: asked.promise,
+      detectDeviceDescriptor: () => {
+        const answer = answers.shift();
+        if (answer) return Promise.resolve(answer);
+        asked.resolve();
+        return new Promise<never>(() => {});
+      },
+    };
+  }
+
+  test("does not wait for a host that never answers", async () => {
+    jest.useFakeTimers();
+    const host = silentHost();
+    const engine = createEnrollmentTestEngine([{ kind: "enrolled" }]);
+    const signIn = enrollRoot(engine.client, await createShell(host));
+    await host.asked;
+    jest.advanceTimersByTime(DETECTION_LIMIT_MS);
+    expect(await signIn).toBe("enrolled");
+    expect(engine.enrolledDescriptors).toEqual([undefined]);
+  });
+
+  test("does not wait for a host that never answers a retry", async () => {
+    const host = silentHost({ os: null, platform: "web" });
+    const { engine } = await setupFailedLoginCase({
+      answers: [
+        { error: "service unavailable", kind: "error", status: 503 },
+        { kind: "enrolled" },
+      ],
+      delaysMs: [50],
+      detectDeviceDescriptor: host.detectDeviceDescriptor,
+      expectedError: "service unavailable",
+    });
+    // The pause before the retry has begun on the real clock.
+    jest.useFakeTimers();
+    await host.asked;
+    jest.advanceTimersByTime(DETECTION_LIMIT_MS);
+    jest.useRealTimers();
+    await waitFor(
+      () => engine.enrollmentStatus === "enrolled",
+      "deferred enrollment to succeed",
+    );
+    expect(engine.enrolledDescriptors).toEqual([
+      { platform: "web" },
+      undefined,
+    ]);
+  });
+
+  for (const [os, sealed] of [
+    [" macOS 15 ", { os: "macOS 15", platform: "web" }],
+    ["  ", { platform: "web" }],
+  ] as const) {
+    test(`keeps its platform if its host tells the system "${os}"`, async () => {
+      const engine = createEnrollmentTestEngine([{ kind: "enrolled" }]);
+      const tearleads = await createShell({
+        detectDeviceDescriptor: async () => ({ os, platform: "web" }),
+      });
+      expect(await enrollRoot(engine.client, tearleads)).toBe("enrolled");
+      expect(engine.enrolledDescriptors).toEqual([sealed]);
+    });
+  }
+
+  for (const [name, detectDeviceDescriptor] of [
+    ["cannot tell", async () => null],
+    ["fails to tell", () => Promise.reject(new Error("no answer"))],
+    ["tells a name that cannot be sealed", async () => UNSEALABLE],
+  ] as const) {
+    test(`is added all the same if its host ${name}`, async () => {
+      const engine = createEnrollmentTestEngine([{ kind: "enrolled" }]);
+      const tearleads = await createShell({ detectDeviceDescriptor });
+      expect(await enrollRoot(engine.client, tearleads)).toBe("enrolled");
+      expect(engine.enrolledDescriptors).toEqual([undefined]);
+    });
+  }
+});
 
 describe("bindEngineDeferredEnrollmentRetry", () => {
   test("retries transiently failed enrollment on backoff after login authenticates the session", async () => {

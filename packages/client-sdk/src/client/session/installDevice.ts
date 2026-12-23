@@ -79,7 +79,15 @@ export type InspectDevicePairingOutcome =
   | { readonly status: "unavailable"; readonly reason: string };
 
 export type ApproveDevicePairingOutcome =
-  | { readonly status: "approved"; readonly deviceId: string }
+  | {
+      readonly status: "approved";
+      readonly deviceId: string;
+      /**
+       * Why a `descriptor` other than the reported one may not have been
+       * saved. The device is active all the same.
+       */
+      readonly descriptorError?: string | undefined;
+    }
   | {
       readonly status: "committed_not_delivered";
       readonly deviceId: string;

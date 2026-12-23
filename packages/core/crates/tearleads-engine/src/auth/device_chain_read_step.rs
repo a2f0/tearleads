@@ -20,8 +20,10 @@ use super::device_chain_read::{
 use crate::sync::device_chain::FetchedDeviceChainPages;
 use crate::sync::device_chain_step::{DeviceChainPager, same_chain_checkpoint};
 use crate::sync::verified_read::{
-    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, as_contradiction,
+    take_read_response,
 };
+use crate::sync::vouched_users::of_devices;
 use crate::sync::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
 
 /// Reads and verifies a user's whole device chain, then advances its checkpoint.
@@ -102,6 +104,21 @@ impl DeviceChainReadStep {
             self_pin: false,
             pages: None,
             restarts: 0,
+        }
+    }
+
+    /// What to record of `err`, the end of this read, if the server showed a second history
+    /// of the user's devices. The read itself reports that as a storage error.
+    #[must_use]
+    pub fn second_history(&self, err: &SyncError) -> Option<SyncError> {
+        match err {
+            SyncError::Repo(forked @ RepoError::EquivocationDetected { scope, .. })
+                if scope.starts_with("user_device_chain:") =>
+            {
+                let refusal = as_contradiction(forked.clone().into());
+                Some(of_devices(&self.user_id, refusal))
+            }
+            _ => None,
         }
     }
 
