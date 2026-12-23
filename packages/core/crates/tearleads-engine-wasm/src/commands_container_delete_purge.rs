@@ -90,9 +90,13 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
             container_id,
             required_ancestor_id,
         } => {
+            let exec = require_executor(executor, spec.operation_name())?;
             let out = delete_container_on_server(
+                exec,
                 storage,
                 client,
+                rng,
+                held,
                 container_id,
                 required_ancestor_id.as_deref(),
                 now_iso,
@@ -290,7 +294,6 @@ pub(crate) fn start_delete_purge_tape_raw<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     spec: ContainerDeletePurgeSpec,
-    require_creds: bool,
     label: &str,
     now_ms: u64,
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
@@ -300,7 +303,7 @@ pub(crate) fn start_delete_purge_tape_raw<H: EngineHostCallbacks>(
             format!("remote {label} requires an initialized authenticated sync runtime"),
         )
     })?;
-    if require_creds && rt.executor.is_none() {
+    if rt.executor.is_none() {
         return Err((
             "sync_credentials_missing",
             format!(
@@ -397,7 +400,6 @@ pub(crate) fn delete_container_core<H: EngineHostCallbacks>(
             container_id: container_id.to_owned(),
             required_ancestor_id,
         },
-        false,
         "deleteContainer",
         now_ms,
     )?;
@@ -450,6 +452,6 @@ pub(crate) fn purge_or_empty_trash_core<H: EngineHostCallbacks>(
     let now_ms = host.now_ms();
     let spec = ContainerDeletePurgeSpec::PurgeTree(Box::new(PurgeRun::new(selection)));
     let (effects, workflow) =
-        start_delete_purge_tape_raw(host, state, spec, true, "purge/emptyTrash", now_ms)?;
+        start_delete_purge_tape_raw(host, state, spec, "purge/emptyTrash", now_ms)?;
     Ok(PurgeContainerOutcome::Remote { effects, workflow })
 }

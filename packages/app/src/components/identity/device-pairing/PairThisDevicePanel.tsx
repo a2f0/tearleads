@@ -26,8 +26,8 @@ import {
   useCompletePairingEffect,
   useCopyPairingToken,
   usePollPairingEffect,
-  useStartPairingEffect,
 } from "./usePairThisDeviceEffects";
+import { useStartPairingEffect } from "./useStartPairingEffect";
 import "./DevicePairing.css";
 
 export type { PairedDeviceResult };
@@ -313,6 +313,18 @@ export function PairThisDevicePanel({
     cancelActive();
     dispatch({ request: Symbol("retry-pairing"), type: "start" });
   }, [cancelActive, dispatch]);
+  const handlePairAnyAccount = useCallback(() => {
+    dispatch({
+      anyAccount: true,
+      request: Symbol("pair-any-account"),
+      type: "start",
+    });
+  }, [dispatch]);
+  const signedInInstead =
+    state.status === "still-registered" && currentSessionAuthenticated;
+  useEffect(() => {
+    if (signedInInstead) onBack();
+  }, [onBack, signedInInstead]);
   const handleConfirmApproval = useCallback(() => {
     dispatch({ request: Symbol("finish-pairing"), type: "confirm-approval" });
   }, [dispatch]);
@@ -347,6 +359,7 @@ export function PairThisDevicePanel({
       onBack={handleBack}
       onConfirmApproval={handleConfirmApproval}
       onCopy={handleCopy}
+      onPairAnyAccount={handlePairAnyAccount}
       onRetry={handleRetry}
       onSubmitTwoFactor={handleSubmitTwoFactor}
       state={state}

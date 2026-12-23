@@ -14,7 +14,8 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  *   which an honest server does only after a restore from a backup. The device
  *   is stranded until its local database is purged.
  * - `report`: data failed verification and was refused. The device kept its
- *   verified copy and continues once the server's data is repaired.
+ *   verified copy and continues once the server's data is repaired, unless it
+ *   remembers wrong keys for somebody ({@link WRONG_KEYS_GUIDANCE}).
  * - `update`: a newer app version recorded a code this version does not know.
  */
 export type SecurityIncidentRecovery =
@@ -25,7 +26,8 @@ export type SecurityIncidentRecovery =
   | "update";
 
 /** What tells incidents apart that need different guidance. */
-type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation">;
+type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation"> &
+  Partial<Pick<SecurityIncident, "objectKind">>;
 
 export interface SecurityIncidentGuidance {
   readonly explanation: string;
@@ -175,10 +177,25 @@ const FOREIGN_ITEM_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
     }),
   );
 
-export function getSecurityIncidentGuidance({
-  code,
-  operation,
-}: SecurityIncidentKind): SecurityIncidentGuidance {
+/** What to say if a person's keys were refused when a group was to get a new key. */
+const REFUSED_KEYS_GUIDANCE = refusedData(
+  "Person's keys refused",
+  "What the server sent about this person's devices does not fit the keys that this device remembers for them.",
+);
+
+function isRefusedKeys(incident: SecurityIncidentKind): boolean {
+  return (
+    incident.operation === "principal.group.rotate" &&
+    incident.objectKind === "user" &&
+    incident.code === "object_mismatch"
+  );
+}
+
+export function getSecurityIncidentGuidance(
+  incident: SecurityIncidentKind,
+): SecurityIncidentGuidance {
+  const { code, operation } = incident;
+  if (isRefusedKeys(incident)) return REFUSED_KEYS_GUIDANCE;
   return (
     OPERATION_GUIDANCE.get(operation) ??
     FOREIGN_ITEM_GUIDANCE.get(`${operation} ${code}`) ??
@@ -206,7 +223,7 @@ const RECOVERY_GUIDANCE: Readonly<
   },
   report: {
     description:
-      "This device refused the data and kept the copy it had verified. The server's storage may be damaged or tampered with, so report it to whoever runs your server. Once the data is repaired there, this device continues on its own. If it reports that the server state went backwards instead, it had accepted the false data earlier: follow the steps shown for that.",
+      "This device refused the data and kept the copy it had verified. The server's storage may be damaged or tampered with, so report it to whoever runs your server. Once the data is repaired there, this device continues on its own, unless it remembers wrong keys for somebody. If it reports that the server state went backwards instead, it had accepted the false data earlier: follow the steps shown for that.",
     title: "Data failed verification",
   },
   restore: {
@@ -219,6 +236,17 @@ const RECOVERY_GUIDANCE: Readonly<
       "Update the app to see what these incidents mean and how to recover.",
     title: "Incidents from a newer app",
   },
+};
+
+/**
+ * The way out for a device that remembers wrong keys for somebody. It never
+ * replaces them by itself. Neither the engine nor the app can tell this from a
+ * server that sends wrong keys now, so the text begins with how to recognize it.
+ */
+export const WRONG_KEYS_GUIDANCE: SecurityIncidentRecoveryGuidance = {
+  description:
+    "The server may be in order again while this device still refuses to change a group and says “fetched user signingKeyFingerprint does not match expected fingerprint”. Then it remembers wrong keys for a member, and that does not go away by itself. Have your recovery key at hand, and copy changes that have not been sent to somewhere outside the app. Then choose “Destroy Key Pair” in Identity Manager and restore this identity from your recovery key. Do not restore a backup made on this device. It contains the wrong keys. At the end, remove this device's old entry under Devices in Identity Manager. Your other devices stay signed in.",
+  title: "If changes to a group keep failing",
 };
 
 /** Most urgent first: what got out, an item to save, a stranded device, then refused data. */

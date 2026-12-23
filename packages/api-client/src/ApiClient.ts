@@ -153,6 +153,7 @@ export class ApiClient extends ApiClientAreas {
   createDocument = this.documents.createDocument;
   createDocumentResult = this.documents.createDocumentResult;
   getDocumentDekLog = this.documents.getDocumentDekLog;
+  invalidateDocumentAttribution = this.documents.invalidateDocumentAttribution;
   getDocumentEditAttribution = this.documents.getDocumentEditAttribution;
   listDocumentEditAttributionRanges =
     this.documents.listDocumentEditAttributionRanges;

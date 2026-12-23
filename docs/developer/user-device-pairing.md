@@ -67,6 +67,26 @@ exposes the full pairing, management, and recovery workflow:
   `pending` at `>=` the stored `chainVersion`, or `enrolled` at a strictly
   higher `chainVersion`).
 
+## Pairing an install again
+
+An install that was removed keeps the record of its old device until something
+signed tells it of the removal. So a pairing checks that record twice
+([`device_pairing_replace.rs`](../../packages/core/crates/tearleads-engine/src/auth/device_pairing_replace.rs)):
+
+- **Before the rendezvous opens,** the engine asks `POST /auth/challenge` about
+  the stored device's key. "Unknown fingerprint" lets the pairing start. If the
+  server knows the key, the engine answers `device_still_registered`, and the
+  app offers to sign in, or to pair with another account, which asks nothing.
+  Any other answer starts no pairing. None of this is signed, so the record
+  stays as it is.
+- **At the finish,** the verified device chain decides. If it no longer lists
+  the old device, the new one takes its place in one transaction. If it does,
+  the install keeps its device, and the new one removes itself from the chain
+  again. If that fails, it stays on the list without a session.
+
+An install that is signed in pairs to switch accounts, so it is not asked about
+its device.
+
 ## Two-way `Pair Device` tray app
 
 [`PairDeviceTrayApp`](../../packages/app/src/tray-apps/pair-device/PairDeviceTrayApp.tsx)
@@ -112,10 +132,9 @@ reload or restart in two ways:
   containers derive from the keys that sign-in yields. A session that names a
   user was signed out on purpose and stays signed out.
 
-A sign-in that fails (the device was removed, the network is down, or its
-device key is gone) leaves the install signed out with the reason and the way
-out (log in, pair it again, or restore the recovery key), not a sign-in in
-progress.
+A sign-in that fails leaves the install signed out with the reason and the way
+out, not a sign-in in progress: pair it again or restore the recovery key, or log
+in once more if the device was not removed.
 
 Live sync gets no key at all, not even the root key of an install that has one,
 while the install's own record of its device says `removed` or cannot be read

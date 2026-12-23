@@ -245,6 +245,7 @@ impl RepairDocumentAncestorsStep {
                 deps.exec.kept_folder_keys.keep(only_in, folder.clone());
             }
         }
+        self.refusal = Some(err);
         self.rollback.settle();
         // Without this target, another one of the document may still lead to these folders.
         let Some(target) = &kept.target else {

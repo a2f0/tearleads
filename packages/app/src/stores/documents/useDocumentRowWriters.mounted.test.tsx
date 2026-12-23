@@ -1,150 +1,89 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
-import {
-  createDomainScope,
-  type DocumentStore,
-  type Tearleads,
-} from "@tearleads/client-sdk";
-import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
+import { afterEach, expect, mock, test } from "bun:test";
+import { createDomainScope } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { type ComponentType, type PropsWithChildren, StrictMode } from "react";
-import * as Runtime from "../../providers/sdk/TearleadsProvider";
-import { DocumentContext } from "./DocumentsProvider";
+import {
+  attributionResponse,
+  holdAttributionReads,
+  versionOf,
+} from "../../../test/helpers/attributionReads";
+import {
+  provenWriter,
+  UNKNOWN_WRITER,
+  UNPROVEN_WRITER,
+} from "../../../test/helpers/rowWriters";
+import { serverCopyOf } from "./serverCopy";
 import * as RowWriters from "./useDocumentRowWriters";
 
-type Response = DocumentEditAttributionResponse | null;
-const restorers: Array<() => void> = [];
 afterEach(() => {
   cleanup();
-  for (const restore of restorers.splice(0)) restore();
+  mock.restore();
 });
 
-function response(documentId: string, writerUserId: string) {
-  return {
-    attributionRevision: 1,
-    documentId,
-    segments: [
-      {
-        authorityKind: "direct" as const,
-        peerId: "7",
-        startCounter: 0,
-        endCounter: 5,
-        writerUserId,
-        writerKeyFingerprint: `fp-${writerUserId}`,
-      },
-    ],
-  };
-}
+const isUnknown = (writer: RowWriters.RowWriter) => writer.status === "unknown";
 
 function setup() {
-  const runtime = {
-    auth: {
-      authToken: "test-session",
-      isAuthenticated: true,
-      organizationId: "org-1",
-      userId: "reader-1",
-    },
-    crypto: { signingFingerprint: "reader-fp-1" },
-    infra: { dbId: "db-1" as string | null, dbStatus: "ready" as string },
-    state: { online: true, domainScope: createDomainScope() },
-  };
-  const requests: Array<{
-    documentId: string;
-    resolve: (value: Response) => void;
-    reject: (reason: Error) => void;
-  }> = [];
-  const containerContents = {
-    loadDocumentEditAttribution(documentId: string) {
-      const pending = Promise.withResolvers<Response>();
-      requests.push({ documentId, ...pending });
-      return pending.promise;
-    },
-  };
-  const sdkSpy = spyOn(Runtime, "useTearleads").mockReturnValue({
-    containerContents,
-  } as unknown as Tearleads);
-  const runtimeSpy = spyOn(Runtime, "useTearleadsRuntime").mockImplementation(
-    () => runtime as unknown as Runtime.RuntimeSnapshot,
-  );
-  restorers.push(
-    () => sdkSpy.mockRestore(),
-    () => runtimeSpy.mockRestore(),
-  );
   const input = {
+    currentAuthorId: "reader-1",
     documentId: "doc-1" as string | null,
-    syncing: false,
     enabled: true,
+    hasPendingLocalWrites: false as boolean | undefined,
+    syncing: false,
+    versionVector: versionOf(["7", 5]),
   };
-  const renders: Array<string | null> = [];
+  const renders: Array<RowWriters.RowWriter> = [];
   function mount(wrapper?: ComponentType<PropsWithChildren>) {
     return renderHook(
       (props) => {
-        const resolve = RowWriters.useRowWritersForDocument(props);
+        const resolve = RowWriters.useRowWritersForDocument({
+          ...props,
+          serverCopy: serverCopyOf(props),
+        });
         renders.push(resolve("7"));
         return resolve;
       },
       { initialProps: input, wrapper },
     );
   }
-  async function complete(index: number, value: Response) {
-    const request = requests[index];
-    if (!request) throw new Error(`Missing request ${index}`);
-    await act(async () => request.resolve(value));
-  }
-  function replaceClient() {
-    sdkSpy.mockReturnValue({
-      containerContents: { ...containerContents },
-    } as unknown as Tearleads);
-  }
-  async function fail(index: number) {
-    const request = requests[index];
-    if (!request) throw new Error(`Missing request ${index}`);
-    await act(async () => request.reject(new Error("unavailable")));
-  }
-  return {
-    complete,
-    fail,
-    input,
-    mount,
-    replaceClient,
-    requests,
-    renders,
-    runtime,
-  };
+  return { ...holdAttributionReads(), input, mount, renders };
 }
 
 test("resolves supplied document attribution without a DocumentProvider", async () => {
   expect(typeof RowWriters.useRowWritersForDocument).toBe("function");
   const fixture = setup();
   const view = fixture.mount();
-  expect(view.result.current("7")).toBeNull();
+  expect(view.result.current("7")).toEqual(UNKNOWN_WRITER);
   expect(fixture.requests.map(({ documentId }) => documentId)).toEqual([
     "doc-1",
   ]);
-  await fixture.complete(0, response("doc-1", "writer-1"));
-  expect(view.result.current("7")).toBe("writer-1");
+  await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
+  expect(view.result.current("7")).toEqual(provenWriter("writer-1"));
 });
 
 test("a document switch clears attribution in the first render", async () => {
   const fixture = setup();
   const view = fixture.mount();
-  await fixture.complete(0, response("doc-1", "writer-1"));
+  await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
   fixture.renders.length = 0;
   view.rerender({ ...fixture.input, documentId: "doc-2" });
   expect(fixture.renders.length).toBeGreaterThan(0);
-  expect(fixture.renders.every((writer) => writer === null)).toBe(true);
+  expect(fixture.renders.every(isUnknown)).toBe(true);
   expect(fixture.requests.map(({ documentId }) => documentId)).toEqual([
     "doc-1",
     "doc-2",
   ]);
-  await fixture.complete(1, response("doc-2", "writer-2"));
-  expect(view.result.current("7")).toBe("writer-2");
+  await fixture.complete(1, attributionResponse("doc-2", "writer-2"));
+  expect(view.result.current("7")).toEqual(provenWriter("writer-2"));
 });
 
 test("refuses a response for a different document", async () => {
   const fixture = setup();
   const view = fixture.mount();
-  await fixture.complete(0, response("other-document", "wrong-writer"));
-  expect(view.result.current("7")).toBeNull();
+  await fixture.complete(
+    0,
+    attributionResponse("other-document", "wrong-writer"),
+  );
+  expect(view.result.current("7")).toEqual(UNKNOWN_WRITER);
 });
 
 test("a replacement client never starts an old document request", async () => {
@@ -156,30 +95,27 @@ test("a replacement client never starts an old document request", async () => {
     "doc-1",
     "doc-2",
   ]);
-  await fixture.complete(1, response("doc-2", "writer-2"));
-  await fixture.complete(0, response("doc-1", "stale-writer"));
-  expect(view.result.current("7")).toBe("writer-2");
+  await fixture.complete(1, attributionResponse("doc-2", "writer-2"));
+  await fixture.complete(0, attributionResponse("doc-1", "stale-writer"));
+  expect(view.result.current("7")).toEqual(provenWriter("writer-2"));
 });
 
-test("the legacy wrapper reads its document from DocumentContext", async () => {
+test("a row's own name counts only for the reader of an unsent document", () => {
   const fixture = setup();
-  const snapshot = { documentId: "context-document", syncing: false };
-  const store = {
-    getSnapshot: () => snapshot,
-    subscribe: () => () => undefined,
-  } as unknown as DocumentStore;
-  const view = renderHook(() => RowWriters.useDocumentRowWriters(true), {
-    wrapper: ({ children }) => (
-      <DocumentContext.Provider value={store}>
-        {children}
-      </DocumentContext.Provider>
-    ),
+  const view = fixture.mount();
+  expect(view.result.current("7", "reader-1")).toEqual(UNKNOWN_WRITER);
+  // An id that the caller does not know yet does not say that there is none.
+  view.rerender({
+    ...fixture.input,
+    documentId: null,
+    hasPendingLocalWrites: undefined,
   });
-  expect(fixture.requests.map(({ documentId }) => documentId)).toEqual([
-    "context-document",
-  ]);
-  await fixture.complete(0, response("context-document", "context-writer"));
-  expect(view.result.current("7")).toBe("context-writer");
+  expect(view.result.current("7", "reader-1")).toEqual(UNKNOWN_WRITER);
+  view.rerender({ ...fixture.input, documentId: null });
+  expect(view.result.current("7", "reader-1")).toEqual(
+    provenWriter("reader-1"),
+  );
+  expect(view.result.current("7", "writer-1")).toEqual(UNKNOWN_WRITER);
 });
 
 test.each(["account", "organization", "signer", "session", "domain"] as const)(
@@ -187,7 +123,7 @@ test.each(["account", "organization", "signer", "session", "domain"] as const)(
   async (scope) => {
     const fixture = setup();
     const view = fixture.mount();
-    await fixture.complete(0, response("doc-1", "writer-1"));
+    await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
     switch (scope) {
       case "account":
         fixture.runtime.auth.userId = "reader-2";
@@ -208,13 +144,13 @@ test.each(["account", "organization", "signer", "session", "domain"] as const)(
     fixture.renders.length = 0;
     view.rerender({ ...fixture.input });
     expect(fixture.renders.length).toBeGreaterThan(0);
-    expect(fixture.renders.every((writer) => writer === null)).toBe(true);
+    expect(fixture.renders.every(isUnknown)).toBe(true);
     expect(fixture.requests.map(({ documentId }) => documentId)).toEqual([
       "doc-1",
       "doc-1",
     ]);
-    await fixture.complete(1, response("doc-1", "writer-2"));
-    expect(view.result.current("7")).toBe("writer-2");
+    await fixture.complete(1, attributionResponse("doc-1", "writer-2"));
+    expect(view.result.current("7")).toEqual(provenWriter("writer-2"));
   },
 );
 
@@ -234,10 +170,10 @@ test.each(["document", "account", "signer"] as const)(
     fixture.runtime.crypto.signingFingerprint = "reader-fp-1";
     view.rerender({ ...fixture.input });
     expect(fixture.requests).toHaveLength(3);
-    await fixture.complete(2, response("doc-1", "current-writer"));
-    await fixture.complete(0, response("doc-1", "stale-writer"));
+    await fixture.complete(2, attributionResponse("doc-1", "current-writer"));
+    await fixture.complete(0, attributionResponse("doc-1", "stale-writer"));
     await fixture.fail(1);
-    expect(view.result.current("7")).toBe("current-writer");
+    expect(view.result.current("7")).toEqual(provenWriter("current-writer"));
   },
 );
 
@@ -266,75 +202,112 @@ test.each([
     setAllowed(false);
     const view = fixture.mount();
     expect(fixture.requests).toHaveLength(0);
-    expect(view.result.current("7")).toBeNull();
+    expect(view.result.current("7")).toEqual(UNKNOWN_WRITER);
     setAllowed(true);
     view.rerender({ ...fixture.input });
-    await fixture.complete(0, response("doc-1", "writer-1"));
-    expect(view.result.current("7")).toBe("writer-1");
+    await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
+    expect(view.result.current("7")).toEqual(provenWriter("writer-1"));
     setAllowed(false);
     fixture.renders.length = 0;
     view.rerender({ ...fixture.input });
-    expect(fixture.renders.every((writer) => writer === null)).toBe(true);
+    expect(fixture.renders.every(isUnknown)).toBe(true);
     expect(fixture.requests).toHaveLength(1);
     setAllowed(true);
     view.rerender({ ...fixture.input });
     expect(fixture.requests).toHaveLength(2);
     setAllowed(false);
     view.rerender({ ...fixture.input });
-    await fixture.complete(1, response("doc-1", "late-writer"));
-    expect(view.result.current("7")).toBeNull();
+    await fixture.complete(1, attributionResponse("doc-1", "late-writer"));
+    expect(view.result.current("7")).toEqual(UNKNOWN_WRITER);
   },
 );
 
-test("refreshes only when a sync completes and ignores the pre-sync response", async () => {
+test("reads once for each version and ignores the answer for an earlier one", async () => {
   const fixture = setup();
   const view = fixture.mount();
+  // A sync that brings nothing asks for nothing.
   view.rerender({ ...fixture.input, syncing: true });
+  view.rerender({ ...fixture.input });
   expect(fixture.requests).toHaveLength(1);
-  view.rerender({ ...fixture.input, syncing: false });
+  const second = versionOf(["7", 5], ["9", 1]);
+  view.rerender({ ...fixture.input, versionVector: second });
   expect(fixture.requests).toHaveLength(2);
-  await fixture.complete(1, response("doc-1", "synced-writer"));
-  await fixture.complete(0, response("doc-1", "pre-sync-writer"));
-  expect(view.result.current("7")).toBe("synced-writer");
-  view.rerender({ ...fixture.input });
+  await fixture.complete(1, attributionResponse("doc-1", "present-writer"));
+  await fixture.complete(0, attributionResponse("doc-1", "earlier-writer"));
+  expect(view.result.current("7")).toEqual(provenWriter("present-writer"));
+
+  // Nor does the same version in other words, and the name stays throughout.
+  fixture.renders.length = 0;
+  const again = {
+    ...fixture.input,
+    versionVector: versionOf(["9", 1], ["7", 5]),
+  };
+  view.rerender({ ...again, syncing: true });
+  view.rerender(again);
   expect(fixture.requests).toHaveLength(2);
-  view.rerender({ ...fixture.input, syncing: true });
-  view.rerender({ ...fixture.input });
+  expect(fixture.renders.every((writer) => writer.status === "proven")).toBe(
+    true,
+  );
+
+  view.rerender({ ...fixture.input, versionVector: versionOf(["7", 6]) });
   expect(fixture.requests).toHaveLength(3);
-  // Peer-level row writers stay fail-closed while the post-sync refresh is in
-  // flight so newly synced ops on a reused peer id cannot show a stale writer.
-  expect(view.result.current("7")).toBeNull();
-  await fixture.complete(2, response("doc-1", "next-sync-writer"));
-  expect(view.result.current("7")).toBe("next-sync-writer");
+  // Peer-level row writers stay fail-closed while the answer for a new version is
+  // in flight so newly synced ops on a reused peer id cannot show a stale writer.
+  expect(view.result.current("7")).toEqual(UNKNOWN_WRITER);
+  await fixture.complete(2, attributionResponse("doc-1", "next-writer"));
+  expect(view.result.current("7")).toEqual(provenWriter("next-writer"));
 });
 
-test.each(["truncated", "ambiguous", "null", "rejected"] as const)(
-  "a %s refresh discards previously resolved attribution",
-  async (reason) => {
+test("two signers of one peer end what an earlier version had proven", async () => {
+  const fixture = setup();
+  const view = fixture.mount();
+  await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
+  view.rerender({ ...fixture.input, versionVector: versionOf(["7", 6]) });
+  const fresh = attributionResponse("doc-1", "writer-1");
+  fresh.segments.push(...attributionResponse("doc-1", "writer-2").segments);
+  await fixture.complete(1, fresh);
+  expect(view.result.current("7")).toEqual(UNPROVEN_WRITER);
+});
+
+const WITHOUT_ANSWER = {
+  "is cut off": () =>
+    Promise.resolve({
+      ...attributionResponse("doc-1", "writer-1"),
+      truncated: true,
+    }),
+  "is empty": () => Promise.resolve(null),
+  "is for another document": () =>
+    Promise.resolve(attributionResponse("doc-2", "writer-1")),
+  "is refused": () => Promise.reject(new Error("unavailable")),
+};
+test.each(Object.entries(WITHOUT_ANSWER))(
+  "a read that always %s names nobody, and is only tried again when the document changes",
+  async (_why, load) => {
     const fixture = setup();
     const view = fixture.mount();
-    await fixture.complete(0, response("doc-1", "writer-1"));
-    view.rerender({ ...fixture.input, syncing: true });
-    view.rerender({ ...fixture.input });
-    const fresh = response("doc-1", "writer-1");
-    if (reason === "rejected") {
-      await fixture.fail(1);
-    } else {
-      if (reason === "ambiguous")
-        fresh.segments.push(...response("doc-1", "writer-2").segments);
-      await fixture.complete(
-        1,
-        reason === "null"
-          ? null
-          : { ...fresh, truncated: reason === "truncated" },
-      );
-    }
-    expect(view.result.current("7")).toBeNull();
-    // A subsequent in-flight sync refresh must not resurrect pre-failure attribution.
-    view.rerender({ ...fixture.input, syncing: true });
-    view.rerender({ ...fixture.input });
-    expect(fixture.requests).toHaveLength(3);
-    expect(view.result.current("7")).toBeNull();
+    await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
+    let reads = 0;
+    fixture.answerWith(() => {
+      reads += 1;
+      return load();
+    });
+    const later = { ...fixture.input, versionVector: versionOf(["7", 6]) };
+    fixture.renders.length = 0;
+    /** The reads so far, however often the page renders what it has. */
+    const readsAt = async (props: typeof later) => {
+      for (let index = 0; index < 5; index += 1) {
+        await act(async () => view.rerender({ ...props }));
+      }
+      return reads;
+    };
+    expect(await readsAt(later)).toBe(1);
+    // One while the changes are under way, and one for the version after that.
+    expect(await readsAt({ ...later, syncing: true })).toBe(2);
+    expect(await readsAt(later)).toBe(3);
+    expect(await readsAt({ ...later, hasPendingLocalWrites: true })).toBe(4);
+    expect(await readsAt(later)).toBe(5);
+    // What an earlier read had proven does not come back, either.
+    expect(fixture.renders.every(isUnknown)).toBe(true);
   },
 );
 
@@ -343,71 +316,15 @@ test("StrictMode and unmount cleanup leave only current attribution visible", as
   const view = fixture.mount(StrictMode);
   expect(fixture.requests.length).toBeGreaterThan(0);
   const last = fixture.requests.length - 1;
-  await fixture.complete(last, response("doc-1", "current-writer"));
+  await fixture.complete(last, attributionResponse("doc-1", "current-writer"));
   for (let index = 0; index < last; index += 1) await fixture.fail(index);
-  expect(view.result.current("7")).toBe("current-writer");
+  expect(view.result.current("7")).toEqual(provenWriter("current-writer"));
   view.rerender({ ...fixture.input, documentId: "doc-2" });
   view.unmount();
   const renderCount = fixture.renders.length;
   await fixture.complete(
     fixture.requests.length - 1,
-    response("doc-2", "unmounted-writer"),
+    attributionResponse("doc-2", "unmounted-writer"),
   );
   expect(fixture.renders).toHaveLength(renderCount);
-});
-
-test("useDocumentAttributionSegments holds exact-op segments across same-scope sync refreshes and clears fail-closed", async () => {
-  const fixture = setup();
-  let snapshot = { documentId: "doc-1", syncing: false };
-  const listeners = new Set<() => void>();
-  const setSnapshot = (next: { documentId: string; syncing: boolean }) => {
-    snapshot = next;
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-  const store = {
-    getSnapshot: () => snapshot,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  } as unknown as DocumentStore;
-
-  const view = renderHook(
-    () => RowWriters.useDocumentAttributionSegments(true),
-    {
-      wrapper: ({ children }) => (
-        <DocumentContext.Provider value={store}>
-          {children}
-        </DocumentContext.Provider>
-      ),
-    },
-  );
-
-  await fixture.complete(0, response("doc-1", "writer-1"));
-  expect(view.result.current.map((s) => s.writerUserId)).toEqual(["writer-1"]);
-
-  // Trigger a same-scope post-sync refresh: segments stay visible while loading.
-  act(() => setSnapshot({ documentId: "doc-1", syncing: true }));
-  act(() => setSnapshot({ documentId: "doc-1", syncing: false }));
-  expect(fixture.requests).toHaveLength(2);
-  expect(view.result.current.map((s) => s.writerUserId)).toEqual(["writer-1"]);
-
-  // A rejected refresh discards prior segments fail-closed and a later refresh
-  // must not resurrect them while loading.
-  await fixture.fail(1);
-  expect(view.result.current).toEqual([]);
-  act(() => setSnapshot({ documentId: "doc-1", syncing: true }));
-  act(() => setSnapshot({ documentId: "doc-1", syncing: false }));
-  expect(fixture.requests).toHaveLength(3);
-  expect(view.result.current).toEqual([]);
-
-  // Switching documents clears held segments immediately on first render.
-  await fixture.complete(2, response("doc-1", "writer-2"));
-  expect(view.result.current.map((s) => s.writerUserId)).toEqual(["writer-2"]);
-  act(() => setSnapshot({ documentId: "doc-2", syncing: false }));
-  expect(view.result.current).toEqual([]);
 });

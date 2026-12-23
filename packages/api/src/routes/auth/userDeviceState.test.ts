@@ -14,7 +14,7 @@ import {
   signUserDeviceState,
   UserDeviceChainFixture,
 } from "@tearleads/crypto/user-device-state-test-fixtures";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import { createTestUser } from "@tearleads/test-utils";
 import { asc, eq, inArray } from "drizzle-orm";
 import {
   commitUserDeviceState,
@@ -23,21 +23,10 @@ import {
   submitRegistration,
 } from "../../../test/helpers/api";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { rootSignIn } from "../../../test/helpers/signIn";
+import { deviceChainOf } from "../../../test/helpers/userDeviceChain";
 import { routeApp } from "../../routeApp";
 import { loadUserDeviceChainPage } from "../../workflows/auth/userDevices/store";
-
-/** A registered user's chain, authored locally and committed through the API. */
-function chainFor(user: TestUser): UserDeviceChainFixture {
-  return new UserDeviceChainFixture({
-    identity: {
-      userId: user.userId,
-      rootSigningPublicKey: user.signing.signingPublicKey,
-      rootRecoveryPublicKey: user.kem.publicKey,
-    },
-    rootRecoveryKeyPair: user.kem,
-    rootSigningKeyPair: user.signing,
-  });
-}
 
 const alice = createTestUser();
 const bob = createTestUser();
@@ -58,7 +47,7 @@ beforeAll(async () => {
   await db
     .delete(userDeviceStates)
     .where(inArray(userDeviceStates.userId, userIds));
-  chain = chainFor(alice);
+  chain = deviceChainOf(alice);
   laptop = generateUserDeviceKeys();
   phone = generateUserDeviceKeys();
 });
@@ -92,8 +81,8 @@ test("a user with no chain has an empty page and no keys", async () => {
 test("genesis must be signed by the registered root identity", async () => {
   // A well-formed genesis for alice's user id under another root.
   const impostor = new UserDeviceChainFixture({
-    ...chainFor(bob).root,
-    identity: { ...chainFor(bob).identity, userId: alice.userId },
+    ...deviceChainOf(bob).root,
+    identity: { ...deviceChainOf(bob).identity, userId: alice.userId },
   });
   const forged = await impostor.apply({ add: [generateUserDeviceKeys()] });
   const res = await commitUserDeviceState(forged.bundle, alice.token);
@@ -212,7 +201,7 @@ test("a device pairs another, and the new device reads its key epoch", async () 
 
 test("a state that does not extend the head is a conflict", async () => {
   // A second version 2, as a device that missed the pairing would author.
-  const stale = chainFor(alice);
+  const stale = deviceChainOf(alice);
   stale.secrets.splice(0, stale.secrets.length, ...chain.secrets);
   stale.progress = await genesisProgress();
   const fork = await stale.author({
@@ -409,7 +398,7 @@ test("a successor whose signature does not verify is unauthorized", async () => 
 });
 
 test("a device signing key belongs to one device of one user", async () => {
-  const bobChain = chainFor(bob);
+  const bobChain = deviceChainOf(bob);
   const genesis = await bobChain.apply({
     add: [
       { ...generateUserDeviceKeys(), signingKeyPair: laptop.signingKeyPair },
@@ -424,7 +413,7 @@ test("a device signing key belongs to one device of one user", async () => {
 });
 
 test("a root signing key cannot be claimed as a device key", async () => {
-  const carolChain = chainFor(carol);
+  const carolChain = deviceChainOf(carol);
   // Alice's root signing key is public; carol may not enroll it as a device.
   const genesis = await carolChain.apply({
     add: [{ ...generateUserDeviceKeys(), signingKeyPair: alice.signing }],
@@ -446,6 +435,9 @@ test("a root signing key cannot be claimed as a device key", async () => {
 
 test("the root identity recovers a chain with no device left", async () => {
   expect((await commitNext({ remove: [laptop] })).status).toBe(200);
+  // The session belonged to the laptop, which it had enrolled.
+  expect((await fetchUserDeviceKeys(alice.token)).status).toBe(401);
+  alice.token = await rootSignIn(alice);
   const response = await fetchUserDeviceKeys(alice.token);
   expect(response.headers.get("Cache-Control")).toBe("private, no-store");
   const { keyEnvelopes, sealedUserKeyring } = await response.json();

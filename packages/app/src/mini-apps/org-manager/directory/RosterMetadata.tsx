@@ -15,10 +15,6 @@ import {
   rosterTwoFactorLabel,
 } from "./RosterTwoFactorRow";
 
-function formatNullableDate(value: string | null): string {
-  return value ? formatMiniAppDate(value) : ORG_MANAGER_LABELS.none;
-}
-
 function getNullableIdentifierLabel(value: string | null): string {
   return value ? compactFingerprint(value) : ORG_MANAGER_LABELS.none;
 }
@@ -104,7 +100,11 @@ export function UserRosterMetadata({
       <RosterMetadataRow
         label={ORG_MANAGER_LABELS.disabledAt}
         title={user.disabledAt ?? undefined}
-        value={formatNullableDate(user.disabledAt)}
+        value={
+          user.disabledAt || user.status === "disabled"
+            ? formatMiniAppDate(user.disabledAt)
+            : ORG_MANAGER_LABELS.none
+        }
       />
       <RosterMetadataRow
         label={ORG_MANAGER_LABELS.disabledBy}

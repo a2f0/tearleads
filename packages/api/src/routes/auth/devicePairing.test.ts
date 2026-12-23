@@ -5,13 +5,16 @@ import {
   createDevicePairingNonceHex,
   generateUserDeviceKeys,
   sealDevicePairingDescriptor,
-  signDevicePairingRequest,
   verifyDevicePairingApprovalTag,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { devicePairingWireHeaderNames } from "@tearleads/validators/operation";
 import { fetchUserDeviceChain } from "../../../test/helpers/api";
+import {
+  buildPairingRequest,
+  createPairingRequest,
+} from "../../../test/helpers/devicePairing";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { routeApp } from "../../routeApp";
@@ -26,47 +29,6 @@ beforeAll(async () => {
   await registerAndAuthenticate(bob);
   await registerAndAuthenticate(carol);
 });
-
-function buildPairingRequest(
-  device = generateUserDeviceKeys(),
-  sealedDescriptor: string | null = null,
-) {
-  const signingPublicKey = bytesToBase64(
-    device.signingKeyPair.signingPublicKey,
-  );
-  const encapsulationPublicKey = bytesToBase64(
-    device.encapsulationKeyPair.publicKey,
-  );
-  const selfSignature = signDevicePairingRequest({
-    deviceId: device.deviceId,
-    signingPrivateKey: device.signingKeyPair.signingPrivateKey,
-    signingPublicKey: device.signingKeyPair.signingPublicKey,
-    encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-  });
-  return {
-    device,
-    body: {
-      deviceId: device.deviceId,
-      encapsulationPublicKey,
-      sealedDescriptor,
-      selfSignature,
-      signingPublicKey,
-    },
-  };
-}
-
-function createPairingRequest(body: unknown, directClientIp?: string) {
-  return routeApp.fetch(
-    new Request("http://localhost/auth/device-pairing", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-    }),
-    directClientIp ? { directClientIp } : undefined,
-  );
-}
 
 function postCompletePairing(
   pairingId: string,

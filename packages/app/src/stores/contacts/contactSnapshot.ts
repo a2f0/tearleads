@@ -1,6 +1,7 @@
 import type { DocumentRow } from "@tearleads/client-sdk";
 import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
 import { sameDocumentAvatarRef } from "../../document-types/shared/avatar/documentAvatarRef";
+import { sameServerCopy } from "../documents/serverCopy";
 
 const contactCollator = new Intl.Collator(undefined, { sensitivity: "base" });
 
@@ -79,7 +80,7 @@ export function sameContactEntry(
   return (
     left.id === right.id &&
     left.documentId === right.documentId &&
-    left.syncing === right.syncing &&
+    sameServerCopy(left.serverCopy, right.serverCopy) &&
     sameContactRows(left.rows, right.rows) &&
     (left.canWrite !== false) === (right.canWrite !== false) &&
     left.firstName === right.firstName &&

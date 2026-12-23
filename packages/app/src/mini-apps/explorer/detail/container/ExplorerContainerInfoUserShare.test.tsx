@@ -6,6 +6,7 @@ import {
   type OrganizationDirectoryUser,
   UnverifiedUserIdentityError,
 } from "@tearleads/client-sdk";
+import { EngineRemoteWorkflowError } from "@tearleads/client-sdk/engine-workflows";
 import {
   act,
   cleanup,
@@ -16,6 +17,7 @@ import {
   within,
 } from "@testing-library/react";
 import { createElement } from "react";
+import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerContainerInfoPanel } from "./ExplorerContainerInfoPanel";
 import { useExplorerContainerInfoUserShare } from "./ExplorerContainerInfoState";
 
@@ -212,25 +214,48 @@ test.each(["read", "write", "admin"] as const)(
   },
 );
 
+const NEEDS_LINK: ShareWithUser = async (_containerId, userId) => {
+  throw new UnverifiedUserIdentityError(userId);
+};
+const ASKS_FOR_LINK =
+  "This device could not authenticate the recipient. Verify their identity link and try sharing again.";
+
 // A directory choice never proves identity. All permissions pass through SDK
-// admission; refusal must not promise that lowering access bypasses it.
-test.each(["read", "write", "admin"] as const)(
-  "a refused %s share asks for an identity link without granting access",
-  async (accessLevel) => {
-    const view = renderPanel(async (_containerId, userId) => {
-      throw new UnverifiedUserIdentityError(userId);
-    });
+// admission; refusal must not promise that lowering access bypasses it. The store
+// answers false for each refusal that the app has no words for, such as that of an
+// engine whose live sync has not started.
+test.each([
+  ["read share without an identity link", "read", NEEDS_LINK, ASKS_FOR_LINK],
+  ["write share without an identity link", "write", NEEDS_LINK, ASKS_FOR_LINK],
+  ["admin share without an identity link", "admin", NEEDS_LINK, ASKS_FOR_LINK],
+  [
+    "share without a new folder key",
+    "write",
+    async () => {
+      throw new EngineRemoteWorkflowError("HTTP 503", {
+        errorCode: "folder_key_not_renewed",
+        operation: "share",
+      });
+    },
+    EXPLORER_LABELS.containerInfoShareToUserNeedsNewFolderKey,
+  ],
+  [
+    "share that failed otherwise",
+    "write",
+    async () => false,
+    "Failed to share container with user.",
+  ],
+] as const)(
+  "a refused %s says so and grants nothing",
+  async (_name, accessLevel, share, says) => {
+    const view = renderPanel(share);
     await openUserShare(view);
     pickOption(view, "User", "Bob");
     pickOption(view, "Permission", accessLevel);
     fireEvent.click(view.getByRole("button", { name: "Share" }));
 
     await waitFor(() => {
-      expect(
-        view.getByText(
-          "This device could not authenticate the recipient. Verify their identity link and try sharing again.",
-        ),
-      ).toBeTruthy();
+      expect(view.getByText(says)).toBeTruthy();
     });
 
     const grants = view

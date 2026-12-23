@@ -150,6 +150,14 @@ export class DocumentArea {
     );
   }
 
+  /**
+   * Keeps later attribution reads from joining one that is under way, for a
+   * caller that has learned of changes this client did not send or fetch.
+   */
+  invalidateDocumentAttribution(documentId: string): void {
+    this.context.invalidateDocumentAttribution(documentId);
+  }
+
   getDocumentEditAttribution(documentId: string, requestKey = "") {
     return this.context.documentAttributionRequests.get(documentId, requestKey);
   }

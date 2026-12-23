@@ -6437,7 +6437,7 @@ export type components = {
         /** @description One of the signed-in user's live sessions. */
         UserSessionResponse: {
             createdAt: string;
-            /** @description The device whose key signed in; null when the root identity signed in. */
+            /** @description The device that the session belongs to: the one whose key signed in, or the one that a root session enrolled. Null for a root session that has enrolled none. */
             deviceId?: string | null;
             /** @description Session id, used to sign the session out. */
             id: string;

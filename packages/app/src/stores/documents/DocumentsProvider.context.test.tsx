@@ -34,6 +34,7 @@ const expectedKeys = [
   "requestSync",
   "restoreContent",
   "rows",
+  "serverCopy",
   "setIcon",
   "setStructuredFields",
   "setText",

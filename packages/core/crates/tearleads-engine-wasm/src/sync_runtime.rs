@@ -18,7 +18,7 @@ use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
 use crate::sync_background::UnusedFilesSchedule;
-use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
+use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
 use crate::sync_memberships::OrganizationMembershipsState;
@@ -344,7 +344,7 @@ impl WasmSyncRuntime {
             effects,
         )?;
         self.requeue_interrupted_op(host, op, effects)
-            .and_then(|op| encode_cancelled_workflow(host, op, CancelReason::SessionRefused))
+            .and_then(|op| cancel_workflow(host, op, CancelReason::SessionRefused, effects))
     }
 
     fn finish_http_op<H: EngineHostCallbacks>(
@@ -364,12 +364,12 @@ impl WasmSyncRuntime {
             op
         };
         if op.reads_for_another_user(self.engine.session().map(|s| s.user_id.as_str())) {
-            return encode_cancelled_workflow(host, op, CancelReason::UserChanged);
+            return cancel_workflow(host, op, CancelReason::UserChanged, effects);
         }
         // Its result has no error code, so it ends the way a read cut short for
         // the renewal does, which its caller can tell from any other failure.
         if session_refused && op.reports_refused_session_by_message() {
-            return encode_cancelled_workflow(host, op, CancelReason::SessionRefused);
+            return cancel_workflow(host, op, CancelReason::SessionRefused, effects);
         }
         match op {
             PendingHttpOp::MintWsTicket { .. } => {

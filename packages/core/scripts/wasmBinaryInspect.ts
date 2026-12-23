@@ -8,7 +8,7 @@ import {
   parseCodeBodies,
   parseExportFunctionNames,
   parseFunctionNameSubsection,
-  parseImportFunctionCount,
+  parseImportCounts,
   SECTION_NAMES,
   WASM_MAGIC,
 } from "./wasmSectionReader";
@@ -160,11 +160,11 @@ function parseWasmSections(bytes: Uint8Array): ParsedWasmSections {
         break;
       }
       case 2:
-        importedFunctions = parseImportFunctionCount(
+        importedFunctions = parseImportCounts(
           bytes,
           payloadStart,
           payloadEnd,
-        );
+        ).functions;
         break;
       case 7:
         exportNames = parseExportFunctionNames(bytes, payloadStart, payloadEnd);

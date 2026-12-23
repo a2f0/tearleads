@@ -145,7 +145,10 @@ fn root_reads() -> Vec<RootAdminOp> {
 fn concurrent_reads() -> Vec<RemoteTapeSpec> {
     let org_id = || "11111111-1111-4111-8111-111111111111".to_owned();
     let mut specs = vec![
-        auth(AuthWorkflowSpec::StartDevicePairing { descriptor: None }),
+        auth(AuthWorkflowSpec::StartDevicePairing {
+            descriptor: None,
+            user_id: None,
+        }),
         auth(AuthWorkflowSpec::ListSessions),
         auth(AuthWorkflowSpec::TwoFactorStatus),
         org(OrgWorkflowSpec::SyncDataUsage {

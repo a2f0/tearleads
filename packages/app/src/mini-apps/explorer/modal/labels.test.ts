@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { ContainerPathTooDeepError } from "@tearleads/client-sdk";
+import { EngineRemoteWorkflowError } from "@tearleads/client-sdk/engine-workflows";
+import { EXPLORER_LABELS } from "../labels";
 import {
   getExplorerModalError,
   getExplorerModalLog,
@@ -66,6 +68,20 @@ const modalFixtures: ReadonlyArray<{
     title: "Share Container",
   },
 ];
+
+test("a share that waits for a new folder key says so", () => {
+  const refusal = (errorCode: string) =>
+    new EngineRemoteWorkflowError("HTTP 503", {
+      errorCode,
+      operation: "share",
+    });
+  expect(
+    getExplorerModalError("share-peer", refusal("folder_key_not_renewed")),
+  ).toBe(EXPLORER_LABELS.containerInfoShareToUserNeedsNewFolderKey);
+  expect(getExplorerModalError("share-peer", refusal("anything_else"))).toBe(
+    "Failed to share container with peer.",
+  );
+});
 
 test("modal labels cover every explorer modal mode", () => {
   for (const fixture of modalFixtures) {

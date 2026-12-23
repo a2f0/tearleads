@@ -172,6 +172,7 @@ async function createGroupShareHarness(options: HarnessOptions) {
               groupMembers: [],
               groups: [
                 {
+                  createdAt: "2026-01-01T00:00:00Z",
                   groupId: GROUP_ID,
                   isBuiltin: false,
                   keyEpoch: 1,

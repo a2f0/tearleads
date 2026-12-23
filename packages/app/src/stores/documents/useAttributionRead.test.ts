@@ -13,6 +13,7 @@ test("shouldFetchAttribution requires enabled, a synced doc, auth, online, and d
   expect(shouldFetchAttribution({ ...base, dbReady: false })).toBe(false);
   expect(shouldFetchAttribution({ ...base, enabled: false })).toBe(false);
   expect(shouldFetchAttribution({ ...base, documentId: null })).toBe(false);
+  expect(shouldFetchAttribution({ ...base, documentId: "" })).toBe(false);
   expect(shouldFetchAttribution({ ...base, isAuthenticated: false })).toBe(
     false,
   );

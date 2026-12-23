@@ -62,6 +62,14 @@ pub(crate) struct DeviceEnrollmentReplayState {
     put_step_indices: Vec<usize>,
 }
 
+impl DeviceEnrollmentReplayState {
+    /// Whether the keys that were stored last are still those of the device from before.
+    pub(crate) fn keeps_prior_device(&self) -> bool {
+        let prior = self.prior_enrollment.as_ref();
+        prior.is_some_and(|row| row.device_id == self.precommitted_device_id)
+    }
+}
+
 impl Drop for DeviceEnrollmentReplayState {
     fn drop(&mut self) {
         if let Some(prior) = &mut self.prior_enrollment {
@@ -200,6 +208,7 @@ pub(crate) fn keep_pending_device_enrollment<S: StoragePort + ?Sized>(
 pub(crate) fn restore_enrollment_for_replay<S: StoragePort + ?Sized>(
     tx: &mut S,
     replay: &DeviceEnrollmentReplayState,
+    found_removal: bool,
 ) -> Result<(), SyncError> {
     let _ = restore_precommitted_user_device_enrollment(
         tx,
@@ -207,6 +216,7 @@ pub(crate) fn restore_enrollment_for_replay<S: StoragePort + ?Sized>(
         &replay.user_id,
         &replay.precommitted_device_id,
         replay.prior_enrollment.as_ref(),
+        found_removal,
     )?;
     if replay.wrote_rotation_marker {
         restore_pending_personal_org_rotation(
@@ -221,7 +231,9 @@ pub(crate) fn restore_enrollment_for_replay<S: StoragePort + ?Sized>(
 
 /// Erases pre-committed pending device keys (and restores any pre-committed
 /// rotation marker) once the workflow fails and every `PUT /auth/device-state`
-/// step in this run received a clear server refusal (`4xx`).
+/// step in this run received a clear server refusal (`4xx`). If the run found that
+/// the device from before was removed (`found_removal`), its row comes back as
+/// `Removed` and never with its keys.
 ///
 /// Leaves pre-committed keys intact whenever any `PUT /auth/device-state` may
 /// have been committed by the server (`2xx`, `5xx`, or transport error), so a
@@ -229,6 +241,7 @@ pub(crate) fn restore_enrollment_for_replay<S: StoragePort + ?Sized>(
 pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>(
     storage: &mut S,
     replay: &DeviceEnrollmentReplayState,
+    found_removal: bool,
     completed: &[RecordedHttpStep],
 ) -> Result<bool, SyncError> {
     if replay.put_step_indices.is_empty() {
@@ -247,23 +260,21 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
         .last()
         .and_then(|&idx| completed.get(idx)?.response.as_ref().ok())
         .filter(|resp| (400..500).contains(&resp.status) && resp.status != 409);
-    // A prior `Pending` row does not come back if its device will not join the chain.
-    // That is so if this run made keys for another device, as the chain had that one
-    // as removed. It is also so if the latest PUT tried to add the device and got a
-    // non-409 4xx refusal. A 409 conflict (which can mean an earlier run's PUT
-    // committed that device) or a non-adding PUT restores `prior_enrollment`. So does
-    // a refusal that says nothing about the device, unless this is a first enrollment.
+    // A prior `Pending` row does not come back if the latest PUT tried to add its device
+    // and got a non-409 4xx refusal, as the device will not join the chain then. A 409
+    // conflict (which can mean an earlier run's PUT committed that device) or a PUT that
+    // does not add it restores `prior_enrollment`. So does a refusal that says nothing
+    // about the device, unless this is a first enrollment.
     let given_up = replay.prior_enrollment.as_ref().filter(|prev| {
-        prev.status == DeviceEnrollmentStatus::Pending
-            && (prev.device_id != replay.precommitted_device_id
-                || (replay.adds_pending_device
-                    && latest_non_conflict_refusal
-                        .is_some_and(|resp| prev.chain_version == 0 || !spares_the_device(resp))))
+        found_removal
+            || prev.status == DeviceEnrollmentStatus::Pending
+                && replay.adds_pending_device
+                && latest_non_conflict_refusal
+                    .is_some_and(|resp| prev.chain_version == 0 || !spares_the_device(resp))
     });
-    // Only a first enrollment leaves nothing behind. Without a row, the root key signs.
-    let is_first = given_up.is_some_and(|prev| {
-        prev.chain_version == 0 && prev.device_id == replay.precommitted_device_id
-    });
+    // Only a first enrollment that was refused leaves nothing behind. Without a row, the
+    // root key signs.
+    let is_first = !found_removal && given_up.is_some_and(|prev| prev.chain_version == 0);
     let removed = given_up.map(|prev| removed_row(prev, &prev.updated_at));
     let refusal_target = if is_first {
         None
@@ -277,6 +288,7 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
             &replay.user_id,
             &replay.precommitted_device_id,
             refusal_target,
+            found_removal,
         )?;
         if erased && replay.wrote_rotation_marker {
             restore_pending_personal_org_rotation(

@@ -141,7 +141,7 @@ test("an activity-due authenticated request runs one statement", async () => {
           twoFactorVerified: false,
           userId,
         }),
-      async () => undefined,
+      async () => true,
       createRecordActivityUnlessSuspended(db),
     ),
   );

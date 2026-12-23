@@ -1,9 +1,11 @@
 //! Tape-step spec dispatcher shared by `commands_remote`.
 
+use std::cell::Cell;
+
 use serde_json::Value;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, PinnedProjections};
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::mutations::purge_request_limit;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
@@ -25,6 +27,9 @@ pub(crate) struct TapeStepInput<'a> {
     pub(crate) now_ms: u64,
     pub(crate) now_iso: &'a str,
     pub(crate) initial_held: Option<&'a HeldProjectionCitations>,
+    pub(crate) pinned: Option<&'a PinnedProjections>,
+    /// What this device refused in a step that went on all the same.
+    pub(crate) refused: Cell<Option<SyncError>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -49,7 +54,18 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
     }
     match input.spec {
         RemoteTapeSpec::ContainerMutation(s) => {
-            execute_container_mutation(tx, &mut sync_client, rng, held, executor, s, input.now_iso)
+            let refused = &input.refused;
+            let now_iso = input.now_iso;
+            execute_container_mutation(
+                tx,
+                &mut sync_client,
+                rng,
+                held,
+                executor,
+                s,
+                refused,
+                now_iso,
+            )
         }
         RemoteTapeSpec::ContainerDeletePurge(s) => execute_container_delete_purge(
             tx,

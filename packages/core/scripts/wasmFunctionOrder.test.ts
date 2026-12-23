@@ -40,9 +40,12 @@ function buildWasm(
     ...WASM_MAGIC,
     ...section(1, [2, 0x60, 0, 0, 0x60, 1, 0x7f, 0]),
     ...section(2, [1, ...text("env"), ...text("log"), 0x00, 0]),
-    ...section(3, [bodies.length, ...bodies.map((_, index) => index % 2)]),
+    ...section(3, [
+      ...encodeVarUint32(bodies.length),
+      ...bodies.map((_, index) => index % 2),
+    ]),
     ...section(10, [
-      bodies.length,
+      ...encodeVarUint32(bodies.length),
       ...bodies.flatMap((body) => [body.length, ...body]),
     ]),
     ...lastSection,
@@ -82,7 +85,7 @@ describe("nameFunctionsByPosition", () => {
   const named = buildWasm(BODIES, nameSection(names));
 
   it("names the functions of a module without names by their position", () => {
-    expect(readFunctionNames(nameFunctionsByPosition(unnamed))).toEqual(
+    expect(readFunctionNames(nameFunctionsByPosition(unnamed, 0))).toEqual(
       new Map([
         [1, "0000000000\t"],
         [2, "0000000002\t"],
@@ -92,7 +95,7 @@ describe("nameFunctionsByPosition", () => {
   });
 
   it("prepends the position to the names a module has", () => {
-    expect(readFunctionNames(nameFunctionsByPosition(named))).toEqual(
+    expect(readFunctionNames(nameFunctionsByPosition(named, 0))).toEqual(
       new Map([
         [0, "log"],
         [1, "0000000000\tfirst"],
@@ -108,6 +111,25 @@ describe("nameFunctionsByPosition", () => {
       unnamed,
     );
     expect(nameFunctionsByPosition(named).subarray(0, start)).toEqual(unnamed);
+  });
+
+  it("leaves the functions that a call names in one byte in front", () => {
+    // Index 0 is the import, so 127 defined functions have such an index.
+    const fillers = Array.from({ length: 126 }, (_, i) => [0x00, 0x41, i % 64]);
+    const bodies = [FIRST_BODY, ...fillers, OTHER_BODY, LIKE_FIRST_BODY].map(
+      (body) => [...body],
+    );
+    const output = nameFunctionsByPosition(buildWasm(bodies, []));
+    const positions = [...readFunctionNames(output)].map(([index, name]) => [
+      index,
+      Number.parseInt(name, 10),
+    ]);
+    const inPlace = Array.from({ length: 127 }, (_, i) => [i + 1, i]);
+    expect(positions.slice(0, 127)).toEqual(inPlace);
+    expect(positions.slice(127)).toEqual([
+      [128, 128],
+      [129, 127],
+    ]);
   });
 
   it("keeps other custom sections", () => {

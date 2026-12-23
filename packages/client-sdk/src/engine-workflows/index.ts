@@ -13,7 +13,6 @@ export {
   dispatchEngineLoginWorkflow,
   type EngineLoginKeyResolution,
   ensureRootLoginDeviceEnrolled,
-  renewSessionViaEngine,
   resolveEngineLoginKey,
 } from "./auth/engineAuthLoginHelpers";
 export {
@@ -41,6 +40,11 @@ export {
   type RemoteEngineLogoutOutcome,
   trackSubsequentAuthenticatedSignIn,
 } from "./auth/engineDeviceLogout";
+export {
+  type EngineDevicePairingAccount,
+  type EngineStartDevicePairingOutcome,
+  startEngineDevicePairing,
+} from "./auth/engineDevicePairingStart";
 export {
   beginEngineTwoFactorSetup,
   disableEngineTwoFactor,
@@ -81,8 +85,8 @@ export {
   pollEngineDevicePairing,
   recoverEngineWithSeedPhrase,
   runRustEngineSeedPhraseRecovery,
-  startEngineDevicePairing,
 } from "./auth/enginePairingAndDevices";
+export { renewSessionViaEngine } from "./auth/engineRenewalSignIn";
 export { bindEngineSessionRenewal } from "./auth/engineSessionRenewal";
 export { bindEngineSessionRoot } from "./auth/engineSessionRoot";
 export {
@@ -196,7 +200,10 @@ export {
   subscribeEngineUnsavedDocuments,
   unregisterEngineDocumentWriteProbe,
 } from "./engineDocumentWritesRegistry";
-export { isDeviceRemovedError } from "./engineErrorCode";
+export {
+  isDeviceRemovedError,
+  isFolderKeyNotRenewedError,
+} from "./engineErrorCode";
 export { runEngineSyncStart } from "./engineForegroundWork";
 export {
   buildLiveSyncTarget,

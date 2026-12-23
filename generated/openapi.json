@@ -16147,7 +16147,7 @@
                 "type": "null"
               }
             ],
-            "description": "The device whose key signed in; null when the root identity signed in."
+            "description": "The device that the session belongs to: the one whose key signed in, or the one that a root session enrolled. Null for a root session that has enrolled none."
           },
           "id": {
             "maxLength": 64,

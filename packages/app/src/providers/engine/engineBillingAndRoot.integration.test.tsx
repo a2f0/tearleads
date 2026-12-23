@@ -42,6 +42,7 @@ test("billing and organization query workflows route through remoteBillingWorkfl
             groupMembers: [],
             groups: [
               {
+                createdAt: "2026-01-01T00:00:00Z",
                 groupId: "grp-members",
                 isBuiltin: true,
                 keyEpoch: 2,

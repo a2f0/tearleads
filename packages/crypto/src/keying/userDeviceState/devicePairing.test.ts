@@ -8,30 +8,22 @@ import {
   formatDevicePairingSasCode,
   formatDevicePairingToken,
   parseDevicePairingToken,
-  signDevicePairingRequest,
   verifyDevicePairingApprovalTag,
   verifyDevicePairingRequest,
 } from "./devicePairing";
 import { openUserDeviceLabel } from "./userDeviceLabel";
-import { createUserRoot } from "./userDeviceState.testFixtures";
+import {
+  createUserRoot,
+  signedDevicePairingFields,
+} from "./userDeviceState.testFixtures";
 import { authorUserDeviceState } from "./userDeviceStateAuthoring";
 import { createUserKeyEpochSecret } from "./userKeyEpoch";
 
 describe("devicePairing", () => {
   test("self-signature verifies valid device keys and rejects tampering", () => {
     const device = generateUserDeviceKeys();
-    const signingPublicKey = bytesToBase64(
-      device.signingKeyPair.signingPublicKey,
-    );
-    const encapsulationPublicKey = bytesToBase64(
-      device.encapsulationKeyPair.publicKey,
-    );
-    const selfSignature = signDevicePairingRequest({
-      deviceId: device.deviceId,
-      signingPrivateKey: device.signingKeyPair.signingPrivateKey,
-      signingPublicKey: device.signingKeyPair.signingPublicKey,
-      encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-    });
+    const { encapsulationPublicKey, selfSignature, signingPublicKey } =
+      signedDevicePairingFields(device);
 
     expect(
       verifyDevicePairingRequest({

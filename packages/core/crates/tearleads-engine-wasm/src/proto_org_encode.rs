@@ -79,6 +79,7 @@ pub(crate) fn encode_local_intent_proto(r: LocalIntentRecord) -> LocalIntentSumm
         last_error: r.last_error,
         created_at: r.created_at,
         updated_at: r.updated_at,
+        last_attempted_at: r.last_attempted_at,
     }
 }
 
@@ -165,6 +166,7 @@ fn encode_org_directory_user_proto(
 ) -> OrgDirectoryUserSummary {
     OrgDirectoryUserSummary {
         user_id: u.user_id,
+        created_at: u.created_at,
         sort_order: u.sort_order,
         signing_key_fingerprint: Some(u.signing_key_fingerprint),
         encapsulation_key_fingerprint: Some(u.encapsulation_key_fingerprint),
@@ -192,6 +194,10 @@ fn encode_org_grant_proto(
     };
     OrgContainerGrantSummary {
         container_id: g.container_id,
+        created_at: g.created_at,
+        metadata_access_epoch: g.metadata_access_epoch,
+        metadata_access_state_hash: g.metadata_access_state_hash,
+        metadata_document_id: g.metadata_document_id,
         subject_type: g.subject.subject_type().to_owned(),
         subject_id: g.subject.subject_id().to_owned(),
         signing_key_fingerprint,
@@ -236,6 +242,7 @@ pub(crate) fn encode_org_read_model_proto(rm: OrgReadModelCore) -> OrgReadModel 
             key_fingerprint: g.verified_state.as_ref().map(|v| v.key_fingerprint.clone()),
             member_count: g.verified_state.as_ref().map(|v| v.member_count),
             members_state_hash: g.members_state_hash,
+            created_at: g.created_at,
         })
         .collect();
     let group_members = rm

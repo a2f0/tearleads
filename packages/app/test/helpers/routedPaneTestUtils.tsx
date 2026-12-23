@@ -11,8 +11,9 @@ import { createTestHostConfig } from "./paneTestUtils";
 
 export function renderRoutedPane(
   hostConfig: AppHostConfig = createTestHostConfig(),
+  address = "/",
 ): RenderResult {
-  window.history.replaceState(null, "", "/");
+  window.history.replaceState(null, "", address);
 
   return render(
     <AppLayoutTestProviders navigationMode="routed">

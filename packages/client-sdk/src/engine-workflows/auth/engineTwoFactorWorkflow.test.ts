@@ -3,7 +3,12 @@ import { generateSigningKeyPair } from "@tearleads/crypto";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
 import type { EngineClient, EngineClientCommand } from "../../engine";
-import { enableEngineTwoFactor } from "./engineTwoFactorWorkflow";
+import {
+  disableEngineTwoFactor,
+  enableEngineTwoFactor,
+  getCachedEngineTwoFactorStatus,
+  readCachedEngineTwoFactorStatus,
+} from "./engineTwoFactorWorkflow";
 
 const disposers: Array<() => void> = [];
 
@@ -126,5 +131,112 @@ describe("enableEngineTwoFactor", () => {
     expect(dispatched.map((command) => command.method)).toEqual([
       "remoteAuthWorkflow",
     ]);
+  });
+});
+
+/** Answers each status read when the test does; `required` names an organization. */
+function createStatusClient() {
+  const reads: Array<{
+    readonly answer: (required: string) => void;
+    readonly refuse: () => void;
+  }> = [];
+  const result = (operation: string, requestId: number, fields: object) => ({
+    kind: "syncStatus" as const,
+    status: {
+      effects: [],
+      lastWorkflowResult: {
+        kind: "remoteAuthWorkflow" as const,
+        operation,
+        requestId,
+        ...fields,
+      },
+    },
+  });
+  const client = {
+    dispatch(command: EngineClientCommand) {
+      if (command.method !== "remoteAuthWorkflow") {
+        throw new Error(`unexpected command: ${command.method}`);
+      }
+      const { operation } = command.input;
+      if (operation !== "twoFactorStatus") {
+        return Promise.resolve(
+          result(operation, 99, { data: { enabled: false }, ok: true }),
+        );
+      }
+      const requestId = reads.length + 1;
+      return new Promise((resolve, reject) => {
+        reads.push({
+          answer: (required) =>
+            resolve(
+              result(operation, requestId, {
+                data: { requiredByOrganizationIds: [required] },
+                ok: true,
+              }),
+            ),
+          refuse: () => reject(new Error("[sync_unauthenticated] refused")),
+        });
+      });
+    },
+    onSyncStatus: () => () => {},
+  } as unknown as EngineClient;
+  const read = (index: number) => {
+    const found = reads[index];
+    if (!found) throw new Error(`no status read ${index}`);
+    return found;
+  };
+  return { client, read, reads };
+}
+
+async function flush() {
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+}
+
+describe("getCachedEngineTwoFactorStatus", () => {
+  test("does not keep a refusal", async () => {
+    const { client, read, reads } = createStatusClient();
+    const refused = getCachedEngineTwoFactorStatus(client, "token-1");
+    await flush();
+    read(0).refuse();
+    await expect(refused).rejects.toThrow("sync_unauthenticated");
+    expect(readCachedEngineTwoFactorStatus(client, "token-1")).toBeNull();
+
+    const next = getCachedEngineTwoFactorStatus(client, "token-1");
+    await flush();
+    read(1).answer("org-1");
+    expect((await next).requiredByOrganizationIds).toEqual(["org-1"]);
+    await getCachedEngineTwoFactorStatus(client, "token-1");
+    expect(reads).toHaveLength(2);
+  });
+
+  test("does not keep an answer that a change has overtaken", async () => {
+    const { client, read } = createStatusClient();
+    const early = getCachedEngineTwoFactorStatus(client, "token-1");
+    await flush();
+    await disableEngineTwoFactor(client, { code: "123456", method: "totp" });
+    read(0).answer("org-old");
+    await early;
+    expect(
+      readCachedEngineTwoFactorStatus(client, "token-1")
+        ?.requiredByOrganizationIds,
+    ).toEqual([]);
+  });
+
+  test("keeps sessions and identities apart", async () => {
+    const alice = createStatusClient();
+    const bob = createStatusClient();
+    const first = getCachedEngineTwoFactorStatus(alice.client, "token-1");
+    const second = getCachedEngineTwoFactorStatus(alice.client, "token-2");
+    const other = getCachedEngineTwoFactorStatus(bob.client, "token-2");
+    await flush();
+    alice.read(1).answer("org-second");
+    alice.read(0).answer("org-first");
+    bob.read(0).answer("org-bob");
+    await Promise.all([first, second, other]);
+
+    const cached = (client: EngineClient, token: string) =>
+      readCachedEngineTwoFactorStatus(client, token)?.requiredByOrganizationIds;
+    expect(cached(alice.client, "token-1")).toBeUndefined();
+    expect(cached(alice.client, "token-2")).toEqual(["org-second"]);
+    expect(cached(bob.client, "token-2")).toEqual(["org-bob"]);
   });
 });

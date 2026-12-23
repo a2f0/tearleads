@@ -17,7 +17,7 @@ use crate::host_bridge::{
 };
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
-use crate::sync_cancelled_workflows::{CancelReason, encode_cancelled_workflow};
+use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::{DriverEvent, IntentReplayWaitState, RootListingRefreshEvent};
@@ -302,7 +302,7 @@ impl WasmSyncRuntime {
         for op in self.driver.take_all_http() {
             let result = self
                 .requeue_interrupted_op(host, op, effects)
-                .and_then(|op| encode_cancelled_workflow(host, op, CancelReason::Stopped));
+                .and_then(|op| cancel_workflow(host, op, CancelReason::Stopped, effects));
             self.cancelled_workflow_results.extend(result);
         }
     }
@@ -319,11 +319,12 @@ impl WasmSyncRuntime {
         if let Some(workflow_id) = self.session_renewal.in_flight_workflow_id() {
             self.driver.drop_remote_workflow(workflow_id);
         }
+        let mut effects = Vec::new();
         let cancelled = self.driver.take_all_http().into_iter();
         self.cancelled_workflow_results.extend(
-            cancelled.filter_map(|op| encode_cancelled_workflow(host, op, CancelReason::Stopped)),
+            cancelled
+                .filter_map(|op| cancel_workflow(host, op, CancelReason::Stopped, &mut effects)),
         );
-        let mut effects = Vec::new();
         self.driver
             .transition(DriverEvent::ResetForLogout, &mut effects);
         let mut ws = EffectWebSocketPort::new(self.driver.ws_state());

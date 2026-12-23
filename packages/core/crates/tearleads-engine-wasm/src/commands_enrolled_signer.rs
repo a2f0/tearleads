@@ -1,6 +1,8 @@
 //! Loads the key of this install's enrolled device into a workflow that the page
 //! asked the device to sign. The page names the device; it never holds the key.
 
+use std::cell::Cell;
+
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
@@ -224,14 +226,30 @@ impl WasmSyncRuntime {
             now_ms: run.now_ms,
             now_iso: &run.now_iso,
             initial_held: run.initial_held_citations.as_deref(),
+            pinned: run.pinned_projections.as_deref(),
+            refused: Cell::default(),
         };
-        self.run_tape_step(
+        let outcome = self.run_tape_step(
             host,
             &input,
             &mut run.completed,
             &mut run.rng_tape,
             &mut run.precommit_replay,
-        )
+        );
+        // Before the next request is sent, and apart from the step, which a later failure
+        // takes back. Each step starts over, and refuses the same again.
+        if let Some(refusal) = input.refused.take()
+            && !std::mem::replace(&mut run.has_recorded_refusal, true)
+        {
+            record_workflow_keying_incident(
+                &mut HostStoragePort::new(host),
+                &self.engine.config().api_origin,
+                &run.spec,
+                &refusal,
+                &run.now_iso,
+            );
+        }
+        outcome
     }
 
     /// Loads the awaited signer, or reports why the workflow stops here.

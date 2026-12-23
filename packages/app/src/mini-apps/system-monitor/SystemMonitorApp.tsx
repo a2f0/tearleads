@@ -1,10 +1,11 @@
 import {
   useCurrentWindow,
+  useMiniAppRouteSegments,
   useMiniAppRouteState,
   useWindowTitleBarAction,
   useWindowViewMenuItem,
 } from "@tearleads/windowing";
-import { useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useState } from "react";
 import { PushPinIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppRoot,
@@ -57,11 +58,23 @@ function getSystemMonitorTabs(
   ];
 }
 
-function isVisibleSystemMonitorTab(
-  tabId: SystemMonitorTabId,
-  tabs: ReadonlyArray<SystemMonitorTab>,
-): boolean {
-  return tabs.some((tab) => tab.id === tabId);
+function useVisibleSystemMonitorTabs(): ReadonlyArray<SystemMonitorTab> {
+  const { isDeveloperMode } = useSystemMonitor();
+  const { manualSeeding } = useAppHostConfig().profile.features;
+  return getSystemMonitorTabs(
+    isDeveloperMode,
+    manualSeeding || isDeveloperMode,
+  );
+}
+
+/** The tab that opens for `requested`, which may be hidden from this user. */
+function resolveSystemMonitorTab(
+  requested: SystemMonitorTabId,
+  visibleTabs: ReadonlyArray<SystemMonitorTab>,
+): SystemMonitorTabId {
+  return visibleTabs.some((tab) => tab.id === requested)
+    ? requested
+    : DEFAULT_SYSTEM_MONITOR_TAB;
 }
 
 function renderSystemMonitorTabPanel(activeTab: SystemMonitorTabId) {
@@ -92,14 +105,8 @@ const SYSTEM_MONITOR_TABS_LABEL = "System Monitor sections";
 function useSystemMonitorChromeActions() {
   const { canPin, isDeveloperMode, pinToDesktop, toggleDeveloperMode } =
     useSystemMonitor();
-  const currentWindow = useCurrentWindow();
   const { mode: navigationMode } = useAppNavigationState();
   const isRoutedShell = navigationMode === "routed";
-
-  const handlePin = useCallback(() => {
-    pinToDesktop();
-    currentWindow?.close();
-  }, [currentWindow, pinToDesktop]);
 
   // Surface the pin action only where a pane-level SystemMonitorProvider is
   // mounted and the app is using the windowed shell. Routed mobile and tablet
@@ -111,10 +118,10 @@ function useSystemMonitorChromeActions() {
         ? {
             id: "system-monitor-pin",
             label: PIN_TO_DESKTOP_LABEL,
-            onClick: handlePin,
+            onClick: pinToDesktop,
           }
         : null,
-    [canPin, handlePin, isRoutedShell],
+    [canPin, isRoutedShell, pinToDesktop],
   );
   const developerModeLabel = isDeveloperMode
     ? DISABLE_DEVELOPER_MODE_LABEL
@@ -138,10 +145,10 @@ function useSystemMonitorChromeActions() {
             icon: <PushPinIcon aria-hidden size={14} />,
             id: "system-monitor-pin",
             label: PIN_TO_DESKTOP_LABEL,
-            onClick: handlePin,
+            onClick: pinToDesktop,
           }
         : null,
-    [canPin, handlePin, isRoutedShell],
+    [canPin, isRoutedShell, pinToDesktop],
   );
   useWindowViewMenuItem(pinMenuItem);
   useWindowViewMenuItem(developerModeViewMenuItem);
@@ -150,11 +157,7 @@ function useSystemMonitorChromeActions() {
 
 function SystemMonitorContent() {
   const { isDeveloperMode } = useSystemMonitor();
-  const { manualSeeding } = useAppHostConfig().profile.features;
-  const visibleTabs = getSystemMonitorTabs(
-    isDeveloperMode,
-    manualSeeding || isDeveloperMode,
-  );
+  const visibleTabs = useVisibleSystemMonitorTabs();
   const [localActiveTab, setLocalActiveTab] = useState<SystemMonitorTabId>(
     DEFAULT_SYSTEM_MONITOR_TAB,
   );
@@ -166,9 +169,7 @@ function SystemMonitorContent() {
       parseRouteSegments: parseSystemMonitorRouteSegments,
       setLocalRoute: setLocalActiveTab,
     });
-  const activeTab = isVisibleSystemMonitorTab(requestedActiveTab, visibleTabs)
-    ? requestedActiveTab
-    : DEFAULT_SYSTEM_MONITOR_TAB;
+  const activeTab = resolveSystemMonitorTab(requestedActiveTab, visibleTabs);
   const idPrefix = useId();
   const networkContextMenu = useNetworkModeContextMenu();
   // Feature flags reach the report only when developer mode surfaces their tab,
@@ -204,24 +205,40 @@ function SystemMonitorContent() {
   );
 }
 
-// The pinned monitor is the pane's one monitor. The Start menu unpins it
-// before opening a window; a window opened any other way, such as for the
-// app's URL, finds the monitor already on the desktop and closes. Closing in a
-// layout effect keeps the window from being painted.
-function useCloseWindowWhilePinned(): boolean {
-  const { isPinned } = useSystemMonitor();
+// Reports this window to the pane's placement, which decides whether the
+// window or the pinned monitor stays, and closes the window if it is not the
+// one. Returns whether the window shows the monitor. The routed shell has no
+// window, and always shows it. Layout effects keep a window that closes from
+// being painted.
+function useSystemMonitorWindow(): boolean {
+  const { isPinned, placement, windowClosed, windowOpened } =
+    useSystemMonitor();
   const closeWindow = useCurrentWindow()?.close;
-  const closing = isPinned && closeWindow !== undefined;
+  const isInWindow = closeWindow !== undefined;
+  const { pathSegments } = useMiniAppRouteSegments("system-monitor");
+  const tab = resolveSystemMonitorTab(
+    parseSystemMonitorRouteSegments(pathSegments),
+    useVisibleSystemMonitorTabs(),
+  );
+  // Kept from the first render: a later tab is not what the window opened for.
+  const [openedAtTab] = useState(tab);
 
   useLayoutEffect(() => {
-    if (closing) closeWindow();
-  }, [closeWindow, closing]);
+    if (!isInWindow) return;
+    windowOpened(openedAtTab);
+    return windowClosed;
+  }, [isInWindow, openedAtTab, windowClosed, windowOpened]);
 
-  return closing;
+  const isClosing = placement.status === "pinned-closing";
+  useLayoutEffect(() => {
+    if (isClosing) closeWindow?.();
+  }, [closeWindow, isClosing]);
+
+  return !isInWindow || !isPinned;
 }
 
 export function SystemMonitorApp() {
-  if (useCloseWindowWhilePinned()) return null;
+  if (!useSystemMonitorWindow()) return null;
 
   return (
     <LocalKeyringUnlockGate

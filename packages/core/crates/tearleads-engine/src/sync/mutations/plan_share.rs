@@ -26,9 +26,10 @@ use super::plan_helpers::{
 use super::stale_levels::StaleLevels;
 use super::wire_types::ContainerMutationPlanHead;
 use super::wraps::{
-    CallerUnwrapKeys, assert_author_access_on_projection, build_container_group_wrap,
-    build_container_user_wrap, unwrap_container_kek_path_for_mutation,
+    CallerUnwrapKeys, add_recipient_wrap, assert_author_access_on_projection,
+    build_container_group_wrap, build_container_user_wrap, unwrap_container_kek_path_for_mutation,
 };
+use crate::sync::people_with_newer_keys::check_named_key;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
 /// Recipient for a `container.grant` (`share_container`) mutation.
@@ -66,6 +67,7 @@ pub struct ContainerSharePlan {
 /// Returns [`SyncError::ContainerAuthorAccess`] if author lacks `Admin`,
 /// [`SyncError::ContainerKekTargetUnreachable`] if target KEK cannot be unwrapped,
 /// [`SyncError::Protocol`] if a container on the path lacks the newer key of a group,
+/// [`SyncError::ContainerKekRepairRequired`] if this one lacks a newer key of the user,
 /// or [`SyncError`] on signing/wrapping failure.
 #[allow(clippy::too_many_arguments)]
 pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
@@ -95,6 +97,13 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             "container {} or one above it needs a new key before it can be shared",
             leaf.container_id
         )));
+    }
+    if let ContainerShareRecipient::User {
+        target,
+        access_level,
+    } = recipient
+    {
+        check_named_key(leaf.state, target, access_level)?;
     }
     let unwrapped =
         unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, known_keks)?;
@@ -333,14 +342,8 @@ fn assemble_share_plan(
         .get("wraps")
         .and_then(Value::as_array)
         .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|w| {
-            !(w.get("recipientKind").and_then(Value::as_str) == Some(spec.subject_type)
-                && w.get("recipientId").and_then(Value::as_str) == Some(spec.subject_id))
-        })
-        .collect();
-    wraps.push(new_wrap);
+        .unwrap_or_default();
+    add_recipient_wrap(&mut wraps, new_wrap);
 
     let key_epoch = leaf
         .kek

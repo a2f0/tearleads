@@ -252,6 +252,8 @@ pub(crate) fn encode_queued_update_proto(u: QueuedUpdateRow) -> PendingQueuedUpd
         newest_created_at: u.newest_created_at,
         sync_failure_code: u.sync_failure_code,
         sync_failure_message: u.sync_failure_message,
+        sync_failure_attempted_at: u.sync_failure_attempted_at,
+        organization_id: u.organization_id,
     }
 }
 
@@ -270,6 +272,7 @@ pub(crate) fn encode_pending_attachment_proto(
         container_id: a.container_id,
         title: a.title,
         sync_failure_code: a.sync_failure_code,
+        organization_id: a.organization_id,
     }
 }
 

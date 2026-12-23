@@ -21,6 +21,8 @@ export type AuthenticateActionState =
 export type AuthenticateActionEvent =
   | { readonly type: "started" }
   | { readonly type: "succeeded" }
+  /** The device was removed. The session holds that, so no message is kept. */
+  | { readonly type: "device-removed" }
   | { readonly type: "failed"; readonly message: string }
   | {
       readonly type: "second-factor-refused";
@@ -47,6 +49,7 @@ export function transitionAuthenticateAction(
     case "started":
       return { prompt: currentPrompt(state), status: "authenticating" };
     case "succeeded":
+    case "device-removed":
       return INITIAL_AUTHENTICATE_ACTION_STATE;
     case "failed":
       // An ordinary failure keeps the code form if one was showing.

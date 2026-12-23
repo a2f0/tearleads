@@ -175,6 +175,11 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly operation: "startDevicePairing";
       readonly claimToken: string;
       readonly descriptor?: EngineRemoteDeviceDescriptorInput;
+      /**
+       * The account of this install. If the server still knows its device, the
+       * pairing is refused with `device_still_registered`.
+       */
+      readonly userId?: string;
       readonly nowIso?: string;
     }
   | {

@@ -8,6 +8,7 @@ import {
   type UserDeviceKeys,
 } from "../../identity/userDeviceKeys";
 import { KeyingVerificationError } from "../core/verificationError";
+import { signDevicePairingRequest } from "./devicePairing";
 import type { UserDeviceDescriptor } from "./userDeviceDescriptor";
 import {
   type AuthoredUserDeviceState,
@@ -181,4 +182,21 @@ export async function createRotatedUserDeviceChain() {
   const previous = chain.verified;
   const rotated = await chain.apply({ rotate: true, signer: laptop });
   return { chain, laptop, phone, previous, rotated };
+}
+
+/** What a new device sends to be paired, signed by itself. */
+export function signedDevicePairingFields(device: UserDeviceKeys) {
+  const signingPublicKey = device.signingKeyPair.signingPublicKey;
+  const encapsulationPublicKey = device.encapsulationKeyPair.publicKey;
+  return {
+    deviceId: device.deviceId,
+    encapsulationPublicKey: bytesToBase64(encapsulationPublicKey),
+    selfSignature: signDevicePairingRequest({
+      deviceId: device.deviceId,
+      encapsulationPublicKey,
+      signingPrivateKey: device.signingKeyPair.signingPrivateKey,
+      signingPublicKey,
+    }),
+    signingPublicKey: bytesToBase64(signingPublicKey),
+  };
 }

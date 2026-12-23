@@ -1,3 +1,4 @@
+import type { PropsWithChildren } from "react";
 import {
   MiniAppButton,
   MiniAppSection,
@@ -7,8 +8,9 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import type { useIdentityManager } from "../IdentityManagerController";
 import { IdentityManagerSignInGate } from "../panels/IdentityManagerSignInGate";
+import { TwoFactorRecoveryCodesView } from "../recovery-codes/TwoFactorRecoveryCodesView";
+import { useUnsavedRecoveryCodes } from "../recovery-codes/useUnsavedRecoveryCodes";
 import { TwoFactorOnView } from "./TwoFactorOnView";
-import { TwoFactorRecoveryCodesView } from "./TwoFactorRecoveryCodesView";
 import { TwoFactorSetupView } from "./TwoFactorSetupView";
 import { type TwoFactorPanel, useTwoFactorPanel } from "./useTwoFactorPanel";
 import "./TwoFactor.css";
@@ -86,13 +88,6 @@ function TwoFactorPanelBody({
           setup={state.setup}
         />
       );
-    case "showing-codes":
-      return (
-        <TwoFactorRecoveryCodesView
-          onDone={() => void panel.acknowledgeCodes()}
-          recoveryCodes={state.recoveryCodes}
-        />
-      );
     case "on":
       return (
         <TwoFactorOnView
@@ -105,6 +100,17 @@ function TwoFactorPanelBody({
   }
 }
 
+function TwoFactorSectionFrame({ children }: PropsWithChildren) {
+  return (
+    <MiniAppSection>
+      <MiniAppSectionHeading>
+        <h2>{TITLE}</h2>
+      </MiniAppSectionHeading>
+      {children}
+    </MiniAppSection>
+  );
+}
+
 function SignedInTwoFactorSection({
   canEnable,
 }: {
@@ -112,17 +118,14 @@ function SignedInTwoFactorSection({
 }) {
   const panel = useTwoFactorPanel();
   return (
-    <MiniAppSection>
-      <MiniAppSectionHeading>
-        <h2>{TITLE}</h2>
-      </MiniAppSectionHeading>
+    <TwoFactorSectionFrame>
       {panel.error && (
         <MiniAppStatus role="alert" tone="error">
           {panel.error}
         </MiniAppStatus>
       )}
       <TwoFactorPanelBody canEnable={canEnable} panel={panel} />
-    </MiniAppSection>
+    </TwoFactorSectionFrame>
   );
 }
 
@@ -131,6 +134,18 @@ export function IdentityManagerTwoFactorSection({
 }: {
   readonly model: ReturnType<typeof useIdentityManager>;
 }) {
+  const { confirmSaved, recoveryCodes } = useUnsavedRecoveryCodes();
+  // Before the sign-in gate: turning two-factor on can end the session.
+  if (recoveryCodes) {
+    return (
+      <TwoFactorSectionFrame>
+        <TwoFactorRecoveryCodesView
+          onDone={confirmSaved}
+          recoveryCodes={recoveryCodes}
+        />
+      </TwoFactorSectionFrame>
+    );
+  }
   if (!model.canManageSessions) {
     return (
       <IdentityManagerSignInGate

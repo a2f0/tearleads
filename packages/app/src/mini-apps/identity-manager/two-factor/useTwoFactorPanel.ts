@@ -21,7 +21,10 @@ import {
   useState,
 } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useIsIdentityEngineOpening } from "../../../providers/engine/useIsIdentityEngineOpening";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { getOrCreateRecoveryCodesStore } from "../recovery-codes/useUnsavedRecoveryCodes";
 import {
   INITIAL_TWO_FACTOR_PANEL_STATE,
   type TwoFactorPanelEvent,
@@ -67,6 +70,16 @@ function buildTwoFactorPanelActions(input: {
     tearleads,
   } = input;
   const { twoFactor } = tearleads;
+  const codes = getOrCreateRecoveryCodesStore(tearleads);
+  /** The codes replace this panel, which reads the status anew afterwards. */
+  const issueCodes = (
+    action: TwoFactorAction,
+    request: () => Promise<readonly string[]>,
+  ) =>
+    run(action, async () => {
+      await codes.issue(request);
+      return { type: "load" };
+    });
   return {
     beginSetup: () =>
       run("setup", async (isCurrent) => {
@@ -90,31 +103,29 @@ function buildTwoFactorPanelActions(input: {
     },
     disable: (answer: TwoFactorAnswer) =>
       run("disable", async () => {
-        if (engineClient) {
-          await disableEngineTwoFactor(engineClient, answer);
-        } else {
-          await twoFactor.disable(answer);
-        }
+        await codes.turnOff(() =>
+          engineClient
+            ? disableEngineTwoFactor(engineClient, answer)
+            : twoFactor.disable(answer),
+        );
         return { type: "disabled" };
       }),
     enable: (code: string, rememberDevice: boolean) =>
-      run("enable", async () => ({
-        recoveryCodes: engineClient
-          ? await enableEngineTwoFactor(engineClient, tearleads, {
+      issueCodes("enable", () =>
+        engineClient
+          ? enableEngineTwoFactor(engineClient, tearleads, {
               code,
               rememberDevice,
               setupChallenge: setupChallengeRef.current,
             })
-          : await twoFactor.enable(code, { rememberDevice }),
-        type: "codes-issued",
-      })),
+          : twoFactor.enable(code, { rememberDevice }),
+      ),
     regenerate: (answer: TwoFactorAnswer) =>
-      run("regenerate", async () => ({
-        recoveryCodes: engineClient
-          ? await regenerateEngineTwoFactorRecoveryCodes(engineClient, answer)
-          : await twoFactor.regenerateRecoveryCodes(answer),
-        type: "codes-issued",
-      })),
+      issueCodes("regenerate", () =>
+        engineClient
+          ? regenerateEngineTwoFactorRecoveryCodes(engineClient, answer)
+          : twoFactor.regenerateRecoveryCodes(answer),
+      ),
   };
 }
 
@@ -125,6 +136,8 @@ function buildTwoFactorPanelActions(input: {
 export function useTwoFactorPanel() {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const engineOpening = useIsIdentityEngineOpening();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const setupChallengeRef = useRef<string>("");
   const [state, dispatch] = useReducer(
     transitionTwoFactorPanel,
@@ -140,16 +153,21 @@ export function useTwoFactorPanel() {
     setBusy(null);
     setError(null);
     dispatch({ type: "load" });
+    // Still loading: this runs again once the engine has opened or failed.
+    if (engineOpening) return;
     try {
       const current = engineClient
-        ? await getEngineTwoFactorStatus(engineClient)
+        ? await getEngineTwoFactorStatus(engineClient, {
+            apiBaseUrl,
+            tearleads,
+          })
         : await tearleads.twoFactor.status();
       if (tag === latest.current) dispatch({ current, type: "loaded" });
     } catch (caught) {
       if (tag !== latest.current) return;
       dispatch({ message: describeTwoFactorFailure(caught), type: "failed" });
     }
-  }, [engineClient, tearleads]);
+  }, [apiBaseUrl, engineClient, engineOpening, tearleads]);
 
   useEffect(() => {
     setupChallengeRef.current = "";
@@ -181,7 +199,6 @@ export function useTwoFactorPanel() {
   );
 
   return {
-    acknowledgeCodes: load,
     ...buildTwoFactorPanelActions({
       dispatch,
       engineClient,

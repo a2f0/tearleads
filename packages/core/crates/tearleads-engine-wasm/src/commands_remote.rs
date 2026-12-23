@@ -281,6 +281,11 @@ impl WasmSyncRuntime {
                 | RemoteTapeSpec::OrgWorkflow(_)
         )
         .then(|| Box::new(self.engine.held_citations_mut().clone()));
+        let pinned_projections = self
+            .executor
+            .as_ref()
+            .filter(|_| matches!(&spec, RemoteTapeSpec::ContainerDeletePurge(_)))
+            .map(|executor| Box::new(executor.pin_projections()));
         let mut run = TapeRun {
             spec,
             now_ms,
@@ -288,8 +293,10 @@ impl WasmSyncRuntime {
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
             initial_held_citations,
+            pinned_projections,
             precommit_replay: crate::commands_remote_rotation_marker::TapePrecommitReplay::default(
             ),
+            has_recorded_refusal: false,
         };
         match self.run_workflow_step(host, &mut run) {
             RemoteStepOutcome::Yield(request) => {

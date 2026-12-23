@@ -1,4 +1,5 @@
 import { ContainerPathTooDeepError } from "@tearleads/client-sdk";
+import { isFolderKeyNotRenewedError } from "@tearleads/client-sdk/engine-workflows";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerModalState } from "./types";
 
@@ -32,6 +33,8 @@ export function getExplorerModalError(
 ): string {
   if (error instanceof ContainerPathTooDeepError)
     return EXPLORER_LABELS.folderNestedTooDeeply;
+  if (isFolderKeyNotRenewedError(error))
+    return EXPLORER_LABELS.containerInfoShareToUserNeedsNewFolderKey;
   return `${EXPLORER_MODAL_FAILURES[mode]}.`;
 }
 
