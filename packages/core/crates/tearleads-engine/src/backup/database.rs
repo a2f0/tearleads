@@ -13,8 +13,8 @@ use tearleads_core::canonical::StringSet;
 use super::EngineBackupError;
 pub use super::anchors_reconcile::{merge_all_security_anchors, preflight_security_anchors};
 use super::anchors_reconcile::{rebuild_all_fts5_tables, reconcile_restored_backup_documents};
-use super::device_tables::drop_unkept_tables;
 pub use super::device_tables::{DEVICE_LOCAL_TABLE_NAMES, is_device_local_table_name};
+use super::device_tables::{drop_unkept_tables, forget_doubtful_roots};
 pub use super::validation::validate_backup_schema;
 
 const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize", "_config"];
@@ -442,6 +442,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         // The backup can be older than a table, and the engine keeps running.
         ensure_all_client_tables(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
         forget_all_listing_marks(storage)?;
+        forget_doubtful_roots(storage)?;
         reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;
         rebuild_all_fts5_tables(storage)
     })();

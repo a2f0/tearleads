@@ -1,7 +1,7 @@
 //! The policies of an organization after a backup is restored. The restore takes none
 //! of them from the file, so that a file cannot name the keys of a group.
 
-use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::ports::SqlQuery;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 
 use super::*;

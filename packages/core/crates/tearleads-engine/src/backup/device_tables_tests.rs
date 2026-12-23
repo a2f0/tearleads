@@ -40,12 +40,12 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "document_void_updates",
     "documents",
     "dormant_container_metadata",
-    // Work that waits to be sent. It goes out with the signature of this device.
+    // Work that waits to be sent. Nothing in it is signed: this device signs it when it
+    // goes out.
     "document_intent_link_targets",
     "document_pending_attachments",
     "document_typed_places",
     "local_intents",
-    "organization_provisioning_attempts",
     // What the server said, unsigned. The page shows it until it is read again.
     "container_role_claims",
     "organization_data_usage_snapshots",
@@ -74,20 +74,9 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "local_schema_migrations",
 ];
 
-/// A value for `column` that the shape check of a backup takes.
+/// A value for `column` that a restore can read.
 fn value_for(column: &str, kind: &str, whose: &str) -> SqlValue {
     let text = match column {
-        "current_state_json" | "current_payload_json" | "entry_json" => "{}".to_owned(),
-        "current_json" => "null".to_owned(),
-        "head_json" => format!(
-            r#"{{"principalType":"group","principalId":"g","version":1,"keyEpoch":1,
-                 "keyFingerprint":"{0}","stateHash":"{0}"}}"#,
-            "a".repeat(64)
-        ),
-        "serialized_request" => r#"{"kind":"compound","request":{}}"#.to_owned(),
-        "serialized_artifacts" => r#"{"initialAdminGroup":{},"initialMemberGroup":{},
-            "initialOrganizationPolicy":{}}"#
-            .to_owned(),
         "sync_failure_code" => return SqlValue::Null,
         json if json.ends_with("_json") => "[]".to_owned(),
         _ => whose.to_owned(),

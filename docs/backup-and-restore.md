@@ -122,11 +122,17 @@ it:
   restore has merged. Until then the device opens and edits the notes that it
   holds, but it shares nothing and changes no group.
 - **Which root folder is the user's:** new notes go there. The device keeps what
-  it knows itself. If it has never signed in, it makes a new folder, whose content
-  moves to the real one at the sign-in. A note in it is sent when the user has
+  it knows itself. If it has never signed in, or if the file lacks a root folder
+  that the user has signed, it makes a new folder until the next sign-in. The
+  content then moves to the real one. A note in it is sent when the user has
   confirmed its new place.
-- **A group change that the server has not answered:** the device keeps its own
-  and sends it again. One in a file could be months old, and is never sent.
+- **Whom the user has checked:** a file can bring the identities of other people,
+  but not that the user has verified them. On a new device the user opens their
+  [identity links](./glossary/principals.md#identity-link) again. The sign-in
+  recognizes the user's own identity.
+- **A group change or a new organization that the server has not answered:** the
+  device keeps its own and sends it again. One in a file could be months old, and
+  is never sent.
 - **The directory of an organization:** its people, groups and grants are read
   again when they are next needed.
 - **How far the folders were read:** the server lists all of them again at the

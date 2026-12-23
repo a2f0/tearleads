@@ -7,9 +7,10 @@ Models the security-anchor restore merge rules implemented in
 - `anchors_pins.rs`: `merge_trusted_identity_pins` and `merge_organization_founders`
 - `anchors_terminal.rs`: `merge_document_purge_checkpoints`
 
-Proves rollback freedom, equivocation refusal, provenance non-demotion,
-immutable key/purge/founder binding, commutativity, and idempotence over all
-possible row pairs.
+Proves rollback freedom, equivocation refusal, immutable key/purge/founder
+binding, and idempotence over all possible row pairs, commutativity of every
+merge but that of identity pins, and that a file has no say in how a pin was
+established.
 -/
 
 namespace Tearleads.Backup
@@ -104,37 +105,17 @@ theorem mergeAccess_idem (a : AccessCheckpointRow) :
   have hNotGt : ¬ (a.epoch > a.epoch) := Nat.lt_irrefl a.epoch
   simp only [hNotGt, ↓reduceIte]
 
-/-- Trusted identity pin provenance (`observed < link < self`). -/
+/-- How a device established a trusted identity pin. -/
 inductive Provenance where
   | observed
   | link
   | self
   deriving DecidableEq, Repr
 
-def Provenance.rank : Provenance → Nat
-  | .observed => 0
-  | .link => 1
-  | .self => 2
-
 def Provenance.name : Provenance → String
   | .observed => "observed"
   | .link => "link"
   | .self => "self"
-
-def maxProvenance (a b : Provenance) : Provenance :=
-  if b.rank > a.rank then b else a
-
-theorem maxProvenance_rank (a b : Provenance) :
-    (maxProvenance a b).rank = max a.rank b.rank := by
-  cases a <;> cases b <;> rfl
-
-theorem maxProvenance_comm (a b : Provenance) :
-    maxProvenance a b = maxProvenance b a := by
-  cases a <;> cases b <;> rfl
-
-theorem maxProvenance_idem (a : Provenance) :
-    maxProvenance a a = a := by
-  cases a <;> rfl
 
 /-- One `trusted_user_identity_pins` row scoped to `(trust_domain, user_id)`. -/
 structure IdentityPinRow where
@@ -142,75 +123,56 @@ structure IdentityPinRow where
   provenance : Provenance
   deriving DecidableEq, Repr
 
-/-- Monotonic merge of two `trusted_user_identity_pins` rows sharing one user
-and trust domain. Mirrors `merge_trusted_identity_pins`. -/
+/-- What a restore makes of a row of the file, given this device's own row for the
+same user and trust domain, if it has one. Mirrors `merge_trusted_identity_pins`. -/
 def mergeIdentityPin
-    (current restored : IdentityPinRow) : Except AnchorError IdentityPinRow :=
-  if current.keyFingerprint = restored.keyFingerprint then
-    .ok {
-      keyFingerprint := current.keyFingerprint
-      provenance := maxProvenance current.provenance restored.provenance
-    }
-  else
-    .error .pinConflict
+    (current : Option IdentityPinRow) (restored : IdentityPinRow) :
+    Except AnchorError IdentityPinRow :=
+  match current with
+  | none => .ok { keyFingerprint := restored.keyFingerprint, provenance := .observed }
+  | some pin =>
+    if pin.keyFingerprint = restored.keyFingerprint then .ok pin
+    else .error .pinConflict
 
-/-- Merging identity pins never demotes provenance. -/
-theorem mergeIdentityPin_no_provenance_demotion
-    (current restored merged : IdentityPinRow)
-    (hOk : mergeIdentityPin current restored = .ok merged) :
-    merged.provenance.rank ≥ current.provenance.rank ∧
-      merged.provenance.rank ≥ restored.provenance.rank := by
+/-- The provenance that a file claims changes nothing. -/
+theorem mergeIdentityPin_ignores_file_provenance
+    (current : Option IdentityPinRow) (fp : Nat) (a b : Provenance) :
+    mergeIdentityPin current { keyFingerprint := fp, provenance := a } =
+      mergeIdentityPin current { keyFingerprint := fp, provenance := b } := by
+  cases current <;> rfl
+
+/-- A pin of this device stays as it is, and the file has the same key. -/
+theorem mergeIdentityPin_keeps_device_pin
+    (pin restored merged : IdentityPinRow)
+    (hOk : mergeIdentityPin (some pin) restored = .ok merged) :
+    merged = pin ∧ pin.keyFingerprint = restored.keyFingerprint := by
   unfold mergeIdentityPin at hOk
-  if hEq : current.keyFingerprint = restored.keyFingerprint then
+  if hEq : pin.keyFingerprint = restored.keyFingerprint then
     simp only [hEq, ↓reduceIte] at hOk
     cases hOk
-    simp only [maxProvenance_rank]
-    omega
+    exact ⟨rfl, hEq⟩
   else
     simp only [hEq, ↓reduceIte] at hOk
     cases hOk
 
-/-- Merging identity pins preserves immutable key fingerprints. -/
-theorem mergeIdentityPin_key_immutability
-    (current restored merged : IdentityPinRow)
-    (hOk : mergeIdentityPin current restored = .ok merged) :
-    merged.keyFingerprint = current.keyFingerprint ∧
-      current.keyFingerprint = restored.keyFingerprint := by
-  unfold mergeIdentityPin at hOk
-  if hEq : current.keyFingerprint = restored.keyFingerprint then
-    simp only [hEq, ↓reduceIte] at hOk
-    cases hOk
-    exact ⟨hEq.symm, hEq⟩
-  else
-    simp only [hEq, ↓reduceIte] at hOk
-    cases hOk
+/-- A pin that only the file has is one that a server named. -/
+theorem mergeIdentityPin_new_is_observed (restored : IdentityPinRow) :
+    mergeIdentityPin none restored =
+      .ok { keyFingerprint := restored.keyFingerprint, provenance := .observed } := rfl
 
 /-- Differing pinned key fingerprints are always refused. -/
 theorem mergeIdentityPin_conflict_refused
-    (current restored : IdentityPinRow)
-    (hDiff : current.keyFingerprint ≠ restored.keyFingerprint) :
-    mergeIdentityPin current restored = .error .pinConflict := by
+    (pin restored : IdentityPinRow)
+    (hDiff : pin.keyFingerprint ≠ restored.keyFingerprint) :
+    mergeIdentityPin (some pin) restored = .error .pinConflict := by
   unfold mergeIdentityPin
   simp only [hDiff, ↓reduceIte]
 
-/-- Identity pin merge is commutative. -/
-theorem mergeIdentityPin_comm (a b : IdentityPinRow) :
-    mergeIdentityPin a b = mergeIdentityPin b a := by
-  unfold mergeIdentityPin
-  if hEq : a.keyFingerprint = b.keyFingerprint then
-    have hSym : b.keyFingerprint = a.keyFingerprint := Eq.symm hEq
-    rw [ite_eq_left hEq, ite_eq_left hSym, hEq, maxProvenance_comm]
-  else
-    have hNe : b.keyFingerprint ≠ a.keyFingerprint := Ne.symm hEq
-    rw [ite_eq_right hEq, ite_eq_right hNe]
-
 /-- Identity pin merge is idempotent. -/
 theorem mergeIdentityPin_idem (a : IdentityPinRow) :
-    mergeIdentityPin a a = .ok a := by
+    mergeIdentityPin (some a) a = .ok a := by
   unfold mergeIdentityPin
-  cases a with
-  | mk fp prov =>
-    simp only [↓reduceIte, maxProvenance_idem]
+  simp only [↓reduceIte]
 
 /-- One `document_purge_checkpoints` row scoped to `document_id`. -/
 structure PurgeCheckpointRow where
@@ -283,21 +245,21 @@ theorem mergeFounder_ok_iff_equal (a b : FounderRow) :
 #guard_msgs in
 #print axioms mergeAccess_idem
 
-/-- info: 'Tearleads.Backup.mergeIdentityPin_no_provenance_demotion' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Tearleads.Backup.mergeIdentityPin_ignores_file_provenance' does not depend on any axioms -/
 #guard_msgs in
-#print axioms mergeIdentityPin_no_provenance_demotion
+#print axioms mergeIdentityPin_ignores_file_provenance
 
-/-- info: 'Tearleads.Backup.mergeIdentityPin_key_immutability' depends on axioms: [propext] -/
+/-- info: 'Tearleads.Backup.mergeIdentityPin_keeps_device_pin' depends on axioms: [propext] -/
 #guard_msgs in
-#print axioms mergeIdentityPin_key_immutability
+#print axioms mergeIdentityPin_keeps_device_pin
+
+/-- info: 'Tearleads.Backup.mergeIdentityPin_new_is_observed' does not depend on any axioms -/
+#guard_msgs in
+#print axioms mergeIdentityPin_new_is_observed
 
 /-- info: 'Tearleads.Backup.mergeIdentityPin_conflict_refused' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms mergeIdentityPin_conflict_refused
-
-/-- info: 'Tearleads.Backup.mergeIdentityPin_comm' does not depend on any axioms -/
-#guard_msgs in
-#print axioms mergeIdentityPin_comm
 
 /-- info: 'Tearleads.Backup.mergeIdentityPin_idem' depends on axioms: [propext] -/
 #guard_msgs in

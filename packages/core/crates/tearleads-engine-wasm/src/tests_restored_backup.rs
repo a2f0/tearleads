@@ -11,7 +11,9 @@
 use serde_json::{Value, json};
 use tearleads_client::backup::table::{BackupIndex, BackupRow, BackupSqlValue, BackupTable};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
-use tearleads_client::repos::containers::{upsert_container, upsert_verified_session_root};
+use tearleads_client::repos::containers::{
+    quarantine_containers_discovery, upsert_container, upsert_verified_session_root,
+};
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_client::schema::all_tables;
 use tearleads_core::canonical::StringMap;
@@ -42,6 +44,10 @@ const NOW: &str = "2026-04-07T00:01:00.000Z";
 const SHARED: &str = "40000000-0000-4000-8000-0000000000d1";
 /// Its key, which Bob has too.
 const SHARED_KEK: [u8; 32] = [0x6E; 32];
+const BOB: &str = "user-bob";
+/// Another organization, and its root folder.
+const CLUB: &str = "org-club";
+const CLUB_ROOT: &str = "40000000-0000-4000-8000-0000000000d2";
 
 /// A backup, and what else somebody has put into the file.
 pub(crate) struct BackupFile {
@@ -78,6 +84,17 @@ impl BackupFile {
                 .collect(),
             rows,
         });
+        self
+    }
+
+    /// The file has nothing of `folder`.
+    fn without_folder(mut self, folder: &str) -> Self {
+        let id = Some(&BackupSqlValue::String(folder.to_owned()));
+        let containers = self.tables.iter_mut().find(|it| it.name == "containers");
+        let rows = &mut containers.unwrap().rows;
+        let before = rows.len();
+        rows.retain(|row| row.get("id") != id);
+        assert_eq!(rows.len() + 1, before);
         self
     }
 
@@ -121,6 +138,28 @@ fn device_with_root(root: Option<&str>) -> (NativeCallbackHost, WasmEngineState,
     (host, state, actor)
 }
 
+/// The device holds the root folder of the club, which `founder` has signed.
+fn hold_club(host: &NativeCallbackHost, founder: &str) {
+    let storage = &mut HostStoragePort::new(host);
+    upsert_container(storage, &remote_root_row(CLUB_ROOT, CLUB)).unwrap();
+    upsert_verified_session_root(storage, &verified_root(CLUB, CLUB_ROOT, founder)).unwrap();
+}
+
+/// Where a note goes that the user writes before the next sign-in.
+fn root_without_a_session(host: &NativeCallbackHost) -> Option<String> {
+    ask_root(host, "", None).local_root_container_id
+}
+
+/// The sign-in names the user's root, and the server sends what the user signed.
+fn sign_in(host: &NativeCallbackHost, actor: &LiveActor) {
+    let mut state = start_authed_engine(host, actor, true);
+    name_root(&mut state, ROOT_ID);
+    let to_check = Some((ROOT_ID.to_owned(), true));
+    assert_eq!(selected_root(host, &state), to_check);
+    let batch = root_batch(host, ORG_ID, ROOT_ID, actor);
+    let _ = replay_answer(host, &mut state, 200, &batch);
+}
+
 /// A backup of the user that names the shared folder as the user's own root.
 fn prepared_file() -> BackupFile {
     let (host, _, _) = device_with_root(Some(SHARED));
@@ -129,7 +168,7 @@ fn prepared_file() -> BackupFile {
 
 /// The root and the shared folder, as the user has signed them.
 fn folders(host: &NativeCallbackHost, actor: &LiveActor) -> [ContainerFixture; 2] {
-    let bob = LiveActor::new(78, ORG_ID, "user-bob", "device-bob");
+    let bob = LiveActor::new(78, ORG_ID, BOB, "device-bob");
     let rng = &mut HostRng::new(host);
     let root = build_container_fixture(rng, ORG_ID, ROOT_ID, actor);
     let parent = Some((ROOT_ID, &root));
@@ -219,18 +258,63 @@ fn a_new_device_learns_its_root_at_the_sign_in_and_not_from_a_backup() {
             &json!({}),
         );
         file.restore_onto(&host);
-        let offline = ask_root(&host, "", None);
-        assert_eq!(offline.local_root_container_id, None, "{case}");
+        assert_eq!(root_without_a_session(&host), None, "{case}");
 
         let (_, _, actor) = setup_authed_engine(false);
-        let mut state = start_authed_engine(&host, &actor, true);
-        name_root(&mut state, ROOT_ID);
-        let to_check = Some((ROOT_ID.to_owned(), true));
-        assert_eq!(selected_root(&host, &state), to_check, "{case}");
-        let batch = root_batch(&host, ORG_ID, ROOT_ID, &actor);
-        let _ = replay_answer(&host, &mut state, 200, &batch);
+        pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
+        sign_in(&host, &actor);
         let known = ask_root(&host, ORG_ID, Some(USER_ID)).root_container_id;
         assert_eq!(known.as_deref(), Some(ROOT_ID), "{case}");
         assert_eq!(root_incidents(&host).len(), 0, "{case}");
     }
+}
+
+/// Bob's identity and his folder in the file are real. Only the mark is not that says
+/// "these are the user's own keys", and the user's own root is missing.
+#[test]
+fn a_backup_does_not_turn_somebody_elses_root_into_the_users() {
+    let bob = LiveActor::new(78, CLUB, BOB, "device-bob");
+    // A device that signed in before it knew its root has only Bob's on record.
+    for own_root in [None, Some(ROOT_ID)] {
+        let (host, _, _) = device_with_root(own_root);
+        hold_club(&host, BOB);
+        pin_identity(&host, &bob, IdentityPinProvenance::Observed);
+        assert_eq!(root_without_a_session(&host).as_deref(), own_root);
+
+        let (elsewhere, _, _) = device_with_root(None);
+        hold_club(&elsewhere, BOB);
+        pin_identity(&elsewhere, &bob, IdentityPinProvenance::SelfPin);
+        let file = BackupFile::of(&elsewhere).without_folder(ROOT_ID);
+        file.restore_onto(&host);
+        assert_eq!(root_without_a_session(&host), None, "{own_root:?}");
+    }
+}
+
+/// The user has founded the club too, and shares its root. While both roots are there,
+/// nothing says which one is personal. A file can leave out the personal one.
+#[test]
+fn a_backup_without_the_personal_root_does_not_choose_the_shared_one() {
+    let (host, _, _) = device_with_root(Some(ROOT_ID));
+    hold_club(&host, USER_ID);
+    assert_eq!(root_without_a_session(&host), None);
+
+    let file = BackupFile::of(&host).without_folder(ROOT_ID);
+    file.restore_onto(&host);
+    assert_eq!(root_without_a_session(&host), None);
+}
+
+/// The server has taken back the club that the user founded. Its folder is gone from
+/// this device, but not the record of who signed it.
+#[test]
+fn a_root_that_is_gone_hides_the_users_own_only_until_the_sign_in() {
+    let (host, _, actor) = device_with_root(Some(ROOT_ID));
+    hold_club(&host, USER_ID);
+    let storage = &mut HostStoragePort::new(&host);
+    let _ = quarantine_containers_discovery(storage, &[(CLUB_ROOT, NOW)]).unwrap();
+    assert_eq!(root_without_a_session(&host).as_deref(), Some(ROOT_ID));
+
+    BackupFile::of(&host).restore_onto(&host);
+    assert_eq!(root_without_a_session(&host), None);
+    sign_in(&host, &actor);
+    assert_eq!(root_without_a_session(&host).as_deref(), Some(ROOT_ID));
 }

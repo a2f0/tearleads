@@ -29,7 +29,7 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "user_device_chain_checkpoints",
     "user_device_enrollments",
     "verified_access_manifest_bundles",
-    // Where new documents go.
+    // Where new documents go. See also `forget_doubtful_roots`.
     "verified_session_roots",
     // The directory of an organization, and up to where this device has read it. The
     // server sends only what changed after that.
@@ -42,8 +42,9 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     // A count of this device's own requests, and answers that name a request by it.
     "document_discovery_sequence",
     "pending_document_discoveries",
-    // A group change that this device is waiting for. A file can hold one from months
+    // Signed requests that this device is waiting for. A file can hold one from months
     // ago, which would be sent again.
+    "organization_provisioning_attempts",
     "principal_mutation_journal",
     // What this device has found, repaired or still has to do.
     "blob_thumbnails",
@@ -74,6 +75,7 @@ const KEPT_BY_A_RESTORE: &[&str] = &[
     "folders_left_out",
     "local_sync_notices",
     "organization_key_looks",
+    "organization_provisioning_attempts",
     "pending_personal_org_rotations",
     "principal_mutation_journal",
     "user_device_chain_checkpoints",
@@ -97,6 +99,37 @@ pub(super) fn drop_unkept_tables<S: StoragePort + ?Sized>(
             let _ = exec_plain(storage, &format!("DROP TABLE IF EXISTS \"{table}\""))?;
         }
     }
+    Ok(())
+}
+
+/// Forgets the user's own root folders that the restore has brought, if this device
+/// knows another one that is not among them.
+///
+/// Without a session, new notes go into the only root folder that the user has signed.
+/// A user who has founded two organizations has two of them, and shares one. A file
+/// without the personal one would leave the shared one alone. The next sign-in names
+/// the right one, and until then there is none.
+pub(super) fn forget_doubtful_roots<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), EngineBackupError> {
+    let _ = exec_plain(
+        storage,
+        r#"WITH own AS (
+             SELECT r.rowid AS id, EXISTS (
+               SELECT 1 FROM "containers" c
+               WHERE c.id = r.container_id AND c.organization_id = r.organization_id
+                 AND c.parent_id IS NULL AND COALESCE(c.system_slot, '') = ''
+             ) AS restored
+             FROM "verified_session_roots" r
+             WHERE r.parent_id IS NULL AND r.system_slot IS NULL
+               AND r.create_signer_user_id IN (
+                 SELECT user_id FROM "trusted_user_identity_pins" WHERE provenance = 'self'
+               )
+           )
+           DELETE FROM "verified_session_roots"
+           WHERE rowid IN (SELECT id FROM own WHERE restored)
+             AND EXISTS (SELECT 1 FROM own WHERE NOT restored)"#,
+    )?;
     Ok(())
 }
 
