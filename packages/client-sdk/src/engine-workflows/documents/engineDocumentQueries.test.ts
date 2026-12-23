@@ -6,7 +6,10 @@ import type {
   EngineClientCommandResult,
 } from "../../engine";
 import { listEngineDocumentFinalVoidUpdateIds } from "./engineDocumentHistory";
-import { createEngineDocumentQueries } from "./engineDocumentQueries";
+import {
+  createEngineDocumentQueries,
+  loadEngineDocumentSummary,
+} from "./engineDocumentQueries";
 
 type Intent = Extract<
   EngineClientCommandResult,
@@ -111,6 +114,30 @@ test("a document that nothing has queued is synced only if the server has it", a
   expect((await unknown.loadDocumentSyncState("doc-import"))?.status).toBe(
     "synced",
   );
+});
+
+test("one document is loaded with the security values that the engine sent", async () => {
+  const security = {
+    accessEpoch: 3,
+    lastCommitLsn: "0/7",
+    peerPreemptionCount: 2,
+  };
+  const client = {
+    dispatch: async () => ({
+      document: {
+        documentId: "document-1",
+        localId: "local-1",
+        security,
+        title: "Note",
+        updatedAt: "2026-04-01T00:00:00Z",
+      },
+      kind: "documentSummary",
+    }),
+  } as unknown as EngineClient;
+  expect(await loadEngineDocumentSummary(client, "local-1")).toMatchObject({
+    documentId: "document-1",
+    security,
+  });
 });
 
 test("retrying a queued item names that item to the engine", async () => {

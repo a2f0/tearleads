@@ -19,6 +19,9 @@ use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_documents::doc_rpc;
 
+#[path = "tests_document_security.rs"]
+mod security;
+
 const CONTAINER: &str = "ctr-list";
 
 fn exec(h: &ProtoHarness, sql: &str, bindings: &[&str]) -> TestRes<SqlQueryResult> {

@@ -87,6 +87,28 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
       expect(loaded?.containerId).toBe("ctr-root-wasm");
       expect(loaded?.icon).toBe("file-text");
       expect(loaded?.effectiveAccessLevel).toBe("admin");
+      expect(loaded?.security).toEqual({
+        accessEpoch: null,
+        lastCommitLsn: null,
+        peerPreemptionCount: 0,
+      });
+      db.run(
+        `UPDATE documents SET access_state_hash = 'hash', access_epoch = 3,
+           last_commit_lsn = '0/7' WHERE local_id = 'doc-wasm-1'`,
+      );
+      db.run(
+        `INSERT INTO document_peer_preemptions
+           (app_kind, local_id, document_id, update_id, peer_id, noticed_at)
+         VALUES ('documents', 'doc-wasm-1', 'srv-wasm-1', 'update-1', '7', '')`,
+      );
+      expect(host.loadDocumentSummary("doc-wasm-1")).toMatchObject({
+        accessStateHash: "hash",
+        security: {
+          accessEpoch: 3,
+          lastCommitLsn: "0/7",
+          peerPreemptionCount: 1,
+        },
+      });
 
       const allDocs = host.listAllDocuments({ documentKind: "note" });
       expect(allDocs.totalCount).toBe(1);

@@ -8,6 +8,16 @@ export interface DocumentListAvatar {
   readonly storageKey: string;
 }
 
+/** What this device knows of a document's signed state and of its sync. */
+interface DocumentSecurity {
+  /** Null until the hash of the signed state is known. */
+  readonly accessEpoch: number | null;
+  /** Null if the server keeps no track of commits. */
+  readonly lastCommitLsn: string | null;
+  /** How many updates have reused operation IDs of this device. */
+  readonly peerPreemptionCount: number;
+}
+
 export interface DocumentSummary {
   accessStateHash?: string | null;
   /** The document's avatar once its bytes are on this device; absent without one. */
@@ -21,6 +31,11 @@ export interface DocumentSummary {
   documentId: string | null;
   title: string;
   updatedAt: string;
+}
+
+/** What the engine answers for one document. A list has no `security`. */
+export interface LoadedDocumentSummary extends DocumentSummary {
+  security: DocumentSecurity | undefined;
 }
 
 export interface DiscoveredDocumentInput {
