@@ -176,7 +176,6 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     };
 
     Ok(PendingWritesCoreResult {
-        intent_organization_ids,
         queued_updates,
         pending_attachments,
         local_intents,
@@ -186,6 +185,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         retained_recovery_folder_ids,
         total_count,
         held_places,
+        intent_organization_ids,
     })
 }
 

@@ -14,8 +14,10 @@ const FAILED_AT: &str = "2026-07-02T00:00:00.000Z";
 const TRIED_AT: &str = "2026-07-03T00:00:00.000Z";
 
 /// Three notes, one attachment and two moves that wait. Only the note "failed"
-/// and the move "moved" were tried before.
+/// and the move "moved" were tried before. Only the note "untried" names no
+/// organization of its own.
 const WAITING: &[&str] = &[
+    r#"UPDATE "document_projection" SET organization_id = 'org-own'"#,
     r#"UPDATE "documents" SET sync_failure_message = 'offline',
          sync_failure_attempted_at = '2026-07-02T00:00:00.000Z' WHERE local_id = 'failed'"#,
     r#"UPDATE "document_projection" SET organization_id = NULL WHERE local_id = 'untried'"#,
@@ -74,9 +76,8 @@ fn waiting_writes_name_their_organization_and_last_attempt() -> TestRes<()> {
                 )
             })
     };
-    // `save_doc` files its notes under "org-q".
-    assert_eq!(update("failed"), Some((Some("org-q"), Some(FAILED_AT))));
-    assert_eq!(update("unfiled"), Some((Some("org-q"), None)));
+    assert_eq!(update("failed"), Some((Some("org-own"), Some(FAILED_AT))));
+    assert_eq!(update("unfiled"), Some((Some("org-own"), None)));
     assert_eq!(update("untried"), Some((Some("org-wait"), None)));
     assert_eq!(update("folder-wait"), Some((Some("org-wait"), None)));
     let attachment = waiting.pending_attachments.first().ok_or("no attachment")?;

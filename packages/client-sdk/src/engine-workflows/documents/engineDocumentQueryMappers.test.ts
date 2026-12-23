@@ -79,7 +79,7 @@ test("an entry names its organization and when each write was tried", () => {
   const attempted = (at: string | null) => ({ lastAttemptedAt: at });
   const entries = mapEnginePendingWrites({
     ...pendingWrites({
-      pendingAttachments: [file],
+      pendingAttachments: [{ ...file, organizationId: "later" }],
       queuedUpdates: [
         { ...text, documentId: null, syncFailureAttemptedAt: "failed-at" },
       ],
