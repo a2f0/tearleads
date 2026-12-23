@@ -81,8 +81,8 @@ from client discovery; any guard failure on `DELETE /containers/:containerId`
 **MUST** roll back the entire transaction.
 
 `POST /containers/:containerId/delete` does the same for a signed
-`container.delete` event and keeps the event. No client uses it yet; see [signed
-folder deletion](../keying-design/signed-container-deletion.md).
+`container.delete` event and keeps the event. Clients delete folders this way; see
+[signed folder deletion](../keying-design/signed-container-deletion.md).
 
 ## Failure Semantics
 
