@@ -10,7 +10,6 @@ import type {
 } from "@tearleads/validators/request";
 import type {
   ContainerCreateWithMetadataDocumentResponse,
-  ContainerDeleteResponse,
   ContainerMutationResponse,
   ContainerWriterProjectionResponse,
   DocumentCreateResponse,
@@ -96,13 +95,6 @@ export function createContainerMutationResponse(): ContainerMutationResponse {
       keyTargetHash: "key-target-hash",
       parentContainerKeyEpochId: null,
     },
-  };
-}
-
-export function createContainerDeleteResponse(): ContainerDeleteResponse {
-  return {
-    containerId: "container-1",
-    deletedAt: "2026-05-06T18:00:00.000Z",
   };
 }
 

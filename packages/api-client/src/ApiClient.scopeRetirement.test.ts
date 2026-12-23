@@ -8,6 +8,11 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  onSessionWrite,
+  sendSessionWrite,
+  sessionWriteAnswer,
+} from "../test/helpers/sessionWrite";
 import { encodeSingleDocumentProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestMetrics } from "./apiRequestMetrics";
@@ -204,11 +209,7 @@ testApiClient(
 testApiClient(
   "a reachability probe that outlives its request publishes no diagnostics",
   async () => {
-    server.use(
-      http.delete(`${apiBaseUrl}/containers/target`, () =>
-        HttpResponse.error(),
-      ),
-    );
+    server.use(onSessionWrite(() => HttpResponse.error()));
     const probeStarted = createDeferred<void>();
     const probeRelease = createDeferred<void>();
     const client = new ApiClient(apiBaseUrl, {
@@ -226,7 +227,7 @@ testApiClient(
     client.setOnError((message) => errors.push(message));
     client.setOnNetworkFailure((failure) => failures.push(failure));
     const scope = { current: true };
-    const pending = client.deleteContainerResult("target", {
+    const pending = sendSessionWrite(client, {
       stillCurrent: () => scope.current,
     });
     await probeStarted.promise;
@@ -242,26 +243,23 @@ testApiClient(
   "a write answered after its caller retired is a cancellation, not a success",
   async () => {
     const scope = { current: true };
-    let deletes = 0;
+    let writes = 0;
     server.use(
-      http.delete(`${apiBaseUrl}/containers/target`, () => {
-        deletes += 1;
+      onSessionWrite(() => {
+        writes += 1;
         scope.current = false;
-        return HttpResponse.json({
-          containerId: "target",
-          deletedAt: "2026-10-10T00:00:00.000Z",
-        });
+        return sessionWriteAnswer();
       }),
     );
     const { client, renewals } = renewingClient();
     // The server committed, but only a current caller may act on it; a
     // retired workflow leaves its intent queued for a current pass.
     expect(
-      await client.deleteContainerResult("target", {
+      await sendSessionWrite(client, {
         stillCurrent: () => scope.current,
       }),
     ).toMatchObject({ ok: false, kind: "cancelled" });
-    expect(deletes).toBe(1);
+    expect(writes).toBe(1);
     expect(renewals.count).toBe(0);
   },
 );

@@ -5,15 +5,16 @@ import {
   type AutoAuthenticationState,
   DEVICE_KEY_RECOVERY_HINT,
   DEVICE_REMOVED_MESSAGE,
-  deviceSignInFailureMessage,
   holdsDeviceKeyOnly,
   resolveAutoAuthentication,
   runAutoAuthentication,
+  signInFailureMessage,
 } from "./autoAuthentication";
 
 // A paired install after a reload that restored no session: public root keys
 // only, a ready local store, and a session that names no user.
 const PAIRED_RELOAD: AutoAuthenticationInput = {
+  accountBinding: "unknown",
   canRegisterCurrentIdentity: false,
   identityTransitionInFlight: false,
   isAuthenticated: false,
@@ -88,22 +89,38 @@ describe("resolveAutoAuthentication", () => {
     ).toBeNull();
   });
 
+  test("a key runs nothing until the database was asked for its account", () => {
+    const key = { canRegisterCurrentIdentity: true, signingKeyPair: {} };
+    expect(resolved({ ...key, accountBinding: "reading" })).toBeNull();
+    // Whoever cannot read it goes on, and is told why by the registration.
+    for (const accountBinding of ["unknown", "unbound", "bound"] as const)
+      expect(resolved({ ...key, accountBinding })).toBe("register");
+  });
+
   test("no identity runs nothing", () => {
     expect(resolved({ signingFingerprint: null })).toBeNull();
   });
 });
 
-describe("deviceSignInFailureMessage", () => {
+describe("signInFailureMessage", () => {
+  const LEFT = { deviceKeyOnly: true, deviceRemoved: true, online: false };
+
   test("names removal, a lost connection, and the way out otherwise", () => {
+    expect(signInFailureMessage(LEFT)).toBe(DEVICE_REMOVED_MESSAGE);
+    expect(signInFailureMessage({ ...LEFT, deviceRemoved: false })).toContain(
+      "no network connection",
+    );
     expect(
-      deviceSignInFailureMessage({ deviceRemoved: true, online: false }),
-    ).toBe(DEVICE_REMOVED_MESSAGE);
-    expect(
-      deviceSignInFailureMessage({ deviceRemoved: false, online: false }),
-    ).toContain("no network connection");
-    expect(
-      deviceSignInFailureMessage({ deviceRemoved: false, online: true }),
+      signInFailureMessage({ ...LEFT, deviceRemoved: false, online: true }),
     ).toBe(`${AUTO_SIGN_IN_INCOMPLETE_MESSAGE} ${DEVICE_KEY_RECOVERY_HINT}`);
+  });
+
+  test("tells an install with the root key about its connection too", () => {
+    const root = { ...LEFT, deviceKeyOnly: false };
+    expect(signInFailureMessage(root)).toContain("no network connection");
+    expect(signInFailureMessage({ ...root, online: true })).toBe(
+      AUTO_SIGN_IN_INCOMPLETE_MESSAGE,
+    );
   });
 });
 
@@ -113,7 +130,9 @@ function autoAuthenticationRun(overrides: Partial<AutoAuthenticationState>) {
   const state: AutoAuthenticationState = {
     accountName: undefined,
     authentication: "device-sign-in",
-    describeDeviceSignInFailure: () => "device sign-in failed",
+    accountBinding: "unbound",
+    describeSignInFailure: (deviceKeyOnly) =>
+      `${deviceKeyOnly ? "device" : "root"} sign-in failed`,
     login: async () => {
       calls.push("login");
       return true;
@@ -184,13 +203,54 @@ describe("runAutoAuthentication", () => {
   });
 
   test("registration still waits for system bootstrap", async () => {
-    const waiting = autoAuthenticationRun({ authentication: "register" });
-    expect(await waiting.run(false)).toEqual({ status: "idle" });
-    expect(waiting.calls).toEqual(["bootstrap"]);
+    for (const accountBinding of ["unknown", "unbound"] as const) {
+      const waiting = autoAuthenticationRun({
+        accountBinding,
+        authentication: "register",
+      });
+      expect(await waiting.run(false)).toEqual({ status: "idle" });
+      expect(waiting.calls).toEqual(["bootstrap"]);
+    }
 
     const ready = autoAuthenticationRun({ authentication: "register" });
     expect(await ready.run()).toEqual({ status: "idle" });
     expect(ready.calls).toEqual(["bootstrap", "register"]);
+  });
+
+  test("a key whose account this device knows signs back in without waiting for system bootstrap", async () => {
+    const known = {
+      accountBinding: "bound",
+      authentication: "register",
+    } as const;
+    const { calls, run } = autoAuthenticationRun(known);
+    expect(await run(false)).toEqual({ status: "idle" });
+    // It declines to register such a key, and signs it in.
+    expect(calls).toEqual(["register"]);
+
+    const recovered = autoAuthenticationRun({ ...known, recovered: true });
+    expect(await recovered.run(false)).toEqual({ status: "idle" });
+    expect(recovered.calls).toEqual(["login"]);
+  });
+
+  test("a run that finds out about the account while it waits goes on", async () => {
+    const { calls, currentRef, run } = autoAuthenticationRun({
+      authentication: "register",
+    });
+    const settled = run(false);
+    currentRef.current = { ...currentRef.current, accountBinding: "bound" };
+    expect(await settled).toEqual({ status: "idle" });
+    expect(calls).toEqual(["bootstrap", "register"]);
+  });
+
+  test("a run that skipped bootstrap registers no identity that came meanwhile", async () => {
+    const { calls, currentRef, run } = autoAuthenticationRun({
+      accountBinding: "bound",
+      authentication: "register",
+    });
+    const settled = run();
+    currentRef.current = { ...currentRef.current, accountBinding: "unbound" };
+    expect(await settled).toEqual({ status: "idle" });
+    expect(calls).toEqual([]);
   });
 
   test("a registration that fails once nothing is left to run still reports as one", async () => {
@@ -209,6 +269,22 @@ describe("runAutoAuthentication", () => {
     expect(logged).toEqual(["Failed to auto-register identity"]);
   });
 
+  test("only a key recovered from its phrase may add this install as a device", async () => {
+    for (const recovered of [true, false]) {
+      const allowed: unknown[] = [];
+      const { run } = autoAuthenticationRun({
+        authentication: "initial-sign-in",
+        login: async (options) => {
+          allowed.push(options?.addDevice);
+          return true;
+        },
+        recovered,
+      });
+      await run();
+      expect(allowed).toEqual([recovered]);
+    }
+  });
+
   test("a first sign-in, or a recovered key, only logs in after bootstrap", async () => {
     for (const overrides of [
       { authentication: "initial-sign-in" },
@@ -222,7 +298,7 @@ describe("runAutoAuthentication", () => {
         },
       });
       expect(await run()).toEqual({
-        message: AUTO_SIGN_IN_INCOMPLETE_MESSAGE,
+        message: "root sign-in failed",
         status: "failed",
       });
       expect(calls).toEqual(["bootstrap", "login"]);

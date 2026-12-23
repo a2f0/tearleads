@@ -393,7 +393,6 @@ test("container info shows before its group names arrive", async () => {
 
   await act(async () => loads[0]?.resolve([group("group-2", "Writers")]));
   expect(groupNames()).toEqual(["Writers"]);
-  expect(view.result.current.draftShareGroupId).toBe("group-2");
 });
 
 test("a refresh keeps the group names on screen until newer ones arrive", async () => {
@@ -425,6 +424,24 @@ test("a failed group load is reported beside the container info", async () => {
   await act(async () => loads[0]?.reject(new Error("groups unavailable")));
   expect(view.result.current.containerInfoError).toBe("groups unavailable");
   expect(view.result.current.containerInfo?.remoteInfo).toBeTruthy();
+});
+
+test("a failure to load group names stays on screen until they load", async () => {
+  const { loads, view } = renderInfo();
+  const shownErrors = new Set<string | null>();
+  const refresh = (reloadToken: string) =>
+    act(async () => view.rerender({ projection: null, reloadToken }));
+  const error = () => view.result.current.containerInfoError;
+  await waitFor(() => expect(loads).toHaveLength(1));
+  await act(async () => loads[0]?.reject(new Error("names are away")));
+  await refresh("rev-2");
+  shownErrors.add(error());
+  await act(async () => loads[1]?.reject(new Error("names are away")));
+  await refresh("rev-3");
+  shownErrors.add(error());
+  expect([...shownErrors]).toEqual(["names are away"]);
+  await act(async () => loads[2]?.resolve([group("group-2", "Writers")]));
+  expect(error()).toBeNull();
 });
 
 test("no group names are loaded while live names stand in for them", async () => {

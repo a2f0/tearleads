@@ -127,6 +127,20 @@ describe("resolveAccountBootstrapPhase", () => {
     expect(phaseOf({ ...paired, isAuthenticated: true })).toBe("signed-in");
   });
 
+  test("an install without device keys for its account waits for a click", () => {
+    const waiting = {
+      identityRestored: true,
+      registration: "idle",
+      systemBootstrapStatus: "waiting",
+    } as const;
+    expect(phaseOf(waiting)).toBe("signing-in");
+    expect(phaseOf({ ...waiting, lacksDeviceKeys: true })).toBe("signed-out");
+    // A sign-in that runs shows that it does.
+    expect(
+      phaseOf({ ...waiting, lacksDeviceKeys: true, registration: "running" }),
+    ).toBe("signing-in");
+  });
+
   test("a new identity waiting for its name is naming the account", () => {
     expect(phaseOf({ awaitingAccountName: true, registration: "idle" })).toBe(
       "naming-account",

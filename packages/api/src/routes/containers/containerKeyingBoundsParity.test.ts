@@ -21,6 +21,10 @@ import {
   signAndCheckContainerEvent,
   withMetadataDocumentForCreate,
 } from "../../../test/helpers/containerCreateRequests";
+import {
+  buildContainerDeleteRequest,
+  postContainerDelete,
+} from "../../../test/helpers/containerDelete";
 import { createTestContainerKekId } from "../../../test/helpers/containerKekMaterial";
 import {
   createContainerKeyEpoch,
@@ -395,15 +399,13 @@ test("canonical lowercase UUIDs and key-epoch bounds return HTTP 400 across cont
   });
   expect(badSyncRes.status).toBe(400);
 
-  const badDeleteRes = await routeApp.request("/containers/not-a-uuid", {
-    method: "DELETE",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({}),
-  });
+  const badDeleteRes = await postContainerDelete(
+    "not-a-uuid",
+    owner,
+    await buildContainerDeleteRequest({ path: [root.bundle], signer: owner }),
+  );
   expect(badDeleteRes.status).toBe(400);
+  expect(await badDeleteRes.json()).toEqual({ error: "Invalid containerId" });
 
   const authHeaders = { Authorization: `Bearer ${owner.token}` };
   for (const [base, max] of [

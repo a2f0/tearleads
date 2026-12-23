@@ -1,43 +1,62 @@
-//! Deletion of a container on the server (`DELETE /containers/{id}`), alone or as
-//! one of the folders of a confirmed deletion.
+//! Deletion of a container on the server, alone or as one of the folders of a
+//! confirmed deletion.
 
-use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_core::canonical::StringMap;
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::executor_trust::fetch_and_verify_container_projections_batch;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::ExpectedPurgePlacement;
 use super::super::purge_run::PurgeRun;
 use super::super::purge_selection::PurgeSelection;
-use super::super::validate_path_segment;
 use super::delete_container_local::{
     DeleteContainerOutcome, ensure_container_locally_empty, local_container_content,
     teardown_container_local,
 };
+use super::purge_limits::{folders_to_read, has_room};
 use super::wire_types::{is_already_deleted_container_error, is_forbidden_error, keeps_one_item};
+use super::workflows_delete::delete_container_signed;
 
-/// Deletes a container on the server (`DELETE /containers/{id}`) and tears down
-/// local projections + records `TombstoneReason::Deleted`.
+/// Deletes a container on the server with a signed event and tears down local
+/// projections + records `TombstoneReason::Deleted`.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP refusal (other than 404 `container_not_found`) or SQLite error.
-pub fn delete_container_on_server<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
->(
+/// Returns [`SyncError`] if the container has left `required_ancestor_id`, if it cannot
+/// be read, verified or signed for, or on HTTP refusal (other than 404
+/// `container_not_found`) or SQLite error.
+#[allow(clippy::too_many_arguments)]
+pub fn delete_container_on_server<S, H, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
     container_id: &str,
     required_ancestor_id: Option<&str>,
     now_iso: &str,
-) -> Result<DeleteContainerOutcome, SyncError> {
-    validate_path_segment(container_id, "containerId")?;
+) -> Result<DeleteContainerOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
     let _ = ensure_container_locally_empty(storage, container_id)?;
-    let deleted_at = request_deletion(client, container_id, required_ancestor_id, now_iso)?;
+    let deleted_at = delete_container_signed(
+        exec,
+        storage,
+        client,
+        rng,
+        held,
+        container_id,
+        required_ancestor_id.filter(|id| !id.is_empty()),
+        now_iso,
+    )?
+    .ok_or_else(|| SyncError::protocol("the folder has left the one it was to be deleted from"))?;
     teardown_container_local(storage, container_id, Some(&deleted_at))?;
     Ok(DeleteContainerOutcome {
         container_id: container_id.to_owned(),
@@ -46,30 +65,106 @@ pub fn delete_container_on_server<
     })
 }
 
-/// Returns when the server deleted the container, which may have been before.
-fn request_deletion<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+/// What a run did with the folders of its selection.
+#[derive(Default)]
+pub(super) struct FolderDeletions {
+    pub(super) deleted: Vec<String>,
+    pub(super) kept: Vec<String>,
+    /// The run had too few requests left for them.
+    pub(super) left: Vec<String>,
+}
+
+/// Deletes the folders of a confirmed deletion that are still in their place and
+/// hold nothing. `signed_places` tells whether the selected one is in its place, if
+/// that is known.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn delete_folders_in_their_place<S, H, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    container_id: &str,
-    required_ancestor_id: Option<&str>,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    run: &PurgeRun,
+    place_now: &ExpectedPurgePlacement,
+    signed_places: &mut StringMap<bool>,
+    max_requests: usize,
     now_iso: &str,
-) -> Result<String, SyncError> {
-    validate_path_segment(container_id, "containerId")?;
-    let path = match required_ancestor_id.filter(|s| !s.is_empty()) {
-        Some(anc) => {
-            validate_path_segment(anc, "requiredAncestorId")?;
-            format!("/containers/{container_id}?requiredAncestorId={anc}")
+) -> Result<FolderDeletions, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut done = FolderDeletions::default();
+    let is_out_of_place = signed_places.get(&run.selection().root_id) == Some(&false);
+    let mut were_read = !is_out_of_place
+        && has_room(client.requests_sent(), max_requests)
+        && read_folders_to_delete(exec, storage, client, held, run, now_iso)?;
+    for folder in &run.selection().folders {
+        // A run that ends after it has read them leaves as much as there was before,
+        // and so could the next one.
+        let is_first_read = std::mem::take(&mut were_read);
+        if !is_first_read && !has_room(client.requests_sent(), max_requests) {
+            done.left.push(folder.clone());
+            continue;
         }
-        None => format!("/containers/{container_id}"),
-    };
-    match client.delete_json(&path, true) {
-        Ok(resp) => Ok(resp
-            .get("deletedAt")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(now_iso)
-            .to_owned()),
-        Err(ref err) if is_already_deleted_container_error(err) => Ok(now_iso.to_owned()),
-        Err(err) => Err(err),
+        match delete_folder_in_its_place(
+            exec,
+            storage,
+            client,
+            rng,
+            held,
+            run,
+            place_now,
+            folder,
+            signed_places,
+            now_iso,
+        )? {
+            Some(true) => done.deleted.push(folder.clone()),
+            Some(false) => done.kept.push(folder.clone()),
+            None => {}
+        }
+    }
+    Ok(done)
+}
+
+/// Reads the folders that the run has room to delete in one request, instead of one
+/// request for each, and returns whether it had to. One that this device no longer
+/// shows in its place is not deleted, so it is not read. Any other that is not read
+/// here is read when its turn comes, and that answer decides what becomes of it.
+fn read_folders_to_delete<S, H, K>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    run: &PurgeRun,
+    now_iso: &str,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let asked = client.requests_sent();
+    let place = run.place_at(storage, asked)?;
+    let mut unread = Vec::new();
+    for folder in run.selection().folders.iter().take(folders_to_read(asked)) {
+        if place.folders().contains(folder)
+            && run.was_sent_at(storage, asked, folder)? == Some(true)
+            && exec.cached_container_projection(storage, folder)?.is_none()
+        {
+            unread.push(folder.clone());
+        }
+    }
+    if unread.len() < 2 {
+        return Ok(false);
+    }
+    match fetch_and_verify_container_projections_batch(
+        exec, storage, client, held, &unread, now_iso,
+    ) {
+        Err(err) if !is_already_deleted_container_error(&err) && !keeps_one_item(&err) => Err(err),
+        _ => Ok(true),
     }
 }
 
@@ -87,10 +182,11 @@ pub(super) fn false_if_out_of_reach(held: Result<bool, SyncError>) -> Result<boo
 /// Deletes a folder of a confirmed deletion if it is still in its place and holds
 /// nothing. Returns whether it is gone, or `None` if its row was gone before.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn delete_folder_in_its_place<S, H, K>(
+fn delete_folder_in_its_place<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
     held: &mut HeldProjectionCitations,
     run: &PurgeRun,
     place_now: &ExpectedPurgePlacement,
@@ -102,6 +198,7 @@ where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     let PurgeSelection {
         root_id, expected, ..
@@ -131,30 +228,33 @@ where
     if !is_deletable || signed_places.get(root_id) == Some(&false) {
         return Ok(Some(false));
     }
-    let ancestor = run.selection().required_ancestor(folder);
-    let place_now = (!was_sent).then_some(place_now);
-    delete_selected_folder(storage, client, folder, place_now, ancestor, now_iso).map(Some)
+    let mut deleted_at = None;
+    if was_sent {
+        let ancestor = run.selection().required_ancestor(folder);
+        deleted_at = match delete_container_signed(
+            exec, storage, client, rng, held, folder, ancestor, now_iso,
+        ) {
+            Err(ref err) if keeps_one_item(err) => None,
+            answer => answer?,
+        };
+        if deleted_at.is_none() {
+            return Ok(Some(false));
+        }
+    }
+    let unsent_in = (!was_sent).then_some(place_now);
+    remove_deleted_folder(storage, folder, unsent_in, deleted_at.as_deref()).map(Some)
 }
 
-/// Deletes a folder of a confirmed deletion that this device showed empty.
+/// Removes a folder of a confirmed deletion here that this device showed empty.
 /// Returns whether it is gone. If something was put into it while the server
 /// answered, it stays here until the sync of its deletion settles that.
 /// With `unsent_in` it was never sent, and goes only if it is there and still unsent.
-fn delete_selected_folder<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+fn remove_deleted_folder<S: StoragePort + ?Sized>(
     storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
     folder: &str,
     unsent_in: Option<&ExpectedPurgePlacement>,
-    required_ancestor_id: Option<&str>,
-    now_iso: &str,
+    deleted_at: Option<&str>,
 ) -> Result<bool, SyncError> {
-    let mut deleted_at = None;
-    if unsent_in.is_none() {
-        match request_deletion(client, folder, required_ancestor_id, now_iso) {
-            Err(ref err) if keeps_one_item(err) => return Ok(false),
-            answer => deleted_at = Some(answer?),
-        }
-    }
     if let Some(row) = get_container(storage, folder)? {
         let may_go = unsent_in.is_none_or(|place| {
             row.server_created_at.is_none() && place.folders().contains(folder)
@@ -162,7 +262,7 @@ fn delete_selected_folder<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: Cloc
         if !may_go || local_container_content(storage, folder)?.is_some() {
             return Ok(false);
         }
-        teardown_container_local(storage, folder, deleted_at.as_deref())?;
+        teardown_container_local(storage, folder, deleted_at)?;
     }
     Ok(true)
 }

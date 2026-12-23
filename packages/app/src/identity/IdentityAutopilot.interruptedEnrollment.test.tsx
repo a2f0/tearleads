@@ -21,6 +21,7 @@ import {
 import {
   API_ORIGIN,
   createAccount,
+  enterPhrase,
   type Install,
   installConfig,
   logOut,
@@ -72,17 +73,7 @@ test(
     const enrolledAt = listProxiedApiRequests().length;
     answers = "until-enrollment";
     const restored = renderLifecyclePane(installConfig("restored", false));
-    const onboarding = within(restored.pane);
-    fireEvent.click(
-      await onboarding.findByRole("button", { name: "Restore identity" }),
-    );
-    fireEvent.change(
-      onboarding.getByRole("textbox", { name: "Recovery passphrase" }),
-      { target: { value: seedPhrase } },
-    );
-    fireEvent.click(
-      onboarding.getByRole("button", { name: "Restore from passphrase" }),
-    );
+    await enterPhrase(restored, seedPhrase);
     await waitFor(() => expect(signedIn(restored)).toBe(true), TIMEOUT);
     await waitForLifecycleQuiet();
     expect(sentSince(enrolledAt, "PUT", "/auth/device-state")).toHaveLength(1);

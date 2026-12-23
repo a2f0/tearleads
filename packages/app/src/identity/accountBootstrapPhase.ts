@@ -59,6 +59,12 @@ export interface AccountBootstrapInput {
    * terms, or while it reads whether the device already binds the key.
    */
   readonly legalTerms: LegalTermsRequirement;
+  /**
+   * True when this install knows its account and has no device keys for it. The
+   * autopilot adds it only after its recovery phrase was entered, so the page
+   * has to offer that.
+   */
+  readonly lacksDeviceKeys?: boolean | undefined;
   readonly localIdentityRestoreSettled: boolean;
   /**
    * True when registration committed `userId` before the account's first
@@ -140,7 +146,7 @@ function unregisteredPhase(
   if (input.awaitingAccountName) {
     return "naming-account";
   }
-  if (stalled) {
+  if (stalled || input.lacksDeviceKeys) {
     return "signed-out";
   }
   return input.identityRestored ? "signing-in" : "creating-account";

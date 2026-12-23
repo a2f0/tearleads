@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { createFirstIdentity } from "./createFirstIdentity";
+import { interruptFirstStart } from "./interruptedFirstStart";
 import { expectSynced, pairPhone } from "./pairedDevice";
 import { revealRecoveryPassphrase } from "./recoveryQrCamera";
 import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "./signedInServer";
@@ -15,8 +16,9 @@ import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "./signedInServer";
  * failed — Document create conflict belongs to another container or
  * organization" with its changes stuck.
  *
- * These run the two ways a fresh install joins an account that already has
- * Contacts: signing in again after destroying the device's data, and pairing.
+ * These run the ways a fresh install joins an account that already has
+ * Contacts: signing in again after destroying the device's data, pairing, and
+ * the recovery phrase, on a device closed before its first downloads arrived.
  *
  * The last runs the first launch itself. It makes Contacts before the account
  * exists, on the earlier slot, and must upload it on the current one: two
@@ -95,8 +97,13 @@ async function openIdentityManager(page: Page): Promise<void> {
   ).toBeVisible({ timeout: 30_000 });
 }
 
-/** From Identity Manager, with no navigation of its own. */
+/**
+ * From Identity Manager, with no navigation of its own. The device keys go with
+ * the data, so the button says what a press now does: it never says Login, not
+ * even while the emptied database opens again.
+ */
 async function logOutDestroyingLocalData(page: Page): Promise<void> {
+  await watchForLogin(page);
   const logOut = page.getByRole("button", { name: "Log Out" }).first();
   const dialog = page.getByRole("dialog");
   // The dialog can close under the first click while the database scope
@@ -108,27 +115,61 @@ async function logOutDestroyingLocalData(page: Page): Promise<void> {
       .getByRole("button", { name: "Log Out" })
       .click({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
-  await expect(
-    page.getByRole("button", { name: "Login", exact: true }),
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(addThisDevice(page)).toBeVisible({ timeout: 30_000 });
 }
 
-/** One press of Login, with no reload since the log out, signs in. */
-async function logIn(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Login", exact: true }).click();
+/** The page's only sign-in button once its device keys are gone. */
+function addThisDevice(page: Page) {
+  return page.getByRole("button", { name: "Add This Device", exact: true });
+}
+
+/** Counts a Login button that was on the page only for a moment, too. */
+async function watchForLogin(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const seen = window as typeof window & { loginButtonsSeen?: number };
+    seen.loginButtonsSeen = 0;
+    new MutationObserver(() => {
+      for (const button of document.querySelectorAll("button")) {
+        if (button.textContent?.trim() === "Login")
+          seen.loginButtonsSeen = (seen.loginButtonsSeen ?? 0) + 1;
+      }
+    }).observe(document.body, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+  });
+}
+
+async function expectNoLoginSeen(page: Page): Promise<void> {
+  expect(
+    await page.evaluate(
+      () =>
+        (window as typeof window & { loginButtonsSeen?: number })
+          .loginButtonsSeen,
+    ),
+  ).toBe(0);
+}
+
+/** One press, with no reload since the log out, signs in. */
+async function signInAgain(page: Page): Promise<void> {
+  await addThisDevice(page).click();
   await expect(
     page.getByRole("button", { name: "Log Out" }).first(),
   ).toBeVisible({ timeout: 120_000 });
+  await expectNoLoginSeen(page);
 }
 
 /*
  * A log out that destroys local data empties the database, which then opens
  * again. A sign-in needs it: the install's device key is stored there, and a
  * sign-in is refused on the device, with no request, while it is not open.
- * Login was offered throughout, so a press before the database was back
- * showed "Authentication failed.", for as long as the reopening took.
+ * The button is offered throughout, so a press before the database was back
+ * showed "Authentication failed.", for as long as the reopening took. The page
+ * cannot read yet that the device key is gone, and one press must do all the
+ * same.
  */
-test("a login pressed while the emptied database reopens waits for it", async ({
+test("a sign-in pressed while the emptied database reopens waits for it", async ({
   context,
   page,
 }) => {
@@ -159,7 +200,7 @@ test("a login pressed while the emptied database reopens waits for it", async ({
   try {
     await logOutDestroyingLocalData(page);
     await reopening.promise;
-    await page.getByRole("button", { name: "Login", exact: true }).click();
+    await addThisDevice(page).click();
     await expect(
       page.getByRole("button", { name: "Logging in..." }),
     ).toBeVisible();
@@ -176,6 +217,7 @@ test("a login pressed while the emptied database reopens waits for it", async ({
     page.getByRole("button", { name: "Log Out" }).first(),
   ).toBeVisible({ timeout: 120_000 });
   expect(challenges).toHaveLength(1);
+  await expectNoLoginSeen(page);
 });
 
 test("signing in again after destroying local data keeps the account's one Contacts folder", async ({
@@ -186,7 +228,7 @@ test("signing in again after destroying local data keeps the account's one Conta
 
   await openIdentityManager(page);
   await logOutDestroyingLocalData(page);
-  await logIn(page);
+  await signInAgain(page);
   await page.goto("/");
   await expectSynced(page);
 
@@ -219,6 +261,36 @@ test("a paired device uses the account's Contacts folder", async ({
     await expectOneContactsFolder(paired);
   } finally {
     await phone.close();
+  }
+});
+
+test("a device closed before its first downloads signs in by itself and uses the account's Contacts folder", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(420_000);
+  await createSyncedAccount(page);
+  await page.goto("/app/identity-manager/recovery-key");
+  const phrase = await revealRecoveryPassphrase(page);
+  const device = await browser.newContext({ baseURL: SIGNED_IN_APP_URL });
+  try {
+    const restored = await device.newPage();
+    const activity = watchInstall(restored);
+    await interruptFirstStart(restored, phrase);
+    const signIn = restored.waitForRequest(
+      `${SIGNED_IN_API_URL}/auth/challenge`,
+    );
+    await openIdentityManager(restored);
+    await signIn;
+    await restored.goto("/");
+    await expectSynced(restored);
+
+    expect(activity.folderUploads).toEqual([]);
+    expect(activity.syncFailures).toEqual([]);
+    await expectOneContactsFolder(restored);
+    await expectOneSelfContact(restored);
+  } finally {
+    await device.close();
   }
 });
 

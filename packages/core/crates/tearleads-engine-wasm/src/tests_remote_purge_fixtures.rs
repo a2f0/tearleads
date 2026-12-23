@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::rc::Rc;
+
 use serde_json::{Value, json};
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_engine::sync::crypto_dek::derive_document_content_key_commitment;
@@ -19,6 +21,7 @@ use crate::host_bridge::HostRng;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{build_container_fixture_impl, projection_batch};
 use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor, build_container_fixture};
+use crate::tests_remote_purge::folders::SignedFolders;
 
 fn build_doc_event_bundle(
     rng: &mut HostRng<'_, NativeCallbackHost>,
@@ -119,14 +122,13 @@ fn assemble_doc_projection(
 
 pub(crate) struct TrashPurgeProjections {
     pub(crate) shared_proj: Value,
-    pub(crate) keep_ctr_batch: Value,
     pub(crate) only_proj: Value,
     /// The server's answers for further documents in that folder, by id.
     pub(crate) others: Value,
     pub(crate) shared_after: Value,
     /// The server's answer for the folder that holds both documents.
     pub(crate) child_ctr_batch: Value,
-    pub(crate) trash_ctr_batch: Value,
+    pub(crate) folders: SignedFolders,
     /// The signed heads from the root down to that folder.
     pub(crate) child_path: Vec<Value>,
 }
@@ -472,21 +474,25 @@ pub(crate) fn build_trash_purge_projections(
         .iter()
         .map(|id| (id.clone(), only_in_child(id)))
         .collect::<serde_json::Map<_, _>>();
-    let keep_path = if keep_is_in_trash {
-        vec![&root, &trash, &keep]
-    } else {
-        vec![&root, &keep]
-    };
+    let child_ctr_batch = projection_batch(org_id, &[&root, &trash, &parent, &child]);
+    let child_path = [&root, &trash, &parent, &child].map(|folder| folder.bundle.clone());
+    let path = [root, trash, parent, child].map(Rc::new);
+    let mut keep_path = path[..if keep_is_in_trash { 2 } else { 1 }].to_vec();
+    keep_path.push(Rc::new(keep));
+    let mut paths = vec![(keep_f, keep_path)];
+    for (depth, id) in [root_id, trash_id, parent_f, child_f]
+        .into_iter()
+        .enumerate()
+    {
+        paths.push((id, path[..=depth].to_vec()));
+    }
     TrashPurgeProjections {
         shared_proj,
         only_proj,
         others: Value::Object(others),
         shared_after,
-        child_ctr_batch: projection_batch(org_id, &[&root, &trash, &parent, &child]),
-        trash_ctr_batch: projection_batch(org_id, &[&root, &trash]),
-        keep_ctr_batch: projection_batch(org_id, &keep_path),
-        child_path: [&root, &trash, &parent, &child]
-            .map(|c| c.bundle.clone())
-            .to_vec(),
+        child_ctr_batch,
+        folders: SignedFolders::new(org_id, actor, paths),
+        child_path: child_path.to_vec(),
     }
 }

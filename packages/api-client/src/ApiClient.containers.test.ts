@@ -1,14 +1,10 @@
 import { expect } from "bun:test";
 import type { ListContainerParentLanesRequest } from "@tearleads/validators/request";
-import {
-  CONTAINER_NOT_FOUND_ERROR_CODE,
-  type ListContainerParentLanesResponse,
-} from "@tearleads/validators/response";
+import type { ListContainerParentLanesResponse } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createContainerCreateWithMetadataDocumentRequest,
   createContainerCreateWithMetadataDocumentResponse,
-  createContainerDeleteResponse,
   createContainerMutationRequest,
   createContainerMutationResponse,
   createPrincipalPolicyBundleResponse,
@@ -187,88 +183,6 @@ testApiClient(
     if (result.ok) throw new Error("expected create failure");
     expect(result.code).toBeUndefined();
     expect(result.systemSlotTaken).toBe(true);
-  },
-);
-
-testApiClient("deletes containers through the route namespace", async () => {
-  const calls: CapturedHttpCall[] = [];
-  server.use(
-    http.all(`${apiBaseUrl}/*`, async ({ request }) => {
-      calls.push(await captureHttpCall(request));
-      return HttpResponse.json(createContainerDeleteResponse());
-    }),
-  );
-
-  const client = new ApiClient(apiBaseUrl);
-
-  expect(await client.deleteContainer("container-1")).toEqual(
-    createContainerDeleteResponse(),
-  );
-  // A subtree purge binds its delete to the selected ancestor on the server.
-  expect(
-    (
-      await client.deleteContainerResult("container-2", {
-        requiredAncestorId: "root/1",
-      })
-    ).ok,
-  ).toBe(true);
-  expect(
-    calls.map((call) => ({
-      body: call.body,
-      input: call.url,
-      method: call.method,
-    })),
-  ).toEqual([
-    {
-      body: "",
-      input: `${apiBaseUrl}/containers/container-1`,
-      method: "DELETE",
-    },
-    {
-      body: "",
-      input: `${apiBaseUrl}/containers/container-2?requiredAncestorId=root%2F1`,
-      method: "DELETE",
-    },
-  ]);
-});
-
-testApiClient(
-  "returns container delete failures without reporting when requested",
-  async () => {
-    server.use(
-      http.delete(`${apiBaseUrl}/containers/:containerId`, () => {
-        return HttpResponse.json(
-          {
-            code: CONTAINER_NOT_FOUND_ERROR_CODE,
-            error: "Container not found",
-          },
-          {
-            status: 404,
-            statusText: "Not Found",
-          },
-        );
-      }),
-    );
-
-    const client = new ApiClient(apiBaseUrl);
-    const errors: string[] = [];
-    client.setOnError((message) => {
-      errors.push(message);
-    });
-
-    const result = await client.deleteContainerResult("container-1", {
-      reportErrors: false,
-    });
-
-    expect(result.ok).toBe(false);
-    expect(errors).toEqual([]);
-    if (result.ok) {
-      throw new Error("Expected container delete result failure");
-    }
-    expect(result.status).toBe(404);
-    expect(result.message).toBe(
-      "DELETE /containers/container-1: 404 Not Found: Container not found",
-    );
   },
 );
 

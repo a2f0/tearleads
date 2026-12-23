@@ -97,13 +97,19 @@ impl LargeTrash {
         (result["data"].clone(), ops)
     }
 
-    /// Deletes `folder` and what is in it, which this device shows outside the Trash.
-    pub(crate) fn purge_folder(&mut self, folder: &str) -> (Value, Vec<String>) {
-        let mock = serving(&self.projs, &self.proof);
-        let input = json!({ "containerId": folder });
+    /// Deletes `folder` with `command` while `meanwhile` happens.
+    pub(crate) fn delete_folder(
+        &mut self,
+        command: &str,
+        folder: &str,
+        meanwhile: Option<&Meanwhile<'_>>,
+    ) -> (Value, Vec<String>) {
+        let mut mock = serving(&self.projs, &self.proof);
+        mock.meanwhile = meanwhile;
         let (host, state) = (&self.host, &mut self.state);
-        let (result, ops) = run_purge(host, state, "purgeContainer", &input, &mock);
-        assert_eq!(result["ok"], true, "purgeContainer failed: {result}");
+        let folder = json!({ "containerId": folder });
+        let (result, ops) = run_purge(host, state, command, &folder, &mock);
+        assert_eq!(result["ok"], true, "{command} failed: {result}");
         (result["data"].clone(), ops)
     }
 
@@ -119,19 +125,12 @@ impl LargeTrash {
         } else {
             &self.projs.shared_after
         };
-        let unreadable = failing(
-            "containerId",
-            CHILD,
-            &json!({ "status": 403, "error": "Forbidden" }),
-        );
+        let refusal = json!({ "status": 403, "error": "Forbidden" });
+        let unreadable = failing("containerId", CHILD, &refusal);
         let mock = PurgeMock {
             others: &self.others,
             shared_proj,
-            child_ctr_batch: if forbidden == Some(CHILD) {
-                &unreadable
-            } else {
-                &self.projs.child_ctr_batch
-            },
+            folder_instead: (forbidden == Some(CHILD)).then_some((CHILD, &unreadable)),
             forbidden_contains: forbidden,
             meanwhile,
             ..serving(&self.projs, &self.proof)

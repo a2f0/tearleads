@@ -22,7 +22,6 @@ import {
   ContainerRotationResponseSchema,
   ContainerShareResponseSchema,
   isContainerCreateWithMetadataDocumentResponse,
-  isContainerDeleteResponse,
   isContainerRotationResponse,
   isContainerShareResponse,
 } from "../response";
@@ -154,39 +153,20 @@ export const moveContainerOperation = defineContainerRotationOperation({
   path: "/containers/{containerId}/move",
 });
 
-const containerDeletionFailures = operationFailures(
-  [400, 401, 402, 403, 404, 409, 500],
-  {
-    404: ContainerNotFoundErrorResponseSchema,
-    409: ContainerMutationFailureResponseSchema,
-  },
-);
-
-export const signedDeleteContainerOperation = defineJsonOperation({
-  auth: "session",
-  body: ContainerDeleteRequestSchema,
-  ...containerDeletionFailures,
-  id: "containers.signedDelete",
-  summary: "Delete a container with a signed event",
-  description:
-    "Deletes an empty folder through a signed `container.delete` event that cites its exact current path, and keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.",
-  method: "POST",
-  params: ContainerMutationPathParamsSchema,
-  path: "/containers/{containerId}/delete",
-  responses: { 200: ContainerDeleteResponseSchema },
-});
-
 export const deleteContainerOperation = defineJsonOperation({
   auth: "session",
-  ...containerDeletionFailures,
+  body: ContainerDeleteRequestSchema,
+  ...operationFailures([400, 401, 402, 403, 404, 409, 500], {
+    404: ContainerNotFoundErrorResponseSchema,
+    409: ContainerMutationFailureResponseSchema,
+  }),
   id: "containers.delete",
   summary: "Delete a container",
   description:
-    "Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. Requires admin access; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone, and an unknown container returns 404 `container_not_found`.",
-  method: "DELETE",
+    "Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. A signed `container.delete` event cites its exact current path, and the API keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.",
+  method: "POST",
   params: ContainerMutationPathParamsSchema,
-  path: "/containers/{containerId}",
-  query: z.strictObject({ requiredAncestorId: z.string().min(1).optional() }),
+  path: "/containers/{containerId}/delete",
   responses: { 200: ContainerDeleteResponseSchema },
 });
 
@@ -198,4 +178,3 @@ export const isCreateContainerWithMetadataDocumentOperationRequest =
   isContainerCreateWithMetadataDocumentRequest;
 export const isCreateContainerWithMetadataDocumentOperationResponse =
   isContainerCreateWithMetadataDocumentResponse;
-export const isDeleteContainerOperationResponse = isContainerDeleteResponse;

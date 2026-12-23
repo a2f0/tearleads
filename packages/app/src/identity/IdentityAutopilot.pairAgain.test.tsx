@@ -24,8 +24,8 @@ import {
   installConfig,
   logOut,
   openDevices,
+  openPairedInstalls,
   openPairing,
-  pairInstall,
   removeOtherDevice,
   sentSince,
   signedIn,
@@ -53,10 +53,7 @@ for (const removed of ["created", "paired"] as const) {
     `a removed install that ${removed === "created" ? "created" : "was paired with"} the account is paired again`,
     async () => {
       useTestApiAppHandlers();
-      const created = renderLifecyclePane(installConfig("created", false));
-      await createAccount(created);
-      const paired = renderLifecyclePane(installConfig("paired", false));
-      await pairInstall(paired, created);
+      const [created, paired] = await openPairedInstalls("created", "paired");
       const [install, other] =
         removed === "created" ? [created, paired] : [paired, created];
       const before = await storedDevice(install);

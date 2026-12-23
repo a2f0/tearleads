@@ -5,6 +5,7 @@ import { organizationProvisioningContainerKeyringRefinement } from "../organizat
 import { organizationReadModelResponseRuntimeRefinements } from "../organizationReadModelRefinements";
 import {
   ContainerCreateWithMetadataDocumentRequestSchema,
+  ContainerDeleteRequestSchema,
   ContainerMutationRequestSchema,
   OrganizationReadModelHeldCursorQuerySchema,
 } from "../request";
@@ -23,7 +24,6 @@ import {
   isContainerRotationOperationResponse,
   isCreateContainerWithMetadataDocumentOperationRequest,
   isCreateContainerWithMetadataDocumentOperationResponse,
-  isDeleteContainerOperationResponse,
   moveContainerOperation,
   rekeyContainerOperation,
   revokeContainerOperation,
@@ -78,8 +78,9 @@ test("container mutation operations own their complete wire metadata", () => {
   });
   expect(deleteContainerOperation).toMatchObject({
     auth: "session",
+    body: ContainerDeleteRequestSchema,
     failureStatuses: standardFailureStatuses,
-    method: "DELETE",
+    method: "POST",
   });
 });
 
@@ -137,7 +138,6 @@ test("container mutation operation guards derive from canonical schemas", () => 
   expect(ContainerDeleteResponseSchema.safeParse(deleteResponse).success).toBe(
     true,
   );
-  expect(isDeleteContainerOperationResponse(deleteResponse)).toBe(true);
 });
 
 test("container mutation path parameters preserve string compatibility", () => {

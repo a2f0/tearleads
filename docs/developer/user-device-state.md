@@ -294,15 +294,15 @@ signing fingerprint and may submit the same: see
 
 The SDK signs in with the install's device key once it is stored as `enrolled`
 ([`engineAuthLoginHelpers.ts`](../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts)).
-It uses the root key only for the first sign-in after registration or when no
-device is enrolled yet. If that finishes an enrollment that got no answer before,
-it signs in once more with the device key. If the device was removed, it ends the
-session and refuses. After any other failure, such as a code that is needed, it
-keeps the root session, which names no device and so ends with the next removal
-of any device. A database that is not ready, an unset trust domain, a failed
-enrollment lookup, and a removed device never fall back to the root key.
-`listSessions()` reports each session's `deviceId`, null for a root session that
-has enrolled none. See [staying signed in](user-device-pairing.md#staying-signed-in).
+It uses the root key only for an account's first sign-in here, to finish an
+enrollment, or if [asked](user-device-pairing.md#changing-the-users-devices). If
+an enrollment got no answer before, it signs in again with the device key. If
+the device was removed, it ends the session and refuses. After any other
+failure, such as a missing code, it keeps the root session, which names no
+device and ends when any device is removed. A database that is not ready, an
+unset trust domain, a failed enrollment lookup, and a removed device never fall
+back to the root key. `listSessions()` reports each session's `deviceId`, null
+for a root session that has enrolled none. See [staying signed in](user-device-pairing.md#staying-signed-in).
 
 ## Device signers
 
