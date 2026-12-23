@@ -13,6 +13,7 @@
 //!   server refusal erases those pending keys.
 
 use serde_json::Value;
+use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
 use tearleads_client::repos::{device_enrollments as enroll_repo, org_ops};
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -30,8 +31,8 @@ use crate::commands_remote_org_admission::{
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::{
-    RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, encode_sync_error_payload,
-    is_mutating_http_request, run_in_commit_savepoint,
+    RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, TapeRun, encode_sync_error_payload,
+    is_mutating_http_request, push_invalidation_effect, run_in_commit_savepoint,
 };
 use crate::sync_effects::StepHttpPort;
 
@@ -70,6 +71,17 @@ pub(crate) fn restore_org_attempt_for_replay<S: StoragePort + ?Sized>(
 pub(crate) struct TapePrecommitReplay {
     pub(crate) org_attempt: Option<Box<OrgAttemptReplayState>>,
     pub(crate) device_enrollment: Option<Box<enroll_precommit::DeviceEnrollmentReplayState>>,
+    /// Whether the run found that the device that was stored here is removed.
+    pub(crate) found_removal: bool,
+}
+
+impl TapePrecommitReplay {
+    /// Has the page look again when a run ends that found a removal, whatever its result.
+    pub(crate) fn tell_of_removal(&self, effects: &mut Vec<HostEffect>) {
+        if self.found_removal {
+            push_invalidation_effect(effects, &["runtime"]);
+        }
+    }
 }
 
 /// Restores all pre-committed tables inside a tape-replay savepoint to the
@@ -89,17 +101,32 @@ pub(crate) fn restore_precommit_for_replay<S: StoragePort + ?Sized>(
 
 /// Cleans up pre-committed candidate keys when a workflow ends without
 /// succeeding and every mutating commit step received a clear `4xx` refusal.
+/// A removal that the workflow found stays.
 pub(crate) fn cleanup_refused_precommit<S: StoragePort + ?Sized>(
     storage: &mut S,
     replay: &TapePrecommitReplay,
     completed: &[RecordedHttpStep],
 ) -> Result<bool, SyncError> {
-    if let Some(enrollment) = replay.device_enrollment.as_deref() {
-        return enroll_precommit::erase_refused_pending_enrollment_if_clear(
-            storage, enrollment, completed,
-        );
-    }
-    Ok(false)
+    let Some(enrollment) = replay.device_enrollment.as_deref() else {
+        return Ok(false);
+    };
+    enroll_precommit::erase_refused_pending_enrollment_if_clear(
+        storage,
+        enrollment,
+        replay.found_removal,
+        completed,
+    )
+}
+
+/// Cleans up after a run that ends without a result of its own.
+pub(crate) fn clean_up_unfinished_run<H: EngineHostCallbacks>(
+    host: &H,
+    run: &TapeRun,
+    effects: &mut Vec<HostEffect>,
+) {
+    let mut storage = HostStoragePort::new(host);
+    let _ = cleanup_refused_precommit(&mut storage, &run.precommit_replay, &run.completed);
+    run.precommit_replay.tell_of_removal(effects);
 }
 
 /// Durable row a step has written inside its savepoint, to be kept when its
