@@ -56,18 +56,26 @@ test("a favorite note follows the write queue once the database is open", async 
     },
   } as unknown as ContainerDocumentQueries;
   const input = { documentQueries, domainScope: createDomainScope() };
+  const closed: Parameters<typeof useEngineFavorites>[0] = {
+    ...input,
+    dbStatus: "idle",
+    engineSlice,
+  };
   try {
-    const hook = renderHook(useEngineFavorites, {
-      initialProps: {
-        ...input,
-        dbStatus: "opening",
-        engineSlice,
-      } as Parameters<typeof useEngineFavorites>[0],
-    });
+    const hook = renderHook(useEngineFavorites, { initialProps: closed });
     const status = () =>
       hook.result.current?.documentsByLocalId.get(REFUSED.localId)?.syncState
         .status;
     expect(status()).toBe("synced");
+    expect(reads).toBe(0);
+
+    // Without notes there is nothing to read the queue for.
+    const noNotes = {
+      ...engineSlice,
+      state: { containers: [], documents: [] },
+    };
+    hook.rerender({ ...input, dbStatus: "ready", engineSlice: noNotes });
+    await Bun.sleep(20);
     expect(reads).toBe(0);
 
     hook.rerender({ ...input, dbStatus: "ready", engineSlice });

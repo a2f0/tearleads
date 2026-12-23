@@ -27,8 +27,8 @@ function mapFavoriteContainers(
         node.id,
         {
           ...node,
-          createdAt: summary?.serverCreatedAt ?? node.createdAt,
-          updatedAt: summary?.serverUpdatedAt ?? node.updatedAt,
+          createdAt: summary?.serverCreatedAt ?? node.createdAt ?? null,
+          updatedAt: summary?.serverUpdatedAt ?? node.updatedAt ?? null,
         },
       ];
     }),

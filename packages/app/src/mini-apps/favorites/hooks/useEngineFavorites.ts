@@ -10,8 +10,9 @@ import { projectFavoritesEngineSlice } from "./projectFavoritesEngineSlice";
 
 /**
  * What the engine says of the favorites, or null without an engine. The notes'
- * unsent work comes from the write queue that the Sync Status tray app keeps
- * read for the scope, so it costs no scan of its own.
+ * unsent work comes from the scope's shared write queue, which the Sync Status
+ * tray app reads too. The user can turn that app off, so the queue is watched
+ * here only while there are notes to show.
  */
 export function useEngineFavorites(input: {
   readonly dbStatus: RuntimeSnapshot["infra"]["dbStatus"];
@@ -24,9 +25,10 @@ export function useEngineFavorites(input: {
     () => projectFavoritesEngineSlice(engineSlice),
     [engineSlice],
   );
+  const hasNotes = (projected?.documentsByLocalId.size ?? 0) > 0;
   const queue = useQueueRead(
     getOrCreatePendingWriteQueueStore(domainScope),
-    projected && dbStatus === "ready" ? documentQueries : null,
+    hasNotes && dbStatus === "ready" ? documentQueries : null,
   );
   return useMemo(
     () =>

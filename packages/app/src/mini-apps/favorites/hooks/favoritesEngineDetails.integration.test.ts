@@ -127,6 +127,7 @@ test("refused folders are blocked, and each note has the state of its own page",
     const own = await Promise.all(
       noteIds.map(async (id) => {
         const state = await queries.loadDocumentSyncState(id);
+        if (!state) throw new Error(`No sync state for ${id}`);
         return [id, state.status, state.refusalCode];
       }),
     );
