@@ -14,6 +14,7 @@ import {
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
+import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
 
 function mapTwoFactorWorkflowError(error: unknown): never {
   if (error instanceof EngineRemoteWorkflowError) {
@@ -48,6 +49,12 @@ function parseTwoFactorStatus(
 export interface EngineTwoFactorSetupResult {
   readonly setup: TwoFactorSetup;
   readonly setupChallenge: string;
+}
+
+/** What signs the engine in before a read that may come before sync has started. */
+interface EngineReadSignIn {
+  readonly apiBaseUrl: string | undefined;
+  readonly tearleads: Tearleads;
 }
 
 interface TwoFactorStatusCacheEntry {
@@ -104,9 +111,15 @@ export function subscribeEngineTwoFactorStatus(
   };
 }
 
+/**
+ * Reads the status once per engine and session token. The rest is as for
+ * `getEngineTwoFactorStatus`. A refusal is not kept, nor is an answer that a
+ * later token or a change to two-factor has overtaken.
+ */
 export function getCachedEngineTwoFactorStatus(
   client: EngineClient,
   authToken: string,
+  signIn?: EngineReadSignIn,
 ): Promise<TwoFactorStatus> {
   const entry = getTwoFactorCacheEntry(client);
   if (entry.authToken !== authToken) {
@@ -116,9 +129,9 @@ export function getCachedEngineTwoFactorStatus(
   }
   if (entry.status) return Promise.resolve(entry.status);
   if (entry.pending) return entry.pending;
-  const req = getEngineTwoFactorStatus(client).then(
+  const req = getEngineTwoFactorStatus(client, signIn).then(
     (status) => {
-      if (entry.authToken === authToken) {
+      if (entry.pending === req) {
         entry.status = status;
         entry.pending = undefined;
         for (const listener of Array.from(entry.listeners)) listener();
@@ -134,10 +147,22 @@ export function getCachedEngineTwoFactorStatus(
   return req;
 }
 
+/**
+ * With `signIn`, signs the engine in first, for a caller that may ask before sync
+ * has started: the engine refuses the read until then.
+ */
 export async function getEngineTwoFactorStatus(
   client: EngineClient,
+  signIn?: EngineReadSignIn,
 ): Promise<TwoFactorStatus> {
   try {
+    if (signIn) {
+      await ensureAuthenticatedEngineSyncSession(
+        client,
+        signIn.apiBaseUrl,
+        signIn.tearleads,
+      );
+    }
     const data = await runEngineRemoteAuthWorkflow(client, {
       operation: "twoFactorStatus",
     });

@@ -60,7 +60,7 @@ function isAccountSuspended(error: unknown): boolean {
 }
 
 /**
- * Human-facing reason for a failed authentication attempt. Three causes are
+ * Human-facing reason for a failed authentication attempt. Four causes are
  * worth calling out on their own. A suspended account cannot sign in until the
  * suspension is lifted, so retrying will not help. A server that answered this
  * identity with a different account is an integrity refusal, never a

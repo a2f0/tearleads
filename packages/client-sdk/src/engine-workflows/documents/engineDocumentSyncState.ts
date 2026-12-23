@@ -1,5 +1,8 @@
 import type { ContainerDocumentQueries } from "../../client";
-import { classifySyncRefusalCode } from "../../data/sync/syncAttention";
+import {
+  classifySyncRefusalCode,
+  type SyncRefusalCode,
+} from "../../data/sync/syncAttention";
 import type { EngineClient } from "../../engine";
 import {
   type ContainerDocumentObjectSyncState,
@@ -22,6 +25,38 @@ type LoadDocumentSummary = (
   readonly containerId: string | null;
   readonly documentId: string | null;
 } | null>;
+
+interface StoredRefusal {
+  readonly lastError: string | null;
+  readonly refusalCode: SyncRefusalCode | null;
+}
+
+export function storedRefusal(
+  code: string | null | undefined,
+  lastError?: string | null,
+): StoredRefusal {
+  return {
+    lastError: lastError ?? null,
+    refusalCode: parseSyncRefusalCode(code),
+  };
+}
+
+/**
+ * The refusal that is shown, with the error of that same reason. An error that
+ * belongs to another reason is left out.
+ */
+export function leadingRefusal(
+  ...refusals: ReadonlyArray<StoredRefusal>
+): StoredRefusal {
+  const refusalCode = leadingRefusalCode(
+    ...refusals.map((refusal) => refusal.refusalCode),
+  );
+  const named = refusals.find(
+    (refusal) =>
+      refusal.refusalCode === refusalCode && refusal.lastError !== null,
+  );
+  return { lastError: named?.lastError ?? null, refusalCode };
+}
 
 async function loadRefusedMoveState(
   client: EngineClient,
@@ -104,18 +139,17 @@ export async function loadEngineDocumentSyncState(
       loadSummary,
     );
   }
-  const refusalCode = leadingRefusalCode(
-    heldPlace !== undefined ? "folder_place_changed" : null,
-    parseSyncRefusalCode(
-      update?.syncFailureCode ?? attachments[0]?.syncFailureCode,
-    ),
-    refused?.code ?? null,
+  const { lastError, refusalCode } = leadingRefusal(
+    storedRefusal(heldPlace !== undefined ? "folder_place_changed" : null),
+    storedRefusal(update?.syncFailureCode, update?.syncFailureMessage),
+    storedRefusal(attachments[0]?.syncFailureCode),
+    storedRefusal(refused?.code, refused?.intent.lastError),
   );
   return {
     category:
       refusalCode !== null ? classifySyncRefusalCode(refusalCode) : null,
     ...(heldPlace !== undefined ? { heldPlace } : {}),
-    lastError: update?.syncFailureMessage ?? refused?.intent.lastError ?? null,
+    lastError,
     pendingAttachmentBytes: attachments.reduce(
       (sum, att) => sum + att.byteLength,
       0,

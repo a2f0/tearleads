@@ -7,14 +7,20 @@ use super::*;
 use crate::commands::dispatch_engine_command_with_state;
 use crate::test_host::FaultySqlHost;
 use crate::tests_remote_pairing_fixtures::{answer_request, start_sync};
+use crate::tests_remote_unanswered_recovery::read_rotation_marker;
 use crate::tests_remote_unanswered_rotation::Request;
 
 impl Install {
-    /// Starts a recovery, which reads that the device was removed, and stops as it asks
-    /// for the user's keys.
+    /// Starts a recovery, which reads that the device was removed.
     fn find_removal(&mut self, server: &mut MockAuthServer) -> (Value, Request) {
+        let started = start_recovery(&self.host, &mut self.state, false);
+        self.read_list(server, started)
+    }
+
+    /// Goes on with a recovery until it has read the devices and asks for the user's keys.
+    fn read_list(&mut self, server: &mut MockAuthServer, started: Value) -> (Value, Request) {
         let Self { host, state, .. } = self;
-        let mut status = start_recovery(host, state, false);
+        let mut status = started;
         for _ in 0..8 {
             let request = pending(&status).expect("a request");
             if request.url.ends_with("/auth/device-state/keys") {
@@ -34,6 +40,30 @@ impl Install {
     }
 }
 
+/// The first try of a recovery adds a device whose enrollment had no answer. The server
+/// takes that one after all, and a phone removes it. Returns what starts the second try.
+fn removed_after_the_first_try(
+    remove_others: bool,
+) -> (MockAuthServer, RootKeys, Install, Value, String) {
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let keys = phrase_root_keys();
+    let mut phone = Install::from(enroll_root(&mut server, &keys));
+    let mut install = Install::from(signed_in_install(&mut server, &keys));
+    let Install { host, state, .. } = &mut install;
+    let started = start_enroll(host, state, &keys);
+    let (at_put, late) = advance_to_device_state_put(host, state, &mut server, started, false);
+    let _ = deliver_network_drop(host, state, late.id);
+    let device_id = enrollment(host).device_id;
+
+    let started = start_recovery(host, state, remove_others);
+    let (_, put) = advance_to_device_state_put(host, state, &mut server, started, false);
+    assert_eq!(serve_request(&mut server, &at_put, late.id).0, 200);
+    let (_, removed) = phone.ask(&mut server, &keys, no_root_key, "removeDevice", &device_id);
+    assert_eq!(removed["ok"], true, "{removed}");
+    let conflict = install.deliver_conflict(&put);
+    (server, keys, install, conflict, device_id)
+}
+
 /// By the second try, the keys of the next device have taken the place of the old ones.
 #[test]
 fn a_recovery_keeps_a_removal_from_between_two_tries() {
@@ -50,26 +80,10 @@ fn a_recovery_keeps_a_removal_from_between_two_tries() {
     expect_stopped(&mut install, &keys, &device_id);
 }
 
-/// The first try adds a device whose enrollment had no answer. The server takes that one
-/// after all, and a phone removes it. The recovery goes on with new keys.
+/// The recovery goes on with new keys.
 #[test]
 fn a_recovery_keeps_the_removal_of_a_device_that_it_tried_to_add() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = phrase_root_keys();
-    let mut phone = Install::from(enroll_root(&mut server, &keys));
-    let mut install = Install::from(signed_in_install(&mut server, &keys));
-    let Install { host, state, .. } = &mut install;
-    let started = start_enroll(host, state, &keys);
-    let (at_put, late) = advance_to_device_state_put(host, state, &mut server, started, false);
-    let _ = deliver_network_drop(host, state, late.id);
-    let device_id = enrollment(host).device_id;
-
-    let started = start_recovery(host, state, false);
-    let (_, put) = advance_to_device_state_put(host, state, &mut server, started, false);
-    assert_eq!(serve_request(&mut server, &at_put, late.id).0, 200);
-    let (_, removed) = phone.ask(&mut server, &keys, no_root_key, "removeDevice", &device_id);
-    assert_eq!(removed["ok"], true, "{removed}");
-    let conflict = install.deliver_conflict(&put);
+    let (mut server, _, mut install, conflict, device_id) = removed_after_the_first_try(false);
     refuse(&mut install, &mut server, conflict, FORBIDDEN);
     expect_removed(&install, &device_id);
 }
@@ -90,15 +104,40 @@ fn a_refused_recovery_does_not_write_the_removed_keys_first() {
 }
 
 /// Nothing tells the app that it is closed, so the removal has to be stored by then.
+fn expect_remembered_after_close(mut install: Install, keys: &RootKeys, device_id: &str) {
+    install.state = WasmEngineState::new();
+    let Install { host, state, .. } = &mut install;
+    start_sync(host, state, TEST_USER_ID, device_id, true);
+    expect_removed(&install, device_id);
+    expect_no_live_sync(&mut install, keys);
+}
+
 #[test]
 fn an_app_that_closes_during_a_recovery_remembers_the_removal() {
     let (mut server, keys, mut install, device_id) = removed_live_install();
     let _ = install.find_removal(&mut server);
-    install.state = WasmEngineState::new();
+    expect_remembered_after_close(install, &keys, &device_id);
+}
+
+/// Until the second try sends its new keys, the old ones are the ones in the store.
+#[test]
+fn an_app_that_closes_during_the_second_try_remembers_the_removal() {
+    let (mut server, keys, mut install, conflict, device_id) = removed_after_the_first_try(false);
+    let _ = install.read_list(&mut server, conflict);
+    expect_remembered_after_close(install, &keys, &device_id);
+}
+
+/// Nobody was removed by it, so the user's groups need no new keys.
+#[test]
+fn a_recovery_that_fails_at_the_second_try_asks_for_no_rotation() {
+    let (mut server, _, mut install, conflict, device_id) = removed_after_the_first_try(true);
     let Install { host, state, .. } = &mut install;
-    start_sync(host, state, TEST_USER_ID, &device_id, true);
+    assert!(read_rotation_marker(host).is_some());
+    server.key_answer = Some((503, json!({ "error": "unavailable" })));
+    let failed = drive_workflow(host, state, &mut server, conflict);
+    assert_eq!(failed["lastWorkflowResult"]["status"], 503, "{failed}");
+    assert_eq!(read_rotation_marker(host), None);
     expect_removed(&install, &device_id);
-    expect_no_live_sync(&mut install, &keys);
 }
 
 /// The answer comes for a user who is not signed in any more, so nothing is done with it.

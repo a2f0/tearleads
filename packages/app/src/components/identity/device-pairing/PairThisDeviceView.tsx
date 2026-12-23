@@ -17,6 +17,7 @@ import {
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../mini-app/MiniAppLayout";
+import { IdentityLinkSignIn } from "../IdentityLinkSignIn";
 import { TwoFactorSignInForm } from "../TwoFactorSignInForm";
 import { usePairingCountdown } from "./pairingCountdown";
 import type {
@@ -216,6 +217,33 @@ function AwaitingApprovalSection({
   );
 }
 
+function StillRegisteredView({
+  cancelLabel,
+  onBack,
+  onPairAnyAccount,
+}: {
+  readonly cancelLabel: string;
+  readonly onBack: () => void;
+  readonly onPairAnyAccount: () => void;
+}) {
+  return (
+    <MiniAppStatePanel
+      description="This device is still registered with its account, so it needs no pairing. Sign in instead."
+      title="No pairing needed"
+    >
+      <MiniAppToolbar wrap>
+        <IdentityLinkSignIn />
+        <MiniAppButton onClick={onPairAnyAccount} type="button" variant="ghost">
+          Pair with another account
+        </MiniAppButton>
+        <MiniAppButton onClick={onBack} type="button" variant="ghost">
+          {cancelLabel}
+        </MiniAppButton>
+      </MiniAppToolbar>
+    </MiniAppStatePanel>
+  );
+}
+
 export function PairThisDeviceView({
   accountSwitchNotice,
   alreadySignedInSameAccount = false,
@@ -225,6 +253,7 @@ export function PairThisDeviceView({
   onBack,
   onConfirmApproval,
   onCopy,
+  onPairAnyAccount,
   onRetry,
   onSubmitTwoFactor,
   state,
@@ -237,6 +266,7 @@ export function PairThisDeviceView({
   readonly onBack: () => void;
   readonly onConfirmApproval: () => void;
   readonly onCopy: () => void;
+  readonly onPairAnyAccount: () => void;
   readonly onRetry: () => void;
   readonly onSubmitTwoFactor: (
     twoFactor: SessionTwoFactorCode,
@@ -319,6 +349,14 @@ export function PairThisDeviceView({
             </MiniAppButton>
           </MiniAppToolbar>
         </MiniAppStatePanel>
+      );
+    case "still-registered":
+      return (
+        <StillRegisteredView
+          cancelLabel={cancelLabel}
+          onBack={onBack}
+          onPairAnyAccount={onPairAnyAccount}
+        />
       );
     case "paired":
       return null;

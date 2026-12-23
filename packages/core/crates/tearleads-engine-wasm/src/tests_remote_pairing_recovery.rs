@@ -99,15 +99,14 @@ pub(super) fn start_inspected_pairing(
     pair_id
 }
 
-/// Pairs the install `init_host`, which may have had a device before.
-pub(super) fn pair_device(
-    init_host: &NativeCallbackHost,
-    init_state: &mut WasmEngineState,
-    approver_host: &NativeCallbackHost,
-    approver_state: &mut WasmEngineState,
+/// Pairs the first install up to where it knows that the second one has approved. Returns
+/// the id of the pairing.
+pub(super) fn approve_pairing(
+    (init_host, init_state): (&NativeCallbackHost, &mut WasmEngineState),
+    (approver_host, approver_state): (&NativeCallbackHost, &mut WasmEngineState),
     server: &mut MockAuthServer,
     spec: &PairingApprovalSpec<'_>,
-) {
+) -> String {
     let pair_id =
         start_inspected_pairing(init_host, init_state, approver_host, approver_state, server);
     let app_raw = call_ok(
@@ -135,7 +134,24 @@ pub(super) fn pair_device(
     );
     let polled = drive_workflow(init_host, init_state, server, poll_raw);
     assert_eq!(polled["lastWorkflowResult"]["data"]["status"], "approved");
+    pair_id
+}
 
+/// Pairs the install `init_host`, which may have had a device before.
+pub(super) fn pair_device(
+    init_host: &NativeCallbackHost,
+    init_state: &mut WasmEngineState,
+    approver_host: &NativeCallbackHost,
+    approver_state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    spec: &PairingApprovalSpec<'_>,
+) {
+    let pair_id = approve_pairing(
+        (init_host, &mut *init_state),
+        (approver_host, approver_state),
+        server,
+        spec,
+    );
     let missing_ct = call_raw(
         init_host,
         init_state,

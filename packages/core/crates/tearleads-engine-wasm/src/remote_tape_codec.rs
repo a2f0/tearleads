@@ -53,6 +53,10 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "error": err.to_string(),
             "errorCode": "false_group_policy",
         },
+        SyncError::FolderKeyNotRenewed { .. } => json_obj! {
+            "error": err.to_string(),
+            "errorCode": "folder_key_not_renewed",
+        },
         other => json_obj! { "error": other.to_string() },
     };
     if server_may_have_committed && let Some(map) = payload.as_object_mut() {

@@ -296,6 +296,7 @@ impl WasmSyncRuntime {
             pinned_projections,
             precommit_replay: crate::commands_remote_rotation_marker::TapePrecommitReplay::default(
             ),
+            has_recorded_refusal: false,
         };
         match self.run_workflow_step(host, &mut run) {
             RemoteStepOutcome::Yield(request) => {

@@ -12,8 +12,10 @@ export type PairThisDeviceCopyStatus =
 
 const COPY_IDLE: PairThisDeviceCopyStatus = { status: "idle" };
 
-export type PairThisDeviceState =
+type PairThisDeviceStep =
   | { readonly request: symbol; readonly status: "starting" }
+  /** The server knows this install's device, so it signs in instead. */
+  | { readonly status: "still-registered" }
   | {
       readonly copyStatus: PairThisDeviceCopyStatus;
       readonly pairing: StartedDevicePairing;
@@ -50,8 +52,18 @@ export type PairThisDeviceState =
       readonly status: "error";
     };
 
+export type PairThisDeviceState = PairThisDeviceStep & {
+  /** Pairs with whatever account approves, though this install has its own. */
+  readonly anyAccount?: boolean | undefined;
+};
+
 export type PairThisDeviceEvent =
-  | { readonly request: symbol; readonly type: "start" }
+  | {
+      readonly anyAccount?: boolean | undefined;
+      readonly request: symbol;
+      readonly type: "start";
+    }
+  | { readonly request: symbol; readonly type: "still-registered" }
   | {
       readonly pairing: StartedDevicePairing;
       readonly request: symbol;
@@ -279,13 +291,21 @@ function transitionAwaitingEvent(
   }
 }
 
-export function transitionPairThisDevice(
+function transitionStep(
   state: PairThisDeviceState,
   event: PairThisDeviceEvent,
 ): PairThisDeviceState {
   switch (event.type) {
     case "start":
-      return { request: event.request, status: "starting" };
+      return {
+        ...(event.anyAccount ? { anyAccount: true } : {}),
+        request: event.request,
+        status: "starting",
+      };
+    case "still-registered":
+      return isMatchingRequest(state, "starting", event.request)
+        ? { status: "still-registered" }
+        : state;
     case "started":
       return isMatchingRequest(state, "starting", event.request)
         ? {
@@ -312,4 +332,15 @@ export function transitionPairThisDevice(
     case "complete-failed":
       return transitionCompletionEvent(state, event);
   }
+}
+
+/** The choice of another account holds for the whole pairing, also for a new code. */
+export function transitionPairThisDevice(
+  state: PairThisDeviceState,
+  event: PairThisDeviceEvent,
+): PairThisDeviceState {
+  const next = transitionStep(state, event);
+  return state.anyAccount && next !== state
+    ? { ...next, anyAccount: true }
+    : next;
 }

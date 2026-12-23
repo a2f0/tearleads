@@ -62,6 +62,14 @@ pub(crate) struct DeviceEnrollmentReplayState {
     put_step_indices: Vec<usize>,
 }
 
+impl DeviceEnrollmentReplayState {
+    /// Whether the keys that were stored last are still those of the device from before.
+    pub(crate) fn keeps_prior_device(&self) -> bool {
+        let prior = self.prior_enrollment.as_ref();
+        prior.is_some_and(|row| row.device_id == self.precommitted_device_id)
+    }
+}
+
 impl Drop for DeviceEnrollmentReplayState {
     fn drop(&mut self) {
         if let Some(prior) = &mut self.prior_enrollment {
@@ -200,6 +208,7 @@ pub(crate) fn keep_pending_device_enrollment<S: StoragePort + ?Sized>(
 pub(crate) fn restore_enrollment_for_replay<S: StoragePort + ?Sized>(
     tx: &mut S,
     replay: &DeviceEnrollmentReplayState,
+    found_removal: bool,
 ) -> Result<(), SyncError> {
     let _ = restore_precommitted_user_device_enrollment(
         tx,
@@ -207,6 +216,7 @@ pub(crate) fn restore_enrollment_for_replay<S: StoragePort + ?Sized>(
         &replay.user_id,
         &replay.precommitted_device_id,
         replay.prior_enrollment.as_ref(),
+        found_removal,
     )?;
     if replay.wrote_rotation_marker {
         restore_pending_personal_org_rotation(
@@ -258,7 +268,6 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
     let given_up = replay.prior_enrollment.as_ref().filter(|prev| {
         found_removal
             || prev.status == DeviceEnrollmentStatus::Pending
-                && prev.device_id == replay.precommitted_device_id
                 && replay.adds_pending_device
                 && latest_non_conflict_refusal
                     .is_some_and(|resp| prev.chain_version == 0 || !spares_the_device(resp))
@@ -279,6 +288,7 @@ pub(crate) fn erase_refused_pending_enrollment_if_clear<S: StoragePort + ?Sized>
             &replay.user_id,
             &replay.precommitted_device_id,
             refusal_target,
+            found_removal,
         )?;
         if erased && replay.wrote_rotation_marker {
             restore_pending_personal_org_rotation(

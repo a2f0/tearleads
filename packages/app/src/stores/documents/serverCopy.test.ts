@@ -42,7 +42,7 @@ test("two server copies differ in their document and their version", () => {
   }
 });
 
-test("an opened document without an id was never sent", () => {
+test("the server has no copy of an opened document without an id", () => {
   expect(
     serverCopyOf({ ...SYNCED, documentId: null, hasPendingLocalWrites: true }),
   ).toEqual({ status: "none" });

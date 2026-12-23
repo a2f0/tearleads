@@ -76,6 +76,8 @@ pub(crate) enum AuthWorkflowSpec {
     Logout,
     StartDevicePairing {
         descriptor: Option<UserDeviceDescriptor>,
+        /// The account of the page. Its device here has to be unknown to the server.
+        user_id: Option<String>,
     },
     PollDevicePairingStatus {
         pairing_id: String,

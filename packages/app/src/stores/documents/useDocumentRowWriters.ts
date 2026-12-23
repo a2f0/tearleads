@@ -28,7 +28,8 @@ const NO_SEGMENTS: AttributionSegments = [];
  * Who wrote a row or a cell, as far as signatures show it.
  *
  * - `proven`: the server-verified signed uploader, which is not proof of the
- *   original authorship; or the reader, in a document that was never sent.
+ *   original authorship; or the reader, while the server has no copy of the
+ *   document and the row names them.
  * - `unknown`: not known yet. The signatures are not read (offline, signed out,
  *   loading, truncated), or changes are still on their way to or from the server.
  * - `unproven`: the server has the whole document and its signatures were read
@@ -124,8 +125,8 @@ export function createRowWriterResolver(
 
 // The server has no signatures for a document that it does not have, and this
 // account signs all of it when it is sent. Until then a row that names this
-// account is its own. Any other name, and a row written signed out (""), stays
-// unknown.
+// account counts as its own, also if another writer put the name there before a
+// remote reset. Any other name, and a row written signed out (""), stays unknown.
 export function createUnsentRowWriterResolver(
   currentAuthorId: string | null,
 ): RowWriterResolver {

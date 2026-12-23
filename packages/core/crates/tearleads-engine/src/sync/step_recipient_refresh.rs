@@ -105,6 +105,23 @@ impl OutdatedRecipients {
         Ok(outdated)
     }
 
+    /// Everybody whom the verified folder of `projection` is shared with directly.
+    pub(super) fn people_of(projection: &Value) -> Self {
+        let mut everybody = Self::default();
+        for id in direct_grants(projection, "user").filter(|id| !id.is_empty()) {
+            let named = named_devices(projection, id).map(str::to_owned);
+            everybody.add_person(id, Vec::from_iter(named));
+        }
+        everybody
+    }
+
+    fn add_person(&mut self, id: &str, named: Vec<String>) {
+        self.users.push(id.to_owned());
+        if let Some(states) = self.named_states.get_or_insert_default(id) {
+            states.extend(named);
+        }
+    }
+
     /// Adds the people whom the container of `projection` is shared with directly, if the
     /// executor holds no state of them or an older one than it has verified, or if it has
     /// not seen the devices that the container names. The container has to be verified.
@@ -123,10 +140,7 @@ impl OutdatedRecipients {
                     || have_had(exec.trusted_chain_histories(), id, &named)
             };
             if !is_current || !is_theirs() {
-                self.users.push(id.to_owned());
-                if let Some(states) = self.named_states.get_or_insert_default(id) {
-                    states.extend(named);
-                }
+                self.add_person(id, named);
             }
         }
     }

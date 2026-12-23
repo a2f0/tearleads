@@ -46,7 +46,7 @@ fn recovery_env(seed: u64) -> (MockAuthServer, NativeCallbackHost, WasmEngineSta
     (server, host, state)
 }
 
-fn read_rotation_marker(host: &NativeCallbackHost) -> Option<i64> {
+pub(crate) fn read_rotation_marker(host: &NativeCallbackHost) -> Option<i64> {
     let mut storage = HostStoragePort::new(host);
     get_pending_personal_org_rotation(&mut storage, ENROLL_ORIGIN, TEST_USER_ID).unwrap()
 }

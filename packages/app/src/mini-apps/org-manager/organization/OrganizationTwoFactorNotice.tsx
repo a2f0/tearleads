@@ -11,6 +11,8 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useIsIdentityEngineOpening } from "../../../providers/engine/useIsIdentityEngineOpening";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
@@ -24,7 +26,11 @@ interface EngineTwoFactorScope {
 
 type EngineTwoFactorRequiredState =
   | { readonly scope: null; readonly status: "idle" }
-  | { readonly scope: EngineTwoFactorScope; readonly status: "loading" }
+  | {
+      readonly request: symbol;
+      readonly scope: EngineTwoFactorScope;
+      readonly status: "loading";
+    }
   | {
       readonly requiredOrgIds: readonly string[];
       readonly scope: EngineTwoFactorScope;
@@ -34,13 +40,17 @@ type EngineTwoFactorRequiredState =
 
 type EngineTwoFactorRequiredEvent =
   | { readonly type: "reset" }
-  | { readonly scope: EngineTwoFactorScope; readonly type: "started" }
+  | {
+      readonly request: symbol;
+      readonly scope: EngineTwoFactorScope;
+      readonly type: "started";
+    }
   | {
       readonly requiredOrgIds: readonly string[];
       readonly scope: EngineTwoFactorScope;
       readonly type: "loaded";
     }
-  | { readonly scope: EngineTwoFactorScope; readonly type: "failed" };
+  | { readonly request: symbol; readonly type: "failed" };
 
 const INITIAL_ENGINE_TWO_FACTOR_STATE: EngineTwoFactorRequiredState = {
   scope: null,
@@ -66,7 +76,11 @@ function transitionEngineTwoFactorRequired(
     case "reset":
       return state.status === "idle" ? state : INITIAL_ENGINE_TWO_FACTOR_STATE;
     case "started":
-      return { scope: event.scope, status: "loading" };
+      return {
+        request: event.request,
+        scope: event.scope,
+        status: "loading",
+      };
     case "loaded":
       return sameScope(state.scope, event.scope)
         ? {
@@ -76,8 +90,9 @@ function transitionEngineTwoFactorRequired(
           }
         : state;
     case "failed":
-      return sameScope(state.scope, event.scope)
-        ? { scope: event.scope, status: "failed" }
+      // A newer answer or read may have replaced the one that failed.
+      return state.status === "loading" && state.request === event.request
+        ? { scope: state.scope, status: "failed" }
         : state;
   }
 }
@@ -93,6 +108,8 @@ function useOrganizationTwoFactorRequired(
 ): boolean {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const engineOpening = useIsIdentityEngineOpening();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const { logError } = useLog();
   const status = useTearleadsStoreSnapshot(tearleads.twoFactor);
   const { authToken } = useTearleadsStoreSnapshot(tearleads.session);
@@ -118,22 +135,18 @@ function useOrganizationTwoFactorRequired(
         });
         return;
       }
-      dispatch({ scope, type: "started" });
-      void getCachedEngineTwoFactorStatus(engineClient, authToken)
-        .then((next) => {
-          if (active) {
-            dispatch({
-              requiredOrgIds: next.requiredByOrganizationIds,
-              scope,
-              type: "loaded",
-            });
-          }
-        })
-        .catch((error: unknown) => {
-          if (!active) return;
-          logError("Failed to load two-factor status", error);
-          dispatch({ scope, type: "failed" });
-        });
+      const request = Symbol("two-factor status");
+      dispatch({ request, scope, type: "started" });
+      // The answer arrives through the subscription, unless a newer one has
+      // overtaken it.
+      getCachedEngineTwoFactorStatus(engineClient, authToken, {
+        apiBaseUrl,
+        tearleads,
+      }).catch((error: unknown) => {
+        if (!active) return;
+        logError("Failed to load two-factor status", error);
+        dispatch({ request, type: "failed" });
+      });
     };
     const unsubscribe = subscribeEngineTwoFactorStatus(
       engineClient,
@@ -144,16 +157,30 @@ function useOrganizationTwoFactorRequired(
       active = false;
       unsubscribe();
     };
-  }, [authToken, engineClient, logError, signedIn]);
+  }, [apiBaseUrl, authToken, engineClient, logError, signedIn, tearleads]);
 
   useEffect(() => {
-    if (engineClient || !signedIn || !authToken || status !== null) {
+    if (
+      engineClient ||
+      engineOpening ||
+      !signedIn ||
+      !authToken ||
+      status !== null
+    ) {
       return;
     }
     tearleads.twoFactor.status().catch((error: unknown) => {
       logError("Failed to load two-factor status", error);
     });
-  }, [authToken, engineClient, logError, signedIn, status, tearleads]);
+  }, [
+    authToken,
+    engineClient,
+    engineOpening,
+    logError,
+    signedIn,
+    status,
+    tearleads,
+  ]);
 
   if (engineClient) {
     if (

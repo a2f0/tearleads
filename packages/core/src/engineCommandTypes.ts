@@ -92,6 +92,7 @@ export interface EngineOrgDirectoryUserSummary {
   readonly disabledByUserId: string | null;
   readonly leaveRequest: string | null;
   readonly twoFactorRequired: boolean;
+  readonly createdAt: string;
 }
 
 export interface EngineOrgGroupSummary {
@@ -105,6 +106,7 @@ export interface EngineOrgGroupSummary {
   readonly keyFingerprint: string | null;
   readonly memberCount: number | null;
   readonly membersStateHash: string | null;
+  readonly createdAt: string;
 }
 
 export interface EngineOrgGroupMemberSummary {
@@ -124,7 +126,11 @@ export interface EngineOrgContainerGrantSummary {
   readonly depth: number;
   readonly isBuiltin: boolean;
   readonly parentId: string | null;
+  readonly createdAt: string;
   readonly updatedAt: string;
+  readonly metadataAccessEpoch: number;
+  readonly metadataAccessStateHash: string;
+  readonly metadataDocumentId: string | null;
 }
 
 export interface EngineOrgDataUsageCategoryBreakdown {

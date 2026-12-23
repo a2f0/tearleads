@@ -221,6 +221,8 @@ test("pending writes, recovery summary, favorites projection, security incidents
                 localId: "doc-1",
                 newestCreatedAt: "2026-01-01T00:00:00Z",
                 oldestCreatedAt: "2026-01-01T00:00:00Z",
+                organizationId: "org-1",
+                syncFailureAttemptedAt: null,
                 syncFailureCode: null,
                 syncFailureMessage: null,
                 title: "Pending Update Note",

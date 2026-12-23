@@ -274,6 +274,7 @@ function applyAuthCoreAndPairing(
       if (payload.descriptor !== undefined) {
         req.descriptor = encodeRemoteDeviceDescriptor(payload.descriptor);
       }
+      if (payload.userId !== undefined) req.userId = payload.userId;
       return null;
     case "pollDevicePairingStatus":
       setPairingIdOp(

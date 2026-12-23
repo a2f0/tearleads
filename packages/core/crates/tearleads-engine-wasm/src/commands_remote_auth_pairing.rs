@@ -10,7 +10,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::auth::device_pairing::{
     DevicePairingPollOutcome, InitiatorPairingSession, InitiatorPairingState,
     approve_device_pairing, cancel_device_pairing, finish_device_pairing, inspect_device_pairing,
-    poll_device_pairing, start_device_pairing,
+    poll_device_pairing, require_stored_device_unknown, start_device_pairing,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::{SyncError, hex_lower};
@@ -45,6 +45,7 @@ pub(crate) fn parse_pairing_spec(
     match op {
         "startDevicePairing" => Ok(AuthWorkflowSpec::StartDevicePairing {
             descriptor: parse_descriptor(params, "descriptor")?,
+            user_id: opt_str(params, "userId")?.map(str::to_owned),
         }),
         "pollDevicePairingStatus" => Ok(AuthWorkflowSpec::PollDevicePairingStatus {
             pairing_id: req_str(params, "pairingId")?.to_owned(),
@@ -108,7 +109,14 @@ pub(crate) fn execute_device_pairing<H: EngineHostCallbacks>(
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let api_origin = ctx.client.api_origin().to_owned();
     match spec {
-        AuthWorkflowSpec::StartDevicePairing { descriptor } => {
+        AuthWorkflowSpec::StartDevicePairing {
+            descriptor,
+            user_id,
+        } => {
+            if let Some(user_id) = user_id {
+                let http = ctx.client.http_mut();
+                require_stored_device_unknown(ctx.storage, http, &api_origin, user_id)?;
+            }
             exec_start_pairing(&api_origin, ctx, scratch, descriptor.as_ref())
         }
         AuthWorkflowSpec::PollDevicePairingStatus { pairing_id } => {

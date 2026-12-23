@@ -82,7 +82,7 @@ export const AUTO_SIGN_IN_INCOMPLETE_MESSAGE =
 
 /** Also true if the whole account is gone, or the server was set up anew. */
 export const DEVICE_REMOVED_MESSAGE =
-  "This device is no longer registered with your account. It may have been removed. To use it again, restore your recovery key in Identity Manager.";
+  "This device is no longer registered with your account. It may have been removed. To use it again, pair it from a signed-in device, or restore your recovery key in Identity Manager.";
 
 /** What a paired install that cannot sign in with its device key can do. */
 export const DEVICE_KEY_RECOVERY_HINT =

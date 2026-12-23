@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   createEnrollmentTestEngine,
   createRootShell,
@@ -79,10 +79,17 @@ describe("a sign-in with an enrollment that got no answer", () => {
       "two_factor_required",
       401,
     );
+    const logged = spyOn(tearleads, "logError");
     expect(await signIn()).toBe(true);
     expect(engine.signInKeys).toEqual(["root", "device"]);
     expect(tearleads.session.authToken).toBe("tok-1");
     expect(engine.logoutCalls).toBe(0);
+    expect(logged.mock.calls).toMatchObject([
+      [
+        "Failed to sign in as the enrolled device",
+        { errorCode: "two_factor_required" },
+      ],
+    ]);
   });
 
   test("asks for the second factor only once", async () => {

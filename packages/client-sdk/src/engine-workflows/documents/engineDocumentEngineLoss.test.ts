@@ -188,6 +188,7 @@ for (const [fate, commands] of [
         id: "intent-1",
         intentType: "relink",
         lane: "document.placement",
+        lastAttemptedAt: null,
         lastError: "forbidden",
         localId: NOTE,
         sourceContainerId: "c-1",

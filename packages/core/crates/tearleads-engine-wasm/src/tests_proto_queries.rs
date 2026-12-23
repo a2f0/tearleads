@@ -27,6 +27,9 @@ use crate::tests_proto_containers::{TestRes, boot_root, create_child, run_json_c
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_documents::doc_rpc;
 
+#[path = "tests_proto_pending_writes.rs"]
+mod pending_writes;
+
 fn query_rpc(op: &str) -> String {
     format!("tearleads.engine.v1.EngineQueryService/{op}")
 }

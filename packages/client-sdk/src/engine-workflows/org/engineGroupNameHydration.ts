@@ -13,6 +13,7 @@ import {
   nextGroupNameAttempt,
   nextGroupNameState,
   readGroupNames,
+  shownGroupName,
 } from "./engineGroupNameState";
 import {
   resolvePolicyReader,
@@ -87,9 +88,7 @@ function applyCachedGroupNames(
       const cached = hash
         ? cache.get(groupNameCacheKey(group.groupId, hash))
         : undefined;
-      return cached?.status === "opened" && cached.name.length > 0
-        ? { ...group, name: cached.name, nameUnreadable: false }
-        : group;
+      return { ...group, ...shownGroupName(cached) };
     }),
   };
 }

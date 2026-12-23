@@ -37,7 +37,7 @@ export type EngineLoginKeyResolution =
       readonly reason?: "device_removed" | undefined;
     };
 
-async function resolveBoundUserIdStrictly(
+export async function resolveBoundUserIdStrictly(
   client: EngineClient,
   identityTrustDomain: string,
   tearleads: Tearleads,
@@ -222,6 +222,7 @@ export async function runEngineRenewalLogin(input: {
 }): Promise<
   | { readonly data: Readonly<Record<string, unknown>>; readonly ok: true }
   | {
+      readonly error?: unknown;
       readonly ok: false;
       readonly signInRefusal?: "device_removed" | null | undefined;
     }
@@ -246,6 +247,7 @@ export async function runEngineRenewalLogin(input: {
     return data ? { data, ok: true } : { ok: false };
   } catch (error: unknown) {
     return {
+      error,
       ok: false,
       signInRefusal: signInRefusalOf(error, input.keyResolution.mode),
     };
@@ -445,7 +447,10 @@ export async function settleEngineSignIn(input: {
       twoFactorDeviceToken,
     });
     if (own.ok) settled = { ...own.data, twoFactorDeviceToken };
-    else removed = own.signInRefusal === "device_removed";
+    else if (own.signInRefusal === "device_removed") removed = true;
+    else {
+      tearleads.logError("Failed to sign in as the enrolled device", own.error);
+    }
   }
   if (!removed) return { data: settled, ok: true };
   if (input.isCurrent()) {

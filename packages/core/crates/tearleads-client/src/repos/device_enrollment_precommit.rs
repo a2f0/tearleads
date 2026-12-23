@@ -14,7 +14,8 @@ use crate::repos::{RepoError, exec_sql, run_in_savepoint};
 /// Restores `user_device_enrollments` from a pre-committed `Pending` row for
 /// `expected_pending_device_id` back to `prior` (or deletes the row when
 /// `prior` is `None`), leaving any `Enrolled`, `Removed`, or unrelated-device
-/// row untouched.
+/// row untouched. With `found_removal`, the caller itself has marked that device
+/// as `Removed` in the meantime, so such a row is replaced as well.
 ///
 /// # Errors
 /// Returns [`RepoError::InvalidInput`] or [`RepoError::Storage`].
@@ -24,6 +25,7 @@ pub fn restore_precommitted_user_device_enrollment<S: StoragePort + ?Sized>(
     user_id: &str,
     expected_pending_device_id: &str,
     prior: Option<&UserDeviceEnrollment>,
+    found_removal: bool,
 ) -> Result<bool, RepoError> {
     if identity_trust_domain.is_empty()
         || user_id.is_empty()
@@ -57,9 +59,9 @@ pub fn restore_precommitted_user_device_enrollment<S: StoragePort + ?Sized>(
         let Some(current) = get_user_device_enrollment(tx, identity_trust_domain, user_id)? else {
             return Ok(false);
         };
-        if current.status != DeviceEnrollmentStatus::Pending
-            || current.device_id != expected_pending_device_id
-        {
+        let is_own = current.status == DeviceEnrollmentStatus::Pending
+            || found_removal && current.status == DeviceEnrollmentStatus::Removed;
+        if !is_own || current.device_id != expected_pending_device_id {
             return Ok(false);
         }
         match prior {
