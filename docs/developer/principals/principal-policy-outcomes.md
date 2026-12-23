@@ -84,10 +84,9 @@ individual state signatures. Its domain binds the API [identity trust
 domain](../client-sdk/trusted-user-identity.md), organization, actor and signing
 fingerprint. The local SQLite executor owns the journal; a captured
 database/session generation guards every write and dispatch. It requires the
-same signing identity after restart and does not rely on the ephemeral
-history-cache key. Sealing verifies the new journal signature against the
-actor's public key before claiming its lane, so a mismatched signing key pair
-cannot create unreadable work.
+same signing identity after restart. Sealing verifies the new journal signature
+against the actor's public key before claiming its lane, so a mismatched signing
+key pair cannot create unreadable work.
 
 One unresolved request owns each actor/organization lane. A concurrent author
 cannot replace it. Cache resets retain authored work. The runtime resolves it
@@ -105,8 +104,7 @@ Calls sharing an executor and scope serialize submission, recovery and explicit
 abandonment. Recovery waits for an owned dispatch instead of sending it again.
 This in-memory wait does not span separate executors or tabs; durable claims and
 server transaction receipts still protect concurrent transport attempts. The page
-waits [30
-seconds](../../../packages/client-sdk/src/engine-workflows/engineWorkflowDispatch.ts)
+[waits 30 seconds](../../../packages/client-sdk/src/engine-workflows/engineWorkflowDispatch.ts)
 for a submission or a recovery, which no option changes. The engine goes on with
 the request after that, so the change may still be made. Read-only inspection
 can observe an in-flight request without waiting for its acknowledgement. Retry,
@@ -212,11 +210,14 @@ matching receipt before removing the journal row. Group creation also checks the
 exact authored genesis against the returned summary; deletion checks both
 organization and deleted group IDs.
 
-The API's tests replay [compound
+The engine's
+[journal tests](../../../packages/core/crates/tearleads-engine/src/admin_policy_journal_tests.rs)
+answer a request with 503, find the row still saved, send it again and see the row
+go with the receipt. The API's tests replay [compound
 requests](../../../packages/api/src/routes/principals/policyCommitOutcome.test.ts)
 and [group creation and
 deletion](../../../packages/api/src/routes/organizations/groupOperationOutcome.test.ts)
-after later policies have committed. The engine's
+after later policies have committed. Other engine
 [tests](../../../packages/core/crates/tearleads-engine-wasm/src/tests_remote_org_group_unanswered.rs)
 start it again on the stored rows of a change without an answer, and send the
 change again. No test ends an SDK process in the middle of such a request, and

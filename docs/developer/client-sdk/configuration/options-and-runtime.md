@@ -117,9 +117,9 @@ const tearleads = new Tearleads({
   apiBaseUrl, apiRequestMetrics, automaticSessionRenewal,
   blobStore, blobStoreFactory, database, documentProjectors, events,
   identity, identityProvisioning, identityTrustDomain, logger,
-  onSecurityIncident, online, peerScope, principalHistoryKeyProvider,
-  probeApiNetworkFailures, provisionedSystemContainers, requestSignal,
-  streamingDownloads, verificationDeadline,
+  onSecurityIncident, online, peerScope, probeApiNetworkFailures,
+  provisionedSystemContainers, requestSignal, streamingDownloads,
+  thumbnailRenderer, thumbnailsEnabled, verificationDeadline,
 });
 ```
 
@@ -135,11 +135,9 @@ app-owned document type list, and the SDK normalizes and caches the registry.
 `peerScope` gives each pane distinct Loro peer ids (within a pane, each document
 and container uses its own peer id for the signed-in user).
 `provisionedSystemContainers` names app-owned system containers, such as Trash,
-created for every new organization. `principalHistoryKeyProvider` is covered in
-[history recovery](../../principals/principal-history-recovery.md),
-`probeApiNetworkFailures` in
-[API network failures](../../api/api-network-failures.md), and `requestSignal`
-stops
+created for every new organization. `probeApiNetworkFailures` is covered in
+[API network failures](../../api/api-network-failures.md), `thumbnailRenderer` and
+`thumbnailsEnabled` in [thumbnails](../thumbnails.md). `requestSignal` stops
 command work while allowing authenticated remote logout to finish.
 
 HTTP uses `apiBaseUrl` ([SDK hosting](../sdk-hosting.md));
