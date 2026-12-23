@@ -283,7 +283,12 @@ fn a_late_answer_does_not_put_an_older_state_back() {
     groups.directory_hash = added.unwrap().state_hash;
     let _ = groups.commit("removeUserFromGroup", &json!({ "userId": BOB_ID }));
 
-    // As on an install that knows both changes, but never got the first answer.
+    // As on an install that never got the first answer, and has read the newest state from
+    // the server. So it has no copy of the older one to compare a late answer with.
+    run_sql(
+        &groups.host,
+        r#"DELETE FROM "principal_policy_bundles" WHERE is_current = 0;"#,
+    );
     let mut storage = HostStoragePort::new(&groups.host);
     claim_principal_mutation_journal(&mut storage, &unanswered).unwrap();
     let held = |groups: &Groups| {
