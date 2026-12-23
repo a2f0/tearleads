@@ -15,6 +15,7 @@ use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::used_citations_non_empty;
 use super::held_people::HeldPeople;
+use super::projections::deletion::DeletedFolder;
 use super::projections::evict_cited_or_clear;
 use super::projections_citations::UsedHeldCitations;
 use super::step_http::{
@@ -42,7 +43,7 @@ pub(super) enum ProjectionTarget {
     },
     Container(String),
     /// The proof that this folder was deleted.
-    DeletedContainer(String),
+    DeletedContainer(DeletedFolder),
     ContainerBatch {
         primary_id: String,
         extra_ids: Vec<String>,
@@ -144,19 +145,16 @@ impl FetchVerifiedProjectionStep {
         Self::new(ProjectionTarget::Container(container_id.into()))
     }
 
-    /// Verifies `proof`, which the server sent with other folders, that `container_id`
-    /// was deleted. Asks for it again if what this device had of it is not valid.
+    /// Verifies `projection`, the proof that `folder` was deleted, which the server sent with
+    /// other folders. Asks for it again if what this device had of it is not valid.
     #[must_use]
     pub(super) fn deletion(
-        container_id: impl Into<String>,
-        proof: Value,
-        used_citations: UsedHeldCitations,
+        folder: DeletedFolder,
+        projection: Value,
+        used: UsedHeldCitations,
     ) -> Self {
-        let mut step = Self::new(ProjectionTarget::DeletedContainer(container_id.into()));
-        step.phase = ProjectionStepPhase::Answered {
-            projection: proof,
-            used: used_citations,
-        };
+        let mut step = Self::new(ProjectionTarget::DeletedContainer(folder));
+        step.phase = ProjectionStepPhase::Answered { projection, used };
         step
     }
 

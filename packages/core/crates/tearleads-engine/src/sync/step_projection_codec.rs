@@ -13,7 +13,7 @@ use super::group_owners::check_group_owners;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::projection_signers::Signatures;
 use super::projections::INCLUDE_DELETION_PROOFS;
-use super::projections::deletion::extract_deletion;
+use super::projections::deletion::{DeletedFolder, extract_deletion};
 use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, ProjectionBatchFailure,
     UsedHeldCitations,
@@ -56,7 +56,8 @@ pub(super) fn build_projection_query_body(
             }
             ("/documents/writer-projections/query", "documentIds", ids)
         }
-        ProjectionTarget::Container(cid) | ProjectionTarget::DeletedContainer(cid) => {
+        ProjectionTarget::Container(cid)
+        | ProjectionTarget::DeletedContainer(DeletedFolder { id: cid, .. }) => {
             if cid.is_empty() {
                 return Err(SyncError::protocol("containerIds contains empty ID"));
             }
@@ -353,7 +354,7 @@ pub(super) fn decode_projection_query_result(
             let proj = extract_container_projection_item(batch.results, cid)?;
             Ok((proj, Vec::new(), batch.used_citations))
         }
-        ProjectionTarget::DeletedContainer(cid) => {
+        ProjectionTarget::DeletedContainer(DeletedFolder { id: cid, .. }) => {
             let ids = [cid.clone()];
             let batch = decode_container_writer_projections_batch(resp, &ids, held)?;
             let proof = extract_deletion(batch.results, cid)?;

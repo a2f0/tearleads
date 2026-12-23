@@ -14,6 +14,7 @@ use super::executor_trust::{
     cache_verified_container_projection, cache_verified_document_projection,
 };
 use super::held_people::{HeldPeople, StoredPeople};
+use super::projections::deletion::DeletedFolder;
 use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::ProjectionTarget;
@@ -225,7 +226,9 @@ pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
         | ProjectionTarget::ContainerMetadata {
             container_id: id, ..
         } => ("container.destination.verify", "container", id),
-        ProjectionTarget::DeletedContainer(id) => ("container.deletion.verify", "container", id),
+        ProjectionTarget::DeletedContainer(DeletedFolder { id, .. }) => {
+            ("container.deletion.verify", "container", id)
+        }
         ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
             ("document.sync", "document", id)
         }

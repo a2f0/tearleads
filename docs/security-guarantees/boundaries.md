@@ -178,14 +178,21 @@ proof that is false is recorded as a security incident. The user sees which
 folders were left out.
 
 - **What a dishonest server cannot do alone:** hide a live folder during a
-  removal, so that it keeps the key the removed member has.
+  removal, so that it keeps the key the removed member has. A deletion signed in
+  another organization, which the server could have founded itself, is refused.
 - **What it can still do:** hold back a proof, and with it the change. It can also
   refuse every change outright. Or it can withhold the group's new state from a
   device, which then keeps writing under the key that the removed member has.
 - **What it can do with the help of others:** a current admin can sign a deletion
   that the server does not carry out, and could give the key away as well. A
   former admin can sign one with an old date. A device refuses that one if it has
-  verified a state of the folder from after the signer lost their access.
+  verified a state of the folder from after the signer lost their access. And an
+  admin of any other folder in the organization can make one there with the ID of
+  the live folder, and sign that it is deleted. A device that has verified the live
+  folder refuses this. One that has never read it cannot tell, because the group's
+  grant names only the ID.
+- **What this does not cover:** folders that are shared with a person directly.
+  When their keys are renewed, it is still the server's word that one is gone.
 - **If a folder comes back** that was left out, a device that knows the group's
   new key first gives the folder a new key, which needs access to it, and
   records a security incident. A folder that an honest server lost and restored

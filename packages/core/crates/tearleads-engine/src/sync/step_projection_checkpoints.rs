@@ -413,7 +413,9 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
         ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
             enforce_container_projection_checkpoint(storage, projection, now_iso)?;
         }
-        ProjectionTarget::DeletedContainer(_) => compare_deletion(storage, projection)?,
+        ProjectionTarget::DeletedContainer(folder) => {
+            compare_deletion(storage, folder, projection)?;
+        }
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }
         | ProjectionTarget::ContainerMetadata { .. } => {

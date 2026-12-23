@@ -8,13 +8,13 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode as Code};
 
 use super::FolderDeletions;
-use crate::admin_roster_vouching_fixtures::{ALICE, CAROL, ORG_ID as ORG};
+use crate::admin_roster_vouching_fixtures::{ALICE, CAROL, EVE, ORG_ID as ORG};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::projections_citations::UsedHeldCitations;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::purge_world::{
-    ALICE_, CAROL_, DAVE_, EVE_, Person, ROOT, SUB, TRASH, World, forge_signature,
+    ALICE_, CAROL_, DAVE_, EVE_, OLD, Person, ROOT, SUB, TRASH, World, forge_signature,
 };
 use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
@@ -237,6 +237,34 @@ fn a_new_root_has_to_be_from_the_founder_of_the_organization() {
     let folder = folder_in(&mut rng, &root, SUB, eve);
     let proof = sign_deletion(&mut rng, &folder, &eve.author);
     refuses(&mut world, &proof, Code::SignerMismatch);
+}
+
+/// Whoever runs the server can found an organization of their own, and give a folder in
+/// it the ID of a live one. A device that has not read the live one cannot tell by that.
+#[test]
+fn a_proof_from_another_organization_shows_nothing() {
+    let mut world = World::new();
+    world.trust(&EVE_);
+    seed_founder(&mut world.db, "org-made-up", EVE);
+    let (eve, mut rng) = (&EVE_.actor, SplitMixRng(0xDE4));
+    let root = make_root_plan(&mut TestRng(78), "org-made-up", "ctr-made-up", eve);
+    let folder = folder_in(&mut rng, &root.writer_projection, SUB, eve);
+    let proof = sign_deletion(&mut rng, &folder, &eve.author);
+    refuses(&mut world, &proof, Code::ObjectMismatch);
+}
+
+/// An admin of any folder of the organization can make one with the ID of the live one, and
+/// a dishonest server takes it. Only a device that has read the live one can tell: a grant
+/// names no more than the ID, also for a folder that is still there.
+#[test]
+fn a_device_that_knows_the_folder_refuses_the_proof_of_a_namesake() {
+    let mut world = World::new();
+    let mut rng = SplitMixRng(0xDE5);
+    let namesake = folder_in(&mut rng, &world.folder(OLD), SUB, &ALICE_.actor);
+    let proof = sign_deletion(&mut rng, &namesake, &ALICE_.actor.author);
+    accepts(&mut world, &proof);
+    world.read_folder(SUB).unwrap();
+    refuses(&mut world, &proof, Code::Equivocation);
 }
 
 /// The server shows other keys for Carol, and has signed with them itself.

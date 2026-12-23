@@ -29,6 +29,15 @@ use crate::sync::step_projection_checkpoints::{
     collect_container_projection_links, manifest_descends_from_checkpoint, map_checkpoint_err,
 };
 
+/// A folder that the server says was deleted.
+#[derive(Debug, Clone)]
+pub(in crate::sync) struct DeletedFolder {
+    pub(in crate::sync) id: String,
+    /// The organization that the folder has to be in. The one that a proof names shows
+    /// nothing: whoever runs the server can found one and use the ID of any folder there.
+    pub(in crate::sync) organization_id: String,
+}
+
 /// Without a proof, that a folder was deleted is only the server's word.
 pub(crate) fn missing_deletion_proof(container_id: &str) -> SyncError {
     SyncError::Protocol(format!(
@@ -100,7 +109,8 @@ impl FolderDeletions {
     }
 
     /// Verifies each proof, unless its folder is in `proven`, and adds the folder there.
-    /// Reads whoever this device does not know yet.
+    /// The folders have to be in the organization that the author of `ctx` changes. Reads
+    /// whoever this device does not know yet.
     ///
     /// # Errors
     /// Returns [`SyncError::Keying`] if a proof is not valid or contradicts what this
@@ -135,8 +145,12 @@ impl FolderDeletions {
         let mut exec = executor_of(ctx);
         let mut warmed_users = StringSet::new();
         for (id, proof) in proofs {
+            let folder = DeletedFolder {
+                id: id.clone(),
+                organization_id: ctx.author.organization_id.clone(),
+            };
             let mut step =
-                FetchVerifiedProjectionStep::deletion(&id, proof, used_citations.clone());
+                FetchVerifiedProjectionStep::deletion(folder, proof, used_citations.clone());
             let _ = run_step_machine_blocking(
                 &mut exec,
                 storage,
@@ -170,17 +184,19 @@ fn executor_of(ctx: &ContainerMutationContext<'_>) -> DefaultSyncLaneExecutor {
     exec
 }
 
-/// Holds a verified `deletion` to what this device has verified of the folders on its
-/// path, and moves nothing.
+/// Holds a verified `deletion` to the organization of `folder` and to what this device has
+/// verified of the folders on its path, and moves nothing.
 ///
 /// A folder above the deleted one may have changed since. That shows neither that the
 /// proof is false nor that its signer still had access.
 ///
 /// # Errors
-/// Returns [`SyncError::Keying`] if this device has verified a later state of the deleted
-/// folder than the one it was deleted in, or another history of a folder on the path.
+/// Returns [`SyncError::Keying`] if the path is in another organization, or if this device
+/// has verified a later state of the deleted folder than the one it was deleted in, or
+/// another history of a folder on the path.
 pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
     storage: &mut S,
+    folder: &DeletedFolder,
     deletion: &Value,
 ) -> Result<(), SyncError> {
     let path = deletion.get("path").and_then(Value::as_array);
@@ -189,6 +205,12 @@ pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
     collect_container_projection_links(deletion, &mut links);
     for (index, bundle) in path.iter().enumerate() {
         let (id, organization_id, hash, epoch) = identity_of(bundle, "containerId")?;
+        if organization_id != folder.organization_id {
+            return Err(contradiction(
+                KeyingVerificationCode::ObjectMismatch,
+                "the folder was deleted in another organization",
+            ));
+        }
         let known = get_access_manifest_checkpoint(storage, "container", organization_id, id);
         let Some(known) = known.map_err(map_checkpoint_err)? else {
             continue;

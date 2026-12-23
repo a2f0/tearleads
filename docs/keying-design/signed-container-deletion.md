@@ -7,9 +7,10 @@ Part of the [keying design](../keying-design.md).
 deletion of a folder, and the API accepts no other. It checks, keeps and serves
 the signed event. A client that changes a group leaves a folder out only with a
 valid proof. It does not drop the grant of such a folder yet: every valid proof
-is treated as in the second row of
-[the table below](#what-the-client-does-with-it). The rules below were checked
-with the TLA+ model
+is treated as in the second row of [the table
+below](#what-the-client-does-with-it). It also does not read yet how a folder
+above the deleted one came from the state in the proof to a later one that the
+device has verified. The rules below were checked with the TLA+ model
 [SignedContainerDeletion](../../formal/tla/container-keying/SignedContainerDeletion.md)
 first.
 
