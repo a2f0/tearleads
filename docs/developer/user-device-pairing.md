@@ -195,7 +195,15 @@ for example of a session that has ended, leaves that try unfinished, and the
 next one goes on with its keys. Only a refused first enrollment leaves no
 record. Restoring a backup does not touch the record. It is lost with the local
 database: if the user logs out without keeping the local data, destroys the key
-pair or resets the device. After that the install counts as a new one.
+pair or resets the device.
+
+An install that knows its account, from its session or its database, and has no
+record does not add itself. That includes one whose first enrollment was
+refused, once its session has ended. A sign-in sends nothing, and the page says
+that this device has no keys for the account. It becomes a new device when
+somebody chooses "Add This Device" or enters the recovery phrase. A note that
+was written there meanwhile waits until its author confirms the account's own
+folder. An install that lost its session too counts as a new one.
 
 This is a rule for the client. The API accepts a device list that the root key
 signed from anyone who holds that key.
@@ -217,3 +225,10 @@ revocation cannot finish in time — for example while offline — the log out
 falls back to a plain session logout and still wipes local data so the user is
 never trapped signed in; the entry can then be removed from another signed-in
 device's Devices list.
+
+An install with the root key may keep its local data, and its Login button then
+signs in as the same device. If the data is deleted, the device key goes too.
+The page says so from the moment the session ends, and not only once the emptied
+database is open again: the button is "Add This Device", and one press is enough.
+After a reload the page has to read the database first and says Login until then.
+A press in that short time sends nothing, and the next one adds the install.

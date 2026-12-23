@@ -10,6 +10,7 @@ afterEach(cleanup);
 test("the routine toolbar leaves destroying the key pair out", () => {
   const view = render(
     <IdentityActionToolbar
+      addDeviceLabel={null}
       canAuthenticate={false}
       canGenerateKey={false}
       canRegisterCurrentIdentity={false}

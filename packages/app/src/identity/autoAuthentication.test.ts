@@ -209,6 +209,22 @@ describe("runAutoAuthentication", () => {
     expect(logged).toEqual(["Failed to auto-register identity"]);
   });
 
+  test("only a key recovered from its phrase may add this install as a device", async () => {
+    for (const recovered of [true, false]) {
+      const allowed: unknown[] = [];
+      const { run } = autoAuthenticationRun({
+        authentication: "initial-sign-in",
+        login: async (options) => {
+          allowed.push(options?.addDevice);
+          return true;
+        },
+        recovered,
+      });
+      await run();
+      expect(allowed).toEqual([recovered]);
+    }
+  });
+
   test("a first sign-in, or a recovered key, only logs in after bootstrap", async () => {
     for (const overrides of [
       { authentication: "initial-sign-in" },

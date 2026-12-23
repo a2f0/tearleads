@@ -136,6 +136,24 @@ export async function createAccount(install: Install): Promise<string> {
   return seedPhrase;
 }
 
+/** Restores the account while the install is being set up. */
+export async function enterPhrase(
+  install: Install,
+  seedPhrase: string,
+): Promise<void> {
+  const onboarding = within(install.pane);
+  fireEvent.click(
+    await onboarding.findByRole("button", { name: "Restore identity" }),
+  );
+  fireEvent.change(
+    onboarding.getByRole("textbox", { name: "Recovery passphrase" }),
+    { target: { value: seedPhrase } },
+  );
+  fireEvent.click(
+    onboarding.getByRole("button", { name: "Restore from passphrase" }),
+  );
+}
+
 export async function clickOnScreen(name: string): Promise<void> {
   const button = await screen.findByRole("button", { name }, TIMEOUT);
   await interact(() => {
@@ -143,14 +161,22 @@ export async function clickOnScreen(name: string): Promise<void> {
   });
 }
 
-/** Signs out by hand, and keeps the local data with the device in it. */
-export async function logOut(install: Install): Promise<void> {
+/** Signs out by hand, and keeps the local data with the device in it, or not. */
+export async function logOut(
+  install: Install,
+  keepsLocalData = true,
+): Promise<void> {
   const window = await openIdentityManagerForPane(install.pane);
   const toolbar = within(window).getByRole("toolbar", { name: "Toolbar" });
   await interact(() => {
     fireEvent.click(within(toolbar).getByRole("button", { name: "Log Out" }));
   });
   const dialog = await within(install.pane).findByRole("dialog");
+  if (!keepsLocalData) {
+    await interact(() => {
+      fireEvent.click(within(dialog).getByRole("checkbox"));
+    });
+  }
   await interact(() => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Log Out" }));
   });

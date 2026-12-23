@@ -1,3 +1,4 @@
+import type { SignInOptions } from "../providers/crypto/useCryptoAuthActions";
 import {
   AUTO_PROVISIONING_IDLE,
   type AutoProvisioningStep,
@@ -93,6 +94,10 @@ const DEVICE_SIGN_IN_OFFLINE_MESSAGE =
 
 const DEVICE_SIGN_IN_FAILED_MESSAGE = `${AUTO_SIGN_IN_INCOMPLETE_MESSAGE} ${DEVICE_KEY_RECOVERY_HINT}`;
 
+/** An install with the root key that has no device keys for its account. */
+export const DEVICE_UNKNOWN_MESSAGE =
+  "This device has no keys for your account. Its data was deleted here, it was removed, or it was never fully added.";
+
 /**
  * Why a paired install's sign-in failed, with what the person can do about
  * it. Read once the attempt has settled, so a connection lost during it shows.
@@ -113,7 +118,7 @@ export interface AutoAuthenticationState {
   readonly authentication: AutoAuthentication | null;
   /** Why a device sign-in that just failed did. */
   readonly describeDeviceSignInFailure: () => string;
-  readonly login: () => Promise<boolean>;
+  readonly login: (options?: SignInOptions) => Promise<boolean>;
   readonly registerCurrentIdentity: (options?: {
     readonly accountName?: string | undefined;
   }) => Promise<boolean>;
@@ -175,8 +180,9 @@ export function runAutoAuthentication(input: {
           : null;
       }
 
+      // Who entered the recovery phrase asked for the account on this install.
       return signsInOnly(currentRef.current)
-        ? currentRef.current.login()
+        ? currentRef.current.login({ addDevice: currentRef.current.recovered })
         : currentRef.current.registerCurrentIdentity({
             accountName: currentRef.current.accountName,
           });

@@ -5,8 +5,13 @@ import { TwoFactorSignInForm } from "./TwoFactorSignInForm";
 
 export function IdentityLinkSignIn() {
   const progress = useAccountBootstrapProgress();
-  const { authenticate, authenticating, error, twoFactorPrompt } =
-    useAuthenticateAction();
+  const {
+    addDeviceLabel,
+    authenticate,
+    authenticating,
+    error,
+    twoFactorPrompt,
+  } = useAuthenticateAction();
   // The progress takes the Sign in button's place, spinner inside the button,
   // so the surrounding form does not shift or gain a stray status line.
   if (progress) {
@@ -39,7 +44,7 @@ export function IdentityLinkSignIn() {
           onClick={() => void authenticate()}
           type="button"
         >
-          {authenticating ? "Signing in..." : "Sign in"}
+          {authenticating ? "Signing in..." : (addDeviceLabel ?? "Sign in")}
         </MiniAppButton>
       )}
     </>
