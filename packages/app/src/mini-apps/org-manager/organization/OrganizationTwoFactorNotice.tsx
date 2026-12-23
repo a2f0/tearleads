@@ -11,6 +11,8 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useIsIdentityEngineOpening } from "../../../providers/engine/useIsIdentityEngineOpening";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
@@ -93,6 +95,8 @@ function useOrganizationTwoFactorRequired(
 ): boolean {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const engineOpening = useIsIdentityEngineOpening();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const { logError } = useLog();
   const status = useTearleadsStoreSnapshot(tearleads.twoFactor);
   const { authToken } = useTearleadsStoreSnapshot(tearleads.session);
@@ -119,21 +123,18 @@ function useOrganizationTwoFactorRequired(
         return;
       }
       dispatch({ scope, type: "started" });
-      void getCachedEngineTwoFactorStatus(engineClient, authToken)
-        .then((next) => {
-          if (active) {
-            dispatch({
-              requiredOrgIds: next.requiredByOrganizationIds,
-              scope,
-              type: "loaded",
-            });
-          }
-        })
-        .catch((error: unknown) => {
-          if (!active) return;
-          logError("Failed to load two-factor status", error);
-          dispatch({ scope, type: "failed" });
-        });
+      // The answer arrives through the subscription, unless a newer one has
+      // overtaken it.
+      getCachedEngineTwoFactorStatus(
+        engineClient,
+        authToken,
+        apiBaseUrl,
+        tearleads,
+      ).catch((error: unknown) => {
+        if (!active) return;
+        logError("Failed to load two-factor status", error);
+        dispatch({ scope, type: "failed" });
+      });
     };
     const unsubscribe = subscribeEngineTwoFactorStatus(
       engineClient,
@@ -144,16 +145,30 @@ function useOrganizationTwoFactorRequired(
       active = false;
       unsubscribe();
     };
-  }, [authToken, engineClient, logError, signedIn]);
+  }, [apiBaseUrl, authToken, engineClient, logError, signedIn, tearleads]);
 
   useEffect(() => {
-    if (engineClient || !signedIn || !authToken || status !== null) {
+    if (
+      engineClient ||
+      engineOpening ||
+      !signedIn ||
+      !authToken ||
+      status !== null
+    ) {
       return;
     }
     tearleads.twoFactor.status().catch((error: unknown) => {
       logError("Failed to load two-factor status", error);
     });
-  }, [authToken, engineClient, logError, signedIn, status, tearleads]);
+  }, [
+    authToken,
+    engineClient,
+    engineOpening,
+    logError,
+    signedIn,
+    status,
+    tearleads,
+  ]);
 
   if (engineClient) {
     if (

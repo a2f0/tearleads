@@ -105,9 +105,16 @@ export function subscribeEngineTwoFactorStatus(
   };
 }
 
+/**
+ * Reads the status once per engine and session token. The rest is as for
+ * `getEngineTwoFactorStatus`. A refusal is not kept, nor is an answer that a
+ * later token or a change to two-factor has overtaken.
+ */
 export function getCachedEngineTwoFactorStatus(
   client: EngineClient,
   authToken: string,
+  apiBaseUrl?: string,
+  tearleads?: Tearleads,
 ): Promise<TwoFactorStatus> {
   const entry = getTwoFactorCacheEntry(client);
   if (entry.authToken !== authToken) {
@@ -117,9 +124,9 @@ export function getCachedEngineTwoFactorStatus(
   }
   if (entry.status) return Promise.resolve(entry.status);
   if (entry.pending) return entry.pending;
-  const req = getEngineTwoFactorStatus(client).then(
+  const req = getEngineTwoFactorStatus(client, apiBaseUrl, tearleads).then(
     (status) => {
-      if (entry.authToken === authToken) {
+      if (entry.pending === req) {
         entry.status = status;
         entry.pending = undefined;
         for (const listener of Array.from(entry.listeners)) listener();
