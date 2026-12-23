@@ -9,6 +9,7 @@ import {
 import { base64ToBytes } from "@tearleads/encoding";
 import { eq } from "drizzle-orm";
 import { sha256Hex } from "../../../utils/sha256";
+import { takeSignInChallenge } from "../signInChallenge";
 import type { DeviceTrustStore } from "./deviceTrust";
 
 const SETUP_CHALLENGE_DOMAIN = "tearleads.auth.two-factor-setup.v1";
@@ -67,13 +68,14 @@ export async function verifyTwoFactorSetupRootProof(input: {
 }): Promise<boolean> {
   const rootKey = await loadUserRootSigningKey(input.executor, input.userId);
   if (!rootKey) return false;
-  const challengeHex = await input.challengeStore.getdel(
-    `challenge:${rootKey.fingerprint}`,
+  const challenge = await takeSignInChallenge(
+    input.challengeStore,
+    rootKey.fingerprint,
   );
-  if (!challengeHex) return false;
+  if (!challenge) return false;
   const payload = twoFactorSetupSigningBytes({
     apiOrigin: input.apiOrigin,
-    challengeHex,
+    challengeHex: challenge.challengeHex,
     fingerprint: rootKey.fingerprint,
   });
   return verify(base64ToBytes(input.rootSignature), payload, rootKey.publicKey);

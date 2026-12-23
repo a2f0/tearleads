@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
+import type { TieSessionToDevice } from "../../middleware/sessionDevice";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { createChallengeRoute } from "./challenge";
 import { createDevicePairingRoute } from "./devicePairing";
@@ -20,6 +21,7 @@ interface AuthRouterDeps {
   readonly publicOrigin: string | null;
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
+  readonly tieSessionToDevice: TieSessionToDevice;
   readonly updateSessionTwoFactorStanding: TwoFactorRouteDeps["sessions"]["updateSessionTwoFactorStanding"];
 }
 
@@ -30,6 +32,7 @@ export function createAuthRouter({
   publicOrigin,
   requireAuth,
   runtime,
+  tieSessionToDevice,
   updateSessionTwoFactorStanding,
 }: AuthRouterDeps) {
   const auth = new Hono();
@@ -41,7 +44,7 @@ export function createAuthRouter({
     createUserDeviceStateRoute({
       requireAuth,
       runtime,
-      sessions: { destroyUserSession, listUserSessions },
+      sessions: { destroyUserSession, listUserSessions, tieSessionToDevice },
     }),
   );
   auth.route("/", createDevicePairingRoute({ requireAuth, runtime }));

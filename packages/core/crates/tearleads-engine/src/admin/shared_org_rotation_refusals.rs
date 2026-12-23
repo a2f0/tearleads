@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::org_read_model::load_org_groups;
 use tearleads_core::canonical::StringSet;
 
@@ -75,31 +74,6 @@ pub fn encode_key_refusals(refusals: &[KeyRefusal]) -> Vec<Value> {
             }
         })
         .collect()
-}
-
-/// Whether the failure says nothing about what was read or sent.
-pub(super) fn is_temporary(err: &SyncError) -> bool {
-    #[cfg(feature = "billing")]
-    if matches!(err, SyncError::PaymentRequired { .. }) {
-        return true;
-    }
-    if matches!(err, SyncError::Repo(RepoError::FalseGroupPolicy { .. })) {
-        return false;
-    }
-    err.is_transient_failure()
-        || err.is_unreadable_answer()
-        || matches!(
-            err,
-            SyncError::Port(_)
-                | SyncError::Repo(_)
-                | SyncError::TwoFactorRequired { .. }
-                | SyncError::AccountSuspended(_)
-                | SyncError::SessionActorChanged { .. }
-                | SyncError::HttpStatus {
-                    status: 401 | 402 | 409 | 429,
-                    ..
-                }
-        )
 }
 
 /// Records any keying incident when the organization or `Admins` policy could

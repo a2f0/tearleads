@@ -19,11 +19,11 @@ billing = ["tearleads-proto/billing"]
 tearleads-core = { path = "../tearleads-core" }
 tearleads-proto = { path = "../tearleads-proto", default-features = false }
 thiserror.workspace = true
-unicode-normalization.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+unicode-normalization.workspace = true
 
 [lints]
 workspace = true

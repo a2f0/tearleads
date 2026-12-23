@@ -18,7 +18,7 @@ use super::personal_org_rotation_trust::{ResolvedRotationTrust, trust_own_device
 use super::shared_org_rotation_members::{Progress, resume_look_chains};
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group, load_organization};
 use super::shared_org_rotation_refusals::{
-    KeyRefusal, finish_look_outcome, is_temporary, refuse_group, refuse_org_outcome,
+    KeyRefusal, finish_look_outcome, refuse_group, refuse_org_outcome,
 };
 use crate::sync::SyncError;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -169,7 +169,7 @@ where
                 self.look.lose_race();
                 Ok(RotateGroupOutcome::LostRace)
             }
-            Err(err) if is_temporary(&err) => Err(err),
+            Err(err) if err.is_temporary() => Err(err),
             Err(err) => {
                 let api_origin = self.client.as_sync_client().api_origin().to_owned();
                 // Only a rotation that did not happen may be left out.
@@ -287,7 +287,7 @@ where
         now_epoch_ms,
     ) {
         Ok(organization) => organization,
-        Err(err) if is_temporary(&err.error) => return Err(err.error),
+        Err(err) if err.error.is_temporary() => return Err(err.error),
         Err(err) => {
             *look = UnfinishedKeyLook::default();
             let api_origin = client.as_sync_client().api_origin().to_owned();

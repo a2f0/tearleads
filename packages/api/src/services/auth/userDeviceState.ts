@@ -6,8 +6,10 @@ import type {
 } from "@tearleads/validators/response";
 import { USER_DEVICE_CHAIN_PAGE_LIMIT } from "@tearleads/validators/util";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
+import type { TieSessionToDevice } from "../../middleware/sessionDevice";
 import {
   runCommitUserDeviceStateWorkflow,
+  type UserDeviceStateCommit,
   UserDeviceStateNotFoundError,
 } from "../../workflows/auth/userDevices/commit";
 import {
@@ -17,6 +19,7 @@ import {
 } from "../../workflows/auth/userDevices/store";
 import { runStampMemberKeyEpochChangeWorkflow } from "../../workflows/organizations/memberKeyEpochChange";
 import type { ApiServiceRuntime } from "../runtime";
+import { isPairingDevice } from "./devicePairing";
 import { consumeFixedWindowQuota } from "./fixedWindowRateLimit";
 
 export {
@@ -79,8 +82,15 @@ async function enforceCommitRateLimit(
   }
 }
 
-/** The session operations a device removal needs. */
+interface OpenSession {
+  readonly deviceId: string | null;
+  readonly id: string;
+  readonly isCurrent: boolean;
+}
+
+/** The session operations that follow a change of the user's devices. */
 export interface UserDeviceSessionStore {
+  readonly tieSessionToDevice: TieSessionToDevice;
   readonly destroyUserSession: (input: {
     sessionId: string;
     userId: string;
@@ -88,9 +98,7 @@ export interface UserDeviceSessionStore {
   readonly listUserSessions: (input: {
     currentToken: string;
     userId: string;
-  }) => Promise<
-    readonly { readonly id: string; readonly deviceId: string | null }[]
-  >;
+  }) => Promise<readonly OpenSession[]>;
 }
 
 /**
@@ -111,25 +119,68 @@ async function announceNewUserKey(
 }
 
 /**
- * Appends one state to the caller's own chain. A device the state removes
- * loses its sessions as soon as the state is stored: its key can no longer
- * sign in, and what it already signed in with stops working too. A state that
- * opens a key epoch is then announced to the user's organizations, whose
- * groups still wrap to the older key.
+ * Whether `session` ends with the removal of the devices `removed`. One that
+ * names no device could be theirs, so it ends too, unless it asked for the
+ * removal. If it is another device's, that one signs in again with its own key.
+ */
+function endsWithRemoval(
+  session: OpenSession,
+  removed: ReadonlySet<string>,
+): boolean {
+  return session.deviceId === null
+    ? !session.isCurrent
+    : removed.has(session.deviceId);
+}
+
+interface UserDeviceStateCaller {
+  readonly sessionDeviceId: string | null;
+  readonly sessionToken: string;
+  readonly userId: string;
+}
+
+/**
+ * Ties the session that sent a state to the device that it enrolled itself as.
+ * The state is stored by then, so a failure is reported and not answered: the
+ * session names no device, and so it ends with the next removal. Earlier web
+ * apps approve a device with the root key, too; that one asked to be paired,
+ * and is not the sender.
+ */
+async function tieToEnrolledDevice(
+  runtime: ApiServiceRuntime,
+  sessions: UserDeviceSessionStore,
+  caller: UserDeviceStateCaller,
+  device: UserDeviceStateCommit["enrolledDevice"],
+): Promise<void> {
+  if (!device || caller.sessionDeviceId !== null) return;
+  const { deviceId, signingKeyFingerprint } = device;
+  const { sessionToken } = caller;
+  try {
+    if (await isPairingDevice(runtime, signingKeyFingerprint)) return;
+    await sessions.tieSessionToDevice({ deviceId, sessionToken });
+  } catch (error) {
+    console.error("Failed to tie a session to its device:", error);
+    reportBackgroundFailure(error);
+  }
+}
+
+/**
+ * Appends one state to the caller's own chain. A session that enrolls its own
+ * device belongs to it from then on. A device the state removes loses its
+ * sessions as soon as the state is stored: its key can no longer sign in, and
+ * what it already signed in with stops working too. A state that opens a key
+ * epoch is then announced to the user's organizations, whose groups still wrap
+ * to the older key.
  */
 export async function commitUserDeviceState(
   runtime: ApiServiceRuntime,
   sessions: UserDeviceSessionStore,
-  caller: {
-    readonly sessionDeviceId: string | null;
-    readonly sessionToken: string;
-    readonly userId: string;
-  },
+  caller: UserDeviceStateCaller,
   request: CommitUserDeviceStateRequest,
 ): Promise<CommitUserDeviceStateResponse> {
   await enforceCommitRateLimit(runtime, caller, request);
-  const { head, opensKeyEpoch, removedDeviceIds } =
+  const { enrolledDevice, head, opensKeyEpoch, removedDeviceIds } =
     await runCommitUserDeviceStateWorkflow(runtime.db, caller.userId, request);
+  await tieToEnrolledDevice(runtime, sessions, caller, enrolledDevice);
   if (removedDeviceIds.length > 0) {
     const removed = new Set(removedDeviceIds);
     const open = await sessions.listUserSessions({
@@ -138,7 +189,7 @@ export async function commitUserDeviceState(
     });
     await Promise.all(
       open
-        .filter((session) => session.deviceId && removed.has(session.deviceId))
+        .filter((session) => endsWithRemoval(session, removed))
         .map((session) =>
           sessions.destroyUserSession({
             sessionId: session.id,

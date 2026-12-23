@@ -25,6 +25,7 @@ type DriftRecord = Record<string, unknown> &
 
 const databaseMetadata = [
   "default_branch_table_count",
+  "open_deploy_requests_count",
   "ready",
   "schema_last_updated_at",
   "state",

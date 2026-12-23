@@ -80,11 +80,13 @@ test("a retried removal sweeps the removed device's sessions again", async () =>
     listUserSessions: async () => {
       if (failing) throw new Error("session store unavailable");
       return [
-        { id: "phone-session", deviceId: phone.deviceId },
-        { id: "laptop-session", deviceId: laptop.deviceId },
-        { id: "root-session", deviceId: null },
+        { id: "phone-session", deviceId: phone.deviceId, isCurrent: false },
+        { id: "laptop-session", deviceId: laptop.deviceId, isCurrent: false },
+        { id: "root-session", deviceId: null, isCurrent: false },
+        { id: "calling-session", deviceId: null, isCurrent: true },
       ];
     },
+    tieSessionToDevice: async () => true,
   });
 
   // The state is stored, then the sweep fails: the caller sees an error.
@@ -101,7 +103,7 @@ test("a retried removal sweeps the removed device's sessions again", async () =>
     revocation.bundle,
   );
   expect(retried.head).toMatchObject({ userId, version: 3 });
-  expect(destroyed).toEqual(["phone-session"]);
+  expect(destroyed).toEqual(["phone-session", "root-session"]);
 });
 
 function removeDevice(userId: string, deviceId: string) {
@@ -129,7 +131,7 @@ test("standing reads name only the devices the chain holds active", async () => 
   expect(await active()).toEqual([laptop.deviceId]);
   expect(await isUserSuspended(userId, phone.deviceId)).toBe(true);
   expect(await isUserSuspended(userId, laptop.deviceId)).toBe(false);
-  // A root session names no device.
+  // A root session names no device until it enrolls one.
   expect(await isUserSuspended(userId, null)).toBe(false);
 });
 

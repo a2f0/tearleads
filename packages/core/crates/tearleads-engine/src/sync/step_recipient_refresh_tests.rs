@@ -225,19 +225,27 @@ fn rekey_of_a_folder_that_changes(below_asked: bool) {
 }
 
 pub(super) fn asks_below(request: &HttpRequest) -> bool {
+    asks_for("ctr-below", request)
+}
+
+pub(super) fn asks_for(folder: &str, request: &HttpRequest) -> bool {
     let body = String::from_utf8_lossy(&request.body);
-    request.url.ends_with("/query") && body.contains(r#"["ctr-below"]"#)
+    request.url.ends_with("/query") && body.contains(&format!(r#"["{folder}"]"#))
 }
 
 /// The server wants a new key of the folder below in the same request.
 pub(super) fn needs_a_key_below(body: &Value) -> HttpResponse {
+    needs_a_key_for("ctr-below", body)
+}
+
+pub(super) fn needs_a_key_for(folder: &str, body: &Value) -> HttpResponse {
     match body["containerRekeys"].as_array() {
         Some(carried) if !carried.is_empty() => stop(body),
         _ => json_resp(
             409,
             &json!({
                 "error": "descendants", "code": "container_descendant_rekeys_required",
-                "requiredContainerIds": ["ctr-below"],
+                "requiredContainerIds": [folder],
             }),
         ),
     }

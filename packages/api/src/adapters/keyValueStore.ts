@@ -10,9 +10,9 @@ import {
   inMemoryGet,
   inMemoryGetDel,
   inMemoryIncrementWindow,
+  inMemoryReplaceKeepTtl,
   inMemorySadd,
   inMemorySet,
-  inMemorySetKeepTtl,
   inMemorySrem,
   inMemorySscanMembers,
 } from "./inMemoryKeyValueStore";
@@ -20,7 +20,7 @@ import {
 // Two backends share this key/value surface: the SQLite Durable Object on
 // Workers, and the in-memory store for the local Bun server and tests. The
 // Durable Object serializes every call, so the atomic operations (GETDEL,
-// SET XX KEEPTTL) hold there as they do in one process.
+// replaceKeepTtl) hold there as they do in one process.
 
 export async function get(key: string): Promise<string | null> {
   if (isWorkerEnvironment()) {
@@ -41,12 +41,19 @@ export async function set(
   await inMemorySet(key, value, ttlSeconds);
 }
 
-export async function setKeepTtl(key: string, value: string): Promise<void> {
+/**
+ * Replaces a live entry that still holds `expected` and keeps its expiry. False
+ * when it holds something else, or is gone.
+ */
+export async function replaceKeepTtl(
+  key: string,
+  expected: string,
+  value: string,
+): Promise<boolean> {
   if (isWorkerEnvironment()) {
-    await keyValueStoreStub().setKeepTtl(key, value);
-    return;
+    return keyValueStoreStub().replaceKeepTtl(key, expected, value);
   }
-  await inMemorySetKeepTtl(key, value);
+  return inMemoryReplaceKeepTtl(key, expected, value);
 }
 
 export async function getdel(key: string): Promise<string | null> {

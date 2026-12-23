@@ -69,7 +69,10 @@ export type RefreshBehaviorOptions = {
 };
 
 export interface OrgManagerVisibleRefreshInput {
+  getSelectedGroupId: () => string | null;
   getSelectedUserId: () => string | null;
+  /** False once a newer refresh or another organization took its place. */
+  isCurrentRequest: () => boolean;
   refreshDataUsage: (options?: DataUsageRefreshOptions) => Promise<void>;
   refreshDirectoryAndGroups: (
     options?: DirectoryRefreshOptions,
@@ -94,11 +97,15 @@ export interface OrgManagerVisibleRefreshInput {
 export async function refreshOrgManagerVisibleData(
   input: OrgManagerVisibleRefreshInput,
 ): Promise<void> {
-  const directoryResult = await input.refreshDirectoryAndGroups({
+  await input.refreshDirectoryAndGroups({
     clearError: false,
     manageLoading: false,
     ...(input.view === "groups" ? { skipNextGroupDetailsEffect: true } : {}),
   });
+
+  if (!input.isCurrentRequest()) {
+    return;
+  }
 
   const detailOptions = { clearError: false } as const;
   const viewOptions = { clearError: false, manageLoading: false } as const;
@@ -111,15 +118,16 @@ export async function refreshOrgManagerVisibleData(
         detailOptions,
       );
       break;
-    case "groups":
+    case "groups": {
+      // Ask which group is open now. The directory's result names none when a
+      // background read overtook it, and that would empty the open group.
+      const groupId = input.getSelectedGroupId();
       await Promise.all([
-        input.refreshSelectedGroupDetails(
-          directoryResult.groupId,
-          detailOptions,
-        ),
-        input.refreshSelectedGroupContainers(directoryResult.groupId),
+        input.refreshSelectedGroupDetails(groupId, detailOptions),
+        input.refreshSelectedGroupContainers(groupId),
       ]);
       break;
+    }
     case "grants":
       await input.refreshGrants(viewOptions);
       break;

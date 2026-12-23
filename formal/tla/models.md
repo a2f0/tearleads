@@ -81,10 +81,9 @@ holds the current key. See the
 [`container-keying/DirectGrantKeyCurrency.tla`](./container-keying/DirectGrantKeyCurrency.tla)
 models a folder that is shared directly with a user who then removes a device.
 An administrator's device gives the folder a new key in any case. A device that
-can do so gives it one before it writes, which is not implemented yet. Making
-anyone wait for that new key bricks a writer who was granted only a
-folder further down. Five negative controls cover the rules, one of which is
-the state of today. See the
+can do so gives it one before it writes. Making anyone wait for that new key
+bricks a writer who was granted only a folder further down. Five negative
+controls cover the rules. See the
 [mapping and boundaries](./container-keying/DirectGrantKeyCurrency.md).
 
 ### Container Tombstone Recovery

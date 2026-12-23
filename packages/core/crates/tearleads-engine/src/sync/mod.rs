@@ -208,6 +208,7 @@ mod origin;
 mod outdated_folder_replay_tests;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
+mod people_with_newer_keys;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
 pub mod principal_sync;
 mod principal_sync_fetch;
@@ -389,8 +390,10 @@ mod step_recipient_refresh_user_tests;
 mod step_refused_group_removal_tests;
 mod step_repair;
 mod step_repair_carried;
+mod step_repair_inspect;
 #[cfg(test)]
 mod step_repair_overtaken_tests;
+mod step_repair_people;
 mod step_repair_post;
 #[cfg(test)]
 mod step_repair_stale_tests;

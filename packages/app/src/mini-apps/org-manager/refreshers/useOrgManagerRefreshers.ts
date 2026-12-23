@@ -240,13 +240,7 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
   const loadDirectoryAndGroups = useCallback(
     async (
       isCurrentRequest: () => boolean,
-      options: Pick<
-        DirectoryRefreshOptions,
-        | "afterMutation"
-        | "localOnly"
-        | "mutationResult"
-        | "skipNextGroupDetailsEffect"
-      > = {},
+      options: ReturnType<typeof directoryLoadOptions> = {},
     ): Promise<DirectoryRefreshResult> => {
       if (!hasOrganizationSession(organizationId, isAuthenticated)) {
         if (isCurrentRequest()) {
@@ -479,6 +473,7 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     refreshSelectedGroupContainers,
     refreshSelectedGroupDetails,
     refreshSelectedUserDetail,
+    selectedGroupIdRef,
     selectedUserIdRef,
     setError,
     setLoading,

@@ -28,20 +28,22 @@ test("each install signs in with its own device key once it is enrolled", async 
   const [laptop] = alice.devices;
   if (!laptop) throw new Error("alice has no device");
 
-  // The first sign-in answers the registration challenge with the root key;
-  // enrollment then gives the install its own key.
-  expect((await currentSession(laptop)).deviceId).toBeNull();
+  // The first sign-in answers the registration challenge with the root key. Its
+  // session belongs to the device that the registration enrolled all the same.
+  const firstSession = await currentSession(laptop);
+  expect(firstSession.deviceId).not.toBeNull();
   const restarted = await world.restartDevice(alice, laptop);
   const laptopSession = await currentSession(restarted);
-  expect(laptopSession.deviceId).not.toBeNull();
+  expect(laptopSession.deviceId).toBe(firstSession.deviceId);
 
-  // A second install of the same user is a different device.
+  // A second install of the same user is a different device, and enrolls itself.
   const phone = await world.newDevice(alice);
-  expect((await currentSession(phone)).deviceId).toBeNull();
+  const enrollingSession = await currentSession(phone);
+  expect(enrollingSession.deviceId).not.toBeNull();
   const phoneSession = await currentSession(
     await world.restartDevice(alice, phone),
   );
-  expect(phoneSession.deviceId).not.toBeNull();
+  expect(phoneSession.deviceId).toBe(enrollingSession.deviceId);
   expect(phoneSession.deviceId).not.toBe(laptopSession.deviceId);
 
   expectNoSecurityIncidents(world);
