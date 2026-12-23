@@ -27,6 +27,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
+use crate::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::test_support::{
     AttachmentTestFixture, TestRng, build_signed_attachment_summary_json, raw_resp,
@@ -37,6 +38,7 @@ use super::attachments::prepare_blob_encryption;
 use super::crypto_kek::compute_container_kek_material_id;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
+use super::held_people_fixtures::Person;
 use super::hex_lower;
 use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::wraps::CallerUnwrapKeys;
@@ -50,6 +52,8 @@ use super::step_machine_attach_security_tests::{SEC_ENV, sec_deps, sec_json_resp
 
 #[path = "step_attach_recover_replaced_tests.rs"]
 mod replaced_tests;
+#[path = "step_attach_recover_signer_tests.rs"]
+mod signer_tests;
 #[path = "step_attach_recover_unused_tests.rs"]
 mod unused_tests;
 
@@ -64,6 +68,8 @@ struct RecoveryHarness {
     exec: DefaultSyncLaneExecutor,
     held: HeldProjectionCitations,
     blobs: MemoryBlobStore,
+    /// Whom the server can introduce.
+    person: Option<Person>,
 }
 
 impl RecoveryHarness {
@@ -134,6 +140,7 @@ impl RecoveryHarness {
             exec,
             held: HeldProjectionCitations::default(),
             blobs: MemoryBlobStore::new(),
+            person: None,
         }
     }
 
@@ -193,8 +200,12 @@ impl RecoveryHarness {
                 &mut self.rng,
                 &mut self.held,
             );
+            deps.env.api_origin = ORIGIN;
             match machine.step(&mut deps, incoming.take())? {
-                SyncStepProgress::NeedHttp(req) => incoming = Some(Ok(respond(&req))),
+                SyncStepProgress::NeedHttp(req) => {
+                    let known = self.person.as_ref().and_then(|it| it.introduce(&req));
+                    incoming = Some(Ok(known.unwrap_or_else(|| respond(&req))));
+                }
                 SyncStepProgress::Done(res) => return Ok(res),
             }
         }

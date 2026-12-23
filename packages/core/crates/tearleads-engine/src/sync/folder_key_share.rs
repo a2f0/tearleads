@@ -10,8 +10,10 @@ use super::super::mutations::UserEncryptionTarget;
 use super::super::mutations::stale_levels::path_states;
 use super::super::people_with_newer_keys::{lowers_access, names_older_key};
 use super::super::recipient_checkpoints::Recipient;
+use super::super::step_projection_checkpoints::keying_incident_code;
 use super::super::step_recipient_refresh::{MutationPorts, OutdatedRecipients, RecipientReads};
 use super::super::step_repair::RepairDocumentAncestorsStep;
+use super::super::verified_read::as_contradiction;
 use super::super::{OwnDeviceFault, SyncError};
 
 /// The folder that a share starts from.
@@ -48,13 +50,13 @@ fn without_a_key(
     gives_less: bool,
     reason: SyncError,
 ) -> Result<FolderForShare, SyncError> {
+    let reason = as_contradiction(reason);
     match reason {
         // This install signs no share either, and has to learn of its removal.
         SyncError::OwnDevice(OwnDeviceFault::Removed { .. }) => Err(reason),
-        SyncError::Keying(_) if gives_less => Ok(FolderForShare::AsGiven {
-            refusal: Some(reason),
+        _ if gives_less => Ok(FolderForShare::AsGiven {
+            refusal: keying_incident_code(&reason).is_some().then_some(reason),
         }),
-        _ if gives_less => Ok(FolderForShare::AsGiven { refusal: None }),
         _ if may_get_key_later(&reason) => Err(SyncError::FolderKeyNotRenewed {
             container_id: container_id.to_owned(),
             reason: Box::new(reason),

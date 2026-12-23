@@ -5,7 +5,8 @@ use serde_json::Value;
 use tearleads_client::repos::RepoError;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::json_obj;
-use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::step_projection_checkpoints::keying_incident_code;
+use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use zeroize::Zeroizing;
 
 /// Encodes a [`SyncError`] into a compact JSON error payload with optional
@@ -63,6 +64,12 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
         map.insert("serverMayHaveCommitted".to_owned(), Value::Bool(true));
     }
     payload
+}
+
+/// Whether `err` has to be written down once everything that the run wrote is taken back.
+pub(crate) fn outlives_the_run(err: &SyncError) -> bool {
+    let is_own_removal = matches!(err, SyncError::OwnDevice(OwnDeviceFault::Removed { .. }));
+    is_own_removal || keying_incident_code(err).is_some()
 }
 
 /// Formats a finished remote workflow envelope for `lastWorkflowResult`.
