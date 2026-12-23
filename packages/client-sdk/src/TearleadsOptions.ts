@@ -62,8 +62,6 @@ export interface TearleadsOptions {
    * blocked call. Browser shells enable it; tests and servers leave it off.
    */
   probeApiNetworkFailures?: boolean | undefined;
-  /** Compound policy dispatch/recovery deadline in milliseconds; defaults to 60 seconds. */
-  principalMutationTimeoutMs?: number | undefined;
   /**
    * App-owned system containers born with every new organization (both
    * registration and additional-org creation provision them atomically in the
