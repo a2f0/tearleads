@@ -51,6 +51,12 @@ export interface EngineTwoFactorSetupResult {
   readonly setupChallenge: string;
 }
 
+/** What signs the engine in before a read that may come before sync has started. */
+interface EngineReadSignIn {
+  readonly apiBaseUrl: string | undefined;
+  readonly tearleads: Tearleads;
+}
+
 interface TwoFactorStatusCacheEntry {
   authToken: string;
   readonly listeners: Set<() => void>;
@@ -113,8 +119,7 @@ export function subscribeEngineTwoFactorStatus(
 export function getCachedEngineTwoFactorStatus(
   client: EngineClient,
   authToken: string,
-  apiBaseUrl?: string,
-  tearleads?: Tearleads,
+  signIn?: EngineReadSignIn,
 ): Promise<TwoFactorStatus> {
   const entry = getTwoFactorCacheEntry(client);
   if (entry.authToken !== authToken) {
@@ -124,7 +129,7 @@ export function getCachedEngineTwoFactorStatus(
   }
   if (entry.status) return Promise.resolve(entry.status);
   if (entry.pending) return entry.pending;
-  const req = getEngineTwoFactorStatus(client, apiBaseUrl, tearleads).then(
+  const req = getEngineTwoFactorStatus(client, signIn).then(
     (status) => {
       if (entry.pending === req) {
         entry.status = status;
@@ -143,17 +148,20 @@ export function getCachedEngineTwoFactorStatus(
 }
 
 /**
- * With `apiBaseUrl` and `tearleads`, signs the engine in first, for a caller that
- * may ask before sync has started: the engine refuses the read until then.
+ * With `signIn`, signs the engine in first, for a caller that may ask before sync
+ * has started: the engine refuses the read until then.
  */
 export async function getEngineTwoFactorStatus(
   client: EngineClient,
-  apiBaseUrl?: string,
-  tearleads?: Tearleads,
+  signIn?: EngineReadSignIn,
 ): Promise<TwoFactorStatus> {
   try {
-    if (tearleads) {
-      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
+    if (signIn) {
+      await ensureAuthenticatedEngineSyncSession(
+        client,
+        signIn.apiBaseUrl,
+        signIn.tearleads,
+      );
     }
     const data = await runEngineRemoteAuthWorkflow(client, {
       operation: "twoFactorStatus",

@@ -29,12 +29,16 @@ const FAILED: Engine = {
   target: TARGET,
 };
 
-function isOpening(engineState: Engine, runtimeState: Runtime | null) {
+function isOpening(
+  engineState: Engine,
+  runtimeState: Runtime | null,
+  activeDbName = DB_NAME,
+) {
   return isEngineOpeningForIdentity(
     {
       engineState,
       lifecycle: {
-        activeDbName: DB_NAME,
+        activeDbName,
         activeSigningFingerprint: FINGERPRINT,
         hasLifecycleOwner: true,
         runtimeState,
@@ -61,4 +65,16 @@ test("the engine is still to come until it is ready or has failed", () => {
   expect(
     isOpening(READY, { error: "no root", generation: 1, status: "error" }),
   ).toBe(false);
+});
+
+// A switch of identity leaves the engine of the one before ready for a while.
+test("the engine is still to come while another identity's is ready", () => {
+  const dbName = sqliteDbNameForSigningFingerprint("b".repeat(64));
+  const other: Engine = { ...READY, target: { ...TARGET, dbName } };
+  const ready: Runtime = { generation: 1, status: "ready" };
+
+  expect(isOpening(other, ready, dbName)).toBe(true);
+  // The lifecycle may have moved on to this identity before the engine does.
+  expect(isOpening(other, ready)).toBe(true);
+  expect(isOpening(READY, ready, dbName)).toBe(true);
 });

@@ -26,7 +26,11 @@ interface EngineTwoFactorScope {
 
 type EngineTwoFactorRequiredState =
   | { readonly scope: null; readonly status: "idle" }
-  | { readonly scope: EngineTwoFactorScope; readonly status: "loading" }
+  | {
+      readonly request: symbol;
+      readonly scope: EngineTwoFactorScope;
+      readonly status: "loading";
+    }
   | {
       readonly requiredOrgIds: readonly string[];
       readonly scope: EngineTwoFactorScope;
@@ -36,13 +40,17 @@ type EngineTwoFactorRequiredState =
 
 type EngineTwoFactorRequiredEvent =
   | { readonly type: "reset" }
-  | { readonly scope: EngineTwoFactorScope; readonly type: "started" }
+  | {
+      readonly request: symbol;
+      readonly scope: EngineTwoFactorScope;
+      readonly type: "started";
+    }
   | {
       readonly requiredOrgIds: readonly string[];
       readonly scope: EngineTwoFactorScope;
       readonly type: "loaded";
     }
-  | { readonly scope: EngineTwoFactorScope; readonly type: "failed" };
+  | { readonly request: symbol; readonly type: "failed" };
 
 const INITIAL_ENGINE_TWO_FACTOR_STATE: EngineTwoFactorRequiredState = {
   scope: null,
@@ -68,7 +76,11 @@ function transitionEngineTwoFactorRequired(
     case "reset":
       return state.status === "idle" ? state : INITIAL_ENGINE_TWO_FACTOR_STATE;
     case "started":
-      return { scope: event.scope, status: "loading" };
+      return {
+        request: event.request,
+        scope: event.scope,
+        status: "loading",
+      };
     case "loaded":
       return sameScope(state.scope, event.scope)
         ? {
@@ -78,8 +90,9 @@ function transitionEngineTwoFactorRequired(
           }
         : state;
     case "failed":
-      return sameScope(state.scope, event.scope)
-        ? { scope: event.scope, status: "failed" }
+      // A newer answer or read may have replaced the one that failed.
+      return state.status === "loading" && state.request === event.request
+        ? { scope: state.scope, status: "failed" }
         : state;
   }
 }
@@ -122,18 +135,17 @@ function useOrganizationTwoFactorRequired(
         });
         return;
       }
-      dispatch({ scope, type: "started" });
+      const request = Symbol("two-factor status");
+      dispatch({ request, scope, type: "started" });
       // The answer arrives through the subscription, unless a newer one has
       // overtaken it.
-      getCachedEngineTwoFactorStatus(
-        engineClient,
-        authToken,
+      getCachedEngineTwoFactorStatus(engineClient, authToken, {
         apiBaseUrl,
         tearleads,
-      ).catch((error: unknown) => {
+      }).catch((error: unknown) => {
         if (!active) return;
         logError("Failed to load two-factor status", error);
-        dispatch({ scope, type: "failed" });
+        dispatch({ request, type: "failed" });
       });
     };
     const unsubscribe = subscribeEngineTwoFactorStatus(

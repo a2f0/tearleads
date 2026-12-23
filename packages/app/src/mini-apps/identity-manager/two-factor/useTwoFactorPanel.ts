@@ -157,7 +157,10 @@ export function useTwoFactorPanel() {
     if (engineOpening) return;
     try {
       const current = engineClient
-        ? await getEngineTwoFactorStatus(engineClient, apiBaseUrl, tearleads)
+        ? await getEngineTwoFactorStatus(engineClient, {
+            apiBaseUrl,
+            tearleads,
+          })
         : await tearleads.twoFactor.status();
       if (tag === latest.current) dispatch({ current, type: "loaded" });
     } catch (caught) {
