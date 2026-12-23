@@ -123,8 +123,9 @@ export function useApproveDevicePairingActions(
               }
             : await tearleads.devices.approvePairing(candidate, approveOptions);
         if (outcome.status === "approved") {
-          dispatch({ deviceId: outcome.deviceId, request, type: "approved" });
-          onApproved?.(outcome.deviceId);
+          const { descriptorError, deviceId } = outcome;
+          dispatch({ descriptorError, deviceId, request, type: "approved" });
+          onApproved?.(deviceId);
           return;
         }
         if (outcome.status === "committed_not_delivered") {

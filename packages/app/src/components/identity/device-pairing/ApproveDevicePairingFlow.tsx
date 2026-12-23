@@ -372,6 +372,12 @@ export function ApproveDevicePairingFlow({
         Device {formatShortDeviceId(state.deviceId)} has been added to your
         account and can now sign in.
       </MiniAppStatus>
+      {state.descriptorError && (
+        <MiniAppStatus role="alert" tone="error">
+          Check its platform in Devices. Your change to it may not have been
+          saved: {state.descriptorError}
+        </MiniAppStatus>
+      )}
       <MiniAppActions>
         <MiniAppButton onClick={resetToEnter} type="button" variant="ghost">
           Pair another device
