@@ -4,8 +4,8 @@ import type { TwoFactorSetup, TwoFactorStatus } from "@tearleads/client-sdk";
 type RequiredBy = { readonly requiredByOrganizationIds: readonly string[] };
 
 /**
- * The Two-Factor panel. Codes are shown once, after turning two-factor on or
- * replacing them, until the person confirms they saved them.
+ * The Two-Factor panel of a signed-in account. New recovery codes take its
+ * place until they are saved; `recovery-codes/` holds them.
  */
 export type TwoFactorPanelState =
   | { readonly status: "loading" }
@@ -15,10 +15,6 @@ export type TwoFactorPanelState =
       readonly setup: TwoFactorSetup;
       readonly status: "setting-up";
     })
-  | {
-      readonly recoveryCodes: readonly string[];
-      readonly status: "showing-codes";
-    }
   | { readonly current: TwoFactorStatus; readonly status: "on" };
 
 export type TwoFactorPanelEvent =
@@ -27,10 +23,6 @@ export type TwoFactorPanelEvent =
   | { readonly current: TwoFactorStatus; readonly type: "loaded" }
   | { readonly setup: TwoFactorSetup; readonly type: "setup-started" }
   | { readonly type: "setup-cancelled" }
-  | {
-      readonly recoveryCodes: readonly string[];
-      readonly type: "codes-issued";
-    }
   | { readonly type: "disabled" };
 
 export const INITIAL_TWO_FACTOR_PANEL_STATE: TwoFactorPanelState = {
@@ -70,8 +62,6 @@ export function transitionTwoFactorPanel(
             status: "off",
           }
         : state;
-    case "codes-issued":
-      return { recoveryCodes: event.recoveryCodes, status: "showing-codes" };
     case "disabled":
       // Turning off signs this session out; its renewal reports afresh.
       return { requiredByOrganizationIds: [], status: "off" };

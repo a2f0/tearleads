@@ -59,6 +59,7 @@ function renderSection(
   model: Model = SIGNED_IN,
 ) {
   const spy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+    identity: { signingFingerprint: "fp-1", subscribe: () => () => {} },
     twoFactor: fake.twoFactor,
   } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>);
   render(<IdentityManagerTwoFactorSection model={model} />);
