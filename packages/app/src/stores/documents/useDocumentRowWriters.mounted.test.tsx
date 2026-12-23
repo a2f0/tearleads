@@ -3,15 +3,15 @@ import { createDomainScope } from "@tearleads/client-sdk";
 import { cleanup, renderHook } from "@testing-library/react";
 import { type ComponentType, type PropsWithChildren, StrictMode } from "react";
 import {
+  attributionResponse,
+  holdAttributionReads,
+  rowsWrittenBy,
+} from "../../../test/helpers/attributionReads";
+import {
   provenWriter,
   UNKNOWN_WRITER,
   UNPROVEN_WRITER,
 } from "../../../test/helpers/rowWriters";
-import {
-  attributionResponse,
-  holdAttributionReads,
-  rowsWrittenBy,
-} from "./attribution.testUtils";
 import { serverCopyOf } from "./serverCopy";
 import * as RowWriters from "./useDocumentRowWriters";
 

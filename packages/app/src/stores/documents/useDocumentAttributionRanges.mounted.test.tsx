@@ -4,7 +4,7 @@ import type {
   DocumentAttributionRangesPage,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { mockAttributionRuntime } from "./attribution.testUtils";
+import { mockAttributionRuntime } from "../../../test/helpers/attributionReads";
 import { useAttributionRangesForDocument } from "./useDocumentAttributionRanges";
 
 afterEach(() => {

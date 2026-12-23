@@ -6,7 +6,7 @@ import {
 } from "@tearleads/client-sdk";
 import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
 import { act } from "@testing-library/react";
-import * as Runtime from "../../providers/sdk/TearleadsProvider";
+import * as Runtime from "../../src/providers/sdk/TearleadsProvider";
 
 type AttributionResponse = DocumentEditAttributionResponse | null;
 
