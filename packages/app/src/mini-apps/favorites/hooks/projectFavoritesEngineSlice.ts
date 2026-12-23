@@ -1,14 +1,9 @@
+import type { ContainerNode, EngineSliceView } from "@tearleads/client-sdk";
 import {
-  type ContainerNode,
-  createContainerDocumentObjectSyncState,
-  type EngineSliceView,
-} from "@tearleads/client-sdk";
-import {
+  mapEngineContainersToExplorerNodes,
   mapEngineDocumentSummary,
-  parseEngineAccessLevel,
 } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
-import { isContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   documentSummaryToFavoriteRow,
   type FavoriteDocumentRow,
@@ -16,29 +11,28 @@ import {
 } from "../model/favoritesItemModel";
 import type { FavoritesDocumentLoadState } from "../model/favoritesLoadMachine";
 
-function mapEngineContainerToNode(
-  container: EngineWasmContainerSummary,
-): ContainerNode {
-  return {
-    createdAt: container.localCreatedAt ?? container.localUpdatedAt,
-    effectiveAccessLevel:
-      parseEngineAccessLevel(container.effectiveAccessLevel) ?? "read",
-    icon: container.icon ?? null,
-    id: container.id,
-    kind: "container",
-    name: container.displayName ?? "",
-    organizationId: container.organizationId,
-    parentId: container.parentId,
-    primaryDocumentId: container.primaryDocumentId ?? null,
-    syncState: createContainerDocumentObjectSyncState({
-      localOnly: container.syncState === "local-only",
+/**
+ * The folders with the times that Explorer shows. The local times say when this
+ * device first listed or last read a folder, so they stand in only until the
+ * server has it.
+ */
+function mapFavoriteContainers(
+  containers: ReadonlyArray<EngineWasmContainerSummary>,
+): ReadonlyMap<string, ContainerNode> {
+  const summaries = new Map(containers.map((item) => [item.id, item]));
+  return new Map(
+    mapEngineContainersToExplorerNodes(containers).map((node) => {
+      const summary = summaries.get(node.id);
+      return [
+        node.id,
+        {
+          ...node,
+          createdAt: summary?.serverCreatedAt ?? node.createdAt ?? null,
+          updatedAt: summary?.serverUpdatedAt ?? node.updatedAt ?? null,
+        },
+      ];
     }),
-    systemSlot:
-      container.systemSlot && isContainerSystemSlot(container.systemSlot)
-        ? container.systemSlot
-        : null,
-    updatedAt: container.localUpdatedAt,
-  };
+  );
 }
 
 export function projectFavoritesEngineSlice(
@@ -56,10 +50,6 @@ export function projectFavoritesEngineSlice(
       ready: false,
     };
   }
-  const nodesById = new Map<string, ContainerNode>();
-  for (const container of slice.state.containers) {
-    nodesById.set(container.id, mapEngineContainerToNode(container));
-  }
   const documentsByLocalId = new Map<string, FavoriteDocumentRow>();
   for (const doc of slice.state.documents) {
     const summary = mapEngineDocumentSummary(doc);
@@ -75,7 +65,7 @@ export function projectFavoritesEngineSlice(
   }
   return {
     documentsByLocalId,
-    nodesById,
+    nodesById: mapFavoriteContainers(slice.state.containers),
     ready: true,
   };
 }
