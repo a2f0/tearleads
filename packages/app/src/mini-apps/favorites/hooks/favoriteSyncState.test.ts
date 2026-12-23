@@ -55,7 +55,13 @@ test("a note with unsent work says what waits", () => {
 
 test("a refusal shows whichever id the queue has for the note", () => {
   const refusal = {
-    operations: [operation({ kind: "move", lastError: "refused" })],
+    operations: [
+      operation({
+        kind: "move",
+        lastError: "refused",
+        refusalCode: "write_access_denied",
+      }),
+    ],
     primaryRefusalCode: "write_access_denied",
     status: "blocked",
   } as const;
@@ -79,17 +85,26 @@ test("a refusal shows whichever id the queue has for the note", () => {
 
 test("a note's own refusal comes before a folder move that it waits for", () => {
   const waiting = queued({
-    operations: [operation({ lastError: "the folder's move" })],
+    operations: [
+      operation({
+        lastError: "the folder's move",
+        refusalCode: "folder_move_refused",
+      }),
+    ],
     primaryRefusalCode: "folder_move_refused",
   });
   const own = queued({
     localId: "document-remote-id",
+    operations: [
+      operation({ kind: "move", refusalCode: "move_access_denied" }),
+    ],
     primaryRefusalCode: "move_access_denied",
     status: "blocked",
   });
   for (const queue of [
     [waiting, own],
     [own, waiting],
+    [{ ...own, operations: [...waiting.operations, ...own.operations] }],
   ]) {
     // The badge shows an error in place of the reason, so none may be left over.
     expect(stateOf(queue)).toMatchObject({
