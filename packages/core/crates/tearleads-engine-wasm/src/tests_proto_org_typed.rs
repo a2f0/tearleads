@@ -203,6 +203,7 @@ fn stored_read_model() -> ApplyOrgReadModelInput {
             sort_order: 0,
             signing_key_fingerprint: "signing-key".to_owned(),
             encapsulation_key_fingerprint: "encapsulation-key".to_owned(),
+            user_key_epoch: None,
             is_personal_organization_owner: false,
             created_at: "2026-04-01T00:00:00.000Z".to_owned(),
             status: OrgDirectoryUserStatus::Active,
@@ -213,7 +214,6 @@ fn stored_read_model() -> ApplyOrgReadModelInput {
             disabled_by_user_id: None,
             leave_request: None,
             two_factor_required: false,
-            user_key_epoch: None,
         }]),
         groups: Some(vec![OrgGroupRow {
             organization_id: organization_id.clone(),
