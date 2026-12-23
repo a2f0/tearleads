@@ -259,7 +259,7 @@ fn a_commit_position_is_only_named_if_the_server_keeps_one() {
 #[test]
 fn a_note_made_here_has_no_commit_position_if_the_server_keeps_none() {
     for (mode, sent, expected) in [("untracked", "0/0", None), ("tracked", "0/7", Some("0/7"))] {
-        let (host, mut state, actor) = setup_authed_engine(false);
+        let (host, mut state, actor) = setup_authed_engine(true);
         upsert_root(&host, &mut state);
         seed_local_doc(&host, &mut state, "local", "Written on this device");
         let root = build_container_fixture(&mut HostRng::new(&host), ORG_ID, ROOT_ID, &actor);
