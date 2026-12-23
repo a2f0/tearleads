@@ -100,14 +100,16 @@ local database is, by the [encryption of that
 database](../../cipher-suites.md#at-rest-database). Whoever can write to the
 open database can change it.
 
-A [restored backup](../../backup-and-restore.md#restore-a-backup) brings the
-saved history of the file with it, which is then used again as above. Only
-restore backups that you made yourself.
+A [backup](../../backup-and-restore.md#what-a-restore-does-not-take-from-the-file)
+carries no saved history, and a restore ignores one in the file. After a restore
+the device holds none, reads each one from the first page again, and compares it
+with the checkpoints that the restore has merged.
 
-The engine does not repair a damaged saved history. **Rebuild Sync State**
-deletes the saved histories of an organization and keeps the checkpoints
-([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)),
-so the next read starts at the first page.
+The engine does not repair a damaged saved history. **Rebuild Sync State** reads
+folders and documents again and leaves the saved histories alone. Only the
+[recovery of a purged organization](../billing/billing-purge-recovery.md)
+deletes those of that organization, and keeps the checkpoints
+([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)).
 
 See [HTTP acceptance evidence](../../principals/principal-history-acceptance.md)
 for the cost of a long history, and [commit

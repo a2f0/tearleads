@@ -312,7 +312,7 @@ fn a_folder_outside_the_trash_goes_with_a_folder_in_it_that_was_never_sent() {
         None,
     );
     put_new_folder_in(&trash.host, &mut trash.state, emptied);
-    let (data, ops) = trash.purge_folder(emptied);
+    let (data, ops) = trash.delete_folder("purgeContainer", emptied, None);
     assert_eq!(data["deletedContainerIds"], json!([NEW_FOLDER, emptied]));
     assert_eq!(ops.len(), 1, "{ops:?}");
 }

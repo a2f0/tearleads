@@ -19,10 +19,14 @@ saves](principal-history-recovery.md#what-is-saved), and what it removes.
   ([`principal_policy.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy.rs)).
 - **[Checkpoints](../../glossary/sync.md#checkpoint)** always stay.
 
-The saved histories of a principal therefore grow with its versions. **Rebuild
-Sync State** removes everything but the checkpoints for one
+The saved histories of a principal therefore grow with its versions. Two things
+remove them and keep the checkpoints. The [recovery of a purged
+organization](../billing/billing-purge-recovery.md) does it for that
 [organization](../../glossary/principals.md#organization)
-([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)).
+([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)),
+and a [restored
+backup](../../backup-and-restore.md#what-a-restore-does-not-take-from-the-file)
+starts without any. **Rebuild Sync State** leaves them alone.
 
 The tables `principal_history_stages` and `principal_key_envelope_archive` are
 for unfinished reads and for a member's older group keys. The engine fills

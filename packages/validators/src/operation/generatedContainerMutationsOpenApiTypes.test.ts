@@ -68,7 +68,7 @@ test("generated OpenAPI types match container mutation contracts", () => {
   >();
 
   assertType<
-    IsEqual<paths["/containers/{containerId}"]["delete"], DeleteOperation>
+    IsEqual<paths["/containers/{containerId}/delete"]["post"], DeleteOperation>
   >();
   assertType<
     IsAssignable<

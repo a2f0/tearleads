@@ -153,7 +153,9 @@ async function signBackIn(
   const recovered = await login();
   if (tearleads.identity.snapshot !== identitySnapshot) return false;
   if (tearleads.session.isAuthenticated) return true;
-  if (declined && !recovered) {
+  // The page shows why this install was refused, and what to do about it.
+  const refused = tearleads.session.snapshot.signInRefusal !== null;
+  if (declined && !recovered && !refused) {
     throw new RegistrationRecoveryError(tearleads.network.online);
   }
   return recovered;

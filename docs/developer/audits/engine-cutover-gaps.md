@@ -253,7 +253,7 @@ queued.
 "Retry sync" also no longer resets an edit that stopped after five update id
 conflicts (`MAX_PENDING_UPDATE_REKEY_COUNT`,
 [`document_push.rs:40`](../../../packages/core/crates/tearleads-engine/src/sync/document_push.rs)).
-Only Rebuild Sync State does. That part is read.
+Only the recovery of a purged organization does. That part is read.
 
 **Fix:** B10.
 

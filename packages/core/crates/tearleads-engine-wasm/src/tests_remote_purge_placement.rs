@@ -95,9 +95,8 @@ pub(crate) fn serving<'a>(
         shared_proj: &projs.shared_after,
         only_proj: &projs.only_proj,
         others: &projs.others,
-        child_ctr_batch: &projs.child_ctr_batch,
-        trash_ctr_batch: &projs.trash_ctr_batch,
-        keep_ctr_batch: &projs.keep_ctr_batch,
+        folders: &projs.folders,
+        folder_instead: None,
         fail_delete_contains: None,
         gone_delete_contains: None,
         forbidden_contains: None,
@@ -141,7 +140,7 @@ pub(crate) fn shown_folder(host: &NativeCallbackHost, local_id: &str) -> Option<
 }
 
 fn delete_from_trash(folder: &str) -> String {
-    format!("DELETE:https://api.example/containers/{folder}?requiredAncestorId={TRASH}")
+    format!("DELETE:https://api.example/containers/{folder}/delete")
 }
 
 /// The server's unsigned word that it is gone.
@@ -176,7 +175,7 @@ fn a_document_whose_folder_is_reported_gone_does_not_stop_the_rest() {
     let proof = RefCell::new(None);
     let mock = PurgeMock {
         shared_proj: &projs.shared_proj,
-        child_ctr_batch: &gone_folder,
+        folder_instead: Some((CHILD, &gone_folder)),
         ..serving(&projs, &proof)
     };
     let (result, ops) = empty_trash(&host, &mut state, &mock);
@@ -444,7 +443,7 @@ fn empty_trash_after_its_folder_is_gone(edit: impl Fn(&mut AccessManifestCheckpo
     let gone_document = not_found(ONLY);
     let after = PurgeMock {
         only_proj: &gone_document,
-        child_ctr_batch: &gone_folder,
+        folder_instead: Some((CHILD, &gone_folder)),
         fail_delete_contains: None,
         ..mock
     };

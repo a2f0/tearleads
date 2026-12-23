@@ -46,6 +46,7 @@ export function useAccountBootstrapPhase(): AccountBootstrapPhase {
     identityTransitionInFlight: identity.identityTransitionInFlight,
     isAuthenticated: session.isAuthenticated,
     isLocked,
+    lacksDeviceKeys: session.lacksDeviceKeys,
     legalTerms: autoProvisioning.legalTerms,
     localIdentityRestoreSettled: identity.localIdentityRestoreSettled,
     pendingInitialSignIn: session.pendingInitialSignIn,

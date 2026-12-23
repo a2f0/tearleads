@@ -222,6 +222,33 @@ export async function exportLocalBackupViaEngineClient(
 }
 
 /**
+ * Whether the app opens on a new root folder at its next start, beside the
+ * restored one. Until the user signs in, this device has not checked which root
+ * is theirs.
+ */
+export async function hidesRestoredFolders(
+  client: EngineClient,
+  identityTrustDomain: string,
+): Promise<boolean> {
+  const known = await client.dispatch({
+    input: { identityTrustDomain, organizationId: null, ownerUserId: null },
+    method: "getOrganizationRoot",
+  });
+  if (
+    known.kind !== "organizationRoot" ||
+    known.root.rootContainerId !== null ||
+    known.root.localRootContainerId !== null
+  ) {
+    return false;
+  }
+  const restored = await client.dispatch({ method: "listContainers" });
+  return (
+    restored.kind === "containers" &&
+    restored.containers.some(({ parentId }) => parentId === null)
+  );
+}
+
+/**
  * Restores a `.tbu` v19 local backup through `EngineClient`'s stateful chunked
  * streaming commands (`beginBackupRestore` -> `appendBackupRestoreChunk` loop
  * -> `finishBackupRestore`), aborting the staged session on any failure.

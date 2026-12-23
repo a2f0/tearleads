@@ -18,6 +18,8 @@ use crate::tests_remote_auth_ops::start_app;
 
 #[path = "tests_remote_org_removed_members.rs"]
 mod removed_members;
+#[path = "tests_remote_org_group_restored.rs"]
+mod restored_policies;
 
 /// The app of `user_id`, which has just started on what `host` has stored.
 fn started(host: NativeCallbackHost, user_id: &str) -> ProtoHarness {

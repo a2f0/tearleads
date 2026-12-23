@@ -77,14 +77,12 @@ export {
   isContainerRotationOperationResponse,
   isCreateContainerWithMetadataDocumentOperationRequest,
   isCreateContainerWithMetadataDocumentOperationResponse,
-  isDeleteContainerOperationResponse,
   isShareContainerOperationResponse,
   moveContainerOperation,
   reciteContainerOperation,
   rekeyContainerOperation,
   revokeContainerOperation,
   shareContainerOperation,
-  signedDeleteContainerOperation,
 } from "./containerMutations";
 export {
   type ContainerKekLogQuery,

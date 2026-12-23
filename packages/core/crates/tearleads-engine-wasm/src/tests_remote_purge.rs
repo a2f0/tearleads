@@ -1,6 +1,6 @@
 //! End-to-end tests for remote tape-driven `emptyTrash` and `purgeContainer`:
 //! verifies shared-document unlink, exclusive-document purge, leaf-first
-//! `DELETE /containers/{id}`, local DB + tombstone cleanup, queued lane drop,
+//! `POST /containers/{id}/delete`, local DB + tombstone cleanup, queued lane drop,
 //! and `primary_doc_cache` invalidation.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
@@ -30,6 +30,12 @@ use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{call_cmd, call_ok, deliver_http_json, find_http_effect};
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_remote_purge_fixtures::build_trash_purge_projections;
+use crate::tests_remote_purge_placement::serving;
+
+#[path = "tests_remote_purge_folders.rs"]
+pub(crate) mod folders;
+
+use folders::SignedFolders;
 
 fn decode_send_http_body(status: &Value) -> Value {
     let Some(b64) = status["effects"].as_array().and_then(|arr| {
@@ -58,11 +64,11 @@ pub(crate) struct PurgeMock<'a> {
     pub(crate) doc_only: &'a str,
     pub(crate) shared_proj: &'a Value,
     pub(crate) only_proj: &'a Value,
-    pub(crate) child_ctr_batch: &'a Value,
-    pub(crate) trash_ctr_batch: &'a Value,
+    pub(crate) folders: &'a SignedFolders,
+    /// The answer for one folder, by id, instead of what is signed.
+    pub(crate) folder_instead: Option<(&'a str, &'a Value)>,
     pub(crate) fail_delete_contains: Option<&'a str>,
     pub(crate) gone_delete_contains: Option<&'a str>,
-    pub(crate) keep_ctr_batch: &'a Value,
     /// The answers for further documents, by id.
     pub(crate) others: &'a Value,
     /// Answers unlinks and deletions with this id in the address with 403.
@@ -136,16 +142,13 @@ pub(crate) fn drive_purge_tape(
             };
             cur = deliver_http_json(host, state, req_id, 200, proj);
         } else if method == "POST" && url.contains("/containers/writer-projections/query") {
-            let asked = decode_send_http_body(&cur).to_string();
-            let batch = if asked.contains(KEEP) {
-                mock.keep_ctr_batch
-            } else if asked.contains(TRASH) {
+            let asked = decode_send_http_body(&cur)["containerIds"].take();
+            let asked: Vec<String> = serde_json::from_value(asked).unwrap();
+            if asked.iter().any(|id| id == TRASH) {
                 mutating_order.push("READ:trash".to_owned());
-                mock.trash_ctr_batch
-            } else {
-                mock.child_ctr_batch
-            };
-            cur = deliver_http_json(host, state, req_id, 200, batch);
+            }
+            let answer = mock.folders.answer(host, &asked, mock.folder_instead);
+            cur = deliver_http_json(host, state, req_id, 200, &answer);
         } else if method == "GET" && url.contains("/attachments") {
             cur = deliver_http_json(host, state, req_id, 200, &json!([]));
         } else if method == "POST" && url.contains("/unlink") {
@@ -174,7 +177,10 @@ pub(crate) fn drive_purge_tape(
                     &json!({ "code": "document_not_found", "error": "no proof" }),
                 ),
             };
-        } else if method == "DELETE" && url.contains("/containers/") {
+        } else if let Some(folder) = url.strip_suffix("/delete") {
+            let folder = folder.rsplit('/').next().unwrap();
+            let request = decode_send_http_body(&cur);
+            mock.folders.expect_deletion(host, folder, &request);
             mutating_order.push(format!("DELETE:{url}"));
             let (st, resp) = if mock.fail_delete_contains.is_some_and(|s| url.contains(s)) {
                 (500, json!({ "error": "crash" }))
@@ -300,19 +306,9 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         &mut state,
         start1,
         &PurgeMock {
-            proof: &proof,
-            doc_shared,
-            doc_only,
             shared_proj: &projs.shared_proj,
-            only_proj: &projs.only_proj,
-            others: &Value::Null,
-            child_ctr_batch: &projs.child_ctr_batch,
-            trash_ctr_batch: &projs.trash_ctr_batch,
-            keep_ctr_batch: &projs.keep_ctr_batch,
             fail_delete_contains: Some(parent_f),
-            gone_delete_contains: None,
-            forbidden_contains: None,
-            meanwhile: None,
+            ..serving(&projs, &proof)
         },
     );
     assert_eq!(fail_end["lastWorkflowResult"]["ok"], false);
@@ -334,19 +330,9 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         }],
     });
     let retry_mock = PurgeMock {
-        proof: &proof,
-        doc_shared,
-        doc_only,
-        shared_proj: &projs.shared_after,
         only_proj: &gone_only,
-        others: &Value::Null,
-        child_ctr_batch: &projs.child_ctr_batch,
-        trash_ctr_batch: &projs.trash_ctr_batch,
-        keep_ctr_batch: &projs.keep_ctr_batch,
-        fail_delete_contains: None,
         gone_delete_contains: Some(child_f),
-        forbidden_contains: None,
-        meanwhile: None,
+        ..serving(&projs, &proof)
     };
     pin_container_path(&host, &projs.child_path);
     let _ = call_ok(
@@ -361,7 +347,9 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         &retry_mock,
         [trash_id, keep_f, parent_f, child_f],
     );
-    assert_remote_purge_deletes_target(&host, &mut state, &retry_mock);
+    for command in ["purgeContainer", "deleteContainer"] {
+        assert_deletes_an_empty_folder(&host, &mut state, command, &retry_mock);
+    }
 }
 
 fn assert_retry_empty_trash_converges(
@@ -405,30 +393,25 @@ fn assert_retry_empty_trash_converges(
     assert!(find_http_effect(&call_ok(host, state, "syncStep", &json!({}))).is_none());
 }
 
-fn assert_remote_purge_deletes_target(
+fn assert_deletes_an_empty_folder(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
+    command: &str,
     mock: &PurgeMock<'_>,
 ) {
     let purge_f = "20000000-0000-4000-8000-000000000054";
     upsert_synced_ctr(host, state, purge_f, Some(ROOT_ID), "PurgeMe", None);
-    let p_start = call_ok(
-        host,
-        state,
-        "purgeContainer",
-        &json!({ "containerId": purge_f }),
-    )["syncStatus"]
-        .clone();
+    let input = json!({ "containerId": purge_f });
+    let p_start = call_ok(host, state, command, &input)["syncStatus"].clone();
     let (p_end, p_ops) = drive_purge_tape(host, state, p_start, mock);
-    assert_eq!(p_end["lastWorkflowResult"]["ok"], true);
-    assert!(
-        p_ops
-            .iter()
-            .any(|s| s.starts_with("DELETE:") && s.contains(purge_f))
+    assert_eq!(
+        p_end["lastWorkflowResult"]["ok"], true,
+        "{command}: {p_end}"
     );
-    assert!(
-        get_container(&mut HostStoragePort::new(host), purge_f)
-            .unwrap()
-            .is_none()
-    );
+    let deletion = format!("DELETE:https://api.example/containers/{purge_f}/delete");
+    assert_eq!(p_ops, [deletion], "{command}");
+    let mut storage = HostStoragePort::new(host);
+    assert!(get_container(&mut storage, purge_f).unwrap().is_none());
+    let tombstone = get_container_tombstone(&mut storage, purge_f).unwrap();
+    assert!(tombstone.is_some(), "{command}");
 }

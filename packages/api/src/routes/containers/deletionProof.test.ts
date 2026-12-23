@@ -48,11 +48,7 @@ const PLAIN = {
 
 async function signedDeletion() {
   const fixture = await grantedChild();
-  const { containerId, owner, path } = fixture;
-  const request = await buildContainerDeleteRequest({ path, signer: owner });
-  const response = await postContainerDelete(containerId, owner, request);
-  expect(response.status, await response.clone().text()).toBe(200);
-  return { ...fixture, request };
+  return { ...fixture, request: await fixture.remove() };
 }
 
 async function servedDeletion(containerId: string, user: TestUser) {
@@ -168,9 +164,17 @@ test("nobody else learns that a proof exists", async () => {
   });
 });
 
-test("a folder without a group and an unsigned deletion have no proof", async () => {
-  const { containerId, owner, remove, root } = await grantedChild();
-  await remove();
+test("a folder without a group and a deletion without its event have no proof", async () => {
+  const { containerId, owner, root } = await signedDeletion();
+  // Before deletions were signed, a folder went without leaving an event.
+  await db
+    .delete(accessEvents)
+    .where(
+      and(
+        eq(accessEvents.objectId, containerId),
+        eq(accessEvents.eventType, "container.delete"),
+      ),
+    );
   expect(await servedDeletion(containerId, owner)).toBeUndefined();
 
   const ungranted = await createChildContainer({ parent: root, signer: owner });

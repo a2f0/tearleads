@@ -114,7 +114,9 @@ export function ExplorerContainerInfoNewShareSection(params: {
           options={recipientOptions}
           placeholder={
             isGroupShare
-              ? EXPLORER_LABELS.containerInfoNoGroupsOption
+              ? shareDraft.groupOptions.length === 0
+                ? EXPLORER_LABELS.containerInfoNoGroupsOption
+                : EXPLORER_LABELS.containerInfoChooseGroupOption
               : shareDraft.userOptions.length === 0
                 ? EXPLORER_LABELS.containerInfoNoUsersOption
                 : EXPLORER_LABELS.containerInfoChooseUserOption

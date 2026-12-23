@@ -1,10 +1,11 @@
 # Signed container deletion
 
 [`SignedContainerDeletion.tla`](./SignedContainerDeletion.tla) models a design
-that is **not implemented yet**: the
+that is **implemented in part**: the
 [signed folder deletion](../../../docs/keying-design/signed-container-deletion.md)
-of [#4202](https://github.com/a2f0/tearleads/issues/4202). It decides which
-rules a device may apply to a deletion proof before any code is written. The
+of [#4202](https://github.com/a2f0/tearleads/issues/4202). Folders are deleted by
+a signed event, but no device asks for the proof yet. The model decides which
+rules a device may apply to a deletion proof before that code is written. The
 seams below are the code of today that each part describes or will replace.
 
 A group is granted one leaf folder below one other folder. A device gives the
@@ -15,7 +16,7 @@ may lose that access. The signer `other` keeps it.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `AdvancePath` / `RewriteLeaf` | container mutations committed against the current path by [`assertCurrentContainerPath`](../../../packages/api/src/workflows/containers/mutations/shared/manifests.ts); a change of the folder above leaves the leaf as it is |
-| `DeleteLeaf` | [`deleteContainerWithExecutor`](../../../packages/api/src/workflows/containers/deleteContainer.ts), which checks admin access and emptiness under locks and keeps the signed states; it takes no signature today |
+| `DeleteLeaf` | [`deleteContainerWithExecutor`](../../../packages/api/src/workflows/containers/deleteContainer.ts), which checks the signed event, admin access and emptiness under locks, and keeps the event and the signed states |
 | `HonestSync` / `DishonestSync` | [`enforce_container_projection_checkpoint`](../../../packages/core/crates/tearleads-engine/src/sync/step_projection_checkpoints.rs) pins the states on a path |
 | `RewriteInChange` | [`plan_group_grants_batch`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat_plan.rs) |
 | `HonestLeaveOut` / `DishonestLeaveOut` / `LeftOutOnlyByAnAdmin` | [`query_folders_to_rewrite`](../../../packages/core/crates/tearleads-engine/src/admin/granted_folders.rs), which takes the server's word today; the first negative control below is that state |

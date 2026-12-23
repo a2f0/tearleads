@@ -336,6 +336,21 @@ pub fn settle_document_lane_revalidation<S: StoragePort + ?Sized>(
     Ok(res.rows_affected > 0)
 }
 
+/// Forgets how far every folder and document listing was read, so that the server sends
+/// all of them again.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn forget_all_listing_marks<S: StoragePort + ?Sized>(storage: &mut S) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"DELETE FROM "container_sync_watermarks"
+           WHERE lane_kind IN ('container_parent', 'container_documents')"#,
+        Vec::new(),
+    )?;
+    Ok(())
+}
+
 /// Drops document-lane watermarks and revalidation requests whose container is
 /// not currently held in `containers`.
 ///
