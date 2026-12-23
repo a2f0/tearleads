@@ -160,6 +160,7 @@ export {
   type EngineDocumentStoreOptions,
   getOrCreateEngineDocumentStore,
   isEngineDocumentStore,
+  isOpenEngineDocumentBlank,
 } from "./documents/engineDocumentStore";
 export {
   buildEngineRestorePayload,

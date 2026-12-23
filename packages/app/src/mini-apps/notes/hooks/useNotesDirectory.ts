@@ -2,13 +2,15 @@ import {
   DEFAULT_DOCUMENT_KIND,
   type DocumentSummary,
 } from "@tearleads/client-sdk";
+import { isOpenEngineDocumentBlank } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
-import { createDocumentDraft } from "../../../stores/documents/documentDraft";
-import { useDocumentDraft } from "../../../stores/documents/useDocumentDraft";
 import { useDocumentSummaries } from "../../../stores/documents/useDocumentSummaries";
 import { useDocumentTrash } from "../../shared/trash/useDocumentTrash";
 import type { ActiveNoteSelection } from "../types";
+import { useArrivedNote } from "./useArrivedNote";
+import { useNotesDraft, useShownDraft } from "./useNotesDraft";
 
 type SelectNoteRoute = (
   selection: ActiveNoteSelection,
@@ -128,46 +130,51 @@ function useSyncSelectedNote(input: {
 
 // Move-to-trash handler for the selected/any note: relink it into its org's
 // Trash (org-aware, lazily provisioned) instead of hard-deleting, then keep the
-// selection valid. Extracted from useNotesDirectory to keep that hook focused.
+// selection valid. A blank note is not stored, so it is only left. Extracted from
+// useNotesDirectory to keep that hook focused.
 function useDeleteNote(input: {
-  resetDraft: () => DocumentSummary;
+  isBlankNote: (noteId: string) => boolean;
   mergeNoteSummary: (summary: DocumentSummary) => void;
   moveToTrash: (document: DocumentSummary) => Promise<DocumentSummary | null>;
-  notes: ReadonlyArray<DocumentSummary>;
   selectNoteRoute: SelectNoteRoute;
   selectedNoteId: string | null;
   setSelectedNoteId: (noteId: string) => void;
+  takeDraft: () => DocumentSummary;
   visibleNotes: ReadonlyArray<DocumentSummary>;
 }) {
   const appData = useTearleadsRuntime();
   const {
-    resetDraft,
+    isBlankNote,
     mergeNoteSummary,
     moveToTrash,
-    notes,
     selectNoteRoute,
     selectedNoteId,
     setSelectedNoteId,
+    takeDraft,
     visibleNotes,
   } = input;
   return useCallback(
     async (noteId: string) => {
-      const note = notes.find((entry) => entry.id === noteId);
+      const note = visibleNotes.find((entry) => entry.id === noteId);
       if (!note) {
         return;
       }
 
       try {
-        // Move the note into its organization's Trash (org-aware, lazily creating
-        // the Trash when needed) instead of hard-deleting it — matching Explorer.
-        const movedNote = await moveToTrash(note);
-        if (!movedNote) {
-          return;
-        }
+        if (!isBlankNote(noteId)) {
+          // Move the note into its organization's Trash (org-aware, lazily
+          // creating the Trash when needed) instead of hard-deleting it —
+          // matching Explorer.
+          const movedNote = await moveToTrash(note);
+          if (!movedNote) {
+            return;
+          }
 
-        // Reflect the move locally so the note leaves the visible list immediately,
-        // before the persisted-document subscription re-emits it under Trash.
-        mergeNoteSummary(movedNote);
+          // Reflect the move locally so the note leaves the visible list
+          // immediately, before the persisted-document subscription re-emits it
+          // under Trash.
+          mergeNoteSummary(movedNote);
+        }
         if (selectedNoteId !== noteId) {
           return;
         }
@@ -176,7 +183,7 @@ function useDeleteNote(input: {
         // or a new blank note when nothing else remains.
         const nextNoteId =
           visibleNotes.find((entry) => entry.id !== noteId)?.id ??
-          resetDraft().id;
+          takeDraft().id;
         setSelectedNoteId(nextNoteId);
         selectNoteRoute({ noteId: nextNoteId }, { replace: true });
       } catch (error) {
@@ -185,16 +192,46 @@ function useDeleteNote(input: {
     },
     [
       appData.util.logError,
-      resetDraft,
+      isBlankNote,
       mergeNoteSummary,
       moveToTrash,
-      notes,
       selectNoteRoute,
       selectedNoteId,
       setSelectedNoteId,
+      takeDraft,
       visibleNotes,
     ],
   );
+}
+
+/** Whether the note was listed since it is shown. If not now, it was deleted. */
+function useWasListed(noteId: string | null, isListed: boolean): boolean {
+  const [seen, setSeen] = useState({ noteId, wasListed: isListed });
+  let current = seen;
+  if (seen.noteId !== noteId || (isListed && !seen.wasListed)) {
+    current = { noteId, wasListed: isListed };
+    setSeen(current);
+  }
+  return current.wasListed;
+}
+
+/** The listed notes, and first the one that is shown and is not stored yet. */
+function useNotesWithShownOne(input: {
+  draft: DocumentSummary;
+  explicitSelection: ActiveNoteSelection | null;
+  isListed: boolean;
+  notes: ReadonlyArray<DocumentSummary>;
+  shownNoteId: string | null;
+}): ReadonlyArray<DocumentSummary> {
+  const { draft, explicitSelection, isListed, notes, shownNoteId } = input;
+  // The selection itself is a new object in each render.
+  const containerId = explicitSelection?.containerId ?? draft.containerId;
+  const documentId = explicitSelection?.documentId ?? null;
+  const wasListed = useWasListed(shownNoteId, isListed);
+  return useMemo(() => {
+    if (shownNoteId === null || wasListed) return notes;
+    return [{ ...draft, containerId, documentId, id: shownNoteId }, ...notes];
+  }, [containerId, documentId, draft, notes, shownNoteId, wasListed]);
 }
 
 export function useNotesDirectory({
@@ -206,10 +243,8 @@ export function useNotesDirectory({
   // The root the engine verified, never the folder a sign-in answer selected.
   const containerId = appData.state.documentContainerId ?? null;
   const explicitNoteId = explicitSelection?.noteId ?? null;
-  const { draft: emptyNote, resetDraft } = useDocumentDraft({
-    containerId,
-    scope: appData.state.domainScope,
-  });
+  const { domainScope } = appData.state;
+  const engineClient = useIdentityEngineClient();
   const {
     mergeSummary: mergeNoteSummary,
     ready,
@@ -219,33 +254,57 @@ export function useNotesDirectory({
     loadErrorMessage: "Notes: failed to load notes.",
     sortSummaries: compareNoteSummaries,
   });
+  const { draft, takeDraft } = useNotesDraft({
+    containerId,
+    notes,
+    scope: domainScope,
+  });
   const { isContainerTrashed, moveToTrash } = useDocumentTrash();
   // Notes are listed app-wide by kind, so a note moved to Trash (here or via the
   // Explorer) still comes back from documents.list. Hide trashed notes so
   // "Move to Trash" removes the note from the directory, matching the Explorer.
-  const visibleNotes = useMemo(
+  const storedNotes = useMemo(
     () => notes.filter((note) => !isContainerTrashed(note.containerId)),
     [isContainerTrashed, notes],
   );
   const { selectedNoteId, setSelectedNoteId } = useSyncSelectedNote({
     autoSelectInitialNote,
-    emptyNoteId: emptyNote.id,
+    emptyNoteId: draft.id,
     explicitNoteId,
-    notes: visibleNotes,
+    notes: storedNotes,
     ready,
     selectNoteRoute,
   });
+  useShownDraft(domainScope, draft, selectedNoteId === draft.id);
+
+  const onArrived = useCallback(
+    (noteId: string) => {
+      setSelectedNoteId(noteId);
+      selectNoteRoute({ noteId }, { replace: true });
+    },
+    [selectNoteRoute, setSelectedNoteId],
+  );
+  useArrivedNote({ explicitSelection, notes, onArrived, ready });
+
+  const visibleNotes = useNotesWithShownOne({
+    draft,
+    explicitSelection,
+    isListed: notes.some((note) => note.id === selectedNoteId),
+    notes: storedNotes,
+    shownNoteId: ready ? selectedNoteId : null,
+  });
+  const isBlankNote = useCallback(
+    (noteId: string) =>
+      engineClient !== null && isOpenEngineDocumentBlank(engineClient, noteId),
+    [engineClient],
+  );
 
   const createNote = useCallback(() => {
-    const nextNote = createDocumentDraft({
-      containerId,
-    });
-    const noteId = nextNote.id;
-
-    mergeNoteSummary(nextNote);
+    const noteId = takeDraft().id;
+    if (noteId === selectedNoteId) return;
     setSelectedNoteId(noteId);
     selectNoteRoute({ noteId });
-  }, [containerId, mergeNoteSummary, selectNoteRoute, setSelectedNoteId]);
+  }, [selectNoteRoute, selectedNoteId, setSelectedNoteId, takeDraft]);
 
   const selectNote = useCallback(
     (noteId: string) => {
@@ -256,13 +315,13 @@ export function useNotesDirectory({
   );
 
   const deleteNote = useDeleteNote({
-    resetDraft,
+    isBlankNote,
     mergeNoteSummary,
     moveToTrash,
-    notes,
     selectNoteRoute,
     selectedNoteId,
     setSelectedNoteId,
+    takeDraft,
     visibleNotes,
   });
 

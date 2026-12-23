@@ -20,7 +20,10 @@ import {
   runEngineReplaceAttachment,
   runEngineRestoreDocumentContent,
 } from "./engineDocumentStoreOps";
-import type { EngineDocumentSessionConfig } from "./engineDocumentStoreState";
+import {
+  creationOf,
+  type EngineDocumentSessionConfig,
+} from "./engineDocumentStoreState";
 import type { EngineDocumentFieldPatch } from "./engineDocumentTypedFields";
 
 export function applyJoiningOpenOptions(
@@ -28,6 +31,7 @@ export function applyJoiningOpenOptions(
   next: {
     readonly containerId?: string | null | undefined;
     readonly createIfMissing?: boolean | undefined;
+    readonly createOnFirstWrite?: boolean | undefined;
     readonly deferInitialUpdate?: boolean | undefined;
     readonly documentId?: string | null | undefined;
     readonly initialDocumentKind?: StoredDocumentKind | undefined;
@@ -41,7 +45,7 @@ export function applyJoiningOpenOptions(
   if (next.containerId !== undefined) config.containerId = next.containerId;
   if (next.documentId !== undefined) config.documentId = next.documentId;
   if (next.createIfMissing === false) return;
-  config.createIfMissing = true;
+  config.creation = creationOf(next);
   if (next.initialDocumentKind !== undefined) {
     config.initialDocumentKind = next.initialDocumentKind;
   }

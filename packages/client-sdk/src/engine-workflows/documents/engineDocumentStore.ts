@@ -37,6 +37,8 @@ const ENGINE_DOCUMENT_STORE_CLIENT = Symbol("engineDocumentStoreClient");
 
 export interface EngineDocumentStore extends DocumentStore {
   readonly [ENGINE_DOCUMENT_STORE_CLIENT]: EngineClient;
+  /** Whether nothing was opened from the disk, and nothing written. */
+  isBlank: () => boolean;
   /** Updates open options when a subsequent caller joins before creation. */
   joinOpen: (options: EngineDocumentStoreOptions) => void;
   /**
@@ -224,6 +226,17 @@ function updateEngineDocumentStoreRuntime(
 }
 
 /**
+ * Whether the document is open on this page, is not stored, and nothing was
+ * written into it. One that is not open here may be stored.
+ */
+export function isOpenEngineDocumentBlank(
+  client: EngineClient,
+  localId: string,
+): boolean {
+  return storesByClient.get(client)?.get(localId)?.isBlank() ?? false;
+}
+
+/**
  * Returns the scoped ref-counted `EngineDocumentStore` for `(client, localId)`,
  * routing all 13 `useDocument()` mutations and interactive session lifecycle
  * through `client`. Performs no side-effecting runtime mutations on lookup;
@@ -277,8 +290,13 @@ export function getOrCreateEngineDocumentStore(
     hasQueuedWrites: () => state.queuedWriteCount > 0,
     hasUnsavedLocalEdits: () =>
       state.unsavedLocalEdits || unsavedReasonOf(state) !== null,
+    isBlank: () =>
+      state.engineSession === null &&
+      state.queuedWriteCount === 0 &&
+      state.typedText.status === "none",
     joinOpen(next) {
-      if (state.sessionState.status === "idle") {
+      const { status } = state.sessionState;
+      if (status === "idle" || status === "unstored") {
         applyJoiningOpenOptions(state.config, next);
       }
     },

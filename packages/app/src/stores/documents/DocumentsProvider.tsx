@@ -100,6 +100,8 @@ const documentContextStoreKeys = defineFacadeKeys<DocumentContextStoreFacade>()(
 interface DocumentsProviderProps extends PropsWithChildren {
   localId?: string;
   containerId?: string | null;
+  /** A document that does not exist is stored with the first thing written. */
+  createOnFirstWrite?: boolean | undefined;
   documentId?: string | null;
   initialDocumentKind?: StoredDocumentKind;
   initialText?: string;
@@ -175,6 +177,7 @@ function useDocumentWriteScope(
 
 function useResolvedDocumentStore(input: {
   readonly containerId: string | null | undefined;
+  readonly createOnFirstWrite: boolean;
   readonly documentId: string | null;
   readonly engineClient: EngineClient | null;
   readonly initialDocumentKind: StoredDocumentKind;
@@ -188,6 +191,7 @@ function useResolvedDocumentStore(input: {
 } {
   const {
     containerId,
+    createOnFirstWrite,
     documentId,
     engineClient,
     initialDocumentKind,
@@ -204,6 +208,7 @@ function useResolvedDocumentStore(input: {
         runtime,
         {
           containerId: containerId ?? runtime.state.documentContainerId ?? null,
+          createOnFirstWrite,
           documentId,
           initialDocumentKind,
           initialText,
@@ -229,6 +234,7 @@ function useResolvedDocumentStore(input: {
     return { engineStore: null, store: legacyStore };
   }, [
     containerId,
+    createOnFirstWrite,
     documentId,
     engineClient,
     initialDocumentKind,
@@ -243,6 +249,7 @@ function DocumentsProviderSession({
   children,
   localId = DEFAULT_DOCUMENT_ID,
   containerId,
+  createOnFirstWrite = false,
   documentId = null,
   initialDocumentKind = DEFAULT_DOCUMENT_KIND,
   initialText = "",
@@ -257,6 +264,7 @@ function DocumentsProviderSession({
   const writeScope = useDocumentWriteScope(runtime, engineClient);
   const { engineStore, store } = useResolvedDocumentStore({
     containerId,
+    createOnFirstWrite,
     documentId,
     engineClient,
     initialDocumentKind,
@@ -269,6 +277,7 @@ function DocumentsProviderSession({
   useLayoutEffect(() => {
     engineStore?.joinOpen({
       containerId: containerId ?? runtime.state.documentContainerId ?? null,
+      createOnFirstWrite,
       documentId,
       initialDocumentKind,
       initialText,
@@ -276,6 +285,7 @@ function DocumentsProviderSession({
     store.updateRuntime(runtime);
   }, [
     containerId,
+    createOnFirstWrite,
     documentId,
     engineStore,
     initialDocumentKind,

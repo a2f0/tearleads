@@ -7,6 +7,8 @@ export type EngineDocumentSessionState =
     }
   | {
       readonly closeWhenDone: "none" | EngineDocumentCloseMode;
+      /** The first write to an unstored document creates it. */
+      readonly creating?: true;
       readonly reopenAfterExclusive: boolean;
       /**
        * It was open in an engine before, so it must not be created again. This
@@ -31,14 +33,25 @@ export type EngineDocumentSessionState =
       readonly resumeWhenReleased: boolean;
       readonly status: "suspended";
     }
+  /** The engine holds no such document yet. The first write creates it. */
+  | { readonly status: "unstored" }
   /** Deleted while it was open here. Only a new store can create it again. */
   | { readonly status: "gone" };
 
-/** "missing": the engine holds no such document. The others say nothing of it. */
-export type EngineDocumentOpenFailure = "engine-lost" | "missing" | "refused";
+/**
+ * "missing": the engine holds no such document. "unstored": nor does it, and the
+ * first write is to create it. The others say nothing of it.
+ */
+export type EngineDocumentOpenFailure =
+  | "engine-lost"
+  | "missing"
+  | "refused"
+  | "unstored";
 
 export type EngineDocumentSessionEvent =
   | { readonly requestId: number; readonly type: "open-requested" }
+  /** Something is to be written, so an unstored document has to be created. */
+  | { readonly requestId: number; readonly type: "create-requested" }
   | {
       readonly nextRequestId: number;
       readonly requestId: number;
@@ -91,6 +104,7 @@ interface Reopening {
   readonly reopening?: true;
 }
 
+const CREATING = { creating: true } as const;
 const WAS_OPEN: Reopening = { reopening: true };
 const NEVER_OPEN: Reopening = {};
 
@@ -134,6 +148,9 @@ function settleOpeningState(
   if (event.type === "open-failed") {
     if (state.reopening && event.cause === "missing") {
       return { effect: NO_EFFECT, state: { status: "gone" } };
+    }
+    if (event.cause === "unstored" && state.closeWhenDone === "none") {
+      return { effect: NO_EFFECT, state: { status: "unstored" } };
     }
     const reopening = state.reopening ? WAS_OPEN : NEVER_OPEN;
     return state.closeWhenDone === "exclusive"
@@ -208,6 +225,31 @@ function transitionOpeningState(
   return { effect: NO_EFFECT, state };
 }
 
+function transitionUnstoredState(
+  state: Extract<EngineDocumentSessionState, { status: "unstored" }>,
+  event: EngineDocumentSessionEvent,
+): EngineDocumentSessionTransition {
+  switch (event.type) {
+    // Somebody else may have stored it, or another engine may know it.
+    case "open-requested":
+    case "engine-restarted":
+      return openingTransition(event.requestId, NEVER_OPEN);
+    case "create-requested": {
+      const next = openingTransition(event.requestId, NEVER_OPEN);
+      return { ...next, state: { ...next.state, ...CREATING } };
+    }
+    case "close-requested":
+      return { effect: NO_EFFECT, state: { status: "idle" } };
+    case "exclusive-close-requested":
+      return {
+        effect: NO_EFFECT,
+        state: { resumeWhenReleased: false, status: "suspended" },
+      };
+    default:
+      return { effect: NO_EFFECT, state };
+  }
+}
+
 function transitionClosingState(
   state: Extract<EngineDocumentSessionState, { status: "closing" }>,
   event: EngineDocumentSessionEvent,
@@ -278,6 +320,13 @@ export function transitionEngineDocumentSession(
   state: EngineDocumentSessionState,
   event: EngineDocumentSessionEvent,
 ): EngineDocumentSessionTransition {
+  if (event.type === "create-requested" && state.status !== "unstored") {
+    // Only an opening tells whether there is something to create.
+    return transitionEngineDocumentSession(state, {
+      ...event,
+      type: "open-requested",
+    });
+  }
   switch (state.status) {
     case "idle":
       if (event.type === "open-requested") {
@@ -310,6 +359,8 @@ export function transitionEngineDocumentSession(
       return transitionClosingState(state, event);
     case "suspended":
       return transitionSuspendedState(state, event);
+    case "unstored":
+      return transitionUnstoredState(state, event);
     case "gone":
       return { effect: NO_EFFECT, state };
   }
