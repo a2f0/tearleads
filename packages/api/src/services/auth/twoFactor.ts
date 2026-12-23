@@ -148,22 +148,28 @@ async function revokeUserSessions(
     result.status === "rejected" ? [result.reason] : [],
   );
   if (failures.length > 0) {
-    throw new AggregateError(failures, "Failed to end every session");
+    throw new AggregateError(failures, "Failed to end every session", {
+      cause: failures[0],
+    });
   }
 }
 
 /**
- * Waits for a session change that follows turning two-factor on. Two-factor is
- * stored by then, and only this answer carries the recovery codes, so a failure
- * is reported and not answered. A session that stays unverified, or open, is
- * refused within one activity interval by the check of its standing.
+ * Runs a step that follows turning two-factor on; null when it failed.
+ * Two-factor is stored by then, and only this answer carries the recovery
+ * codes, so a failure is reported and not answered. A session that stays
+ * unverified, or open, is refused within one activity interval by the check of
+ * its standing, and a device that is not remembered asks for a code.
  */
-async function reportFailedChange(change: Promise<unknown>): Promise<void> {
+async function finishEnabling<Result>(
+  step: () => Promise<Result>,
+): Promise<Result | null> {
   try {
-    await change;
+    return await step();
   } catch (error) {
-    console.error("Failed to change a session for two-factor:", error);
+    console.error("Failed to finish turning two-factor on:", error);
     reportBackgroundFailure(error);
+    return null;
   }
 }
 
@@ -344,7 +350,7 @@ export async function enableTwoFactor(
     });
   }
 
-  await reportFailedChange(
+  await finishEnabling(() =>
     sessions.updateSessionTwoFactorStanding({
       sessionToken: caller.sessionToken,
       standing: {
@@ -353,14 +359,16 @@ export async function enableTwoFactor(
       },
     }),
   );
-  await reportFailedChange(
+  await finishEnabling(() =>
     revokeUserSessions(sessions, caller.userId, caller.sessionId),
   );
   const deviceToken = request.rememberDevice
-    ? await issueTwoFactorDeviceToken(runtime.keyValueStore, {
-        enabledAt,
-        userId: caller.userId,
-      })
+    ? await finishEnabling(() =>
+        issueTwoFactorDeviceToken(runtime.keyValueStore, {
+          enabledAt,
+          userId: caller.userId,
+        }),
+      )
     : null;
   return {
     enabled: true,
