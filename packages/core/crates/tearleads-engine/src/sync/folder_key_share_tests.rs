@@ -15,6 +15,7 @@ use crate::sync_device_chain_tests::{
 };
 use crate::test_support::TestRng;
 
+use super::super::FolderForShare;
 use super::super::fixture::last_kek;
 use super::super::new_device_tests::share_at;
 use super::super::server_fixture::{Lane, Sent};
@@ -33,8 +34,11 @@ fn share(
     user: &UserEncryptionTarget,
     access_level: &str,
 ) -> Result<(), SyncError> {
-    let renewed = ports_of(l).folder_for_share(SUB, held, user, access_level, NOW)?;
-    let folder = renewed.unwrap_or_else(|| held.clone());
+    let folder = match ports_of(l).folder_for_share(SUB, held, user, access_level, NOW)? {
+        FolderForShare::Renewed(folder) => folder,
+        FolderForShare::AsGiven { refusal: None } => held.clone(),
+        FolderForShare::AsGiven { refusal } => panic!("{refusal:?}"),
+    };
     share_at(l, SUB, folder, user, access_level)
 }
 
@@ -59,13 +63,6 @@ fn named_in_sub(server: &Server, user_id: &str) -> [Value; 2] {
         field("directGrants", "subjectId", "accessLevel"),
         field("referencedUserDeviceHeads", "userId", "userDeviceStateHash"),
     ]
-}
-
-fn assert_got_no_key(sent: &Sent, label: &str) {
-    let refused = matches!(&sent.result, Err(SyncError::FolderKeyNotRenewed { container_id, .. })
-        if container_id == SUB);
-    assert!(refused, "{label}: {:?}", sent.result);
-    assert_eq!(sent.count(SHARE_SUB), 0, "{label}");
 }
 
 /// Carol gets more access, or less.
@@ -158,11 +155,18 @@ fn a_refused_key_stops_only_a_share_that_gives_more() {
         for (before, after) in [("read", "write"), ("write", "admin"), ("read", "read")] {
             let sent = share_without_a_key(status, before, after).0;
             let label = format!("{before} to {after} after {status}: {:?}", sent.steps());
-            assert_got_no_key(&sent, &label);
+            let why = sent.result.as_ref().unwrap_err();
+            let may_later = matches!(why, SyncError::FolderKeyNotRenewed { container_id, .. }
+                if container_id == SUB);
+            assert_eq!(
+                may_later,
+                matches!(status, 409 | 429 | 503),
+                "{label}: {why}"
+            );
             if matches!(status, 422 | 429 | 503) {
-                let why = sent.result.as_ref().unwrap_err().to_string();
-                assert!(why.contains("not now"), "{label}: {why}");
+                assert!(why.to_string().contains("not now"), "{label}: {why}");
             }
+            assert_eq!(sent.count(SHARE_SUB), 0, "{label}");
             assert_eq!(sent.rekeys(), [REKEY_SUB], "{label}");
         }
         for (before, after) in [("write", "read"), ("admin", "write")] {
@@ -202,7 +206,7 @@ fn a_share_asks_again_for_a_key_that_was_given_up() {
         for folder in owed {
             exec.kept_folder_keys.keep(only_in, folder);
         }
-        assert!(exec.folder_keys_owed_to_people(&shared.sub).is_empty());
+        assert_eq!(exec.folder_keys_owed_to_people(&shared.sub), []);
         let (held, carol) = (shared.sub.clone(), shared.carol.target.clone());
         let sent = shared
             .case

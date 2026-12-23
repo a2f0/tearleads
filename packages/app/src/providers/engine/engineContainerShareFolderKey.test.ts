@@ -100,11 +100,18 @@ test("a share without a new folder key is asked for once, and the app learns why
   expect(refused.logged).toEqual([]);
 });
 
-// The engine's words are pinned by `without_live_sync_a_folder_is_shared_again_only_with_less_access`.
-test("without live sync the share fails once, and only the log says why", async () => {
-  const refused = await refusedShare(
+// The engine's words are pinned by its tests in `tests_remote_org_shared_again.rs`.
+test.each([
+  [
+    "without live sync",
     "container folder-1 needs a new key before anything is encrypted for it",
-  );
+  ],
+  [
+    "after the server took back a history of devices",
+    "keying verification refused (Verification(Rollback)): rollback detected for user_device_chain:user-bob: stored 2, candidate 0",
+  ],
+])("%s the share fails once, and only the log says why", async (_, error) => {
+  const refused = await refusedShare(error);
   expect(refused.outcome).toBe(false);
   expect(refused.attempts).toBe(1);
   expect(refused.logged).toEqual([

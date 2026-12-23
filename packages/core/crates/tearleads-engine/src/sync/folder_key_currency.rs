@@ -14,6 +14,8 @@ use super::SyncError;
 use super::document_stale_heal_support::{collect_verified_container_heads, req_field};
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 
+pub use self::share::FolderForShare;
+
 #[cfg(test)]
 #[path = "folder_key_currency_tests.rs"]
 mod currency_tests;

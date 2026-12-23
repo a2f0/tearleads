@@ -1,10 +1,12 @@
 //! A folder is shared again with Bob, who has removed a device since. The page has read his
 //! new key, and the live executor has not.
 
+use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::sync::mutations::{ContainerShareRecipient, UserEncryptionTarget};
 
 use super::*;
+use crate::tests_remote_mutations_fixtures::build_share_ack;
 
 /// The folder of `groups`, shared with Bob at `access_level` before he removed the device.
 fn shared_with_bob(groups: &Groups, access_level: &str) -> Value {
@@ -35,36 +37,92 @@ fn share_again(groups: &mut Groups, folder: &Value, access_level: &str) -> Value
     groups.ask_container("share", folder, &change)
 }
 
-/// The folder has to get a new key first, so the engine asks who Bob is now. The server
-/// denies that he exists, which the engine does not believe. He may still get less access
-/// then, and no more.
-#[test]
-fn a_folder_that_gets_no_new_key_is_shared_again_only_with_less_access() {
-    for (before, after, is_shared) in [("read", "write", false), ("write", "read", true)] {
-        let mut groups = Groups::live();
-        let folder = shared_with_bob(&groups, before);
-        let asked = share_again(&mut groups, &folder, after);
-        let (id, method, url, _) = first_http(&asked);
-        assert_eq!(method, "GET", "{url}");
-        assert!(url.contains(BOB_ID), "{url}");
+/// Shares the folder again. It has to get a new key first, so the engine asks who Bob is now,
+/// and the server answers with an error. Returns the folder and what the engine does then.
+fn share_without_a_key(before: &str, after: &str, status: u16) -> (Groups, Value, Value) {
+    let mut groups = Groups::live();
+    let folder = shared_with_bob(&groups, before);
+    let asked = share_again(&mut groups, &folder, after);
+    let (id, method, url, _) = first_http(&asked);
+    assert_eq!(method, "GET", "{url}");
+    assert!(url.contains(BOB_ID), "{url}");
+    let answer = json!({ "error": "not him", "code": "refused" });
+    let next = deliver_json(&groups.host, &mut groups.state, id, status, &answer);
+    (groups, folder, next)
+}
 
-        let unknown = json!({ "error": "User not found", "code": "user_not_found" });
-        let next = deliver_json(&groups.host, &mut groups.state, id, 404, &unknown);
-        if is_shared {
-            let (_, _, url, body) = first_http(&next);
-            assert!(url.ends_with("/share"), "{url}");
-            assert_eq!(body["body"]["grant"]["accessLevel"], after);
+/// The code of each recorded incident, and how often it was seen.
+fn incidents(groups: &Groups) -> Vec<(String, i64)> {
+    let mut storage = HostStoragePort::new(&groups.host);
+    let incidents = list_security_incidents(&mut storage, 10).unwrap();
+    let seen = incidents.into_iter();
+    seen.map(|it| (it.code, it.occurrence_count)).collect()
+}
+
+fn one_rollback() -> Vec<(String, i64)> {
+    vec![("rollback".to_owned(), 1)]
+}
+
+/// The server denies that Bob exists, whose devices this one has verified. That is not a key
+/// that may come later.
+#[test]
+fn more_access_is_refused_for_a_history_that_was_taken_back() {
+    let (groups, _, ended) = share_without_a_key("read", "write", 404);
+    let result = &ended["lastWorkflowResult"];
+    assert_eq!(result["ok"], false, "{ended}");
+    assert!(result["errorCode"].is_null(), "{result}");
+    let why = result["error"].as_str().unwrap();
+    let rolled_back = "rollback detected for user_device_chain";
+    assert!(why.contains(rolled_back), "{why}");
+    assert_eq!(incidents(&groups), one_rollback());
+    // The page shows the folder no longer as one that was checked.
+    let effects = ended["effects"].as_array().unwrap();
+    let hides_folders = effects.iter().any(|effect| {
+        let slices = effect["sliceKeys"].as_array();
+        effect["type"] == "invalidateSlices"
+            && slices.is_some_and(|slices| slices.contains(&json!("containers")))
+    });
+    assert!(hides_folders, "{ended}");
+}
+
+/// Bob gets less access all the same. The incident is recorded once, before the server is
+/// asked for that, so it stays whatever the server answers.
+#[test]
+fn less_access_goes_on_and_a_history_that_was_taken_back_is_recorded() {
+    for status in [200, 409, 503] {
+        let (mut groups, folder, next) = share_without_a_key("write", "read", 404);
+        let (id, _, url, body) = first_http(&next);
+        assert!(url.ends_with("/share"), "{url}");
+        assert_eq!(body["body"]["grant"]["accessLevel"], "read");
+        assert_eq!(incidents(&groups), one_rollback(), "before {status}");
+
+        let answer = if status == 200 {
+            build_share_ack(&body, &folder["path"][0]["state"])
         } else {
-            let ended = &next["lastWorkflowResult"];
-            assert_eq!(ended["ok"], false, "{next}");
-            assert_eq!(ended["errorCode"], "folder_key_not_renewed", "{ended}");
-            let why = ended["error"].as_str().unwrap();
-            assert!(
-                why.contains("rollback detected for user_device_chain"),
-                "{why}"
-            );
-        }
+            json!({ "error": "not now", "code": "refused" })
+        };
+        let ended = deliver_json(&groups.host, &mut groups.state, id, status, &answer);
+        let result = &ended["lastWorkflowResult"];
+        assert_eq!(result["ok"], status == 200, "{ended}");
+        assert_eq!(incidents(&groups), one_rollback(), "after {status}");
     }
+}
+
+/// A busy server is no reason for an incident, and the app says that a key may come later.
+#[test]
+fn a_busy_server_refuses_only_more_access() {
+    let (groups, _, ended) = share_without_a_key("read", "write", 503);
+    let result = &ended["lastWorkflowResult"];
+    assert_eq!(result["ok"], false, "{ended}");
+    assert_eq!(result["errorCode"], "folder_key_not_renewed", "{result}");
+    assert!(result["error"].as_str().unwrap().contains("not him"));
+    assert_eq!(incidents(&groups), []);
+
+    let (groups, _, next) = share_without_a_key("write", "read", 503);
+    let (_, _, url, body) = first_http(&next);
+    assert!(url.ends_with("/share"), "{url}");
+    assert_eq!(body["body"]["grant"]["accessLevel"], "read");
+    assert_eq!(incidents(&groups), []);
 }
 
 /// Before live sync has started, the engine cannot give the folder a key. It refuses more

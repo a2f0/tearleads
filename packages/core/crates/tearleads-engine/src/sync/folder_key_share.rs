@@ -6,17 +6,62 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
-use super::super::SyncError;
 use super::super::mutations::UserEncryptionTarget;
 use super::super::mutations::stale_levels::path_states;
 use super::super::people_with_newer_keys::{lowers_access, names_older_key};
 use super::super::recipient_checkpoints::Recipient;
 use super::super::step_recipient_refresh::{MutationPorts, OutdatedRecipients, RecipientReads};
 use super::super::step_repair::RepairDocumentAncestorsStep;
+use super::super::{OwnDeviceFault, SyncError};
+
+/// The folder that a share starts from.
+#[derive(Debug)]
+pub enum FolderForShare {
+    /// It got a new key first.
+    Renewed(Value),
+    /// The one that was given. It needed no new key, or got none and the user gets less
+    /// access than they have, which must not wait for one.
+    AsGiven {
+        /// What this device refused instead of making the key, if it did. The server may be
+        /// at fault, so whoever shares the folder has to record it.
+        refusal: Option<SyncError>,
+    },
+}
 
 fn leaf_names_older_key(projection: &Value, user: &UserEncryptionTarget) -> bool {
     let leaf = path_states(projection).last();
     leaf.is_some_and(|state| names_older_key(state, user))
+}
+
+/// Whether the folder may get its key another time, and the `reason` why it got none now
+/// tells no more than that.
+const fn may_get_key_later(reason: &SyncError) -> bool {
+    match reason {
+        SyncError::HttpStatus { status, .. } => matches!(*status, 408 | 409 | 429 | 500..=599),
+        other => other.is_transient_failure(),
+    }
+}
+
+/// How a share goes on if the folder `container_id` got no key, for this `reason`.
+fn without_a_key(
+    container_id: &str,
+    gives_less: bool,
+    reason: SyncError,
+) -> Result<FolderForShare, SyncError> {
+    match reason {
+        // This install signs no share either, and has to learn of its removal.
+        SyncError::OwnDevice(OwnDeviceFault::Removed { .. }) => Err(reason),
+        SyncError::Keying(_) if gives_less => Ok(FolderForShare::AsGiven {
+            refusal: Some(reason),
+        }),
+        _ if gives_less => Ok(FolderForShare::AsGiven { refusal: None }),
+        _ if may_get_key_later(&reason) => Err(SyncError::FolderKeyNotRenewed {
+            container_id: container_id.to_owned(),
+            reason: Box::new(reason),
+        }),
+        // Whoever records, shows or answers it has to see it as it is.
+        _ => Err(reason),
+    }
 }
 
 impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
@@ -28,12 +73,12 @@ where
     R: RngPort + ?Sized,
 {
     /// The folder `container_id` with a new key, if `projection` names an older key of
-    /// `user` than this one. That copy may be unverified. Returns `None` if it names none,
-    /// and also if the folder got no key but `access_level` is less than they have: that must
-    /// not wait for a key.
+    /// `user` than this one. That copy may be unverified. It is shared as it is if it names
+    /// none, and also if the folder got no key but `access_level` is less than they have.
     ///
     /// # Errors
-    /// Returns [`SyncError::FolderKeyNotRenewed`] if it got no key.
+    /// Returns [`SyncError::FolderKeyNotRenewed`] if it got no key now but may get one later,
+    /// and otherwise the reason why it got none.
     pub fn folder_for_share(
         &mut self,
         container_id: &str,
@@ -41,22 +86,18 @@ where
         user: &UserEncryptionTarget,
         access_level: &str,
         now_iso: &str,
-    ) -> Result<Option<Value>, SyncError> {
+    ) -> Result<FolderForShare, SyncError> {
         if !leaf_names_older_key(projection, user) {
-            return Ok(None);
+            return Ok(FolderForShare::AsGiven { refusal: None });
         }
-        let reason = match self.renewed_for(container_id, user, now_iso) {
-            Ok(folder) => return Ok(Some(folder)),
-            Err(reason) => reason,
-        };
-        let leaf = path_states(projection).last();
-        if leaf.is_some_and(|state| lowers_access(state, &user.user_id, access_level)) {
-            return Ok(None);
-        }
-        Err(SyncError::FolderKeyNotRenewed {
-            container_id: container_id.to_owned(),
-            reason: Box::new(reason),
-        })
+        self.renewed_for(container_id, user, now_iso)
+            .map(FolderForShare::Renewed)
+            .or_else(|reason| {
+                let leaf = path_states(projection).last();
+                let gives_less =
+                    leaf.is_some_and(|state| lowers_access(state, &user.user_id, access_level));
+                without_a_key(container_id, gives_less, reason)
+            })
     }
 
     /// The verified folder once it names this key of `user`, or a newer one. After a
@@ -95,3 +136,7 @@ where
         }
     }
 }
+
+#[cfg(test)]
+#[path = "folder_key_share_reason_tests.rs"]
+mod reason_tests;

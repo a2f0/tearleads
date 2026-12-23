@@ -1,11 +1,14 @@
 //! Step-driven container mutation executor (`remoteContainerMutation`:
 //! `share`, `revoke`) over dynamic port trait objects.
 
+use std::cell::Cell;
+
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::folder_key_currency::FolderForShare;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef,
@@ -135,7 +138,8 @@ pub(crate) struct MutationCacheUpdate {
 pub(crate) use tearleads_engine::sync::mutations::path_container_ids;
 
 /// Executes a tape-driven container mutation against concrete ports. If it fails
-/// because a user or a group is out of date, reads that one and plans it again.
+/// because a user or a group is out of date, reads that one and plans it again. Leaves in
+/// `refused` what this device refused if the mutation goes on all the same.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -144,6 +148,7 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     held: &mut HeldProjectionCitations,
     executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &ContainerMutationSpec,
+    refused: &Cell<Option<SyncError>>,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let Some(exec) = executor else {
@@ -158,7 +163,13 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
         held,
     };
     ports.retry_with_current(now_iso, |ports| {
-        let renewed = folder_to_share(ports, spec, now_iso)?;
+        let renewed = match folder_to_share(ports, spec, now_iso)? {
+            FolderForShare::Renewed(folder) => Some(folder),
+            FolderForShare::AsGiven { refusal } => {
+                refused.set(refusal);
+                None
+            }
+        };
         attempt_container_mutation(
             ports.storage,
             ports.client,
@@ -172,8 +183,8 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     })
 }
 
-/// The folder that is shared with a user, if it had to get a new key first. See
-/// [`MutationPorts::folder_for_share`].
+/// The folder that is changed, with a new key if it has to get one before it is shared with
+/// a user. See [`MutationPorts::folder_for_share`].
 fn folder_to_share<H: EngineHostCallbacks>(
     ports: &mut MutationPorts<
         '_,
@@ -186,7 +197,8 @@ fn folder_to_share<H: EngineHostCallbacks>(
     >,
     spec: &ContainerMutationSpec,
     now_iso: &str,
-) -> Result<Option<Value>, SyncError> {
+) -> Result<FolderForShare, SyncError> {
+    let as_given = FolderForShare::AsGiven { refusal: None };
     let ContainerMutationOp::Share {
         container_id,
         initial_projection: folder,
@@ -198,12 +210,12 @@ fn folder_to_share<H: EngineHostCallbacks>(
         ..
     } = &spec.op
     else {
-        return Ok(None);
+        return Ok(as_given);
     };
     let targets = current_user_targets(ports.storage, &spec.user_targets, Some(&*ports.exec))?;
     match targets.get(user_id) {
         Some(user) => ports.folder_for_share(container_id, folder, user, access_level, now_iso),
-        None => Ok(None),
+        None => Ok(as_given),
     }
 }
 

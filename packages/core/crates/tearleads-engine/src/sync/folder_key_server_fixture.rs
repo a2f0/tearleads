@@ -220,6 +220,22 @@ impl Server {
         )
     }
 
+    /// Gives the folder `id` a new key, unless this server refuses all of them.
+    fn rekey(&self, id: &Value, body: &Value) -> HttpResponse {
+        if let Some((status, refusal)) = &self.refused_rekey {
+            return status_resp(*status, refusal);
+        }
+        if self.people.iter().any(|it| Self::is_overtaken(it, body)) {
+            return status_resp(409, &json!({ "code": "stale", "error": "an older key" }));
+        }
+        self.has_rekeyed.set(true);
+        let taken = self.change(id, body);
+        if self.loses_an_answer.take() {
+            return status_resp(503, &json!({ "error": "lost" }));
+        }
+        taken
+    }
+
     /// Takes everything else it is sent with an error, and keeps it.
     pub(super) fn answer(&self, req: &HttpRequest) -> HttpResponse {
         let mut people = self.people.iter();
@@ -261,21 +277,8 @@ impl Server {
             let now = || self.document();
             return encode_document_query_response(&earlier.unwrap_or_else(now));
         }
-        if req.url.ends_with("/rekey")
-            && let Some((status, body)) = &self.refused_rekey
-        {
-            return status_resp(*status, body);
-        }
         if let Some(url) = req.url.strip_suffix("/rekey") {
-            if self.people.iter().any(|it| Self::is_overtaken(it, &body)) {
-                return status_resp(409, &json!({ "code": "stale", "error": "an older key" }));
-            }
-            self.has_rekeyed.set(true);
-            let taken = self.change(&json!(url.rsplit('/').next()), &body);
-            if self.loses_an_answer.take() {
-                return status_resp(503, &json!({ "error": "lost" }));
-            }
-            return taken;
+            return self.rekey(&json!(url.rsplit('/').next()), &body);
         }
         if let Some(url) = req.url.strip_suffix("/share") {
             return self.change(&json!(url.rsplit('/').next()), &body);
