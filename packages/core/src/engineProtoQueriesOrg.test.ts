@@ -176,6 +176,11 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
 
   const pendingWrites = engine.listPendingWrites({ limit: 100 });
   expect(pendingWrites.totalCount).toBeGreaterThanOrEqual(4);
+  const { localIntents, queuedUpdates } = pendingWrites;
+  expect(localIntents.length).toBeGreaterThan(0);
+  for (const { organizationId } of [...localIntents, ...queuedUpdates]) {
+    expect(organizationId).toBe("org-qo");
+  }
   expect(engine.listPendingDownloads()).toEqual([]);
   expect(engine.listDownloadHistory()).toEqual([]);
   expect(engine.clearDownloadHistory()).toEqual({ cleared: false });

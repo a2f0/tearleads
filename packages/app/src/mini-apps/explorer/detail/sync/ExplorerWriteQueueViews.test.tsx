@@ -71,6 +71,44 @@ test("explains why an errored entry is stuck in its detail view", () => {
   expect(view.getAllByText("Offline note").length).toBeGreaterThan(0);
 });
 
+function countRows(label: string, write: Parameters<typeof operation>[0]) {
+  const view = renderEntry({
+    items: [item({ operations: [operation(write)] })],
+  });
+  const rows = view.queryAllByText(label);
+  view.unmount();
+  return rows.length;
+}
+
+test("an operation shows its last attempt only after there was one", () => {
+  const label = EXPLORER_LABELS.writeQueueEntryLastAttemptRow;
+  expect(countRows(label, { lastAttemptedAt: null })).toBe(0);
+  expect(countRows(label, { lastAttemptedAt: CREATED_AT })).toBe(1);
+});
+
+test("an operation shows the time of a change only if there is one", () => {
+  // The entry itself always has that line.
+  const label = EXPLORER_LABELS.writeQueueEntryUpdatedRow;
+  expect(countRows(label, { updatedAt: null })).toBe(1);
+  expect(countRows(label, { updatedAt: CREATED_AT })).toBe(2);
+});
+
+test("a file does not claim to have had no error", () => {
+  const view = renderEntry({
+    items: [
+      item({
+        operations: [
+          operation({ kind: "attachment" }),
+          operation({ kind: "update" }),
+        ],
+      }),
+    ],
+  });
+  expect(
+    view.getAllByText(EXPLORER_LABELS.writeQueueEntryLastErrorRow),
+  ).toHaveLength(1);
+});
+
 test("reports an entry that has left the queue", () => {
   const view = renderEntry();
 

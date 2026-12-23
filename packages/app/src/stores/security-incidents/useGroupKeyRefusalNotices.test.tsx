@@ -72,6 +72,7 @@ function createDevice() {
         groupMembers: [],
         groups: [
           {
+            createdAt: "2026-01-01T00:00:00Z",
             groupId: "grp-design",
             isBuiltin: false,
             keyEpoch: 1,

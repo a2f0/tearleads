@@ -382,6 +382,7 @@ test("useSystemEnvironment integrates AppRuntimeMachine lifecycle with live runt
               id: `intent-${idx}`,
               intentType: "document.move",
               lane: "document.placement",
+              lastAttemptedAt: null,
               lastError: null,
               localId: `doc-${idx}`,
               sourceContainerId: null,

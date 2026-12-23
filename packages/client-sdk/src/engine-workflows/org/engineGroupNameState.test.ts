@@ -7,6 +7,7 @@ import {
   isGroupNameDue,
   nextGroupNameState,
   readGroupNames,
+  shownGroupName,
 } from "./engineGroupNameState";
 
 const KEY = "group-1:state-1";
@@ -210,5 +211,20 @@ describe("nextGroupNameState", () => {
     for (const event of [missed(1), { type: "unreadable" }] as const) {
       expect(nextGroupNameState(opened, event)).toEqual(opened);
     }
+  });
+});
+
+test("only a name that did not open is shown as unreadable", async () => {
+  const shown = async (outcome: Error | string) =>
+    shownGroupName(await read(new Map(), [outcome]));
+  expect(await shown("Family")).toEqual({
+    name: "Family",
+    nameUnreadable: false,
+  });
+  expect(await shown(unreadable)).toEqual({ name: "", nameUnreadable: true });
+  expect(await shown(noKey)).toEqual({ name: "", nameUnreadable: false });
+  expect(shownGroupName(undefined)).toEqual({
+    name: "",
+    nameUnreadable: false,
   });
 });
