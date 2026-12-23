@@ -5,12 +5,15 @@
 
 use std::cell::Cell;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_engine::sync::mutations::purge_request_limit;
 
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
-use crate::tests_remote_purge_continuation::LargeTrash;
+use crate::tests_intent_replay_extra::upsert_synced_ctr;
+use crate::tests_remote_purge::{CHILD, PARENT, TRASH};
+use crate::tests_remote_purge_continuation::{LargeTrash, move_home};
+use crate::tests_remote_purge_meanwhile::add_home;
 
 /// How long the SDK waits for one run (`DEFAULT_WORKFLOW_TIMEOUT_MS`).
 const CALLER_WAITS_MS: u64 = 30_000;
@@ -64,6 +67,67 @@ fn a_run_with_slow_answers_hands_the_rest_back_in_time() {
         runs.iter().all(|run| run.elapsed_ms < CALLER_WAITS_MS),
         "{runs:?}"
     );
+}
+
+/// A Trash with `count` empty folders besides `CHILD` in `PARENT`, and their ids.
+fn trash_of_empty_folders(count: usize) -> (LargeTrash, Vec<String>) {
+    let mut trash = LargeTrash::with(0, 0);
+    add_home(&trash.host, &mut trash.state);
+    for local_id in ["l-only", "l-shared"] {
+        move_home(&trash.host, &mut trash.state, local_id);
+    }
+    let ids = (0..count).map(|n| format!("20000000-0000-4000-8000-0000000003{n:02}"));
+    let ids: Vec<String> = ids.collect();
+    for id in &ids {
+        let (host, state) = (&trash.host, &mut trash.state);
+        upsert_synced_ctr(host, state, id, Some(TRASH), "Empty", None);
+    }
+    (trash, ids)
+}
+
+#[test]
+fn all_folders_of_a_run_are_read_in_one_request() {
+    let (mut trash, _) = trash_of_empty_folders(4);
+    let reads = Cell::new(0);
+    let count = |_: &NativeCallbackHost, _: &mut WasmEngineState, url: &str| {
+        reads.set(reads.get() + usize::from(url.ends_with("/writer-projections/query")));
+    };
+    let (data, ops) = trash.run_with(&Value::Null, None, Some(&count));
+    assert_eq!(data["deletedContainerIds"].as_array().unwrap().len(), 6);
+    // The other one is for the Trash.
+    assert_eq!(reads.get(), 2, "{ops:?}");
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_does_not_keep_the_others() {
+    let (mut trash, ids) = trash_of_empty_folders(2);
+    let (data, _) = trash.run_with(&Value::Null, Some(CHILD), None);
+    assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
+    let mut deleted = data["deletedContainerIds"].as_array().unwrap().clone();
+    deleted.sort_by_key(Value::to_string);
+    assert_eq!(deleted, ids);
+}
+
+/// A run that has no time left starts over after its last answer like any other, and
+/// has to ask for the same folders then. Reading them all takes that time, and still
+/// each run deletes one: the caller goes on until nothing is left.
+#[test]
+fn a_run_with_time_only_to_read_its_folders_still_deletes_one() {
+    let (mut trash, ids) = trash_of_empty_folders(3);
+    let wait = |host: &NativeCallbackHost, _: &mut WasmEngineState, _: &str| {
+        host.advance_ms(16_000);
+    };
+    let mut continuation = Value::Null;
+    for _ in 0..6 {
+        let (data, _) = trash.run_with(&continuation, None, Some(&wait));
+        assert_eq!(data["keptContainerIds"], json!([]), "{data}");
+        assert_ne!(data["deletedContainerIds"], json!([]), "{data}");
+        continuation = data["continuation"].clone();
+        if continuation.is_null() {
+            break;
+        }
+    }
+    assert!(continuation.is_null() && !ids.iter().any(|id| trash.has_folder(id)));
 }
 
 #[test]

@@ -72,9 +72,14 @@ where
                 now_iso,
             )
         });
+        let outcome = match outcome {
+            Err(ref err) if is_already_deleted_container_error(err) => Ok(Some(now_iso.to_owned())),
+            outcome => outcome,
+        };
         match outcome {
-            Err(ref err) if is_already_deleted_container_error(err) => {
-                return Ok(Some(now_iso.to_owned()));
+            Ok(Some(deleted_at)) => {
+                exec.remove_verified_container_projection(container_id);
+                return Ok(Some(deleted_at));
             }
             Err(ref err) if reads < MAX_READS && is_outdated_state_error(err) => {}
             // What this device knew may be older than what the user was shown.

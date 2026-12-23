@@ -48,6 +48,7 @@ pub(crate) fn trust_author(signers: &mut WriterKeyMap, author: &ContainerMutatio
     );
 }
 
+#[derive(Clone)]
 pub(crate) struct LiveActor {
     pub(crate) author: ContainerMutationAuthor,
     pub(crate) target: UserEncryptionTarget,

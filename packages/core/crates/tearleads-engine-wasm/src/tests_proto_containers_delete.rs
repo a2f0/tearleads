@@ -107,6 +107,22 @@ fn proto_containers_remote_delete_returns_typed_sync_status() -> TestRes {
     let sync_init =
         json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" });
     run_json_cmd(&mut h, "syncInit", &sync_init)?;
+    let without_keys = h.expect_err_message(
+        &ctr_rpc("DeleteContainer"),
+        &DeleteContainerRequest {
+            container_id: "ctr-remote-del".to_owned(),
+            required_ancestor_id: None,
+        },
+        ErrorCode::InvalidArgument,
+    )?;
+    assert!(
+        without_keys.contains("sync_credentials_missing"),
+        "got: {without_keys}"
+    );
+
+    let actor = LiveActor::new(0x55, "org-rm", "u-1", "dev-1");
+    let credentials = actor.credentials_json("seed-rm");
+    run_json_cmd(&mut h, "syncInstallCredentials", &credentials)?;
     let unauth_msg = h.expect_err_message(
         &ctr_rpc("DeleteContainer"),
         &DeleteContainerRequest {
@@ -143,8 +159,10 @@ fn proto_containers_remote_delete_returns_typed_sync_status() -> TestRes {
             _ => None,
         })
         .ok_or("expected SendHttp effect")?;
-    assert_eq!(send_http.method, i32::from(SyncHttpMethod::Delete));
-    assert!(send_http.url.contains("/containers/ctr-remote-del"));
+    // The signature names the folder's place, so that is read first.
+    assert_eq!(send_http.method, i32::from(SyncHttpMethod::Post));
+    let read = "/containers/writer-projections/query";
+    assert!(send_http.url.ends_with(read), "{}", send_http.url);
     assert!(get_container(&mut HostStoragePort::new(&h.host), "ctr-remote-del")?.is_some());
     Ok(())
 }

@@ -127,11 +127,7 @@ impl LargeTrash {
         let mock = PurgeMock {
             others: &self.others,
             shared_proj,
-            child_ctr_batch: if forbidden == Some(CHILD) {
-                &unreadable
-            } else {
-                &self.projs.child_ctr_batch
-            },
+            folder_instead: (forbidden == Some(CHILD)).then_some((CHILD, &unreadable)),
             forbidden_contains: forbidden,
             meanwhile,
             ..serving(&self.projs, &self.proof)

@@ -85,7 +85,6 @@ pub(crate) fn purge_document_core<H: EngineHostCallbacks>(
             document_id: server_doc_id,
             expected,
         },
-        true,
         "purgeDocument",
         now_ms,
     )?;

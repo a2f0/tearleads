@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
 use tearleads_client::repos::attachments::upsert_pending_attachment;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -257,7 +257,7 @@ impl Server {
             });
             return json_resp(200, &proof);
         }
-        if req.method == HttpMethod::Delete {
+        if req.url.ends_with("/delete") {
             return json_resp(200, &json!({ "deletedAt": NOW }));
         }
         if req.url.ends_with("/attachments") {
