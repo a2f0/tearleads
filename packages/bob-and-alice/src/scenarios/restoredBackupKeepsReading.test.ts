@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { openAsHeld, readFolderName, readText } from "../harness/documentReads";
 import { expectNoSecurityIncidents } from "../harness/expectations";
+import { until } from "../harness/until";
 import { type SharedDocument, World } from "../harness/world";
 
 // A backup is a file that anybody can have written, so a restore takes over no
@@ -147,8 +148,11 @@ test("the first sync after a restore shows folders and notes where the server ha
     note: "Travel",
   });
   const online = await current.restartDevice(bob, offline);
+  // The first listing starts a moment after the sign-in.
+  const shown = async () => shownPlaces(online, diary);
+  await until(async () => (await shown()).note === "Journal", "the first sync");
   await online.idle();
-  expect(await shownPlaces(online, diary)).toEqual({
+  expect(await shown()).toEqual({
     folders: { Journal: "/", Travel: "/" },
     note: "Journal",
   });
