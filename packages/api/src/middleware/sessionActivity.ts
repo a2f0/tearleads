@@ -1,4 +1,5 @@
 import type { SessionData } from "../validators/session";
+import { type LiveSessionStore, updateLiveSession } from "./liveSessionUpdate";
 
 const SESSION_ACTIVITY_UPDATE_INTERVAL_MS = 60000;
 const MAX_SESSION_IP_ADDRESSES = 64;
@@ -39,12 +40,21 @@ export function shouldUpdateSessionActivity(
  * user row's activity stamp travels with the standing check instead.
  */
 export async function persistSessionActivity(input: {
+  readonly ipAddress: string | null;
   readonly key: string;
-  readonly session: SessionData;
-  readonly setSessionKeepTtl: (key: string, value: string) => Promise<void>;
+  readonly lastActiveAt: number;
+  /** The session as this request read it. It may have changed since then. */
+  readonly read: string;
+  readonly store: LiveSessionStore;
 }): Promise<void> {
+  const { ipAddress, key, lastActiveAt, read, store } = input;
   try {
-    await input.setSessionKeepTtl(input.key, JSON.stringify(input.session));
+    await updateLiveSession(
+      key,
+      (session) => withSessionActivity(session, ipAddress, lastActiveAt),
+      read,
+      store,
+    );
   } catch (error) {
     console.error("Failed to update session activity metadata:", error);
   }

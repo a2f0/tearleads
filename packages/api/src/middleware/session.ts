@@ -6,9 +6,9 @@ import {
   del,
   expire,
   get,
+  replaceKeepTtl,
   sadd,
   set,
-  setKeepTtl,
   srem,
   sscanMembers,
 } from "../adapters/keyValueStore";
@@ -18,10 +18,11 @@ import { withPrincipalHistoryRequest } from "../utils/principalHistoryWork";
 import { withRequestTwoFactorStanding } from "../utils/requestTwoFactorStanding";
 import type { SessionCreateInput, SessionData } from "../validators/session";
 import {
-  isSessionData,
   isSessionId,
+  parseSessionData,
   sessionTwoFactorStanding,
 } from "../validators/session";
+import type { LiveSessionStore } from "./liveSessionUpdate";
 import {
   normalizeRequestIpAddress,
   type RouteRequestBindings,
@@ -64,7 +65,6 @@ type SessionStoreSet = (
   value: string,
   ttlSeconds?: number,
 ) => Promise<void>;
-type SessionStoreSetKeepTtl = (key: string, value: string) => Promise<void>;
 type SessionRevocationNotifier = (session: SessionData) => Promise<void>;
 
 export type { RouteRequestBindings } from "./requestIp";
@@ -108,17 +108,6 @@ function extractToken(c: Context): string | null {
   }
   const token = header.slice(7);
   return isSessionId(token) ? token : null;
-}
-
-export function parseSessionData(raw: string): SessionData | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-
-  return isSessionData(parsed) ? parsed : null;
 }
 
 async function destroySessionToken(input: {
@@ -183,7 +172,7 @@ export const destroySession = createDestroySession(
 
 export function createRequireAuth(
   getSession: SessionStoreGet,
-  setSessionKeepTtl: SessionStoreSetKeepTtl,
+  replaceSession: LiveSessionStore["replaceKeepTtl"],
   recordActivityUnlessSuspended?: UserActivityStandingRecorder,
 ) {
   return createMiddleware<SessionEnv>(
@@ -251,9 +240,11 @@ export function createRequireAuth(
       }
       if (shouldUpdateActivity) {
         await persistSessionActivity({
+          ipAddress,
           key: sessionKey(token),
-          session,
-          setSessionKeepTtl,
+          lastActiveAt: now,
+          read: sessionRaw,
+          store: { get: getSession, replaceKeepTtl: replaceSession },
         });
       }
 
@@ -272,7 +263,7 @@ export function createRequireAuth(
 
 export const requireAuth = createRequireAuth(
   get,
-  setKeepTtl,
+  replaceKeepTtl,
   defaultRecordActivityUnlessSuspended,
 );
 

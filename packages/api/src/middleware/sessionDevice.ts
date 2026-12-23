@@ -1,4 +1,5 @@
 import { updateLiveSession } from "./liveSessionUpdate";
+import { sessionKey } from "./session";
 
 export type TieSessionToDevice = (input: {
   readonly deviceId: string;
@@ -8,13 +9,12 @@ export type TieSessionToDevice = (input: {
 /**
  * Records the device that a session has just enrolled, so that the removal of
  * the device ends the session. A session never moves from one device to
- * another. A concurrent activity write can undo this, but only one that read
- * the session before this request did, and then waited for the commit.
+ * another.
  */
 export const tieSessionToDevice: TieSessionToDevice = ({
   deviceId,
   sessionToken,
 }) =>
-  updateLiveSession(sessionToken, (session) =>
+  updateLiveSession(sessionKey(sessionToken), (session) =>
     session.deviceId ? null : { ...session, deviceId },
   );

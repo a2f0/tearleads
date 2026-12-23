@@ -3,7 +3,15 @@ import {
   CHALLENGE_TTL_SECONDS,
   generateChallenge,
 } from "@tearleads/crypto";
-import type { DeviceTrustStore } from "./twoFactor/deviceTrust";
+
+interface SignInChallengeStore {
+  readonly getdel: (key: string) => Promise<string | null>;
+  readonly set: (
+    key: string,
+    value: string,
+    ttlSeconds: number,
+  ) => Promise<void>;
+}
 
 export interface SignInChallenge {
   readonly challengeHex: string;
@@ -24,7 +32,7 @@ function challengeKey(fingerprint: string): string {
  * as soon as the challenge is answered, replaced, or expired.
  */
 export async function issueSignInChallenge(
-  store: Pick<DeviceTrustStore, "set">,
+  store: Pick<SignInChallengeStore, "set">,
   fingerprint: string,
   registeredDeviceId: string | null = null,
 ): Promise<string> {
@@ -41,7 +49,7 @@ export async function issueSignInChallenge(
 
 /** Takes the open challenge for one use, or null when there is none. */
 export async function takeSignInChallenge(
-  store: Pick<DeviceTrustStore, "getdel">,
+  store: Pick<SignInChallengeStore, "getdel">,
   fingerprint: string,
 ): Promise<SignInChallenge | null> {
   const stored = await store.getdel(challengeKey(fingerprint));

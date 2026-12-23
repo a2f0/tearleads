@@ -79,3 +79,14 @@ export function isSessionId(value: unknown): value is string {
 export function isSessionData(value: unknown): value is SessionData {
   return sessionDataSchema.safeParse(value).success;
 }
+
+export function parseSessionData(raw: string): SessionData | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  return isSessionData(parsed) ? parsed : null;
+}

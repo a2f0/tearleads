@@ -72,16 +72,18 @@ export async function inMemorySet(
   });
 }
 
-export async function inMemorySetKeepTtl(
+export async function inMemoryReplaceKeepTtl(
   key: string,
+  expected: string,
   value: string,
-): Promise<void> {
+): Promise<boolean> {
   const entry = getStringEntry(key);
-  if (!entry) {
-    return;
+  if (entry?.value !== expected) {
+    return false;
   }
 
   entry.value = value;
+  return true;
 }
 
 export async function inMemoryGetDel(key: string): Promise<string | null> {

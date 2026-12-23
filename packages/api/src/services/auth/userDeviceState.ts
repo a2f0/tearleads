@@ -112,36 +112,46 @@ async function announceNewUserKey(
   }
 }
 
+interface UserDeviceStateCaller {
+  readonly sessionDeviceId: string | null;
+  readonly sessionToken: string;
+  readonly userId: string;
+}
+
+/**
+ * Ties the session that sent a state to the device that it enrolled itself as.
+ * Sessions are stored elsewhere, so this follows the commit, and a retry repeats
+ * it. If the device is removed in between, the check of the session's standing
+ * refuses it.
+ */
+async function tieToEnrolledDevice(
+  sessions: UserDeviceSessionStore,
+  caller: UserDeviceStateCaller,
+  deviceId: string | null,
+): Promise<void> {
+  if (deviceId === null || caller.sessionDeviceId !== null) return;
+  const { sessionToken } = caller;
+  await sessions.tieSessionToDevice({ deviceId, sessionToken });
+}
+
 /**
  * Appends one state to the caller's own chain. A session that enrolls its own
- * device belongs to it from then on. A device the state removes
- * loses its sessions as soon as the state is stored: its key can no longer
- * sign in, and what it already signed in with stops working too. A state that
- * opens a key epoch is then announced to the user's organizations, whose
- * groups still wrap to the older key.
+ * device belongs to it from then on. A device the state removes loses its
+ * sessions as soon as the state is stored: its key can no longer sign in, and
+ * what it already signed in with stops working too. A state that opens a key
+ * epoch is then announced to the user's organizations, whose groups still wrap
+ * to the older key.
  */
 export async function commitUserDeviceState(
   runtime: ApiServiceRuntime,
   sessions: UserDeviceSessionStore,
-  caller: {
-    readonly sessionDeviceId: string | null;
-    readonly sessionToken: string;
-    readonly userId: string;
-  },
+  caller: UserDeviceStateCaller,
   request: CommitUserDeviceStateRequest,
 ): Promise<CommitUserDeviceStateResponse> {
   await enforceCommitRateLimit(runtime, caller, request);
   const { enrolledDeviceId, head, opensKeyEpoch, removedDeviceIds } =
     await runCommitUserDeviceStateWorkflow(runtime.db, caller.userId, request);
-  // Sessions are stored elsewhere, so this follows the commit, as the sweep
-  // below does, and a retry repeats both. If the device is removed in between,
-  // the check of the session's standing refuses it.
-  if (enrolledDeviceId !== null) {
-    await sessions.tieSessionToDevice({
-      deviceId: enrolledDeviceId,
-      sessionToken: caller.sessionToken,
-    });
-  }
+  await tieToEnrolledDevice(sessions, caller, enrolledDeviceId);
   if (removedDeviceIds.length > 0) {
     const removed = new Set(removedDeviceIds);
     const open = await sessions.listUserSessions({

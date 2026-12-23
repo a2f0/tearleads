@@ -23,7 +23,7 @@ function authenticatedApp(stored: string | null) {
     "*",
     createRequireAuth(
       async () => stored,
-      async () => {},
+      async () => true,
     ),
   );
   return app;

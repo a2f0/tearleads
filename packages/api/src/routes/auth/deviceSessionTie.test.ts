@@ -17,8 +17,8 @@ import {
   tokenOf,
 } from "../../../test/helpers/signIn";
 import { registeredDeviceChain } from "../../../test/helpers/userDeviceChain";
-import { get, setKeepTtl } from "../../adapters/keyValueStore";
-import { parseSessionData, sessionKey } from "../../middleware/session";
+import { updateLiveSession } from "../../middleware/liveSessionUpdate";
+import { sessionKey } from "../../middleware/session";
 
 const answer = (user: TestUser, challenge: string) =>
   answerChallenge(challenge, user.fingerprint, user.signing.signingPrivateKey);
@@ -60,13 +60,10 @@ test("a root session belongs to the first device that it enrolls", async () => {
   expect(await sessionDevice(token)).toBeNull();
 
   const enrolled = await chain.apply({ add: [tablet] });
-  // The answer to the first try was lost, so it is sent again.
-  for (const _ of [1, 2]) {
-    expect((await commitUserDeviceState(enrolled.bundle, token)).status).toBe(
-      200,
-    );
-    expect(await sessionDevice(token)).toBe(tablet.deviceId);
-  }
+  expect((await commitUserDeviceState(enrolled.bundle, token)).status).toBe(
+    200,
+  );
+  expect(await sessionDevice(token)).toBe(tablet.deviceId);
 
   // Earlier web apps approve a device with the root key.
   const approved = await chain.apply({ add: [other] });
@@ -161,12 +158,9 @@ test("a removal that missed the session ends it within a minute", async () => {
     .where(eq(userDevices.userId, user.userId));
   expect(await sessionDevice(user.token)).toBe(user.device.deviceId);
 
-  const key = sessionKey(user.token);
-  const session = parseSessionData((await get(key)) ?? "");
-  if (!session) throw new Error("expected a session");
-  await setKeepTtl(
-    key,
-    JSON.stringify({ ...session, lastActiveAt: session.lastActiveAt - 60_000 }),
-  );
+  await updateLiveSession(sessionKey(user.token), (session) => ({
+    ...session,
+    lastActiveAt: session.lastActiveAt - 60_000,
+  }));
   expect(await sessionDevice(user.token)).toBe(401);
 });

@@ -63,14 +63,18 @@ export class KeyValueStore extends DurableObject implements KeyValueStoreRpc {
     );
   }
 
-  /** `SET key value XX KEEPTTL`: update only a live entry, keeping its expiry. */
-  setKeepTtl(key: string, value: string): void {
+  /**
+   * Replaces a live entry that still holds `expected` and keeps its expiry.
+   * False when it holds something else, or is gone.
+   */
+  replaceKeepTtl(key: string, expected: string, value: string): boolean {
+    if (this.get(key) !== expected) return false;
     this.ctx.storage.sql.exec(
-      "UPDATE entries SET value = ? WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)",
+      "UPDATE entries SET value = ? WHERE key = ?",
       value,
       key,
-      Date.now(),
     );
+    return true;
   }
 
   getdel(key: string): string | null {

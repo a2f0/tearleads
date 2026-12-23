@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { Hono } from "hono";
+import type { LiveSessionStore } from "./liveSessionUpdate";
 import {
   createIsLiveUserSession,
   createRequireAuth,
@@ -16,7 +17,7 @@ function sessionApp(storedSession: string | null) {
     "*",
     createRequireAuth(
       async () => storedSession,
-      async () => undefined,
+      async () => true,
     ),
   );
   app.get("/", (context) => context.json({ ok: true }));
@@ -78,15 +79,14 @@ function standing(
 function activityApp(
   storedSession: string,
   recordActivityUnlessSuspended: Parameters<typeof createRequireAuth>[2],
-  setSessionKeepTtl: (key: string, value: string) => Promise<void> = async () =>
-    undefined,
+  replaceSession: LiveSessionStore["replaceKeepTtl"] = async () => true,
 ) {
   const app = new Hono<SessionEnv>();
   app.use(
     "*",
     createRequireAuth(
       async () => storedSession,
-      setSessionKeepTtl,
+      replaceSession,
       recordActivityUnlessSuspended,
     ),
   );
@@ -105,8 +105,9 @@ test("records user activity when the session's activity advances", async () => {
       recorded.push(input);
       return standing(false);
     },
-    async (_key, value) => {
+    async (_key, _expected, value) => {
       stored.push(value);
+      return true;
     },
   ).request("/", authorized);
 
@@ -186,8 +187,9 @@ test("the throttled activity path refuses a suspended user's session", async () 
       checked.push(userId);
       return standing(true);
     },
-    async (_key, value) => {
+    async (_key, _expected, value) => {
       stored.push(value);
+      return true;
     },
   ).request("/", authorized);
 
@@ -206,8 +208,9 @@ test("the throttled activity path renews an unverified session whose two-factor 
   const response = await activityApp(
     storedSessionJson(0),
     async () => standing(false, [ORGANIZATION_ID]),
-    async (_key, value) => {
+    async (_key, _expected, value) => {
       stored.push(value);
+      return true;
     },
   ).request("/", authorized);
 
