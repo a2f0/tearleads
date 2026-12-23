@@ -141,8 +141,8 @@ It missed a newer version of a document it did hold. That was entry 4, and
 
 The heads the old client saved beside the queue
 (`save_document_discovery_head`, `get_document_discovery_head`) were its
-evidence about a listing. That part is entry 1. Rebuild Sync State clears the
-tables itself
+evidence about a listing. That part is entry 1. The recovery of a purged
+organization clears the tables itself
 ([`remote_reset_clear.rs:52`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)),
 so `clear_discovery_evidence_on_remote_reset` can go.
 
@@ -197,7 +197,7 @@ app has its own in `engineDocumentIndexes.ts`.
 | `fetch_organization_policy_history_page`, `verify_organization_directory_payload` | The step versions in [`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs), since [#4125](https://github.com/a2f0/tearleads/pull/4125) |
 | `fetch_principal_member_envelopes` | [`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs) and [`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs) |
 | `reclaim_principal_history_nodes` | `reclaim_nodes_in_tx` ([`principal_history_retention.rs:163`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_retention.rs)), called wherever a saved stage or prefix changes |
-| `delete_principal_policy_caches_by_ids`, `delete_principal_policy_caches_for_principals`, `clear_org_principal_history_and_archive`, `delete_manifest_bundles_for_organization` | Rebuild Sync State, in `remote_reset_clear.rs` |
+| `delete_principal_policy_caches_by_ids`, `delete_principal_policy_caches_for_principals`, `clear_org_principal_history_and_archive`, `delete_manifest_bundles_for_organization` | The recovery of a purged organization, in `remote_reset_clear.rs` |
 | `clear_org_presentation_denial` | The read model's own writes, in `org_read_model_apply.rs` |
 | `build_initial_organization_policy` | Registration, in `register_policies.rs` |
 
@@ -294,9 +294,10 @@ or `createOrganization`. The user then sees an error and can try again.
   older key. That was not proven. A folder the rotation misses would not open.
 - **A damaged saved policy history.** The old client threw away a saved prefix
   or stage that did not verify (`discard_principal_history_prefix`,
-  `discard_principal_history_stage`) and started over. In the engine only
-  Rebuild Sync State deletes them. Whether a damaged one blocks the history
-  until then was not checked. It takes damage on the device itself.
+  `discard_principal_history_stage`) and started over. In the engine only the
+  recovery of a purged organization deletes them, and a restored backup starts
+  without any. Whether a damaged one blocks the history until then was not
+  checked. It takes damage on the device itself.
 - **Reusing saved folder evidence after a restart**
   (`list_org_kek_level_headers`, `list_recent_org_manifest_bundles`,
   `drop_held_manifest_bundles_matching_digest`,

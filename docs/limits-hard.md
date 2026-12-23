@@ -237,20 +237,21 @@ container format.
 
 | Limit | Value | Where enforced | Past the limit |
 | --- | --- | --- | --- |
-| Principal state version | Positive exact JavaScript integer, through `Number.MAX_SAFE_INTEGER` (9,007,199,254,740,991) | Request/response validators; crypto [`principalState.ts`](../packages/crypto/src/principalState/principalState.ts); PostgreSQL `bigint` and SQLite `INTEGER`, with range checks on state/head projection columns. | Representation/overflow refusal only; there is no lifetime history budget. Cold verification walks the complete chain. |
+| Principal state version | Positive exact JavaScript integer, through `Number.MAX_SAFE_INTEGER` (9,007,199,254,740,991) | Request/response validators; crypto [`principalState.ts`](../packages/crypto/src/principalState/principalState.ts); PostgreSQL `bigint` and SQLite `INTEGER`, with range checks on state/head projection columns. | Representation/overflow refusal only; the API has no lifetime history budget. Cold verification walks the complete chain. |
 | Principal key epoch | Positive exact JavaScript integer through `Number.MAX_SAFE_INTEGER`; genesis 1, rotation advances exactly one | Crypto, wire schemas, SDK records, and range-checked PostgreSQL `bigint` / SQLite `INTEGER` columns for states, member envelopes, verified progress and manifest heads. | Invalid epochs and jumps are refused before commit; unchanged keys retain their epoch. |
 | Principal crypto history page | 128 entries, 128 signer keys, 129 external-authority states; 128 retained reference requests per verifier (`PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT`, [`crypto/src/keying/principalPolicyHistory/principalPolicyHistoryTypes.ts`](../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryTypes.ts)) | [`principalPolicyHistoryPage.ts`](../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts), [`principalPolicyHistoryChecks.ts`](../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryChecks.ts) | Split work across pages/verifiers. This component does not bound individual projection bytes; see [the verifier contract](principals/principal-history-pages.md). |
 | Principal GET history page | 32 historical entries ([`PRINCIPAL_POLICY_HISTORY_PAGE_LIMIT`](../packages/validators/src/util/principalHistoryWire.ts)) plus the pinned head's current artifacts | Response validators and API [`principalPolicyPage.ts`](../packages/api/src/workflows/principals/principalPolicyPage.ts). | Continue with the same head hash and returned cursor. This bounds history depth per response, not projection bytes or total SDK memory; see [the transport contract](principals/principal-history-transport.md). |
+| Principal history pages per read | 512 (`MAX_HISTORY_PAGES`, [`policy_history_step.rs`](../packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs); `MAX_POLICY_PAGES`, [`step_policy_warmup_pages.rs`](../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_pages.rs)) | Engine | Refused. A device that holds none of a history cannot read more than 16,385 versions of it. |
 
-Cold verification still grows with total signed history, across resumable
-requests. Preparation runs outside the final mutation transaction; each final
-commit rechecks current authorization and exact
-[heads](./glossary/sync.md#head). The [HTTP acceptance
-evidence](principals/principal-history-acceptance.md) exercises revocation and
-cold historical decryption through version 16,385 with a 15-second deadline per
-response, on SQLite and networked PostgreSQL. Those fixed-cardinality tests do
-not bound arbitrary [policy](./glossary/principals.md#principal-policy-state)
-size or aggregate load across API replicas.
+Cold verification still grows with total signed history, across many requests.
+Preparation runs outside the final mutation transaction; each final commit
+rechecks current authorization and exact [heads](./glossary/sync.md#head). The
+[HTTP acceptance evidence](principals/principal-history-acceptance.md) exercises
+revocation and cold historical decryption through version 16,385 with a
+15-second deadline per response, on SQLite and networked PostgreSQL. Those
+fixed-cardinality tests do not bound arbitrary
+[policy](./glossary/principals.md#principal-policy-state) size or aggregate load
+across API replicas.
 
 ## User device chains
 

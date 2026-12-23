@@ -103,13 +103,12 @@ paths; locally composed projections merge sources and retain older directory
 bindings.
 
 Cold verification processes bounded [history
-pages](./principal-history-pages.md). Private authenticated progress allows
-restart and selected citations use proofs against that verified prefix. No
-server marker or public hash becomes a client trust anchor. Final projection
-admission rechecks historical capabilities against current durable pins without
-advancing principal checkpoints. See [principal-history
-recovery](../developer/principals/principal-history-recovery.md) for the private
-lease, checkpoint and availability contracts.
+pages](./principal-history-pages.md). Selected citations use proofs against the
+verified history. No server marker or public hash becomes a client trust anchor.
+Final projection admission rechecks historical capabilities against current
+durable pins without advancing principal checkpoints. See [principal-history
+recovery](../developer/principals/principal-history-recovery.md) for checkpoints
+and for what is saved.
 
 Writer projections carry each
 [access-manifest](../glossary/access.md#access-manifest) bundle once, cited by

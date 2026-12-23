@@ -85,10 +85,20 @@ sharing the header and chunk IV/AAD framing in
 
 ## Restore a backup
 
-Restore replaces the active identity's local database. Export a backup first
-if you want to keep the current local rows or pending edits. On a new device,
-recover the original identity first if you also need its signing keys and
-access to synced data.
+Restore replaces the active identity's local database. Export a backup first if
+you want to keep the current local rows or pending edits. On a new device,
+recover the original identity first if you also need its signing keys and access
+to synced data.
+
+Only restore backups that you made yourself, and give them a password. A backup
+also holds work that was waiting when it was made: folders and notes to be
+created or moved, and links. After the next sign-in, the app signs that work
+with your keys and sends it, and does not ask you before. So a changed file could
+give the people of a shared folder more to read. The question **Send to new
+folder location?** is no check of the file. It comes only if a folder turns out
+to be in another place, where somebody new could read the work. A password proves
+only that the writer of the file knew it. A file without one can be changed by
+anybody who gets hold of it.
 
 1. Open **Backup / Restore**, select **Restore**, then **Choose Backup File**.
 2. For an encrypted file, enter its backup password and select **Restore
@@ -140,8 +150,10 @@ it:
   where the server has it.
 
 A folder's name is content, like the text of a note. Both come from the file, and
-stay as they are there until somebody changes them.
-[Tables of this device](../packages/core/crates/tearleads-engine/src/backup/device_tables.rs)
+stay as they are there until somebody changes them. The
+[waiting work](#restore-a-backup) comes from the file as well. The tables that
+a restore ignores are listed in
+[`device_tables.rs`](../packages/core/crates/tearleads-engine/src/backup/device_tables.rs).
 
 ### Interaction with billing-purge recovery
 

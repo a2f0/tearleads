@@ -1,310 +1,116 @@
 # Durable principal-history recovery
 
-For a known signed [principal](../../glossary/principals.md#principal)
-[head](../../glossary/sync.md#head),
-[`fetch_and_verify_principal_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
-reads the pages of a principal's policy history, checks each signature and saves
-the verified history in local SQLite. A caller names the organization, the
-principal, the head if it is known, and the public keys of the
+The Rust engine checks the signed [policy
+history](../../glossary/principals.md#principal-policy-state) of a
+[principal](../../glossary/principals.md#principal) from its first version on
+and saves the result in local SQLite. This page says how a history is read, what
+is saved, when it is used again, and what protects it.
+
+## Reading a history
+
+[`PolicyHistoryReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs)
+reads the history of one principal. The caller names the
+[organization](../../glossary/principals.md#organization), the principal, the
+[head](../../glossary/sync.md#head) if it knows one, and the public keys of
 [trusted](../client-sdk/trusted-user-identity.md) signers.
+[`fetch_and_verify_principal_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
+runs the same read in one call.
 
-The sections from [Runtime use](#runtime-use) on still name a private key,
-authenticated progress, a read that resumes at a later page, and an offline mode.
-The engine has none of these. [Key custody](#key-custody) says what it does.
+- A read starts at the first
+  [page](../../principals/principal-history-transport.md). One that stops early
+  leaves nothing of the history behind, and the next one starts again at the
+  first page.
+- Each page is checked before the next one is asked for: the signatures, the
+  right of each signer to sign, the link to the version before, and the local
+  [checkpoint](../../glossary/sync.md#checkpoint)
+  ([`policy_history_walk.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_walk.rs)).
+  Signers that the caller did not name are read from the server when a checked
+  state names them
+  ([`policy_history_signers.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_signers.rs)).
+- All pages have to end at the same head, and at the one that was asked for.
+- If something else moves the checkpoint during a read, the read starts again,
+  at most twice.
+- A read takes at most 512 pages of 32 earlier versions, so it refuses a history
+  of more than 16,385 versions.
 
-## Key custody
+There is no offline mode. A read that the saved history cannot answer needs the
+server.
 
-The saved history has no key of its own. No host supplies one, and no option of
-the SDK takes one. The history is protected only as the rest of the local
-database is, by the [encryption of that database](../../cipher-suites.md#at-rest-database).
-Whoever can write to the open database can change it.
+## Organizations and groups
+
+A group's history is only as good as the
+[Admins](../../glossary/principals.md#organization-admins-group) state that its
+signers cite, and the server must not choose that one.
+[`GroupHistoryReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_directory.rs)
+therefore reads the organization first, whose signed directory names the current
+state of each group, then Admins, then the group. It leaves out the organization
+if the saved directory already names the state that the caller knows.
+
+Sync moves checkpoints on its own, so a head from an older directory can lie
+behind the checkpoint. The history is then read up to the checkpoint, and has to
+contain that head
+([`policy_history_catch_up.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_catch_up.rs)).
+If the newest policy of an organization names an older state of a group than
+this device has verified, it is refused as a
+[rollback](../../security-guarantees/boundaries.md#rollback-and-split-view).
+
+[`PolicyHistoryPageReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs)
+reads one page of an organization's history for display: the organization, the
+signed directories of the page, Admins, and the groups that changed. It asks
+only for what the device does not hold.
+
+## What is saved
 
 After the last page,
 [`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)
-saves the signed entries, the index, the verified head and the
-[checkpoint](../../glossary/sync.md#checkpoint) in one transaction. The saved
-`progress` is only the version and the root of the index. A read that stops
-earlier saves no entry, and the next one starts at the first page.
+saves everything in one transaction: the signed entries, the nodes of their
+index, the head with the root of the index, the checkpoint, the current policy
+with its earlier states, and the identities of signers that were new to the
+device. A checkpoint never goes back, and another state at the same version is
+refused.
 
-Saved history is used again in two ways, and neither checks the signatures again:
+`principal_history_prefixes.progress` holds the version and the root of the
+index. It is no point to go on from.
 
-- A read that names the head which is saved as current gets the saved history
-  without a request. It compares the payload and the member envelopes with the
-  hashes in the saved state
+## Using a saved history again
+
+Saved history is used again without a new check of its signatures:
+
+- A read that asks for the head which is saved as current gets the saved history
+  without a request
   ([`policy_history_bundle.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_bundle.rs)).
-- A single entry is checked against the saved root of the index
+  The payload and the member envelopes are compared with the hashes in the saved
+  state.
+- The directory in the saved policy of an organization is used while the
+  checkpoint names that policy
+  ([`policy_history_directory.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_directory.rs)).
+- A single entry is compared with the saved root of the index
   ([`policy_history_proof.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_proof.rs)).
 
-## Runtime use
+Sync reads the groups that a folder or document names on its own
+([`step_policy_warmup.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup.rs)).
+It uses a saved policy only after it has checked the signatures of the whole
+chain again. It reads a long history on from the states that are saved, and
+checks the result as a whole too.
 
-Built-in projection reference verification uses the runtime lease to recover
-scoped paged evidence, including when a complete bundle is held locally. Offline
-recovery requires authenticated private progress and its evidence; an
-unprotected full bundle cannot bypass that requirement. Runtime recovery queues
-are shared per database and organization, avoiding concurrent writes to
-directory or [Admins](../../glossary/principals.md#organization-admins-group) progress.
-[Container](../../glossary/access.md#container) and [document](../../glossary/content.md#document)
-authorization and mutation planning accept the resulting current policy with
-selected historical citations. The projection
-[checkpoint](../../glossary/sync.md#checkpoint) batch also carries every verified
-directory/Admins dependency. In-memory reuse preserves that organization binding
-and lifetime, rechecks all dependency pins, and refreshes missing evidence when
-a durable pin advances. Conflicting pins still fail. Runtime offline state
-selects local-only recovery. Explicit full-bundle utilities are outside built-in
-runtime recovery.
+## What protects it
 
-Org Manager labels and metadata roots also consume verified current policies;
-see [current-policy consumers](current-principal-consumers.md) for exact-head
-local reuse, lifetime and checkpoint rules, and request costs. [Current-policy
-mutation primitives](principal-current-mutations.md) cover bounded successor
-verification, orchestration and durable acknowledgement adoption.
+The saved history has no key of its own. It is protected as the rest of the
+local database is, by the [encryption of that
+database](../../cipher-suites.md#at-rest-database). Whoever can write to the
+open database can change it.
 
-The optional `retainedReferences` selection follows the crypto verifier's
-[bounded retention contract](../../principals/principal-history-pages.md).
-Supply already authenticated external authority through `loadExternalAuthority`
-when policy signatures cite another principal. This callback receives exact
-authority reference heads, including the latest citation retained in
-authenticated cached progress. It must resolve those heads through the client's
-verified authority lineage. Reusing a stage or prefix rechecks that citation
-even when later pages no longer cite external authority. The helper checks
-signatures, authorization, continuity, exact-head completion, current keying
-artifacts, and the latest local checkpoint. It returns a sparse
-[`VerifiedPrincipalPolicyCurrent`](../../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts);
-it never represents omitted entries as a full policy bundle or advances
-application checkpoints on the caller's behalf. Organization-directory binding
-and atomic publication remain the caller's work.
+A [backup](../../backup-and-restore.md#what-a-restore-does-not-take-from-the-file)
+carries no saved history, and a restore ignores one in the file. After a restore
+the device holds none, reads each one from the first page again, and compares it
+with the checkpoints that the restore has merged.
 
-Recovery selects the signed local checkpoint entry through the verified index,
-adding at most one entry to the
-[128-reference budget](../../limits-hard.md#principals) plus the current entry.
-SDK atomic checkpoint admission can use this sparse evidence to recheck the latest
-durable pin inside its transaction; callers must submit recovered policies.
-Every earlier head observed in the same batch must also be retained. If the
-durable pin changes to a version missing from the selection, admission fails
-with `stale_predecessor` and requires fresh evidence. Cancellation prevents the
-batch from advancing any checkpoint. Full-bundle persistence still requires
-complete history.
-
-## Resumption and reuse
-
-An interrupted call leaves only provisional authenticated progress. A new call
-with the same inputs resumes at the last accepted page. Each accepted page saves
-its signed entries, index nodes, and authenticated progress in one transaction.
-Corrupt progress or a changed protection key or trust context causes replay. If
-the transport rejects a saved pin's shape, that operation's saved progress is
-discarded and the call fails; a subsequent call starts from a valid completed
-prefix or genesis. A completed stage or prefix of the pinned head needs no HTTP
-read; discovery supplies currency. A stored current that fails verification
-discards the stage and replays once. Structured transport failures propagate
-through
-[`policy_history.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs);
-a concurrent staged writer can raise `principal_history_stage_changed`,
-requiring a fresh recovery call. The stable error code string is the supported
-way to recognize this retryable conflict. Organization remote reset deletes its
-stages, prefixes, signed entries, and index nodes while retaining existing
-trusted checkpoints.
-
-Saved stages are separate for each exact head and local trust context. Different
-citation selections reuse the same authenticated progress, then verify their own
-reference proofs and current checkpoints before returning a policy. One
-completed prefix is shared across target heads and reference selections in a
-scope bound to organization, principal, and trust context. The private local key
-authenticates each reusable hint. A new head extends an authenticated earlier
-prefix; a newer cached prefix is preserved when recovering an older target.
-Older completions cannot replace a newer prefix. The exact-head read-model path
-also skips directory discovery by opting into local recovery. No path treats the
-cache as an application trust pin.
-
-An interrupted stage can resume for a different citation selection at the same
-head. Concurrent writers compare saved progress and a loser retries; no caller
-can publish over another accepted page. Normal browsing creates at most one
-stage per exact head and trust context. Completed-prefix publication and current
-acknowledgements retain two completed heads and reclaim older stages in bounded
-transactions, preserving historical
-[key envelopes](../../glossary/keys.md#member-envelope). See [cache
-retention](principal-history-cache.md) for indexing, atomicity, offline behavior
-and bounded stage and proof cleanup. Saved roots retain their shared proof nodes
-and signed entries.
-
-Reusable progress has no embedded checkpoint or reference selection. At finish,
-recovery obtains each requested entry and the latest local checkpoint through
-inclusion proofs against the private root of the locally restored verifier.
-Entry keys include signature bytes, so a different signature cannot replace the
-entry belonging to an accepted root. Each lookup reads at most one node per tree
-level and one entry row. Missing or corrupt proof material, or a disconnected
-cached prefix, permits one fresh genesis replay per recovery call. Persistent
-damage fails after that replay; durable checkpoint conflicts still
-[fail closed](../../glossary/access.md#fail-closed).
-Proof loss can trigger that single replay even when this call began at genesis,
-so persistent damage can require two full downloads before failure. Checkpoint
-conflicts are checked after the pinned history completes; rejected histories may
-already have written provisional pages, but cannot publish a prefix or advance
-an application checkpoint.
-
-Unreadable authenticated progress requires replay from signed evidence. Page and
-proof counts do not bound an individual entry's size. Server preparation also
-uses byte/time scheduling targets; see the [HTTP acceptance
-evidence](../../principals/principal-history-acceptance.md) for request, SQL and
-memory budgets and their limits.
-
-Evidence row namespaces bind organization, principal, and verification/trust
-context independently of the local protection key. Replacing an ephemeral or
-host key cannot multiply copies of the same signed entries or index nodes. The
-completed prefix and provisional progress still require authentication under the
-current private key; an unreadable hint is discarded and signed history is
-replayed from genesis. A new key cannot use those hints offline. Public evidence
-rows are reused only through proofs against the newly authenticated root. Two
-headless instances sharing a database with different ephemeral keys can discard
-each other's unreadable hints, including during offline reads. They remain
-unable to admit unverified history, but may require repeated online genesis
-replay. Hosts that need shared or offline reuse must provide the same private
-protection key and trust context to those instances.
-
-## Offline recovery
-
-Set `offline: true` explicitly to use only completed, locally authenticated
-stages or prefixes. Completed prefixes retain their current artifacts, bound to
-the protected progress; offline recovery rechecks those artifacts, selected
-history proofs, and durable checkpoints. Scoped recovery restores the verified
-directory, strict Admins and group evidence without HTTP. A new historical
-citation can be selected from the saved index without redownloading the chain.
-Missing keys, context, completed history or proofs fail with
-`missing_dependency`; offline recovery never falls back to the network. This
-establishes local consistency, not knowledge of newer server state. Cancellation
-still prevents returning a policy, and callers must atomically admit the
-complete dependency set. The prefix schema requires `current_json`; an obsolete
-local table fails with an explicit reset error instead of being migrated or
-erased. The authenticated prefix format is v2.
-
-Online recovery may reuse completed authenticated local evidence after a network
-failure, a server error, or the built-in read deadline. It keeps the same
-private key, organization, requested citation, and lifetime guard, and rechecks
-durable pins before admission. Authentication/authorization refusals, head
-conflicts, and malformed or invalid signed evidence never trigger this fallback.
-A missing local prefix remains a dependency-unavailable error. Offline reuse
-establishes previously verified state; it does not claim server currentness
-during an outage.
-
-## Scoped recovery
-
-`historyVerification: "direct-admins"` checks every accepted historical
-projection for a nonempty set containing only direct admin users. It only
-accepts groups without an external-authority fallback. Its separate protected
-context prevents ordinary verified group progress from bypassing these stronger
-checks.
-
-Scoped principal-history recovery
-([`policy_history_org.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_org.rs),
-[`policy_history_walk.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_walk.rs))
-accepts an exact `reference` and the same local protection, SQL, identity
-resolver, and lifetime inputs. It discovers and verifies the organization
-directory through pages, then recovers the exact group head bound by that signed
-directory. An older requested citation is selected from that verified head.
-Group recovery also verifies strict Admins history and obtains each page's cited
-authority states through the local index. General group caches cannot establish
-this organization binding; scoped progress binds the Admins ID.
-
-Directory recovery always selects verified genesis, so root-bound founder
-pinning also works with paged organization evidence. Callers of the lower-level
-`recoverPrincipalPolicyHistory` facade must retain organization version 1 when
-using its result to establish founder binding.
-
-The result contains the current policy plus verified `dependencies`. Submit all
-of these policies together when atomically admitting checkpoints. Recovery
-itself does not advance pins. If the requested reference or an Admins citation
-is newer than the directory, the helper discovers the directory once more; a
-repeated disagreement fails with `stale_predecessor`. Signature, scope, and
-current-artifact failures propagate. The built-in projection reference resolver
-uses this facade. The returned Admins dependency retains its head and local
-checkpoint; historical authority citations are checked page by page without
-accumulating every citation in the result. Each group page with external
-citations may perform another pinned Admins read while reusing its authenticated
-prefix and local index.
-
-Within one workflow operation, runtime recovery reuses the authenticated
-organization directory and identical Admins head/citation selections across
-referenced groups and projection collections; the [batch
-rules](current-principal-consumers.md) cover its lifetime, hint and pin
-eviction. A citation newer than the recovered directory clears it before the
-single directory refresh. A normal offline cache miss is reported as dependency
-unavailability, without recording a security incident. The same applies to
-incomplete online reads, the exhausted directory refresh, concurrent local
-checkpoint advancement, and an offline prefix behind a local pin. A held
-citation to a group absent from the current signed directory is also
-unavailable, including after group deletion. An online server head behind that
-pin remains a
-[rollback incident](../../security-guarantees/identity-and-policy.md#local-security-incident-detection).
-Invalid signed predecessors remain verification errors, distinct from local
-races.
-
-Runtime verification requires private paged recovery. A paged 403/409, an
-exhausted directory refresh, missing private custody, or failed strict Admins
-verification cannot select a full-history read or a locally held full bundle.
-The call remains unavailable or fails verification. This preserves bounded
-verification batches and scoped authority checks. Public projection-history
-grants separately cover deleted and nonmember group citations through current
-object access, without requiring current
-[policy](../../glossary/principals.md#principal-policy-state) membership.
-
-Paged current envelopes also supply encrypted key candidates to container
-unwrapping; see [the key-candidate trust
-boundary](principal-key-envelope-candidates.md).
-
-## Public projection history
-
-The internal public-history recovery path stores no keying artifacts. It uses
-its own protected scope, including organization, strict Admins mode and the
-bound authority group. A completed prefix can prove an older source head through
-its private inclusion index, or extend to a newer source without replaying prior
-signatures. A completed source needs no read; each read that occurs checks the
-returned public head artifacts against that same root. Offline reads require the
-local protection key; an unreadable offline hint is left intact for its owner.
-Completed public stages are removed after prefix publication, and reference
-selections do not create separate stages.
-
-Public progress also authenticates the greatest cited Admins head. Before
-reusing an incomplete stage or completed group prefix, recovery proves that
-citation belongs to the supplied verified Admins lineage. A valid Admins
-successor can reuse the group prefix without replaying its signatures; a fork
-cannot. If a newer cached group prefix cites Admins beyond an older supplied
-source, online recovery rebuilds the requested group history once. Offline
-recovery is unavailable unless the supplied authority covers the cached
-citation; a newer retained Admins root alone cannot extend the authority of an
-older source.
-
-This primitive returns verified public history, not a current policy or an
-admitted application checkpoint. Its caller must bind the source heads and any
-external authority to verified organization directory payloads, select needed
-citations and genesis through inclusion proofs, and check durable local pins.
-In the engine,
-[`PolicyHistoryPageReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs)
-does this for a page of an organization's history: the organization first, then
-the signed directory payloads of the page, then Admins, then the groups that
-depend on it. It fetches only what the device does not hold already.
-
-Container and document projection responses carry exact signed heads and scoped
-history grants, plus only the directory payloads needed to bind those heads.
-Public signed states travel separately in
-[bounded pages](../../principals/principal-history-transport.md#public-projection-history).
-The projection GET and page routes can return a rolled-back preparation
-continuation; the API client retries validated progress with a fresh 15-second
-deadline for each response, including its body. History hints cover manifest and
-directory payload arrays; principal histories use the authenticated durable page
-cache instead.
-
-The runtime warmer supplies private public-history recovery. Standalone hosts
-provide its `resolveProjectionHistory` capability explicitly. Final projection
-admission rechecks the recovered lease and historical authorization against the
-latest durable pins in the same transaction as access checkpoint writes. A new
-pin without a retained proof defers admission; a conflicting retained hash is an
-integrity failure. Historical authorization never advances current-policy pins.
-
-A public prefix memo may outlive a projection rejected by later object-authority
-checks. When another online source has a different signed head, the SDK can
-verify that requested chain from genesis once; it still checks durable pins and
-object authority. Offline recovery cannot replace a conflicting prefix.
+The engine does not repair a damaged saved history. **Rebuild Sync State** reads
+folders and documents again and leaves the saved histories alone. Only the
+[recovery of a purged organization](../billing/billing-purge-recovery.md)
+deletes those of that organization, and keeps the checkpoints
+([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)).
 
 See [HTTP acceptance evidence](../../principals/principal-history-acceptance.md)
-for resource budgets and the revocation and cold-decryption run beyond 16,384
-versions, and [commit outcomes](principal-policy-outcomes.md) for durable
-mutation recovery.
+for the cost of a long history, and [commit
+outcomes](principal-policy-outcomes.md) for a change whose answer was lost.

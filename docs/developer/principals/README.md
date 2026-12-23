@@ -7,10 +7,11 @@ and [keying design](../../keying-design.md).
 
 ## Recovery and storage
 
-- [Durable principal-history recovery](principal-history-recovery.md): paged
-  verification and resumable progress for signed principal heads.
-- [Principal-history cache retention](principal-history-cache.md): completed
-  stage reclamation and retention bounds.
+- [Durable principal-history recovery](principal-history-recovery.md): how the
+  engine reads, checks and saves a signed history, and when it uses a saved one
+  again.
+- [Principal-history cache retention](principal-history-cache.md): what is kept
+  of saved histories, and what is removed.
 - [Principal key envelope candidates](principal-key-envelope-candidates.md):
   storing and resolving current encrypted member envelopes.
 - [Principal directory binding index](principal-directory-bindings.md):

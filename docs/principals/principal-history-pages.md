@@ -207,9 +207,9 @@ not model database transactions or HTTP request deadlines.
 ## API verified progress
 
 Principal HTTP endpoints use preparation continuations, paged reads and compact
-mutation acknowledgements. Built-in SDK consumers require
-[durable private prefix recovery](../developer/principals/principal-history-recovery.md);
-submitted requests use a signed operation journal and exact receipts.
+mutation acknowledgements. Built-in SDK consumers [verify each history and save
+it](../developer/principals/principal-history-recovery.md); submitted requests
+use a signed operation journal and exact receipts.
 
 The API
 [`readPrincipalHistoryPage`](../../packages/api/src/access/shared/internal/principalHistoryPage.ts)
