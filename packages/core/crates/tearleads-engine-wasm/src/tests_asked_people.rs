@@ -26,10 +26,8 @@ use crate::tests_live_sync_fixtures::{
     find_http_effect,
 };
 use crate::tests_moved_note_place::nothing_listed;
-use crate::tests_remote_org_removed_device::{enrollment, remove_from_a_phone};
-use crate::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID as BOB_ID, enroll_root,
-};
+use crate::tests_remote_org_removed_device::enroll_and_remove;
+use crate::tests_remote_pairing_fixtures::{MockAuthServer, RootKeys, TEST_USER_ID as BOB_ID};
 use crate::tests_session_root::pin_identity;
 
 const NOTE: &str = "known-note";
@@ -55,18 +53,15 @@ struct Bob {
 impl Bob {
     fn new() -> Self {
         let mut server = MockAuthServer::new(BOB_ID);
-        let keys = RootKeys::new();
-        let (laptop, _) = enroll_root(&mut server, &keys);
-        let phone = remove_from_a_phone(&mut server, &keys, &laptop);
-        let secrets = decode_key_epoch_secrets(&phone.key_epoch_secrets).unwrap();
-        let states = [enrollment(&laptop).chain_state_hash, phone.chain_state_hash];
+        let devices = enroll_and_remove(&mut server, &RootKeys::new());
+        let secrets = decode_key_epoch_secrets(&devices[1].key_epoch_secrets).unwrap();
         let target = |at: usize| {
             let public_key = derive_user_encryption_key_pair(&secrets[at])
                 .unwrap()
                 .public_key;
             UserEncryptionTarget {
                 user_id: BOB_ID.to_owned(),
-                user_device_state_hash: states[at].clone(),
+                user_device_state_hash: devices[at].chain_state_hash.clone(),
                 user_key_epoch: u32::try_from(at + 1).unwrap(),
                 key_fingerprint: hex_lower(&sha256_bytes(&public_key)),
                 public_key,
