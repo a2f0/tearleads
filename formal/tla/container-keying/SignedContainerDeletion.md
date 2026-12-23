@@ -15,7 +15,7 @@ may lose that access. The signer `other` keeps it.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `AdvancePath` / `RewriteLeaf` | container mutations committed against the current path by [`assertCurrentContainerPath`](../../../packages/api/src/workflows/containers/mutations/shared/manifests.ts); a change of the folder above leaves the leaf as it is |
-| `DeleteLeaf` | [`deleteContainerWithExecutor`](../../../packages/api/src/workflows/containers/deleteContainer.ts), which checks admin access and emptiness under locks and keeps the signed states; it takes no signature today |
+| `DeleteLeaf` | [`deleteContainerWithExecutor`](../../../packages/api/src/workflows/containers/deleteContainer.ts), which checks the signed event, admin access and emptiness under locks, and keeps the event and the signed states |
 | `HonestSync` / `DishonestSync` | [`enforce_container_projection_checkpoint`](../../../packages/core/crates/tearleads-engine/src/sync/step_projection_checkpoints.rs) pins the states on a path |
 | `RewriteInChange` | [`plan_group_grants_batch`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat_plan.rs) |
 | `HonestLeaveOut` / `DishonestLeaveOut` / `LeftOutOnlyByAnAdmin` | [`query_folders_to_rewrite`](../../../packages/core/crates/tearleads-engine/src/admin/granted_folders.rs), which refuses a folder that is gone without a proof, and [`FolderDeletions`](../../../packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs), which verifies the proof |

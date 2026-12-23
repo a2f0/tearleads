@@ -4,11 +4,12 @@ Part of the [keying design](../keying-design.md).
 
 **Status: implemented in part**
 ([#4202](https://github.com/a2f0/tearleads/issues/4202)). The client signs each
-deletion of a folder, and the API checks, keeps and serves the signed event. A
-client that changes a group leaves a folder out only with a valid proof. It
-does not drop the grant of such a folder yet: every valid proof is treated as
-in the second row of [the table below](#what-the-client-does-with-it). The
-rules below were checked with the TLA+ model
+deletion of a folder, and the API accepts no other. It checks, keeps and serves
+the signed event. A client that changes a group leaves a folder out only with a
+valid proof. It does not drop the grant of such a folder yet: every valid proof
+is treated as in the second row of
+[the table below](#what-the-client-does-with-it). The rules below were checked
+with the TLA+ model
 [SignedContainerDeletion](../../formal/tla/container-keying/SignedContainerDeletion.md)
 first.
 

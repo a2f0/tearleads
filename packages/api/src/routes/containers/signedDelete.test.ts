@@ -25,6 +25,7 @@ import {
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import { getStoredAccessEventByObjectType } from "../../access/read/accessManifestStore";
+import { routeApp } from "../../routeApp";
 
 function storedDeletions(containerId: string) {
   return db
@@ -93,8 +94,32 @@ test("an admin's signed deletion removes the folder and keeps the event", async 
   // A client that lost the answer learns that the folder is gone.
   const again = await postContainerDelete(containerId, owner, request);
   expect(again.status).toBe(404);
-  expect(await again.json()).toMatchObject({ code: "container_not_found" });
+  expect(await again.json()).toEqual({
+    code: "container_not_found",
+    error: "Container not found",
+  });
   expect(await storedDeletions(containerId)).toHaveLength(1);
+});
+
+test("nothing is deleted without a signature", async () => {
+  const { child, owner } = await createReciteScenario();
+  const { containerId } = child;
+  const headers = {
+    Authorization: `Bearer ${owner.token}`,
+    "Content-Type": "application/json",
+  };
+  const plain = await routeApp.request(`/containers/${containerId}`, {
+    headers,
+    method: "DELETE",
+  });
+  expect(plain.status).toBe(404);
+  const empty = await routeApp.request(`/containers/${containerId}/delete`, {
+    body: "{}",
+    headers,
+    method: "POST",
+  });
+  expect(empty.status).toBe(400);
+  expect(await isLive(containerId)).toBe(true);
 });
 
 test("a deletion signed for an older path is refused as stale", async () => {

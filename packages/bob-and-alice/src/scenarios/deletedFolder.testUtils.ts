@@ -90,8 +90,8 @@ export async function hideFolder({ id }: Folder): Promise<() => Promise<void>> {
 /**
  * Bob is removed from a group while the server says that one of its folders was
  * deleted, for which Alice has given it a proof. Then the folder is back, with
- * the key that Bob still has. The people called `others` stay in the group. `share` can give the folder to a guest
- * before that.
+ * the key that Bob still has. The people called `others` stay in the group.
+ * `share` can give the folder to a guest before that.
  */
 export async function folderWithBobsKey<Guest>(
   world: World,

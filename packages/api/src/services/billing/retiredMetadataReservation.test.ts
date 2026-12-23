@@ -6,6 +6,7 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
+import { deleteContainerAs } from "../../../test/helpers/containerDelete";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
@@ -24,10 +25,7 @@ test("retired metadata IDs remain reserved after the former organization is purg
   const root = await bootstrapRoot(owner);
   const child = await createChildContainer({ parent: root, signer: owner });
   const state = asVerifiedContainerManifest(child.accessManifest).state;
-  const deleted = await routeApp.request(`/containers/${child.containerId}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
+  const deleted = await deleteContainerAs(child.containerId, owner);
   expect(deleted.status).toBe(200);
   const runtime = createServiceTestRuntime();
   const now = new Date();

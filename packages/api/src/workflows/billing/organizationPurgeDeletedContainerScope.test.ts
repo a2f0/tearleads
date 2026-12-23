@@ -20,6 +20,7 @@ import {
   buildMetadataDocumentCreateRequest,
   withMetadataDocumentForCreate,
 } from "../../../test/helpers/containerCreateRequests";
+import { deleteContainerAs } from "../../../test/helpers/containerDelete";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { loadPrincipalPoliciesForContainerPaths } from "../../../test/helpers/containerMutationRotations";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
@@ -39,7 +40,6 @@ import {
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
 import { routeApp } from "../../routeApp";
-import { deleteContainer } from "../containers/deleteContainer";
 import { runStartOrganizationTrialWorkflow } from "./organizationBilling";
 
 test("personal organization purge clears deleted container key material while keeping its retired binding", async () => {
@@ -57,10 +57,7 @@ test("personal organization purge clears deleted container key material while ke
     child.accessManifest,
   ).state.metadataDocumentId;
 
-  await deleteContainer(db, {
-    containerId: deletedContainerId,
-    userId: owner.userId,
-  });
+  expect((await deleteContainerAs(deletedContainerId, owner)).status).toBe(200);
   const prePurgeEpochIds = (
     await db
       .select({ id: containerKeyEpochs.id })
@@ -171,10 +168,7 @@ test("shared organization purge clears deleted container key material while reta
     child.accessManifest,
   ).state.metadataDocumentId;
 
-  await deleteContainer(db, {
-    containerId: deletedContainerId,
-    userId: admin.userId,
-  });
+  expect((await deleteContainerAs(deletedContainerId, admin)).status).toBe(200);
   const prePurgeEpochIds = (
     await db
       .select({ id: containerKeyEpochs.id })
@@ -241,7 +235,7 @@ test("purging an organization after deleting a folder with metadata document row
   });
   expect(created.status).toBe(200);
 
-  await deleteContainer(db, { containerId: folderId, userId: owner.userId });
+  expect((await deleteContainerAs(folderId, owner)).status).toBe(200);
   await purgeOrganization(ownerOrgId);
 
   expect(

@@ -253,7 +253,7 @@ identically to an unhinted response.
   `principalHeads[]` for stale principal policies, which clients recover via
   ordinary policy reads before refetching the writer projection and replanning.
 - **`TLP-03-R11` (Coded permanent absence):** An absent target on
-  `DELETE /containers/:containerId`, a document-listing lane, or
+  `POST /containers/:containerId/delete`, a document-listing lane, or
   writer-projection reads returns `404 container_not_found` (a lane `failure`).
   Clients **MAY** treat that exact status-and-code pair as permanent absence
   (installing a maximal anti-resurrection fence on delete, marking the listing

@@ -13,13 +13,13 @@ import {
   buildCreateRequest,
   buildMetadataDocumentCreateRequest,
 } from "../../../test/helpers/containerCreateRequests";
+import { deleteContainerAs } from "../../../test/helpers/containerDelete";
 import { userRecipientKey } from "../../../test/helpers/containerGrantMutation";
 import { asVerifiedContainerManifest } from "../../../test/helpers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   arrangeRootChild,
   createChild,
-  deleteContainerForUser,
   kekStateFromResponse,
   postJson,
   shareWithUser,
@@ -74,7 +74,7 @@ async function createFolder(owner: TestUser, root: StoredRootFixture) {
   return { containerId, metadataDocumentId };
 }
 
-test("DELETE /containers/:id reserves the retired metadata ID", async () => {
+test("POST /containers/:containerId/delete reserves the retired metadata ID", async () => {
   const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
   // A plain user folder (no systemSlot): system containers cannot be deleted.
@@ -83,10 +83,7 @@ test("DELETE /containers/:id reserves the retired metadata ID", async () => {
   // The folder's OWN metadata document must not block deletion of the
   // otherwise-empty folder. Regression: this returned 409 "Container has linked
   // documents" because the metadata-document link was counted as user content.
-  const deleteResponse = await deleteContainerForUser({
-    containerId,
-    token: owner.token,
-  });
+  const deleteResponse = await deleteContainerAs(containerId, owner);
   expect(deleteResponse.status).toBe(200);
   expect(isContainerDeleteResponse(await deleteResponse.json())).toBe(true);
   await grants.expectLatestChange(
@@ -115,7 +112,7 @@ test("DELETE /containers/:id reserves the retired metadata ID", async () => {
   ).toEqual([]);
 });
 
-test("DELETE /containers/:id still rejects a metadata folder holding a user document", async () => {
+test("POST /containers/:containerId/delete still rejects a metadata folder holding a user document", async () => {
   const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
   const { containerId } = await createFolder(owner, root);
@@ -129,10 +126,7 @@ test("DELETE /containers/:id still rejects a metadata folder holding a user docu
   });
   await seedCurrentDocumentLink({ containerId, documentId: userDocumentId });
 
-  const blocked = await deleteContainerForUser({
-    containerId,
-    token: owner.token,
-  });
+  const blocked = await deleteContainerAs(containerId, owner);
   expect(blocked.status).toBe(409);
   await expect(blocked.json()).resolves.toEqual({
     error: "Container has linked documents",
@@ -172,14 +166,14 @@ async function arrangeLeafSharedWithUserAndGroup() {
   return { groupMember, groupSharedChild, owner, recipient, root };
 }
 
-test("DELETE /containers/:containerId removes a leaf and stores deleted tombstones for every reader", async () => {
+test("POST /containers/:containerId/delete removes a leaf and stores deleted tombstones for every reader", async () => {
   const { groupMember, groupSharedChild, owner, recipient, root } =
     await arrangeLeafSharedWithUserAndGroup();
 
-  const deleteResponse = await deleteContainerForUser({
-    containerId: groupSharedChild.containerId,
-    token: owner.token,
-  });
+  const deleteResponse = await deleteContainerAs(
+    groupSharedChild.containerId,
+    owner,
+  );
   expect(deleteResponse.status).toBe(200);
   const deleteBody = await deleteResponse.json();
   expect(isContainerDeleteResponse(deleteBody)).toBe(true);
@@ -233,7 +227,7 @@ test("DELETE /containers/:containerId removes a leaf and stores deleted tombston
   );
 });
 
-test("DELETE /containers/:containerId emits deleted tombstones to direct and group readers", async () => {
+test("POST /containers/:containerId/delete emits deleted tombstones to direct and group readers", async () => {
   const { groupMember, groupSharedChild, owner, recipient, root } =
     await arrangeLeafSharedWithUserAndGroup();
 
@@ -247,10 +241,10 @@ test("DELETE /containers/:containerId emits deleted tombstones to direct and gro
     groupMemberBaseline.items.map((container: { id: string }) => container.id),
   ).toContain(groupSharedChild.containerId);
 
-  const deleteResponse = await deleteContainerForUser({
-    containerId: groupSharedChild.containerId,
-    token: owner.token,
-  });
+  const deleteResponse = await deleteContainerAs(
+    groupSharedChild.containerId,
+    owner,
+  );
   expect(deleteResponse.status).toBe(200);
 
   const recipientDelta = await readLane({
@@ -284,7 +278,7 @@ test("DELETE /containers/:containerId emits deleted tombstones to direct and gro
   ]);
 });
 
-test("DELETE /containers/:containerId rejects system roots, child-bearing containers, and non-admin users", async () => {
+test("POST /containers/:containerId/delete rejects system roots, child-bearing containers, and non-admin users", async () => {
   const { child: parent, owner, recipient, root } = await arrangeRootChild();
   const child = await createChild({
     parent: accessManifestFromResponse(parent),
@@ -300,13 +294,13 @@ test("DELETE /containers/:containerId rejects system roots, child-bearing contai
     signer: owner,
   });
 
-  const rootContainerDelete = await deleteContainerForUser({
-    containerId: root.kekState.containerId,
-    token: owner.token,
-  });
+  const rootContainerDelete = await deleteContainerAs(
+    root.kekState.containerId,
+    owner,
+  );
   expect(rootContainerDelete.status).toBe(400);
   await expect(rootContainerDelete.json()).resolves.toEqual({
-    error: "Root container cannot be deleted",
+    error: "a root container cannot be deleted",
   });
 
   const builtinContacts = await createChild({
@@ -319,19 +313,16 @@ test("DELETE /containers/:containerId rejects system roots, child-bearing contai
     .update(containers)
     .set({ systemSlot: TEST_CONTACTS_SYSTEM_SLOT })
     .where(eq(containers.id, builtinContacts.containerId));
-  const builtinContactsDelete = await deleteContainerForUser({
-    containerId: builtinContacts.containerId,
-    token: owner.token,
-  });
+  const builtinContactsDelete = await deleteContainerAs(
+    builtinContacts.containerId,
+    owner,
+  );
   expect(builtinContactsDelete.status).toBe(400);
   await expect(builtinContactsDelete.json()).resolves.toEqual({
     error: "System container cannot be deleted",
   });
 
-  const parentDelete = await deleteContainerForUser({
-    containerId: parent.containerId,
-    token: owner.token,
-  });
+  const parentDelete = await deleteContainerAs(parent.containerId, owner);
   expect(parentDelete.status).toBe(409);
 
   const linkedDocumentId = crypto.randomUUID();
@@ -343,19 +334,19 @@ test("DELETE /containers/:containerId rejects system roots, child-bearing contai
     containerId: child.containerId,
     documentId: linkedDocumentId,
   });
-  const documentBearingDelete = await deleteContainerForUser({
-    containerId: child.containerId,
-    token: owner.token,
-  });
+  const documentBearingDelete = await deleteContainerAs(
+    child.containerId,
+    owner,
+  );
   expect(documentBearingDelete.status).toBe(409);
   await expect(documentBearingDelete.json()).resolves.toEqual({
     error: "Container has linked documents",
   });
 
-  const recipientDelete = await deleteContainerForUser({
-    containerId: sharedChild.containerId,
-    token: recipient.token,
-  });
+  const recipientDelete = await deleteContainerAs(
+    sharedChild.containerId,
+    recipient,
+  );
   expect(recipientDelete.status).toBe(403);
 
   const liveRows = await db
