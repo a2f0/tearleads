@@ -157,6 +157,21 @@ pub fn build_container_group_wrap<R: RngPort + ?Sized>(
     Ok((wrap, recipient_target))
 }
 
+/// Adds the wrap of a recipient to the `wraps` of a container's key, in place of one for an
+/// older key of theirs. One for the same key stays instead, as the server keeps a single
+/// wrap for each and refuses another one.
+pub(super) fn add_recipient_wrap(wraps: &mut Vec<Value>, new_wrap: Value) {
+    let is_same = |wrap: &Value, field: &str| wrap.get(field) == new_wrap.get(field);
+    let is_theirs = |wrap: &Value| is_same(wrap, "recipientKind") && is_same(wrap, "recipientId");
+    if !wraps
+        .iter()
+        .any(|wrap| is_theirs(wrap) && is_same(wrap, "recipientKeyEpochId"))
+    {
+        wraps.retain(|wrap| !is_theirs(wrap));
+        wraps.push(new_wrap);
+    }
+}
+
 /// Holds caller ML-KEM-1024 secret keys available for unwrapping container KEKs.
 #[derive(Clone, Default)]
 pub struct CallerUnwrapKeys {

@@ -87,6 +87,8 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   containerInfoUserField: "User",
   containerInfoWrapCountOne: "wrap",
   containerInfoWrapCountOther: "wraps",
+  containerInfoShareToUserNeedsNewFolderKey:
+    "The recipient has removed a device, so this folder needs a new key before it is shared with them again. It could not get one now. Nothing was shared; try again later.",
   iconPickerCountAll: (total: string) => `${total} icons`,
   iconPickerCountFiltered: (filtered: string, total: string) =>
     `${filtered} of ${total} icons`,

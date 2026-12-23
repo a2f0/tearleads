@@ -17,6 +17,8 @@ use super::server_fixture::Server;
 
 #[path = "folder_key_people_race_tests.rs"]
 mod race;
+#[path = "folder_key_share_tests.rs"]
+mod share;
 
 #[test]
 fn a_folder_gets_a_new_key_before_something_is_written() {

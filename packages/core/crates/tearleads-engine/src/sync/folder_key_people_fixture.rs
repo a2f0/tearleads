@@ -4,7 +4,9 @@
 use serde_json::Value;
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 
-use crate::sync::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
+use crate::sync::mutations::{
+    ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
+};
 use crate::sync_container_query_helpers::{share_container_at, share_container_to};
 use crate::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_group_policy};
@@ -87,13 +89,35 @@ impl Shared {
 
     /// `SUB` is shared with Carol, and `ROOT` is not.
     pub(super) fn below() -> Self {
-        let mut shared = Self::new();
-        let (alice, carol) = (&shared.case.world.alice, &shared.case.world.carol);
-        shared.root = shared.case.world.current.clone();
-        let sub = folder_in(&mut TestRng(95), &shared.root, SUB, alice);
-        let rng = &mut SplitMixRng(0xCB);
-        shared.sub = share_container_at(rng, &sub, alice, carol, "read", NOW).0;
+        Self::below_at("read")
+    }
+
+    /// [`Self::below`] at `access_level`.
+    pub(super) fn below_at(access_level: &str) -> Self {
+        let mut shared = Self::by_nobody();
+        let carol = shared.case.world.carol.target.clone();
+        shared.share_sub(&carol, access_level);
         shared
+    }
+
+    /// Neither folder is shared by name.
+    pub(super) fn by_nobody() -> Self {
+        let mut shared = Self::new();
+        shared.root = shared.case.world.current.clone();
+        let alice = &shared.case.world.alice;
+        shared.sub = folder_in(&mut TestRng(95), &shared.root, SUB, alice);
+        shared
+    }
+
+    /// Shares `SUB` with `target` as Alice did before.
+    pub(super) fn share_sub(&mut self, target: &UserEncryptionTarget, access_level: &str) {
+        let recipient = ContainerShareRecipient::User {
+            target,
+            access_level,
+        };
+        let epoch = self.sub["path"][1]["state"]["epoch"].as_u64().unwrap();
+        let (rng, alice) = (&mut SplitMixRng(0xCB00 + epoch), &self.case.world.alice);
+        self.sub = share_container_to(rng, &self.sub, alice, &recipient, NOW).0;
     }
 
     pub(super) fn unaware_lane_for(&self, user: &UserActor) -> DefaultSyncLaneExecutor {

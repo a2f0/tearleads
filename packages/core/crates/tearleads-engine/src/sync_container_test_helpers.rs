@@ -319,7 +319,7 @@ pub(crate) fn ack_from_mutation_request(
     })
 }
 
-fn next_state_fields_for_event(
+pub(crate) fn next_state_fields_for_event(
     body: &Value,
     prev_state: Option<&Value>,
 ) -> (Value, Value, Value, Value, Value, Value) {

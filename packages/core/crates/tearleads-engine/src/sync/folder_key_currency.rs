@@ -63,6 +63,8 @@ mod repair_tests;
 #[cfg(test)]
 #[path = "folder_key_server_fixture.rs"]
 mod server_fixture;
+#[path = "folder_key_share.rs"]
+mod share;
 #[cfg(test)]
 #[path = "folder_key_signer_tests.rs"]
 mod signer_tests;

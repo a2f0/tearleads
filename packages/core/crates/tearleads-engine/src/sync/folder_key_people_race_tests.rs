@@ -2,10 +2,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::Value;
+use tearleads_client::ports::HttpPort;
+use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::step_recipient_refresh::MutationPorts;
+use crate::test_support::FixedClock;
 
 use super::super::fixture::devices_of;
 use super::super::server_fixture::Lane;
@@ -14,17 +17,30 @@ use super::{
     SplitMixRng, Write, json, share_container_at,
 };
 
-/// The folder that this device `held`, as something new is encrypted for it.
-fn keys_renewed(l: &mut Lane<'_, '_>, held: &Value) -> Result<Value, SyncError> {
-    let mut ports = MutationPorts {
+type Ports<'p, 'c> = MutationPorts<
+    'p,
+    'c,
+    NativeSqliteConnection,
+    dyn HttpPort + 'c,
+    FixedClock,
+    PureRustBulkCrypto,
+    SplitMixRng,
+>;
+
+pub(super) fn ports_of<'p, 'c>(l: &'p mut Lane<'_, 'c>) -> Ports<'p, 'c> {
+    MutationPorts {
         exec: l.exec,
         storage: l.db,
         client: l.client,
         crypto: &PureRustBulkCrypto,
         rng: l.rng,
         held: l.held,
-    };
-    ports.folder_for_wrapping(held.clone(), NOW)
+    }
+}
+
+/// The folder that this device `held`, as something new is encrypted for it.
+fn keys_renewed(l: &mut Lane<'_, '_>, held: &Value) -> Result<Value, SyncError> {
+    ports_of(l).folder_for_wrapping(held.clone(), NOW)
 }
 
 /// Another device gives the folders their keys while this one reads them.
