@@ -235,8 +235,9 @@ fn an_access_epoch_is_only_named_with_the_signed_state_it_belongs_to() {
 
     device.sync(&[], |_| {});
     assert_eq!(device.security().access_epoch, Some(1));
+    // A listing is not signed. It only makes this device ask for the signed state.
     device.list_folder(3);
-    assert_eq!(device.security().access_epoch, Some(3));
+    assert_eq!(device.security().access_epoch, Some(1));
 }
 
 #[test]
@@ -320,7 +321,6 @@ fn a_reset_takes_the_values_away() {
         answer["commitLsn"] = json!("0/7");
         answer["commitLsnMode"] = json!("tracked");
     });
-    device.list_folder(3);
     let before = device.security();
     assert_eq!(
         (
@@ -328,7 +328,7 @@ fn a_reset_takes_the_values_away() {
             before.last_commit_lsn.as_deref(),
             before.peer_preemption_count
         ),
-        (Some(3), Some("0/7"), 1),
+        (Some(1), Some("0/7"), 1),
     );
     let _ = device.call(
         "clearRemoteSyncState",
