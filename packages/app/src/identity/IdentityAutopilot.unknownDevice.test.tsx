@@ -23,13 +23,12 @@ import {
 } from "../../test/helpers/paneTestUtils";
 import {
   createAccount,
-  deviceCards,
   enterPhrase,
   expectNotes,
+  expectPlatforms,
   type Install,
   installConfig,
   logOut,
-  openDevices,
   pairInstall,
   removeOtherDevice,
   sendToAccountFolder,
@@ -145,11 +144,7 @@ for (const lost of ["at the log out", "with its database"] as const) {
       const added = await storedDevice(install);
       expect(added?.status).toBe("enrolled");
       expect(added?.deviceId).not.toBe(device?.deviceId);
-      const devices = await openDevices(install);
-      await waitFor(
-        () => expect(deviceCards(devices)).toHaveLength(2),
-        TIMEOUT,
-      );
+      await expectPlatforms(install, ["Web browser", "Web browser"]);
       await sendToAccountFolder(install, SIGNED_OUT_NOTE);
       await expectNotes(other, [EARLIER_NOTE, SIGNED_OUT_NOTE]);
     },
@@ -171,6 +166,7 @@ test(
     expect(sentSince(enteredAt, "PUT", "/auth/device-state")).toHaveLength(1);
     // It holds the root key as before, and not only a device's own.
     expect(install.sdk().identity.snapshot.signingKeyPair).not.toBeNull();
+    await expectPlatforms(install, ["Web browser", "Web browser"]);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 2,
 );

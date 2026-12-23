@@ -8,6 +8,7 @@ import { createMemoryBlobStore } from "../../../src/data/blobs/memoryBlobStore";
 import type { EngineClient, EngineClientCommand } from "../../../src/engine";
 import { renewSessionViaEngine } from "../../../src/engine-workflows/auth/engineRenewalSignIn";
 import type { Tearleads } from "../../../src/Tearleads";
+import type { TearleadsOptions } from "../../../src/TearleadsOptions";
 import { quietLogger } from "../data/clientTestSupport";
 
 export const ENROLLMENT_API_BASE_URL = "https://api.example.test";
@@ -19,15 +20,17 @@ export const ENROLLMENT_USER_ID = "user-1";
  */
 export async function createRootShell(
   options: {
+    readonly detectDeviceDescriptor?: TearleadsOptions["detectDeviceDescriptor"];
     readonly engine?: EngineClient | undefined;
     readonly logger?: typeof quietLogger | undefined;
   } = {},
 ): Promise<Tearleads> {
-  const { engine, logger = quietLogger } = options;
+  const { detectDeviceDescriptor, engine, logger = quietLogger } = options;
   const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(7));
   const tearleads: Tearleads = createEngineRuntimeShell({
     apiBaseUrl: ENROLLMENT_API_BASE_URL,
     blobStoreFactory: () => createMemoryBlobStore(),
+    detectDeviceDescriptor,
     identity: {
       encapsulationKeyPair: generateKemSeedAndKeyPair(),
       signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
@@ -80,6 +83,7 @@ export function createEnrollmentTestEngine(
     options?.storedStatus ?? null;
   const signInKeys: Array<"device" | "root"> = [];
   const signInTrusts: Array<string | undefined> = [];
+  const enrolledDescriptors: unknown[] = [];
   let renewing = false;
   let logoutCalls = 0;
   let enrollCalls = 0;
@@ -187,6 +191,7 @@ export function createEnrollmentTestEngine(
         command.input.operation === "enrollDevice"
       ) {
         enrollCalls += 1;
+        enrolledDescriptors.push(command.input.descriptor);
         inFlightEnrolls += 1;
         maxConcurrentEnrolls = Math.max(maxConcurrentEnrolls, inFlightEnrolls);
         try {
@@ -220,6 +225,8 @@ export function createEnrollmentTestEngine(
   } as unknown as EngineClient;
   return {
     client,
+    /** What each enrollment said about the device. */
+    enrolledDescriptors,
     get enrollCalls() {
       return enrollCalls;
     },
