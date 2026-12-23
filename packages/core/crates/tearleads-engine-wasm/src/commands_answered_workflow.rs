@@ -7,6 +7,7 @@
 //! belongs to, not by its position, so local state may change between two runs:
 //! the workflow then asks for something else instead of diverging.
 
+use std::cell::Cell;
 use std::fmt;
 
 use serde_json::Value;
@@ -408,6 +409,7 @@ fn evaluate<H: EngineHostCallbacks>(
             now_ms: st.now_ms,
             now_iso: &st.now_iso,
             initial_held: None,
+            refused: Cell::default(),
         },
         input.last_ok_body,
     );

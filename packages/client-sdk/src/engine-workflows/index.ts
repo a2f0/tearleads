@@ -200,7 +200,10 @@ export {
   subscribeEngineUnsavedDocuments,
   unregisterEngineDocumentWriteProbe,
 } from "./engineDocumentWritesRegistry";
-export { isDeviceRemovedError } from "./engineErrorCode";
+export {
+  isDeviceRemovedError,
+  isFolderKeyNotRenewedError,
+} from "./engineErrorCode";
 export { runEngineSyncStart } from "./engineForegroundWork";
 export {
   buildLiveSyncTarget,

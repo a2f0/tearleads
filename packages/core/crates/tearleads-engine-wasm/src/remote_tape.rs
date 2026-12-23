@@ -240,6 +240,8 @@ pub(crate) struct TapeRun {
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
     pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
     pub(crate) precommit_replay: TapePrecommitReplay,
+    /// Whether an incident was recorded for a step that went on all the same.
+    pub(crate) has_recorded_refusal: bool,
 }
 
 /// In-flight tape-replayed remote workflow state.

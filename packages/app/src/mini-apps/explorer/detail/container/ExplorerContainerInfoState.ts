@@ -5,6 +5,7 @@ import {
   type OrganizationDirectoryAndGroups,
   UnverifiedUserIdentityError,
 } from "@tearleads/client-sdk";
+import { isFolderKeyNotRenewedError } from "@tearleads/client-sdk/engine-workflows";
 import {
   type FormEvent,
   useCallback,
@@ -352,6 +353,15 @@ export function useExplorerContainerInfoGroupShare(
   );
 }
 
+function userShareErrorLabel(error: unknown): string | null {
+  if (error instanceof UnverifiedUserIdentityError) {
+    return EXPLORER_LABELS.containerInfoShareToUserNeedsIdentityLink;
+  }
+  return isFolderKeyNotRenewedError(error)
+    ? EXPLORER_LABELS.containerInfoShareToUserNeedsNewFolderKey
+    : null;
+}
+
 // The SDK authenticates recipients through direct self/link trust or signed
 // Members history for every permission. A directory row only selects a user.
 export function useExplorerContainerInfoUserShare(
@@ -377,10 +387,7 @@ export function useExplorerContainerInfoUserShare(
 
       await runContainerInfoShare({
         errorLabel: request.failureLabel,
-        errorLabelFor: (error) =>
-          error instanceof UnverifiedUserIdentityError
-            ? EXPLORER_LABELS.containerInfoShareToUserNeedsIdentityLink
-            : null,
+        errorLabelFor: userShareErrorLabel,
         failureLabel: request.failureLabel,
         isCurrent: captureShareScope(),
         logError,

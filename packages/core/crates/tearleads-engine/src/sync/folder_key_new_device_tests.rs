@@ -40,11 +40,22 @@ pub(super) fn share_with(
     held: Value,
     user: &UserEncryptionTarget,
 ) -> Result<(), SyncError> {
+    share_at(l, id, held, user, "read")
+}
+
+/// [`share_with`] at `access_level`.
+pub(super) fn share_at(
+    l: &mut Lane<'_, '_>,
+    id: &str,
+    held: Value,
+    user: &UserEncryptionTarget,
+    access_level: &str,
+) -> Result<(), SyncError> {
     let author = l.exec.author_for_organization("org-1");
     let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
     let recipient = ContainerShareRecipient::User {
         target: user,
-        access_level: "read",
+        access_level,
     };
     let aes = &PureRustBulkCrypto;
     share_container(

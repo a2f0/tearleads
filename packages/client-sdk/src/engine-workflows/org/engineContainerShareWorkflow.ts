@@ -6,6 +6,7 @@ import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/respon
 import type { ContainerContentsStoreRuntime } from "../../client";
 import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
+import { isFolderKeyNotRenewedError } from "../engineErrorCode";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   readNonEmptyString,
@@ -139,6 +140,8 @@ async function commitOrDispatchGroupShare(
 
 function isStaleShareMutationError(error: unknown): boolean {
   if (error instanceof GroupShareNameMismatchError) return false;
+  // The engine has read the folder and its people again itself.
+  if (isFolderKeyNotRenewedError(error)) return false;
   const message =
     error instanceof Error
       ? error.message.toLowerCase()

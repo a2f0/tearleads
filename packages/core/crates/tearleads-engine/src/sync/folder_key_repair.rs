@@ -59,6 +59,15 @@ where
         mut step: RepairDocumentAncestorsStep,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
+        self.run_repair_step(&mut step, now_iso)
+    }
+
+    /// [`Self::run_repair`] for a `step` that is looked at afterwards.
+    pub(super) fn run_repair_step(
+        &mut self,
+        step: &mut RepairDocumentAncestorsStep,
+        now_iso: &str,
+    ) -> Result<Value, SyncError> {
         let mut warmed_users = StringSet::new();
         run_step_machine_blocking(
             self.exec,

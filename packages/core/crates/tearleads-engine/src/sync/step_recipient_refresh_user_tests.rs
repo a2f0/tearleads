@@ -49,7 +49,8 @@ pub(super) fn answer(
     request: &HttpRequest,
 ) -> Option<HttpResponse> {
     let (_, after) = request.url.split_once("/auth/device-states/")?;
-    let known = usize::from(after.ends_with("afterVersion=1"));
+    let known = after.split_once("afterVersion=");
+    let known = known.map_or(0, |(_, version)| version.parse().unwrap());
     let (version, hash, links) = if removed {
         (2, &dana.hash2, vec![&dana.link1, &dana.link2])
     } else {
@@ -93,15 +94,27 @@ pub(super) fn opened(writes: &[RecordedRequest], secret: &[u8; 32]) -> usize {
 
 /// Dana with the key and the devices from before she removed one.
 pub(super) fn target_of(dana: &DeviceChainFixture) -> UserEncryptionTarget {
-    let first_key = derive_user_encryption_key_pair(&dana.ep1_secret)
-        .unwrap()
-        .public_key;
+    target_at(dana, 1, &dana.hash1, &dana.ep1_secret)
+}
+
+/// Dana with the key and the devices from after it.
+pub(super) fn newest_target_of(dana: &DeviceChainFixture) -> UserEncryptionTarget {
+    target_at(dana, 2, &dana.hash2, &dana.ep2_secret)
+}
+
+fn target_at(
+    dana: &DeviceChainFixture,
+    user_key_epoch: u32,
+    state_hash: &str,
+    secret: &[u8; 32],
+) -> UserEncryptionTarget {
+    let public_key = derive_user_encryption_key_pair(secret).unwrap().public_key;
     UserEncryptionTarget {
         user_id: dana.user_id.to_owned(),
-        user_device_state_hash: dana.hash1.clone(),
-        user_key_epoch: 1,
-        key_fingerprint: hex_lower(&sha256_bytes(&first_key)),
-        public_key: first_key,
+        user_device_state_hash: state_hash.to_owned(),
+        user_key_epoch,
+        key_fingerprint: hex_lower(&sha256_bytes(&public_key)),
+        public_key,
     }
 }
 

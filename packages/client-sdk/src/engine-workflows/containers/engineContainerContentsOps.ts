@@ -1,6 +1,7 @@
 import type { ContainerContentsStore, ContainerNode } from "../../client";
 import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
 import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
+import { isFolderKeyNotRenewedError } from "../engineErrorCode";
 import { waitForHttpSlotFree } from "../engineRemoteWorkflowMatch";
 import {
   runEngineContainerDeletePurge,
@@ -326,7 +327,12 @@ function createEngineContainerDeleteAndShareOps(
           userId,
         });
       } catch (error) {
-        if (error instanceof UnverifiedUserIdentityError) throw error;
+        if (
+          error instanceof UnverifiedUserIdentityError ||
+          isFolderKeyNotRenewedError(error)
+        ) {
+          throw error;
+        }
         ctx.logError("Failed to share container with user in engine", error);
         return false;
       }

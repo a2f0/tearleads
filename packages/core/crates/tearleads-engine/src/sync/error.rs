@@ -137,6 +137,16 @@ pub enum SyncError {
     /// that the verified folder names.
     #[error("the keys of the people {0:?} have to be read first")]
     PeopleUnread(StringMap<Vec<String>>),
+    /// Somebody replaced their key, and the folder has to get a new one before it is shared
+    /// with them again. It could not now but may later, so nothing was shared. A reason that
+    /// means more than that is returned by itself.
+    #[error("container {container_id} was not shared, as it got no new key: {reason}")]
+    FolderKeyNotRenewed {
+        /// The folder that was to be shared.
+        container_id: String,
+        /// Why it got no key.
+        reason: Box<SyncError>,
+    },
     /// Folders that get a new key with another one are signed by somebody whose key this
     /// device lacks.
     #[error("the signers of the folders {0:?} have to be read first")]
