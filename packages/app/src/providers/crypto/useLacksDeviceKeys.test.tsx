@@ -1,13 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type {
-  EngineClientCommandResult,
-  SessionSnapshot,
-} from "@tearleads/client-sdk";
+import type { EngineClientCommandResult } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import * as IdentityProvider from "../identity/IdentityProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
-import { useUnknownDeviceNotice } from "./useUnknownDeviceNotice";
+import { useLacksDeviceKeys } from "./useLacksDeviceKeys";
 
 afterEach(cleanup);
 
@@ -15,26 +12,16 @@ const WIPED = {
   device: null as "enrolled" | "pending" | null,
   isAuthenticated: false,
   rootKey: true,
-  signInRefusal: null as SessionSnapshot["signInRefusal"],
   userId: "user" as string | null,
 };
 
-/** What the session says about its sign-in once the device record was read. */
-async function noticeFor(install: typeof WIPED) {
-  const { device, rootKey, ...session } = install;
-  const snapshot = { ...session };
-  const sdk = {
-    session: {
-      snapshot,
-      subscribe: () => () => undefined,
-      setContext: (context: Partial<SessionSnapshot>) =>
-        Object.assign(snapshot, context),
-    },
-  };
+/** What the page is told, before the device record was read and after. */
+async function answersFor(install: typeof WIPED) {
+  const { device, rootKey, ...snapshot } = install;
   const spies = [
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
-      sdk as unknown as ReturnType<typeof TearleadsProvider.useTearleads>,
-    ),
+    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+      session: { snapshot, subscribe: () => () => undefined },
+    } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
       signingKeyPair: rootKey ? {} : null,
     } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
@@ -47,17 +34,19 @@ async function noticeFor(install: typeof WIPED) {
       }) as unknown as EngineClientCommandResult,
   });
   try {
-    await act(async () => {
-      renderHook(() => useUnknownDeviceNotice(client, "https://api.test"));
-    });
-    return snapshot.signInRefusal;
+    const { result } = renderHook(() =>
+      useLacksDeviceKeys(client, "https://api.test"),
+    );
+    const before = result.current;
+    await act(async () => undefined);
+    return [before, result.current];
   } finally {
     for (const spy of spies) spy.mockRestore();
   }
 }
 
-test("an install that knows its account and has no device keys for it says so before a sign-in", async () => {
-  expect(await noticeFor(WIPED)).toBe("device_unknown");
+test("an install that knows its account and has no device keys for it says so once it has looked", async () => {
+  expect(await answersFor(WIPED)).toEqual([false, true]);
 });
 
 for (const [name, change] of [
@@ -68,12 +57,6 @@ for (const [name, change] of [
   ["is still being added", { device: "pending" }],
 ] as const) {
   test(`an install that ${name} is not offered as a new device`, async () => {
-    expect(await noticeFor({ ...WIPED, ...change })).toBeNull();
+    expect(await answersFor({ ...WIPED, ...change })).toEqual([false, false]);
   });
 }
-
-test("that the device was removed goes before that its keys are gone", async () => {
-  expect(await noticeFor({ ...WIPED, signInRefusal: "device_removed" })).toBe(
-    "device_removed",
-  );
-});

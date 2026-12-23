@@ -114,6 +114,8 @@ export function useEngineDeviceEnrollment(input: {
       clearTimeout(retryTimer);
       unsubscribe();
       unsubscribeRestart?.();
+      // What changes from now on goes unread, so the next reads start anew.
+      setScoped(EMPTY_SCOPED_STATE);
     };
   }, [active, apiOrigin, engineClient, scopeKey, userId]);
 

@@ -89,6 +89,7 @@ beforeEach(() => {
     localIdentitySwitchingAvailable: true,
   }));
   const session = spyOn(Session, "useCryptoSession").mockReturnValue({
+    lacksDeviceKeys: false,
     login,
     loginWithChallenge: async () => true,
     loginWithSecondFactor,

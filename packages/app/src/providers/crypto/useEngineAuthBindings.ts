@@ -4,7 +4,6 @@ import { useEngineDocumentAttributionVoids } from "./useEngineDocumentAttributio
 import { useEngineKeyRotation } from "./useEngineKeyRotation";
 import { useEngineSessionRenewal } from "./useEngineSessionRenewal";
 import { useEngineSessionRoot } from "./useEngineSessionRoot";
-import { useUnknownDeviceNotice } from "./useUnknownDeviceNotice";
 
 /** Mounts the engine-backed session, root, key-rotation, enrollment, and attribution bindings. */
 export function useEngineAuthBindings(
@@ -15,6 +14,5 @@ export function useEngineAuthBindings(
   useEngineSessionRoot(activeEngineClient, apiBaseUrl);
   useEngineKeyRotation(activeEngineClient, apiBaseUrl);
   useEngineDeferredEnrollmentRetry(activeEngineClient, apiBaseUrl);
-  useUnknownDeviceNotice(activeEngineClient, apiBaseUrl);
   useEngineDocumentAttributionVoids(activeEngineClient);
 }

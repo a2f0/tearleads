@@ -1,5 +1,4 @@
 import type {
-  SessionSnapshot,
   SessionTwoFactorCode,
   TwoFactorLoginErrorCode,
 } from "@tearleads/client-sdk";
@@ -135,16 +134,15 @@ export interface AuthenticateAction {
  */
 function signInError(
   state: AuthenticateActionState,
-  refusal: SessionSnapshot["signInRefusal"],
+  install: { readonly addsDevice: boolean; readonly wasRemoved: boolean },
 ): string | null {
   if (state.status === "authenticating") return null;
   const failure = state.status === "failed" ? state : null;
-  if (refusal === "device_removed" && !failure?.prompt) {
+  if (install.wasRemoved && !failure?.prompt) {
     return DEVICE_REMOVED_MESSAGE;
   }
   return (
-    failure?.message ??
-    (refusal === "device_unknown" ? DEVICE_UNKNOWN_MESSAGE : null)
+    failure?.message ?? (install.addsDevice ? DEVICE_UNKNOWN_MESSAGE : null)
   );
 }
 
@@ -156,14 +154,15 @@ function signInError(
  * reason from one place.
  */
 export function useAuthenticateAction(): AuthenticateAction {
-  const { login, loginWithSecondFactor } = useCryptoSession();
+  const { lacksDeviceKeys, login, loginWithSecondFactor } = useCryptoSession();
   const { logError } = useLog();
   const tearleads = useTearleads();
   const signInRefusal = useTearleadsExternalValue(
     tearleads.session.subscribe,
     () => tearleads.session.snapshot.signInRefusal,
   );
-  const addsDevice = signInRefusal === "device_unknown";
+  // A sign-in can find it before the page has read it.
+  const addsDevice = lacksDeviceKeys || signInRefusal === "device_unknown";
   const [state, dispatch] = useReducer(
     transitionAuthenticateAction,
     INITIAL_AUTHENTICATE_ACTION_STATE,
@@ -246,7 +245,10 @@ export function useAuthenticateAction(): AuthenticateAction {
     authenticate,
     authenticating: state.status === "authenticating",
     clearError,
-    error: signInError(state, signInRefusal),
+    error: signInError(state, {
+      addsDevice,
+      wasRemoved: signInRefusal === "device_removed",
+    }),
     twoFactorPrompt: state.status === "idle" ? null : state.prompt,
   };
 }

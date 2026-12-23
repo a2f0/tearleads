@@ -5,6 +5,7 @@ import {
   openIdentityManagerForPane,
 } from "../../test/helpers/dual-pane/dualPaneCore";
 import { restorePaneRecoveryKey } from "../../test/helpers/dual-pane/dualPaneRecoveryKit";
+import { requestPath } from "../../test/helpers/dualPaneRequestSummary";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -12,6 +13,7 @@ import {
 } from "../../test/helpers/msw/server";
 import {
   renderLifecyclePane,
+  setLifecycleNetworkMode,
   unmountLifecyclePane,
   waitForLifecycleQuiet,
 } from "../../test/helpers/paneLifecycleTestUtils";
@@ -155,6 +157,71 @@ test(
     expect(sentSince(enteredAt, "PUT", "/auth/device-state")).toHaveLength(1);
     // It holds the root key as before, and not only a device's own.
     expect(install.sdk().identity.snapshot.signingKeyPair).not.toBeNull();
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 2,
+);
+
+test(
+  "an install without device keys says why it could not be added",
+  async () => {
+    let connected = true;
+    useTestApiAppHandlers({
+      rewriteResponse: async (request, response) =>
+        connected || requestPath(request.url) !== "/auth/challenge"
+          ? response
+          : Response.error(),
+    });
+    const install = renderLifecyclePane(installConfig("created", true));
+    await createAccount(install);
+    await logOut(install, false);
+    connected = false;
+    await setLifecycleNetworkMode(install.pane, true);
+    const window = await openIdentityManagerForPane(install.pane);
+    const add = { name: "Add This Device" };
+    const button = await within(window).findByRole("button", add, TIMEOUT);
+    await interact(() => {
+      fireEvent.click(button);
+    });
+    await within(window).findByText(
+      "Authentication failed: no network connection.",
+      {},
+      TIMEOUT,
+    );
+    // It is still what the button does.
+    within(window).getByRole("button", add);
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 2,
+);
+
+test(
+  "an install that is added only after its sign-in is an ordinary one at the next log out",
+  async () => {
+    let answersDeviceList = true;
+    useTestApiAppHandlers({
+      rewriteResponse: async (request, response) =>
+        answersDeviceList ||
+        !requestPath(request.url).startsWith("/auth/device-state")
+          ? response
+          : new Response(null, { status: 503 }),
+    });
+    const install = renderLifecyclePane(installConfig("created", true));
+    await createAccount(install);
+    await logOut(install, false);
+    answersDeviceList = false;
+    await addThisDevice(install);
+    expect(await storedDevice(install)).toBeNull();
+    answersDeviceList = true;
+    await waitFor(
+      async () =>
+        expect((await storedDevice(install))?.status).toBe("enrolled"),
+      TIMEOUT,
+    );
+    await waitForLifecycleQuiet();
+
+    await logOut(install);
+    const window = await openIdentityManagerForPane(install.pane);
+    await within(window).findByRole("button", { name: "Login" }, TIMEOUT);
+    expect(within(window).queryByText(DEVICE_UNKNOWN_MESSAGE)).toBeNull();
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 2,
 );
