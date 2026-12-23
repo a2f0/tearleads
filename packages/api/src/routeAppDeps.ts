@@ -7,6 +7,7 @@ import {
   requireAuth as defaultRequireAuth,
   type SessionEnv,
 } from "./middleware/session";
+import { tieSessionToDevice as defaultTieSessionToDevice } from "./middleware/sessionDevice";
 import { updateSessionTwoFactorStanding as defaultUpdateSessionTwoFactorStanding } from "./middleware/sessionTwoFactorStanding";
 import type { PublishedRealtimeEvent } from "./realtime/publishedRealtimeEvents";
 import { resolveRootOperatorOrganization } from "./services/root/identities";
@@ -28,6 +29,7 @@ export interface RouteAppOverrides {
    */
   readonly requireRoot?: MiddlewareHandler<SessionEnv>;
   readonly runtime?: ApiServiceRuntime;
+  readonly tieSessionToDevice?: typeof defaultTieSessionToDevice;
   readonly updateSessionTwoFactorStanding?: typeof defaultUpdateSessionTwoFactorStanding;
 }
 
@@ -41,6 +43,7 @@ export const productionRouteAppOverrides: RouteAppOverrides = {
   destroyUserSession: defaultDestroyUserSession,
   listUserSessions: defaultListUserSessions,
   requireAuth: defaultRequireAuth,
+  tieSessionToDevice: defaultTieSessionToDevice,
   updateSessionTwoFactorStanding: defaultUpdateSessionTwoFactorStanding,
 };
 
@@ -52,6 +55,7 @@ export function resolveRouteAppDeps({
   requireAuth,
   requireRoot,
   runtime,
+  tieSessionToDevice,
   updateSessionTwoFactorStanding,
 }: RouteAppOverrides): ResolvedRouteAppDeps {
   const runtimeBase = runtime ?? getDefaultApiServiceRuntime();
@@ -80,6 +84,7 @@ export function resolveRouteAppDeps({
         resolveRootOperatorOrganization(resolvedRuntime, userId),
       ),
     runtime: resolvedRuntime,
+    tieSessionToDevice: tieSessionToDevice ?? defaultTieSessionToDevice,
     updateSessionTwoFactorStanding:
       updateSessionTwoFactorStanding ?? defaultUpdateSessionTwoFactorStanding,
   };

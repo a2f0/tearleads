@@ -4,9 +4,7 @@ import { userDeviceStates, userDevices } from "@tearleads/api-shared/schema";
 import {
   generateUserDeviceKeys,
   type UserDeviceStateLink,
-  verifyUserDeviceChain,
 } from "@tearleads/crypto";
-import { UserDeviceChainFixture } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { VERIFY_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
@@ -20,6 +18,7 @@ import {
   enableTwoFactorForTest,
   verifyWithSecondFactor,
 } from "../../../test/helpers/twoFactor";
+import { registeredDeviceChain } from "../../../test/helpers/userDeviceChain";
 
 async function signedInUser(): Promise<TestUser> {
   const user = createTestUser();
@@ -48,22 +47,7 @@ test("a sign-in reports the head of the user's device chain", async () => {
   expect((await first.json()).userDeviceHead).toEqual(genesis.head);
 
   // The head a later sign-in reports follows the chain.
-  const chain = new UserDeviceChainFixture({
-    identity: {
-      userId: user.userId,
-      rootSigningPublicKey: user.signing.signingPublicKey,
-      rootRecoveryPublicKey: user.kem.publicKey,
-    },
-    rootRecoveryKeyPair: user.kem,
-    rootSigningKeyPair: user.signing,
-  });
-  const verified = await verifyUserDeviceChain({
-    identity: chain.identity,
-    links: genesis.links,
-  });
-  if (!verified.ok) throw verified.error;
-  chain.progress = verified.value;
-  chain.secrets[0] = user.userKeyEpochSecret;
+  const chain = await registeredDeviceChain(user);
   const paired = await chain.apply({ add: [generateUserDeviceKeys()] });
   expect((await commitUserDeviceState(paired.bundle, user.token)).status).toBe(
     200,

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { userDeviceStates, userDevices } from "@tearleads/api-shared/schema";
 import {
-  authChallengeSigningBytes,
   authorUserDeviceState,
   createUserKeyEpochSecret,
   generateUserDeviceKeys,
@@ -24,10 +23,13 @@ import { eq, sql } from "drizzle-orm";
 import {
   commitUserDeviceState,
   fetchUserDeviceChain,
-  requestChallenge,
-  submitVerify,
 } from "../../../test/helpers/api";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import {
+  deviceSignIn,
+  rootSignIn,
+  tokenOf,
+} from "../../../test/helpers/signIn";
 import { USER_DEVICE_STATE_COMMIT_RATE_LIMIT_MAX_REQUESTS } from "../../services/auth/userDeviceState";
 
 async function loadVerifiedChain(
@@ -46,28 +48,8 @@ async function loadVerifiedChain(
   return verified.value;
 }
 
-async function signInAsDevice(device: TestUser["device"]): Promise<string> {
-  const fingerprint = await toFingerprint(
-    device.signingKeyPair.signingPublicKey,
-  );
-  const challenged = await requestChallenge(fingerprint);
-  expect(challenged.status).toBe(200);
-  const { challenge } = (await challenged.json()) as { challenge: string };
-  const verified = await submitVerify(
-    fingerprint,
-    sign(
-      authChallengeSigningBytes({
-        apiOrigin: "http://localhost",
-        challengeHex: challenge,
-        fingerprint,
-      }),
-      device.signingKeyPair.signingPrivateKey,
-    ),
-  );
-  expect(verified.status).toBe(200);
-  const { token } = (await verified.json()) as { token: string };
-  return token;
-}
+const signInAsDevice = (device: TestUser["device"]) =>
+  tokenOf(deviceSignIn(device));
 
 test("API refuses device-signed commits past soft caps and allows root recovery in headroom", async () => {
   const alice = createTestUser();
@@ -439,8 +421,8 @@ test("device commit rate limit isolates each device session from honest devices 
     },
   });
 
-  // Root recovery in a root session (deviceId === null) is also isolated and
-  // succeeds immediately.
+  // Root recovery in a root session, which names no device yet, is also isolated
+  // and succeeds immediately.
   const recovery = await authorUserDeviceState({
     addDevices: [
       {
@@ -461,7 +443,10 @@ test("device commit rate limit isolates each device session from honest devices 
       signingPrivateKey: bob.signing.signingPrivateKey,
     },
   });
-  const recoveredRes = await commitUserDeviceState(recovery.bundle, bob.token);
+  const recoveredRes = await commitUserDeviceState(
+    recovery.bundle,
+    await rootSignIn(bob),
+  );
   expect(recoveredRes.status).toBe(200);
   expect(await recoveredRes.json()).toEqual({
     head: {
@@ -472,14 +457,18 @@ test("device commit rate limit isolates each device session from honest devices 
   });
 
   // The root bucket itself still enforces its own ceiling against floods.
+  const floodToken = await rootSignIn(bob);
   for (
     let attempt = 1;
     attempt < USER_DEVICE_STATE_COMMIT_RATE_LIMIT_MAX_REQUESTS;
     attempt += 1
   ) {
-    const retry = await commitUserDeviceState(recovery.bundle, bob.token);
-    expect(retry.status).toBe(200);
+    const forged = await commitUserDeviceState(forgedRootBundle, floodToken);
+    expect(forged.status).not.toBe(429);
   }
-  const rootThrottled = await commitUserDeviceState(recovery.bundle, bob.token);
+  const rootThrottled = await commitUserDeviceState(
+    forgedRootBundle,
+    floodToken,
+  );
   expect(rootThrottled.status).toBe(429);
 });

@@ -3,7 +3,7 @@ import type { KeyValueStoreRpc } from "./contracts";
 import { KEY_VALUE_SET_PAGE_SIZE } from "./environment";
 
 // The key/value operations the API uses (strings with TTL, sets with TTL,
-// atomic GETDEL and SET XX KEEPTTL), served by one SQLite-backed Durable
+// atomic GETDEL and replaceKeepTtl), served by one SQLite-backed Durable
 // Object. A Durable Object runs one event at a time, so every method below is
 // atomic with respect to the others without explicit locking. Expiry is
 // enforced on read and swept by an hourly alarm.
@@ -63,14 +63,18 @@ export class KeyValueStore extends DurableObject implements KeyValueStoreRpc {
     );
   }
 
-  /** `SET key value XX KEEPTTL`: update only a live entry, keeping its expiry. */
-  setKeepTtl(key: string, value: string): void {
+  /**
+   * Replaces a live entry that still holds `expected` and keeps its expiry.
+   * False when it holds something else, or is gone.
+   */
+  replaceKeepTtl(key: string, expected: string, value: string): boolean {
+    if (this.get(key) !== expected) return false;
     this.ctx.storage.sql.exec(
-      "UPDATE entries SET value = ? WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)",
+      "UPDATE entries SET value = ? WHERE key = ?",
       value,
       key,
-      Date.now(),
     );
+    return true;
   }
 
   getdel(key: string): string | null {

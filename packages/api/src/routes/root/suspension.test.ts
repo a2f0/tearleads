@@ -8,7 +8,7 @@ import { requestChallenge, submitVerify } from "../../../test/helpers/api";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
-import { get, setKeepTtl } from "../../adapters/keyValueStore";
+import { get, replaceKeepTtl } from "../../adapters/keyValueStore";
 import { isLiveUserSession, listUserSessions } from "../../middleware/session";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
@@ -203,8 +203,9 @@ async function ageSession(token: string | undefined): Promise<void> {
   const key = `session:${token}`;
   const raw = await get(key);
   if (!raw) throw new Error("expected a stored session");
-  await setKeepTtl(
+  await replaceKeepTtl(
     key,
+    raw,
     JSON.stringify({ ...JSON.parse(raw), lastActiveAt: Date.now() - 120_000 }),
   );
 }
