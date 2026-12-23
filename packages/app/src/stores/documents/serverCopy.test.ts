@@ -37,6 +37,8 @@ test("an opened document without an id was never sent", () => {
 
 test.each([
   { documentId: undefined },
+  { documentId: "" },
+  { documentId: "", hasPendingLocalWrites: true },
   { documentId: null, ready: false },
   { documentId: null, hasPendingLocalWrites: undefined },
 ])("a missing id says nothing of a document with %o", (state) => {

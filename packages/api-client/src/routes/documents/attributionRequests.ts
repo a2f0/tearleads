@@ -93,6 +93,7 @@ export class DocumentAttributionRequests {
   listRanges(
     documentId: string,
     options: ListDocumentEditAttributionRangesOptions = {},
+    requestKey = "",
   ) {
     const input = {
       headers: {},
@@ -107,7 +108,7 @@ export class DocumentAttributionRequests {
       listAttributionRangesOperation,
       input,
     ).path;
-    const cacheKey = `${this.generation(documentId)}\u0000${path}`;
+    const cacheKey = `${this.generation(documentId)}\u0000${path}\u0000${requestKey}`;
     return dedupedRequest(this.rangesByPath, cacheKey, () =>
       this.transport.request(listAttributionRangesOperation, input),
     );

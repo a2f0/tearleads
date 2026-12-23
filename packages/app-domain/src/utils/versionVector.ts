@@ -98,6 +98,13 @@ function decodeVersionVectorEntries(
   return entries;
 }
 
+/** The peers whose operations a version holds. */
+export function versionVectorPeers(
+  encoded: string | null | undefined,
+): ReadonlySet<string> {
+  return new Set(decodeVersionVectorEntries(encoded).keys());
+}
+
 /**
  * Pure canonical equality comparison for base64-encoded Loro version vectors.
  */

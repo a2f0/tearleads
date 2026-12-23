@@ -4,6 +4,7 @@ import {
 } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
 import { isTruthyStructuredField } from "@tearleads/app-domain/document-types/shared/documentFieldUtils";
 import type { DocumentRow } from "@tearleads/client-sdk";
+import type { ServerCopy } from "../../stores/documents/serverCopy";
 import type { DocumentAvatarRef } from "../shared/avatar/documentAvatarRef";
 
 export interface ContactEntry {
@@ -15,10 +16,9 @@ export interface ContactEntry {
   birthday?: string | undefined;
   canWrite?: boolean | undefined;
   documentId?: string | null | undefined;
-  // Like `rows` and `syncing`, only known while the contact is open.
-  hasPendingLocalWrites?: boolean | undefined;
+  // Both are only known while the contact is open, and are of one moment.
   rows?: ReadonlyArray<DocumentRow> | undefined;
-  syncing?: boolean | undefined;
+  serverCopy?: ServerCopy | undefined;
   encapsulationPublicKey: string | null;
   firstName: string;
   id: string;
@@ -71,9 +71,8 @@ export function contactFieldsToEntry(
     avatar?: DocumentAvatarRef | null | undefined;
     canWrite?: boolean | undefined;
     documentId?: string | null | undefined;
-    hasPendingLocalWrites?: boolean | undefined;
     rows?: ReadonlyArray<DocumentRow> | undefined;
-    syncing?: boolean | undefined;
+    serverCopy?: ServerCopy | undefined;
   } = {},
 ): ContactEntry {
   const userId = normalizeOptionalString(fields.userId);
@@ -88,9 +87,8 @@ export function contactFieldsToEntry(
     ...(birthday.length > 0 ? { birthday } : {}),
     canWrite: options.canWrite ?? true,
     documentId: options.documentId,
-    hasPendingLocalWrites: options.hasPendingLocalWrites,
     rows: options.rows,
-    syncing: options.syncing,
+    serverCopy: options.serverCopy,
     encapsulationPublicKey:
       encapsulationPublicKey.length > 0 ? encapsulationPublicKey : null,
     firstName: fields.firstName.trim(),

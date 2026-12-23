@@ -116,6 +116,38 @@ async function fillInAddress(
   await click(form, "Save address");
 }
 
+/** Adds the address "Home" to the own contact, and opens its attribution. */
+async function addHome(contacts: HTMLElement) {
+  await click(contacts, "Edit");
+  await click(contacts, "Add address");
+  await fillInAddress(contacts, {
+    Label: "Home",
+    "Street address": "12 King Street",
+  });
+  const home = await within(contacts).findByRole(
+    "group",
+    { name: "Home" },
+    WAIT_OPTIONS,
+  );
+  await click(home, "Details / attribution");
+}
+
+/** Leaves the own contact, and opens the attribution of "Home" again. */
+async function comeBackToHome(contacts: HTMLElement) {
+  await click(
+    screen.getByRole("dialog", { name: "Home — attribution" }),
+    "Close",
+  );
+  await click(contacts, "New Contact");
+  await click(contacts, "You");
+  const home = await within(contacts).findByRole(
+    "group",
+    { name: "Home" },
+    WAIT_OPTIONS,
+  );
+  await click(home, "Details / attribution");
+}
+
 /** Changes the street of the address, and leaves its attribution open. */
 async function moveHome(contacts: HTMLElement, street: string) {
   await click(
@@ -129,9 +161,14 @@ async function moveHome(contacts: HTMLElement, street: string) {
   await click(home, "Details / attribution");
 }
 
+const isContentSync = (url: string) =>
+  /\/documents\/[^/]+\/sync$/u.test(new URL(url).pathname);
+
+const isAttributionRead = (url: string) =>
+  new URL(url).pathname.endsWith("/attribution");
+
 const attributionReads = () =>
-  listProxiedApiRequests().filter(({ url }) => url.endsWith("/attribution"))
-    .length;
+  listProxiedApiRequests().filter(({ url }) => isAttributionRead(url)).length;
 
 const shownWriters = () =>
   writersInAttribution(
@@ -145,16 +182,16 @@ test(
     let hidesSignatures = false;
     useTestApiAppHandlers({
       holdRequest: ({ url }) =>
-        /\/documents\/[^/]+\/sync$/u.test(new URL(url).pathname)
-          ? upload?.promise
-          : undefined,
-      rewriteResponse: async ({ url }, response) =>
-        hidesSignatures && new URL(url).pathname.endsWith("/attribution")
-          ? Response.json(
-              { ...(await response.json()), segments: [] },
-              { headers: response.headers },
-            )
-          : response,
+        isContentSync(url) ? upload?.promise : undefined,
+      rewriteResponse: async ({ url }, response) => {
+        if (!hidesSignatures || !isAttributionRead(url)) return response;
+        const headers = new Headers(response.headers);
+        headers.delete("content-length");
+        return Response.json(
+          { ...(await response.json()), segments: [] },
+          { headers },
+        );
+      },
     });
     const contacts = await openMiniApp(await renderRestartedPane(), "Contacts");
     const notes = watchForNote();
@@ -163,18 +200,7 @@ test(
     await click(contacts, "You");
     upload = Promise.withResolvers<void>();
     endings.push(upload.resolve);
-    await click(contacts, "Edit");
-    await click(contacts, "Add address");
-    await fillInAddress(contacts, {
-      Label: "Home",
-      "Street address": "12 King Street",
-    });
-    const home = await within(contacts).findByRole(
-      "group",
-      { name: "Home" },
-      WAIT_OPTIONS,
-    );
-    await click(home, "Details / attribution");
+    await addHome(contacts);
     await waitFor(() => expect(attributionReads()).toBe(1), WAIT_OPTIONS);
     await act(() => Bun.sleep(100));
     expect(shownWriters()).toEqual(["", ""]);
@@ -201,6 +227,50 @@ test(
       WAIT_OPTIONS,
     );
     expect(notes).not.toEqual([]);
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "an answer from before an upload does not doubt what was uploaded",
+  async () => {
+    let upload: PromiseWithResolvers<void> | null = null;
+    const slowAnswer = Promise.withResolvers<void>();
+    let reads = 0;
+    useTestApiAppHandlers({
+      holdRequest: ({ url }) =>
+        isContentSync(url) ? upload?.promise : undefined,
+      rewriteResponse: async ({ url }, response) => {
+        if (isAttributionRead(url)) {
+          reads += 1;
+          if (reads === 1) await slowAnswer.promise;
+        }
+        return response;
+      },
+    });
+    const contacts = await openMiniApp(await renderRestartedPane(), "Contacts");
+    const notes = watchForNote();
+    await click(contacts, "You");
+    upload = Promise.withResolvers<void>();
+    endings.push(upload.resolve, slowAnswer.resolve);
+    await addHome(contacts);
+    await waitFor(() => expect(reads).toBe(1), WAIT_OPTIONS);
+    expect(shownWriters()).toEqual(["", ""]);
+    upload.resolve();
+    upload = null;
+    // Once everything is sent, a reader who comes back is given a new answer.
+    for (let visits = 0; visits < 30 && reads === 1; visits += 1) {
+      await comeBackToHome(contacts);
+      await act(() => Bun.sleep(100));
+    }
+    await waitFor(
+      () => expect(shownWriters()).toEqual([" by you", " by you"]),
+      WAIT_OPTIONS,
+    );
+    slowAnswer.resolve();
+    await act(() => Bun.sleep(100));
+    expect(shownWriters()).toEqual([" by you", " by you"]);
+    expect(notes).toEqual([]);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );

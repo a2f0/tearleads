@@ -169,8 +169,9 @@ Each view reads Loro metadata at the granularity that container provides:
   - **Not proven**: the server has every change that the page shows, but the
     peer has no segments, or those of several identities. The page says that
     the writer is not verified. Only a read that started when the server had
-    the peer's changes can show this. If the held segments are older and lack a
-    peer, the page reads them once more before it says anything.
+    the peer's changes can show this, and it never shares the answer of a read
+    that started before. If the held segments are older and lack a peer, the
+    page reads them once more before it says anything.
 - **Document history stops**: `documents.openHistory` replays the durable local
   oplog as ordered stops, each carrying its `peerId`, counter range, and
   self-reported `committedAt`

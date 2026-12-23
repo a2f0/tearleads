@@ -15,7 +15,36 @@ export type ServerCopy =
     }
   | { readonly status: "complete"; readonly documentId: string };
 
+/** What a document says that is not open. */
+export const UNOPENED_SERVER_COPY: ServerCopy = {
+  documentId: null,
+  status: "unsettled",
+  syncing: false,
+};
+
+export function isSyncing(copy: ServerCopy): boolean {
+  return copy.status === "unsettled" && copy.syncing;
+}
+
+export function sameServerCopy(
+  left: ServerCopy = UNOPENED_SERVER_COPY,
+  right: ServerCopy = UNOPENED_SERVER_COPY,
+): boolean {
+  if (left.status === "none" || right.status === "none") {
+    return left.status === right.status;
+  }
+  return (
+    left.status === right.status &&
+    left.documentId === right.documentId &&
+    isSyncing(left) === isSyncing(right)
+  );
+}
+
 /**
+ * Pass one snapshot of one document. Parts that arrive at different times do not
+ * belong together: a new row beside an old id would pass for a row that was
+ * never sent.
+ *
  * Only an opened document says whether it has changes to send. Before, a
  * missing id may just not be known yet. So a document that says nothing about
  * its changes, or is not ready, is unsettled.
@@ -33,7 +62,7 @@ export function serverCopyOf(document: {
   return documentId && pending === false && syncing === false
     ? { documentId, status: "complete" }
     : {
-        documentId: documentId ?? null,
+        documentId: documentId || null,
         status: "unsettled",
         syncing: syncing === true,
       };

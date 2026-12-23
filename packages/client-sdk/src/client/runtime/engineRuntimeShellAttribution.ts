@@ -129,6 +129,7 @@ async function rebuildVoidFilteredEditAttribution(
   apiClient: Pick<ApiClient, "listDocumentEditAttributionRanges">,
   documentId: string,
   voids: ReadonlySet<string>,
+  requestKey: string | undefined,
 ): Promise<DocumentEditAttributionResponse | null> {
   const segments: DocumentEditAttributionSegmentResponse[] = [];
   let cursor: string | null = null;
@@ -137,11 +138,11 @@ async function rebuildVoidFilteredEditAttribution(
   let pagesRead = 0;
 
   do {
-    const page = await apiClient.listDocumentEditAttributionRanges(documentId, {
-      cursor,
-      expectedRevision: revision,
-      limit: RANGE_PAGE_LIMIT,
-    });
+    const page = await apiClient.listDocumentEditAttributionRanges(
+      documentId,
+      { cursor, expectedRevision: revision, limit: RANGE_PAGE_LIMIT },
+      requestKey,
+    );
     if (
       !page ||
       page.documentId !== documentId ||
@@ -218,5 +219,6 @@ export async function loadShellDocumentEditAttribution(
     apiClient,
     documentId,
     new Set(voidUpdateIds),
+    requestKey,
   );
 }

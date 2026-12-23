@@ -157,10 +157,12 @@ export class DocumentArea {
   listDocumentEditAttributionRanges(
     documentId: string,
     options: ListDocumentEditAttributionRangesOptions = {},
+    requestKey = "",
   ) {
     return this.context.documentAttributionRequests.listRanges(
       documentId,
       options,
+      requestKey,
     );
   }
 

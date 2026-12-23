@@ -297,6 +297,39 @@ testApiClient(
 );
 
 testApiClient(
+  "attribution range pages are shared only under the same key",
+  async () => {
+    const finish = createDeferred<void>();
+    let requestCount = 0;
+    const page = {
+      attributionRevision: 0,
+      documentId: "document-1",
+      hasMore: false,
+      items: [],
+      nextCursor: null,
+    };
+    server.use(
+      http.get(
+        `${apiBaseUrl}/documents/:documentId/attribution/ranges`,
+        async () => {
+          requestCount += 1;
+          await finish.promise;
+          return HttpResponse.json(page, { headers: rangeAttributionHeaders });
+        },
+      ),
+    );
+
+    const client = new ApiClient(apiBaseUrl);
+    const reads = ["", "peer-1", "peer-1"].map((requestKey) =>
+      client.listDocumentEditAttributionRanges("document-1", {}, requestKey),
+    );
+    finish.resolve();
+    await expect(Promise.all(reads)).resolves.toEqual([page, page, page]);
+    expect(requestCount).toBe(2);
+  },
+);
+
+testApiClient(
   "does not join attribution requests across freshness generations",
   async () => {
     const firstRequestStarted = createDeferred<void>();

@@ -6,7 +6,7 @@ import { CopyMyIdentityLinkButton } from "../../components/identity/CopyMyIdenti
 import { IdentityLinkSignIn } from "../../components/identity/IdentityLinkSignIn";
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
 import { isContactAddressRow } from "../../document-types/contact/contactAddressModel";
-import { serverCopyOf } from "../../stores/documents/serverCopy";
+import { UNOPENED_SERVER_COPY } from "../../stores/documents/serverCopy";
 import { useRowWritersForDocument } from "../../stores/documents/useDocumentRowWriters";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { ContactsContextMenuLayer } from "./context-menu/ContactsContextMenu";
@@ -53,7 +53,7 @@ function ContactsDetailRoute({
       model.route === "selection" &&
       selected?.rows?.some(isContactAddressRow) === true,
     rows: selected?.rows ?? NO_ROWS,
-    serverCopy: serverCopyOf(selected ?? {}),
+    serverCopy: selected?.serverCopy ?? UNOPENED_SERVER_COPY,
   });
   return (
     <ContactsDetailPanel

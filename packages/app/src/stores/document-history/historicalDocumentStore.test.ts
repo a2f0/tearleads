@@ -3,6 +3,8 @@ import type {
   DocumentHistoryView,
   DocumentSnapshot,
 } from "@tearleads/client-sdk";
+import { bytesToBase64 } from "@tearleads/encoding";
+import { rowsWrittenBy } from "../../../test/helpers/attributionReads";
 import {
   createHistoricalDocumentStore,
   historicalDocumentSnapshot,
@@ -84,6 +86,29 @@ test("a past version does not say what is unsent before the live document is ope
     historicalDocumentSnapshot(live, PAST).hasPendingLocalWrites,
   ).toBeUndefined();
 });
+
+test.each([
+  { documentId: "remote-1", known: [7, 9], says: false },
+  { documentId: "remote-1", known: [7], says: undefined },
+  { documentId: null, known: [7], says: undefined },
+])(
+  "the live document says what is unsent only of writers that it knows: %o",
+  ({ documentId, known, says }) => {
+    // The version vector: how many peers, then each with how much it wrote.
+    const vector = [known.length, ...known.flatMap((peer) => [peer, 2])];
+    const live = {
+      ...LIVE,
+      documentId,
+      hasPendingLocalWrites: false,
+      versionVector: bytesToBase64(new Uint8Array(vector)),
+    };
+    // The history is read from the device, where another tab may have been.
+    const past = { ...PAST, rows: rowsWrittenBy("7", "9") };
+    expect(historicalDocumentSnapshot(live, past).hasPendingLocalWrites).toBe(
+      says,
+    );
+  },
+);
 
 test("a past attachment resolves bytes only while the live slot still holds them", () => {
   const snapshot = historicalDocumentSnapshot(LIVE, PAST);

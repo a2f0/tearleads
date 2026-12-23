@@ -8,7 +8,8 @@ import {
   heldAttributionResult,
 } from "./attributionReadMachine";
 import { useDocument } from "./DocumentsProvider";
-import type { ServerCopy } from "./serverCopy";
+import { peersOfRows } from "./rowPeers";
+import { isSyncing, type ServerCopy } from "./serverCopy";
 import {
   useAttributionRead,
   useAttributionRequest,
@@ -129,16 +130,6 @@ export function useDocumentAttributionSegments(
   );
 }
 
-/** Every peer that a page can ask for: of the rows and of their cells. */
-function peersOf(rows: ReadonlyArray<DocumentRow>): ReadonlySet<string> {
-  const peers = rows.flatMap((row) => [
-    row.createdByPeer,
-    row.updatedByPeer,
-    ...Object.values(row.fieldEditors),
-  ]);
-  return new Set(peers.filter((peer) => peer !== null));
-}
-
 // Contacts and other hosts can request attribution without a DocumentProvider.
 // Both entry points share the same policy and exact request-scope lifetime.
 // Because `writerByPeerId` can flip a peer from one writer to null once newly
@@ -157,13 +148,13 @@ export function useRowWritersForDocument({
   serverCopy: ServerCopy;
 }): RowWriterResolver {
   const { status } = serverCopy;
-  const peers = useMemo(() => peersOf(rows), [rows]);
+  const peers = useMemo(() => peersOfRows(rows), [rows]);
   const { readAgain, request, segments } = useAttributionSegmentsForDocument({
     coveredPeers: status === "complete" ? peers : undefined,
     documentId: status === "none" ? null : serverCopy.documentId,
     enabled,
     holdAcrossRefresh: false,
-    syncing: status === "unsettled" && serverCopy.syncing,
+    syncing: isSyncing(serverCopy),
   });
   const coveredPeers =
     status === "complete" && request !== null ? request.coveredPeers : null;
@@ -187,6 +178,13 @@ export function useRowWritersForDocument({
   return resolve;
 }
 
+// Reads with the same key share an answer that is under way, and the server may
+// have given it before the later one was asked for. So a read shares only with
+// one that covers the same peers, whose signatures the server had by then too.
+function requestKeyOf({ coveredPeers }: AttributionReadRequest): string {
+  return [...coveredPeers].sort().join(" ");
+}
+
 function useAttributionSegmentsForDocument(input: {
   coveredPeers?: ReadonlySet<string> | undefined;
   documentId: string | null;
@@ -198,9 +196,10 @@ function useAttributionSegmentsForDocument(input: {
   const { holdAcrossRefresh } = input;
   const { readAgain, request } = useAttributionRequest(input);
   const load = useCallback(
-    async ({ documentId }: AttributionReadRequest) => {
+    async (request: AttributionReadRequest) => {
+      const { documentId } = request;
       const response = await containerContents
-        .loadDocumentEditAttribution(documentId)
+        .loadDocumentEditAttribution(documentId, requestKeyOf(request))
         .catch(() => null);
       const segments = selectAttributionSegments(
         response?.documentId === documentId ? response : null,

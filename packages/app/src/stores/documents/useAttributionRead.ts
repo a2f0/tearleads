@@ -29,7 +29,7 @@ export function shouldFetchAttribution(input: {
 }): boolean {
   return (
     input.enabled &&
-    input.documentId !== null &&
+    Boolean(input.documentId) &&
     input.isAuthenticated &&
     input.online &&
     input.dbReady

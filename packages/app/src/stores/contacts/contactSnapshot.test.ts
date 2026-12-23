@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { DocumentRow } from "@tearleads/client-sdk";
 import {
+  type ContactEntry,
   contactFieldsToEntry,
   readContactFields,
 } from "../../document-types/contact/contactDocumentModel";
@@ -17,18 +18,23 @@ const row: DocumentRow = {
   updatedByPeer: "2",
   fieldEditors: { postalCode: "3" },
 };
+const syncing = {
+  documentId: "remote",
+  status: "unsettled",
+  syncing: true,
+} as const;
 const entry = contactFieldsToEntry("contact", readContactFields({}));
 
 test("contact projection keeps hydration and remote identity distinct", () => {
   const hydrated = contactFieldsToEntry("contact", readContactFields({}), {
     rows: [row],
     documentId: "remote",
-    syncing: true,
+    serverCopy: syncing,
   });
   expect(entry.rows).toBeUndefined();
   expect(hydrated.rows).toEqual([row]);
   expect(hydrated.documentId).toBe("remote");
-  expect(hydrated.syncing).toBe(true);
+  expect(hydrated.serverCopy).toEqual(syncing);
 });
 
 test("snapshot equality observes hydration, sync identity and every row field", () => {
@@ -36,10 +42,25 @@ test("snapshot equality observes hydration, sync identity and every row field", 
   expect(sameContactEntry(entry, { ...entry, documentId: "remote" })).toBe(
     false,
   );
-  expect(sameContactEntry(entry, { ...entry, syncing: true })).toBe(false);
-  expect(
-    sameContactEntry(entry, { ...entry, hasPendingLocalWrites: true }),
-  ).toBe(false);
+  const copies: ReadonlyArray<ContactEntry["serverCopy"]> = [
+    { status: "none" },
+    syncing,
+    { ...syncing, syncing: false },
+    { ...syncing, documentId: "other" },
+    { documentId: "remote", status: "complete" },
+    { documentId: "other", status: "complete" },
+    undefined,
+  ];
+  for (const [index, left] of copies.entries()) {
+    for (const [other, right] of copies.entries()) {
+      expect(
+        sameContactEntry(
+          { ...entry, serverCopy: left && { ...left } },
+          { ...entry, serverCopy: right },
+        ),
+      ).toBe(index === other);
+    }
+  }
   expect(sameContactEntry(entry, { ...entry, birthday: "1990-05-12" })).toBe(
     false,
   );

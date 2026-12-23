@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { EMPTY_VERSION_VECTOR, versionVectorsEqual } from "./versionVector";
+import {
+  EMPTY_VERSION_VECTOR,
+  versionVectorPeers,
+  versionVectorsEqual,
+} from "./versionVector";
 
 function encodeVarintU64(value: bigint): number[] {
   const bytes: number[] = [];
@@ -29,6 +33,18 @@ function encodeVersionVectorCounters(
   }
   return bytesToBase64(new Uint8Array(bytes));
 }
+
+test("versionVectorPeers names every peer of a version", () => {
+  const version = encodeVersionVectorCounters({
+    "7": 1,
+    "18446744073709551615": 42,
+  });
+  expect([...versionVectorPeers(version)].sort()).toEqual([
+    "18446744073709551615",
+    "7",
+  ]);
+  expect(versionVectorPeers(undefined).size).toBe(0);
+});
 
 describe("versionVectorsEqual", () => {
   test("compares empty, single-peer, multi-peer, and max-u64 vectors canonically", () => {
