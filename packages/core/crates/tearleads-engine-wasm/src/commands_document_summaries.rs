@@ -1,10 +1,11 @@
 //! What a document summary carries besides its `document_projection` row
 //! (access level, creation time, avatar), read in the same statement as the
-//! row, and `listDocuments` on top of it.
+//! row, and `listDocuments` on top of it. What only the page of one document
+//! shows is read by a statement of its own.
 
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::documents::decode_document_projection_row;
-use tearleads_proto::engine::v1::DocumentSummary;
+use tearleads_proto::engine::v1::{DocumentSecurity, DocumentSummary, LoadDocumentSummaryResponse};
 
 use crate::commands_queries::{
     DocAvatarMeta, DocExtraMeta, document_summary_proto, sql_str, sql_u64,
@@ -46,6 +47,37 @@ const LIST_IN_CONTAINER_SQL: &str = concat!(
     ),
     "p.container_id = ?1 ORDER BY p.updated_at DESC, p.local_id ASC"
 );
+
+/// An empty hash is no hash, as in [`decode_extra_meta`].
+const SECURITY_SQL: &str = r#"SELECT
+       CASE WHEN d.access_state_hash <> '' THEN d.access_epoch END AS access_epoch,
+       d.last_commit_lsn,
+       (SELECT COUNT(*) FROM "document_peer_preemptions" n
+        WHERE n.app_kind = d.app_kind AND n.local_id = d.local_id) AS peer_preemption_count
+FROM "documents" d WHERE d.app_kind = 'documents' AND d.local_id = ?1"#;
+
+/// Answers for one document, with what this device knows of its signed state and its sync.
+#[inline(never)]
+pub(crate) fn with_security<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document: Option<DocumentSummary>,
+) -> Result<LoadDocumentSummaryResponse, (&'static str, String)> {
+    let Some(found) = &document else {
+        return Ok(LoadDocumentSummaryResponse::default());
+    };
+    let res = storage
+        .exec(&SqlQuery {
+            sql: SECURITY_SQL.to_owned(),
+            bindings: vec![SqlValue::Text(found.local_id.clone())],
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    let security = res.rows.first().map(|row| DocumentSecurity {
+        access_epoch: Some(sql_u64(row, "access_epoch")).filter(|epoch| *epoch > 0),
+        last_commit_lsn: sql_str(row, "last_commit_lsn"),
+        peer_preemption_count: sql_u64(row, "peer_preemption_count"),
+    });
+    Ok(LoadDocumentSummaryResponse { document, security })
+}
 
 /// Decodes the extra columns of one [`summaries_sql`] row.
 #[inline(never)]

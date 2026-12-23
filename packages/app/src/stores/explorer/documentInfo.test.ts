@@ -115,6 +115,10 @@ type QueuedUpdates = Extract<
   { kind: "pendingWrites" }
 >["result"]["queuedUpdates"];
 
+type LoadedDocument = NonNullable<
+  Extract<EngineClientCommandResult, { kind: "documentSummary" }>["document"]
+>;
+
 const NOTE = {
   containerId: "ctr-1",
   documentKind: "note",
@@ -127,6 +131,9 @@ function makeClient(
   documentId: string | null,
   queuedUpdates: QueuedUpdates = [],
   dispatchedMethods: string[] = [],
+  signedState: Pick<LoadedDocument, "accessStateHash" | "security"> = {
+    accessStateHash: null,
+  },
 ) {
   return createFakeEngineClient({
     async dispatch(command): Promise<EngineClientCommandResult> {
@@ -135,7 +142,7 @@ function makeClient(
         return {
           document: {
             ...NOTE,
-            accessStateHash: null,
+            ...signedState,
             avatar: null,
             createdAt: "2026-12-21T00:00:00.000Z",
             documentId,
@@ -221,4 +228,35 @@ test("a document's info says when its text was last refused", async () => {
     "loc-1",
   );
   expect(settled.local.syncFailureAttemptedAt).toBeNull();
+});
+
+test("a document's info holds the security values that the engine sent", async () => {
+  const security = {
+    accessEpoch: 3,
+    lastCommitLsn: "0/7",
+    peerPreemptionCount: 2,
+  };
+  const known = await loadEngineLocalDocumentInfo(
+    makeClient("srv-doc-1", [], [], {
+      accessStateHash: "state-hash",
+      security,
+    }),
+    "loc-1",
+  );
+  expect(known.local).toMatchObject({
+    ...security,
+    accessStateHash: "state-hash",
+  });
+
+  // A synced document whose signed state has not been read yet: no value is made up.
+  const unknown = await loadEngineLocalDocumentInfo(
+    makeClient("srv-doc-1"),
+    "loc-1",
+  );
+  expect(unknown.local).toMatchObject({
+    accessEpoch: null,
+    accessStateHash: null,
+    lastCommitLsn: null,
+    peerPreemptionCount: 0,
+  });
 });

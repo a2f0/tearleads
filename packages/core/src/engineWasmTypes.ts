@@ -188,6 +188,16 @@ export interface EngineWasmDocumentAvatar {
   readonly byteLength: number;
 }
 
+/** What this device knows of a document's signed state and of its sync. */
+interface EngineWasmDocumentSecurity {
+  /** Null until the hash of the signed state is known. */
+  readonly accessEpoch: number | null;
+  /** Null if the server keeps no track of commits. */
+  readonly lastCommitLsn: string | null;
+  /** How many updates have reused operation IDs of this device. */
+  readonly peerPreemptionCount: number;
+}
+
 export interface EngineWasmDocumentSummary {
   readonly localId: string;
   readonly documentId: string | null;
@@ -201,6 +211,8 @@ export interface EngineWasmDocumentSummary {
   readonly effectiveAccessLevel?: string | null;
   readonly accessStateHash?: string | null;
   readonly avatar?: EngineWasmDocumentAvatar | null;
+  /** Only from `loadDocumentSummary`. */
+  readonly security?: EngineWasmDocumentSecurity | undefined;
 }
 
 export interface EngineWasmCalendarItem {

@@ -10,7 +10,6 @@ import {
 } from "../../../../components/mini-app/MiniAppTable";
 import {
   EXPLORER_LABELS,
-  getExplorerDocumentInfoBundleStateLabel,
   getExplorerDocumentInfoLinkedContainersLabel,
   getExplorerDocumentInfoManifestHistoryLabel,
   getExplorerDocumentInfoTargetCountsLabel,
@@ -111,13 +110,6 @@ function ExplorerDocumentInfoLocalSecuritySection(params: {
   documentInfo: DocumentInfo | null;
 }) {
   const local = params.documentInfo?.local;
-  const bundleState = local
-    ? getExplorerDocumentInfoBundleStateLabel({
-        hasContentKeyBundle: local.hasContentKeyBundle,
-        hasDocumentKekTargets: local.hasDocumentKekTargets,
-        hasDocumentManifestBundle: local.hasDocumentManifestBundle,
-      })
-    : "-";
 
   return (
     <MiniAppInfoSection
@@ -135,13 +127,6 @@ function ExplorerDocumentInfoLocalSecuritySection(params: {
           label={EXPLORER_LABELS.documentInfoLastCommitRow}
           value={local?.lastCommitLsn}
         />
-        <ExplorerInfoIdRow
-          label={EXPLORER_LABELS.documentInfoLocalManifestHashRow}
-          value={local?.localDocumentManifestHash}
-        />
-        <MiniAppKeyValueRow label={EXPLORER_LABELS.documentInfoBundleStateRow}>
-          {bundleState}
-        </MiniAppKeyValueRow>
       </MiniAppKeyValueList>
     </MiniAppInfoSection>
   );

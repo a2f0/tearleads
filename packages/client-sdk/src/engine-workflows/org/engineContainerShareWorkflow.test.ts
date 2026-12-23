@@ -1,308 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
-import {
-  deriveOrganizationMetadataContainerSystemSlot,
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { ContainerContentsStoreRuntime } from "../../client";
 import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
-import type {
-  EngineClient,
-  EngineClientCommand,
-  EngineClientCommandResult,
-} from "../../engine";
-import { hasValidExtraMethodPayload } from "../../sqlite/engine-worker/coLocatedRustEngineExtraValidators";
+import type { EngineClient } from "../../engine";
 import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
 import { createEngineContainerStoreOperations } from "../containers/engineContainerContentsOps";
 import { runEngineShareContainerWithGroup } from "./engineContainerShareWorkflow";
-
-const ORG_ID = "11111111-2222-4333-8444-555555555555";
-const FOLDER_ID = "folder-1";
-const GROUP_ID = "group-1";
-const METADATA_FOLDER_ID = "metadata-folder";
-const STATE_HASH = "c".repeat(64);
-const API_BASE_URL = "https://api.tearleads.test/v1/extra";
-const CANONICAL_ORIGIN = "https://api.tearleads.test";
-const METADATA_SLOT = await deriveOrganizationMetadataContainerSystemSlot({
-  organizationId: ORG_ID,
-});
-
-type RecordIncidentInput = Extract<
-  EngineClientCommand,
-  { readonly method: "recordSecurityIncident" }
->["input"];
-
-const EXPECTED_INCIDENT: RecordIncidentInput = {
-  code: "object_mismatch",
-  objectId: FOLDER_ID,
-  objectKind: "container",
-  operation: "container.share.group",
-  organizationId: ORG_ID,
-  trustDomain: CANONICAL_ORIGIN,
-};
-
-async function makeAuthorRuntime() {
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const encapsulationKeyPair = generateKemSeedAndKeyPair();
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
-  return {
-    auth: {
-      isAuthenticated: true,
-      organizationId: ORG_ID,
-      rootContainerId: "root-1",
-      userId: "user-alice",
-    },
-    crypto: {
-      encapsulationKeyPair,
-      signingFingerprint,
-      signingKeyPair,
-      userEncryptionSecretKeys: [],
-    },
-  } satisfies Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
-}
-
-const AUTHOR_RUNTIME = await makeAuthorRuntime();
-
-function makeCurrentBundle(groupKemB64: string, groupKemFp: string) {
-  const zeroHash = "0".repeat(64);
-  return {
-    currentGrants: [{ accessLevel: "read", containerId: FOLDER_ID }],
-    currentMemberEnvelopes: {
-      envelopes: [],
-      epoch: 1,
-      principalId: GROUP_ID,
-      principalType: "group",
-      stateHash: STATE_HASH,
-    },
-    currentPayload: { ciphertext: "e30=" },
-    currentProjection: [],
-    currentState: {
-      createdAt: "2026-01-01T00:00:00.000Z",
-      encapsulationPublicKey: groupKemB64,
-      externalAuthority: null,
-      grantCount: 1,
-      grantRoot: zeroHash,
-      keyEpoch: 1,
-      keyFingerprint: groupKemFp,
-      memberCount: 1,
-      memberEnvelopesRoot: zeroHash,
-      membershipMode: "projection",
-      membershipRoot: zeroHash,
-      payloadCiphertextHash: zeroHash,
-      prevStateHash: null,
-      principalId: GROUP_ID,
-      principalType: "group",
-      projectionRoot: zeroHash,
-      signature: "sig",
-      signedAt: "2026-01-01T00:00:00.000Z",
-      signerDeviceId: "root",
-      signerUserId: "user-alice",
-      signerUserKeyFingerprint: zeroHash,
-      stateHash: STATE_HASH,
-      version: 1,
-    },
-  };
-}
-
-function makeSyncStatus(
-  lastWorkflowResult: EngineWasmSyncStatus["lastWorkflowResult"],
-  pendingHttpRequestId: number | null,
-): EngineWasmSyncStatus {
-  return {
-    activeForegroundWorkflowIds: [],
-    activeHttpRequestIds: [],
-    authenticated: true,
-    effects: [],
-    lastWorkflowResult,
-    lifecycle: "active",
-    pendingHttpRequestId,
-  } as unknown as EngineWasmSyncStatus;
-}
-
-interface HarnessOptions {
-  readonly groupRole: string | null;
-  readonly hasMetadataContainer?: boolean | undefined;
-  readonly includeCurrentBundle?: boolean | undefined;
-  readonly openGroupNameError?: Error | undefined;
-  readonly recordIncidentError?: Error | undefined;
-  readonly signedGroupName?: string | undefined;
-}
-
-async function createGroupShareHarness(options: HarnessOptions) {
-  const groupKem = generateKemSeedAndKeyPair();
-  const groupKemB64 = bytesToBase64(groupKem.publicKey);
-  const groupKemFp = await toFingerprint(groupKem.publicKey);
-  const commands: EngineClientCommand[] = [];
-  const incidents: RecordIncidentInput[] = [];
-  const listeners = new Set<(status: EngineWasmSyncStatus) => void>();
-  let requestId = 100;
-
-  const emitStatus = (
-    id: number,
-    lastWorkflowResult: EngineWasmSyncStatus["lastWorkflowResult"],
-  ) => {
-    const status = makeSyncStatus(lastWorkflowResult, null);
-    queueMicrotask(() => {
-      for (const listener of listeners) listener(status);
-    });
-    return { kind: "syncStatus" as const, status: makeSyncStatus(null, id) };
-  };
-
-  const client = {
-    async dispatch(
-      command: EngineClientCommand,
-    ): Promise<EngineClientCommandResult> {
-      commands.push(command);
-      switch (command.method) {
-        case "getDeviceEnrollment":
-          return { enrollment: null, kind: "deviceEnrollment" };
-        case "getOrgReadModel":
-          return {
-            kind: "orgReadModel",
-            readModel: {
-              appliedCursor: "cursor-1",
-              dataUsage: null,
-              directoryUsers: [],
-              grants: [],
-              groupMembers: [],
-              groups: [
-                {
-                  createdAt: "2026-01-01T00:00:00Z",
-                  groupId: GROUP_ID,
-                  isBuiltin: false,
-                  keyEpoch: 1,
-                  keyFingerprint: groupKemFp,
-                  memberCount: 1,
-                  membersStateHash: null,
-                  name: "Listed Name",
-                  sortOrder: 0,
-                  stateHash: STATE_HASH,
-                  stateVersion: 1,
-                },
-              ],
-              organizationId: ORG_ID,
-              paused: false,
-              state: null,
-            },
-          };
-        case "listContainers":
-          return {
-            containers:
-              options.hasMetadataContainer === false
-                ? []
-                : [
-                    {
-                      claimedSystemSlot: null,
-                      id: METADATA_FOLDER_ID,
-                      organizationId: ORG_ID,
-                      systemSlot: METADATA_SLOT,
-                    },
-                  ],
-            kind: "containers",
-          } as unknown as EngineClientCommandResult;
-        case "openGroupName":
-          if (options.openGroupNameError) throw options.openGroupNameError;
-          return {
-            kind: "groupNameOpened",
-            name: options.signedGroupName ?? "Everyone",
-          };
-        case "recordSecurityIncident":
-          incidents.push(command.input);
-          expect(
-            hasValidExtraMethodPayload(
-              command as unknown as Record<string, unknown>,
-              "recordSecurityIncident",
-            ),
-          ).toBe(true);
-          if (options.recordIncidentError) throw options.recordIncidentError;
-          return { incident: null, kind: "securityIncidentRecorded" };
-        case "remoteOrgWorkflow": {
-          const id = ++requestId;
-          const bundle =
-            options.includeCurrentBundle === false
-              ? {}
-              : { currentBundle: makeCurrentBundle(groupKemB64, groupKemFp) };
-          const role =
-            options.groupRole === null ? {} : { groupRole: options.groupRole };
-          const data =
-            command.input.operation === "loadPolicyHistory"
-              ? {
-                  ...bundle,
-                  ...role,
-                  head: {
-                    encapsulationPublicKey: groupKemB64,
-                    keyEpoch: 1,
-                    keyFingerprint: groupKemFp,
-                    memberUserIds: ["user-alice"],
-                    stateHash: STATE_HASH,
-                    version: 1,
-                  },
-                }
-              : {};
-          return emitStatus(id, {
-            data,
-            kind: "remoteOrgWorkflow",
-            ok: true,
-            operation: command.input.operation,
-            requestId: id,
-          });
-        }
-        case "syncQueryContainerProjections": {
-          const id = ++requestId;
-          const targetId = command.containerIds[0] ?? "";
-          const metaState = {
-            containerId: METADATA_FOLDER_ID,
-            organizationId: ORG_ID,
-            systemSlot: METADATA_SLOT,
-          };
-          const projection =
-            targetId === METADATA_FOLDER_ID
-              ? { path: [{ state: metaState }] }
-              : { containerId: targetId, version: 1 };
-          return emitStatus(id, {
-            kind: "containerProjectionsQuery",
-            ok: true,
-            requestId: id,
-            results: [
-              {
-                containerId: targetId,
-                kind: "projection",
-                metadataDocument: null,
-                metadataDocumentFailure: null,
-                projection,
-              },
-            ],
-          });
-        }
-        case "remoteContainerMutation": {
-          const id = ++requestId;
-          return emitStatus(id, {
-            data: { shared: true },
-            kind: "remoteContainerMutation",
-            ok: true,
-            operation: command.input.operation,
-            requestId: id,
-          });
-        }
-        default:
-          throw new Error(`Unexpected command: ${command.method}`);
-      }
-    },
-    onSyncStatus(listener: (status: EngineWasmSyncStatus) => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  } as unknown as EngineClient;
-
-  return { client, commands, incidents };
-}
+import {
+  API_BASE_URL,
+  AUTHOR_RUNTIME,
+  createGroupEngine,
+  EXPECTED_INCIDENT,
+  FOLDER_ID,
+  GROUP_ID,
+  type GroupEngineOptions,
+  ORG_ID,
+} from "./engineSignedGroup.testUtils";
 
 function share(
   client: EngineClient,
@@ -329,7 +41,7 @@ describe("runEngineShareContainerWithGroup security incidents", () => {
     const forbidden =
       "Container share group name contains control or format characters";
     const cases: ReadonlyArray<
-      readonly [string, string, string, Partial<HarnessOptions>?]
+      readonly [string, string, string, Partial<GroupEngineOptions>?]
     > = [
       ["admins", "Engineering", nameMismatch],
       ["members", "Admins", nameMismatch],
@@ -356,7 +68,7 @@ describe("runEngineShareContainerWithGroup security incidents", () => {
       expectedMessage,
       extra,
     ] of cases) {
-      const harness = await createGroupShareHarness({ groupRole, ...extra });
+      const harness = await createGroupEngine({ groupRole, ...extra });
       await expect(
         share(harness.client, runtime, expectedGroupName),
       ).rejects.toMatchObject({
@@ -379,7 +91,7 @@ describe("runEngineShareContainerWithGroup security incidents", () => {
   });
 
   test("still refuses with GroupShareNameMismatchError when recording the incident fails", async () => {
-    const harness = await createGroupShareHarness({
+    const harness = await createGroupEngine({
       groupRole: "custom",
       recordIncidentError: new Error("SQLITE_BUSY"),
       signedGroupName: "Everyone",
@@ -395,7 +107,7 @@ describe("runEngineShareContainerWithGroup security incidents", () => {
   });
 
   test("does not record an incident on benign name-read failures, unverified history, or a matching custom name", async () => {
-    const missingMetadata = await createGroupShareHarness({
+    const missingMetadata = await createGroupEngine({
       groupRole: "custom",
       hasMetadataContainer: false,
     });
@@ -404,7 +116,7 @@ describe("runEngineShareContainerWithGroup security incidents", () => {
     ).rejects.toThrow("has not been discovered");
     expect(missingMetadata.incidents).toEqual([]);
 
-    const unreadableName = await createGroupShareHarness({
+    const unreadableName = await createGroupEngine({
       groupRole: "custom",
       openGroupNameError: new Error("[group_name_unreadable] key unavailable"),
     });
@@ -417,12 +129,12 @@ describe("runEngineShareContainerWithGroup security incidents", () => {
       { groupRole: null },
       { groupRole: "custom", includeCurrentBundle: false },
     ]) {
-      const harness = await createGroupShareHarness(unverified);
+      const harness = await createGroupEngine(unverified);
       expect(await share(harness.client, runtime, "Engineering")).toBe(false);
       expect(harness.incidents).toEqual([]);
     }
 
-    const matching = await createGroupShareHarness({
+    const matching = await createGroupEngine({
       groupRole: "custom",
       signedGroupName: "Engineering",
     });
@@ -431,7 +143,7 @@ describe("runEngineShareContainerWithGroup security incidents", () => {
   });
 
   test("store shareWithGroup rethrows GroupShareNameMismatchError and logs benign errors as false", async () => {
-    const mismatchHarness = await createGroupShareHarness({
+    const mismatchHarness = await createGroupEngine({
       groupRole: "custom",
       signedGroupName: "Everyone",
     });
@@ -475,7 +187,7 @@ describe("runEngineShareContainerWithGroup security incidents", () => {
     expect(mismatchHarness.incidents).toEqual([EXPECTED_INCIDENT]);
     expect(logged).toEqual([]);
 
-    const benignHarness = await createGroupShareHarness({
+    const benignHarness = await createGroupEngine({
       groupRole: "custom",
       hasMetadataContainer: false,
     });

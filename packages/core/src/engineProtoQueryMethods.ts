@@ -4,7 +4,10 @@ import type {
   AsyncEngineProtoClients,
   EngineProtoClients,
 } from "./engineProtoClients";
-import { mapDocumentSummary } from "./engineProtoDocumentShared";
+import {
+  mapDocumentSummary,
+  mapLoadedDocumentSummary,
+} from "./engineProtoDocumentShared";
 import {
   buildListContactIdentityCandidatesRequest,
   mapCompletedDownloadItem,
@@ -87,7 +90,7 @@ function createDocumentSummaryMethods(
         localId,
         requireHydrated: options?.requireHydrated === true,
       });
-      return res.document ? mapDocumentSummary(res.document) : null;
+      return mapLoadedDocumentSummary(res);
     },
   };
 }
@@ -107,7 +110,7 @@ function createAsyncDocumentSummaryMethods(
         localId,
         requireHydrated: options?.requireHydrated === true,
       });
-      return res.document ? mapDocumentSummary(res.document) : null;
+      return mapLoadedDocumentSummary(res);
     },
   };
 }

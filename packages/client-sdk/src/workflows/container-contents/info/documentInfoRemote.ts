@@ -29,7 +29,6 @@ import type {
 
 const DEFAULT_DOCUMENT_INFO_SYNC_DIAGNOSTICS = {
   peerPreemptionCount: 0,
-  syncCategory: null,
   syncFailureAttemptedAt: null,
   syncFailureCode: null,
   syncFailureMessage: null,
@@ -101,12 +100,8 @@ export function createFallbackLocalDocumentInfo(localId: string): {
       containerId: null,
       documentId: null,
       documentKind: null,
-      hasContentKeyBundle: false,
-      hasDocumentKekTargets: false,
-      hasDocumentManifestBundle: false,
       icon: null,
       lastCommitLsn: null,
-      localDocumentManifestHash: null,
       localId,
       ...DEFAULT_DOCUMENT_INFO_SYNC_DIAGNOSTICS,
       pendingAttachmentByteLength: 0,
