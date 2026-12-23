@@ -100,6 +100,9 @@ pub enum SyncError {
     /// from splitting the account into a second root-signed history.
     #[error("The server returned no device history for this account; refusing to start a new one.")]
     EmptyDeviceChain,
+    /// This install must not change its user's devices.
+    #[error(transparent)]
+    OwnDevice(#[from] OwnDeviceFault),
     /// Stale ancestor KEK cannot be repaired by this caller (`ContainerKekRepairInaccessibleError`).
     #[error("container KEK repair inaccessible for container {container_id}")]
     ContainerKekRepairInaccessible {
@@ -193,6 +196,35 @@ pub enum SyncError {
     Crdt(#[from] EngineCrdtError),
 }
 
+/// Why this install must not sign for its user.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum OwnDeviceFault {
+    /// Its device was removed. A root key that it still holds signs nothing.
+    #[error("this device was removed from the user's devices")]
+    Removed {
+        /// The user whose devices no longer list it.
+        user_id: String,
+    },
+    /// It has no enrolled device, and was not given a key that may sign instead.
+    #[error("this device is not enrolled, so it cannot sign for its user")]
+    NotEnrolled,
+    /// What it stored of its device cannot be read, so it may have been removed.
+    #[error("the stored keys of this device cannot be read: {0}")]
+    Unreadable(String),
+}
+
+impl OwnDeviceFault {
+    /// The code that a host tells them apart by.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Removed { .. } => "device_removed",
+            Self::NotEnrolled => "enrollment_required",
+            Self::Unreadable(_) => "device_unreadable",
+        }
+    }
+}
+
 impl From<KeyingRefusal> for SyncError {
     fn from(refusal: KeyingRefusal) -> Self {
         Self::Keying(refusal)
@@ -229,6 +261,32 @@ impl SyncError {
                     ..
                 }
         )
+    }
+
+    /// Whether the failure says nothing about what was read or sent.
+    #[must_use]
+    pub(crate) fn is_temporary(&self) -> bool {
+        #[cfg(feature = "billing")]
+        if matches!(self, Self::PaymentRequired { .. }) {
+            return true;
+        }
+        if matches!(self, Self::Repo(RepoError::FalseGroupPolicy { .. })) {
+            return false;
+        }
+        self.is_transient_failure()
+            || self.is_unreadable_answer()
+            || matches!(
+                self,
+                Self::Port(_)
+                    | Self::Repo(_)
+                    | Self::TwoFactorRequired { .. }
+                    | Self::AccountSuspended(_)
+                    | Self::SessionActorChanged { .. }
+                    | Self::HttpStatus {
+                        status: 401 | 402 | 409 | 429,
+                        ..
+                    }
+            )
     }
 
     /// Returns `true` only when the server returned HTTP `404` WITH the exact

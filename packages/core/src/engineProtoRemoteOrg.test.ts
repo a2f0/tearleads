@@ -436,8 +436,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
             userId: USER_ID,
           },
           {
-            errorIncludes:
-              "no active enrolled device for personal org rotation",
+            errorIncludes: "this device is not enrolled",
             kind: "local",
             ok: false,
           },

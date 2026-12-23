@@ -96,7 +96,7 @@ async function whileSignedIn<T>(
 export function createKeyRotationChecker(
   context: KeyRotationCheckContext,
 ): (check: KeyRotationCheck) => Promise<KeyRotationOutcome> {
-  const { apiBaseUrl, client, tearleads } = context;
+  const { client, tearleads } = context;
   let lastChecked: string | null = null;
   return async ({ organizationId, userId }) => {
     const outcome = await whileSignedIn(context, userId, async (signal) => {
@@ -113,7 +113,6 @@ export function createKeyRotationChecker(
         return "skipped";
       }
       const status = await runEnginePersonalOrgRotation(client, tearleads, {
-        apiBaseUrl,
         organizationId,
         signal,
         userId,
@@ -155,7 +154,7 @@ const MAX_SHARED_KEY_LOOK_RUNS = 128;
 export function createSharedKeyRotationChecker(
   context: KeyRotationCheckContext,
 ): (check: KeyRotationCheck, left: AbortSignal) => Promise<KeyRotationOutcome> {
-  const { apiBaseUrl, client, tearleads } = context;
+  const { client, tearleads } = context;
   const look = async (
     organizationId: string,
     userId: string,
@@ -164,7 +163,6 @@ export function createSharedKeyRotationChecker(
     if (!resolveRootPublicKeys(tearleads.identity)) return "skipped";
     for (let attempt = 0; attempt < MAX_SHARED_KEY_LOOK_RUNS; attempt += 1) {
       const run = await lookAtSharedOrganizationKeys(client, tearleads, {
-        apiBaseUrl,
         organizationId,
         signal,
         userId,

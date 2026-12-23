@@ -1,5 +1,5 @@
 // The key/value store outside Workers (the local Bun server and tests): one
-// process's Maps, with the same TTL, GETDEL, and SET XX KEEPTTL semantics
+// process's Maps, with the same TTL, GETDEL, and replaceKeepTtl semantics
 // the KeyValueStore Durable Object serves on Workers.
 
 interface StringEntry {
@@ -72,16 +72,18 @@ export async function inMemorySet(
   });
 }
 
-export async function inMemorySetKeepTtl(
+export async function inMemoryReplaceKeepTtl(
   key: string,
+  expected: string,
   value: string,
-): Promise<void> {
+): Promise<boolean> {
   const entry = getStringEntry(key);
-  if (!entry) {
-    return;
+  if (entry?.value !== expected) {
+    return false;
   }
 
   entry.value = value;
+  return true;
 }
 
 export async function inMemoryGetDel(key: string): Promise<string | null> {

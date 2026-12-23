@@ -4,6 +4,7 @@ import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import type { EngineClient } from "../../engine";
 import {
   type LiveSyncSigner,
+  mayRootKeySign,
   resolveCanonicalApiOrigin,
   resolveLiveSyncSigner,
   resolveSignerMaterial,
@@ -22,11 +23,15 @@ export interface EngineOrgSigner {
   readonly publicKeyBase64: string;
 }
 
-/** The user's device list no longer names this device, so it signs nothing. */
-export class DeviceRemovedError extends Error {
-  constructor() {
-    super("This device was removed from the account.");
-    this.name = "DeviceRemovedError";
+/** This install's own device may not sign, and the root key does not stand in for it. */
+export class OwnDeviceError extends Error {
+  constructor(reason: "not_enrolled_yet" | "removed") {
+    super(
+      reason === "removed"
+        ? "This device was removed from the account."
+        : "This device is not enrolled yet, so it cannot sign.",
+    );
+    this.name = "OwnDeviceError";
   }
 }
 
@@ -49,9 +54,9 @@ export async function resolveRootOrgSigner(
 
 /**
  * The enrolled device signs, also on an install that holds the root key. The
- * root key signs only where no device was enrolled. An install whose device was
- * removed, or whose enrollment cannot be read, signs nothing: falling back to
- * the root key there would undo the removal.
+ * root key signs only where no device was ever enrolled. An install whose device was
+ * removed, whose next one is not enrolled yet, or whose enrollment cannot be read,
+ * signs nothing: falling back to the root key there would undo the removal.
  */
 export async function resolveEngineOrgSigner(input: {
   readonly apiBaseUrl: string | undefined;
@@ -75,10 +80,13 @@ export async function resolveEngineOrgSigner(input: {
   }
   const { enrollment } = response;
   if (enrollment?.status === "removed") {
-    throw new DeviceRemovedError();
+    throw new OwnDeviceError("removed");
+  }
+  if (mayRootKeySign(enrollment)) {
+    return resolveRootOrgSigner(crypto, rootFingerprint);
   }
   if (enrollment?.status !== "enrolled") {
-    return resolveRootOrgSigner(crypto, rootFingerprint);
+    throw new OwnDeviceError("not_enrolled_yet");
   }
   const credentials = resolveLiveSyncSigner(enrollment, null, null);
   if (!credentials) return null;

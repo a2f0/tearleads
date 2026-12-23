@@ -9,11 +9,11 @@ import {
   type UserDeviceStateLink,
   verifyUserDeviceChain,
 } from "@tearleads/crypto";
-import { UserDeviceChainFixture } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
 import { commitUserDeviceState } from "../../../test/helpers/api";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { registeredDeviceChain } from "../../../test/helpers/userDeviceChain";
 import { loadUserDeviceChainPage } from "../../workflows/auth/userDevices/store";
 
 async function statementsOf<T>(work: () => Promise<T>) {
@@ -29,23 +29,7 @@ test("a chain page reads its head with its links", async () => {
     statementsOf(() =>
       loadUserDeviceChainPage(db, { afterVersion, limit, userId: user.userId }),
     );
-  const genesis = await page(0);
-  const chain = new UserDeviceChainFixture({
-    identity: {
-      userId: user.userId,
-      rootSigningPublicKey: user.signing.signingPublicKey,
-      rootRecoveryPublicKey: user.kem.publicKey,
-    },
-    rootRecoveryKeyPair: user.kem,
-    rootSigningKeyPair: user.signing,
-  });
-  const verified = await verifyUserDeviceChain({
-    identity: chain.identity,
-    links: genesis.value.links,
-  });
-  if (!verified.ok) throw verified.error;
-  chain.progress = verified.value;
-  chain.secrets[0] = user.userKeyEpochSecret;
+  const chain = await registeredDeviceChain(user);
   for (let added = 0; added < 2; added += 1) {
     const next = await chain.apply({ add: [generateUserDeviceKeys()] });
     expect((await commitUserDeviceState(next.bundle, user.token)).status).toBe(

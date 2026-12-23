@@ -35,10 +35,10 @@ import {
 } from "./engineAuthSessionHelpers";
 import {
   extractApprovedRootIdentity,
+  offerDeviceActor,
   parseEngineDeviceDescriptor,
-  resolveMutationActor,
   resolveRootPublicKeys,
-} from "./engineDevicesAndTwoFactor";
+} from "./engineDeviceIdentityHelpers";
 import { runRustEngineSeedPhraseRecoveryWith } from "./engineSeedRecoveryOrchestrator";
 
 interface EngineInspectedCandidateBinding {
@@ -327,10 +327,9 @@ export async function approveEngineDevicePairing(
       status: "unavailable",
     };
   }
-  const rootActor = resolveMutationActor(tearleads.identity);
   try {
     const data = await runEngineRemoteAuthWorkflow(client, {
-      actor: rootActor ?? { kind: "enrolledDevice" },
+      actor: offerDeviceActor(tearleads.identity),
       ...(options?.label ? { label: options.label } : {}),
       operation: "approveDevicePairing",
       pairingId: candidate.pairingId,

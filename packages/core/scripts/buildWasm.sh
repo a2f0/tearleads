@@ -44,6 +44,7 @@ fi
 
 WASM_FILE="$OUT_DIR/tearleads_wasm_bg.wasm"
 mkdir -p "$OUT_DIR"
+bun "$PKG_ROOT/scripts/wasmMemoryLayout.ts" "$BUILT_WASM"
 cp "$BUILT_WASM" "$WASM_FILE"
 
 if ! command -v wasm-opt >/dev/null 2>&1; then
@@ -58,12 +59,15 @@ features=(
   --enable-nontrapping-float-to-int
 )
 wasm-opt -Oz \
+  --low-memory-unused \
   --one-caller-inline-max-function-size=20 \
+  --reorder-functions \
+  --dealign \
   "${features[@]}" \
   "$WASM_FILE" -o "$WASM_FILE"
 # Lay similar functions out next to each other, where gzip finds their shared
 # bytes: ~37 KB less for this module and ~49 KB less for inline.js, which
-# carries it as base64. buildEngineWasm.sh explains both steps.
+# carries it as base64. buildEngineWasm.sh explains these steps.
 for _ in 1 2; do
   bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$WASM_FILE"
   wasm-opt \

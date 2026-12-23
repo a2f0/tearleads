@@ -213,11 +213,7 @@ impl RosterUser {
             self.user_id,
             &self.root.signing_public_key,
             &self.root.recovery_public_key,
-            DeviceMutationActor::Device {
-                device_id: &keys.device_id,
-                signing_secret_key: &keys.signing_secret_key,
-                encapsulation_secret_key: &keys.encapsulation_secret_key,
-            },
+            DeviceMutationActor::device(&keys, None),
             NOW_ISO,
         )
         .unwrap();

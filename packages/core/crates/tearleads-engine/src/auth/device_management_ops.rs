@@ -19,7 +19,7 @@ use super::device_enrollment::{
 use super::device_keys::{AuthorDeviceStateInput, author_user_device_state};
 use super::device_management::{
     DeviceMutationActor, RemoveUserDeviceOutcome, RotateUserDeviceKeyEpochOutcome,
-    enforce_actor_headroom, recover_secrets_for_mutation, require_chain,
+    recover_secrets_for_mutation, require_chain,
 };
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -66,9 +66,10 @@ where
             user_id,
             root_signing_public_key,
             root_recovery_public_key,
+            actor,
             now_iso,
         )?;
-        enforce_actor_headroom(&snap.chain, actor, true, false)?;
+        let signer = actor.state_signer(&snap.chain, true, false)?;
         let Some(mut secrets) =
             recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
         else {
@@ -92,7 +93,7 @@ where
                 update_device_labels: &empty_labels,
                 update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
                 key_epoch_secrets: &raw,
-                signer: actor.as_signer(),
+                signer,
                 signed_at: now_iso,
             },
         )?;
@@ -181,9 +182,10 @@ where
             user_id,
             root_signing_public_key,
             root_recovery_public_key,
+            actor,
             now_iso,
         )?;
-        enforce_actor_headroom(&snap.chain, actor, true, false)?;
+        let signer = actor.state_signer(&snap.chain, true, false)?;
         let Some(mut secrets) =
             recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
         else {
@@ -207,7 +209,7 @@ where
                 update_device_labels: &empty_labels,
                 update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
                 key_epoch_secrets: &raw,
-                signer: actor.as_signer(),
+                signer,
                 signed_at: now_iso,
             },
         )?;
@@ -281,14 +283,16 @@ pub(crate) fn persist_chain_head_and_enrollment<S: StoragePort + ?Sized>(
         let Some(mut existing) = get_user_device_enrollment(tx, api_origin, user_id)? else {
             return Ok(false);
         };
-        if existing.status != DeviceEnrollmentStatus::Enrolled {
-            return Ok(false);
-        }
-        if removed_device_id == Some(existing.device_id.as_str()) {
-            existing.status = DeviceEnrollmentStatus::Removed;
-            now_iso.clone_into(&mut existing.updated_at);
+        // Also if the answer to its enrollment was lost, and it is still pending here.
+        if removed_device_id == Some(existing.device_id.as_str())
+            && existing.status != DeviceEnrollmentStatus::Removed
+        {
+            existing.mark_removed(now_iso);
             let _ = save_user_device_enrollment(tx, &existing, false)?;
             return Ok(true);
+        }
+        if existing.status != DeviceEnrollmentStatus::Enrolled {
+            return Ok(false);
         }
         if let Err(err) = decode_enrollment_keys(&existing) {
             inner_err = Some(err);

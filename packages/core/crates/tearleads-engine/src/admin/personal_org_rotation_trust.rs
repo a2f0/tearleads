@@ -18,7 +18,7 @@ use super::policy_mutations::{
     parse_organization_authority_descriptor,
 };
 use super::policy_snapshot::parse_snapshot_from_summary;
-use crate::auth::current_enrollment::require_active_signer;
+use crate::auth::current_enrollment::require_own_device;
 use crate::sync::device_chain::{
     SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
 };
@@ -200,7 +200,13 @@ where
         actor.root_recovery_public_key,
         now_iso,
     )?;
-    require_active_signer(&own_chain, actor.device_id)?;
+    require_own_device(
+        storage,
+        client.as_sync_client().api_origin(),
+        actor.user_id,
+        actor.device_id,
+        &own_chain.chain,
+    )?;
     let mut trust = ResolvedRotationTrust::new();
     trust.register_verified_user_chain(actor.user_id, actor.root_signing_public_key, &own_chain)?;
     Ok(trust)

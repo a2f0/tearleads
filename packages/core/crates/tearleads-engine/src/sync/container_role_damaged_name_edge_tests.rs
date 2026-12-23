@@ -203,6 +203,7 @@ fn expect_untouched(
 }
 
 const DAMAGE: &str = "Decode error";
+const NOT_THE_NAME: &str = "names another metadata document";
 const OTHER_FOLDER: &str = "ctr-other";
 
 /// Makes the stored history that of `local_id`.
@@ -368,25 +369,17 @@ fn the_name_of_another_folder_is_not_stored() {
     let whole = DrainPullPagesStep::verify_raw(kind, folder, name, Value::Null);
     let damage = Box::new(SyncError::protocol(DAMAGE));
 
-    for (phase, error, reads) in [
-        (
-            DocSyncPhase::RefreshProjection {
-                kind: ProjectionRefreshKind::StateStale,
-                sub: asked_again(),
-            },
-            "names another metadata document",
-            0,
-        ),
-        (read_pages(usual, PullFinishAction::FinalizeSync), DAMAGE, 0),
-        (
-            read_pages(whole, PullFinishAction::ReplaceDamagedName(damage)),
-            DAMAGE,
-            1,
-        ),
+    let stale = ProjectionRefreshKind::StateStale;
+    let sub = asked_again();
+
+    for phase in [
+        DocSyncPhase::RefreshProjection { kind: stale, sub },
+        read_pages(usual, PullFinishAction::FinalizeSync),
+        read_pages(whole, PullFinishAction::ReplaceDamagedName(damage)),
     ] {
         let mut sync = DocumentSyncStepMachine::new(KIND, OTHER_FOLDER, NAME);
         sync.phase = phase;
-        expect_untouched(&mut server, &mut device, sync, error, reads);
+        expect_untouched(&mut server, &mut device, sync, NOT_THE_NAME, 0);
     }
 }
 
@@ -455,6 +448,9 @@ fn a_damaged_note_stays_as_it_is() {
 
     expect_untouched(&mut server, &mut device, note, DAMAGE, 0);
 }
+
+#[path = "container_role_moved_name_tests.rs"]
+mod container_role_moved_name_tests;
 
 #[path = "container_role_put_off_tests.rs"]
 mod container_role_put_off_tests;

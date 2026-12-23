@@ -1,9 +1,5 @@
 import type { EngineRemoteTwoFactorInput } from "@tearleads/core/engine-wasm";
 import { bytesToBase64 } from "@tearleads/encoding";
-import type {
-  EngineShellSessionRenewalResult,
-  SessionSnapshot,
-} from "../../client";
 import {
   createDocumentSignerDeviceId,
   DOCUMENTS_APP_KIND,
@@ -23,17 +19,15 @@ import {
   buildRootKeysFromIdentity,
   ensureUnauthenticatedEngineSyncActive,
 } from "./engineAuthSessionHelpers";
+import { performRemoteEngineLogout } from "./engineDeviceLogout";
 import {
   clearDeferredEnrollmentNeeded,
   isEnrollmentCurrentForHead,
+  type RootLoginEnrollmentOutcome,
   reportDeferredEnrollmentNeeded,
   runDeduplicatedRootLoginEnrollment,
 } from "./engineEnrollmentRetryBus";
 import { isRetryableEnrollmentError } from "./engineEnrollmentRetryMachine";
-import {
-  buildRenewedSessionContext,
-  settleEngineRenewal,
-} from "./engineSessionRenewal";
 
 export type EngineLoginKeyResolution =
   | { readonly mode: "enrolled"; readonly userId: string | null }
@@ -91,6 +85,9 @@ async function resolveDeviceEnrollmentMode(
         userId: enrolled.enrollment.userId || userId || null,
       };
     }
+    // Also for a pending enrollment that follows a removal: it takes a session to
+    // confirm its keys or send them again, and it ends as `removed` if that device
+    // was removed meanwhile.
     return allowRootFallback
       ? { mode: "root", userId: userId || null }
       : { mode: "refused" };
@@ -190,7 +187,30 @@ export async function dispatchEngineLoginWorkflow(input: {
   });
 }
 
-async function runEngineRenewalLogin(input: {
+/** The API's answer to a sign-in with a key that belongs to no account. */
+const UNKNOWN_SIGN_IN_KEY = "Unknown fingerprint";
+
+/**
+ * Whether a failed sign-in means that this install's device is no longer
+ * registered: the engine knows of its removal, or the API does not know its key.
+ * Any other 404, such as a proxy's, says nothing about the device.
+ */
+export function signInRefusalOf(
+  error: unknown,
+  mode: "enrolled" | "root",
+): "device_removed" | null {
+  if (!(error instanceof EngineRemoteWorkflowError)) return null;
+  const unknownDevice =
+    mode === "enrolled" &&
+    error.status === 404 &&
+    error.message === UNKNOWN_SIGN_IN_KEY;
+  return error.errorCode === "device_removed" || unknownDevice
+    ? "device_removed"
+    : null;
+}
+
+/** Signs in again, with the key that `keyResolution` names and no second factor. */
+export async function runEngineRenewalLogin(input: {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
   readonly identitySnapshot: Tearleads["identity"]["snapshot"];
@@ -198,7 +218,7 @@ async function runEngineRenewalLogin(input: {
     EngineLoginKeyResolution,
     { mode: "refused" }
   >;
-  readonly previous: SessionSnapshot;
+  readonly twoFactorDeviceToken: string | null;
 }): Promise<
   | { readonly data: Readonly<Record<string, unknown>>; readonly ok: true }
   | {
@@ -219,104 +239,17 @@ async function runEngineRenewalLogin(input: {
       signingFingerprint: input.identitySnapshot.signingFingerprint,
       signingKeyPair: input.identitySnapshot.signingKeyPair,
       twoFactor: undefined,
-      twoFactorDeviceToken: input.previous.twoFactorDeviceToken,
+      twoFactorDeviceToken: input.twoFactorDeviceToken,
       useEnrolled: input.keyResolution.mode === "enrolled",
       userId: input.keyResolution.userId,
     });
     return data ? { data, ok: true } : { ok: false };
   } catch (error: unknown) {
-    const removed =
-      error instanceof EngineRemoteWorkflowError &&
-      error.errorCode === "device_removed";
     return {
       ok: false,
-      signInRefusal: removed ? "device_removed" : null,
+      signInRefusal: signInRefusalOf(error, input.keyResolution.mode),
     };
   }
-}
-
-/**
- * Replaces the active session after the server refused it: collects the one the
- * Rust engine already renewed, or else signs in through it. Returns the replacement
- * session context so `EngineShellSession.renewExpired` can commit a `"renewal"`
- * without triggering a session-replacement boundary.
- */
-export async function renewSessionViaEngine(
-  client: EngineClient,
-  tearleads: Tearleads,
-  apiBaseUrl: string,
-): Promise<EngineShellSessionRenewalResult | null> {
-  const identitySnapshot = tearleads.identity.snapshot;
-  const previous = tearleads.session.snapshot;
-  const sameSignIn = tearleads.session.captureSignIn();
-  const isCurrent = () =>
-    sameSignIn() && tearleads.identity.snapshot === identitySnapshot;
-  if (!previous.authToken) {
-    return { status: "refused" };
-  }
-  // Signing in would revoke a renewal that this host has adopted meanwhile.
-  const needsSignIn = () =>
-    isCurrent() && tearleads.session.authToken === previous.authToken;
-  const settledByEngine = await settleEngineRenewal(client, tearleads);
-  if (!needsSignIn()) {
-    return null;
-  }
-  if (settledByEngine) {
-    return settledByEngine;
-  }
-  const keyResolution = await resolveEngineLoginKey(
-    client,
-    apiBaseUrl,
-    tearleads,
-    false,
-  );
-  if (!needsSignIn()) {
-    return null;
-  }
-  if (keyResolution.mode === "refused") {
-    return {
-      signInRefusal:
-        keyResolution.reason === "device_removed" ? "device_removed" : null,
-      status: "refused",
-    };
-  }
-  // The engine may still renew before this sign-in gets its turn. Both work:
-  // the later one replaces the other, at the cost of one more sign-in.
-  const login = await runEngineRenewalLogin({
-    apiBaseUrl,
-    client,
-    identitySnapshot,
-    keyResolution,
-    previous,
-  });
-  if (!isCurrent()) {
-    return null;
-  }
-  if (!login.ok) {
-    return { signInRefusal: login.signInRefusal ?? null, status: "refused" };
-  }
-  const context = buildRenewedSessionContext(previous, login.data);
-  if (!context) {
-    return { status: "refused" };
-  }
-  if (keyResolution.mode === "root") {
-    await ensureRootLoginDeviceEnrolled({
-      apiBaseUrl,
-      client,
-      data: login.data,
-      signingFingerprint: identitySnapshot.signingFingerprint,
-      tearleads,
-    }).catch((error: unknown) => {
-      tearleads.logError(
-        "Failed to enroll device after session renewal",
-        error,
-      );
-    });
-    if (!isCurrent()) {
-      return null;
-    }
-  }
-  return { context, status: "renewed" };
 }
 
 async function runRootDeviceEnrollment(input: {
@@ -330,7 +263,7 @@ async function runRootDeviceEnrollment(input: {
   readonly tearleads: Tearleads;
   readonly token: string;
   readonly userId: string;
-}): Promise<void> {
+}): Promise<"enrolled" | "removed"> {
   const { apiOrigin, client, rootKeys, token, userId } = input;
   try {
     await runEngineSyncStart(client, async () => {
@@ -350,12 +283,13 @@ async function runRootDeviceEnrollment(input: {
         session: { issuedAtMs: Date.now(), token, userId },
       });
     });
-    await runEngineRemoteAuthWorkflow(client, {
+    const data = await runEngineRemoteAuthWorkflow(client, {
       operation: "enrollDevice",
       rootKeys,
       userId,
     });
     clearDeferredEnrollmentNeeded(client, userId);
+    return readEnrollmentOutcome(data);
   } catch (error: unknown) {
     const resolvedSigningFingerprint =
       input.signingFingerprint ?? input.tearleads.identity.signingFingerprint;
@@ -374,6 +308,34 @@ async function runRootDeviceEnrollment(input: {
   }
 }
 
+export function readEnrollmentOutcome(
+  data: Readonly<Record<string, unknown>>,
+): "enrolled" | "removed" {
+  return readNonEmptyString(readRecordField(data, "outcome")) === "removed"
+    ? "removed"
+    : "enrolled";
+}
+
+const END_SESSION_TIMEOUT_MS = 1_500;
+
+/**
+ * Ends the session that told this install of its removal, on the server too. If the
+ * server cannot be reached in time, that session runs out by itself.
+ */
+export async function endRemovedDeviceSession(
+  client: EngineClient,
+  tearleads: Tearleads,
+  apiBaseUrl: string,
+): Promise<void> {
+  await performRemoteEngineLogout({
+    apiBaseUrl,
+    client,
+    revokeCurrentDevice: false,
+    tearleads,
+    timeoutMs: END_SESSION_TIMEOUT_MS,
+  });
+}
+
 /**
  * Enrolls the local install on the user's device chain after a root-key login
  * (for example, signing back in after wiping local data) so Rust SQLite holds
@@ -386,12 +348,12 @@ export async function ensureRootLoginDeviceEnrolled(input: {
   readonly data: Readonly<Record<string, unknown>>;
   readonly signingFingerprint: string | null;
   readonly tearleads: Tearleads;
-}): Promise<void> {
+}): Promise<RootLoginEnrollmentOutcome> {
   const apiOrigin = resolveCanonicalApiOrigin(input.apiBaseUrl);
   const userId = readNonEmptyString(readRecordField(input.data, "userId"));
   const token = readNonEmptyString(readRecordField(input.data, "token"));
   const rootKeys = buildRootKeysFromIdentity(input.tearleads.identity);
-  if (!apiOrigin || !userId || !token || !rootKeys) return;
+  if (!apiOrigin || !userId || !token || !rootKeys) return "unchanged";
 
   return runDeduplicatedRootLoginEnrollment(input.client, async () => {
     const existing = await input.client
@@ -414,9 +376,9 @@ export async function ensureRootLoginDeviceEnrolled(input: {
       isEnrollmentCurrentForHead(enrollment, serverHeadHash, serverHeadVersion)
     ) {
       clearDeferredEnrollmentNeeded(input.client, userId);
-      return;
+      return "unchanged";
     }
-    await runRootDeviceEnrollment({
+    const outcome = await runRootDeviceEnrollment({
       apiOrigin,
       client: input.client,
       enrolledDeviceId:
@@ -429,5 +391,65 @@ export async function ensureRootLoginDeviceEnrolled(input: {
       token,
       userId,
     });
+    return outcome === "enrolled" && enrollment?.status === "pending"
+      ? "confirmed"
+      : outcome;
   });
+}
+
+/**
+ * Finishes a sign-in or a renewal that may have used the root key: enrolls this
+ * install, and refuses if its device was removed. Such an install keeps no session.
+ *
+ * The server ties a root session to the device that it enrolls, so that a removal
+ * ends it. It may have had an enrollment that got no answer before, which ties
+ * nothing. So this signs in once more then, with the device's own key. If that
+ * fails, the session of the root key stays.
+ */
+export async function settleEngineSignIn(input: {
+  readonly apiBaseUrl: string;
+  readonly client: EngineClient;
+  readonly data: Readonly<Record<string, unknown>>;
+  readonly identitySnapshot: Tearleads["identity"]["snapshot"];
+  readonly isCurrent: () => boolean;
+  readonly tearleads: Tearleads;
+}): Promise<
+  | { readonly data: Readonly<Record<string, unknown>>; readonly ok: true }
+  | { readonly ok: false; readonly signInRefusal: "device_removed" }
+> {
+  const { apiBaseUrl, client, data, identitySnapshot, tearleads } = input;
+  const outcome = await ensureRootLoginDeviceEnrolled({
+    apiBaseUrl,
+    client,
+    data,
+    signingFingerprint: identitySnapshot.signingFingerprint,
+    tearleads,
+  }).catch((error: unknown) => {
+    tearleads.logError("Failed to enroll device after sign-in", error);
+    return null;
+  });
+  let settled = data;
+  let removed = outcome === "removed";
+  if (outcome === "confirmed" && input.isCurrent()) {
+    const twoFactorDeviceToken =
+      readNonEmptyString(readRecordField(data, "twoFactorDeviceToken")) ??
+      tearleads.session.snapshot.twoFactorDeviceToken;
+    const own = await runEngineRenewalLogin({
+      apiBaseUrl,
+      client,
+      identitySnapshot,
+      keyResolution: {
+        mode: "enrolled",
+        userId: readNonEmptyString(readRecordField(data, "userId")),
+      },
+      twoFactorDeviceToken,
+    });
+    if (own.ok) settled = { ...own.data, twoFactorDeviceToken };
+    else removed = own.signInRefusal === "device_removed";
+  }
+  if (!removed) return { data: settled, ok: true };
+  if (input.isCurrent()) {
+    await endRemovedDeviceSession(client, tearleads, apiBaseUrl);
+  }
+  return { ok: false, signInRefusal: "device_removed" };
 }

@@ -32,8 +32,7 @@ async function queueRotation(engine: ReturnType<typeof createEngine>) {
   const ahead = enqueueClientWorkflow(engine.client, () => earlier.promise);
   engine.local.keyEpochCount = 2;
   engine.emit(CONNECTED);
-  // Once for the check, and once for the request's actor.
-  await until(() => engine.reads() === 2);
+  await until(() => engine.reads() === 1);
   await settle();
   return async () => {
     earlier.resolve();
@@ -66,7 +65,6 @@ describe("bindEngineKeyRotation", () => {
     engine.emit(CONNECTED);
     await until(() => engine.rotations().length === 1);
     expect(engine.sent[0]).toMatchObject({
-      actor: { kind: "enrolledDevice" },
       organizationId: PERSONAL,
       userId: ALICE,
     });
@@ -155,7 +153,7 @@ describe("bindEngineKeyRotation", () => {
     await until(() => engine.rotations().length === 1);
     await settle();
     expect(engine.rotations()).toHaveLength(1);
-    expect(engine.reads()).toBeGreaterThan(2);
+    expect(engine.reads()).toBeGreaterThan(1);
   });
 
   test("a key that a new sign-in brings is not missed by the check before it", async () => {
@@ -223,12 +221,7 @@ describe("bindEngineKeyRotation", () => {
     await settle();
     engine.local.keyEpochCount = 2;
     engine.refuseNext(1);
-    const outcome = await removeEngineDevice(
-      engine.client,
-      tearleads,
-      "phone",
-      API_BASE_URL,
-    );
+    const outcome = await removeEngineDevice(engine.client, tearleads, "phone");
     expect(outcome).toMatchObject({
       personalOrgRotated: false,
       status: "removed",
@@ -253,7 +246,6 @@ describe("bindEngineKeyRotation", () => {
         engine.client,
         tearleads,
         "phone",
-        API_BASE_URL,
       );
       expect(outcome).toMatchObject({ mayBeRemoved, status: "unavailable" });
       if (mayBeRemoved) await until(() => engine.rotations().length === 1);

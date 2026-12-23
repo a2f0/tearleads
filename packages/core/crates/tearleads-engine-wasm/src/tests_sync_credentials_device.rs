@@ -4,14 +4,12 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
-use tearleads_core::identity::{derive_identity_key_pairs, read_seed_phrase};
-use tearleads_core::keying::base64::encode_canonical_base64;
 
+use crate::commands_sync_creds::refresh_live_executor_enrollment_keys;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::{NativeCallbackHost, save_test_device_enrollment};
-use crate::tests_live_sync_fixtures::{call_cmd, call_ok};
-use crate::tests_remote_auth_edge::VALID_TEST_PHRASE;
+use crate::tests_live_sync_fixtures::call_cmd;
 use crate::tests_remote_org_removed_device::{
     create_organization, enrollment, go_live, remove_from_a_phone,
 };
@@ -19,18 +17,26 @@ use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_device, enroll_root, setup_host,
     start_sync,
 };
-use crate::tests_remote_pairing_recovery::{CLAIM_TOKEN, PairingApprovalSpec, pair_device};
+use crate::tests_remote_pairing_recovery::{PairingApprovalSpec, pair_device};
+use crate::tests_remote_unanswered_enrollment::{
+    advance_to_device_state_put, deliver_network_drop, start_enroll,
+};
+use crate::tests_remote_unanswered_recovery::{phrase_root_keys, start_recovery};
 
 /// What the page calls this install as long as it signs with the root key.
 const ROOT_SIGNER: &str = "dev-test";
 
 /// Starts sync as a page that knows of no enrolled device, with the root key.
-fn install_root_key(
+pub(crate) fn install_root_key(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     keys: &RootKeys,
 ) -> Value {
     start_sync(host, state, TEST_USER_ID, ROOT_SIGNER, true);
+    send_root_key(host, state, keys)
+}
+
+fn send_root_key(host: &NativeCallbackHost, state: &mut WasmEngineState, keys: &RootKeys) -> Value {
     call_cmd(
         host,
         state,
@@ -48,7 +54,7 @@ fn install_root_key(
     )
 }
 
-fn run_sql(host: &NativeCallbackHost, sql: &str) {
+pub(crate) fn run_sql(host: &NativeCallbackHost, sql: &str) {
     let query = SqlQuery {
         sql: sql.to_owned(),
         bindings: vec![],
@@ -61,7 +67,7 @@ fn is_live(state: &WasmEngineState) -> bool {
 }
 
 /// An install whose device another one removed, and that has noticed.
-fn removed_install(
+pub(crate) fn removed_install(
     server: &mut MockAuthServer,
     keys: &RootKeys,
 ) -> (NativeCallbackHost, WasmEngineState) {
@@ -83,6 +89,69 @@ fn a_removed_device_does_not_go_on_with_the_root_key() {
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(refused["code"], "device_removed", "{refused}");
     assert!(!is_live(&state), "live sync holds no keys");
+}
+
+/// Live sync may still run with the keys of the device from before, so they go too.
+#[test]
+fn live_sync_stops_as_the_root_key_is_offered_for_a_device_that_is_gone() {
+    let cases = [
+        ("status = 'removed'", "device_removed"),
+        // An unfinished enrollment that takes the place of a removed device.
+        ("status = 'pending'", "enrollment_required"),
+    ];
+    for (stored, code) in cases {
+        let mut server = MockAuthServer::new(TEST_USER_ID);
+        let keys = RootKeys::new();
+        let (host, mut state) = enroll_root(&mut server, &keys);
+        go_live(&host, &mut state);
+        run_sql(
+            &host,
+            &format!("UPDATE \"user_device_enrollments\" SET {stored}"),
+        );
+        assert!(is_live(&state));
+        let refused = send_root_key(&host, &mut state, &keys);
+        assert_eq!(refused["code"], code, "{refused}");
+        assert!(!is_live(&state), "live sync holds no keys");
+    }
+}
+
+/// The same goes for when it looks for newer keys, after a change of the devices. A
+/// record that cannot be read does not say that the device is gone.
+#[test]
+fn live_sync_stops_as_it_looks_for_the_keys_of_a_device_that_is_gone() {
+    let cases = [("removed", false), ("pending", false), ("unknown", true)];
+    for (stored, goes_on) in cases {
+        let mut server = MockAuthServer::new(TEST_USER_ID);
+        let keys = RootKeys::new();
+        let (host, mut state) = enroll_root(&mut server, &keys);
+        go_live(&host, &mut state);
+        run_sql(
+            &host,
+            &format!("UPDATE \"user_device_enrollments\" SET status = '{stored}'"),
+        );
+        refresh_live_executor_enrollment_keys(&host, state.sync.as_mut().unwrap());
+        assert_eq!(is_live(&state), goes_on, "{stored}");
+    }
+}
+
+/// The enrollment does not need live sync, which waits until it is finished.
+#[test]
+fn a_removed_install_goes_live_once_its_unanswered_enrollment_is_finished() {
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let keys = RootKeys::new();
+    let (host, mut state) = removed_install(&mut server, &keys);
+    let started = start_enroll(&host, &mut state, &keys);
+    let (_, put) = advance_to_device_state_put(&host, &mut state, &mut server, started, false);
+    let _ = deliver_network_drop(&host, &mut state, put.id);
+
+    let refused = install_root_key(&host, &mut state, &keys);
+    assert_eq!(refused["code"], "enrollment_required", "{refused}");
+    assert!(!is_live(&state));
+
+    enroll_device(&host, &mut state, &mut server, &keys);
+    assert_eq!(enrollment(&host).status, DeviceEnrollmentStatus::Enrolled);
+    go_live(&host, &mut state);
+    assert!(is_live(&state));
 }
 
 #[test]
@@ -126,25 +195,12 @@ fn a_removed_install_that_is_paired_again_goes_live() {
 
 #[test]
 fn a_removed_install_that_is_recovered_with_the_seed_phrase_goes_live() {
-    let entropy = read_seed_phrase(VALID_TEST_PHRASE).unwrap().entropy;
-    let root = derive_identity_key_pairs(&entropy).unwrap();
-    let keys = RootKeys {
-        verify: encode_canonical_base64(&root.signing_public_key),
-        sign: encode_canonical_base64(&root.signing_secret_key),
-        encap: encode_canonical_base64(&root.encapsulation_public_key),
-        decap: encode_canonical_base64(&root.encapsulation_secret_key),
-    };
+    let keys = phrase_root_keys();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let (host, mut state) = removed_install(&mut server, &keys);
     let removed_id = enrollment(&host).device_id;
 
-    let spec = json!({
-        "operation": "recoverWithSeedPhrase",
-        "seedPhrase": VALID_TEST_PHRASE,
-        "label": "Recovered",
-        "claimToken": CLAIM_TOKEN,
-    });
-    let started = call_ok(&host, &mut state, "remoteAuthWorkflow", &spec);
+    let started = start_recovery(&host, &mut state, false);
     let done = drive_workflow(&host, &mut state, &mut server, started);
     let recovered = &done["lastWorkflowResult"];
     assert_eq!(recovered["data"]["status"], "recovered", "{recovered}");

@@ -50,6 +50,13 @@ function getVaultMap(namespace: string | undefined): VaultMap {
   return existing;
 }
 
+/** Runs one statement on each vault of a `namespace` whose engines are closed. */
+export function execSqlInTestEngineNamespace(namespace: string, sql: string) {
+  return [...getVaultMap(namespace).values()].flatMap((vault) =>
+    vault.execSql(sql),
+  );
+}
+
 function deleteVaultEntry(vaults: VaultMap, dbName: string): void {
   const existing = vaults.get(dbName);
   if (!existing) return;

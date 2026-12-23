@@ -1,7 +1,7 @@
 //! A server for the folders of [`super::fixture`].
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde_json::{Value, json};
@@ -46,6 +46,15 @@ pub(super) struct Server {
     next_document: RefCell<Option<(Value, &'static str)>>,
     /// The only person whom it says something of.
     person: Option<Rc<DeviceChainFixture>>,
+    /// Whether it says of everybody else that there is no such user.
+    knows_nobody: bool,
+    /// Whether it takes the next folder key and answers with an error.
+    loses_an_answer: Cell<bool>,
+    /// Whether it answers folder queries with an error once it has taken a folder key.
+    leaves_after_a_rekey: bool,
+    has_rekeyed: Cell<bool>,
+    /// Folders and the document from before another device changed them. It shows each once.
+    earlier: RefCell<Vec<Value>>,
 }
 
 impl Server {
@@ -57,6 +66,11 @@ impl Server {
             refused_rekey: None,
             next_document: RefCell::new(None),
             person: None,
+            knows_nobody: false,
+            loses_an_answer: Cell::new(false),
+            leaves_after_a_rekey: false,
+            has_rekeyed: Cell::new(false),
+            earlier: RefCell::new(Vec::new()),
         }
     }
 
@@ -72,6 +86,32 @@ impl Server {
 
     pub(super) fn introducing(mut self, person: &Rc<DeviceChainFixture>) -> Self {
         self.person = Some(Rc::clone(person));
+        self
+    }
+
+    pub(super) fn losing_the_first_answer(self) -> Self {
+        self.loses_an_answer.set(true);
+        self
+    }
+
+    pub(super) fn gone_after_a_rekey(mut self) -> Self {
+        self.leaves_after_a_rekey = true;
+        self
+    }
+
+    /// Answers the next read of each of these with this earlier state.
+    pub(super) fn show_first(&self, earlier: &[&Value]) {
+        *self.earlier.borrow_mut() = earlier.iter().map(|&it| it.clone()).collect();
+    }
+
+    fn take_earlier(&self, id_field: &str, id: &Value) -> Option<Value> {
+        let mut earlier = self.earlier.borrow_mut();
+        let at = earlier.iter().position(|it| it[id_field] == *id)?;
+        Some(earlier.swap_remove(at))
+    }
+
+    pub(super) fn knowing_nobody(mut self) -> Self {
+        self.knows_nobody = true;
         self
     }
 
@@ -111,7 +151,15 @@ impl Server {
             .len()
             .checked_sub(2)
             .map(|i| &path[i]["state"]["containerId"]);
-        let state = &path.last().unwrap()["state"];
+        let leaf = path.last().unwrap();
+        if !body
+            .to_string()
+            .contains(leaf["manifestHash"].as_str().unwrap())
+        {
+            let stale = json!({ "code": "stale", "error": "of an earlier state" });
+            return status_resp(409, &stale);
+        }
+        let state = &leaf["state"];
         let above = above.and_then(Value::as_str);
         let ack = ack_from_mutation_request(body, Some(state), None, above, None);
         let next = build_updated_proj_from_req(&before, body, &ack);
@@ -153,8 +201,14 @@ impl Server {
         {
             return answer;
         }
+        if self.knows_nobody && req.url.contains("/auth/") {
+            return status_resp(404, &json!({ "error": "User not found" }));
+        }
         let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
         if req.url.ends_with("/containers/writer-projections/query") {
+            if self.leaves_after_a_rekey && self.has_rekeyed.get() {
+                return status_resp(503, &json!({ "error": "gone" }));
+            }
             let asked = body["containerIds"].as_array().unwrap();
             if let Some((folder, code)) = self.closed
                 && asked.iter().any(|id| id == folder)
@@ -168,11 +222,17 @@ impl Server {
             if let Some(gone) = asked.iter().find(|id| !is_here(id)) {
                 return Self::gone(gone);
             }
-            let found: Vec<Value> = asked.iter().map(|id| self.folder(id)).collect();
+            let earlier = |id| self.take_earlier("containerId", id);
+            let found = asked
+                .iter()
+                .map(|id| earlier(id).unwrap_or_else(|| self.folder(id)));
+            let found: Vec<Value> = found.collect();
             return encode_container_query_response(&found.iter().collect::<Vec<_>>());
         }
         if req.url.ends_with("/documents/writer-projections/query") {
-            return encode_document_query_response(self.document.borrow().as_ref().unwrap());
+            let earlier = self.take_earlier("documentId", &json!(DOCUMENT));
+            let now = || self.document();
+            return encode_document_query_response(&earlier.unwrap_or_else(now));
         }
         if req.url.ends_with("/rekey")
             && let Some((status, body)) = &self.refused_rekey
@@ -180,7 +240,12 @@ impl Server {
             return status_resp(*status, body);
         }
         if let Some(url) = req.url.strip_suffix("/rekey") {
-            return self.rekey(&json!(url.rsplit('/').next()), &body);
+            self.has_rekeyed.set(true);
+            let taken = self.rekey(&json!(url.rsplit('/').next()), &body);
+            if self.loses_an_answer.take() {
+                return status_resp(503, &json!({ "error": "lost" }));
+            }
+            return taken;
         }
         if req.url.ends_with("/link") || req.url.ends_with("/unlink") {
             return json_resp(200, &json!({}));

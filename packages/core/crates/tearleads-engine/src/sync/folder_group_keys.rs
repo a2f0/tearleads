@@ -34,7 +34,9 @@ impl NewerGroupKeys<'_> {
 /// `leaf` is the last state in the `path` of a folder that has been verified, not
 /// one of its earlier states. `groups` holds the newest state that this device has
 /// verified of each group. A group's version may be newer: nobody leaves a group
-/// without a new key, so only the key epoch counts. Users are not compared.
+/// without a new key, so only the key epoch counts. Users are not
+/// compared, as nothing may be refused over them: see
+/// [`super::people_with_newer_keys`].
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if `leaf` does not say which groups it cites.

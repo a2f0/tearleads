@@ -33,13 +33,14 @@ const session: EngineDocumentSessionSnapshot = {
   writeAccess: "writable",
 };
 
+const extras = {
+  attachmentStatusBySlotId: {},
+  attachmentStorageKeyBySlotId: {},
+  currentAuthorId: "user-1",
+  syncing: false,
+};
+
 test("a snapshot says that its document waits for its file, and stops once it does not", () => {
-  const extras = {
-    attachmentStatusBySlotId: {},
-    attachmentStorageKeyBySlotId: {},
-    currentAuthorId: "user-1",
-    syncing: false,
-  };
   const before = createInitialEngineDocumentSnapshot({
     documentId: null,
     documentKind: "file",
@@ -55,4 +56,22 @@ test("a snapshot says that its document waits for its file, and stops once it do
 
   expect(waiting.waitsForFile).toBe(true);
   expect(released.waitsForFile).toBeUndefined();
+});
+
+test("the snapshot says whether changes of the document wait to be sent", () => {
+  const before = createInitialEngineDocumentSnapshot({
+    documentId: "doc-1",
+    documentKind: "file",
+    userId: "user-1",
+  });
+  expect(before.hasPendingLocalWrites).toBeUndefined();
+  for (const hasPendingLocalWrites of [true, false]) {
+    expect(
+      mapEngineSessionToDocumentSnapshot(
+        { ...session, hasPendingLocalWrites },
+        before,
+        extras,
+      ).hasPendingLocalWrites,
+    ).toBe(hasPendingLocalWrites);
+  }
 });

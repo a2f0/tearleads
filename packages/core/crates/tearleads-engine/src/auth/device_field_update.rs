@@ -10,8 +10,8 @@ use super::device_enrollment::{
 };
 use super::device_keys::{AuthorDeviceStateInput, UserDeviceDescriptor, author_user_device_state};
 use super::device_management::{
-    DeviceMutationActor, enforce_actor_headroom, persist_chain_head_and_enrollment,
-    recover_secrets_for_mutation, require_chain,
+    DeviceMutationActor, persist_chain_head_and_enrollment, recover_secrets_for_mutation,
+    require_chain,
 };
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -131,9 +131,10 @@ where
             user_id,
             root_signing_public_key,
             root_recovery_public_key,
+            actor,
             now_iso,
         )?;
-        enforce_actor_headroom(&snap.chain, actor, false, false)?;
+        let signer = actor.state_signer(&snap.chain, false, false)?;
         let Some(secrets) = recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
         else {
             continue;
@@ -152,7 +153,7 @@ where
                 update_device_labels: &labels,
                 update_device_descriptors: &descriptors,
                 key_epoch_secrets: &raw,
-                signer: actor.as_signer(),
+                signer,
                 signed_at: now_iso,
             },
         )?;

@@ -90,19 +90,22 @@ test("an expired ticket cannot be consumed", () => {
   expect(store.getdel("ws-ticket:t")).toBeNull();
 });
 
-test("setKeepTtl updates only a live entry and preserves its expiry", () => {
+test("replaceKeepTtl updates only a live entry and preserves its expiry", () => {
   const { store } = createStore();
   store.set("session:a", "v1", 60);
-  store.setKeepTtl("session:a", "v2");
+  expect(store.replaceKeepTtl("session:a", "v1", "v2")).toBe(true);
+  expect(store.get("session:a")).toBe("v2");
+  // Whoever read the earlier value has to read again.
+  expect(store.replaceKeepTtl("session:a", "v1", "v3")).toBe(false);
   expect(store.get("session:a")).toBe("v2");
   setSystemTime(new Date("2026-10-11T12:01:00.000Z"));
   // The activity update did not extend the session.
   expect(store.get("session:a")).toBeNull();
   // A revoked or expired session is not resurrected by a late activity write.
-  store.setKeepTtl("session:a", "v3");
+  expect(store.replaceKeepTtl("session:a", "v2", "v3")).toBe(false);
   expect(store.get("session:a")).toBeNull();
   store.del("session:missing");
-  store.setKeepTtl("session:missing", "v1");
+  expect(store.replaceKeepTtl("session:missing", "v0", "v1")).toBe(false);
   expect(store.get("session:missing")).toBeNull();
 });
 

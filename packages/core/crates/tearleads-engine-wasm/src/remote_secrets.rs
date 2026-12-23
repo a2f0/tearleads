@@ -1,7 +1,7 @@
 //! Secret redaction and bounded one-shot caller claim stash for sensitive
 //! remote workflow outputs (`secret`, `otpauthUri`, `recoveryCodes`,
-//! `deviceToken`, `containerKekBase64`, `metadataDocumentDekBase64`, etc.),
-//! plus deterministic delta merging for `HeldProjectionCitations`.
+//! `deviceToken`, etc.), plus deterministic delta merging for
+//! `HeldProjectionCitations`.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -12,7 +12,6 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
 
 use crate::commands_remote_auth::AuthWorkflowSpec;
-use crate::commands_remote_containers::ContainerMutationOp;
 #[cfg(feature = "billing")]
 use crate::commands_remote_org_billing::OrgBillingOp;
 use crate::remote_tape::{
@@ -67,14 +66,10 @@ pub(crate) fn opt_claim_token_str(params: &Value) -> Result<Option<&str>, (&'sta
 }
 
 /// Returns `true` for every remote workflow operation whose output can carry
-/// sensitive key material or credentials (`containerKekBase64`,
-/// `metadataDocumentDekBase64`, `secret`, `otpauthUri`, `recoveryCodes`,
-/// `deviceToken`, `clientSecret`).
+/// sensitive key material or credentials (`secret`, `otpauthUri`,
+/// `recoveryCodes`, `deviceToken`, `clientSecret`).
 pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
     match spec {
-        RemoteTapeSpec::ContainerMutation(s) => {
-            matches!(s.op, ContainerMutationOp::Revoke { .. })
-        }
         RemoteTapeSpec::AuthWorkflow(s) => matches!(
             **s,
             AuthWorkflowSpec::Login { .. }
@@ -92,7 +87,8 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
         }
         #[cfg(feature = "billing")]
         RemoteTapeSpec::RootBillingAdmin(_) => false,
-        RemoteTapeSpec::OrgWorkflow(_)
+        RemoteTapeSpec::ContainerMutation(_)
+        | RemoteTapeSpec::OrgWorkflow(_)
         | RemoteTapeSpec::RootAdmin(_)
         | RemoteTapeSpec::ContainerDeletePurge(_) => false,
     }
@@ -125,7 +121,8 @@ pub(crate) fn validate_claim_token_for_spec(
 /// Keys stripped from broadcast `syncStatus.lastWorkflowResult` so passive
 /// `onSyncStatus` listeners and cross-tab relays never observe secrets.
 /// Every operation that emits one of these keys requires `claimToken` via
-/// [`spec_requires_claim_token`].
+/// [`spec_requires_claim_token`]. No result has the keys of folders and
+/// documents: they are listed so that none is ever broadcast.
 const SENSITIVE_RESULT_KEYS: &[&str] = &[
     "secret",
     "otpauthUri",

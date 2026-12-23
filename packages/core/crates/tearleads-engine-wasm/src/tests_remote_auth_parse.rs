@@ -12,6 +12,7 @@ use tearleads_proto::v1::ErrorCode;
 
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_auth_devices::field_update_json;
+use crate::commands_remote_auth_parse::OwnedDeviceActor;
 use crate::proto_remote_auth::decode_remote_auth_workflow_request;
 
 pub(crate) fn req_with(
@@ -430,7 +431,10 @@ fn typed_remote_auth_decoder_covers_all_25_operations_and_rejects_malformed_inpu
     .unwrap();
     assert!(matches!(
         approve_enrolled,
-        AuthWorkflowSpec::ApproveDevicePairing { actor: None, .. }
+        AuthWorkflowSpec::ApproveDevicePairing {
+            actor: OwnedDeviceActor::EnrolledDevice,
+            ..
+        }
     ));
 
     let mut unknown_op = RemoteAuthWorkflowRequest::default();

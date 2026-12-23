@@ -267,6 +267,12 @@ impl DocumentSyncStepMachine {
         }
     }
 
+    /// The repair of the folders that `projection`, the copy held of the document, names.
+    pub(super) fn ancestor_repair(&self, projection: Value) -> Box<RepairDocumentAncestorsStep> {
+        let repair = RepairDocumentAncestorsStep::new(self.document_id.clone(), projection);
+        Box::new(repair.stored_as(&self.app_kind, &self.local_id))
+    }
+
     /// Reads the document, its folders, and their groups again.
     fn check_write_access(&mut self, refusal: Option<SyncError>) {
         self.budget.write_access_checked = true;
@@ -292,6 +298,7 @@ impl DocumentSyncStepMachine {
                             return Ok(Some(request));
                         }
                         Ok(SyncStepProgress::Done(doc_proj)) => {
+                            self.require_own_name(&doc_proj)?;
                             // Read-only projections intentionally omit `linkedContainerPublicPaths`
                             // for unshared co-linked folders (`writerProjection.ts`), so write
                             // access is decided from all served verified paths and their groups.

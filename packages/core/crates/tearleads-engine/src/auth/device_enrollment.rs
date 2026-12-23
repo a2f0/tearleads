@@ -166,6 +166,7 @@ where
         &api_origin,
         user_id,
         existing.as_ref(),
+        &snapshot.checkpoint,
         now_iso,
     )?;
 

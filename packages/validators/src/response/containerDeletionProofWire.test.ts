@@ -10,6 +10,7 @@ import {
   encodeContainerWriterProjectionBatch,
 } from "./writerProjectionBatchWire";
 import {
+  acceptDecodedProjection,
   heldBundlesUsedBy,
   heldDirectoriesUsedBy,
   isRejectedDecodedProjection,
@@ -118,4 +119,7 @@ test("a refused proof refuses what its reader had kept", () => {
   expect(isRejectedDecodedProjection(second)).toBe(false);
   rejectDecodedProjection(first);
   expect(isRejectedDecodedProjection(second)).toBe(true);
+  // Refused bytes count for the whole process, so also for other test files.
+  acceptDecodedProjection(second);
+  expect(isRejectedDecodedProjection(decode())).toBe(false);
 });

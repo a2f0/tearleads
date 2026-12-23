@@ -12,7 +12,7 @@ use super::policy_types::OrganizationAuthorityDescriptor;
 use super::shared_org_rotation::{KeyRenewal, has_outdated_member};
 use super::shared_org_rotation_members::{Progress, admit_recipients, read_member_keys};
 use super::shared_org_rotation_policies::load_group;
-use super::shared_org_rotation_refusals::{is_temporary, refuse_group};
+use super::shared_org_rotation_refusals::refuse_group;
 use crate::sync::SyncError;
 
 /// The groups to rotate, in order. One that was refused before is left out. A
@@ -139,7 +139,7 @@ where
             .and_then(|summary| parse_snapshot_from_summary(&summary));
             let snapshot = match snapshot {
                 Ok(snapshot) => snapshot,
-                Err(err) if is_temporary(&err) => return Err(err),
+                Err(err) if err.is_temporary() => return Err(err),
                 Err(err) => {
                     let api_origin = self.client.as_sync_client().api_origin().to_owned();
                     let group = (group_id, head.state_hash.as_str());

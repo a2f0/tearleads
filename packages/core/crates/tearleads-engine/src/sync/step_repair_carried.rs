@@ -33,9 +33,7 @@ use super::remote_reset::run_sync_savepoint;
 use super::root_founders::{Founders, check_organization};
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::{
-    container_projection_is_current, enforce_container_projection_checkpoint,
-};
+use super::step_projection_checkpoints::enforce_container_projection_checkpoint;
 use super::step_projection_signers::{apply_accepted_trust, retain_staged_for_group_refs};
 use super::step_recipient_refresh::{DeferredSignerRefreshStep, OutdatedRecipients};
 use super::step_repair::{CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase};
@@ -291,7 +289,7 @@ impl RepairDocumentAncestorsStep {
                 let ack =
                     parse_and_verify_container_rotation_ack(&ctx.primary_plan.head, &[], &resp)?;
                 commit_rotation_ack(deps, &ctx.primary_plan, &[], &ack)?;
-                self.record_repaired(&ctx.stale_level_id);
+                self.record_repaired(&ctx.level.id);
                 self.phase = RepairPhase::RefreshTarget {
                     sub: Box::new(FetchVerifiedProjectionStep::container(
                         ctx.target.container_id.clone(),
@@ -333,14 +331,14 @@ impl RepairDocumentAncestorsStep {
         served_by_id: &BTreeMap<String, Value>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         // The server was asked for the folders below since the rekey was planned.
-        if !container_projection_is_current(deps.storage, &ctx.stale_proj)?
+        if Self::is_overtaken(deps, &ctx.target, &ctx.level, &ctx.stale_proj)?
             || !OutdatedRecipients::of_folder(deps, &ctx.stale_proj)?.is_empty()
         {
-            self.read_target_again(ctx.target, &ctx.stale_level_id);
+            self.read_target_again(ctx.target, &ctx.level);
             return Ok(None);
         }
         let (_, plan, _) = build_primary_rekey_request(deps, &ctx.stale_proj).map_err(|err| {
-            classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.stale_level_id, err)
+            classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.level.id, err)
         })?;
         *ctx.primary_plan = plan;
         let planned = build_carried_rekey_request(
@@ -363,7 +361,7 @@ impl RepairDocumentAncestorsStep {
             Err(err) => Err(classify_rekey_error(
                 deps.exec,
                 &ctx.target.projection,
-                &ctx.stale_level_id,
+                &ctx.level.id,
                 err,
             )),
         }
@@ -386,7 +384,7 @@ impl RepairDocumentAncestorsStep {
                     &resp,
                 )?;
                 commit_rotation_ack(deps, &ctx.primary_plan, carried_plans, &ack)?;
-                self.record_repaired(&ctx.stale_level_id);
+                self.record_repaired(&ctx.level.id);
                 self.phase = RepairPhase::RefreshTarget {
                     sub: Box::new(FetchVerifiedProjectionStep::container(
                         ctx.target.container_id.clone(),

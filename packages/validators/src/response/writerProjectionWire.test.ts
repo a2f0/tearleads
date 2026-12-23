@@ -372,6 +372,8 @@ test("a projection derived from a decoded one answers for it", () => {
   rejectDecodedProjection(pathOfSlice);
   expect(isRejectedDecodedProjection(decoded)).toBe(true);
   expect(isRejectedDecodedProjection(intermediate)).toBe(true);
+  // Refused bytes count for the whole process, so also for other test files.
+  acceptDecodedProjection(decoded);
 });
 
 test("refusing a projection refuses others rebuilt from the same held bytes", () => {
