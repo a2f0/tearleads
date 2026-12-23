@@ -14,7 +14,7 @@ use crate::repo_org_read_model_tests::sample_read_model_snapshot;
 /// The directory of `org-1` as the server gives it, with a key epoch for Bob.
 fn naming_a_key(cursor: &str, user_key_epoch: Option<i64>) -> ApplyOrgReadModelInput {
     let mut page = sample_read_model_snapshot("org-1");
-    page.state.cursor = cursor.to_owned();
+    cursor.clone_into(&mut page.state.cursor);
     page.directory_users.as_mut().unwrap()[1].user_key_epoch = user_key_epoch;
     page
 }

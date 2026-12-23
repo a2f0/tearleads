@@ -23,7 +23,12 @@ export type ApproveDevicePairingState =
       readonly label: string;
       readonly request: symbol;
     }
-  | { readonly status: "approved"; readonly deviceId: string };
+  | {
+      readonly status: "approved";
+      readonly deviceId: string;
+      /** Why the user's correction of the descriptor may not have been saved. */
+      readonly descriptorError?: string | undefined;
+    };
 
 export type ApproveDevicePairingEvent =
   | { readonly type: "reset" }
@@ -48,6 +53,7 @@ export type ApproveDevicePairingEvent =
       readonly type: "approved";
       readonly request: symbol;
       readonly deviceId: string;
+      readonly descriptorError?: string | undefined;
     }
   | {
       readonly type: "approve-failed";
@@ -84,7 +90,11 @@ function transitionApproving(
   event: ApproveDevicePairingEvent,
 ): ApproveDevicePairingState {
   if (event.type === "approved" && state.request === event.request) {
-    return { deviceId: event.deviceId, status: "approved" };
+    return {
+      descriptorError: event.descriptorError,
+      deviceId: event.deviceId,
+      status: "approved",
+    };
   }
   if (event.type === "approve-failed" && state.request === event.request) {
     return {

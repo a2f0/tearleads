@@ -183,9 +183,10 @@ fn lean_backup_identity_pin_vectors_match_rust() {
 
     for case in cases {
         let label = case["label"].as_str().unwrap();
-        let current = identity_pin_table(&case["current"]);
+        let current = Some(&case["current"]).filter(|pin| !pin.is_null());
+        let current = current.map(identity_pin_table);
         let restored = identity_pin_table(&case["restored"]);
-        let merged = merge_trusted_identity_pins(Some(&current), Some(&restored));
+        let merged = merge_trusted_identity_pins(current.as_ref(), Some(&restored));
 
         match case["expect"]["status"].as_str().unwrap() {
             "ok" => {

@@ -158,7 +158,7 @@ function useRestoreBackupAction({
     setError,
     setLastSummary,
     setProgress,
-    setRestoreComplete,
+    setRestored,
     setRestorePassword,
     setRestoreRequiresPassword,
     setSelectedRestoreFileName,
@@ -179,7 +179,7 @@ function useRestoreBackupAction({
 
     setBusy("restore");
     try {
-      const summary = await restoreLocalBackup({
+      const { foldersAreHidden, summary } = await restoreLocalBackup({
         onProgress: setProgress,
         password: restoreRequiresPassword ? restorePassword : undefined,
         source: selectedRestoreSource,
@@ -189,7 +189,7 @@ function useRestoreBackupAction({
       setRestoreRequiresPassword(true);
       setSelectedRestoreFileName(null);
       setSelectedRestoreSource(null);
-      setRestoreComplete(true);
+      setRestored({ foldersAreHidden });
       setStatus(`Backup restored: ${formatSummary(summary)}.`);
       log("Local backup restored");
     } catch (operationError: unknown) {
@@ -215,7 +215,7 @@ function useRestoreBackupAction({
     setError,
     setLastSummary,
     setProgress,
-    setRestoreComplete,
+    setRestored,
     setRestorePassword,
     setRestoreRequiresPassword,
     setSelectedRestoreFileName,
@@ -304,13 +304,16 @@ function useBackupRestoreState() {
   const [status, setStatus] = useState<string | null>(null);
   const [progress, setProgress] = useState<BackupProgress | null>(null);
   const [lastSummary, setLastSummary] = useState<BackupSummary | null>(null);
-  const [restoreComplete, setRestoreComplete] = useState(false);
+  // Set by a successful restore, until the next operation or file.
+  const [restored, setRestored] = useState<{
+    readonly foldersAreHidden: boolean;
+  } | null>(null);
 
   const resetOperationState = useCallback(() => {
     setError(null);
     setStatus(null);
     setProgress(null);
-    setRestoreComplete(false);
+    setRestored(null);
   }, []);
 
   return {
@@ -322,7 +325,7 @@ function useBackupRestoreState() {
     lastSummary,
     progress,
     resetOperationState,
-    restoreComplete,
+    restored,
     restoreFileInputRef,
     restorePassword,
     restoreRequiresPassword,
@@ -335,7 +338,7 @@ function useBackupRestoreState() {
     setError,
     setLastSummary,
     setProgress,
-    setRestoreComplete,
+    setRestored,
     setRestorePassword,
     setRestoreRequiresPassword,
     setSelectedRestoreFileName,
@@ -375,7 +378,7 @@ export function useBackupRestore() {
   }, [state.restoreFileInputRef]);
 
   // Shown only after a successful restore (BackupRestore.tsx gates it on
-  // restoreComplete). Clear the stale pre-restore caches before reloading so the
+  // restored). Clear the stale pre-restore caches before reloading so the
   // reopened app re-derives the root container + read models from the restored
   // database instead of re-bootstrapping an empty root.
   const handleReload = useCallback(() => {
@@ -400,7 +403,7 @@ export function useBackupRestore() {
     handleRestoreFileChange,
     lastSummary: state.lastSummary,
     progress: state.progress,
-    restoreComplete: state.restoreComplete,
+    restored: state.restored,
     restoreFileInputRef: state.restoreFileInputRef,
     restorePassword: state.restorePassword,
     restoreRequiresPassword: state.restoreRequiresPassword,

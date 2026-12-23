@@ -275,16 +275,16 @@ fn fuzz_backup_purge_and_founder_anchors() {
 }
 
 #[test]
-fn fuzz_backup_trusted_identity_pin_monotonicity() {
+fn fuzz_backup_trusted_identity_pins_keep_this_devices_word() {
     bolero::check!().with_type::<(u8, u8, u8, u8)>().for_each(
         |(fp_local, fp_restored, prov_local, prov_restored)| {
             let provenance_name = |code: u8| match code % 3 {
-                0 => ("observed", 0_u8),
-                1 => ("link", 1_u8),
-                _ => ("self", 2_u8),
+                0 => "observed",
+                1 => "link",
+                _ => "self",
             };
-            let (local_prov, local_rank) = provenance_name(*prov_local);
-            let (restored_prov, restored_rank) = provenance_name(*prov_restored);
+            let local_prov = provenance_name(*prov_local);
+            let restored_prov = provenance_name(*prov_restored);
             let make_pin = |fp: u8, prov: &str| BackupTable {
                 name: "trusted_user_identity_pins".to_owned(),
                 sql: "CREATE TABLE trusted_user_identity_pins (identity_trust_domain TEXT)"
@@ -346,17 +346,11 @@ fn fuzz_backup_trusted_identity_pin_monotonicity() {
             );
             if fp_local == fp_restored {
                 let merged = pin_res.expect("matching pins must merge").unwrap();
-                let Some(BackupSqlValue::String(winning_prov)) = merged.rows[0].get("provenance")
-                else {
-                    panic!("expected provenance string");
-                };
-                let winning_rank = match winning_prov.as_str() {
-                    "observed" => 0,
-                    "link" => 1,
-                    "self" => 2,
-                    other => panic!("unexpected provenance {other}"),
-                };
-                assert_eq!(winning_rank, local_rank.max(restored_rank));
+                assert_eq!(
+                    merged.rows[0].get("provenance"),
+                    Some(&BackupSqlValue::String(local_prov.to_owned())),
+                    "a file does not change what this device established"
+                );
             } else {
                 assert!(
                     pin_res.is_err(),

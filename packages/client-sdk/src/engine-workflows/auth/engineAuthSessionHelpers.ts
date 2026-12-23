@@ -97,6 +97,23 @@ export function buildRootKeysFromIdentity(
   };
 }
 
+/** The command that adds this install to its user's device chain. */
+export async function buildEnrollDeviceInput(
+  tearleads: Tearleads,
+  rootKeys: EngineRemoteRootKeysInput,
+  userId: string,
+) {
+  const descriptor = mapDeviceDescriptorInput(
+    await tearleads.detectDeviceDescriptor?.(),
+  );
+  return {
+    ...(descriptor ? { descriptor } : {}),
+    operation: "enrollDevice" as const,
+    rootKeys,
+    userId,
+  };
+}
+
 async function isEngineSyncActive(client: EngineClient): Promise<boolean> {
   try {
     const statusRes = await client.dispatch({ method: "syncStatus" });

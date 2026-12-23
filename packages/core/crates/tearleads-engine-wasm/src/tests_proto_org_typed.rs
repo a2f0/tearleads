@@ -203,6 +203,7 @@ fn stored_read_model() -> ApplyOrgReadModelInput {
             sort_order: 0,
             signing_key_fingerprint: "signing-key".to_owned(),
             encapsulation_key_fingerprint: "encapsulation-key".to_owned(),
+            user_key_epoch: None,
             is_personal_organization_owner: false,
             created_at: "2026-04-01T00:00:00.000Z".to_owned(),
             status: OrgDirectoryUserStatus::Active,

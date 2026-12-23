@@ -114,73 +114,26 @@ fn rejects_gzip_decompression_bomb_above_32_mib() {
     );
 }
 
+/// Earlier versions exported these tables, in formats that this one does not read.
 #[test]
-fn rejects_obsolete_or_malformed_principal_identity_backup_tables() {
-    // Missing `identity_bundle_format` column must be refused as obsolete.
-    let obsolete = BackupTable {
-        name: "principal_history_stages".to_owned(),
-        sql: r#"CREATE TABLE "principal_history_stages" ("id" TEXT PRIMARY KEY, "current_json" TEXT NOT NULL)"#.to_owned(),
-        columns: vec!["id".to_owned(), "current_json".to_owned()],
+fn an_ignored_table_refuses_no_restore() {
+    let table = |name: &str| BackupTable {
+        name: name.to_owned(),
+        sql: "of an earlier version".to_owned(),
+        columns: Vec::new(),
         rows: Vec::new(),
     };
-    let err = validate_backup_schema(&[obsolete], &[]).unwrap_err();
-    assert!(err.to_string().contains("obsolete principal identity"));
-
-    // Row with bad nested projection fingerprint (uppercase) must be refused.
-    let bad_proj = BackupTable {
-        name: "principal_history_stages".to_owned(),
-        sql: r#"CREATE TABLE "principal_history_stages" ("id" TEXT PRIMARY KEY, "identity_bundle_format" INTEGER NOT NULL, "current_json" TEXT NOT NULL)"#.to_owned(),
-        columns: vec![
-            "id".to_owned(),
-            "identity_bundle_format".to_owned(),
-            "current_json".to_owned(),
-        ],
-        rows: vec![BackupRow {
-            fields: vec![
-                ("id".to_owned(), BackupSqlValue::String("s1".to_owned())),
-                (
-                    "identity_bundle_format".to_owned(),
-                    BackupSqlValue::Number(1.0),
-                ),
-                (
-                    "current_json".to_owned(),
-                    BackupSqlValue::String(
-                        r#"{"currentState":{},"currentPayload":{},"currentProjection":[{"userId":"alice","role":"admin","identityBundleFingerprint":"NOT_HEX"}],"currentGrants":[],"currentMemberEnvelopes":[]}"#.to_owned(),
-                    ),
-                ),
-            ],
-        }],
+    let index = |name: &str| BackupIndex {
+        name: format!("{name}_idx"),
+        table_name: name.to_owned(),
+        sql: "of an earlier version".to_owned(),
     };
-    let err = validate_backup_schema(&[bad_proj], &[]).unwrap_err();
-    assert!(err.to_string().contains("invalid principal identity data"));
+    let ignored = "principal_policy_bundles";
+    let twice = [table(ignored), table(ignored)];
+    validate_backup_schema(&twice, &[index(ignored)]).unwrap();
 
-    // Valid row passes cleanly.
-    let good_fp = "a".repeat(64);
-    let ok = BackupTable {
-        name: "principal_history_stages".to_owned(),
-        sql: r#"CREATE TABLE "principal_history_stages" ("id" TEXT PRIMARY KEY, "identity_bundle_format" INTEGER NOT NULL, "current_json" TEXT NOT NULL)"#.to_owned(),
-        columns: vec![
-            "id".to_owned(),
-            "identity_bundle_format".to_owned(),
-            "current_json".to_owned(),
-        ],
-        rows: vec![BackupRow {
-            fields: vec![
-                ("id".to_owned(), BackupSqlValue::String("s1".to_owned())),
-                (
-                    "identity_bundle_format".to_owned(),
-                    BackupSqlValue::Number(1.0),
-                ),
-                (
-                    "current_json".to_owned(),
-                    BackupSqlValue::String(format!(
-                        r#"{{"currentState":{{}},"currentPayload":{{}},"currentProjection":[{{"userId":"alice","role":"admin","identityBundleFingerprint":"{good_fp}"}}],"currentGrants":[],"currentMemberEnvelopes":[]}}"#
-                    )),
-                ),
-            ],
-        }],
-    };
-    validate_backup_schema(&[ok], &[]).unwrap();
+    assert!(validate_backup_schema(&[table("documents")], &[]).is_err());
+    assert!(validate_backup_schema(&[], &[index("documents")]).is_err());
 }
 
 #[test]

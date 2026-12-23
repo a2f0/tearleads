@@ -40,6 +40,7 @@ import { acknowledgedSessionRoot } from "../session/sessionRootAuthority";
 import { createTwoFactor } from "../twoFactor";
 import { ApiVersion } from "./apiVersion";
 import { Database } from "./database";
+import { detectSealableDescriptor } from "./deviceDescriptorDetection";
 import type { EngineShellDocumentFinalVoidUpdateIdsLoader } from "./engineRuntimeShellAttribution";
 import {
   createRetiredDevicesFacade,
@@ -421,6 +422,8 @@ export function createEngineRuntimeShell(
     apiVersion: core.apiVersion,
     blobs: core.blobs,
     database: core.database,
+    detectDeviceDescriptor: () =>
+      detectSealableDescriptor(options.detectDeviceDescriptor, core.logError),
     dispose() {
       core.thumbnails.dispose();
       core.security.retireScope();

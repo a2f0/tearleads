@@ -431,3 +431,6 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
         Err(SyncError::PreparationExhausted { attempts: 2, .. })
     ));
 }
+
+#[path = "admin_policy_journal_restored_tests.rs"]
+mod restored;

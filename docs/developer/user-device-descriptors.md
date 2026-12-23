@@ -22,9 +22,11 @@ whoever last wrote it, not an attestation: nothing proves the device is what it
 claims, and a device that can rewrite it can already rename or remove devices.
 
 An install describes itself at registration and recovery, and when a sign-in
-adds it to the chain, from the `deviceDescriptor` its host passes to the
-[`Tearleads`](../../packages/client-sdk/src/Tearleads.ts) constructor.
-The standalone Rust CLI passes `cli` and its operating system's name
+adds it to the chain. For the sign-in its host sets `detectDeviceDescriptor` in
+[`TearleadsOptions`](../../packages/client-sdk/src/TearleadsOptions.ts), which
+the SDK asks each time it sends an enrollment. A sign-in never fails for want of
+an answer, and waits two seconds for it at most: the entry then has no
+descriptor. The standalone Rust CLI passes `cli` and its operating system's name
 ([`cli_device_descriptor()`](../../packages/core/crates/tearleads-cli/src/cmd_register.rs))
 when registering an account (and authenticates subsequent commands directly
 with the recovery key without enrolling extra ephemeral devices), so CLI
@@ -35,8 +37,10 @@ pairing rendezvous under a key derived from the pairing nonce
 ([`devicePairingDescriptor.ts`](../../packages/crypto/src/keying/userDeviceState/devicePairingDescriptor.ts)),
 which travels only out of band, so the server can withhold it but neither read
 nor alter it. The approving device opens it, refuses one that does not open,
-and asks its user to confirm or correct it before sealing the result into the
-chain.
+and asks its user to confirm or correct it. The new device enters the chain
+with what it reported. A correction is a second change of the chain, right
+after that, as one from the Devices list is; if it fails, the device is paired
+and the page says that the correction may not have been saved.
 
 The app detects the platform from its shell (the Capacitor native platform, or
 the Electrobun desktop build, else a web browser) and the operating system from
