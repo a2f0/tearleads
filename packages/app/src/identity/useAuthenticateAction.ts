@@ -60,14 +60,12 @@ function isAccountSuspended(error: unknown): boolean {
 }
 
 /**
- * Human-facing reason for a failed authentication attempt. Four causes are
+ * Human-facing reason for a failed authentication attempt. Three causes are
  * worth calling out on their own. A suspended account cannot sign in until the
  * suspension is lifted, so retrying will not help. A server that answered this
  * identity with a different account is an integrity refusal, never a
- * connectivity problem. A device removed from the account's device chain
- * cannot sign in until it is paired again or recovered, and a paired install
- * whose device key no longer signs in is told the same way out. A lost
- * connection: browser and native shells bind a
+ * connectivity problem. A paired install whose device key does not sign in is
+ * told the way out. A lost connection: browser and native shells bind a
  * live connectivity source, so an offline store means that source observed a
  * device connectivity loss. A backend request failure alone keeps the store
  * online and reports the generic reason — an unreachable backend is a server
@@ -77,7 +75,6 @@ export function describeAuthenticationFailure(input: {
   readonly accountSuspended?: boolean | undefined;
   /** The install holds no root signing key, so only its device key signs in. */
   readonly deviceKeyOnly?: boolean | undefined;
-  readonly deviceRemoved?: boolean | undefined;
   readonly identityMismatch?: boolean | undefined;
   readonly online: boolean;
 }): string {
@@ -86,9 +83,6 @@ export function describeAuthenticationFailure(input: {
   }
   if (input.identityMismatch) {
     return IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE;
-  }
-  if (input.deviceRemoved) {
-    return DEVICE_REMOVED_MESSAGE;
   }
   if (!input.online) {
     return "Authentication failed: no network connection.";
@@ -106,10 +100,14 @@ export interface AuthenticateAction {
   readonly authenticate: (twoFactor?: SessionTwoFactorCode) => Promise<boolean>;
   readonly authenticating: boolean;
   /**
-   * A human reason for the most recent failure, or for a sign-out that came
-   * without an attempt here; null when there is none.
+   * A human reason for the most recent failure, or why this install is signed
+   * out: its device was removed. Null when there is none.
    */
   readonly error: string | null;
+  /**
+   * Forgets a failed attempt. That the device was removed stays: it is so until
+   * a sign-in works or the identity changes.
+   */
   readonly clearError: () => void;
   /**
    * Set while sign-in waits on a code from the person: the identity has
@@ -153,13 +151,14 @@ export function useAuthenticateAction(): AuthenticateAction {
           : await login();
         if (authenticated) {
           finish({ type: "succeeded" });
+        } else if (tearleads.session.deviceSignInRemoved) {
+          finish({ type: "device-removed" });
         } else {
           // Read the network store now, not a render-time snapshot, so a source
           // event that arrived during the authentication attempt is reflected.
           finish({
             message: describeAuthenticationFailure({
               deviceKeyOnly: holdsDeviceKeyOnly(tearleads.identity),
-              deviceRemoved: tearleads.session.deviceSignInRemoved,
               online: tearleads.network.online,
             }),
             type: "failed",
@@ -209,8 +208,8 @@ export function useAuthenticateAction(): AuthenticateAction {
     dispatch({ type: "dismissed" });
   }, []);
 
-  // A session that ended by itself, as a removed device's does, had no attempt
-  // here to fail, so its reason comes from the session.
+  // It belongs to the session and not to an attempt: a removed device's session
+  // ends by itself, and the next identity has another one.
   const signedOutReason =
     state.status === "idle" && deviceRemoved ? DEVICE_REMOVED_MESSAGE : null;
 

@@ -78,6 +78,7 @@ export function createEnrollmentTestEngine(
     options?.storedStatus ?? null;
   const signInKeys: Array<"device" | "root"> = [];
   const signInTrusts: Array<string | undefined> = [];
+  let renewing = false;
   let logoutCalls = 0;
   let enrollCalls = 0;
   let inFlightEnrolls = 0;
@@ -141,7 +142,13 @@ export function createEnrollmentTestEngine(
         };
       }
       if (command.method === "syncStatus" || command.method === "syncStart") {
-        return { kind: "syncStatus" as const, status: activeStatus };
+        return {
+          kind: "syncStatus" as const,
+          status: {
+            ...activeStatus,
+            ...(renewing ? { sessionStanding: "renewing" as const } : {}),
+          },
+        };
       }
       if (
         command.method === "remoteAuthWorkflow" &&
@@ -218,6 +225,14 @@ export function createEnrollmentTestEngine(
     },
     get logoutCalls() {
       return logoutCalls;
+    },
+    /** What live sync stores as soon as it reads that the device was removed. */
+    keepRemoval() {
+      enrollmentStatus = "removed";
+    },
+    /** From now on it renews its session by itself, without an end. */
+    startRenewing() {
+      renewing = true;
     },
     signInKeys,
     /** The two-factor trust that each sign-in offered. */

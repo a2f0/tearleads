@@ -58,13 +58,15 @@ async function setupFailedLoginCase(params: {
   readonly logger?: typeof quietLogger | undefined;
   readonly onEnroll?: () => Promise<void>;
   readonly onLogout?: () => Promise<null>;
+  /** Without it, a session that the server refuses is not renewed. */
+  readonly renews?: boolean;
 }) {
   const engine = createEnrollmentTestEngine(params.answers, {
     ...(params.onEnroll ? { onEnroll: params.onEnroll } : {}),
     ...(params.onLogout ? { onLogout: params.onLogout } : {}),
   });
   const tearleads = await createShell({
-    engine: engine.client,
+    engine: params.renews === false ? undefined : engine.client,
     logger: params.logger ?? quietLogger,
   });
   cleanups.push(
@@ -82,6 +84,24 @@ async function setupFailedLoginCase(params: {
     userId: USER_ID,
   });
   return { engine, tearleads };
+}
+
+/** The first enrollment gets no answer, and the retry finds the device removed. */
+function setupRemovedDevice(
+  params: Pick<
+    Parameters<typeof setupFailedLoginCase>[0],
+    "onLogout" | "renews"
+  >,
+) {
+  return setupFailedLoginCase({
+    answers: [
+      { error: "503 initial", kind: "error", status: 503 },
+      { kind: "removed" },
+    ],
+    delaysMs: [10],
+    expectedError: "503 initial",
+    ...params,
+  });
 }
 
 function bounceOnline(tearleads: Tearleads) {
@@ -228,15 +248,43 @@ describe("bindEngineDeferredEnrollmentRetry", () => {
     expect(engine.enrollmentStatus).toBe("enrolled");
   });
 
-  test("keeps the reason if another request is refused first", async () => {
-    let tab: Tearleads | null = null;
+  for (const [name, renews] of [
+    ["while the engine renews the session", true],
+    ["in a host that renews no session", false],
+  ] as const) {
+    test(`signs a removed device out ${name}`, async () => {
+      const { engine, tearleads } = await setupRemovedDevice({ renews });
+      if (renews) engine.startRenewing();
+      await waitFor(
+        () => !tearleads.session.isAuthenticated,
+        "the removed device's sign-out",
+      );
+      expect(tearleads.session.authToken).toBeNull();
+      expect(tearleads.session.snapshot.signInRefusal).toBe("device_removed");
+      expect(engine.logoutCalls).toBe(1);
+    });
+  }
+
+  test("never adds a device again that was found to be removed meanwhile", async () => {
     const { engine, tearleads } = await setupFailedLoginCase({
-      answers: [
-        { error: "503 initial", kind: "error", status: 503 },
-        { kind: "removed" },
-      ],
+      answers: [{ error: "503 initial", kind: "error", status: 503 }],
       delaysMs: [10],
       expectedError: "503 initial",
+    });
+    engine.keepRemoval();
+    await waitFor(
+      () => !tearleads.session.isAuthenticated,
+      "retry that reads the stored removal",
+    );
+    expect(engine.enrollCalls).toBe(1);
+    expect(engine.enrollmentStatus).toBe("removed");
+    expect(engine.logoutCalls).toBe(1);
+    expect(tearleads.session.snapshot.signInRefusal).toBe("device_removed");
+  });
+
+  test("keeps the reason if another request is refused first", async () => {
+    let tab: Tearleads | null = null;
+    const { engine, tearleads } = await setupRemovedDevice({
       // The session is over on the server before the sign-out is answered.
       async onLogout() {
         await tab?.session.renewExpired();

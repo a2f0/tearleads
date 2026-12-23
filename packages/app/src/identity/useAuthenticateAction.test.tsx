@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { type Tearleads, TwoFactorLoginError } from "@tearleads/client-sdk";
+import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import {
@@ -11,6 +12,7 @@ import {
 import "../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import * as CryptoSessionProvider from "../providers/crypto/CryptoSessionProvider";
+import { prepareForIdentityTransition } from "../providers/identity/identityRuntimeTransition";
 import * as LogProvider from "../providers/logging/LogProvider";
 import * as TearleadsProvider from "../providers/sdk/TearleadsProvider";
 import {
@@ -68,12 +70,6 @@ test("describeAuthenticationFailure names an identity acknowledgment refusal ove
 });
 
 test("describeAuthenticationFailure tells a device that cannot sign in what to do", () => {
-  // A removed device is told so whether or not it is online.
-  for (const online of [true, false]) {
-    expect(describeAuthenticationFailure({ deviceRemoved: true, online })).toBe(
-      DEVICE_REMOVED_MESSAGE,
-    );
-  }
   // A paired install has only its device key to sign in with.
   expect(
     describeAuthenticationFailure({ deviceKeyOnly: true, online: true }),
@@ -108,9 +104,13 @@ test("a refused login names a removed device and a paired install's way out", as
     await act(async () => {
       expect(await view.result.current.authenticate()).toBe(false);
     });
+    expect(view.result.current.authenticating).toBe(false);
     expect(view.result.current.error).toBe(DEVICE_REMOVED_MESSAGE);
-
+    // The next identity does not inherit it from the attempt either.
     sdk.session.deviceSignInRemoved = false;
+    view.rerender();
+    expect(view.result.current.error).toBeNull();
+
     await act(async () => {
       expect(await view.result.current.authenticate()).toBe(false);
     });
@@ -240,6 +240,41 @@ async function renderAuthenticateAction() {
   }
   return { tearleads, view };
 }
+
+test("the reason for a sign-out goes with its identity", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+  try {
+    Reflect.set(globalThis, "WebSocket", TestWebSocket);
+    const { tearleads, view } = await renderAuthenticateAction();
+    const setIdentity = (
+      signingKeyPair: ReturnType<typeof generateSigningSeedAndKeyPair> | null,
+    ) =>
+      act(async () => {
+        await tearleads.identity.setKeyPairs({
+          encapsulationKeyPair: null,
+          signingKeyPair,
+        });
+      });
+    for (const leave of [
+      async () => prepareForIdentityTransition(tearleads),
+      () => setIdentity(null),
+    ]) {
+      await setIdentity(generateSigningSeedAndKeyPair());
+      act(() => {
+        tearleads.session.setContext({ signInRefusal: "device_removed" });
+      });
+      expect(view.result.current.error).toBe(DEVICE_REMOVED_MESSAGE);
+      // It names what is still so, which nobody can dismiss.
+      act(() => view.result.current.clearError());
+      expect(view.result.current.error).toBe(DEVICE_REMOVED_MESSAGE);
+      await act(leave);
+      await setIdentity(generateSigningSeedAndKeyPair());
+      expect(view.result.current.error).toBeNull();
+    }
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  }
+});
 
 test("derives the login-failure reason from the live network state", async () => {
   const originalWebSocket = globalThis.WebSocket;

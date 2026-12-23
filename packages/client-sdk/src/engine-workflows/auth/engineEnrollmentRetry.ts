@@ -9,6 +9,7 @@ import {
 } from "./engineAuthLoginHelpers";
 import {
   buildRootKeysFromIdentity,
+  clearEngineSessionAuth,
   ensureAuthenticatedEngineSyncSession,
 } from "./engineAuthSessionHelpers";
 import {
@@ -98,8 +99,11 @@ async function finishEnrollment(
   clearDeferredEnrollmentNeeded(client, target.userId);
   if (outcome === "enrolled") return;
   await endRemovedDeviceSession(client, tearleads, apiBaseUrl);
-  // It is refused, and says why, as it is for every other removed device.
-  if (sameSignIn()) await tearleads.session.renewExpired();
+  if (sameSignIn()) {
+    clearEngineSessionAuth(tearleads.session, {
+      signInRefusal: "device_removed",
+    });
+  }
 }
 
 async function executeEnrollmentRetryAttempt(
