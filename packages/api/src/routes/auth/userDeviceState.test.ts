@@ -23,6 +23,7 @@ import {
   submitRegistration,
 } from "../../../test/helpers/api";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { rootSignIn } from "../../../test/helpers/signIn";
 import { routeApp } from "../../routeApp";
 import { loadUserDeviceChainPage } from "../../workflows/auth/userDevices/store";
 
@@ -446,6 +447,9 @@ test("a root signing key cannot be claimed as a device key", async () => {
 
 test("the root identity recovers a chain with no device left", async () => {
   expect((await commitNext({ remove: [laptop] })).status).toBe(200);
+  // The session belonged to the laptop, which it had enrolled.
+  expect((await fetchUserDeviceKeys(alice.token)).status).toBe(401);
+  alice.token = await rootSignIn(alice);
   const response = await fetchUserDeviceKeys(alice.token);
   expect(response.headers.get("Cache-Control")).toBe("private, no-store");
   const { keyEnvelopes, sealedUserKeyring } = await response.json();

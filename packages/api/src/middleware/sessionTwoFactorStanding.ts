@@ -1,12 +1,8 @@
-import { get, setKeepTtl } from "../adapters/keyValueStore";
 import {
   type SessionTwoFactorStanding,
   sessionTwoFactorStanding,
 } from "../validators/session";
-import { parseSessionData, sessionKey } from "./session";
-
-type SessionStoreGet = (key: string) => Promise<string | null>;
-type SessionStoreSetKeepTtl = (key: string, value: string) => Promise<void>;
+import { updateLiveSession } from "./liveSessionUpdate";
 
 export type UpdateSessionTwoFactorStanding = (input: {
   readonly sessionToken: string;
@@ -20,22 +16,11 @@ export type UpdateSessionTwoFactorStanding = (input: {
  * unverified standing; that only refuses more. The session is then refused,
  * and the device signs in again with a code unless it remembers one.
  */
-function createUpdateSessionTwoFactorStanding(
-  getSession: SessionStoreGet,
-  setSessionKeepTtl: SessionStoreSetKeepTtl,
-): UpdateSessionTwoFactorStanding {
-  return async ({ sessionToken, standing }) => {
-    const key = sessionKey(sessionToken);
-    const raw = await getSession(key);
-    const session = raw === null ? null : parseSessionData(raw);
-    if (!session) return false;
-    await setSessionKeepTtl(
-      key,
-      JSON.stringify({ ...session, ...sessionTwoFactorStanding(standing) }),
-    );
-    return true;
-  };
-}
-
-export const updateSessionTwoFactorStanding =
-  createUpdateSessionTwoFactorStanding(get, setKeepTtl);
+export const updateSessionTwoFactorStanding: UpdateSessionTwoFactorStanding = ({
+  sessionToken,
+  standing,
+}) =>
+  updateLiveSession(sessionToken, (session) => ({
+    ...session,
+    ...sessionTwoFactorStanding(standing),
+  }));

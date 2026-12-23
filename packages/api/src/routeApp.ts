@@ -178,6 +178,7 @@ function mountRouters(
       listUserSessions: deps.listUserSessions,
       requireAuth: deps.requireAuth,
       runtime: deps.runtime,
+      tieSessionToDevice: deps.tieSessionToDevice,
       updateSessionTwoFactorStanding: deps.updateSessionTwoFactorStanding,
     }),
   );

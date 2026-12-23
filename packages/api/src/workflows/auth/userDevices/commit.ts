@@ -24,10 +24,15 @@ import {
 } from "./store";
 
 /**
- * A committed state: the new head, the devices that state removed, and whether
- * it gave the user a new key.
+ * A committed state: the new head, the devices that state removed, whether it
+ * gave the user a new key, and the device that enrolled itself with it.
  */
 export interface UserDeviceStateCommit {
+  /**
+   * An install enrolls itself with the root key. A device signs for the one it
+   * pairs, so that one is not the sender.
+   */
+  readonly enrolledDeviceId: string | null;
   readonly head: UserDeviceChainHead;
   readonly opensKeyEpoch: boolean;
   readonly removedDeviceIds: readonly string[];
@@ -91,12 +96,27 @@ function headOf(progress: UserDeviceChainProgress): UserDeviceChainHead {
   };
 }
 
+/** The one device in `devices`, or null if several could be meant. */
+export function soleDeviceId(
+  devices: readonly { readonly deviceId: string }[],
+): string | null {
+  return devices.length === 1 ? (devices[0]?.deviceId ?? null) : null;
+}
+
 /** What `bundle` did, now that its state is the head of `progress`. */
 function committed(
   progress: UserDeviceChainProgress,
   bundle: UserDeviceStateBundle,
 ): UserDeviceStateCommit {
   return {
+    enrolledDeviceId:
+      bundle.link.state.signerKind === "root"
+        ? soleDeviceId(
+            progress.devices.filter(
+              (device) => device.addedVersion === progress.head.version,
+            ),
+          )
+        : null,
     head: headOf(progress),
     opensKeyEpoch: bundle.link.userEncryptionPublicKey !== null,
     removedDeviceIds: progress.devices

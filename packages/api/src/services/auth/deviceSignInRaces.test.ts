@@ -85,6 +85,7 @@ test("a retried removal sweeps the removed device's sessions again", async () =>
         { id: "root-session", deviceId: null },
       ];
     },
+    tieSessionToDevice: async () => true,
   });
 
   // The state is stored, then the sweep fails: the caller sees an error.
@@ -129,7 +130,7 @@ test("standing reads name only the devices the chain holds active", async () => 
   expect(await active()).toEqual([laptop.deviceId]);
   expect(await isUserSuspended(userId, phone.deviceId)).toBe(true);
   expect(await isUserSuspended(userId, laptop.deviceId)).toBe(false);
-  // A root session names no device.
+  // A root session names no device until it enrolls one.
   expect(await isUserSuspended(userId, null)).toBe(false);
 });
 

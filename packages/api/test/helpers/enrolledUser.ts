@@ -48,6 +48,7 @@ export async function enrolledUser() {
   const noSessions: UserDeviceSessionStore = {
     destroyUserSession: async () => true,
     listUserSessions: async () => [],
+    tieSessionToDevice: async () => true,
   };
   const addedPhone = await chain.apply({ add: [phone] });
   await commitUserDeviceState(runtime, noSessions, caller, addedPhone.bundle);

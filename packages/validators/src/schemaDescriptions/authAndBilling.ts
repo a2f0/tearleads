@@ -155,7 +155,7 @@ describeSchema(
   "One of the signed-in user's live sessions.",
   {
     deviceId:
-      "The device whose key signed in; null when the root identity signed in.",
+      "The device that the session belongs to: the one whose key signed in, or the one that a root session enrolled. Null for a root session that has enrolled none.",
     id: "Session id, used to sign the session out.",
     ipAddresses: "IP addresses the session has been used from.",
     isCurrent: "True for the session that made this request.",

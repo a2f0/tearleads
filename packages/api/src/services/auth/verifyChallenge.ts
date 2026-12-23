@@ -15,6 +15,7 @@ import type { TwoFactorLoginCode } from "@tearleads/validators/request";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { twoFactorRequiredOrganizationIdsSql } from "../../middleware/userActivity";
 import { readTwoFactorSecretKey } from "../../utils/serverSecrets";
+import { takeSignInChallenge } from "../../workflows/auth/signInChallenge";
 import { resolveLoginSecondFactor } from "../../workflows/auth/twoFactor/loginSecondFactor";
 import {
   type TwoFactorRecord,
@@ -232,10 +233,11 @@ export async function verifyChallenge(
   runtime: ApiServiceRuntime,
   input: VerifyChallengeInput,
 ): Promise<VerifyChallengeResult> {
-  const challengeHex = await runtime.keyValueStore.getdel(
-    `challenge:${input.fingerprint}`,
+  const challenge = await takeSignInChallenge(
+    runtime.keyValueStore,
+    input.fingerprint,
   );
-  if (!challengeHex) {
+  if (!challenge) {
     throw new VerifyChallengeError(
       "Challenge expired or not found",
       "challenge_not_found",
@@ -266,7 +268,7 @@ export async function verifyChallenge(
 
   const challengeBytes = authChallengeSigningBytes({
     apiOrigin: input.apiOrigin,
-    challengeHex,
+    challengeHex: challenge.challengeHex,
     fingerprint: input.fingerprint,
   });
   const signatureBytes = base64ToBytes(input.signature);
@@ -287,7 +289,8 @@ export async function verifyChallenge(
     joinedTwoFactorRecord(user),
   );
   const session = await openVerifiedSession(runtime, input, {
-    deviceId: user.deviceId,
+    // A registration has enrolled the device whose first sign-in this is.
+    deviceId: user.deviceId ?? challenge.registeredDeviceId,
     rootFingerprint: user.fingerprint,
     twoFactorRequiredOrganizationIds: user.twoFactorRequiredOrganizationIds,
     twoFactorVerified: secondFactor.status === "verified",

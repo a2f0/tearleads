@@ -1,24 +1,22 @@
 import { beforeAll, expect, test } from "bun:test";
 import {
-  authChallengeSigningBytes,
   authorUserDeviceState,
   generateUserDeviceKeys,
-  sign,
   toFingerprint,
-  type UserDeviceKeys,
-  type UserDeviceStateLink,
-  verifyUserDeviceChain,
 } from "@tearleads/crypto";
-import { UserDeviceChainFixture } from "@tearleads/crypto/user-device-state-test-fixtures";
+import type { UserDeviceChainFixture } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   commitUserDeviceState,
   fetchUserDeviceChain,
-  requestChallenge,
-  submitVerify,
 } from "../../../test/helpers/api";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
+import {
+  deviceSignIn,
+  listSessions as sessions,
+  signIn,
+} from "../../../test/helpers/signIn";
+import { registeredDeviceChain } from "../../../test/helpers/userDeviceChain";
 
 const alice = createTestUser();
 let chain: UserDeviceChainFixture;
@@ -29,64 +27,8 @@ let phoneToken = "";
 
 beforeAll(async () => {
   await registerAndAuthenticate(alice);
-  chain = new UserDeviceChainFixture({
-    identity: {
-      userId: alice.userId,
-      rootSigningPublicKey: alice.signing.signingPublicKey,
-      rootRecoveryPublicKey: alice.kem.publicKey,
-    },
-    rootRecoveryKeyPair: alice.kem,
-    rootSigningKeyPair: alice.signing,
-  });
-  const served = (await (
-    await fetchUserDeviceChain(alice.userId, alice.token)
-  ).json()) as { links: UserDeviceStateLink[] };
-  const verified = await verifyUserDeviceChain({
-    identity: chain.identity,
-    links: served.links,
-  });
-  if (!verified.ok) throw verified.error;
-  chain.progress = verified.value;
-  chain.secrets[0] = alice.userKeyEpochSecret;
+  chain = await registeredDeviceChain(alice);
 });
-
-/** Signs in with `key`, claiming to be the key `fingerprint` names. */
-async function signIn(
-  fingerprint: string,
-  signingPrivateKey: Uint8Array,
-): Promise<Response> {
-  const challenged = await requestChallenge(fingerprint);
-  if (challenged.status !== 200) return challenged;
-  const { challenge } = await challenged.json();
-  return submitVerify(
-    fingerprint,
-    sign(
-      authChallengeSigningBytes({
-        apiOrigin: "http://localhost",
-        challengeHex: challenge,
-        fingerprint,
-      }),
-      signingPrivateKey,
-    ),
-  );
-}
-
-function deviceSignIn(device: UserDeviceKeys): Promise<Response> {
-  return toFingerprint(device.signingKeyPair.signingPublicKey).then(
-    (fingerprint) =>
-      signIn(fingerprint, device.signingKeyPair.signingPrivateKey),
-  );
-}
-
-async function sessions(token: string) {
-  const res = await routeApp.request("/auth/sessions", {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  return {
-    status: res.status,
-    body: res.status === 200 ? await res.json() : null,
-  };
-}
 
 test("an enrolled device signs in with its own key", async () => {
   const res = await deviceSignIn(laptop);
@@ -104,7 +46,7 @@ test("an enrolled device signs in with its own key", async () => {
     deviceId: laptop.deviceId,
     signingKeyFingerprint: alice.fingerprint,
   });
-  // The root's own session names no device.
+  // A root session that has enrolled none names no device.
   const root = (await sessions(alice.token)).body.sessions.find(
     (session: { isCurrent: boolean }) => session.isCurrent,
   );

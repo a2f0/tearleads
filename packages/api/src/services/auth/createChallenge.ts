@@ -1,9 +1,5 @@
 import { users } from "@tearleads/api-shared/schema";
-import {
-  bytesToHex,
-  CHALLENGE_TTL_SECONDS,
-  generateChallenge,
-} from "@tearleads/crypto";
+import { issueSignInChallenge } from "../../workflows/auth/signInChallenge";
 import type { ApiServiceRuntime } from "../runtime";
 import { signInKeyOwner } from "./signInKey";
 
@@ -43,15 +39,10 @@ export async function createChallenge(
     );
   }
 
-  const bytes = generateChallenge();
-  const challengeHex = bytesToHex(bytes);
-  await runtime.keyValueStore.set(
-    `challenge:${input.fingerprint}`,
-    challengeHex,
-    CHALLENGE_TTL_SECONDS,
-  );
-
   return {
-    challenge: challengeHex,
+    challenge: await issueSignInChallenge(
+      runtime.keyValueStore,
+      input.fingerprint,
+    ),
   };
 }

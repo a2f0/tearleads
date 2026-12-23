@@ -6,6 +6,7 @@ import type {
 } from "@tearleads/validators/response";
 import { USER_DEVICE_CHAIN_PAGE_LIMIT } from "@tearleads/validators/util";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
+import type { TieSessionToDevice } from "../../middleware/sessionDevice";
 import {
   runCommitUserDeviceStateWorkflow,
   UserDeviceStateNotFoundError,
@@ -79,8 +80,9 @@ async function enforceCommitRateLimit(
   }
 }
 
-/** The session operations a device removal needs. */
+/** The session operations that follow a change of the user's devices. */
 export interface UserDeviceSessionStore {
+  readonly tieSessionToDevice: TieSessionToDevice;
   readonly destroyUserSession: (input: {
     sessionId: string;
     userId: string;
@@ -111,7 +113,8 @@ async function announceNewUserKey(
 }
 
 /**
- * Appends one state to the caller's own chain. A device the state removes
+ * Appends one state to the caller's own chain. A session that enrolls its own
+ * device belongs to it from then on. A device the state removes
  * loses its sessions as soon as the state is stored: its key can no longer
  * sign in, and what it already signed in with stops working too. A state that
  * opens a key epoch is then announced to the user's organizations, whose
@@ -128,8 +131,17 @@ export async function commitUserDeviceState(
   request: CommitUserDeviceStateRequest,
 ): Promise<CommitUserDeviceStateResponse> {
   await enforceCommitRateLimit(runtime, caller, request);
-  const { head, opensKeyEpoch, removedDeviceIds } =
+  const { enrolledDeviceId, head, opensKeyEpoch, removedDeviceIds } =
     await runCommitUserDeviceStateWorkflow(runtime.db, caller.userId, request);
+  // Sessions are stored elsewhere, so this follows the commit, as the sweep
+  // below does, and a retry repeats both. If the device is removed in between,
+  // the check of the session's standing refuses it.
+  if (enrolledDeviceId !== null) {
+    await sessions.tieSessionToDevice({
+      deviceId: enrolledDeviceId,
+      sessionToken: caller.sessionToken,
+    });
+  }
   if (removedDeviceIds.length > 0) {
     const removed = new Set(removedDeviceIds);
     const open = await sessions.listUserSessions({

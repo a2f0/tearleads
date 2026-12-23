@@ -6,9 +6,11 @@ import {
   type UserDeviceStateLink,
   verifyUserDeviceChain,
 } from "@tearleads/crypto";
+import { UserDeviceChainFixture } from "@tearleads/crypto/user-device-state-test-fixtures";
 import type { createTestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
 import { commitUserDeviceState, fetchUserDeviceChain } from "./api";
+import { rootSignIn } from "./signIn";
 
 type TestActor = ReturnType<typeof createTestUser>;
 
@@ -62,7 +64,10 @@ export async function authorDeviceChange(
   });
 }
 
-/** Commits a device change and returns the new head. */
+/**
+ * Commits a device change and returns the new head. It has a session of its own,
+ * which belongs to the device that it adds.
+ */
 export async function commitDeviceChange(
   user: TestActor,
   change: DeviceChange,
@@ -71,9 +76,38 @@ export async function commitDeviceChange(
   readonly version: number;
 }> {
   const authored = await authorDeviceChange(user, change);
-  const res = await commitUserDeviceState(authored.bundle, user.token);
+  const res = await commitUserDeviceState(
+    authored.bundle,
+    await rootSignIn(user),
+  );
   expect(res.status).toBe(200);
   const stateHash = authored.progress.stateHashes.at(-1);
   invariant(stateHash, "expected stateHash");
   return { stateHash, version: authored.progress.head.version };
+}
+
+/** The chain that `user`'s registration started, ready for its next state. */
+export async function registeredDeviceChain(
+  user: TestActor,
+): Promise<UserDeviceChainFixture> {
+  const chain = new UserDeviceChainFixture({
+    identity: {
+      userId: user.userId,
+      rootSigningPublicKey: user.signing.signingPublicKey,
+      rootRecoveryPublicKey: user.kem.publicKey,
+    },
+    rootRecoveryKeyPair: user.kem,
+    rootSigningKeyPair: user.signing,
+  });
+  const served = (await (
+    await fetchUserDeviceChain(user.userId, user.token)
+  ).json()) as { links: UserDeviceStateLink[] };
+  const verified = await verifyUserDeviceChain({
+    identity: chain.identity,
+    links: served.links,
+  });
+  if (!verified.ok) throw verified.error;
+  chain.progress = verified.value;
+  chain.secrets[0] = user.userKeyEpochSecret;
+  return chain;
 }
