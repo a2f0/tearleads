@@ -1,9 +1,13 @@
 # Principal key envelope candidates
 
 [Paged principal recovery](./principal-history-recovery.md) stores the current
-encrypted [member envelopes](../../glossary/keys.md#member-envelope) with its
-completed prefix. [Container key](../../glossary/keys.md#container-kek)
-unwrapping can use those envelopes without materializing a full [policy
+encrypted [member envelopes](../../glossary/keys.md#member-envelope) with the
+policy. This page describes a lookup over all stored envelopes. The engine does
+not call it: it opens the current group key only (see [functions that nothing
+calls](../audits/engine-uncalled-functions.md#not-settled)).
+
+[Container key](../../glossary/keys.md#container-kek) unwrapping can use those
+envelopes without materializing a full [policy
 history](../../glossary/principals.md#principal-policy-state). The local lookup
 selects only the requested principal-key fingerprints from current bundles,
 retained bundles, completed prefixes and stages, and the encrypted envelope
@@ -11,9 +15,8 @@ archive. It selects at most one candidate per source and fingerprint and removes
 duplicate encoded candidates. SQLite indexes cover the fingerprint and
 newest-candidate ordering, and one statement per fingerprint reads every source:
 a `UNION ALL` arm for each, tagged so the candidates keep their source order.
-The archive preserves distinct key
-[epochs](../../glossary/keys.md#epoch) while disposable stages are reclaimed;
-see [cache retention](principal-history-cache.md) for its limits.
+The archive preserves distinct key [epochs](../../glossary/keys.md#epoch); see
+[cache retention](principal-history-cache.md).
 
 These are untrusted encrypted key candidates, not authorization evidence. A
 claimed fingerprint does not establish that a candidate private key is valid:

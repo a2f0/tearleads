@@ -54,15 +54,14 @@ not only an account create call.
   Clients **MUST** verify every acknowledged hash against their signed request
   before pinning a local [checkpoint](../glossary/sync.md#checkpoint).
   Acknowledged roster/profile heads seed discovery evidence and founding policy
-  heads seed verified
-  [recovery progress](../developer/principals/principal-history-recovery.md),
+  heads seed the [saved policy
+  histories](../developer/principals/principal-history-recovery.md#what-is-saved),
   avoiding redundant initial fetches. Matching epoch-1 creates seed immutable
-  destination roles (creator, metadata document, system slot, fixed parent,
-  path root); seeded roles **MUST NOT** authorize anything and their reuse
-  **MUST** still recheck the session-root creator, a mismatch **MUST** seed
-  nothing (forcing online verification), and a container's writer projection is
-  read on first write. Creating an additional organization follows the same
-  rule.
+  destination roles (creator, metadata document, system slot, fixed parent, path
+  root); seeded roles **MUST NOT** authorize anything and their reuse **MUST**
+  still recheck the session-root creator, a mismatch **MUST** seed nothing
+  (forcing online verification), and a container's writer projection is read on
+  first write. Creating an additional organization follows the same rule.
 - **`TLP-02-R03` (Reserved authority groups):** `organizations.adminGroupId` is
   the reserved org-admin authority and `organizations.memberGroupId` is the
   reserved [org-membership](../principals/organization-memberships.md)

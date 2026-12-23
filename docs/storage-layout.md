@@ -241,8 +241,8 @@ under services `com.tearleads.cli.recovery-key` and
 `com.tearleads.cli.identities` (macOS `Security.framework` or Linux D-Bus Secret
 Service;
 [`keychain.rs`](../packages/core/crates/tearleads-host/src/keychain.rs)). Local
-SQLite, blob, blob-name, and principal-history keys are derived via HKDF-SHA-256
-from the identity's signing private key.
+SQLite, blob, and blob-name keys are derived via HKDF-SHA-256 from the
+identity's signing private key.
 
 ### Outside OPFS
 

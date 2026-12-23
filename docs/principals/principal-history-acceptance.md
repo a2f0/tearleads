@@ -1,16 +1,14 @@
 # Principal-history acceptance
 
 [Principal history](../glossary/principals.md#principal-policy-state) length
-imposes no [lifetime version limit](../limits-hard.md#principals) on revocation
-or recovery. Cold verification still checks every signed transition, across
-[bounded HTTP requests](./principal-history-transport.md) and authenticated
-[durable progress](./principal-history-pages.md#saved-progress).
+imposes no [lifetime version limit](../limits-hard.md#principals) on the API.
+The engine reads a history of [at most 16,385
+versions](../developer/principals/principal-history-recovery.md#reading-a-history).
+Cold verification checks every signed transition, across [bounded HTTP
+requests](./principal-history-transport.md).
 
-Runtime prefetch skips individually unavailable references and stops quietly on
-cancellation, so one missing citation does not block unrelated containers.
-Signed integrity failures still reject the batch. Exact resolution always
-rejects missing [custody](../developer/principals/principal-history-recovery.md#key-custody)
-or unavailable evidence; prefetch success never authorizes an object.
+Signed integrity failures and evidence that is not available refuse the
+operation that needs it. Reading a history never authorizes an object by itself.
 
 ## Integration coverage
 
@@ -22,14 +20,13 @@ or unavailable evidence; prefetch success never authorizes an object.
 | Interrupted preparation | The isolated fixture kills the API after its first completed preparation response. Durable progress survives, and the original compound mutation completes once after restart. |
 | Uncertain final commit | [`policyCommitOutcome.test.ts`](../../packages/api/src/routes/principals/policyCommitOutcome.test.ts) and [`groupOperationOutcome.test.ts`](../../packages/api/src/routes/organizations/groupOperationOutcome.test.ts) withhold a committed acknowledgement over HTTP, advance the policy, and verify exact receipt replay across compound, organization, creation and deletion operations; client-side crash-recovery journaling is covered by [`admin_policy_journal_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_journal_tests.rs). |
 | Moving heads and malicious evidence | API-client page tests enforce pinned artifacts and contiguous cursors. SDK and crypto suites reject substituted pages, disconnected histories, forged authority, rollback, equivocation, expired lifetimes and conflicting dependency pins. |
-| Bounded runtime consumers | Built-in mutations, sharing, metadata/name reads, history views and projection recovery require private paged evidence. Missing custody or failed paging cannot select full-history recovery. Offline verification requires authenticated local evidence. |
+| Bounded runtime consumers | Built-in mutations, sharing, name reads, history views and sync read histories in pages. One that cannot be read refuses the operation. Nothing falls back to a history in one response. |
 | Scheduling | Each API process permits two preparation workers per database, one active page per principal, two queued requests per principal and 64 overall. Queue expiry/refusal preserves continuation and does not impose a lifetime history limit. |
 
-The
-[mutation journal](../developer/principals/principal-policy-outcomes.md#durable-principal-requests)
+The [mutation
+journal](../developer/principals/principal-policy-outcomes.md#durable-principal-requests)
 requires an explicit signed kind for every route and rejects records without
-one. Regressions also prove that an unprotected complete local bundle cannot
-replace private runtime recovery.
+one.
 
 ## Reproduction
 
@@ -58,65 +55,38 @@ details](principal-history-transport.md#measuring-http-work).
 
 ## Concurrent prefix publication
 
-Repeated recovery of identical current artifacts preserves the completed
-prefix's sealed progress, so a reader cannot invalidate a pending
-acknowledgement merely by resealing its unchanged predecessor. The signed
-regression tests in
-[`admin_policy_history_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs)
-cover prefix preservation alongside explicit replacement of rejected prefixes,
-conflicting pins, changed prefixes, and overlapping acknowledgements.
+Reading the same history again leaves the saved one as it is, and an older
+history never replaces a newer one
+([`principal_history_stages.rs`](../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)).
+Everything that a read saves goes into one transaction, so a conflicting
+[checkpoint](../glossary/sync.md#checkpoint) leaves nothing of it behind
+([`admin_policy_history_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs)).
 
-If a durable principal [checkpoint](../glossary/sync.md#checkpoint) advances
-after scoped recovery completes, projection admission obtains one fresh recovery
-batch and checks the latest pins again. It never admits the older result.
-Conflicting checkpoints and confirmed server
+If a checkpoint advances while a history is read, the engine [reads it
+again](../developer/principals/principal-history-recovery.md#reading-a-history)
+and never uses the older result. Conflicting checkpoints and a server
 [rollback](../security-guarantees/boundaries.md#rollback-and-split-view) remain
-terminal, exercised by
-[`admin_policy_history_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_history_security_tests.rs)
-and
-[`principal_policy_checkpoints.rs`](../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs).
+terminal.
 
 ## Ordinary workflow cost
 
-Private metadata-root authority and [scoped projection
-recovery](../developer/principals/principal-history-recovery.md#scoped-recovery)
-add bounded directory and group reads. A completed stage of the exact pinned
-[head](../glossary/sync.md#head) is used without a confirmation read, and one
-operation discovers the directory once and shares the recovered view across its
-collections. An operation is one reconciliation pass (container hydration,
-document discovery), one sync coordinator drain (every document, attachment and
-container-metadata sync its lane runs perform, including a document's create and
-its attachment uploads), or one user workflow (a document move's link and unlink
-legs) that mints an operation token, or otherwise one policy warmer. A drain
-lasts until no lane runs or is due. That view never outlives the operation; an
-[organization read-model](../sync/organization-read-model-sync.md) hint, a
-durable pin past a head it names, or the end of the producing lease evicts it
-first. Every operation still observes the server-current head and live read
-authorization of the [organization](../glossary/principals.md#organization)
-policy; see [warm projection request
-cost](principal-history-transport.md#warm-projection-request-cost). Discovery
-names the directory head the device holds, so an unchanged head costs a bare
-head reply instead of a page. Principal mutation flows keep a fresh batch per
-authority load, so their reads after a commit or a refused predecessor still
-rediscover. A public history read names a head state the device already stores
-(one it signed, verified or cached), so the server omits that state; public
-progress still starts only from its own stage or prefix, and the device verifies
-the held copy as a served one ([public projection
-history](principal-history-transport.md#public-projection-history)). The current
-per-workflow budgets are listed under [current-policy request
-costs](../developer/principals/current-principal-consumers.md#request-costs).
+Reading a group takes the
+[organization's](../glossary/principals.md#organization) policy and Admins as
+well, unless the device [holds
+them](../developer/principals/principal-history-recovery.md#organizations-and-groups).
+A saved history of the exact [head](../glossary/sync.md#head) is used without a
+request. The current per-workflow budgets are listed under [current-policy
+request
+costs](../developer/principals/current-principal-consumers.md#request-costs),
+and [warm projection request
+cost](principal-history-transport.md#warm-projection-request-cost) says what is
+read again.
 
-Stored principal-policy bundles
+Saved policies
 ([`principal_policy.rs`](../../packages/core/crates/tearleads-client/src/repos/principal_policy.rs))
-retain signatures and exact references without binding entries to an
-organization, dependency set, or live recovery lease, so built-in verifiers
-consult scoped paged history recovery before reusing cached bundles.
-[`admin_policy_history_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin_policy_history_tests.rs)
-verifies that a held bundle cannot bypass protected evidence, and checks
-expired lifetimes and conflicting dependency pins. Reuse of a completed stage
-keeps those checks: its stored current artifacts are verified against the
-authenticated history, the durable checkpoint is reloaded and compared, and a
-stored current that fails verification is replayed online instead of refused.
+keep their signatures. Sync checks these again before it uses a saved group
+policy; other readers [do
+not](../developer/principals/principal-history-recovery.md#using-a-saved-history-again).
 
 ## Limits of the evidence
 

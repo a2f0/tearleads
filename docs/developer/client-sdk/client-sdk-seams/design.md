@@ -92,16 +92,15 @@ the root holds only [`index.ts`](../../../../packages/client-sdk/src/client/inde
   [`twoFactor/`](../../../../packages/client-sdk/src/client/twoFactor/). Helpers
   that
   only one facade uses sit beside it.
-- [`runtime/`](../../../../packages/client-sdk/src/client/runtime/) holds live client
-  state
+- [`runtime/`](../../../../packages/client-sdk/src/client/runtime/) holds live
+  client state
   ([`Database`](../../../../packages/client-sdk/src/client/runtime/database.ts),
   [`Events`](../../../../packages/client-sdk/src/client/runtime/events.ts),
   [`Network`](../../../../packages/client-sdk/src/client/runtime/network.ts),
   [`ApiVersion`](../../../../packages/client-sdk/src/client/runtime/apiVersion.ts),
   [`SyncBillingGate`](../../../../packages/client-sdk/src/client/runtime/syncBillingGate.ts))
-  and
-  the workflow runtime with the adapters the composition root builds for it,
-  such as principal history custody and principal mutation dispatch.
+  and the workflow runtime with the adapters the composition root builds for it,
+  such as principal mutation dispatch.
 - [`host/`](../../../../packages/client-sdk/src/client/host/) holds contracts the
   embedding app implements, such as
   [`Logger`](../../../../packages/client-sdk/src/client/host/logger.ts) and

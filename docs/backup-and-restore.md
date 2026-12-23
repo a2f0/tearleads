@@ -85,10 +85,15 @@ sharing the header and chunk IV/AAD framing in
 
 ## Restore a backup
 
-Restore replaces the active identity's local database. Export a backup first
-if you want to keep the current local rows or pending edits. On a new device,
-recover the original identity first if you also need its signing keys and
-access to synced data.
+Restore replaces the active identity's local database. Export a backup first if
+you want to keep the current local rows or pending edits. On a new device,
+recover the original identity first if you also need its signing keys and access
+to synced data.
+
+Only restore backups that you made yourself. A saved history of an
+organization's groups comes from the file and is used again [without a new check
+of its
+signatures](./developer/principals/principal-history-recovery.md#what-protects-it).
 
 1. Open **Backup / Restore**, select **Restore**, then **Choose Backup File**.
 2. For an encrypted file, enter its backup password and select **Restore

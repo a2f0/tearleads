@@ -396,8 +396,11 @@ authority over the co-linked container.
   from mutable roster rows or product roles on the organization principal.
 - Principal policy bundles fetched by the app are verified before caching and
   make the receiving workflow fail hard on validation failure. Transport-level
-  absence remains a recoverable cache miss, but hostile policy material does
-  not degrade to that availability path.
+  absence remains a recoverable cache miss, but hostile policy material does not
+  degrade to that availability path. A bundle that is saved is used again
+  [without a new check of its
+  signatures](../developer/principals/principal-history-recovery.md#using-a-saved-history-again),
+  except in sync.
 - Principal member envelopes must match the active direct signed projection.
 - Group membership and access shrink rotate affected KEKs atomically; stale
   group-grant references and organization successors with stale references are
