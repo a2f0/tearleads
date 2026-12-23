@@ -1,5 +1,8 @@
 import type { DocumentRow } from "@tearleads/client-sdk";
-import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import type {
+  RowWriter,
+  RowWriterResolver,
+} from "../../stores/documents/useDocumentRowWriters";
 import type { RowDetailField } from "./DocumentRowDetail";
 
 export type ReadTrackerRowCell = (
@@ -81,14 +84,30 @@ export function trackerDetailFields<Row extends TrackerRow>(
   return fields.map(({ field, label, value }) => ({
     label,
     value: value(row),
-    writerUserId: resolveRowWriter?.(row.fieldEditors[field] ?? null) ?? null,
+    writerUserId: resolveTrackerCellWriter(
+      row.fieldEditors[field] ?? null,
+      resolveRowWriter,
+    ),
   }));
 }
 
+/**
+ * Who wrote a row. The name in the row itself is only a claim, so it is never
+ * shown on its own, also not where nothing resolves writers.
+ */
 export function resolveTrackerRowWriter(
   peer: string | null,
-  fallback: string,
+  claimedUserId: string,
   resolveRowWriter?: RowWriterResolver | undefined,
-): string {
-  return resolveRowWriter?.(peer) ?? fallback;
+): RowWriter {
+  return resolveRowWriter?.(peer, claimedUserId) ?? { status: "unknown" };
+}
+
+/** The proven writer of one cell, or null. */
+export function resolveTrackerCellWriter(
+  peer: string | null,
+  resolveRowWriter?: RowWriterResolver | undefined,
+): string | null {
+  const writer = resolveRowWriter?.(peer);
+  return writer?.status === "proven" ? writer.userId : null;
 }

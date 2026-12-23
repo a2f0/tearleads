@@ -14,7 +14,9 @@ import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngin
 /**
  * Projects Rust `"contacts"` slice summaries into {@link ContactEntry} rows
  * matching the legacy SQLite contact projection shape, preserving per-document
- * `rows`, `avatar`, and sync flags hydrated by open contact document stores.
+ * `rows`, `avatar`, and `serverCopy` hydrated by open contact document stores.
+ * The slice can know an id before or after the open document does, so its
+ * `documentId` says nothing about those rows.
  */
 export function mapEngineContactsToEntries(
   contacts: EngineSliceStateMap["contacts"]["contacts"],
@@ -39,7 +41,9 @@ export function mapEngineContactsToEntries(
       lastName: contact.lastName.trim(),
       nickname: contact.nickname.trim(),
       ...(hydrated?.rows !== undefined ? { rows: hydrated.rows } : {}),
-      ...(hydrated?.syncing !== undefined ? { syncing: hydrated.syncing } : {}),
+      ...(hydrated?.serverCopy !== undefined
+        ? { serverCopy: hydrated.serverCopy }
+        : {}),
       userId: contact.userId,
     };
   });

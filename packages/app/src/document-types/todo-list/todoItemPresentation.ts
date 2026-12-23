@@ -9,6 +9,7 @@ import {
   todoRepeatLabel,
 } from "@tearleads/app-domain/document-types/todo-list/todoRecurrence";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import { resolveTrackerCellWriter } from "../shared/trackerRows";
 import type { TodoItem } from "./todoItems";
 
 export type TodoChipKind =
@@ -144,7 +145,10 @@ function completionLine(
   const when = formatLocalTimestamp(at);
   if (when.length === 0) return null;
   // The verified writer of the completion cell, never a stored name.
-  const writer = labels.resolveRowWriter(editorPeer ?? null);
+  const writer = resolveTrackerCellWriter(
+    editorPeer ?? null,
+    labels.resolveRowWriter,
+  );
   return writer
     ? `${verb} ${when} by ${labels.labelFor(writer)}`
     : `${verb} ${when}`;

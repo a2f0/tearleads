@@ -406,7 +406,9 @@ test("Explorer resolves address attribution from signed uploader segments", asyn
   const dialog = within(view.getByRole("dialog"));
   await waitFor(() => expect(dialog.getByText("set by uploader")).toBeTruthy());
   expect(dialog.getByText(/2026-01-01 10:00 by uploader/)).toBeTruthy();
-  expect(dialog.getByText("2026-01-02 10:00")).toBeTruthy();
+  expect(
+    dialog.getByText("2026-01-02 10:00, writer not verified"),
+  ).toBeTruthy();
   expect(dialog.queryByText(/untrusted/)).toBeNull();
   expect(dialog.getAllByText("set by uploader")).toHaveLength(1);
   expect(dialog.getAllByText("Unknown")).toHaveLength(6);

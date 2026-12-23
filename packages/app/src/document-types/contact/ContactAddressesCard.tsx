@@ -6,6 +6,10 @@ import {
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { DocumentRowDetailOverlay } from "../shared/DocumentRowDetail";
 import {
+  resolveTrackerCellWriter,
+  resolveTrackerRowWriter,
+} from "../shared/trackerRows";
+import {
   CONTACT_ADDRESS_FIELD_DESCRIPTORS,
   readContactAddressFields,
 } from "./contactAddressModel";
@@ -69,12 +73,23 @@ export function ContactAddressesDetails(props: {
       fields={CONTACT_ADDRESS_FIELD_DESCRIPTORS.map(({ key, label }) => ({
         label,
         value: row.fields[key] ?? "",
-        writerUserId: resolveRowWriter?.(row.fieldEditors[key] ?? null) ?? null,
+        writerUserId: resolveTrackerCellWriter(
+          row.fieldEditors[key] ?? null,
+          resolveRowWriter,
+        ),
       }))}
       createdAt={row.createdAt}
-      createdBy={resolveRowWriter?.(row.createdByPeer) ?? ""}
+      createdBy={resolveTrackerRowWriter(
+        row.createdByPeer,
+        row.createdBy,
+        resolveRowWriter,
+      )}
       updatedAt={row.updatedAt}
-      updatedBy={resolveRowWriter?.(row.updatedByPeer) ?? ""}
+      updatedBy={resolveTrackerRowWriter(
+        row.updatedByPeer,
+        row.updatedBy,
+        resolveRowWriter,
+      )}
       currentAuthorId={props.currentAuthorId}
       showFieldValues={false}
       onClose={props.onClose}
