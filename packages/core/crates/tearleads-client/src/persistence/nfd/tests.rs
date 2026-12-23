@@ -2,7 +2,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::canonical_combining_class;
 
 use super::classes::combining_class;
-use super::{STEPS, decompose_char, decompose_text};
+use super::{STEP_COUNT, STEPS, decompose_char, decompose_text};
 
 /// Marks of several classes, two of one class, and one of class zero, which
 /// ends a run of marks.
@@ -41,7 +41,7 @@ fn the_tables_follow_the_unicode_version_of_the_crate() {
 
 #[test]
 fn the_steps_are_sorted() {
-    assert_eq!(STEPS.len(), 2_081);
+    assert_eq!(STEPS.len(), STEP_COUNT);
     assert!(STEPS.is_sorted_by(|left, right| left.0 < right.0));
 }
 

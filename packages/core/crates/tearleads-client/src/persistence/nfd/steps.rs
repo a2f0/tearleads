@@ -4,6 +4,10 @@
 /// decomposition in the run and, after a bar, the mark of each: `\0` for
 /// none. The compatibility ideographs have no marks. The rows span short gaps,
 /// where a character stands for itself.
+///
+/// Marks, and letters that would combine with their neighbour in a row, are
+/// escaped and must stay so: an editor that saves composed text would merge the
+/// literals, and the row would mean something else.
 #[rustfmt::skip]
 pub(super) const RUNS: &[(char, &str)] = &[
     ('\u{c0}', "AAAAAAÆCEEEEIIIIÐNOOOOO\u{d7}ØUUUUYÞßaaaaaaæceeeeiiiiðnooooo\u{f7}øuuuuyþyAaAaAaCcCc\
@@ -221,7 +225,7 @@ pub(super) const RUNS: &[(char, &str)] = &[
     ('\u{11938}', "\u{11935}|\u{11930}"),
     ('\u{16121}', "\u{1611e}\u{1611e}\u{1611e}\u{16129}\u{1611e}\u{16121}\u{16122}\u{16121}|\
          \u{1611e}\u{16129}\u{1611f}\u{1611f}\u{16120}\u{1611f}\u{1611f}\u{16120}"),
-    ('\u{16d68}', "𖵧𖵣𖵩|𖵨𖵧"),
+    ('\u{16d68}', "\u{16d67}\u{16d63}\u{16d69}|\u{16d67}\u{16d67}\u{16d67}"),
     ('\u{1d15e}', "\u{1d157}\u{1d158}\u{1d15f}\u{1d15f}\u{1d15f}\u{1d15f}\u{1d15f}|\
          \u{1d165}\u{1d165}\u{1d16e}\u{1d16f}\u{1d170}\u{1d171}\u{1d172}"),
     ('\u{1d1bb}', "\u{1d1b9}\u{1d1ba}\u{1d1bb}\u{1d1bc}\u{1d1bb}\u{1d1bc}|\

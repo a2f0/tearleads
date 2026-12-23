@@ -30,10 +30,13 @@ const HANGUL_VOWELS: u32 = 21;
 /// The number of trailing consonants, counting "none".
 const HANGUL_TRAILS: u32 = 28;
 
+/// How many characters have a step in [`STEPS`].
+const STEP_COUNT: usize = 2_081;
+
 /// The first step of every decomposition but the Hangul ones, sorted: the
 /// character, its first part, and the mark after it or [`EMPTY`].
 static STEPS: LazyLock<Vec<(char, char, char)>> = LazyLock::new(|| {
-    let mut steps = Vec::new();
+    let mut steps = Vec::with_capacity(STEP_COUNT);
     for &(start, run) in RUNS {
         let (firsts, marks) = run.split_once('|').unwrap_or((run, ""));
         let marks = marks.chars().chain(core::iter::repeat(EMPTY));

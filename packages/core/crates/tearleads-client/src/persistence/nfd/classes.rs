@@ -2,10 +2,14 @@
 
 const LENGTH_SHIFT: u32 = 8;
 const FIRST_SHIFT: u32 = 15;
+/// The first character whose class is not zero.
+const FIRST_MARK: u32 = 0x0300;
 
 /// Packs a run of characters of one class: 17 bits hold the first one, 7 bits
 /// how many follow it, and 8 bits the class.
 const fn run(first: u32, last: u32, class: u32) -> u32 {
+    assert!(first <= last && last < 1 << (u32::BITS - FIRST_SHIFT));
+    assert!(last - first < 1 << (FIRST_SHIFT - LENGTH_SHIFT) && class < 1 << LENGTH_SHIFT);
     first << FIRST_SHIFT | (last - first) << LENGTH_SHIFT | class
 }
 
@@ -157,6 +161,9 @@ const RUNS: &[u32] = &[
 /// The canonical combining class of `ch`.
 pub(super) fn combining_class(ch: char) -> u32 {
     let code = u32::from(ch);
+    if code < FIRST_MARK {
+        return 0;
+    }
     let after = RUNS.partition_point(|&run| run >> FIRST_SHIFT <= code);
     let Some(&run) = after.checked_sub(1).and_then(|row| RUNS.get(row)) else {
         return 0;
