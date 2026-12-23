@@ -95,9 +95,23 @@ function activityApp(
   return app;
 }
 
+/** A session store that keeps what is written to it. */
+function recordedWrites() {
+  const stored: string[] = [];
+  const replace: LiveSessionStore["replaceKeepTtl"] = async (
+    _key,
+    _expected,
+    value,
+  ) => {
+    stored.push(value);
+    return true;
+  };
+  return { replace, stored };
+}
+
 test("records user activity when the session's activity advances", async () => {
   const recorded: { lastActiveAt: number; userId: string }[] = [];
-  const stored: string[] = [];
+  const { replace, stored } = recordedWrites();
   const before = Date.now();
   const response = await activityApp(
     storedSessionJson(0),
@@ -105,10 +119,7 @@ test("records user activity when the session's activity advances", async () => {
       recorded.push(input);
       return standing(false);
     },
-    async (_key, _expected, value) => {
-      stored.push(value);
-      return true;
-    },
+    replace,
   ).request("/", authorized);
 
   expect(response.status).toBe(200);
@@ -180,17 +191,14 @@ test("issuing a session records the login as user activity", async () => {
 
 test("the throttled activity path refuses a suspended user's session", async () => {
   const checked: string[] = [];
-  const stored: string[] = [];
+  const { replace, stored } = recordedWrites();
   const response = await activityApp(
     storedSessionJson(0),
     async ({ userId }) => {
       checked.push(userId);
       return standing(true);
     },
-    async (_key, _expected, value) => {
-      stored.push(value);
-      return true;
-    },
+    replace,
   ).request("/", authorized);
 
   expect(response.status).toBe(401);
@@ -204,14 +212,11 @@ test("the throttled activity path refuses a suspended user's session", async () 
 });
 
 test("the throttled activity path renews an unverified session whose two-factor requirements changed", async () => {
-  const stored: string[] = [];
+  const { replace, stored } = recordedWrites();
   const response = await activityApp(
     storedSessionJson(0),
     async () => standing(false, [ORGANIZATION_ID]),
-    async (_key, _expected, value) => {
-      stored.push(value);
-      return true;
-    },
+    replace,
   ).request("/", authorized);
 
   expect(response.status).toBe(401);

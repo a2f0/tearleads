@@ -169,19 +169,7 @@ function mountRouters(
   billingReturnOrigins: readonly string[],
   publicOrigin: string | null,
 ): void {
-  routeApp.route(
-    "/",
-    createAuthRouter({
-      publicOrigin,
-      destroySession: deps.destroySession,
-      destroyUserSession: deps.destroyUserSession,
-      listUserSessions: deps.listUserSessions,
-      requireAuth: deps.requireAuth,
-      runtime: deps.runtime,
-      tieSessionToDevice: deps.tieSessionToDevice,
-      updateSessionTwoFactorStanding: deps.updateSessionTwoFactorStanding,
-    }),
-  );
+  routeApp.route("/", createAuthRouter({ ...deps, publicOrigin }));
   routeApp.route(
     "/",
     createContainersRouter({

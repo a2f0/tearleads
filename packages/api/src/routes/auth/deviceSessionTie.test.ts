@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { userDevices } from "@tearleads/api-shared/schema";
 import { generateUserDeviceKeys } from "@tearleads/crypto";
@@ -23,6 +23,7 @@ import {
 import { registeredDeviceChain } from "../../../test/helpers/userDeviceChain";
 import { updateLiveSession } from "../../middleware/liveSessionUpdate";
 import { sessionKey } from "../../middleware/session";
+import { createRouteApp } from "../../routeApp";
 
 const answer = (user: TestUser, challenge: string) =>
   answerChallenge(challenge, user.fingerprint, user.signing.signingPrivateKey);
@@ -132,6 +133,58 @@ test("a device that asked to be paired is not the one that approves it", async (
   expect(await sessionDevice(token)).toBe(401);
 });
 
+test("a session whose tie failed names no device and ends with a removal", async () => {
+  const { chain, user } = await registeredInstall();
+  const tablet = generateUserDeviceKeys();
+  const token = await rootSignIn(user);
+  const enrolled = await chain.apply({ add: [tablet] });
+  const consoleError = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const app = createRouteApp({
+      tieSessionToDevice: async () => {
+        throw new Error("session store unavailable");
+      },
+    });
+    const stored = await commitUserDeviceState(enrolled.bundle, token, app);
+    expect(stored.status).toBe(200);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+  } finally {
+    consoleError.mockRestore();
+  }
+  expect(await sessionDevice(token)).toBeNull();
+  // The answer was lost as well, so the install sends it again.
+  expect((await commitUserDeviceState(enrolled.bundle, token)).status).toBe(
+    200,
+  );
+  expect(await sessionDevice(token)).toBeNull();
+
+  const removed = await chain.apply({ remove: [tablet], signer: user.device });
+  expect((await commitUserDeviceState(removed.bundle, user.token)).status).toBe(
+    200,
+  );
+  expect(await sessionDevice(token)).toBe(401);
+});
+
+test("a pairing request under a foreign device id changes nothing", async () => {
+  const { chain, user } = await registeredInstall();
+  const [tablet, stranger] = [
+    generateUserDeviceKeys(),
+    generateUserDeviceKeys(),
+  ];
+  const { body } = buildPairingRequest({
+    ...stranger,
+    deviceId: tablet.deviceId,
+  });
+  expect((await createPairingRequest(body)).status).toBe(200);
+
+  const token = await rootSignIn(user);
+  const enrolled = await chain.apply({ add: [tablet] });
+  expect((await commitUserDeviceState(enrolled.bundle, token)).status).toBe(
+    200,
+  );
+  expect(await sessionDevice(token)).toBe(tablet.deviceId);
+});
+
 test("only an enrollment ties a root session to a device", async () => {
   const { chain, user } = await registeredInstall();
   const token = await rootSignIn(user);
@@ -211,4 +264,24 @@ test("a removal that missed the session ends it within a minute", async () => {
     lastActiveAt: session.lastActiveAt - 60_000,
   }));
   expect(await sessionDevice(user.token)).toBe(401);
+});
+
+test("nobody gets a device by sending its enrollment again", async () => {
+  const { chain, user } = await registeredInstall();
+  const [tablet, own] = [generateUserDeviceKeys(), await rootSignIn(user)];
+  const enrolled = await chain.apply({ add: [tablet] });
+  expect((await commitUserDeviceState(enrolled.bundle, own)).status).toBe(200);
+  expect(await sessionDevice(own)).toBe(tablet.deviceId);
+
+  // The chain and the keys that a session may read are enough to rebuild it.
+  const other = await rootSignIn(user);
+  expect((await commitUserDeviceState(enrolled.bundle, other)).status).toBe(
+    200,
+  );
+  expect(await sessionDevice(other)).toBeNull();
+
+  const removed = await chain.apply({ remove: [user.device], signer: tablet });
+  expect((await commitUserDeviceState(removed.bundle, own)).status).toBe(200);
+  expect(await sessionDevice(other)).toBe(401);
+  expect(await sessionDevice(own)).toBe(tablet.deviceId);
 });

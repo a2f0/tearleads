@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Hono } from "hono";
 import { get, replaceKeepTtl } from "../adapters/keyValueStore";
 import { parseSessionData } from "../validators/session";
@@ -88,6 +88,62 @@ test("a session keeps the two-factor standing that it got meanwhile", async () =
   }
 });
 
+/** Sends all requests at once, and counts what they write and log. */
+async function requestBurst(token: string, addresses: readonly string[]) {
+  const consoleError = spyOn(console, "error").mockImplementation(() => {});
+  let writes = 0;
+  const app = new Hono<SessionEnv>();
+  app.use(
+    "*",
+    createRequireAuth(get, async (...entry) => {
+      const replaced = await replaceKeepTtl(...entry);
+      if (replaced) writes += 1;
+      return replaced;
+    }),
+  );
+  app.get("/", (context) => context.json({ ok: true }));
+  try {
+    const answers = await Promise.all(
+      addresses.map((directClientIp) =>
+        app.request(
+          "/",
+          { headers: { Authorization: `Bearer ${token}` } },
+          { directClientIp },
+        ),
+      ),
+    );
+    expect(answers.map(({ status }) => status)).toEqual(
+      addresses.map(() => 200),
+    );
+    return { errors: consoleError.mock.calls.length, writes };
+  } finally {
+    consoleError.mockRestore();
+  }
+}
+
+test("a burst of requests after a pause stores the activity once", async () => {
+  const token = await openSession();
+  await updateLiveSession(sessionKey(token), (session) => ({
+    ...session,
+    lastActiveAt: session.lastActiveAt - 60_000,
+  }));
+  const before = await storedSession(token);
+  const burst = await requestBurst(token, Array(20).fill("192.0.2.1"));
+  expect(burst).toEqual({ errors: 0, writes: 1 });
+  const { ipAddresses, lastActiveAt } = await storedSession(token);
+  expect(lastActiveAt).toBeGreaterThan(before.lastActiveAt);
+  expect(ipAddresses).toEqual(["192.0.2.1"]);
+});
+
+test("a burst of requests from many addresses keeps each of them", async () => {
+  const token = await openSession();
+  const addresses = Array.from({ length: 20 }, (_, n) => `198.51.100.${n}`);
+  const burst = await requestBurst(token, addresses);
+  expect(burst).toEqual({ errors: 0, writes: 20 });
+  const { ipAddresses } = await storedSession(token);
+  expect([...ipAddresses].sort()).toEqual(["192.0.2.1", ...addresses].sort());
+});
+
 test("an update gives up on a session that changes every time", async () => {
   const token = await openSession();
   const raw = await get(sessionKey(token));
@@ -105,5 +161,21 @@ test("an update gives up on a session that changes every time", async () => {
     },
   );
   await expect(update).rejects.toThrow("changed during every attempt");
-  expect(rounds).toBe(5);
+  expect(rounds).toBe(32);
+});
+
+test("an activity update that comes late does not turn the time back", async () => {
+  const token = await openSession();
+  const { lastActiveAt } = await storedSession(token);
+  const later = lastActiveAt + 30_000;
+  await requestDuring(token, () =>
+    updateLiveSession(sessionKey(token), (session) => ({
+      ...session,
+      lastActiveAt: later,
+    })),
+  );
+  expect(await storedSession(token)).toMatchObject({
+    ipAddresses: ["192.0.2.1", "192.0.2.2"],
+    lastActiveAt: later,
+  });
 });

@@ -17,7 +17,8 @@ export function withSessionActivity(
   return {
     ...session,
     ipAddresses: nextIpAddresses,
-    lastActiveAt,
+    // A request that was slow to get here does not turn the time back.
+    lastActiveAt: Math.max(session.lastActiveAt, lastActiveAt),
     lastActiveIp: ipAddress ?? session.lastActiveIp,
   };
 }
@@ -51,7 +52,12 @@ export async function persistSessionActivity(input: {
   try {
     await updateLiveSession(
       key,
-      (session) => withSessionActivity(session, ipAddress, lastActiveAt),
+      // Requests often come in bursts. One of them stores the activity, which
+      // leaves the others from its address with nothing to add.
+      (session) =>
+        shouldUpdateSessionActivity(session, ipAddress, lastActiveAt)
+          ? withSessionActivity(session, ipAddress, lastActiveAt)
+          : null,
       read,
       store,
     );

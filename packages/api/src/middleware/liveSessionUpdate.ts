@@ -11,8 +11,11 @@ export interface LiveSessionStore {
   ) => Promise<boolean>;
 }
 
-/** A round is lost only to another change of the same session. */
-const MAX_ROUNDS = 5;
+/**
+ * A round is lost only to another change of the same session, so this is how
+ * many changes at the same time can get past one update.
+ */
+const MAX_ROUNDS = 32;
 
 /**
  * Rewrites one live session and keeps its expiry. `change` gets the session as

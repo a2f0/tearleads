@@ -189,8 +189,13 @@ export async function createDevicePairing(
     DEVICE_PAIRING_TTL_SECONDS,
   );
 
+  // Named by the key that signed the request, so nobody can say it of another
+  // device.
+  const signingKeyFingerprint = await toFingerprint(
+    base64ToBytes(input.signingPublicKey),
+  );
   await runtime.keyValueStore.set(
-    `${DEVICE_KEY_PREFIX}${input.deviceId}`,
+    `${DEVICE_KEY_PREFIX}${signingKeyFingerprint}`,
     pairingId,
     DEVICE_PAIRING_TTL_SECONDS + DEVICE_PAIRING_COMPLETED_GRACE_SECONDS,
   );
@@ -199,14 +204,14 @@ export async function createDevicePairing(
 }
 
 /**
- * Whether the device lately asked to be paired, so that another device adds it.
- * An install that enrolls itself never asks.
+ * Whether the device with this signing key lately asked to be paired, so that
+ * another device adds it. An install that enrolls itself never asks.
  */
 export async function isPairingDevice(
   runtime: ApiServiceRuntime,
-  deviceId: string,
+  signingKeyFingerprint: string,
 ): Promise<boolean> {
-  const key = `${DEVICE_KEY_PREFIX}${deviceId}`;
+  const key = `${DEVICE_KEY_PREFIX}${signingKeyFingerprint}`;
   return (await runtime.keyValueStore.get(key)) !== null;
 }
 

@@ -1,8 +1,5 @@
-import {
-  generateUserDeviceKeys,
-  signDevicePairingRequest,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { generateUserDeviceKeys } from "@tearleads/crypto";
+import { signedDevicePairingFields } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { routeApp } from "../../src/routeApp";
 
 /** What a new device sends to be paired. */
@@ -10,27 +7,9 @@ export function buildPairingRequest(
   device = generateUserDeviceKeys(),
   sealedDescriptor: string | null = null,
 ) {
-  const signingPublicKey = bytesToBase64(
-    device.signingKeyPair.signingPublicKey,
-  );
-  const encapsulationPublicKey = bytesToBase64(
-    device.encapsulationKeyPair.publicKey,
-  );
-  const selfSignature = signDevicePairingRequest({
-    deviceId: device.deviceId,
-    signingPrivateKey: device.signingKeyPair.signingPrivateKey,
-    signingPublicKey: device.signingKeyPair.signingPublicKey,
-    encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-  });
   return {
     device,
-    body: {
-      deviceId: device.deviceId,
-      encapsulationPublicKey,
-      sealedDescriptor,
-      selfSignature,
-      signingPublicKey,
-    },
+    body: { ...signedDevicePairingFields(device), sealedDescriptor },
   };
 }
 

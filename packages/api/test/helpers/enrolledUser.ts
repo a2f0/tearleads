@@ -2,7 +2,6 @@ import {
   generateUserDeviceKeys,
   verifyUserDeviceStateBundle,
 } from "@tearleads/crypto";
-import { UserDeviceChainFixture } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
 import { registerUser } from "../../src/services/auth/registration";
 import {
@@ -13,6 +12,7 @@ import {
   createRegistrationRequest,
   createServiceTestRuntime,
 } from "./serviceRuntime";
+import { deviceChainOf } from "./userDeviceChain";
 
 /** A registered user whose chain holds two devices. */
 export async function enrolledUser() {
@@ -20,15 +20,8 @@ export async function enrolledUser() {
   const user = createTestUser();
   const registrationRequest = await createRegistrationRequest(user);
   const { userId } = await registerUser(runtime, registrationRequest);
-  const chain = new UserDeviceChainFixture({
-    identity: {
-      userId,
-      rootSigningPublicKey: user.signing.signingPublicKey,
-      rootRecoveryPublicKey: user.kem.publicKey,
-    },
-    rootRecoveryKeyPair: user.kem,
-    rootSigningKeyPair: user.signing,
-  });
+  user.userId = userId;
+  const chain = deviceChainOf(user);
   const verifiedGenesis = await verifyUserDeviceStateBundle({
     identity: chain.identity,
     progress: null,

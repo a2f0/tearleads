@@ -6,6 +6,7 @@ import type {
 import {
   type KeyingVerificationCode,
   normalizeUserDeviceStateBundle,
+  type UserDeviceChainDevice,
   type UserDeviceChainProgress,
   type UserDeviceStateBundle,
   verifyUserDeviceStateBundle,
@@ -25,14 +26,15 @@ import {
 
 /**
  * A committed state: the new head, the devices that state removed, whether it
- * gave the user a new key, and the device that enrolled itself with it.
+ * gave the user a new key, and the device that the sender enrolled itself as.
  */
 export interface UserDeviceStateCommit {
   /**
    * An install enrolls itself with the root key. A device signs for the one it
-   * pairs, so that one is not the sender.
+   * pairs, so that one is not the sender. Null for a state that was stored
+   * before: every session of the user can read it and send it again.
    */
-  readonly enrolledDeviceId: string | null;
+  readonly enrolledDevice: UserDeviceChainDevice | null;
   readonly head: UserDeviceChainHead;
   readonly opensKeyEpoch: boolean;
   readonly removedDeviceIds: readonly string[];
@@ -97,26 +99,29 @@ function headOf(progress: UserDeviceChainProgress): UserDeviceChainHead {
 }
 
 /** The one device in `devices`, or null if several could be meant. */
-export function soleDeviceId(
-  devices: readonly { readonly deviceId: string }[],
-): string | null {
-  return devices.length === 1 ? (devices[0]?.deviceId ?? null) : null;
+export function soleDevice(
+  devices: readonly UserDeviceChainDevice[],
+): UserDeviceChainDevice | null {
+  return devices.length === 1 ? (devices[0] ?? null) : null;
+}
+
+/** The install that enrolled itself with `bundle`, the new head. */
+function enrolledDevice(
+  { devices, head }: UserDeviceChainProgress,
+  bundle: UserDeviceStateBundle,
+): UserDeviceChainDevice | null {
+  if (bundle.link.state.signerKind !== "root") return null;
+  return soleDevice(
+    devices.filter((device) => device.addedVersion === head.version),
+  );
 }
 
 /** What `bundle` did, now that its state is the head of `progress`. */
 function committed(
   progress: UserDeviceChainProgress,
   bundle: UserDeviceStateBundle,
-): UserDeviceStateCommit {
+): Omit<UserDeviceStateCommit, "enrolledDevice"> {
   return {
-    enrolledDeviceId:
-      bundle.link.state.signerKind === "root"
-        ? soleDeviceId(
-            progress.devices.filter(
-              (device) => device.addedVersion === progress.head.version,
-            ),
-          )
-        : null,
     head: headOf(progress),
     opensKeyEpoch: bundle.link.userEncryptionPublicKey !== null,
     removedDeviceIds: progress.devices
@@ -187,7 +192,7 @@ async function commitInTransaction(
   if (progress && (await isStoredHead(tx, progress, bundle))) {
     // A retry sweeps again: the first attempt may have stored the state and
     // failed before ending the removed devices' sessions.
-    return committed(progress, bundle);
+    return { ...committed(progress, bundle), enrolledDevice: null };
   }
   const verified = await verifyUserDeviceStateBundle({
     identity,
@@ -217,7 +222,10 @@ async function commitInTransaction(
     link: bundle.link,
     verified: verified.value,
   });
-  return committed(next, bundle);
+  return {
+    ...committed(next, bundle),
+    enrolledDevice: enrolledDevice(next, bundle),
+  };
 }
 
 /**

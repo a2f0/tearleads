@@ -27,7 +27,7 @@ import {
   toOrganizationProvisioningError,
 } from "../organizations/provisionOrganizationError";
 import { validateOrganizationProvisioningInput } from "../organizations/provisionOrganizationValidation";
-import { soleDeviceId } from "./userDevices/commit";
+import { soleDevice } from "./userDevices/commit";
 import {
   insertUserDeviceState,
   lockSigningKeyClaims,
@@ -245,7 +245,8 @@ export async function runRegistrationWorkflow(
       });
     });
     return {
-      enrolledDeviceId: soleDeviceId(verifiedGenesis.value.progress.devices),
+      enrolledDeviceId:
+        soleDevice(verifiedGenesis.value.progress.devices)?.deviceId ?? null,
       userId: input.userId,
       ...provisioned,
       commitCheckpoint: await readRegistrationCommitCheckpoint(db),

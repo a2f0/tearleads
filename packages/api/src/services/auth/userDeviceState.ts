@@ -9,6 +9,7 @@ import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailu
 import type { TieSessionToDevice } from "../../middleware/sessionDevice";
 import {
   runCommitUserDeviceStateWorkflow,
+  type UserDeviceStateCommit,
   UserDeviceStateNotFoundError,
 } from "../../workflows/auth/userDevices/commit";
 import {
@@ -139,21 +140,27 @@ interface UserDeviceStateCaller {
 
 /**
  * Ties the session that sent a state to the device that it enrolled itself as.
- * Sessions are stored elsewhere, so this follows the commit, and a retry repeats
- * it. If the device is removed in between, the check of the session's standing
- * refuses it. Earlier web apps approve a device with the root key, too; that one
- * asked to be paired, and is not the sender.
+ * The state is stored by then, so a failure is reported and not answered: the
+ * session names no device, and so it ends with the next removal. Earlier web
+ * apps approve a device with the root key, too; that one asked to be paired,
+ * and is not the sender.
  */
 async function tieToEnrolledDevice(
   runtime: ApiServiceRuntime,
   sessions: UserDeviceSessionStore,
   caller: UserDeviceStateCaller,
-  deviceId: string | null,
+  device: UserDeviceStateCommit["enrolledDevice"],
 ): Promise<void> {
-  if (deviceId === null || caller.sessionDeviceId !== null) return;
-  if (await isPairingDevice(runtime, deviceId)) return;
+  if (!device || caller.sessionDeviceId !== null) return;
+  const { deviceId, signingKeyFingerprint } = device;
   const { sessionToken } = caller;
-  await sessions.tieSessionToDevice({ deviceId, sessionToken });
+  try {
+    if (await isPairingDevice(runtime, signingKeyFingerprint)) return;
+    await sessions.tieSessionToDevice({ deviceId, sessionToken });
+  } catch (error) {
+    console.error("Failed to tie a session to its device:", error);
+    reportBackgroundFailure(error);
+  }
 }
 
 /**
@@ -171,9 +178,9 @@ export async function commitUserDeviceState(
   request: CommitUserDeviceStateRequest,
 ): Promise<CommitUserDeviceStateResponse> {
   await enforceCommitRateLimit(runtime, caller, request);
-  const { enrolledDeviceId, head, opensKeyEpoch, removedDeviceIds } =
+  const { enrolledDevice, head, opensKeyEpoch, removedDeviceIds } =
     await runCommitUserDeviceStateWorkflow(runtime.db, caller.userId, request);
-  await tieToEnrolledDevice(runtime, sessions, caller, enrolledDeviceId);
+  await tieToEnrolledDevice(runtime, sessions, caller, enrolledDevice);
   if (removedDeviceIds.length > 0) {
     const removed = new Set(removedDeviceIds);
     const open = await sessions.listUserSessions({

@@ -86,11 +86,9 @@ export async function commitDeviceChange(
   return { stateHash, version: authored.progress.head.version };
 }
 
-/** The chain that `user`'s registration started, ready for its next state. */
-export async function registeredDeviceChain(
-  user: TestActor,
-): Promise<UserDeviceChainFixture> {
-  const chain = new UserDeviceChainFixture({
+/** An empty chain of `user`, authored locally with the user's root keys. */
+export function deviceChainOf(user: TestActor): UserDeviceChainFixture {
+  return new UserDeviceChainFixture({
     identity: {
       userId: user.userId,
       rootSigningPublicKey: user.signing.signingPublicKey,
@@ -99,6 +97,13 @@ export async function registeredDeviceChain(
     rootRecoveryKeyPair: user.kem,
     rootSigningKeyPair: user.signing,
   });
+}
+
+/** The chain that `user`'s registration started, ready for its next state. */
+export async function registeredDeviceChain(
+  user: TestActor,
+): Promise<UserDeviceChainFixture> {
+  const chain = deviceChainOf(user);
   const served = (await (
     await fetchUserDeviceChain(user.userId, user.token)
   ).json()) as { links: UserDeviceStateLink[] };

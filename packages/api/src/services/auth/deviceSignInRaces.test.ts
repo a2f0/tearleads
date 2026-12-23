@@ -3,7 +3,6 @@ import { db } from "@tearleads/api-shared/postgres";
 import { userDevices } from "@tearleads/api-shared/schema";
 import {
   authChallengeSigningBytes,
-  generateUserDeviceKeys,
   sign,
   toFingerprint,
 } from "@tearleads/crypto";
@@ -105,38 +104,6 @@ test("a retried removal sweeps the removed device's sessions again", async () =>
   );
   expect(retried.head).toMatchObject({ userId, version: 3 });
   expect(destroyed).toEqual(["phone-session", "root-session"]);
-});
-
-test("a retried enrollment ties the session that the first try did not", async () => {
-  const { caller, chain, runtime } = await enrolledUser();
-  const tablet = generateUserDeviceKeys();
-  const enrollment = await chain.apply({ add: [tablet] });
-  const tied: unknown[] = [];
-  const commit = (failing: boolean, sessionDeviceId: string | null) =>
-    commitUserDeviceState(
-      runtime,
-      {
-        destroyUserSession: async () => true,
-        listUserSessions: async () => [],
-        tieSessionToDevice: async (tie) => {
-          if (failing) throw new Error("session store unavailable");
-          tied.push(tie);
-          return true;
-        },
-      },
-      { ...caller, sessionDeviceId },
-      enrollment.bundle,
-    );
-
-  // The state is stored, then the tie fails: the caller sees an error.
-  await expect(commit(true, null)).rejects.toThrow("session store unavailable");
-  await commit(false, null);
-  const tie = { deviceId: tablet.deviceId, sessionToken: caller.sessionToken };
-  expect(tied).toEqual([tie]);
-
-  // A session that has its device already is left alone.
-  await commit(false, tablet.deviceId);
-  expect(tied).toEqual([tie]);
 });
 
 function removeDevice(userId: string, deviceId: string) {
