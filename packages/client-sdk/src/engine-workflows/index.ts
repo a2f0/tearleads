@@ -13,7 +13,6 @@ export {
   dispatchEngineLoginWorkflow,
   type EngineLoginKeyResolution,
   ensureRootLoginDeviceEnrolled,
-  renewSessionViaEngine,
   resolveEngineLoginKey,
 } from "./auth/engineAuthLoginHelpers";
 export {
@@ -83,6 +82,7 @@ export {
   runRustEngineSeedPhraseRecovery,
   startEngineDevicePairing,
 } from "./auth/enginePairingAndDevices";
+export { renewSessionViaEngine } from "./auth/engineRenewalSignIn";
 export { bindEngineSessionRenewal } from "./auth/engineSessionRenewal";
 export { bindEngineSessionRoot } from "./auth/engineSessionRoot";
 export {

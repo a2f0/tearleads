@@ -105,6 +105,7 @@ export function mapEngineSessionToDocumentSnapshot(
     effectiveAccessLevel,
     fieldValidationIssues:
       session.fieldValidationIssues.map(mapValidationIssue),
+    hasPendingLocalWrites: session.hasPendingLocalWrites,
     icon: session.icon,
     ready: true,
     ...(session.relinkedElsewhere ? { relinkedElsewhere: true as const } : {}),

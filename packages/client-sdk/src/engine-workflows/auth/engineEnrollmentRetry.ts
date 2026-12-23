@@ -2,13 +2,14 @@ import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm"
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
+import { runEngineRemoteAuthWorkflow } from "../engineRemoteWorkflow";
 import {
-  readNonEmptyString,
-  readRecordField,
-  runEngineRemoteAuthWorkflow,
-} from "../engineRemoteWorkflow";
+  endRemovedDeviceSession,
+  readEnrollmentOutcome,
+} from "./engineAuthLoginHelpers";
 import {
   buildRootKeysFromIdentity,
+  clearEngineSessionAuth,
   ensureAuthenticatedEngineSyncSession,
 } from "./engineAuthSessionHelpers";
 import {
@@ -66,36 +67,48 @@ function matchesLiveSession(
 
 function checkStoredEnrollment(
   enrollment: EngineDeviceEnrollmentSummary | null,
-  client: EngineClient,
   target: DeferredEnrollmentTarget,
 ): "enrolled" | "removed" | null {
-  if (!enrollment) return null;
-  if (enrollment.status === "removed") {
-    clearDeferredEnrollmentNeeded(client, target.userId);
-    return "removed";
-  }
-  if (
-    enrollment.status === "enrolled" &&
+  if (enrollment?.status === "removed") return "removed";
+  return enrollment?.status === "enrolled" &&
     isEnrollmentCurrentForHead(
       enrollment,
       target.serverHeadHash,
       target.serverHeadVersion,
     )
-  ) {
-    clearDeferredEnrollmentNeeded(client, target.userId);
-    return "enrolled";
-  }
-  return null;
+    ? "enrolled"
+    : null;
 }
 
-async function executeEnrollmentRetryAttempt(input: {
+interface EnrollmentRetryInput {
   readonly apiBaseUrl: string;
   readonly apiOrigin: string;
   readonly client: EngineClient;
   readonly signal: AbortSignal;
   readonly target: DeferredEnrollmentTarget;
   readonly tearleads: Tearleads;
-}): Promise<EnrollmentRetryOutcome> {
+}
+
+/** Ends the retries, and the session too if this install's device was removed. */
+async function finishEnrollment(
+  input: EnrollmentRetryInput,
+  outcome: "enrolled" | "removed",
+): Promise<void> {
+  const { apiBaseUrl, client, target, tearleads } = input;
+  const sameSignIn = tearleads.session.captureSignIn();
+  clearDeferredEnrollmentNeeded(client, target.userId);
+  if (outcome === "enrolled") return;
+  await endRemovedDeviceSession(client, tearleads, apiBaseUrl);
+  if (sameSignIn()) {
+    clearEngineSessionAuth(tearleads.session, {
+      signInRefusal: "device_removed",
+    });
+  }
+}
+
+async function executeEnrollmentRetryAttempt(
+  input: EnrollmentRetryInput,
+): Promise<EnrollmentRetryOutcome> {
   const { apiBaseUrl, apiOrigin, client, signal, target, tearleads } = input;
   const isCurrent = () =>
     !signal.aborted && matchesLiveSession(target, apiOrigin, tearleads);
@@ -108,31 +121,31 @@ async function executeEnrollmentRetryAttempt(input: {
       userId: target.userId,
     });
     if (!isCurrent()) return "superseded";
-    if (existing.kind === "deviceEnrollment") {
-      const settled = checkStoredEnrollment(
-        existing.enrollment,
+    let outcome =
+      existing.kind === "deviceEnrollment"
+        ? checkStoredEnrollment(existing.enrollment, target)
+        : null;
+    if (!outcome) {
+      await ensureAuthenticatedEngineSyncSession(
         client,
-        target,
+        apiBaseUrl,
+        tearleads,
+        signal,
       );
-      if (settled) return settled;
+      if (!isCurrent()) return "superseded";
+      const data = await runEngineRemoteAuthWorkflow(
+        client,
+        { operation: "enrollDevice", rootKeys, userId: target.userId },
+        { signal },
+      );
+      if (!isCurrent()) {
+        clearDeferredEnrollmentNeeded(client, target.userId);
+        return "superseded";
+      }
+      outcome = readEnrollmentOutcome(data);
     }
-    await ensureAuthenticatedEngineSyncSession(
-      client,
-      apiBaseUrl,
-      tearleads,
-      signal,
-    );
-    if (!isCurrent()) return "superseded";
-    const data = await runEngineRemoteAuthWorkflow(
-      client,
-      { operation: "enrollDevice", rootKeys, userId: target.userId },
-      { signal },
-    );
-    clearDeferredEnrollmentNeeded(client, target.userId);
-    if (!isCurrent()) return "superseded";
-    return readNonEmptyString(readRecordField(data, "outcome")) === "removed"
-      ? "removed"
-      : "enrolled";
+    await finishEnrollment(input, outcome);
+    return outcome;
   } catch (error: unknown) {
     if (!isCurrent()) return "superseded";
     if (isRetryableEnrollmentError(error)) {

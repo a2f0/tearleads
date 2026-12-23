@@ -8,7 +8,7 @@ import type {
 } from "../../client/session/engineShellSession";
 import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { renewSessionViaEngine } from "./engineAuthLoginHelpers";
+import { renewSessionViaEngine } from "./engineRenewalSignIn";
 import {
   bindEngineSessionRenewal,
   buildRenewedSessionContext,

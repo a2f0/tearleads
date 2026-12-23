@@ -35,6 +35,12 @@ test("a second-factor refusal keeps the prompt through the next attempt", () => 
   );
 });
 
+test("a removed device ends the attempt without a message of its own", () => {
+  expect(run([ASKED, { type: "started" }, { type: "device-removed" }])).toEqual(
+    INITIAL_AUTHENTICATE_ACTION_STATE,
+  );
+});
+
 test("an ordinary failure keeps a prompt that was showing", () => {
   expect(
     run([ASKED, { type: "started" }, { message: "Offline", type: "failed" }]),

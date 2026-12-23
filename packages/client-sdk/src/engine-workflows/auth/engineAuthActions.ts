@@ -5,7 +5,6 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { LegalTermsOutdatedError } from "../../workflows/registration/legalTermsOutdatedError";
 import {
-  EngineRemoteWorkflowError,
   generateEngineClaimToken,
   isPlainRecord,
   readNonEmptyString,
@@ -16,8 +15,9 @@ import type { ProvisionedSystemContainerSpec } from "../org/defaultProvisionedSy
 import { DEFAULT_PROVISIONED_SYSTEM_CONTAINERS } from "../org/defaultProvisionedSystemContainers";
 import {
   dispatchEngineLoginWorkflow,
-  ensureRootLoginDeviceEnrolled,
   resolveEngineLoginKey,
+  settleEngineSignIn,
+  signInRefusalOf,
 } from "./engineAuthLoginHelpers";
 import {
   applyAuthenticatedEngineSession,
@@ -58,22 +58,23 @@ async function finalizeEngineLogin(
   client: EngineClient,
   tearleads: Tearleads,
   apiBaseUrl: string,
-  signingFingerprint: string | null,
-  data: Readonly<Record<string, unknown>>,
+  signedIn: Readonly<Record<string, unknown>>,
   isRootMode: boolean,
   isCurrent: () => boolean,
 ): Promise<boolean> {
+  let data = signedIn;
   if (isRootMode || tearleads.identity.signingKeyPair !== null) {
-    await ensureRootLoginDeviceEnrolled({
+    const settled = await settleEngineSignIn({
       apiBaseUrl,
       client,
       data,
-      signingFingerprint,
+      identitySnapshot: tearleads.identity.snapshot,
+      isCurrent,
       tearleads,
-    }).catch((error: unknown) => {
-      tearleads.logError("Failed to enroll device after engine login", error);
     });
     if (!isCurrent()) return false;
+    if (!settled.ok) return failEngineLogin(tearleads, true);
+    data = settled.data;
   }
   const applied = applyAuthenticatedEngineSession(tearleads, data);
   const resolvedUserId = readNonEmptyString(readRecordField(data, "userId"));
@@ -146,10 +147,10 @@ export async function loginViaEngine(
     if (!isCurrent()) {
       return false;
     }
-    const removed =
-      error instanceof EngineRemoteWorkflowError &&
-      error.errorCode === "device_removed";
-    return failEngineLogin(tearleads, removed);
+    return failEngineLogin(
+      tearleads,
+      signInRefusalOf(error, keyResolution.mode) !== null,
+    );
   }
   if (!isCurrent()) {
     return false;
@@ -161,7 +162,6 @@ export async function loginViaEngine(
     client,
     tearleads,
     apiBaseUrl,
-    signingFingerprint,
     data,
     keyResolution.mode === "root",
     isCurrent,

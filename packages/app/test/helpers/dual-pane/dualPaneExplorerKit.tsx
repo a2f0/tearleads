@@ -195,15 +195,13 @@ export async function createNoteWithAttachment(
   await selectContainerAndWaitForItemTable(pane, containerName);
 }
 
-export async function createNoteInContainer(
+/** Writes a note, and leaves it to the pane when it sends it. */
+export async function writeNoteInContainer(
   pane: HTMLElement,
   containerName: string,
   title: string,
 ) {
   await selectContainerAndWaitForItemTable(pane, containerName);
-  // Mark the request log before creating the note: the create POST can land
-  // before the editor opens, and a mark taken after it would never see it.
-  const requestStartIndex = listProxiedApiRequests().length;
   await createExplorerNote(pane);
 
   const editor = await within(pane).findByRole("textbox", {
@@ -214,6 +212,17 @@ export async function createNoteInContainer(
       target: { value: title },
     });
   });
+}
+
+export async function createNoteInContainer(
+  pane: HTMLElement,
+  containerName: string,
+  title: string,
+) {
+  // Mark the request log before creating the note: the create POST can land
+  // before the editor opens, and a mark taken after it would never see it.
+  const requestStartIndex = listProxiedApiRequests().length;
+  await writeNoteInContainer(pane, containerName, title);
 
   await waitForCondition(
     () =>

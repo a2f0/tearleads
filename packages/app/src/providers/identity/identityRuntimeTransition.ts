@@ -1,8 +1,7 @@
 import type { Tearleads } from "@tearleads/client-sdk";
 
-/** Detach auth and events before publishing a different signing identity. */
-function clearSessionForIdentityTransition(tearleads: Tearleads): void {
-  tearleads.events.clear();
+/** Forgets everything that the session holds about the identity that it was for. */
+export function resetSessionOfIdentity(tearleads: Tearleads): void {
   tearleads.session.setContext({
     authToken: null,
     containerId: null,
@@ -11,6 +10,9 @@ function clearSessionForIdentityTransition(tearleads: Tearleads): void {
     isRoot: false,
     localRoot: null,
     organizationId: null,
+    pendingInitialSignIn: false,
+    // The next identity's device was not removed.
+    signInRefusal: null,
     // The remembered device was for the old identity's account.
     twoFactorDeviceToken: null,
     userId: null,
@@ -20,5 +22,6 @@ function clearSessionForIdentityTransition(tearleads: Tearleads): void {
 /** Stop identity-scoped work and detach the old session before changing keys. */
 export function prepareForIdentityTransition(tearleads: Tearleads): void {
   tearleads.dispose();
-  clearSessionForIdentityTransition(tearleads);
+  tearleads.events.clear();
+  resetSessionOfIdentity(tearleads);
 }

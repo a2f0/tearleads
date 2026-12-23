@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { versionOf } from "../../../test/helpers/attributionReads";
 import {
   type AttributionReadState,
   currentAttributionResult,
+  followAttributionRead,
   hasAttributionReadSettled,
   heldAttributionResult,
   transitionAttributionRead,
@@ -9,9 +11,70 @@ import {
 
 const scopeA = {};
 const scopeB = {};
-function request(scope: object, documentId = "doc") {
-  return { documentId, scope };
+function request(
+  scope: object,
+  documentId = "doc",
+  version: string | null = null,
+) {
+  return { documentId, scope, version };
 }
+
+const SCOPE = { documentId: "doc-1" };
+const EARLIER = versionOf(["7", 5], ["9", 2]);
+const LATER = versionOf(["7", 6], ["9", 2]);
+const loadingAt = (version: string | null): AttributionReadState<string> => ({
+  prior: { kind: "first" },
+  request: request(SCOPE, "doc-1", version),
+  status: "loading",
+});
+const readyAt = (version: string | null): AttributionReadState<string> => ({
+  request: request(SCOPE, "doc-1", version),
+  result: "a",
+  status: "ready",
+});
+const failedAt = (version: string | null): AttributionReadState<string> => ({
+  previous: null,
+  request: request(SCOPE, "doc-1", version),
+  status: "unavailable",
+});
+
+test.each([
+  { need: EARLIER, state: loadingAt(EARLIER) },
+  { need: EARLIER, state: readyAt(EARLIER) },
+  { need: EARLIER, state: failedAt(EARLIER) },
+  { need: versionOf(["9", 2], ["7", 5]), state: readyAt(EARLIER) },
+  { need: null, state: loadingAt(EARLIER) },
+  { need: null, state: readyAt(EARLIER) },
+  { need: null, state: loadingAt(null) },
+  { need: null, state: readyAt(null) },
+  { need: null, state: failedAt(null) },
+])("a reader stays at a request that answers: %o", ({ need, state }) => {
+  if (state.status === "idle") throw new Error("Nothing is requested");
+  expect(followAttributionRead(state, SCOPE, need)).toBe(state.request);
+});
+
+test.each([
+  { need: EARLIER, state: { status: "idle" } as const },
+  { need: null, state: { status: "idle" } as const },
+  { need: LATER, state: readyAt(EARLIER) },
+  { need: LATER, state: loadingAt(EARLIER) },
+  { need: EARLIER, state: readyAt(null) },
+  { need: versionOf(), state: readyAt(null) },
+  // A failed read is tried again once the document changes.
+  { need: null, state: failedAt(EARLIER) },
+])("a reader needs another request than that of %o", ({ need, state }) => {
+  expect(followAttributionRead(state, SCOPE, need)).toEqual(
+    request(SCOPE, "doc-1", need),
+  );
+});
+
+test("a reader needs a new request in another scope, and none without one", () => {
+  const other = { documentId: "doc-2" };
+  expect(followAttributionRead(readyAt(EARLIER), other, EARLIER)).toEqual(
+    request(other, "doc-2", EARLIER),
+  );
+  expect(followAttributionRead(readyAt(EARLIER), null, EARLIER)).toBeNull();
+});
 
 // Exhaustive transition matrix and 8-row refresh table live in
 // `cargo test -p tearleads-viewmodels` (`slices/tests_documents.rs`).
@@ -57,10 +120,23 @@ test("attributionReadMachine adapter forwards request/result payloads and preser
 
   // Failed from first load yields unavailable(null); failed from refreshing holds previous.
   expect(
-    transitionAttributionRead(loading, { request: first, type: "failed" }),
+    transitionAttributionRead(loading, {
+      request: first,
+      keepsPrevious: true,
+      type: "failed",
+    }),
   ).toEqual({ previous: null, request: first, status: "unavailable" });
+  // Unless the failure says that it does not count any more.
+  expect(
+    transitionAttributionRead(refreshing, {
+      keepsPrevious: false,
+      request: refresh,
+      type: "failed",
+    }),
+  ).toEqual({ previous: null, request: refresh, status: "unavailable" });
   const unavailableWithPrior = transitionAttributionRead(refreshing, {
     request: refresh,
+    keepsPrevious: true,
     type: "failed",
   });
   expect(unavailableWithPrior).toEqual({

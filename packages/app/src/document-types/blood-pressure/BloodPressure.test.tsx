@@ -6,7 +6,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { rowWritersByPeer } from "../../../test/helpers/rowWriters";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
+import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { BloodPressureFields } from "./BloodPressure";
 import type { BloodPressureQuickReading } from "./BloodPressureQuickAdd";
 import type { BloodPressureReadingRow } from "./bloodPressureReadings";
@@ -75,15 +77,10 @@ const attributedReading = makeReading({
   },
 });
 
-const attributedResolver = (peer: string | null): string | null => {
-  if (peer === "9") {
-    return "user-bob";
-  }
-  if (peer === "7") {
-    return "user-alice";
-  }
-  return null;
-};
+const attributedResolver = rowWritersByPeer({
+  "7": "user-alice",
+  "9": "user-bob",
+});
 function renderBloodPressureFields(params?: {
   currentAuthorId?: string | null;
   editingReadingId?: string | null;
@@ -96,7 +93,7 @@ function renderBloodPressureFields(params?: {
   onUpdateReading?: (id: string, field: string, value: string) => void;
   readings?: BloodPressureReadingRow[];
   ready?: boolean;
-  resolveRowWriter?: (updatedByPeer: string | null) => string | null;
+  resolveRowWriter?: RowWriterResolver;
   trackerName?: string;
 }) {
   return render(

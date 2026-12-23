@@ -37,9 +37,12 @@ test("returns a challenge for a known fingerprint", async () => {
   expect(challenge.length).toBe(64);
 });
 
+// Installed clients take exactly this answer to a device key as "this device is no
+// longer registered". Another text would leave them signed out without a reason.
 test("returns 404 for an unknown fingerprint", async () => {
   const res = await requestChallenge("0".repeat(64));
   expect(res.status).toBe(404);
+  expect(await res.json()).toEqual({ error: "Unknown fingerprint" });
 });
 
 test("rejects malformed challenge requests through the shared schema", async () => {

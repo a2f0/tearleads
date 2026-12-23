@@ -1,3 +1,7 @@
+import type { RowWriter } from "../../stores/documents/useDocumentRowWriters";
+
+const UNPROVEN_WRITER_NOTE = "writer not verified";
+
 // The bare writer token for an attribution: "you" when the writer is the local
 // signer, a shortened id for anyone else, or null when there is no writer (an
 // unresolved peer, or a row/cell written unauthenticated).
@@ -12,13 +16,14 @@ export function formatWriterLabel(
   return author === currentAuthorId ? "you" : shortAuthorId(author);
 }
 
-// "<time> by <who>" — or just "<time>" when the writer is unknown — or null when
-// there is no timestamp. The verb ("Updated"/"Created") is supplied by the
+// "<time> by <who>" for a proven writer, just "<time>" while the writer is not
+// known, or "<time>" and a note when it is certain that nothing proves one. Null
+// when there is no timestamp. The verb ("Updated"/"Created") is supplied by the
 // caller (or the surrounding label), so this stays reusable.
 export function formatRowByline(params: {
   currentAuthorId: string | null;
   at: string;
-  by: string;
+  by: RowWriter;
 }): string | null {
   const when = params.at.trim();
   if (when.length === 0) {
@@ -27,8 +32,16 @@ export function formatRowByline(params: {
 
   // Trim the ISO timestamp to minute precision, e.g. "2026-07-16 08:30".
   const readableWhen = when.replace("T", " ").slice(0, 16);
-  const who = formatWriterLabel(params.by, params.currentAuthorId);
-  return who === null ? readableWhen : `${readableWhen} by ${who}`;
+  switch (params.by.status) {
+    case "proven": {
+      const who = formatWriterLabel(params.by.userId, params.currentAuthorId);
+      return who === null ? readableWhen : `${readableWhen} by ${who}`;
+    }
+    case "unknown":
+      return readableWhen;
+    case "unproven":
+      return `${readableWhen}, ${UNPROVEN_WRITER_NOTE}`;
+  }
 }
 
 // Render a row's "who last edited this, and when" line from its stored
@@ -37,7 +50,7 @@ export function formatRowByline(params: {
 export function formatRowAttribution(params: {
   currentAuthorId: string | null;
   updatedAt: string;
-  updatedBy: string;
+  updatedBy: RowWriter;
 }): string | null {
   const byline = formatRowByline({
     at: params.updatedAt,

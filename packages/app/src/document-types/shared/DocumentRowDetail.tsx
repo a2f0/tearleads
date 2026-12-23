@@ -6,6 +6,7 @@ import {
   MiniAppKeyValueList,
   MiniAppKeyValueRow,
 } from "../../components/mini-app/MiniAppTable";
+import type { RowWriter } from "../../stores/documents/useDocumentRowWriters";
 import { formatRowByline, formatWriterLabel } from "./rowAttribution";
 import "./DocumentRowDetail.css";
 
@@ -59,9 +60,9 @@ export function DocumentRowDetailOverlay(params: {
   title: string;
   fields: ReadonlyArray<RowDetailField>;
   createdAt: string;
-  createdBy: string;
+  createdBy: RowWriter;
   updatedAt: string;
-  updatedBy: string;
+  updatedBy: RowWriter;
   currentAuthorId: string | null;
   showFieldValues?: boolean;
   onClose: () => void;

@@ -2,6 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { TODO_ITEM_FIELDS } from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
 import { compareOrderKeys } from "@tearleads/app-domain/document-types/todo-list/todoOrder";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { rowWritersByPeer } from "../../../test/helpers/rowWriters";
 import * as LogProvider from "../../providers/logging/LogProvider";
 import * as DocumentsProvider from "../../stores/documents/DocumentsProvider";
 import * as RowWriters from "../../stores/documents/useDocumentRowWriters";
@@ -36,8 +37,8 @@ function install(
         updateRowFields,
       }) as unknown as ReturnType<typeof DocumentsProvider.useDocument>,
   );
-  spyOn(RowWriters, "useDocumentRowWriters").mockImplementation(
-    () => () => null,
+  spyOn(RowWriters, "useDocumentRowWriters").mockReturnValue(
+    rowWritersByPeer({}),
   );
   spyOn(LogProvider, "useLog").mockImplementation(
     () => ({ logError }) as unknown as ReturnType<typeof LogProvider.useLog>,

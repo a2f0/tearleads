@@ -1,0 +1,267 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  createEnrollmentTestEngine,
+  createRootShell,
+  ENROLLMENT_API_BASE_URL,
+  ENROLLMENT_USER_ID,
+} from "../../../test/helpers/client/enrollmentTestEngine";
+import type { SessionContext } from "../../client";
+import { loginViaEngine } from "./engineAuthActions";
+
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+/** An install with the root key, and an engine that answers it as told. */
+async function install(
+  ...engineInput: Parameters<typeof createEnrollmentTestEngine>
+) {
+  const engine = createEnrollmentTestEngine(...engineInput);
+  const tearleads = await createRootShell({ engine: engine.client });
+  cleanups.push(() => tearleads.dispose());
+  return {
+    engine,
+    signIn: (options?: Parameters<typeof loginViaEngine>[3]) =>
+      loginViaEngine(
+        engine.client,
+        tearleads,
+        ENROLLMENT_API_BASE_URL,
+        options,
+      ),
+    tearleads,
+  };
+}
+
+/** An install whose own device key gets this refusal after the root key signed in. */
+function installWithRefusedDevice(
+  error: string,
+  errorCode: string,
+  status: number,
+) {
+  return install([{ kind: "enrolled" }], {
+    onSignIn: (count) =>
+      count === 2 ? { error, errorCode, kind: "error", status } : null,
+    storedStatus: "pending",
+  });
+}
+
+/** The session that the server is about to refuse. */
+const STALE_SESSION: SessionContext = {
+  authToken: "tok-stale",
+  isAuthenticated: true,
+  userId: ENROLLMENT_USER_ID,
+};
+
+/** One with a state of the list takes the place of a removed device. */
+describe("a sign-in with an enrollment that got no answer", () => {
+  test("finishes it and goes on as that device", async () => {
+    const { engine, signIn, tearleads } = await install(
+      [{ kind: "enrolled" }],
+      { storedStatus: "pending" },
+    );
+    expect(await signIn()).toBe(true);
+    expect(engine.enrollmentStatus).toBe("enrolled");
+    // The server knows whose session it is only from the device's own key.
+    expect(engine.signInKeys).toEqual(["root", "device"]);
+    expect(tearleads.session.authToken).toBe("tok-2");
+
+    expect(await signIn()).toBe(true);
+    expect(engine.signInKeys).toEqual(["root", "device", "device"]);
+    expect(engine.enrollCalls).toBe(1);
+    expect(engine.logoutCalls).toBe(0);
+  });
+
+  test("keeps the session if the device cannot sign in yet", async () => {
+    const { engine, signIn, tearleads } = await installWithRefusedDevice(
+      "A second factor is needed",
+      "two_factor_required",
+      401,
+    );
+    expect(await signIn()).toBe(true);
+    expect(engine.signInKeys).toEqual(["root", "device"]);
+    expect(tearleads.session.authToken).toBe("tok-1");
+    expect(engine.logoutCalls).toBe(0);
+  });
+
+  test("asks for the second factor only once", async () => {
+    const { engine, signIn, tearleads } = await install(
+      [{ kind: "enrolled" }],
+      {
+        onSignIn: (count) =>
+          count === 1 ? { twoFactorDeviceToken: "trusted" } : null,
+        storedStatus: "pending",
+      },
+    );
+    const twoFactor = {
+      code: "123456",
+      method: "totp",
+      rememberDevice: true,
+    } as const;
+    expect(await signIn({ twoFactor })).toBe(true);
+    expect(engine.signInTrusts).toEqual([undefined, "trusted"]);
+    expect(tearleads.session.snapshot).toMatchObject({
+      authToken: "tok-2",
+      twoFactorDeviceToken: "trusted",
+    });
+  });
+
+  test("is refused if the device was removed meanwhile", async () => {
+    const { engine, signIn, tearleads } = await install([{ kind: "removed" }], {
+      storedStatus: "pending",
+    });
+    for (const _ of [1, 2]) {
+      expect(await signIn()).toBe(false);
+      expect(tearleads.session.snapshot).toMatchObject({
+        authToken: null,
+        isAuthenticated: false,
+        signInRefusal: "device_removed",
+      });
+    }
+    expect(engine.signInKeys).toEqual(["root"]);
+    expect(engine.enrollCalls).toBe(1);
+    expect(engine.logoutCalls).toBe(1);
+  });
+
+  test("is refused if the device is removed before it signs in", async () => {
+    const { engine, signIn, tearleads } = await installWithRefusedDevice(
+      "Device removed",
+      "device_removed",
+      404,
+    );
+    expect(await signIn()).toBe(false);
+    expect(tearleads.session.snapshot.signInRefusal).toBe("device_removed");
+    expect(engine.signInKeys).toEqual(["root", "device"]);
+    expect(engine.logoutCalls).toBe(1);
+  });
+
+  test("is refused though the server cannot be told", async () => {
+    const answers = [
+      async () => ({
+        error: "network request failed: offline",
+        kind: "error" as const,
+      }),
+      () => new Promise<null>(() => {}),
+    ];
+    for (const onLogout of answers) {
+      const { engine, signIn, tearleads } = await install(
+        [{ kind: "removed" }],
+        { onLogout, storedStatus: "pending" },
+      );
+      expect(await signIn()).toBe(false);
+      expect(tearleads.session.authToken).toBeNull();
+      expect(tearleads.session.snapshot.signInRefusal).toBe("device_removed");
+      expect(engine.logoutCalls).toBe(1);
+    }
+  });
+});
+
+test("a sign-in that the user left neither opens nor ends a session", async () => {
+  for (const kind of ["enrolled", "removed"] as const) {
+    let leave = () => {};
+    const { engine, signIn, tearleads } = await install([{ kind }], {
+      onEnroll: async () => leave(),
+      storedStatus: "pending",
+    });
+    leave = () => tearleads.session.logout();
+    expect(await signIn()).toBe(false);
+    expect(engine.signInKeys).toEqual(["root"]);
+    expect(engine.logoutCalls).toBe(0);
+    expect(tearleads.session.snapshot.signInRefusal).toBeNull();
+  }
+});
+
+test("a first sign-in with the root key signs in once", async () => {
+  const { engine, signIn, tearleads } = await install([{ kind: "enrolled" }]);
+  expect(await signIn()).toBe(true);
+  expect(engine.enrollCalls).toBe(1);
+  expect(engine.signInKeys).toEqual(["root"]);
+  expect(tearleads.session.authToken).toBe("tok-1");
+});
+
+test("an install that lost its registration's challenge signs in as its device", async () => {
+  const { engine, signIn, tearleads } = await install([], {
+    onSignIn: (count) =>
+      count === 1
+        ? { error: "Invalid challenge", kind: "error", status: 401 }
+        : null,
+    storedStatus: "enrolled",
+  });
+  tearleads.session.setContext({
+    pendingInitialSignIn: true,
+    userId: ENROLLMENT_USER_ID,
+  });
+  expect(await signIn({ challengeHex: "aa".repeat(32) })).toBe(false);
+  expect(tearleads.session.snapshot.pendingInitialSignIn).toBe(true);
+
+  expect(await signIn()).toBe(true);
+  expect(engine.signInKeys).toEqual(["root", "device"]);
+  expect(engine.enrollCalls).toBe(0);
+});
+
+describe("a renewal with an enrollment that got no answer", () => {
+  test("goes on as that device", async () => {
+    const { engine, tearleads } = await install([{ kind: "enrolled" }], {
+      storedStatus: "pending",
+    });
+    tearleads.session.setContext(STALE_SESSION);
+    expect(await tearleads.session.renewExpired()).toBe(true);
+    expect(engine.signInKeys).toEqual(["root", "device"]);
+    expect(tearleads.session.authToken).toBe("tok-2");
+  });
+
+  test("is refused if the device was removed meanwhile", async () => {
+    const { engine, tearleads } = await install([{ kind: "removed" }], {
+      storedStatus: "pending",
+    });
+    tearleads.session.setContext(STALE_SESSION);
+    expect(await tearleads.session.renewExpired()).toBe(false);
+    expect(tearleads.session.snapshot).toMatchObject({
+      authToken: null,
+      isAuthenticated: false,
+      signInRefusal: "device_removed",
+    });
+    expect(engine.signInKeys).toEqual(["root"]);
+    expect(engine.logoutCalls).toBe(1);
+  });
+});
+
+describe("a sign-in key that the server refuses", () => {
+  const refusals = [
+    ["the API that does not know it", 404, "Unknown fingerprint", true],
+    ["a proxy without the API behind it", 404, "HTTP 404", false],
+    ["another route", 404, "User not found", false],
+    ["an API that is not ready", 503, "Unknown fingerprint", false],
+  ] as const;
+  for (const [name, status, error, removed] of refusals) {
+    test(`answered by ${name}`, async () => {
+      const { engine, signIn, tearleads } = await install([], {
+        onSignIn: () => ({ error, kind: "error", status }),
+        storedStatus: "enrolled",
+      });
+      expect(await signIn()).toBe(false);
+      expect(tearleads.session.deviceSignInRemoved).toBe(removed);
+
+      tearleads.session.setContext(STALE_SESSION);
+      expect(await tearleads.session.renewExpired()).toBe(false);
+      expect(tearleads.session.isAuthenticated).toBe(false);
+      expect(tearleads.session.deviceSignInRemoved).toBe(removed);
+      expect(engine.signInKeys).toEqual(["device", "device"]);
+      expect(engine.enrollCalls).toBe(0);
+    });
+  }
+
+  test("says nothing about a device if it is the root key", async () => {
+    const { engine, signIn, tearleads } = await install([], {
+      onSignIn: () => ({
+        error: "Unknown fingerprint",
+        kind: "error",
+        status: 404,
+      }),
+    });
+    expect(await signIn()).toBe(false);
+    expect(engine.signInKeys).toEqual(["root"]);
+    expect(tearleads.session.deviceSignInRemoved).toBe(false);
+  });
+});
