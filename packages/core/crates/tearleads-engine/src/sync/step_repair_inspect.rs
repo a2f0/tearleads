@@ -23,6 +23,11 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut target: Box<TargetRepairState>,
     ) -> Result<(), SyncError> {
+        let people = self.people_to_ask(deps, [&target.projection])?;
+        if !people.is_empty() {
+            self.read_next_person(people, RepairPhase::InspectTarget(target));
+            return Ok(());
+        }
         let groups = deps.exec.group_policies();
         let stale = match StaleLevels::of(deps.storage, &target.projection, groups) {
             Ok(stale) => stale,

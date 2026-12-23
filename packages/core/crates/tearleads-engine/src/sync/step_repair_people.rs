@@ -4,18 +4,21 @@
 use std::sync::Arc;
 
 use serde_json::Value;
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
+use super::executor_peer_warmup::record_refusal;
 use super::mutations::stale_levels::{container_id, path_states};
-use super::people_with_newer_keys::OwedFolderKey;
+use super::people_with_newer_keys::{AnnouncedKey, OwedFolderKey};
 use super::recipient_checkpoints::RecipientCheckpoints;
-use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::container_projection_is_current;
-use super::step_recipient_refresh::OutdatedRecipients;
+use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
 use super::step_repair_targets::RepairStepError;
+use super::verified_read::is_rollback_refusal;
 
 /// Who needs a folder to be read, or to get a new key.
 #[derive(Clone)]
@@ -107,6 +110,7 @@ impl RepairPhase {
             | Self::RefetchDocument { .. }
             | Self::RefetchFolder { .. }
             | Self::RefreshGroups { .. }
+            | Self::ReadPeople { .. }
             | Self::NextTarget
             | Self::InspectTarget(_)
             | Self::RefreshTarget { .. }
@@ -128,7 +132,82 @@ fn may_try_again(err: &SyncError) -> bool {
     !is_about_people && err.is_temporary()
 }
 
+fn read_person(person: &AnnouncedKey) -> RecipientRefreshStep {
+    let mut outdated = OutdatedRecipients::default();
+    outdated.add_person(&person.user_id, person.named_states.clone());
+    RecipientRefreshStep::new(outdated)
+}
+
 impl RepairDocumentAncestorsStep {
+    /// Whom to read before the folders of the verified `paths` are compared, without those
+    /// whom this repair has read.
+    pub(super) fn people_to_ask<'p, P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        paths: impl IntoIterator<Item = &'p Value>,
+    ) -> Result<Vec<AnnouncedKey>, SyncError> {
+        let mut people = deps.exec.people_to_read(deps.storage, paths)?;
+        people.retain(|person| !self.asked.contains(&person.user_id));
+        Ok(people)
+    }
+
+    /// Reads `people` and goes on with `then`. One at a time, so that nobody is left out
+    /// because of somebody else.
+    pub(super) fn read_next_person(&mut self, mut people: Vec<AnnouncedKey>, then: RepairPhase) {
+        let Some(person) = people.pop() else {
+            self.phase = then;
+            return;
+        };
+        let _ = self.asked.insert(person.user_id.clone());
+        self.rollback.query_sent();
+        self.phase = RepairPhase::ReadPeople {
+            refresh: read_person(&person),
+            person,
+            others: people,
+            then: Box::new(then),
+        };
+    }
+
+    /// Reads the devices of `person`. If that fails, their folders keep their keys, and the
+    /// next write asks again if it may succeed then.
+    pub(super) fn step_read_people<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        person: AnnouncedKey,
+        mut refresh: RecipientRefreshStep,
+        others: Vec<AnnouncedKey>,
+        then: RepairPhase,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match refresh.step(deps, incoming) {
+            Ok(SyncStepProgress::NeedHttp(request)) => {
+                self.phase = RepairPhase::ReadPeople {
+                    person,
+                    refresh,
+                    others,
+                    then: Box::new(then),
+                };
+                return Ok(Some(request));
+            }
+            Ok(SyncStepProgress::Done(())) => deps.exec.followed_directory.followed(person),
+            Err(err @ SyncError::SessionActorChanged { .. }) => return Err(err),
+            // Another operation has read them further meanwhile.
+            Err(err) if self.rollback.excuses(&err) => {}
+            Err(mut err) => {
+                // The read records every other refusal itself.
+                if is_rollback_refusal(&err) {
+                    err = record_refusal(deps, &person.user_id, err);
+                }
+                if !may_try_again(&err) {
+                    deps.exec.followed_directory.followed(person);
+                }
+            }
+        }
+        self.rollback.settle();
+        self.read_next_person(others, then);
+        Ok(None)
+    }
+
     /// The folders of `target` that can be given a key for people who replaced theirs, unless
     /// that was tried.
     fn owed_folders<P: StepPorts>(

@@ -47,8 +47,8 @@ pub(super) struct Server {
     next_document: RefCell<Option<(Value, &'static str)>>,
     /// The only people whom it says something of, and whether each has removed a device.
     people: Vec<(Rc<DeviceChainFixture>, bool)>,
-    /// Whether it says of everybody else that there is no such user.
-    knows_nobody: bool,
+    /// The status that it answers with when it is asked for anybody else.
+    others_fail: Option<u16>,
     /// Whether it takes the next folder key and answers with an error.
     loses_an_answer: Cell<bool>,
     /// Whether it answers folder queries with an error once it has taken a folder key.
@@ -67,7 +67,7 @@ impl Server {
             refused_rekey: None,
             next_document: RefCell::new(None),
             people: Vec::new(),
-            knows_nobody: false,
+            others_fail: None,
             loses_an_answer: Cell::new(false),
             leaves_after_a_rekey: false,
             has_rekeyed: Cell::new(false),
@@ -118,8 +118,13 @@ impl Server {
         Some(earlier.swap_remove(at))
     }
 
-    pub(super) fn knowing_nobody(mut self) -> Self {
-        self.knows_nobody = true;
+    /// Says of everybody else that there is no such user.
+    pub(super) fn knowing_nobody(self) -> Self {
+        self.failing_for_others(404)
+    }
+
+    pub(super) fn failing_for_others(mut self, status: u16) -> Self {
+        self.others_fail = Some(status);
         self
     }
 
@@ -244,8 +249,10 @@ impl Server {
         {
             return answer;
         }
-        if self.knows_nobody && req.url.contains("/auth/") {
-            return status_resp(404, &json!({ "error": "User not found" }));
+        if let Some(status) = self.others_fail
+            && req.url.contains("/auth/")
+        {
+            return status_resp(status, &json!({ "error": "User not found" }));
         }
         let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
         if req.url.ends_with("/containers/writer-projections/query") {

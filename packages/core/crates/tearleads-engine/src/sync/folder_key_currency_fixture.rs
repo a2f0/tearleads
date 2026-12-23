@@ -22,7 +22,8 @@ use crate::crdt::document_shape::{
     set_document_text,
 };
 use crate::crdt::{
-    create_document_with_peer_id, encode_base64, export_updates_since, import_update_slice,
+    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
+    import_update_slice,
 };
 use crate::sync::mutations::{build_container_parent_wrap, rebase_container_writer_projection};
 use crate::sync_container_query_helpers::share_container_at;
@@ -45,6 +46,7 @@ use super::super::executor_doc_ops::build_document_create_plan_with_id;
 use super::super::executor_doc_promote::PreparedPromoteAttempt;
 use super::super::hex_lower;
 use super::super::step_repair_stale_tests::lane_of;
+use super::super::tail_settlement::reconstruct_document_from_storage;
 use super::new_document::FolderForNewDocument;
 
 pub(super) const ROOT: &str = "ctr-root";
@@ -325,19 +327,18 @@ impl Removed {
         if let Some(id) = document_id {
             replace_document_container_links(db, id, &[folder], NOW).unwrap();
         }
-        let update = DocumentHistoryUpdate {
-            id: "local:upd-1".to_owned(),
-            app_kind: "documents".to_owned(),
-            local_id: NOTE.to_owned(),
-            update_data: encode_base64(&export_updates_since(&note, None).unwrap()),
-            created_at: NOW.to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id: "11111111-1111-4111-8111-111111111111".to_owned(),
-                partial: None,
-                rekey_count: 0,
-            },
-        };
-        append_history_updates(db, &[update]).unwrap();
+        queue_the_edit(db, 1, &export_updates_since(&note, None).unwrap());
+    }
+
+    /// Another edit of the note of [`Self::write_note`], which no server has seen. Whatever was
+    /// sent is part of the note's history by then, and is not sent again.
+    pub(super) fn edit_the_note(db: &mut NativeSqliteConnection, number: usize) {
+        let note = reconstruct_document_from_storage(db, "documents", NOTE, 101);
+        let note = note.unwrap().doc;
+        let before = encode_version_vector(&note);
+        set_document_text(&note, &format!("{SECRET}, {number}")).unwrap();
+        let edit = export_updates_since(&note, Some(&before)).unwrap();
+        queue_the_edit(db, number, &edit);
     }
 
     /// The edit of [`Self::write_note`] has been sent.
@@ -415,6 +416,23 @@ impl Removed {
         import_update_slice(&read, &opened).unwrap();
         Some(read_document_text(&read))
     }
+}
+
+/// An edit of `NOTE` waits to be sent.
+fn queue_the_edit(db: &mut NativeSqliteConnection, number: usize, edit: &[u8]) {
+    let update = DocumentHistoryUpdate {
+        id: format!("local:upd-{number}"),
+        app_kind: "documents".to_owned(),
+        local_id: NOTE.to_owned(),
+        update_data: encode_base64(edit),
+        created_at: NOW.to_owned(),
+        state: HistoryUpdateState::QueuedLocal {
+            update_id: format!("11111111-1111-4111-8111-{number:012}"),
+            partial: None,
+            rekey_count: 0,
+        },
+    };
+    append_history_updates(db, &[update]).unwrap();
 }
 
 /// `document` once its only folder is as it is in `folder`.

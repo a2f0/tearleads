@@ -42,6 +42,7 @@ fn dir_user(org_id: &str, user_id: &str, status: OrgDirectoryUserStatus) -> OrgD
         disabled_by_user_id: None,
         leave_request: None,
         two_factor_required: false,
+        user_key_epoch: None,
     }
 }
 
@@ -99,7 +100,7 @@ fn sample_groups(org_id: &str) -> Vec<OrgGroupRow> {
     ]
 }
 
-fn sample_read_model_snapshot(org_id: &str) -> ApplyOrgReadModelInput {
+pub(crate) fn sample_read_model_snapshot(org_id: &str) -> ApplyOrgReadModelInput {
     let state_v1 = OrgReadModelStateRow {
         organization_id: org_id.to_owned(),
         cursor: "cur-1".to_owned(),

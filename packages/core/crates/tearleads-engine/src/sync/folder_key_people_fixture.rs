@@ -159,13 +159,20 @@ impl Shared {
             self.case.attach_file()
         });
         self.case.run(exec, server, |l: &mut Lane<'_, '_>| {
-            (0..times).try_for_each(|_| match (write, &mut blobs) {
+            (1..=times).try_for_each(|number| match (write, &mut blobs) {
                 (Write::File, Some(blobs)) => match sync_the_file(l, blobs) {
                     // The server keeps the file, and its answer lacks this.
                     Err(SyncError::Protocol(why)) if why.contains("bind ack missing") => Ok(()),
+                    // It takes no file a second time.
+                    Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
                     other => other,
                 },
-                (Write::Edit, _) => sync_the_note(l),
+                (Write::Edit, _) => {
+                    if number > 1 {
+                        Removed::edit_the_note(l.db, number);
+                    }
+                    sync_the_note(l)
+                }
                 _ => match create_the_note(l, SUB) {
                     // The server keeps every new note, and answers with an error.
                     Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
@@ -195,6 +202,12 @@ impl Sent {
     /// How often `route` was asked.
     pub(super) fn count(&self, route: &str) -> usize {
         self.steps().iter().filter(|step| **step == route).count()
+    }
+
+    /// How many edits each sync has sent.
+    pub(super) fn edits(&self) -> Vec<usize> {
+        let sent = |body: &Value| body["outgoingUpdates"].as_array().map_or(0, Vec::len);
+        self.bodies("/sync").into_iter().map(sent).collect()
     }
 
     /// The write itself was sent, and nothing went wrong.

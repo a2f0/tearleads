@@ -130,10 +130,14 @@ has read until the look is finished, but drops it when the session ends or the
   folder, and knows of the member's new key, gives the folder one before it writes
   there
   ([`people_with_newer_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/people_with_newer_keys.rs)).
-  If that fails, it writes under the old key. After a temporary failure, such as
-  a busy server, it asks again with the next write. Otherwise it does once the
-  member has a newer key or the app was restarted. If the answer was lost, it
-  reads the folder again first, as the server may have taken the key.
+  The organization's directory tells it to look: if it names a newer key than the
+  folder does, the install reads that member's devices first, once for each
+  number. It hears of a change at once only while it is connected with that
+  organization open, and only if it has read this directory before.
+  If any of that fails, it writes under the old key. After a temporary failure,
+  such as a busy server, it asks again with the next write. Otherwise it does
+  once the member has a newer key or the app was restarted. If the answer was
+  lost, it reads the folder again first, as the server may have taken the key.
 - **Sharing again waits for the new key.** Sharing a folder with somebody who is
   in it already names their newest key in the folder's signed state. Afterwards
   no install could tell that a removed device opens the folder's key, so the

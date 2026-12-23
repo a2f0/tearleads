@@ -368,14 +368,14 @@ fn a_dropped_transaction_leaves_no_mark() {
 }
 
 #[test]
-fn a_repaired_database_still_opens_in_a_build_that_knows_schema_28() {
+fn a_repaired_database_still_opens_in_a_build_that_knows_schema_29() {
     let mut conn = unrepaired();
     store_renewed(&mut conn, "renewed", Some("folder-a"));
     assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     // A build refuses what its ledger does not know, and looks at nothing else.
     assert_eq!(
         migrate_local_schema(&mut conn, 3_000).unwrap(),
-        LocalSchemaState::Current { version: 28 }
+        LocalSchemaState::Current { version: 29 }
     );
 }
 

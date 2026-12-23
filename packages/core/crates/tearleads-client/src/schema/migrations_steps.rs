@@ -1,5 +1,5 @@
 //! SQL execution bodies for the canonical local SQLite schema migrations (v2
-//! through v28).
+//! through v29).
 //!
 //! Note: steps routed through `add_column_if_missing` and
 //! `drop_column_if_present` inspect `pragma_table_info` before issuing
@@ -19,7 +19,7 @@ const CALENDAR_ITEMS_COLUMNS: &str = "local_id, item_key, category, title, all_d
     end_date, end_time, time_zone, location, notes, repeat, repeat_interval, \
     repeat_until, exdates, row_id";
 
-/// Runs one canonical migration step by version number (`2..=28`).
+/// Runs one canonical migration step by version number (`2..=29`).
 pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
     storage: &mut S,
     version: u32,
@@ -87,6 +87,7 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
             "TEXT",
         ),
         28 => add_column_if_missing(storage, "documents", "create_target_container_ids", "TEXT"),
+        29 => add_column_if_missing(storage, DIRECTORY_USERS_TABLE, "user_key_epoch", "INTEGER"),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }

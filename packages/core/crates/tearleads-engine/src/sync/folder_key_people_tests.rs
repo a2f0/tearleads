@@ -15,6 +15,8 @@ use super::people_fixture::{
 use super::repair_tests::{create_the_note, sync_the_note};
 use super::server_fixture::Server;
 
+#[path = "folder_key_directory_tests.rs"]
+mod directory;
 #[path = "folder_key_people_race_tests.rs"]
 mod race;
 #[path = "folder_key_share_tests.rs"]

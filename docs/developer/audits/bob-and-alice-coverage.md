@@ -27,11 +27,10 @@ hooks. Four files run at a time, so they are not elapsed time.
   [#4060](https://github.com/a2f0/tearleads/issues/4060), which moves the
   remaining TypeScript organization, sign-in, and container signing workflows
   into `tearleads-engine`.
-- Both cuts in the `speed up` rows that were worth making are done: a shared API
-  for every file, and `shareAfterGroupShare`. What is left is in the
-  [shared costs](#leads-for-speeding-up-scenarios).
+- The cuts in the `speed up` rows that were worth making are done. What is left
+  is in the [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 108 test files: 101 scenarios, 6 harness tests, and
+There are 109 test files: 102 scenarios, 6 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
 The timings table has 61. Newer ones say `not timed` and are not
 counted.
@@ -49,11 +48,9 @@ counted.
 - `after Phase 4`: mostly device behavior around groups, sharing, revocation,
   key rotation, or folder moves. These files stay whole until then.
 
-The last rule is applied strictly. A file that shares a folder only as setup is
-still never `retire` or `needs sim feature`. Rows where sharing is only setup
-say so, because they are the first to look at again. `speed up` can still apply
-to a file about sharing, such as `shareAfterGroupShare`: only setup or
-repetition goes, and every assertion stays.
+A file that shares a folder only as setup is still never `retire` or
+`needs sim feature`. Its row says so. `speed up` can still apply
+to a file about sharing: only setup or repetition goes, and every assertion stays.
 
 The simulator checks no access and no signatures, so a server refusal is never
 counted as covered by it. Its other limits are in
@@ -119,6 +116,7 @@ check them before adding a simulator test for the same thing.
 | [`attachmentAccess`](../../../packages/bob-and-alice/src/scenarios/attachmentAccess.test.ts) | 33.1 | Attachment bytes, history, secrecy after a revoke, removal, and a bind that races an edit. | The `409 attachment_document_changed` from a real race, the device signature. | Live 04 and sim `attachment_upload_stale_stage_reuse_hydration_and_detach`, where the refusals are injected. Left out: revocation, the race, the signature. |
 | [`deviceRemovalKeyIsolation`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalKeyIsolation.test.ts) | 28.5 | After a removal, folders, Admins, and direct shares wrap to the new key only. A surviving device rotates groups the remover could not. | Ended sessions, refused sign-in, stored key wraps. | None. |
 | [`deviceRemovalDirectShare`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalDirectShare.test.ts) | not timed | A removed key opens nothing new. | Key wraps. | None. |
+| [`removedDeviceHeardOnline`](../../../packages/bob-and-alice/src/scenarios/removedDeviceHeardOnline.test.ts) | not timed | An online writer hears of a removal and renews the folder's key first. | The directory and its hint. | None. |
 | [`realtimeHints`](../../../packages/bob-and-alice/src/scenarios/realtimeHints.test.ts) | 27.0 | Acknowledgements name only readable folders. Hints stop after a move or revoke. Ending a session closes the socket. | All of it. | Live 03 sees a share hint and a document hint. Left out: which folders are acknowledged, hints that stop, the closed socket. Sim `a_hint_reaches_peers_that_cover_the_folder` and `a_revoked_folder_hints_nobody` test the simulator's server. |
 | [`devicePairing`](../../../packages/bob-and-alice/src/scenarios/devicePairing.test.ts) | 25.5 | Pairing without the recovery phrase, a third device paired by the second, removal, and recovery by phrase. | The pairing routes. | None. |
 | [`crossBoundaryMultiLink`](../../../packages/bob-and-alice/src/scenarios/crossBoundaryMultiLink.test.ts) | 25.4 | A member who sees one of two linked folders gets only public data about the other, and can still heal keys and attach. | The redaction. | None. |
@@ -244,8 +242,8 @@ No single test matches the whole file. Each assertion has its own:
 
 ## Simulator features that would help
 
-Only the first is needed by a `needs sim feature` row. The others would let the
-simulator take over device behavior from rows that now have another verdict.
+Only the first is needed by a `needs sim feature` row. The others would move
+device behavior of other rows to the simulator.
 
 | Feature | Files |
 | --- | --- |
@@ -258,5 +256,5 @@ simulator take over device behavior from rows that now have another verdict.
 
 ## Leads for speeding up scenarios
 
-See [bob-and-alice-speed-leads.md](bob-and-alice-speed-leads.md) for the harness
-speed-up notes and intentional waits.
+See the [speed-up notes](bob-and-alice-speed-leads.md) for the harness and
+intentional waits.

@@ -6,11 +6,16 @@
 //! that can give the folder a new key does so before it writes, and writes anyway if that
 //! fails.
 //!
+//! The directory of the organization says who has a newer key. The server signs none of that,
+//! so it is only a reason to read their devices, once for each number that it names.
+//!
 //! Sharing a folder with somebody who is in it already is different. It names their newest
 //! key, so afterwards nobody can tell that a removed device opens the folder's key. See
 //! [`check_named_key`].
 
 use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::org_read_model::load_directory_key_epochs;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::container::grants::container_access_level_rank;
 use tearleads_core::keying::enums::ContainerAccessLevel;
@@ -71,6 +76,25 @@ impl KeptFolderKeys {
     }
 }
 
+/// The key epoch that a directory named last for each person whom this device has read since.
+#[derive(Debug, Clone, Default)]
+pub(super) struct FollowedDirectory(NewerUserKeys);
+
+impl FollowedDirectory {
+    pub(super) fn followed(&mut self, person: AnnouncedKey) {
+        let _ = self.0.insert(person.user_id, person.key_epoch);
+    }
+}
+
+/// Somebody for whom a directory names a newer key than this device knows of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AnnouncedKey {
+    pub(super) user_id: String,
+    key_epoch: u32,
+    /// The states of their devices that the folders name.
+    pub(super) named_states: Vec<String>,
+}
+
 /// A folder that this user may give a new key, for people who have a newer one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OwedFolderKey {
@@ -78,22 +102,37 @@ pub(super) struct OwedFolderKey {
     pub(super) people: NewerUserKeys,
 }
 
+/// What a folder `state` names of the devices of each of its people.
+fn named_heads(state: &Value) -> impl Iterator<Item = &Value> {
+    let named = state.get("referencedUserDeviceHeads");
+    named.and_then(Value::as_array).into_iter().flatten()
+}
+
 /// The people of a folder `state`, and the epoch of the key that it names of each.
 fn named_keys(state: &Value) -> impl Iterator<Item = (&str, u64)> {
-    let named = state.get("referencedUserDeviceHeads");
-    let named = named.and_then(Value::as_array).into_iter().flatten();
-    named.filter_map(|head| {
+    named_heads(state).filter_map(|head| {
         let user_id = head.get("userId").and_then(Value::as_str)?;
         Some((user_id, head.get("userKeyEpoch").and_then(Value::as_u64)?))
     })
 }
 
-/// Compares the user keys that a verified folder `state` names with those in `known`.
-fn people_with_newer_keys(state: &Value, known: &StringMap<UserEncryptionTarget>) -> NewerUserKeys {
+/// Compares the user keys that a verified folder `state` names with the `newest` of each user.
+fn people_with_newer_keys(state: &Value, newest: impl Fn(&str) -> Option<u32>) -> NewerUserKeys {
     StringMap::from_pairs(named_keys(state).filter_map(|(user_id, wrapped_for)| {
-        let newest = known.get(user_id)?.user_key_epoch;
+        let newest = newest(user_id)?;
         (wrapped_for < u64::from(newest)).then(|| (user_id.to_owned(), newest))
     }))
+}
+
+/// The states of the devices of `user_id` that the folders of a verified `path` name.
+fn named_states(path: &Value, user_id: &str) -> Vec<String> {
+    let field =
+        |head: &Value, name: &str| head.get(name).and_then(Value::as_str).map(str::to_owned);
+    let heads = path_states(path).flat_map(named_heads);
+    let theirs = heads.filter(|head| field(head, "userId").as_deref() == Some(user_id));
+    theirs
+        .filter_map(|head| field(head, "userDeviceStateHash"))
+        .collect()
 }
 
 /// Whether a folder `state` names an older key of `user` than this one.
@@ -134,17 +173,42 @@ pub(super) fn check_named_key(
 }
 
 impl DefaultSyncLaneExecutor {
+    /// The epoch of the newest key of `user_id` that this device has verified.
+    fn verified_key_epoch(&self, user_id: &str) -> Option<u32> {
+        let target = self.user_targets().get(user_id)?;
+        Some(target.user_key_epoch)
+    }
+
     /// The folders of a verified `path`, root first, that this device can give a new key
     /// for people who replaced theirs. It leaves out those that it failed to give one.
     pub(super) fn folder_keys_owed_to_people(&self, path: &Value) -> Vec<OwedFolderKey> {
+        let target = path_states(path).last().and_then(container_id);
+        let target = target.unwrap_or_default();
+        self.folders_to_renew(path, |state| {
+            let people = people_with_newer_keys(state, |id| self.verified_key_epoch(id));
+            let is_kept = container_id(state)
+                .is_some_and(|id| self.kept_folder_keys.covers(target, id, &people));
+            if is_kept {
+                NewerUserKeys::new()
+            } else {
+                people
+            }
+        })
+    }
+
+    /// The folders of a verified `path`, root first, that have such `people` and that this
+    /// user may give a new key.
+    fn folders_to_renew(
+        &self,
+        path: &Value,
+        people: impl Fn(&Value) -> NewerUserKeys,
+    ) -> Vec<OwedFolderKey> {
         let levels = path.get("path").and_then(Value::as_array);
         let levels = levels.map_or(&[][..], Vec::as_slice);
         let user_id = &self.author().signer_user_id;
-        let target = path_states(path).last().and_then(container_id);
-        let target = target.unwrap_or_default();
         let mut owed = Vec::new();
         for (state, depth) in path_states(path).zip(1..) {
-            let people = people_with_newer_keys(state, self.user_targets());
+            let people = people(state);
             let Some(container_id) = container_id(state).filter(|_| !people.is_empty()) else {
                 continue;
             };
@@ -155,9 +219,7 @@ impl DefaultSyncLaneExecutor {
                 let above = above.as_array().map_or(&[][..], Vec::as_slice);
                 container_path_allows_write(above, user_id, self.group_policies())
             };
-            if !self.kept_folder_keys.covers(target, container_id, &people)
-                && may_write().is_ok_and(|may| may)
-            {
+            if may_write().is_ok_and(|may| may) {
                 owed.push(OwedFolderKey {
                     container_id: container_id.to_owned(),
                     people,
@@ -165,6 +227,54 @@ impl DefaultSyncLaneExecutor {
             }
         }
         owed
+    }
+
+    /// Whom to read before something is written in the folders of the verified `paths`: a
+    /// directory says that they have a newer key than such a folder names, and this user may
+    /// give it a new one. Nobody is read again for a number that was followed.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Repo`] if the directory cannot be loaded.
+    pub(super) fn people_to_read<'p, S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        paths: impl IntoIterator<Item = &'p Value>,
+    ) -> Result<Vec<AnnouncedKey>, SyncError> {
+        let own_id = self.author().signer_user_id.as_str();
+        let mut found: Vec<AnnouncedKey> = Vec::new();
+        for path in paths {
+            let leaf = path_states(path).last();
+            let organization_id = leaf.and_then(|state| state.get("organizationId")?.as_str());
+            let mut others: Vec<&str> = path_states(path)
+                .flat_map(named_keys)
+                .map(|(user_id, _)| user_id)
+                .filter(|&user_id| user_id != own_id)
+                .collect();
+            others.sort_unstable();
+            others.dedup();
+            let Some(organization_id) = organization_id.filter(|_| !others.is_empty()) else {
+                continue;
+            };
+            let directory = load_directory_key_epochs(storage, organization_id, &others)?;
+            let news = |user_id: &str| {
+                let epoch = u32::try_from(*directory.get(user_id)?).ok()?;
+                let is_known = self.verified_key_epoch(user_id) >= Some(epoch);
+                let is_followed = self.followed_directory.0.get(user_id) == Some(&epoch);
+                (!is_known && !is_followed).then_some(epoch)
+            };
+            for folder in self.folders_to_renew(path, |state| people_with_newer_keys(state, news)) {
+                for (user_id, key_epoch) in folder.people.iter() {
+                    if !found.iter().any(|person| person.user_id == *user_id) {
+                        found.push(AnnouncedKey {
+                            user_id: user_id.clone(),
+                            key_epoch: *key_epoch,
+                            named_states: named_states(path, user_id),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// The folders of a verified document that have such folders on their paths, and which.

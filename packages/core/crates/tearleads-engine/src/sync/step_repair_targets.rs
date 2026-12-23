@@ -52,7 +52,8 @@ pub(super) fn needs_repair<P: StepPorts>(
         return Ok(true);
     }
     let owed = deps.exec.document_folders_owed_to_people(doc_projection);
-    Ok(!owed.is_empty())
+    let paths = linked_paths(doc_projection);
+    Ok(!owed.is_empty() || !deps.exec.people_to_read(deps.storage, paths)?.is_empty())
 }
 
 /// Whether nothing may be sealed for a document before its folders have new keys.
@@ -171,6 +172,12 @@ impl RepairDocumentAncestorsStep {
         refetched: bool,
     ) -> Result<(), SyncError> {
         let projection = self.result.as_ref().unwrap_or(&Value::Null);
+        let paths = linked_paths(projection);
+        let people = self.people_to_ask(deps, paths)?;
+        if !people.is_empty() {
+            self.read_next_person(people, RepairPhase::FindTargets { refetched });
+            return Ok(());
+        }
         let groups = deps.exec.group_policies();
         let found = StaleDocumentFolders::of(deps.storage, projection, groups);
         let stale = match found {

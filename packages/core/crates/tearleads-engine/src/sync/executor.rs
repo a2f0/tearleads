@@ -31,7 +31,7 @@ use super::mutations::author::{
 };
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
-use super::people_with_newer_keys::KeptFolderKeys;
+use super::people_with_newer_keys::{FollowedDirectory, KeptFolderKeys};
 use crate::admin::member_key_look::UnfinishedKeyLook;
 
 /// Production [`SyncLaneExecutor`] implementing cryptographically verified
@@ -60,6 +60,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) projection_cache_state: super::executor_caches::ProjectionCacheState,
     unfinished_key_look: UnfinishedKeyLook,
     pub(super) kept_folder_keys: KeptFolderKeys,
+    pub(super) followed_directory: FollowedDirectory,
     stats: SyncExecutorStats,
 }
 
@@ -115,6 +116,7 @@ impl DefaultSyncLaneExecutor {
             projection_cache_state: super::executor_caches::ProjectionCacheState::default(),
             unfinished_key_look: UnfinishedKeyLook::default(),
             kept_folder_keys: KeptFolderKeys::default(),
+            followed_directory: FollowedDirectory::default(),
             stats: SyncExecutorStats::default(),
         }
     }

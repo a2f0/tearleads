@@ -32,9 +32,11 @@ where
         projection: Value,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
+        let people = self.exec.people_to_read(self.storage, [&projection])?;
         match StaleLevels::of(self.storage, &projection, self.exec.group_policies()) {
             Ok(stale)
-                if stale.container_ids.is_empty()
+                if people.is_empty()
+                    && stale.container_ids.is_empty()
                     && self.exec.folder_keys_owed_to_people(&projection).is_empty() =>
             {
                 return Ok(projection);

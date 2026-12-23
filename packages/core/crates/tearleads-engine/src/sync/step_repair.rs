@@ -11,6 +11,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
+use super::people_with_newer_keys::AnnouncedKey;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::document_projection_is_current;
@@ -88,6 +89,13 @@ pub(super) enum RepairPhase {
         refresh: RecipientRefreshStep,
         then: Box<RepairPhase>,
     },
+    /// A directory says that these people have newer keys. Nothing depends on that.
+    ReadPeople {
+        person: AnnouncedKey,
+        refresh: RecipientRefreshStep,
+        others: Vec<AnnouncedKey>,
+        then: Box<RepairPhase>,
+    },
     NextTarget,
     FetchTargetContainer {
         container_id: String,
@@ -160,6 +168,8 @@ pub(super) struct RepairDocumentAncestorsStep {
     /// Folders that got a key, or could not be given one for people who have a newer one.
     /// They get no further one for people.
     pub(super) tried: StringSet,
+    /// Whom this repair has read because of a directory.
+    pub(super) asked: StringSet,
     /// Why the last of these folders could not be given one.
     pub(super) refusal: Option<SyncError>,
     pub(super) phase: RepairPhase,
@@ -210,6 +220,7 @@ impl RepairDocumentAncestorsStep {
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
             tried: StringSet::new(),
+            asked: StringSet::new(),
             refusal: None,
             phase,
         }
@@ -284,6 +295,12 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::RefreshGroups { refresh, then } => {
                 self.step_refresh_groups(deps, refresh, then, incoming)?
             }
+            RepairPhase::ReadPeople {
+                person,
+                refresh,
+                others,
+                then,
+            } => self.step_read_people(deps, person, refresh, others, *then, incoming)?,
             RepairPhase::NextTarget => return Ok(self.enter_next_target(deps)?),
             RepairPhase::FetchTargetContainer {
                 container_id,
