@@ -2,10 +2,19 @@ import { afterEach, expect, mock, test } from "bun:test";
 import type {
   DocumentAttributionRangesInput,
   DocumentAttributionRangesPage,
+  DocumentStore,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { mockAttributionRuntime } from "../../../test/helpers/attributionReads";
-import { useAttributionRangesForDocument } from "./useDocumentAttributionRanges";
+import {
+  mockAttributionRuntime,
+  versionOf,
+} from "../../../test/helpers/attributionReads";
+import { DocumentContext } from "./DocumentsProvider";
+import { serverCopyOf } from "./serverCopy";
+import {
+  useAttributionRangesForDocument,
+  useDocumentAttributionRanges,
+} from "./useDocumentAttributionRanges";
 
 afterEach(() => {
   cleanup();
@@ -56,13 +65,20 @@ function setup() {
   const input = {
     documentId: "doc-1" as string | null,
     enabled: true,
+    hasPendingLocalWrites: false,
     syncing: false,
+    versionVector: versionOf(["7", 1]),
   };
+  const useRanges = (props: typeof input) =>
+    useAttributionRangesForDocument({
+      enabled: props.enabled,
+      serverCopy: serverCopyOf(props),
+    });
   /** Each render's update ids, or null while the first read is pending. */
   const renders: Array<string[] | null> = [];
   const view = renderHook(
     (props) => {
-      const ranges = useAttributionRangesForDocument(props);
+      const ranges = useRanges(props);
       renders.push(ranges?.map((range) => range.updateId) ?? null);
       return ranges;
     },
@@ -80,18 +96,20 @@ function setup() {
         : request.resolve(outcome),
     );
   }
-  /** One sync cycle completes, which asks for the ranges again. */
-  function completeSync() {
-    view.rerender({ ...input, syncing: true });
-    view.rerender({ ...input, syncing: false });
+  /** A sync brings another version, which asks for the ranges again. */
+  let version = 1;
+  function changeDocument() {
+    version += 1;
+    view.rerender({ ...input, versionVector: versionOf(["7", version]) });
   }
   return {
-    completeSync,
+    changeDocument,
     input,
     renders,
     requests,
     runtime,
     settle,
+    useRanges,
     updateIds: () =>
       view.result.current?.map((range) => range.updateId) ?? null,
     view,
@@ -116,12 +134,12 @@ test("a document's ranges are read across its pages", async () => {
   ]);
 });
 
-test("a refresh after a sync keeps the ranges it replaces until it is ready", async () => {
+test("a refresh for another version keeps the ranges it replaces until it is ready", async () => {
   const fixture = setup();
   await fixture.settle(0, page("doc-1", "update-1"));
   fixture.renders.length = 0;
 
-  fixture.completeSync();
+  fixture.changeDocument();
 
   // The read is asked again, and nothing the ranges resolve goes blank.
   expect(fixture.requests).toHaveLength(2);
@@ -138,7 +156,7 @@ test("a refresh of a document nothing was uploaded to costs one request", async 
   await fixture.settle(1, page("doc-1", "update-2"));
   const held = fixture.view.result.current;
 
-  fixture.completeSync();
+  fixture.changeDocument();
   // A one-range probe shows the same revision and first update.
   expect(fixture.requests[2]?.input.limit).toBe(1);
   await fixture.settle(2, page("doc-1", "update-1", true));
@@ -151,7 +169,7 @@ test("a refresh that fails keeps the ranges already read", async () => {
   const fixture = setup();
   await fixture.settle(0, page("doc-1", "update-1"));
 
-  fixture.completeSync();
+  fixture.changeDocument();
   await fixture.settle(1, new Error("stale attribution revision"));
 
   // What was read still holds: an operation's first upload does not change.
@@ -218,10 +236,10 @@ test("a first read that fails, or has too many pages, yields no ranges", async (
   expect(endless.requests).toHaveLength(40);
   expect(endless.updateIds()).toEqual([]);
 
-  // After the next sync, even one that uploaded something, nothing is asked:
+  // For the next versions, whatever was uploaded, nothing is asked:
   // uploads only add ranges, so there are still too many.
-  endless.completeSync();
-  endless.completeSync();
+  endless.changeDocument();
+  endless.changeDocument();
   expect(endless.requests).toHaveLength(40);
   expect(endless.updateIds()).toEqual([]);
 });
@@ -251,7 +269,7 @@ test("waits for db readiness and recovers once the engine database opens without
   cleanup();
   fixture.requests.length = 0;
   fixture.runtime.infra = { dbId: null, dbStatus: "idle" };
-  const view = renderHook((props) => useAttributionRangesForDocument(props), {
+  const view = renderHook((props) => fixture.useRanges(props), {
     initialProps: fixture.input,
   });
   expect(fixture.requests).toHaveLength(0);
@@ -275,11 +293,60 @@ test("once a first read fails, a refresh is not pending again", async () => {
   expect(fixture.updateIds()).toEqual([]);
   fixture.renders.length = 0;
 
-  // A reader that waited for the first read does not wait again on each
-  // sync: the scope has settled, with nothing to show.
-  fixture.completeSync();
+  // A reader that waited for the first read does not wait again for each
+  // version: the scope has settled, with nothing to show.
+  fixture.changeDocument();
   expect(fixture.requests).toHaveLength(2);
   expect(fixture.renders.every((ids) => ids?.length === 0)).toBe(true);
   await fixture.settle(1, page("doc-1", "update-1"));
+  expect(fixture.updateIds()).toEqual(["update-1"]);
+});
+
+test("an open document asks for the ranges of its own server copy", async () => {
+  const fixture = setup();
+  cleanup();
+  fixture.requests.length = 0;
+  const snapshot = { ...fixture.input, documentId: "doc-3", ready: true };
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => undefined,
+  } as unknown as DocumentStore;
+  const { result } = renderHook(() => useDocumentAttributionRanges(true), {
+    wrapper: ({ children }) => (
+      <DocumentContext.Provider value={store}>
+        {children}
+      </DocumentContext.Provider>
+    ),
+  });
+  expect(fixture.requests.map(({ input }) => input.documentId)).toEqual([
+    "doc-3",
+  ]);
+  await fixture.settle(0, page("doc-3", "update-3"));
+  expect(result.current?.map((range) => range.updateId)).toEqual(["update-3"]);
+});
+
+test("a sync that brings nothing asks for no ranges, unless their read failed", async () => {
+  const fixture = setup();
+  const sync = () => {
+    fixture.view.rerender({ ...fixture.input, syncing: true });
+    fixture.view.rerender({ ...fixture.input });
+    return fixture.requests.length;
+  };
+  await fixture.settle(0, page("doc-1", "update-1"));
+  expect(sync()).toBe(1);
+
+  fixture.changeDocument();
+  await fixture.settle(1, new Error("offline"));
+  // One read while the changes are under way, and one for the version after it.
+  fixture.view.rerender({ ...fixture.input, syncing: true });
+  expect(fixture.requests).toHaveLength(3);
+  await fixture.settle(2, new Error("offline"));
+  fixture.view.rerender({ ...fixture.input, syncing: true });
+  expect(fixture.requests).toHaveLength(3);
+  fixture.view.rerender({ ...fixture.input });
+  expect(fixture.requests).toHaveLength(4);
+  await fixture.settle(3, new Error("offline"));
+  fixture.view.rerender({ ...fixture.input });
+  expect(fixture.requests).toHaveLength(4);
   expect(fixture.updateIds()).toEqual(["update-1"]);
 });

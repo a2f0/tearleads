@@ -4,6 +4,7 @@ import type {
   DocumentSnapshot,
   DocumentStore,
 } from "@tearleads/client-sdk";
+import { versionOf } from "./attributionReads";
 
 export function contactRow(
   id: string,
@@ -48,6 +49,7 @@ export function documentFixture(documentId: string | null = "contact-1") {
     syncing: false,
     text: "",
     title: "Ada",
+    versionVector: versionOf(["7", 5], ["9", 5]),
   };
   const listeners = new Set<() => void>();
   const publish = (patch: Partial<DocumentSnapshot>) => {

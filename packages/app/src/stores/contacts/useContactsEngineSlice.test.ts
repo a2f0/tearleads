@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { rowsWrittenBy } from "../../../test/helpers/attributionReads";
+import {
+  rowsWrittenBy,
+  versionOf,
+} from "../../../test/helpers/attributionReads";
 import {
   contactFieldsToEntry,
   readContactFields,
@@ -34,6 +37,7 @@ test.each([
       hasPendingLocalWrites: false,
       ready: true,
       syncing: false,
+      versionVector: versionOf(["7", 5]),
     });
     const open = contactFieldsToEntry("contact", readContactFields({}), {
       documentId: inDocument,

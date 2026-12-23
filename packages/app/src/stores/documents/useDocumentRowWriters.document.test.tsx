@@ -6,6 +6,7 @@ import {
   attributionResponse,
   holdAttributionReads,
   rowsWrittenBy,
+  versionOf,
 } from "../../../test/helpers/attributionReads";
 import { provenWriter, UNKNOWN_WRITER } from "../../../test/helpers/rowWriters";
 import { historicalDocumentSnapshot } from "../document-history/historicalDocumentStore";
@@ -36,13 +37,14 @@ const UNSENT: DocumentSnapshot = {
   syncing: false,
   text: "",
   title: "",
+  versionVector: versionOf(["7", 5]),
 };
 
 function mountInDocument<Result>(
   initial: Partial<DocumentSnapshot>,
   read: () => Result,
 ) {
-  let snapshot: Partial<DocumentSnapshot> = { rows: [], ...initial };
+  let snapshot = initial;
   const store = {
     getSnapshot: () => snapshot,
     subscribe: () => () => undefined,
@@ -131,6 +133,7 @@ const SYNCED: Partial<DocumentSnapshot> = {
   ready: true,
   rows: rowsWrittenBy("7"),
   syncing: false,
+  versionVector: versionOf(["7", 5]),
 };
 
 /** What each commit says of the rows. What React throws away does not count. */
@@ -156,54 +159,66 @@ test("no row is called unproven over ordinary edits and syncs", async () => {
   expect(shown.at(-1)).toEqual(["proven"]);
 
   // The reader adds a row, and it is sent.
-  publish({ hasPendingLocalWrites: true, rows: rowsWrittenBy("7", "9") });
+  publish({
+    hasPendingLocalWrites: true,
+    rows: rowsWrittenBy("7", "9"),
+    versionVector: versionOf(["7", 5], ["9", 5]),
+  });
   expect(shown.at(-1)).toEqual(["proven", "unknown"]);
   publish({ syncing: true });
   expect(shown.at(-1)).toEqual(["proven", "unknown"]);
   // The end of the sync is known before the document says that it was sent.
   publish({ syncing: false });
+  expect(shown.at(-1)).toEqual(["proven", "unknown"]);
+  expect(fixture.requests).toHaveLength(1);
   publish({ hasPendingLocalWrites: false });
   expect(shown.at(-1)).toEqual(["unknown", "unknown"]);
   const users = { "7": "writer-1", "9": "reader-1" };
   await fixture.complete(1, signedBy(users));
   expect(shown.at(-1)).toEqual(["proven", "proven"]);
 
+  // A sync that brings nothing leaves every name where it is.
+  shown.length = 0;
+  publish({ syncing: true });
+  publish({ syncing: false });
+  expect(shown.flat().every((status) => status === "proven")).toBe(true);
+  expect(fixture.requests).toHaveLength(2);
+
   // A row of another writer arrives while this document has nothing to send.
   publish({ syncing: true });
-  publish({ rows: rowsWrittenBy("7", "9", "11") });
+  const last = versionOf(["7", 5], ["9", 5], ["11", 5]);
+  publish({ rows: rowsWrittenBy("7", "9", "11"), versionVector: last });
   expect(shown.at(-1)).toEqual(["proven", "proven", "unknown"]);
   publish({ syncing: false });
   expect(shown.at(-1)).toEqual(["unknown", "unknown", "unknown"]);
-  await fixture.complete(2, signedBy({ ...users, "11": "writer-2" }));
-  expect(shown.at(-1)).toEqual(["proven", "proven", "proven"]);
   expect(shown.flat()).not.toContain("unproven");
-  // One read when the document opens, and one for each sync.
-  expect(fixture.requests).toHaveLength(3);
 
   // Only when the server has no signature for a row of a synced document.
-  publish({ syncing: true });
-  publish({ syncing: false });
-  await fixture.complete(3, signedBy(users));
+  await fixture.complete(2, signedBy(users));
   expect(shown.at(-1)).toEqual(["proven", "proven", "unproven"]);
-  expect(fixture.requests).toHaveLength(4);
   // The finding rests while the document has something to send again.
   publish({ hasPendingLocalWrites: true });
   expect(shown.at(-1)).toEqual(["proven", "proven", "unknown"]);
+  // One read when the document opens, and one for each new version.
+  expect(fixture.requests).toHaveLength(3);
 });
 
-test.each([
-  {
-    before: { hasPendingLocalWrites: true, rows: rowsWrittenBy("7", "9") },
-    why: "that waited to be sent when they were read",
-  },
-  { before: {}, why: "that came after they were read" },
-])(
-  "signatures are read once more for a row $why, though no sync was seen",
-  async ({ before }) => {
+test.each([{ hasPendingLocalWrites: true }, { syncing: true }])(
+  "a read while changes are on their way proves names, and finds none missing: %o",
+  async (underWay) => {
     const fixture = holdAttributionReads();
-    const { publish, shown } = mountRows({ ...SYNCED, ...before });
+    const rows = rowsWrittenBy("7", "9");
+    const versionVector = versionOf(["7", 5], ["9", 5]);
+    const { publish, shown } = mountRows({
+      ...SYNCED,
+      rows,
+      versionVector,
+      ...underWay,
+    });
     await fixture.complete(0, signedBy({ "7": "writer-1" }));
-    publish({ ...SYNCED, rows: rowsWrittenBy("7", "9") });
+    expect(shown.at(-1)).toEqual(["proven", "unknown"]);
+    // The document stays at its version when its last change is sent.
+    publish({ ...SYNCED, rows, versionVector });
     expect(fixture.requests).toHaveLength(2);
     expect(shown.at(-1)).toEqual(["unknown", "unknown"]);
     expect(shown.flat()).not.toContain("unproven");
@@ -215,58 +230,97 @@ test.each([
   },
 );
 
-test.each([
-  { createdByPeer: "9" },
-  { updatedByPeer: "9" },
-  { fieldEditors: { weight: "9" } },
-])("signatures are read once more for a peer in %o", async (part) => {
-  const fixture = holdAttributionReads();
-  const { publish } = mountRows(SYNCED);
-  await fixture.complete(0, signedBy({ "7": "writer-1" }));
-  publish({ rows: rowsWrittenBy("7").map((row) => ({ ...row, ...part })) });
-  expect(fixture.requests).toHaveLength(2);
-  await fixture.complete(1, signedBy({ "7": "writer-1" }));
-  expect(fixture.requests).toHaveLength(2);
-});
-
-test("a second read that fails names nobody and is not repeated", async () => {
+test("signatures are read for a row that comes although no sync was seen", async () => {
   const fixture = holdAttributionReads();
   const { publish, shown } = mountRows(SYNCED);
   await fixture.complete(0, signedBy({ "7": "writer-1" }));
-  publish({ rows: rowsWrittenBy("7", "9") });
-  await fixture.fail(1);
-  publish({});
-  expect(shown.at(-1)).toEqual(["unknown", "unknown"]);
+  // The same peer, so only the version tells that something is new.
+  publish({ versionVector: versionOf(["7", 9]) });
   expect(fixture.requests).toHaveLength(2);
+  expect(shown.at(-1)).toEqual(["unknown"]);
+  const second = signedBy({ "7": "writer-2" }).segments;
+  const two = signedBy({ "7": "writer-1" });
+  two.segments.push(
+    ...second.map((segment) => ({
+      ...segment,
+      endCounter: 9,
+      startCounter: 5,
+    })),
+  );
+  await fixture.complete(1, two);
+  expect(shown.at(-1)).toEqual(["unproven"]);
 });
 
-test("useDocumentAttributionSegments holds exact-op segments across same-scope sync refreshes and clears fail-closed", async () => {
+test("an update that this device finds void leaves the writers as they are", async () => {
   const fixture = holdAttributionReads();
-  const view = mountInDocument({ documentId: "doc-1", syncing: false }, () =>
+  const { publish, shown } = mountRows(SYNCED);
+  // The same peer with another key, which the server got before the read and
+  // this device pulls only after it.
+  const [ahead] = signedBy({ "7": "writer-2" }).segments;
+  const answer = signedBy({ "7": "writer-1" });
+  if (ahead) answer.segments.push({ ...ahead, endCounter: 9, startCounter: 5 });
+  await fixture.complete(0, answer);
+  expect(shown.at(-1)).toEqual(["proven"]);
+
+  shown.length = 0;
+  publish({ syncing: true });
+  publish({ syncing: false });
+  expect(shown.flat().every((status) => status === "proven")).toBe(true);
+  expect(shown.length).toBeGreaterThan(0);
+  expect(fixture.requests).toHaveLength(1);
+});
+
+test("one read names the writers of every past version", async () => {
+  const fixture = holdAttributionReads();
+  const versionVector = versionOf(["7", 5], ["9", 5]);
+  const live = { ...UNSENT, ...SYNCED, versionVector };
+  const pastWith = (...peers: string[]) =>
+    historicalDocumentSnapshot(live, {
+      ...live,
+      documentKind: "weight",
+      rows: rowsWrittenBy(...peers),
+    });
+  const { publish, shown } = mountRows(pastWith("7"));
+  await fixture.complete(0, signedBy({ "7": "writer-1" }));
+  expect(shown.at(-1)).toEqual(["proven"]);
+  publish(pastWith());
+  publish(pastWith("7", "9"));
+  expect(shown.at(-1)).toEqual(["proven", "unproven"]);
+  // Another tab has just stored a row that the live document does not know.
+  publish(pastWith("7", "11"));
+  expect(shown.at(-1)).toEqual(["proven", "unknown"]);
+  expect(fixture.requests).toHaveLength(1);
+});
+
+test("the history holds its segments while those of a new version are read, and clears them fail-closed", async () => {
+  const fixture = holdAttributionReads();
+  const view = mountInDocument(SYNCED, () =>
     RowWriters.useDocumentAttributionSegments(true),
   );
+  const writers = () => view.result.current.map((held) => held.writerUserId);
 
   await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
-  expect(view.result.current.map((s) => s.writerUserId)).toEqual(["writer-1"]);
+  expect(writers()).toEqual(["writer-1"]);
 
-  // Trigger a same-scope post-sync refresh: segments stay visible while loading.
-  view.publish({ syncing: true });
-  view.publish({ syncing: false });
+  // Segments stay visible while the same document loads those of a new version.
+  view.publish({ versionVector: versionOf(["7", 6]) });
   expect(fixture.requests).toHaveLength(2);
-  expect(view.result.current.map((s) => s.writerUserId)).toEqual(["writer-1"]);
+  expect(writers()).toEqual(["writer-1"]);
 
   // A rejected refresh discards prior segments fail-closed and a later refresh
   // must not resurrect them while loading.
   await fixture.fail(1);
-  expect(view.result.current).toEqual([]);
+  expect(writers()).toEqual([]);
   view.publish({ syncing: true });
-  view.publish({ syncing: false });
   expect(fixture.requests).toHaveLength(3);
-  expect(view.result.current).toEqual([]);
+  expect(writers()).toEqual([]);
+  view.publish({ syncing: false });
+  expect(fixture.requests).toHaveLength(4);
+  expect(writers()).toEqual([]);
 
   // Switching documents clears held segments immediately on first render.
-  await fixture.complete(2, attributionResponse("doc-1", "writer-2"));
-  expect(view.result.current.map((s) => s.writerUserId)).toEqual(["writer-2"]);
+  await fixture.complete(3, attributionResponse("doc-1", "writer-2"));
+  expect(writers()).toEqual(["writer-2"]);
   view.publish({ documentId: "doc-2" });
-  expect(view.result.current).toEqual([]);
+  expect(writers()).toEqual([]);
 });

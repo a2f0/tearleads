@@ -18,10 +18,9 @@ const row: DocumentRow = {
   updatedByPeer: "2",
   fieldEditors: { postalCode: "3" },
 };
-const syncing = {
+const unsettled = {
   documentId: "remote",
   status: "unsettled",
-  syncing: true,
 } as const;
 const entry = contactFieldsToEntry("contact", readContactFields({}));
 
@@ -29,12 +28,12 @@ test("contact projection keeps hydration and remote identity distinct", () => {
   const hydrated = contactFieldsToEntry("contact", readContactFields({}), {
     rows: [row],
     documentId: "remote",
-    serverCopy: syncing,
+    serverCopy: unsettled,
   });
   expect(entry.rows).toBeUndefined();
   expect(hydrated.rows).toEqual([row]);
   expect(hydrated.documentId).toBe("remote");
-  expect(hydrated.serverCopy).toEqual(syncing);
+  expect(hydrated.serverCopy).toEqual(unsettled);
 });
 
 test("snapshot equality observes hydration, sync identity and every row field", () => {
@@ -44,11 +43,11 @@ test("snapshot equality observes hydration, sync identity and every row field", 
   );
   const copies: ReadonlyArray<ContactEntry["serverCopy"]> = [
     { status: "none" },
-    syncing,
-    { ...syncing, syncing: false },
-    { ...syncing, documentId: "other" },
-    { documentId: "remote", status: "complete" },
-    { documentId: "other", status: "complete" },
+    unsettled,
+    { ...unsettled, documentId: "other" },
+    { documentId: "remote", status: "complete", version: "first" },
+    { documentId: "remote", status: "complete", version: "second" },
+    { documentId: "other", status: "complete", version: "first" },
     undefined,
   ];
   for (const [index, left] of copies.entries()) {

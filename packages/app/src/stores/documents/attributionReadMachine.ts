@@ -1,4 +1,5 @@
 import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
+import { versionVectorsEqual } from "@tearleads/app-domain/utils/versionVector";
 import {
   AttributionPreviousSource,
   AttributionReadEventKind,
@@ -9,63 +10,16 @@ import {
 export interface AttributionReadRequest {
   readonly documentId: string;
   /**
-   * The document and session the read belongs to. It outlives the refresh
-   * after each sync, so a refresh of what is held can be told from a read for
+   * The document and session the read belongs to. It outlives the read for a
+   * new version, so a refresh of what is held can be told from a read for
    * another document or session.
    */
   readonly scope: object;
   /**
-   * The peers on screen when the read started, if the server had all of their
-   * changes then. Only of these can the read find that they have no signature:
-   * the server may have got the changes of another one after it.
+   * The version of the complete server copy that the read answers for. Null if
+   * it started while changes were on their way: then it answers for none.
    */
-  readonly coveredPeers: ReadonlySet<string>;
-}
-
-/** The request that a reader is at, and whether its document was syncing. */
-export interface AttributionReadCursor {
-  readonly request: AttributionReadRequest | null;
-  readonly syncing: boolean;
-}
-
-/** What a reader sees while it renders. Its scope is null with nothing to read. */
-export interface AttributionReadView {
-  readonly coveredPeers: ReadonlySet<string>;
-  readonly scope: { readonly documentId: string } | null;
-  readonly syncing: boolean;
-}
-
-/** A new read of what the reader sees now. */
-export function startAttributionRead({
-  coveredPeers,
-  scope,
-  syncing,
-}: AttributionReadView): AttributionReadCursor {
-  return {
-    request:
-      scope === null
-        ? null
-        : { coveredPeers, documentId: scope.documentId, scope },
-    syncing,
-  };
-}
-
-/**
- * Starts another read in another scope, and after each completed sync: it can
- * bring rows of peers that the last read does not know, whose signatures the
- * server has by then. Otherwise the reader stays at its request.
- */
-export function followAttributionRead(
-  cursor: AttributionReadCursor,
-  view: AttributionReadView,
-): AttributionReadCursor {
-  const synced = cursor.syncing && !view.syncing;
-  if (synced || (cursor.request?.scope ?? null) !== view.scope) {
-    return startAttributionRead(view);
-  }
-  return cursor.syncing === view.syncing
-    ? cursor
-    : { ...cursor, syncing: view.syncing };
+  readonly version: string | null;
 }
 
 /**
@@ -104,7 +58,12 @@ export type AttributionReadState<Result> =
 
 export type AttributionReadEvent<Result> =
   | { type: "request"; request: AttributionReadRequest | null }
-  | { type: "failed"; request: AttributionReadRequest }
+  | {
+      type: "failed";
+      request: AttributionReadRequest;
+      /** Whether the latest result read in the scope still counts. */
+      keepsPrevious: boolean;
+    }
   | { type: "loaded"; request: AttributionReadRequest; result: Result };
 
 /** Whether a read in `scope` has settled, loaded or failed. */
@@ -176,7 +135,9 @@ function encodeAttributionEventKind<Result>(
 function resolvePreviousResult<Result>(
   state: AttributionReadState<Result>,
   source: AttributionPreviousSource,
+  event: AttributionReadEvent<Result>,
 ): Result | null {
+  if (event.type === "failed" && !event.keepsPrevious) return null;
   if (source === AttributionPreviousSource.STATE_RESULT) {
     return state.status === "ready" ? state.result : null;
   }
@@ -224,7 +185,7 @@ export function transitionAttributionRead<Result>(
   if (!response.useEventRequest || eventRequest === null) {
     throw new Error("Attribution read transition missing request");
   }
-  const previous = resolvePreviousResult(state, response.previousSource);
+  const previous = resolvePreviousResult(state, response.previousSource, event);
   switch (response.status) {
     case AttributionReadStatus.LOADING:
       return {
@@ -235,7 +196,11 @@ export function transitionAttributionRead<Result>(
         status: "loading",
       };
     case AttributionReadStatus.UNAVAILABLE:
-      return { previous, request: eventRequest, status: "unavailable" };
+      return {
+        previous,
+        request: eventRequest,
+        status: "unavailable",
+      };
     case AttributionReadStatus.READY:
       if (!response.useEventResult || event.type !== "loaded") {
         throw new Error("Attribution read ready transition missing result");
@@ -248,6 +213,34 @@ export function transitionAttributionRead<Result>(
     default:
       throw new Error(`Unexpected attribution read status: ${response.status}`);
   }
+}
+
+/**
+ * The request that a reader needs in `scope` for the complete server copy at
+ * `version`, or for one with changes on their way if that is null. It follows
+ * from what the reader sees, not from what happened: the request that `state`
+ * is at if that is for this version, else a new one. So nothing is lost when
+ * the reader does not see a sync or an upload.
+ *
+ * While changes are on their way, the reader stays at its request. Only a
+ * failed read for a version gives way then, so that it is tried again, and not
+ * before the document changes.
+ */
+export function followAttributionRead<Result>(
+  state: AttributionReadState<Result>,
+  scope: { readonly documentId: string } | null,
+  version: string | null,
+): AttributionReadRequest | null {
+  if (scope === null) return null;
+  const held = state.status === "idle" ? null : state.request;
+  if (held?.scope === scope) {
+    const answers =
+      version === null
+        ? held.version === null || state.status !== "unavailable"
+        : held.version !== null && versionVectorsEqual(held.version, version);
+    if (answers) return held;
+  }
+  return { documentId: scope.documentId, scope, version };
 }
 
 /**

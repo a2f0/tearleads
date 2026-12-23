@@ -168,10 +168,17 @@ Each view reads Loro metadata at the granularity that container provides:
     page shows only the time.
   - **Not proven**: the server has every change that the page shows, but the
     peer has no segments, or those of several identities. The page says that
-    the writer is not verified. Only a read that started when the server had
-    the peer's changes can show this, and it never shares the answer of a read
-    that started before. If the held segments are older and lack a peer, the
-    page reads them once more before it says anything.
+    the writer is not verified.
+
+  A page reads the segments once for each version of the document that the
+  server has all of, and only the answer for the version on the page can show
+  "not proven". Such an answer stands for good: the earliest upload that covers
+  a counter keeps it, and only the peer's owner can add counters after it. The
+  page leaves out segments past its version, because the server can be ahead
+  with an update that this device has yet to pull and may find void. While
+  changes are on their way, the last answer keeps its names. A failed or
+  truncated answer counts for no version, and the page asks again when the
+  document next changes or syncs.
 - **Document history stops**: `documents.openHistory` replays the durable local
   oplog as ordered stops, each carrying its `peerId`, counter range, and
   self-reported `committedAt`

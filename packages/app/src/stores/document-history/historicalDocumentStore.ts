@@ -1,4 +1,4 @@
-import { versionVectorPeers } from "@tearleads/app-domain/utils/versionVector";
+import { versionVectorCounters } from "@tearleads/app-domain/utils/versionVector";
 import type {
   DocumentHistoryView,
   DocumentSnapshot,
@@ -11,7 +11,7 @@ function knowsWritersOf(
   live: DocumentSnapshot,
   { rows }: DocumentHistoryView,
 ): boolean {
-  const known = versionVectorPeers(live.versionVector);
+  const known = versionVectorCounters(live.versionVector);
   return [...peersOfRows(rows)].every((peer) => known.has(peer));
 }
 
@@ -72,6 +72,9 @@ export function historicalDocumentSnapshot(
     syncing: live.syncing,
     text: view.text,
     title: view.title,
+    // How far the server's copy goes, not the past version: one read of the
+    // signatures does for every stop.
+    versionVector: live.versionVector,
   };
 }
 

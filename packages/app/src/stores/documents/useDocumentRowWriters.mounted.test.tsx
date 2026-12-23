@@ -1,11 +1,11 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { createDomainScope } from "@tearleads/client-sdk";
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { type ComponentType, type PropsWithChildren, StrictMode } from "react";
 import {
   attributionResponse,
   holdAttributionReads,
-  rowsWrittenBy,
+  versionOf,
 } from "../../../test/helpers/attributionReads";
 import {
   provenWriter,
@@ -28,8 +28,8 @@ function setup() {
     documentId: "doc-1" as string | null,
     enabled: true,
     hasPendingLocalWrites: false as boolean | undefined,
-    rows: rowsWrittenBy("7"),
     syncing: false,
+    versionVector: versionOf(["7", 5]),
   };
   const renders: Array<RowWriters.RowWriter> = [];
   function mount(wrapper?: ComponentType<PropsWithChildren>) {
@@ -222,60 +222,92 @@ test.each([
   },
 );
 
-test("refreshes only when a sync completes and ignores the pre-sync response", async () => {
+test("reads once for each version and ignores the answer for an earlier one", async () => {
   const fixture = setup();
   const view = fixture.mount();
+  // A sync that brings nothing asks for nothing.
   view.rerender({ ...fixture.input, syncing: true });
+  view.rerender({ ...fixture.input });
   expect(fixture.requests).toHaveLength(1);
-  view.rerender({ ...fixture.input, syncing: false });
+  const second = versionOf(["7", 5], ["9", 1]);
+  view.rerender({ ...fixture.input, versionVector: second });
   expect(fixture.requests).toHaveLength(2);
-  await fixture.complete(1, attributionResponse("doc-1", "synced-writer"));
-  await fixture.complete(0, attributionResponse("doc-1", "pre-sync-writer"));
-  expect(view.result.current("7")).toEqual(provenWriter("synced-writer"));
-  view.rerender({ ...fixture.input });
+  await fixture.complete(1, attributionResponse("doc-1", "present-writer"));
+  await fixture.complete(0, attributionResponse("doc-1", "earlier-writer"));
+  expect(view.result.current("7")).toEqual(provenWriter("present-writer"));
+
+  // Nor does the same version in other words, and the name stays throughout.
+  fixture.renders.length = 0;
+  const again = {
+    ...fixture.input,
+    versionVector: versionOf(["9", 1], ["7", 5]),
+  };
+  view.rerender({ ...again, syncing: true });
+  view.rerender(again);
   expect(fixture.requests).toHaveLength(2);
-  view.rerender({ ...fixture.input, syncing: true });
-  view.rerender({ ...fixture.input });
+  expect(fixture.renders.every((writer) => writer.status === "proven")).toBe(
+    true,
+  );
+
+  view.rerender({ ...fixture.input, versionVector: versionOf(["7", 6]) });
   expect(fixture.requests).toHaveLength(3);
-  // Peer-level row writers stay fail-closed while the post-sync refresh is in
-  // flight so newly synced ops on a reused peer id cannot show a stale writer.
+  // Peer-level row writers stay fail-closed while the answer for a new version is
+  // in flight so newly synced ops on a reused peer id cannot show a stale writer.
   expect(view.result.current("7")).toEqual(UNKNOWN_WRITER);
-  await fixture.complete(2, attributionResponse("doc-1", "next-sync-writer"));
-  expect(view.result.current("7")).toEqual(provenWriter("next-sync-writer"));
+  await fixture.complete(2, attributionResponse("doc-1", "next-writer"));
+  expect(view.result.current("7")).toEqual(provenWriter("next-writer"));
 });
 
-test.each(["truncated", "ambiguous", "null", "rejected"] as const)(
-  "a %s refresh discards previously resolved attribution",
-  async (reason) => {
+test("two signers of one peer end what an earlier version had proven", async () => {
+  const fixture = setup();
+  const view = fixture.mount();
+  await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
+  view.rerender({ ...fixture.input, versionVector: versionOf(["7", 6]) });
+  const fresh = attributionResponse("doc-1", "writer-1");
+  fresh.segments.push(...attributionResponse("doc-1", "writer-2").segments);
+  await fixture.complete(1, fresh);
+  expect(view.result.current("7")).toEqual(UNPROVEN_WRITER);
+});
+
+const WITHOUT_ANSWER = {
+  "is cut off": () =>
+    Promise.resolve({
+      ...attributionResponse("doc-1", "writer-1"),
+      truncated: true,
+    }),
+  "is empty": () => Promise.resolve(null),
+  "is for another document": () =>
+    Promise.resolve(attributionResponse("doc-2", "writer-1")),
+  "is refused": () => Promise.reject(new Error("unavailable")),
+};
+test.each(Object.entries(WITHOUT_ANSWER))(
+  "a read that always %s names nobody, and is only tried again when the document changes",
+  async (_why, load) => {
     const fixture = setup();
     const view = fixture.mount();
     await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
-    view.rerender({ ...fixture.input, syncing: true });
-    view.rerender({ ...fixture.input });
-    const fresh = attributionResponse("doc-1", "writer-1");
-    if (reason === "rejected") {
-      await fixture.fail(1);
-    } else {
-      if (reason === "ambiguous")
-        fresh.segments.push(
-          ...attributionResponse("doc-1", "writer-2").segments,
-        );
-      await fixture.complete(
-        1,
-        reason === "null"
-          ? null
-          : { ...fresh, truncated: reason === "truncated" },
-      );
-    }
-    // Only a complete read finds that nothing proves the writer.
-    expect(view.result.current("7")).toEqual(
-      reason === "ambiguous" ? UNPROVEN_WRITER : UNKNOWN_WRITER,
-    );
-    // A subsequent in-flight sync refresh must not resurrect pre-failure attribution.
-    view.rerender({ ...fixture.input, syncing: true });
-    view.rerender({ ...fixture.input });
-    expect(fixture.requests).toHaveLength(3);
-    expect(view.result.current("7")).toEqual(UNKNOWN_WRITER);
+    let reads = 0;
+    fixture.answerWith(() => {
+      reads += 1;
+      return load();
+    });
+    const later = { ...fixture.input, versionVector: versionOf(["7", 6]) };
+    fixture.renders.length = 0;
+    /** The reads so far, however often the page renders what it has. */
+    const readsAt = async (props: typeof later) => {
+      for (let index = 0; index < 5; index += 1) {
+        await act(async () => view.rerender({ ...props }));
+      }
+      return reads;
+    };
+    expect(await readsAt(later)).toBe(1);
+    // One while the changes are under way, and one for the version after that.
+    expect(await readsAt({ ...later, syncing: true })).toBe(2);
+    expect(await readsAt(later)).toBe(3);
+    expect(await readsAt({ ...later, hasPendingLocalWrites: true })).toBe(4);
+    expect(await readsAt(later)).toBe(5);
+    // What an earlier read had proven does not come back, either.
+    expect(fixture.renders.every(isUnknown)).toBe(true);
   },
 );
 

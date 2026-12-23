@@ -1,18 +1,22 @@
 import { expect, test } from "bun:test";
-import { serverCopyOf } from "./serverCopy";
+import { completeVersionOf, sameServerCopy, serverCopyOf } from "./serverCopy";
 
 const SYNCED = {
   documentId: "doc-1",
   hasPendingLocalWrites: false,
   ready: true,
   syncing: false,
+  versionVector: "version-1",
 };
+const COMPLETE = serverCopyOf(SYNCED);
 
 test("a server copy is complete when nothing is on its way", () => {
-  expect(serverCopyOf(SYNCED)).toEqual({
+  expect(COMPLETE).toEqual({
     documentId: "doc-1",
     status: "complete",
+    version: "version-1",
   });
+  expect(completeVersionOf(COMPLETE)).toBe("version-1");
 });
 
 test.each([
@@ -21,12 +25,21 @@ test.each([
   { hasPendingLocalWrites: undefined },
   { syncing: undefined },
   { ready: false },
+  { versionVector: undefined },
 ])("a server copy is unsettled with %o", (state) => {
-  expect(serverCopyOf({ ...SYNCED, ...state })).toEqual({
-    documentId: "doc-1",
-    status: "unsettled",
-    syncing: state.syncing === true,
-  });
+  const unsettled = serverCopyOf({ ...SYNCED, ...state });
+  expect(unsettled).toEqual({ documentId: "doc-1", status: "unsettled" });
+  expect(completeVersionOf(unsettled)).toBeNull();
+  expect(sameServerCopy(COMPLETE, unsettled)).toBe(false);
+});
+
+test("two server copies differ in their document and their version", () => {
+  expect(sameServerCopy(COMPLETE, serverCopyOf(SYNCED))).toBe(true);
+  for (const other of [{ documentId: "doc-2" }, { versionVector: "later" }]) {
+    expect(
+      sameServerCopy(COMPLETE, serverCopyOf({ ...SYNCED, ...other })),
+    ).toBe(false);
+  }
 });
 
 test("an opened document without an id was never sent", () => {
@@ -45,6 +58,5 @@ test.each([
   expect(serverCopyOf({ ...SYNCED, ...state })).toEqual({
     documentId: null,
     status: "unsettled",
-    syncing: false,
   });
 });

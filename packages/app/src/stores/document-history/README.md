@@ -80,13 +80,14 @@ unauthenticated documents have neither.
 
 The upload times come from the per-upload attribution ranges
 ([`useDocumentAttributionRanges`](../documents/useDocumentAttributionRanges.ts)),
-read page by page at one attribution revision when History opens. After each
-completed sync they are asked for again, and a one-range probe settles it:
-the same revision and first update mean nothing was uploaded and what is held
+read page by page at one attribution revision when History opens. They are
+asked for again when the server has all of another version of the document, or
+when it syncs after a read that failed, and a one-range probe settles it: the
+same revision and first update mean nothing was uploaded and what is held
 stands, at the cost of one small request; otherwise the read goes on from the
 probe in full pages. A range never changes once read, so the ranges held stay
 in use while a refresh loads or fails, and the time on screen does not
-flicker on each sync; another document or session never sees them. The
+flicker on each change; another document or session never sees them. The
 read's state machine keeps them
 ([`attributionReadMachine`](../documents/attributionReadMachine.ts)): a
 read records its `prior` in the scope, either its first read or one after a

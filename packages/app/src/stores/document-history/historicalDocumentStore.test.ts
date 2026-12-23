@@ -3,8 +3,10 @@ import type {
   DocumentHistoryView,
   DocumentSnapshot,
 } from "@tearleads/client-sdk";
-import { bytesToBase64 } from "@tearleads/encoding";
-import { rowsWrittenBy } from "../../../test/helpers/attributionReads";
+import {
+  rowsWrittenBy,
+  versionOf,
+} from "../../../test/helpers/attributionReads";
 import {
   createHistoricalDocumentStore,
   historicalDocumentSnapshot,
@@ -39,6 +41,7 @@ const LIVE: DocumentSnapshot = {
   syncing: true,
   text: "live text",
   title: "live text",
+  versionVector: versionOf(["7", 5]),
 };
 
 const PAST: DocumentHistoryView = {
@@ -77,6 +80,7 @@ test("a past version keeps the live document's identity, access and sync state",
     effectiveAccessLevel: "admin",
     hasPendingLocalWrites: true,
     syncing: true,
+    versionVector: LIVE.versionVector,
   });
 });
 
@@ -88,19 +92,17 @@ test("a past version does not say what is unsent before the live document is ope
 });
 
 test.each([
-  { documentId: "remote-1", known: [7, 9], says: false },
-  { documentId: "remote-1", known: [7], says: undefined },
-  { documentId: null, known: [7], says: undefined },
+  { documentId: "remote-1", known: ["7", "9"], says: false },
+  { documentId: "remote-1", known: ["7"], says: undefined },
+  { documentId: null, known: ["7"], says: undefined },
 ])(
   "the live document says what is unsent only of writers that it knows: %o",
   ({ documentId, known, says }) => {
-    // The version vector: how many peers, then each with how much it wrote.
-    const vector = [known.length, ...known.flatMap((peer) => [peer, 2])];
     const live = {
       ...LIVE,
       documentId,
       hasPendingLocalWrites: false,
-      versionVector: bytesToBase64(new Uint8Array(vector)),
+      versionVector: versionOf(...known.map((peer) => [peer, 1] as const)),
     };
     // The history is read from the device, where another tab may have been.
     const past = { ...PAST, rows: rowsWrittenBy("7", "9") };

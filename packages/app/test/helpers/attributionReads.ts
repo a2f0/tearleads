@@ -4,6 +4,7 @@ import {
   type DocumentRow,
   type Tearleads,
 } from "@tearleads/client-sdk";
+import { bytesToBase64 } from "@tearleads/encoding";
 import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
 import { act } from "@testing-library/react";
 import * as Runtime from "../../src/providers/sdk/TearleadsProvider";
@@ -57,6 +58,21 @@ export function rowsWrittenBy(...peers: string[]): DocumentRow[] {
   }));
 }
 
+/**
+ * The text of a version, by how many operations of each peer it holds. Small
+ * numbers only. The order of the peers shows in the text, not in the version.
+ */
+export function versionOf(
+  ...counters: ReadonlyArray<readonly [peer: string, count: number]>
+): string {
+  return bytesToBase64(
+    Uint8Array.from([
+      counters.length,
+      ...counters.flatMap(([peer, count]) => [Number(peer), count * 2]),
+    ]),
+  );
+}
+
 /** A complete response in which peer 7 has one signed uploader. */
 export function attributionResponse(documentId: string, writerUserId: string) {
   return {
@@ -82,12 +98,13 @@ export function holdAttributionReads() {
     resolve: (value: AttributionResponse) => void;
     reject: (reason: Error) => void;
   }> = [];
+  let load = (documentId: string) => {
+    const pending = Promise.withResolvers<AttributionResponse>();
+    requests.push({ documentId, ...pending });
+    return pending.promise;
+  };
   const mocked = mockAttributionRuntime({
-    loadDocumentEditAttribution(documentId: string) {
-      const pending = Promise.withResolvers<AttributionResponse>();
-      requests.push({ documentId, ...pending });
-      return pending.promise;
-    },
+    loadDocumentEditAttribution: (documentId: string) => load(documentId),
   });
   function request(index: number) {
     const found = requests[index];
@@ -96,6 +113,10 @@ export function holdAttributionReads() {
   }
   return {
     ...mocked,
+    /** Settles every read from now on by itself. */
+    answerWith: (answer: typeof load) => {
+      load = answer;
+    },
     complete: (index: number, value: AttributionResponse) =>
       act(async () => request(index).resolve(value)),
     fail: (index: number) =>

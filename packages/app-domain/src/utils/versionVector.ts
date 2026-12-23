@@ -65,11 +65,12 @@ export const EMPTY_VERSION_VECTOR = "AA==";
 
 /**
  * Decodes a base64-encoded Loro `VersionVector` (postcard `Map<u64, i32>`)
- * directly in TypeScript without any JS WASM CRDT runtime.
+ * directly in TypeScript without any JS WASM CRDT runtime: how many operations
+ * of each peer a version holds.
  */
-function decodeVersionVectorEntries(
+export function versionVectorCounters(
   encoded: string | null | undefined,
-): Map<string, number> {
+): ReadonlyMap<string, number> {
   const entries = new Map<string, number>();
   if (!encoded) {
     return entries;
@@ -98,13 +99,6 @@ function decodeVersionVectorEntries(
   return entries;
 }
 
-/** The peers whose operations a version holds. */
-export function versionVectorPeers(
-  encoded: string | null | undefined,
-): ReadonlySet<string> {
-  return new Set(decodeVersionVectorEntries(encoded).keys());
-}
-
 /**
  * Pure canonical equality comparison for base64-encoded Loro version vectors.
  */
@@ -112,8 +106,9 @@ export function versionVectorsEqual(
   left: string | null | undefined,
   right: string | null | undefined,
 ): boolean {
-  const leftEntries = decodeVersionVectorEntries(left);
-  const rightEntries = decodeVersionVectorEntries(right);
+  if (left === right) return true;
+  const leftEntries = versionVectorCounters(left);
+  const rightEntries = versionVectorCounters(right);
 
   if (leftEntries.size !== rightEntries.size) {
     return false;
