@@ -13,6 +13,7 @@ import {
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import {
   deviceSignIn,
+  rootSignIn,
   listSessions as sessions,
   signIn,
 } from "../../../test/helpers/signIn";
@@ -89,9 +90,10 @@ test("removing a device ends its sessions and its sign-ins", async () => {
   // The phone's session is gone, and its key no longer signs in.
   expect((await sessions(phoneToken)).status).toBe(401);
   expect((await deviceSignIn(phone)).status).toBe(404);
-  // The laptop's device session and the root session are untouched.
+  // The laptop's device session is untouched. The root session names no device,
+  // so it could be the phone's.
   expect((await sessions(laptopToken)).status).toBe(200);
-  expect((await sessions(alice.token)).status).toBe(200);
+  expect((await sessions(alice.token)).status).toBe(401);
   expect(
     (await (await fetchUserDeviceChain(alice.userId, laptopToken)).json()).head
       .version,
@@ -106,7 +108,7 @@ test("a device changes the user's devices with its own key, itself included", as
   );
 
   // A session that the root key opened takes what a device signed, too.
-  for (const token of [laptopToken, alice.token]) {
+  for (const token of [laptopToken, await rootSignIn(alice)]) {
     for (const { deviceId } of [laptop, tablet]) {
       for (const change of [
         { updateDeviceLabels: { [deviceId]: `Named ${token.slice(-4)}` } },

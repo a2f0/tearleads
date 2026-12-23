@@ -31,6 +31,7 @@ export const DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS = 30;
 
 const PENDING_KEY_PREFIX = "device-pairing:pending:";
 const STATUS_KEY_PREFIX = "device-pairing:status:";
+const DEVICE_KEY_PREFIX = "device-pairing:device:";
 const RATE_LIMIT_KEY_PREFIX = "device-pairing:rate:";
 
 export type DevicePairingErrorStatus = 400 | 403 | 404 | 409 | 429;
@@ -188,7 +189,25 @@ export async function createDevicePairing(
     DEVICE_PAIRING_TTL_SECONDS,
   );
 
+  await runtime.keyValueStore.set(
+    `${DEVICE_KEY_PREFIX}${input.deviceId}`,
+    pairingId,
+    DEVICE_PAIRING_TTL_SECONDS + DEVICE_PAIRING_COMPLETED_GRACE_SECONDS,
+  );
+
   return { expiresAt, pairingId, statusToken };
+}
+
+/**
+ * Whether the device lately asked to be paired, so that another device adds it.
+ * An install that enrolls itself never asks.
+ */
+export async function isPairingDevice(
+  runtime: ApiServiceRuntime,
+  deviceId: string,
+): Promise<boolean> {
+  const key = `${DEVICE_KEY_PREFIX}${deviceId}`;
+  return (await runtime.keyValueStore.get(key)) !== null;
 }
 
 /** Reads a pending pairing rendezvous for an authenticated approving device. */

@@ -18,6 +18,7 @@ import {
 } from "../../workflows/auth/userDevices/store";
 import { runStampMemberKeyEpochChangeWorkflow } from "../../workflows/organizations/memberKeyEpochChange";
 import type { ApiServiceRuntime } from "../runtime";
+import { isPairingDevice } from "./devicePairing";
 import { consumeFixedWindowQuota } from "./fixedWindowRateLimit";
 
 export {
@@ -80,6 +81,12 @@ async function enforceCommitRateLimit(
   }
 }
 
+interface OpenSession {
+  readonly deviceId: string | null;
+  readonly id: string;
+  readonly isCurrent: boolean;
+}
+
 /** The session operations that follow a change of the user's devices. */
 export interface UserDeviceSessionStore {
   readonly tieSessionToDevice: TieSessionToDevice;
@@ -90,9 +97,7 @@ export interface UserDeviceSessionStore {
   readonly listUserSessions: (input: {
     currentToken: string;
     userId: string;
-  }) => Promise<
-    readonly { readonly id: string; readonly deviceId: string | null }[]
-  >;
+  }) => Promise<readonly OpenSession[]>;
 }
 
 /**
@@ -112,6 +117,20 @@ async function announceNewUserKey(
   }
 }
 
+/**
+ * Whether `session` ends with the removal of the devices `removed`. One that
+ * names no device could be theirs, so it ends too, unless it asked for the
+ * removal. If it is another device's, that one signs in again with its own key.
+ */
+function endsWithRemoval(
+  session: OpenSession,
+  removed: ReadonlySet<string>,
+): boolean {
+  return session.deviceId === null
+    ? !session.isCurrent
+    : removed.has(session.deviceId);
+}
+
 interface UserDeviceStateCaller {
   readonly sessionDeviceId: string | null;
   readonly sessionToken: string;
@@ -122,14 +141,17 @@ interface UserDeviceStateCaller {
  * Ties the session that sent a state to the device that it enrolled itself as.
  * Sessions are stored elsewhere, so this follows the commit, and a retry repeats
  * it. If the device is removed in between, the check of the session's standing
- * refuses it.
+ * refuses it. Earlier web apps approve a device with the root key, too; that one
+ * asked to be paired, and is not the sender.
  */
 async function tieToEnrolledDevice(
+  runtime: ApiServiceRuntime,
   sessions: UserDeviceSessionStore,
   caller: UserDeviceStateCaller,
   deviceId: string | null,
 ): Promise<void> {
   if (deviceId === null || caller.sessionDeviceId !== null) return;
+  if (await isPairingDevice(runtime, deviceId)) return;
   const { sessionToken } = caller;
   await sessions.tieSessionToDevice({ deviceId, sessionToken });
 }
@@ -151,7 +173,7 @@ export async function commitUserDeviceState(
   await enforceCommitRateLimit(runtime, caller, request);
   const { enrolledDeviceId, head, opensKeyEpoch, removedDeviceIds } =
     await runCommitUserDeviceStateWorkflow(runtime.db, caller.userId, request);
-  await tieToEnrolledDevice(sessions, caller, enrolledDeviceId);
+  await tieToEnrolledDevice(runtime, sessions, caller, enrolledDeviceId);
   if (removedDeviceIds.length > 0) {
     const removed = new Set(removedDeviceIds);
     const open = await sessions.listUserSessions({
@@ -160,7 +182,7 @@ export async function commitUserDeviceState(
     });
     await Promise.all(
       open
-        .filter((session) => session.deviceId && removed.has(session.deviceId))
+        .filter((session) => endsWithRemoval(session, removed))
         .map((session) =>
           sessions.destroyUserSession({
             sessionId: session.id,

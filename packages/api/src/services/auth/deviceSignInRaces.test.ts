@@ -81,9 +81,10 @@ test("a retried removal sweeps the removed device's sessions again", async () =>
     listUserSessions: async () => {
       if (failing) throw new Error("session store unavailable");
       return [
-        { id: "phone-session", deviceId: phone.deviceId },
-        { id: "laptop-session", deviceId: laptop.deviceId },
-        { id: "root-session", deviceId: null },
+        { id: "phone-session", deviceId: phone.deviceId, isCurrent: false },
+        { id: "laptop-session", deviceId: laptop.deviceId, isCurrent: false },
+        { id: "root-session", deviceId: null, isCurrent: false },
+        { id: "calling-session", deviceId: null, isCurrent: true },
       ];
     },
     tieSessionToDevice: async () => true,
@@ -103,7 +104,7 @@ test("a retried removal sweeps the removed device's sessions again", async () =>
     revocation.bundle,
   );
   expect(retried.head).toMatchObject({ userId, version: 3 });
-  expect(destroyed).toEqual(["phone-session"]);
+  expect(destroyed).toEqual(["phone-session", "root-session"]);
 });
 
 test("a retried enrollment ties the session that the first try did not", async () => {

@@ -8,6 +8,10 @@ import {
   commitUserDeviceState,
   requestChallenge,
 } from "../../../test/helpers/api";
+import {
+  buildPairingRequest,
+  createPairingRequest,
+} from "../../../test/helpers/devicePairing";
 import { registerUser } from "../../../test/helpers/registerUser";
 import {
   answerChallenge,
@@ -80,8 +84,52 @@ test("a root session belongs to the first device that it enrolls", async () => {
     200,
   );
   expect(await sessionDevice(token)).toBe(401);
-  expect(await sessionDevice(bystander)).toBeNull();
   expect(await sessionDevice(user.token)).toBe(user.device.deviceId);
+});
+
+test("a removal ends the sessions that name no device, but not its own", async () => {
+  const { chain, user } = await registeredInstall();
+  const phone = generateUserDeviceKeys();
+  const paired = await chain.apply({ add: [phone], signer: user.device });
+  expect((await commitUserDeviceState(paired.bundle, user.token)).status).toBe(
+    200,
+  );
+  const phoneToken = await tokenOf(deviceSignIn(phone));
+  // One of these could be the laptop's, from before sessions recorded a device.
+  const unknown = await rootSignIn(user);
+  const caller = await rootSignIn(user);
+
+  const removed = await chain.apply({ remove: [user.device] });
+  expect((await commitUserDeviceState(removed.bundle, caller)).status).toBe(
+    200,
+  );
+  expect(await sessionDevice(unknown)).toBe(401);
+  expect(await sessionDevice(user.token)).toBe(401);
+  expect(await sessionDevice(caller)).toBeNull();
+  expect(await sessionDevice(phoneToken)).toBe(phone.deviceId);
+});
+
+test("a device that asked to be paired is not the one that approves it", async () => {
+  const { chain, user } = await registeredInstall();
+  const tablet = generateUserDeviceKeys();
+  const { body } = buildPairingRequest(tablet);
+  expect((await createPairingRequest(body)).status).toBe(200);
+
+  // An earlier web app, whose session names no device, approves with the root
+  // key. The session must not live on as the tablet's when the laptop goes.
+  const token = await rootSignIn(user);
+  const approved = await chain.apply({ add: [tablet] });
+  expect((await commitUserDeviceState(approved.bundle, token)).status).toBe(
+    200,
+  );
+  expect(await sessionDevice(token)).toBeNull();
+
+  const removed = await chain.apply({ remove: [user.device], signer: tablet });
+  const tabletToken = await tokenOf(deviceSignIn(tablet));
+  expect(
+    (await commitUserDeviceState(removed.bundle, tabletToken)).status,
+  ).toBe(200);
+  expect(await sessionDevice(token)).toBe(401);
 });
 
 test("only an enrollment ties a root session to a device", async () => {

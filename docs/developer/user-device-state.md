@@ -282,13 +282,15 @@ holds active. A removed device's key is unknown to both.
 
 A session belongs to the device whose key opened it. One that the root key
 opened belongs to the device it enrolls: the registration's, if it answers the
-challenge that the registration returned, or else the first that it adds itself.
-Committing a state that removes a device ends that device's sessions once the
-state is stored, and a sign-in in flight during the removal is rechecked after
-its session is stored. The periodic check for suspension also refuses a session
-whose device the chain no longer holds, so one that the sweep missed ends within
-one activity interval. Every session records the user's root signing fingerprint
-and may submit the same: see [Device signers](#device-signers).
+challenge that the registration returned, or else the first that it adds itself
+and that did not ask to be paired. Once a state that removes a device is stored,
+the device's sessions end, and so does every other session that names no device,
+except the one that sent the state. A sign-in in flight during the removal is
+rechecked after its session is stored. The periodic check for suspension also
+refuses a session whose device the chain no longer holds, so one that the sweep
+missed ends within one activity interval. Every session records the user's root
+signing fingerprint and may submit the same: see
+[Device signers](#device-signers).
 
 The SDK signs in with the install's device key once its stored enrollment is
 `enrolled`
