@@ -5,6 +5,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
+use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::UserEncryptionTarget;
 
 use crate::host_bridge::HostRng;
 use crate::session_state::WasmEngineState;
@@ -20,8 +26,12 @@ use crate::tests_live_sync_fixtures::{
     find_http_effect,
 };
 use crate::tests_moved_note_place::nothing_listed;
+use crate::tests_remote_org_removed_device::{enrollment, remove_from_a_phone};
+use crate::tests_remote_pairing_fixtures::{
+    MockAuthServer, RootKeys, TEST_USER_ID as BOB_ID, enroll_root,
+};
+use crate::tests_session_root::pin_identity;
 
-const BOB_ID: &str = "66666666-7777-4888-8999-aaaaaaaaaaaa";
 const NOTE: &str = "known-note";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,12 +44,58 @@ enum Write {
     Share,
 }
 
+/// Bob removed a device on his phone, so he has two keys. The folder names the first one.
+struct Bob {
+    /// What the server has of his devices.
+    server: MockAuthServer,
+    first: LiveActor,
+    newest: UserEncryptionTarget,
+}
+
+impl Bob {
+    fn new() -> Self {
+        let mut server = MockAuthServer::new(BOB_ID);
+        let keys = RootKeys::new();
+        let (laptop, _) = enroll_root(&mut server, &keys);
+        let phone = remove_from_a_phone(&mut server, &keys, &laptop);
+        let secrets = decode_key_epoch_secrets(&phone.key_epoch_secrets).unwrap();
+        let states = [enrollment(&laptop).chain_state_hash, phone.chain_state_hash];
+        let target = |at: usize| {
+            let public_key = derive_user_encryption_key_pair(&secrets[at])
+                .unwrap()
+                .public_key;
+            UserEncryptionTarget {
+                user_id: BOB_ID.to_owned(),
+                user_device_state_hash: states[at].clone(),
+                user_key_epoch: u32::try_from(at + 1).unwrap(),
+                key_fingerprint: hex_lower(&sha256_bytes(&public_key)),
+                public_key,
+            }
+        };
+        Self {
+            server,
+            first: LiveActor {
+                target: target(0),
+                ..Self::root()
+            },
+            newest: target(1),
+        }
+    }
+
+    /// Bob with his root keys, which are those of [`RootKeys`].
+    fn root() -> LiveActor {
+        LiveActor::new(0x41, ORG_ID, BOB_ID, "bobs-phone")
+    }
+}
+
 /// Alice's device with a folder that she shares with Bob, a note in it, and the server. That
-/// one takes edits, and fails to answer whatever else is not a read of these two.
+/// one takes edits, says who Bob is, and fails to answer whatever else is not a read of the
+/// folder or the note. So the folder gets no new key.
 struct Device {
     host: NativeCallbackHost,
     state: WasmEngineState,
     actor: LiveActor,
+    bob: Bob,
     folder: ContainerFixture,
     note: Value,
     requests: Vec<String>,
@@ -52,11 +108,13 @@ impl Device {
     fn new() -> Self {
         let (host, mut state, actor) = setup_authed_engine(true);
         upsert_synced_ctr(&host, &mut state, CTR_ID, None, "Shared", None);
-        let bob = LiveActor::new(9, ORG_ID, BOB_ID, "bobs-device");
+        let bob = Bob::new();
+        pin_identity(&host, &Bob::root(), IdentityPinProvenance::Observed);
         let (folder, note) = {
             let rng = &mut HostRng::new(&host);
+            let reader = Some(&bob.first);
             let folder =
-                build_container_fixture_impl(rng, ORG_ID, CTR_ID, None, None, &actor, Some(&bob));
+                build_container_fixture_impl(rng, ORG_ID, CTR_ID, None, None, &actor, reader);
             let note = build_doc_projection_for_container(
                 rng, ORG_ID, CTR_ID, &folder, None, DOC_ID, &actor,
             );
@@ -66,6 +124,7 @@ impl Device {
             host,
             state,
             actor,
+            bob,
             folder,
             note: note.projection,
             requests: Vec::new(),
@@ -148,6 +207,9 @@ impl Device {
             "/containers/parent-lanes/query" | "/containers/documents/query" => {
                 (200, nothing_listed(&body))
             }
+            path if path.starts_with("/auth/device-states/") => {
+                self.bob.server.handle("GET", path, &Value::Null)
+            }
             path if path.ends_with(&format!("/{DOC_ID}/sync")) => {
                 let updates = body["outgoingUpdates"].as_array().unwrap().iter();
                 let stored = updates.map(|update| update["id"].as_str().unwrap().to_owned());
@@ -166,28 +228,7 @@ impl Device {
         self.call("syncOnWsFrame", &json!({ "text": frame.to_string() }))
     }
 
-    /// The engine learns of a newer key of Bob's, so that his next share needs a new key for
-    /// the folder first.
-    fn learn_of_bobs_newer_key(&mut self) {
-        let credentials = self.credentials_with_bobs_newer_key();
-        let step = self.call("syncInstallCredentials", &credentials);
-        let _ = self.go_on(step);
-    }
-
-    fn credentials_with_bobs_newer_key(&self) -> Value {
-        let mut credentials = self.actor.credentials_json(RUNTIME_SEED);
-        let newer = LiveActor::new(11, ORG_ID, BOB_ID, "bobs-device").credentials_json("");
-        let mut newer = newer["userTargets"][0].clone();
-        newer["userKeyEpoch"] = json!(2);
-        credentials["userTargets"]
-            .as_array_mut()
-            .unwrap()
-            .push(newer);
-        credentials
-    }
-
-    /// Writes once more, and returns how often the server was asked who Bob is. It never says
-    /// so, and his devices are asked for after that.
+    /// Writes once more, and returns how often the server was asked for Bob's devices.
     fn write(&mut self, write: Write) -> usize {
         let before = self.requests.len();
         self.notes_made += 1;
@@ -211,7 +252,13 @@ impl Device {
                 self.run();
             }
             Write::Share => {
-                let mut share = self.credentials_with_bobs_newer_key();
+                let mut share = self.actor.credentials_json(RUNTIME_SEED);
+                let newest = LiveActor {
+                    target: self.bob.newest.clone(),
+                    ..Bob::root()
+                };
+                let newest = newest.credentials_json("")["userTargets"][0].clone();
+                share["userTargets"].as_array_mut().unwrap().push(newest);
                 let batch = projection_batch(ORG_ID, &[&self.folder]);
                 share["operation"] = json!("share");
                 share["containerId"] = json!(CTR_ID);
@@ -224,31 +271,23 @@ impl Device {
                 let _ = self.go_on(step);
             }
         }
-        let asked = format!("/auth/user-identity/{BOB_ID}");
+        let asked = format!("/auth/device-states/{BOB_ID}");
         let sent = self.requests[before..].iter();
-        sent.filter(|path| **path == asked).count()
+        sent.filter(|path| path.starts_with(&asked)).count()
     }
 }
 
 /// Bob may have removed a device since the connection was lost, and nobody would tell.
 #[test]
 fn whatever_starts_a_write_asks_again_after_the_connection_was_lost() {
-    for write in [Write::Edit, Write::NewNote] {
+    for write in [Write::Edit, Write::NewNote, Write::Share] {
         let mut device = Device::new();
         assert_eq!(device.write(Write::Edit), 0, "asked for the first text");
+        assert_eq!(device.write(write), 0, "{write:?}: {:?}", device.requests);
+        // The answer counts for as long as the connection does, and not only for a while.
+        device.host.advance_ms(11 * 60_000);
         assert_eq!(device.write(write), 0, "{write:?}: {:?}", device.requests);
         device.lose_connection();
         assert_eq!(device.write(write), 1, "{write:?}: {:?}", device.requests);
     }
-}
-
-/// A share asks for Bob in any case. If it did not know that the connection was lost, its
-/// question would count for the lost one, and the next write would ask again.
-#[test]
-fn what_a_share_asks_after_the_connection_was_lost_counts_for_the_next_write() {
-    let mut device = Device::new();
-    device.learn_of_bobs_newer_key();
-    device.lose_connection();
-    assert!(device.write(Write::Share) > 0, "{:?}", device.requests);
-    assert_eq!(device.write(Write::Edit), 0, "{:?}", device.requests);
 }
