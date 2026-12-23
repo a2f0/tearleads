@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest};
-use tearleads_client::repos::incidents::{SecurityIncident, list_security_incidents};
+use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
 use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode as Code};
@@ -124,7 +124,7 @@ fn refuses_as(world: &mut World, proof: &Value, code: Code, operation: &str) {
 
 fn incidents(world: &mut World) -> Vec<String> {
     let incidents = list_security_incidents(&mut world.db, 10).unwrap();
-    let named = |it: SecurityIncident| format!("{} {}", it.code, it.operation);
+    let named = |it: SecurityIncidentRecord| format!("{} {}", it.code, it.operation);
     incidents.into_iter().map(named).collect()
 }
 
