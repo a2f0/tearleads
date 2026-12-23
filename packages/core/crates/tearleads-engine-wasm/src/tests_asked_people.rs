@@ -95,6 +95,14 @@ impl Device {
         self.run();
     }
 
+    /// No new connection can be made after this.
+    fn lose_connection(&mut self) {
+        self.stays_disconnected = true;
+        self.disconnect();
+        // The server failed to answer the first new note, so the next one waits for a while.
+        self.host.advance_ms(60_000);
+    }
+
     /// Runs the engine until it has nothing left to do, while no time passes.
     fn run(&mut self) {
         for _ in 0..60 {
@@ -225,25 +233,22 @@ impl Device {
 /// Bob may have removed a device since the connection was lost, and nobody would tell.
 #[test]
 fn whatever_starts_a_write_asks_again_after_the_connection_was_lost() {
-    for write in [Write::Edit, Write::NewNote, Write::Share] {
+    for write in [Write::Edit, Write::NewNote] {
         let mut device = Device::new();
         assert_eq!(device.write(Write::Edit), 0, "asked for the first text");
-        if write == Write::Share {
-            device.learn_of_bobs_newer_key();
-        }
-        // A share asks for him in any case.
-        let on_the_same = device.write(write);
-        assert_eq!(on_the_same > 0, write == Write::Share, "{write:?}");
-        device.stays_disconnected = true;
-        device.disconnect();
-        // The server failed to answer the first new note, so the next one waits for a while.
-        device.host.advance_ms(60_000);
-        let after_it = device.write(write);
-        assert_eq!(
-            after_it,
-            on_the_same + 1,
-            "{write:?}: {:?}",
-            device.requests
-        );
+        assert_eq!(device.write(write), 0, "{write:?}: {:?}", device.requests);
+        device.lose_connection();
+        assert_eq!(device.write(write), 1, "{write:?}: {:?}", device.requests);
     }
+}
+
+/// A share asks for Bob in any case. If it did not know that the connection was lost, its
+/// question would count for the lost one, and the next write would ask again.
+#[test]
+fn what_a_share_asks_after_the_connection_was_lost_counts_for_the_next_write() {
+    let mut device = Device::new();
+    device.learn_of_bobs_newer_key();
+    device.lose_connection();
+    assert!(device.write(Write::Share) > 0, "{:?}", device.requests);
+    assert_eq!(device.write(Write::Edit), 0, "{:?}", device.requests);
 }
