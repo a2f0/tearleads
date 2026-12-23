@@ -136,6 +136,24 @@ export async function createAccount(install: Install): Promise<string> {
   return seedPhrase;
 }
 
+/** Restores the account while the install is being set up. */
+export async function enterPhrase(
+  install: Install,
+  seedPhrase: string,
+): Promise<void> {
+  const onboarding = within(install.pane);
+  fireEvent.click(
+    await onboarding.findByRole("button", { name: "Restore identity" }),
+  );
+  fireEvent.change(
+    onboarding.getByRole("textbox", { name: "Recovery passphrase" }),
+    { target: { value: seedPhrase } },
+  );
+  fireEvent.click(
+    onboarding.getByRole("button", { name: "Restore from passphrase" }),
+  );
+}
+
 export async function clickOnScreen(name: string): Promise<void> {
   const button = await screen.findByRole("button", { name }, TIMEOUT);
   await interact(() => {

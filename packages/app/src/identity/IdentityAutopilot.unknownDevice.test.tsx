@@ -24,6 +24,7 @@ import {
 import {
   createAccount,
   deviceCards,
+  enterPhrase,
   expectNotes,
   type Install,
   installConfig,
@@ -97,21 +98,6 @@ async function failToAdd(window: HTMLElement): Promise<void> {
     TIMEOUT,
   );
   within(window).getByRole("button", add);
-}
-
-/** Restores the account while the install is being set up. */
-async function enterPhrase(install: Install, seedPhrase: string) {
-  const onboarding = within(install.pane);
-  fireEvent.click(
-    await onboarding.findByRole("button", { name: "Restore identity" }),
-  );
-  fireEvent.change(
-    onboarding.getByRole("textbox", { name: "Recovery passphrase" }),
-    { target: { value: seedPhrase } },
-  );
-  fireEvent.click(
-    onboarding.getByRole("button", { name: "Restore from passphrase" }),
-  );
 }
 
 async function addThisDevice(install: Install): Promise<void> {
