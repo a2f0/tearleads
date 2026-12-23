@@ -24,12 +24,12 @@ const TEN_MINUTES: u64 = 10 * 60 * 1_000;
 
 type Event<'e> = &'e dyn Fn(&mut DefaultSyncLaneExecutor);
 
-/// The server announces the changes of this organization on this connection, or on none.
-fn connected(organization_id: &str, number: u32) -> Option<AnnouncedOrganization> {
-    Some(AnnouncedOrganization {
+/// The server announces the changes of this organization on this connection.
+fn connected(organization_id: &str, number: u32) -> AnnouncedOrganization {
+    AnnouncedOrganization {
         organization_id: organization_id.to_owned(),
         declaration_id: format!("org-interest-{number}"),
-    })
+    }
 }
 
 /// `SUB` is shared with these people. Alice's lane has read their devices some time ago, from
@@ -69,7 +69,11 @@ fn write_after(
 fn a_removal_that_nobody_told_is_heard_before_the_first_write() {
     let erin = Rc::new(erin());
     for write in EVERY_WRITE {
-        for connection in [None, connected("org-1", 1), connected("org-2", 1)] {
+        for connection in [
+            None,
+            Some(connected("org-1", 1)),
+            Some(connected("org-2", 1)),
+        ] {
             let (mut shared, lane) = shared_with(&[&erin]);
             let server = server_for(&mut shared).introducing_with_a_newer_key(&erin);
             let connect: Event<'_> = &|lane| lane.follow_announcements(connection.clone());
@@ -91,14 +95,14 @@ fn each_connection_asks_once() {
         for is_confirmed in [true, false] {
             let (mut shared, lane) = shared_with(&[&erin]);
             let server = server_for(&mut shared).introducing(&erin);
-            let connect: Event<'_> = &|lane| lane.follow_announcements(connected("org-1", 1));
+            let connect: Event<'_> = &|lane| lane.follow_announcements(Some(connected("org-1", 1)));
             let later: Event<'_> = &|lane| {
                 server.now_ms.set(server.now_ms.get() + 100 * TEN_MINUTES);
                 connect(lane);
             };
             let removed_while_offline: Event<'_> = &|lane| {
                 server.devices_are_removed();
-                lane.follow_announcements(connected("org-1", 2).filter(|_| is_confirmed));
+                lane.follow_announcements(Some(connected("org-1", 2)).filter(|_| is_confirmed));
             };
             let events = [connect, later, removed_while_offline];
             let (sent, label) = write_after((&mut shared, lane), &server, write, &events);
@@ -134,7 +138,7 @@ fn questions_for_two_writes(
 fn an_answer_counts_for_ten_minutes_where_nothing_is_announced() {
     let erin = Rc::new(erin());
     for write in EVERY_WRITE {
-        for connection in [None, connected("org-2", 1)] {
+        for connection in [None, Some(connected("org-2", 1))] {
             for (passed_ms, questions) in [(TEN_MINUTES - 1, 1), (TEN_MINUTES, 2)] {
                 let connections = [connection.clone(), connection.clone()];
                 let same = |server: Server| server.introducing(&erin);
@@ -156,7 +160,7 @@ fn a_failed_question_counts_for_ten_minutes_or_until_the_next_connection() {
             for (next, passed_ms, questions) in
                 [(1, TEN_MINUTES - 1, 1), (1, TEN_MINUTES, 2), (2, 1, 2)]
             {
-                let connections = [connected("org-1", 1), connected("org-1", next)];
+                let connections = [Some(connected("org-1", 1)), Some(connected("org-1", next))];
                 let failing = |server: Server| server.failing_for_others(status);
                 let asked = questions_for_two_writes(&erin, write, connections, passed_ms, failing);
                 let label = format!("{write:?}, {status}, {next}, {passed_ms}");
@@ -212,12 +216,14 @@ fn a_refused_answer_counts_for_the_connection() {
                     Known::Others => server.introducing(&erin),
                     Known::Earlier | Known::NewerKey => server.knowing_nobody(),
                 };
-                let connect: Event<'_> = &|lane| lane.follow_announcements(connected(announced, 1));
+                let connect: Event<'_> =
+                    &|lane| lane.follow_announcements(Some(connected(announced, 1)));
                 let later: Event<'_> = &|lane| {
                     server.now_ms.set(server.now_ms.get() + 100 * TEN_MINUTES);
                     connect(lane);
                 };
-                let again: Event<'_> = &|lane| lane.follow_announcements(connected(announced, 2));
+                let again: Event<'_> =
+                    &|lane| lane.follow_announcements(Some(connected(announced, 2)));
                 let events = [connect, later, later, again];
                 let (sent, label) = write_after((&mut shared, lane), &server, write, &events);
                 let label = format!("{known:?}, {announced}, {label}");
@@ -272,7 +278,8 @@ fn a_write_does_not_wait_until_everybody_was_asked() {
                 read_the_directory(&mut shared, &[(named.user_id, Some(2))]);
                 let server = server_for(&mut shared).introducing(erin).introducing(frank);
                 let server = server.taking_ms_for_people(takes_ms);
-                let connect: Event<'_> = &|lane| lane.follow_announcements(connected("org-1", 1));
+                let connect: Event<'_> =
+                    &|lane| lane.follow_announcements(Some(connected("org-1", 1)));
                 let events = vec![connect; writes];
                 let (sent, label) = write_after((&mut shared, lane), &server, write, &events);
                 let label = format!("{}, {takes_ms}, {writes}, {label}", named.user_id);
@@ -291,7 +298,7 @@ fn a_private_folder_costs_no_question() {
     for write in EVERY_WRITE {
         let (mut shared, lane) = shared_with(&[]);
         let server = server_for(&mut shared);
-        let connect: Event<'_> = &|lane| lane.follow_announcements(connected("org-1", 1));
+        let connect: Event<'_> = &|lane| lane.follow_announcements(Some(connected("org-1", 1)));
         let (sent, label) = write_after((&mut shared, lane), &server, write, &[connect]);
         assert_asked(&sent, &label, (0, 0));
     }
