@@ -2,7 +2,7 @@ import {
   type DocumentSummary,
   deriveStableDocumentId,
 } from "@tearleads/client-sdk";
-import { isOpenEngineDocumentBlank } from "@tearleads/client-sdk/engine-workflows";
+import { watchOpenEngineDocumentBlank } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useState } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import type { ActiveNoteSelection } from "../types";
@@ -55,13 +55,11 @@ export function useArrivedNote(input: {
       : (notes.find((note) => (note.documentId ?? note.id) === serverId)?.id ??
         null);
   useEffect(() => {
-    if (
-      arrivedId !== null &&
-      missingId !== null &&
-      engineClient &&
-      isOpenEngineDocumentBlank(engineClient, missingId)
-    ) {
-      onArrived(arrivedId);
+    if (arrivedId === null || missingId === null || !engineClient) {
+      return undefined;
     }
+    return watchOpenEngineDocumentBlank(engineClient, missingId, () =>
+      onArrived(arrivedId),
+    );
   }, [arrivedId, engineClient, missingId, onArrived]);
 }

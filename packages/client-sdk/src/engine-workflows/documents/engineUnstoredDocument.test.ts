@@ -178,6 +178,62 @@ test("early typing keeps what somebody else stores before its creation", async (
   expect(engine.text(NOTE)).toContain("Milk.");
 });
 
+/** Whose text is so near to the typed one that it could pass for it. */
+const OTHER = "milk.";
+
+test.each(["refused", "lost-before"] as const)(
+  "a creation that is %s leaves no trace when somebody else creates it next",
+  async (fate) => {
+    const { engine, store } = await openBlank();
+    engine.nextCreations.push(fate);
+    // The next look finds nothing, and then somebody else is first.
+    engine.onMissing = () => engine.store(NOTE, { text: OTHER });
+    await store.setText("Buy milk.");
+    if (fate === "refused") await store.setText("Buy milk. Bread.");
+    expect(engine.openings).toEqual([false, true, false, true]);
+    expect(engine.text(NOTE)).toContain(OTHER);
+    expect(engine.text(NOTE)).toContain("Buy ");
+  },
+);
+
+test("a refused creation leaves no trace when the document is there next", async () => {
+  const { engine, store } = await openBlank();
+  engine.nextCreations.push("refused");
+  await store.setText("Buy milk.");
+  engine.store(NOTE, { text: OTHER });
+  await store.setText("Buy milk. Bread.");
+  expect(engine.text(NOTE)).toContain(OTHER);
+  expect(engine.text(NOTE)).toContain("Buy ");
+});
+
+test("text whose opening was refused is new to the document", async () => {
+  const engine = new ReplaceableEngine();
+  engine.refusedOpenings = 1;
+  const store = storeOf(engine);
+  store.retainSession();
+  await store.setText("Buy milk.");
+  expect(store.getSnapshot().unsaved).toBe("refused");
+  engine.replace();
+  await turns();
+  expect(engine.openings).toEqual([false, false]);
+  engine.store(NOTE, { text: OTHER });
+  await store.setText("Buy milk. Bread.");
+  expect(engine.text(NOTE)).toContain(OTHER);
+  expect(engine.text(NOTE)).toContain("Buy ");
+});
+
+test("a stored document is not blank while it opens, or if that is refused", async () => {
+  const engine = new ReplaceableEngine();
+  engine.store(NOTE, { text: "Milk." });
+  engine.refusedOpenings = 1;
+  const store = storeOf(engine);
+  store.retainSession();
+  expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(false);
+  await turns();
+  expect(store.getSnapshot().ready).toBe(false);
+  expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(false);
+});
+
 test("a document deleted while it is open is not created by typing", async () => {
   const { engine, store } = await openBlank();
   await store.setText("Milk.");

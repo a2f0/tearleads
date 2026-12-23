@@ -27,12 +27,7 @@ export function showUnstoredDocument(state: EngineDocumentStoreState): void {
     effectiveAccessLevel: "admin",
     ready: true,
   };
-  // It was typed before anybody knew that the document holds nothing.
-  const { typedText } = state;
-  if (typedText.status === "typed" && typedText.versions.length === 0) {
-    const { text } = typedText;
-    changeTypedText(state, { engineText: "", text, type: "typed" });
-  }
+  changeTypedText(state, { type: "unstored" });
 }
 
 /**
@@ -44,12 +39,14 @@ export function takeTypedTextAlong(
   params: EngineOpenDocumentSessionInput,
 ): {
   readonly onOpened: (session: EngineDocumentSessionSnapshot) => void;
+  /** The engine answered, and did not create the document. */
+  readonly onRefused: () => void;
   readonly params: EngineOpenDocumentSessionInput;
 } {
   const { sessionState, typedText } = state;
   const isCreating = sessionState.status === "opening" && sessionState.creating;
   if (!isCreating || typedText.status === "none") {
-    return { onOpened: () => undefined, params };
+    return { onOpened: () => undefined, onRefused: () => undefined, params };
   }
   const { text } = typedText;
   // An engine that was lost may have created the document with this text.
@@ -75,6 +72,7 @@ export function takeTypedTextAlong(
         changeTypedText(state, { type: "not-taken" });
       }
     },
+    onRefused: () => changeTypedText(state, { type: "not-taken" }),
     params: { ...params, initialText: text },
   };
 }

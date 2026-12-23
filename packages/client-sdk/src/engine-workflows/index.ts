@@ -161,6 +161,7 @@ export {
   getOrCreateEngineDocumentStore,
   isEngineDocumentStore,
   isOpenEngineDocumentBlank,
+  watchOpenEngineDocumentBlank,
 } from "./documents/engineDocumentStore";
 export {
   buildEngineRestorePayload,

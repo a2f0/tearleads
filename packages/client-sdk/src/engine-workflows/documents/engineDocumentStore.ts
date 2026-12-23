@@ -37,7 +37,7 @@ const ENGINE_DOCUMENT_STORE_CLIENT = Symbol("engineDocumentStoreClient");
 
 export interface EngineDocumentStore extends DocumentStore {
   readonly [ENGINE_DOCUMENT_STORE_CLIENT]: EngineClient;
-  /** Whether nothing was opened from the disk, and nothing written. */
+  /** Whether the engine holds no such document, and nothing was written. */
   isBlank: () => boolean;
   /** Updates open options when a subsequent caller joins before creation. */
   joinOpen: (options: EngineDocumentStoreOptions) => void;
@@ -227,13 +227,33 @@ function updateEngineDocumentStoreRuntime(
 
 /**
  * Whether the document is open on this page, is not stored, and nothing was
- * written into it. One that is not open here may be stored.
+ * written into it. One that is not open here may be stored, and so may one that
+ * the engine is still looking for, or did not open.
  */
 export function isOpenEngineDocumentBlank(
   client: EngineClient,
   localId: string,
 ): boolean {
   return storesByClient.get(client)?.get(localId)?.isBlank() ?? false;
+}
+
+/**
+ * Calls `onBlank` when the document that is open on this page is blank, now or
+ * later. Returns the function that ends this.
+ */
+export function watchOpenEngineDocumentBlank(
+  client: EngineClient,
+  localId: string,
+  onBlank: () => void,
+): () => void {
+  const store = storesByClient.get(client)?.get(localId);
+  if (!store) return () => undefined;
+  const report = () => {
+    if (store.isBlank()) onBlank();
+  };
+  const stop = store.subscribe(report);
+  report();
+  return stop;
 }
 
 /**
@@ -291,7 +311,7 @@ export function getOrCreateEngineDocumentStore(
     hasUnsavedLocalEdits: () =>
       state.unsavedLocalEdits || unsavedReasonOf(state) !== null,
     isBlank: () =>
-      state.engineSession === null &&
+      state.sessionState.status === "unstored" &&
       state.queuedWriteCount === 0 &&
       state.typedText.status === "none",
     joinOpen(next) {

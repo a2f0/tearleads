@@ -22,8 +22,10 @@ import {
 } from "../../../test/helpers/removedInstallKit";
 import { forceTabletRoutedTier } from "../../../test/helpers/routedPaneTestUtils";
 import {
+  beforeOpening,
   engineOf,
   findNoteEditor,
+  hasNoteEditor,
   storedNotes,
   storedNoteTexts,
   typeNote,
@@ -188,6 +190,41 @@ test(
     await expectBlankPage(window);
     await waitForLifecycleQuiet();
     expect(await storedNoteTexts(install)).toEqual(["Milk"]);
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test.each(["slow", "refused"] as const)(
+  "a stored note is put into the trash, also if its opening is %s",
+  async (fate) => {
+    const { install, window } = await openBlankNote();
+    await typeNote(window, "Milk");
+    await waitFor(() => expect(rowTitles(window)).toEqual(["Milk"]), TIMEOUT);
+    const [milk] = await storedNotes(install);
+    await pressNewNote(window);
+    await expectBlankPage(window);
+    await typeNote(window, "Bread");
+    const both = ["Bread", "Milk"];
+    await waitFor(() => expect(rowTitles(window)).toEqual(both), TIMEOUT);
+    await waitForLifecycleQuiet();
+
+    const answered = Promise.withResolvers<void>();
+    beforeOpening(install, milk?.localId ?? "", async () => {
+      if (fate === "refused") throw new Error("disk failure");
+      await answered.promise;
+    });
+    await interact(() => {
+      fireEvent.click(within(window).getByRole("button", { name: "Milk" }));
+    });
+    await waitForLifecycleQuiet();
+    expect(hasNoteEditor(window)).toBe(false);
+    await moveToTrash(window, "Milk");
+    await waitFor(() => expect(rowTitles(window)).toEqual(["Bread"]), TIMEOUT);
+    answered.resolve();
+    await waitForLifecycleQuiet();
+    expect(rowTitles(window)).toEqual(["Bread"]);
+    expect((await findNoteEditor(window)).value).toBe("Bread");
+    expect((await storedNoteTexts(install)).sort()).toEqual(both);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );

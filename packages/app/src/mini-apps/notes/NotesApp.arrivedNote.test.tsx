@@ -22,8 +22,10 @@ import {
   TIMEOUT,
 } from "../../../test/helpers/removedInstallKit";
 import {
+  beforeOpening,
   engineOf,
   findNoteEditor,
+  hasNoteEditor,
   storedNoteTexts,
   typeNote,
 } from "../../../test/helpers/storedNotes";
@@ -137,17 +139,10 @@ test(
     const { address, noteId, phone } = await openBlankAddress();
 
     // The engine takes its time to store what is typed.
-    const client = engineOf(phone);
-    const send = client.dispatch.bind(client);
     const stored = Promise.withResolvers<void>();
-    client.dispatch = (async (command: Parameters<typeof send>[0]) => {
-      const creates =
-        command.method === "openDocumentSession" &&
-        command.params.localId === noteId &&
-        command.params.createIfMissing !== false;
+    beforeOpening(phone, noteId, async (creates) => {
       if (creates) await stored.promise;
-      return send(command);
-    }) as typeof client.dispatch;
+    });
     await typeNote(phone.pane, "Typed here.");
     // The way sync stores a note of another device.
     const arrivedId = await deriveStableDocumentId(noteId);
@@ -165,6 +160,46 @@ test(
       async () => expect(await storedNoteTexts(phone)).toContain("Typed here."),
       TIMEOUT,
     );
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test.each(["slow", "refused"] as const)(
+  "an address is left for the arrived note only if it is blank: %s opening",
+  async (fate) => {
+    const { phone } = await openBlankAddress();
+    const noteId = crypto.randomUUID();
+    const arrivedId = await deriveStableDocumentId(noteId);
+    // The server would take this for a new note, and give it another ID.
+    await goOnline(phone, false);
+    await writeAtHome(phone, arrivedId, "From the laptop.");
+    await waitForLifecycleQuiet();
+
+    const answered = Promise.withResolvers<void>();
+    beforeOpening(phone, noteId, async () => {
+      if (fate === "refused") throw new Error("disk failure");
+      await answered.promise;
+    });
+    const address = `/app/notes/note/${noteId}`;
+    await interact(() => {
+      window.history.pushState(null, "", address);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitForLifecycleQuiet();
+    expect(hasNoteEditor(phone.pane)).toBe(false);
+    // Nobody knows yet whether a note is stored under this address.
+    expect(window.location.pathname).toBe(address);
+    if (fate === "refused") return;
+
+    answered.resolve();
+    await waitFor(
+      async () =>
+        expect((await findNoteEditor(phone.pane)).value).toBe(
+          "From the laptop.",
+        ),
+      TIMEOUT,
+    );
+    expect(window.location.pathname).toEndWith(`/note/${arrivedId}`);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );

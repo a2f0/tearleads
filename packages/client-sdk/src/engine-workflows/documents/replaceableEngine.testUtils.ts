@@ -43,6 +43,10 @@ export class ReplaceableEngine {
   readonly openedIn: Array<string | null | undefined> = [];
   /** How many of the next openings find no engine. */
   lostOpenings = 0;
+  /** Runs when a document was looked for and is not there. */
+  onMissing: () => void = () => undefined;
+  /** How many of the next openings are refused. */
+  refusedOpenings = 0;
   /** What happens to the next edits, one each: the default is to store them. */
   readonly nextEdits: Array<
     "lost-after" | "lost-before" | "part-missing" | "refused"
@@ -202,8 +206,13 @@ export class ReplaceableEngine {
       this.lostOpenings -= 1;
       throw new EngineLostError("The engine stopped.");
     }
+    if (this.refusedOpenings > 0) {
+      this.refusedOpenings -= 1;
+      throw new Error("[INTERNAL] [repo_error] disk failure");
+    }
     if (!this.disk.has(params.localId)) {
       if (params.createIfMissing === false) {
+        this.onMissing();
         throw new Error("[NOT_FOUND] [not_found] document not found");
       }
       return this.create(params.localId, params.initialText ?? "");

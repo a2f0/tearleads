@@ -41,6 +41,8 @@ export type EngineDocumentTypedTextEvent =
       readonly text: string;
       readonly type: "typed";
     }
+  /** The engine holds no such document, so nothing of the text was stored. */
+  | { readonly type: "unstored" }
   /** The document is at `version`, so nothing sent for it was stored. */
   | { readonly type: "still-at"; readonly version: string }
   /**
@@ -95,6 +97,8 @@ export function transitionEngineDocumentTypedText(
   }
   if (state.status === "none") return state;
   switch (event.type) {
+    case "unstored":
+      return { ...state, versions: [{ editorText: "", engineText: "" }] };
     case "still-at":
       return {
         ...state,

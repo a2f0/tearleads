@@ -8,6 +8,28 @@ export function engineOf(install: Install) {
   return client;
 }
 
+/**
+ * Runs `before` ahead of every request that opens this note. The request waits
+ * for it, and is refused if it throws.
+ */
+export function beforeOpening(
+  install: Install,
+  noteId: string,
+  before: (creates: boolean) => Promise<void>,
+): void {
+  const client = engineOf(install);
+  const send = client.dispatch.bind(client);
+  client.dispatch = (async (command: Parameters<typeof send>[0]) => {
+    if (
+      command.method === "openDocumentSession" &&
+      command.params.localId === noteId
+    ) {
+      await before(command.params.createIfMissing !== false);
+    }
+    return send(command);
+  }) as typeof client.dispatch;
+}
+
 /** The local ID and the text of every note that the install has stored. */
 export async function storedNotes(install: Install) {
   const client = engineOf(install);
@@ -29,6 +51,12 @@ export async function storedNotes(install: Install) {
 
 export async function storedNoteTexts(install: Install): Promise<string[]> {
   return (await storedNotes(install)).map(({ text }) => text);
+}
+
+/** A note that is not open, or not yet, is shown without an editor. */
+export function hasNoteEditor(root: HTMLElement): boolean {
+  const name = /Notes editor/u;
+  return within(root).queryByRole("textbox", { name }) !== null;
 }
 
 export function findNoteEditor(root: HTMLElement) {
