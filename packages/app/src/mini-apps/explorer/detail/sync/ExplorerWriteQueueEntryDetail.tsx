@@ -298,18 +298,22 @@ function ExplorerWriteQueueEntryOperationsSection(params: {
                 {blockedReasonLabel}
               </MiniAppKeyValueRow>
             ) : null}
-            <MiniAppKeyValueRow
-              label={EXPLORER_LABELS.writeQueueEntryLastErrorRow}
-              title={operation.lastError}
-            >
-              {operation.lastError ?? EXPLORER_LABELS.writeQueueEntryNoError}
-            </MiniAppKeyValueRow>
-            <MiniAppKeyValueRow
-              label={EXPLORER_LABELS.writeQueueEntryLastAttemptRow}
-              title={operation.lastAttemptedAt}
-            >
-              {formatEntryDateTime(operation.lastAttemptedAt)}
-            </MiniAppKeyValueRow>
+            {operation.kind !== "attachment" ? (
+              <MiniAppKeyValueRow
+                label={EXPLORER_LABELS.writeQueueEntryLastErrorRow}
+                title={operation.lastError}
+              >
+                {operation.lastError ?? EXPLORER_LABELS.writeQueueEntryNoError}
+              </MiniAppKeyValueRow>
+            ) : null}
+            {operation.lastAttemptedAt !== null ? (
+              <MiniAppKeyValueRow
+                label={EXPLORER_LABELS.writeQueueEntryLastAttemptRow}
+                title={operation.lastAttemptedAt}
+              >
+                {formatEntryDateTime(operation.lastAttemptedAt)}
+              </MiniAppKeyValueRow>
+            ) : null}
             <MiniAppKeyValueRow
               label={EXPLORER_LABELS.writeQueueEntryCreatedRow}
               title={operation.createdAt}

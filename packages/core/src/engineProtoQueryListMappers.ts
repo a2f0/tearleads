@@ -88,7 +88,10 @@ export function mapPendingWritesResponse(
       heldPath: h.heldPath,
       localId: h.localId,
     })),
-    localIntents: res.localIntents.map(mapLocalIntent),
+    localIntents: res.localIntents.map((intent) => ({
+      ...mapLocalIntent(intent),
+      organizationId: res.intentOrganizationIds[intent.id] ?? null,
+    })),
     orphanedDocumentCount: Number(res.orphanedDocumentCount),
     orphanedDocumentIds: [...res.orphanedDocumentIds],
     pendingAttachments: res.pendingAttachments.map((a) => ({
@@ -99,6 +102,7 @@ export function mapPendingWritesResponse(
       localId: a.localId,
       mimeType: a.mimeType ?? null,
       name: a.name,
+      organizationId: a.organizationId ?? null,
       requeued: a.requeued,
       slotId: a.slotId,
       syncFailureCode: a.syncFailureCode ?? null,
@@ -112,6 +116,8 @@ export function mapPendingWritesResponse(
       localId: u.localId,
       newestCreatedAt: u.newestCreatedAt ?? null,
       oldestCreatedAt: u.oldestCreatedAt ?? null,
+      organizationId: u.organizationId ?? null,
+      syncFailureAttemptedAt: u.syncFailureAttemptedAt ?? null,
       syncFailureCode: u.syncFailureCode ?? null,
       syncFailureMessage: u.syncFailureMessage ?? null,
       title: u.title ?? null,

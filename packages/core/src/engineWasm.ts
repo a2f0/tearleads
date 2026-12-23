@@ -123,6 +123,7 @@ export type {
   EngineOrganizationRootResult,
   EnginePendingAttachmentUploadItem,
   EnginePendingHeldPlace,
+  EnginePendingLocalIntentItem,
   EnginePendingQueuedUpdateItem,
   EnginePendingWritesResult,
   EngineQueryCalendarDetailedInput,

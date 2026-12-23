@@ -303,7 +303,7 @@ function formatWriteQueueItem(
       formatMetadataValue(operation.category),
       formatMetadataValue(operation.refusalCode),
       String(operation.count),
-      String(operation.byteLength),
+      operation.kind === "attachment" ? String(operation.byteLength) : "-",
       formatMetadataValue(operation.createdAt),
       formatMetadataValue(operation.updatedAt),
       formatMetadataValue(operation.lastAttemptedAt),

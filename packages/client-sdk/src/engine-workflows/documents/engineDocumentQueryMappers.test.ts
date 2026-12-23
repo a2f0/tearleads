@@ -34,6 +34,8 @@ const text: EnginePendingWritesResult["queuedUpdates"][number] = {
   localId: "note",
   newestCreatedAt: CREATED_AT,
   oldestCreatedAt: CREATED_AT,
+  organizationId: "org",
+  syncFailureAttemptedAt: null,
   syncFailureCode: REASON,
   syncFailureMessage: null,
   title: "Note",
@@ -47,6 +49,7 @@ const file: EnginePendingWritesResult["pendingAttachments"][number] = {
   localId: "note",
   mimeType: null,
   name: "file.txt",
+  organizationId: "org",
   requeued: false,
   slotId: "slot",
   syncFailureCode: REASON,
@@ -61,14 +64,63 @@ const movedFolder: EnginePendingWritesResult["localIntents"][number] = {
   id: "entry",
   intentType: "container.move",
   lane: "container.move",
+  lastAttemptedAt: null,
   lastError: null,
   localId: null,
+  organizationId: "org",
   sourceContainerId: "drafts",
   subjectId: "moved-folder",
   syncStatus: "pending",
   targetContainerId: "folder",
   updatedAt: CREATED_AT,
 };
+
+test("an entry names its organization and when each write was tried", () => {
+  const attempted = (at: string | null) => ({ lastAttemptedAt: at });
+  const entries = mapEnginePendingWrites({
+    ...pendingWrites({
+      pendingAttachments: [file],
+      queuedUpdates: [
+        { ...text, documentId: null, syncFailureAttemptedAt: "failed-at" },
+      ],
+    }),
+    localIntents: [
+      { ...movedFolder, lastAttemptedAt: "tried-at", organizationId: "other" },
+    ],
+  });
+  expect(entries).toMatchObject([
+    {
+      operations: [
+        { kind: "create", ...attempted("failed-at") },
+        { kind: "update", ...attempted("failed-at") },
+        { kind: "attachment", ...attempted(null) },
+      ],
+      organizationId: "org",
+    },
+    {
+      operations: [{ kind: "move", ...attempted("tried-at") }],
+      organizationId: "other",
+    },
+  ]);
+});
+
+test("a file that waits says when it was added, and no time of a change", () => {
+  const [entry] = mapEnginePendingWrites(
+    pendingWrites({ pendingAttachments: [file], queuedUpdates: [] }),
+  );
+  const times = { createdAt: CREATED_AT, updatedAt: null };
+  expect(entry).toMatchObject({ ...times, operations: [times] });
+});
+
+test("a later write names the organization that an earlier one did not", () => {
+  const [entry] = mapEnginePendingWrites(
+    pendingWrites({
+      pendingAttachments: [file],
+      queuedUpdates: [{ ...text, organizationId: null }],
+    }),
+  );
+  expect(entry?.organizationId).toBe("org");
+});
 
 test("a folder moved into a refused folder keeps waiting and says why", () => {
   const result = pendingWrites({ pendingAttachments: [], queuedUpdates: [] });

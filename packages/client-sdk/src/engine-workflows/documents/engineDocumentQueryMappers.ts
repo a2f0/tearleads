@@ -212,6 +212,7 @@ interface MutablePendingWriteEntry {
   namespace: string | null;
   objectKind: PendingWriteQueueItem["objectKind"];
   operations: PendingWriteQueueOperation[];
+  organizationId: string | null;
   primaryRefusalCode: SyncRefusalCode | null;
   remoteId: string | null;
   status: PendingWriteQueueItem["status"];
@@ -246,6 +247,7 @@ function ensurePendingWriteEntry(
     };
     itemsByKey.set(key, entry);
   }
+  entry.organizationId ??= init.organizationId;
   return entry;
 }
 
@@ -304,6 +306,7 @@ function addQueuedUpdateToPendingWrites(
       name: update.title,
       namespace: objectKind === "unknown" ? update.appKind : null,
       objectKind,
+      organizationId: update.organizationId,
       remoteId: update.documentId,
       updatedAt: update.newestCreatedAt,
     },
@@ -317,37 +320,28 @@ function addQueuedUpdateToPendingWrites(
     refusalCode,
     category,
   );
-  if (
-    objectKind === "document" &&
-    update.documentId === null &&
-    !entry.operations.some((operation) => operation.kind === "create")
-  ) {
-    entry.operations.unshift({
-      byteLength: 0,
-      category,
-      count: 1,
-      createdAt: update.oldestCreatedAt,
-      kind: "create",
-      lastAttemptedAt: null,
-      lastError: update.syncFailureMessage,
-      refusalCode,
-      status: opStatus,
-      targetContainerId: update.containerId,
-      updatedAt: update.newestCreatedAt,
-    });
-  }
-  entry.operations.push({
+  const operation = {
     byteLength: 0,
     category,
-    count: update.updateCount,
     createdAt: update.oldestCreatedAt,
-    kind: "update",
-    lastAttemptedAt: null,
+    lastAttemptedAt: update.syncFailureAttemptedAt,
     lastError: update.syncFailureMessage,
     refusalCode,
     status: opStatus,
     targetContainerId: update.containerId,
     updatedAt: update.newestCreatedAt,
+  };
+  if (
+    objectKind === "document" &&
+    update.documentId === null &&
+    !entry.operations.some(({ kind }) => kind === "create")
+  ) {
+    entry.operations.unshift({ ...operation, count: 1, kind: "create" });
+  }
+  entry.operations.push({
+    ...operation,
+    count: update.updateCount,
+    kind: "update",
   });
 }
 
@@ -362,8 +356,9 @@ function addAttachmentToPendingWrites(
     name: att.title ?? att.name,
     namespace: null,
     objectKind: "document",
+    organizationId: att.organizationId,
     remoteId: att.documentId,
-    updatedAt: att.createdAt,
+    updatedAt: null,
   });
   const refusalCode = parseSyncRefusalCode(att.syncFailureCode);
   const isHeldByPlace = refusalCode === "folder_place_changed";
@@ -372,6 +367,7 @@ function addAttachmentToPendingWrites(
   } else {
     entry.primaryRefusalCode ??= refusalCode;
   }
+  // For a file, the device stores no later change, attempt or error.
   entry.operations.push({
     byteLength: att.byteLength,
     category:
@@ -384,13 +380,13 @@ function addAttachmentToPendingWrites(
     refusalCode,
     status: isHeldByPlace ? "blocked" : "pending",
     targetContainerId: att.containerId,
-    updatedAt: att.createdAt,
+    updatedAt: null,
   });
 }
 
 function addLocalIntentToPendingWrites(
   itemsByKey: Map<string, MutablePendingWriteEntry>,
-  intent: EngineLocalIntentSummary,
+  intent: EnginePendingWritesResult["localIntents"][number],
 ): void {
   if (intent.syncStatus === "synced") {
     return;
@@ -413,6 +409,7 @@ function addLocalIntentToPendingWrites(
     name: null,
     namespace: null,
     objectKind,
+    organizationId: intent.organizationId,
     remoteId: intent.subjectId,
     updatedAt: intent.updatedAt,
   });
@@ -429,7 +426,7 @@ function addLocalIntentToPendingWrites(
     count: 1,
     createdAt: intent.createdAt,
     kind,
-    lastAttemptedAt: null,
+    lastAttemptedAt: intent.lastAttemptedAt,
     lastError: intent.lastError,
     refusalCode,
     ...(kind === "move"
@@ -457,6 +454,7 @@ function addHeldPlaceToPendingWrites(
       name: null,
       namespace: objectKind === "unknown" ? held.appKind : null,
       objectKind,
+      organizationId: null,
       remoteId: null,
       updatedAt: null,
     });
@@ -495,6 +493,5 @@ export function mapEnginePendingWrites(
     category: entry.primaryRefusalCode
       ? classifySyncRefusalCode(entry.primaryRefusalCode)
       : null,
-    organizationId: null,
   }));
 }

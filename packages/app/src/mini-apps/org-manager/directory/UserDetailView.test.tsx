@@ -143,6 +143,25 @@ test("a seatless active user keeps the joined date beside the sync warning", () 
   expect(view.getByText(ORG_MANAGER_LABELS.syncSeatUnavailable)).toBeTruthy();
 });
 
+test.each([
+  { disabledAt: null, shows: ORG_MANAGER_LABELS.none, status: "active" },
+  { disabledAt: null, shows: "Unknown", status: "disabled" },
+  {
+    disabledAt: rosterUser.disabledAt,
+    shows: formatMiniAppDate(rosterUser.disabledAt),
+    status: "disabled",
+  },
+] as const)(
+  "the end of a membership is a date, unknown or none: %o",
+  ({ disabledAt, shows, status }) => {
+    const view = renderUserDetailView({
+      detail: { ...detail, user: { ...rosterUser, disabledAt, status } },
+    });
+    const label = view.getByText(ORG_MANAGER_LABELS.disabledAt);
+    expect(label.parentElement?.textContent).toContain(shows);
+  },
+);
+
 test("roster profile editing is controlled from the toolbar", async () => {
   const view = renderUserDetailView({ canEditRosterProfile: true });
   const toolbar = view.getByRole("toolbar", { name: "Toolbar" });

@@ -402,6 +402,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             retained_recovery_folder_ids: res.retained_recovery_folder_ids,
             total_count: usize_to_u64(res.total_count),
             held_places: res.held_places,
+            intent_organization_ids: res.intent_organization_ids,
         })
     }
 

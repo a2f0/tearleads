@@ -71,6 +71,37 @@ test("explains why an errored entry is stuck in its detail view", () => {
   expect(view.getAllByText("Offline note").length).toBeGreaterThan(0);
 });
 
+test("an operation shows its last attempt only after there was one", () => {
+  const attempts = (lastAttemptedAt: string | null) => {
+    const view = renderEntry({
+      items: [item({ operations: [operation({ lastAttemptedAt })] })],
+    });
+    const rows = view.queryAllByText(
+      EXPLORER_LABELS.writeQueueEntryLastAttemptRow,
+    );
+    view.unmount();
+    return rows.length;
+  };
+  expect(attempts(null)).toBe(0);
+  expect(attempts(CREATED_AT)).toBe(1);
+});
+
+test("a file does not claim to have had no error", () => {
+  const view = renderEntry({
+    items: [
+      item({
+        operations: [
+          operation({ kind: "attachment" }),
+          operation({ kind: "update" }),
+        ],
+      }),
+    ],
+  });
+  expect(
+    view.getAllByText(EXPLORER_LABELS.writeQueueEntryLastErrorRow),
+  ).toHaveLength(1);
+});
+
 test("reports an entry that has left the queue", () => {
   const view = renderEntry();
 

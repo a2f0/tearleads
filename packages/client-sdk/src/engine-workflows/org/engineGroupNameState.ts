@@ -70,6 +70,14 @@ export function isGroupNameDue(
   );
 }
 
+/** The name to show for a group whose name is not stored. */
+export function shownGroupName(state: GroupNameState | undefined) {
+  return {
+    name: state?.status === "opened" ? state.name : "",
+    nameUnreadable: state?.status === "unreadable",
+  };
+}
+
 /** How long to wait before the first of `states` is due again, if any will be. */
 export function groupNameRetryDelay(
   states: Iterable<GroupNameState | undefined>,

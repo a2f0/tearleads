@@ -167,6 +167,7 @@ export function makeOrgReadModelUserFixture(
   overrides: Partial<EngineOrgReadModelResult["directoryUsers"][number]> = {},
 ): EngineOrgReadModelResult["directoryUsers"][number] {
   return {
+    createdAt: "2026-01-01T00:00:00Z",
     disabledAt: null,
     disabledByUserId: null,
     encapsulationKeyFingerprint: "enc-fp-1",

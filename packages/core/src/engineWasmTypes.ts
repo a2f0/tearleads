@@ -57,6 +57,7 @@ export interface EngineLocalIntentSummary {
   readonly holdSince: string | null;
   readonly failureCode: string | null;
   readonly lastError: string | null;
+  readonly lastAttemptedAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
