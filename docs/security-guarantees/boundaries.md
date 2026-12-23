@@ -165,27 +165,31 @@ the principal and granted containers, leaving old keys no forward bridge:
   re-granted). Organizations cannot receive container grants, reserved groups
   provide broad access, and all grants stay in-organization.
 
-### A Deleted Folder Is The Server's Word
+### Deleting A Folder Takes An Admin's Signature
 
-Deleting a folder is not a signed event, and a group's signed policy keeps the
-grant of a deleted folder. A key change leaves out a granted folder that the
-server reports as `container_not_found`, or nobody could leave the group any
-more. Any other failure stops the change, and so does a folder that the server
-still serves inside the deleted one. The user sees which folders were left out.
-An honest API refuses a commit that leaves out a folder it still has.
+A group's signed policy keeps the grant of a deleted folder. A key change has
+to leave such a folder out, or nobody could leave the group any more. The
+device does that only if the server shows the [signed
+deletion](../keying-design/signed-container-deletion.md): somebody who was an
+admin of the folder has to have signed that it is deleted in the state that the
+device has verified, or in a later one. Without a valid proof the change stops,
+and so it does if the server still serves a folder inside the deleted one. A
+proof that is false is recorded as a security incident. The user sees which
+folders were left out.
 
-- **What a dishonest server can do:** hide a live folder during a removal, so
-  that it keeps the key the removed member has, and show it again later. The
-  removed member can then read what is written there by a device that has not
-  heard of the group's new key. The server can also cause that by withholding the
-  group's new state.
-- **What it cannot do:** have a device write there that knows the group's new
-  key. That device first gives the folder a new key, which needs access to it, and
+- **What a dishonest server cannot do alone:** hide a live folder during a
+  removal, so that it keeps the key the removed member has.
+- **What it can still do:** hold back a proof, and with it the change. It can also
+  refuse every change outright. Or it can withhold the group's new state from a
+  device, which then keeps writing under the key that the removed member has.
+- **What it can do with the help of others:** a current admin can sign a deletion
+  that the server does not carry out, and could give the key away as well. A
+  former admin can sign one with an old date. A device refuses that one if it has
+  verified a state of the folder from after the signer lost their access.
+- **If a folder comes back** that was left out, a device that knows the group's
+  new key first gives the folder a new key, which needs access to it, and
   records a security incident. A folder that an honest server lost and restored
   from a backup becomes usable again the same way.
-
-A [signed deletion](../keying-design/signed-container-deletion.md) is proposed to
-close the first of these for a server that acts alone.
 
 ### Transparency Requires A Pinned View Or Witnessing
 

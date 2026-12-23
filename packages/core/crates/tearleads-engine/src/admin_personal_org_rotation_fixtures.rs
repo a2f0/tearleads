@@ -7,6 +7,7 @@ use crate::admin::policy_types::SignedPrincipalPolicyOutput;
 use crate::admin_policy_history_tests::wire_state;
 use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_folder_deletion_helpers::encode_deletions;
 use crate::sync_transport_tests::json_resp;
 
 pub(crate) const ORIGIN: &str = "https://api.tearleads.test";
@@ -42,6 +43,8 @@ pub(crate) struct StatefulPersonalOrgHttp {
     /// What the server answers when it is asked for a container. It says that the
     /// container was deleted if this is null.
     pub(crate) container: Value,
+    /// The proof that it was, if there is one.
+    pub(crate) deletion: Value,
 }
 
 impl StatefulPersonalOrgHttp {
@@ -59,6 +62,7 @@ impl StatefulPersonalOrgHttp {
             commit_failure: None,
             commit_count: 0,
             container: Value::Null,
+            deletion: Value::Null,
         }
     }
 
@@ -145,6 +149,9 @@ impl HttpPort for StatefulPersonalOrgHttp {
         if base == "/containers/writer-projections/query" {
             if !self.container.is_null() {
                 return Ok(encode_container_query_response(&[&self.container]));
+            }
+            if !self.deletion.is_null() {
+                return Ok(encode_deletions(&[&self.deletion]));
             }
             let body: Value = serde_json::from_slice(&request.body).unwrap();
             let failure = json!({

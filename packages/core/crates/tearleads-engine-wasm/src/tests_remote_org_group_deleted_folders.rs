@@ -1,9 +1,11 @@
 //! A folder that was deleted does not stop a change of the group it was shared with.
-//! Deleting it is no signed event, so the group's policy grants it for good.
+//! The device leaves it out only if somebody who might has signed that it was deleted.
 
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::local_sync_notices::list_local_sync_notices;
+
+use tearleads_engine::sync::mutations::{AccessEventSignInput, sign_access_event};
 
 use super::names::cached_group;
 use super::recipients::{policy_of, served};
@@ -12,6 +14,10 @@ use super::*;
 #[path = "tests_remote_org_group_returned_folders.rs"]
 mod returned;
 
+/// The root folder that the group's folder is in. Only Alice has it.
+const HOME_ID: &str = "33333333-3333-4333-8333-333333333333";
+/// Where the group's folder is on its path.
+const LEVEL: usize = 1;
 /// Another folder of Alice's.
 const OTHER_ID: &str = "99999999-9999-4999-8999-999999999999";
 /// The folder in the group's folder, if there is one.
@@ -40,20 +46,24 @@ struct Change {
 impl SharedFolder {
     fn new() -> Self {
         let mut groups = Groups::new();
+        let actor = live_actor(&groups.fx.alice, ORG_ID);
+        let home = container(&groups.host, HOME_ID, None, None, &actor);
+        let parent = Some((HOME_ID, &home));
+        groups.container = container(&groups.host, CONTAINER_ID, parent, None, &actor);
+        groups.home = Some(home);
         // Another device commits what this one would have sent.
         let (id, commit, _) = ask_for_grant(&mut groups);
         let refused = json!({ "error": "kept what it was sent", "code": "forbidden" });
         let _ = deliver_json(&groups.host, &mut groups.state, id, 403, &refused);
         cache_policy(&groups.host, &commit["groupPolicy"]);
         cache_policy(&groups.host, &commit["organizationPolicy"]);
-        let actor = live_actor(&groups.fx.alice, ORG_ID);
         let folder = groups.shared_with(&cached_group(&groups.host, GROUP_ID), &actor);
         let other = container(&groups.host, OTHER_ID, None, None, &actor);
         let mut storage = HostStoragePort::new(&groups.host);
         let row = ContainerRecord {
             id: CONTAINER_ID.to_owned(),
             organization_id: ORG_ID.to_owned(),
-            parent_id: None,
+            parent_id: Some(HOME_ID.to_owned()),
             metadata_document_id: Some("metadata".to_owned()),
             system_slot: None,
             display_name: Some("Taxes".to_owned()),
@@ -94,14 +104,48 @@ impl SharedFolder {
         deliver_json(&self.groups.host, &mut self.groups.state, id, 200, answer)
     }
 
-    /// Commits a change of the group while the server says that the folder is gone.
-    /// Returns the epoch of the group's key.
+    /// The server's answer once Alice has deleted the folder, with the proof.
+    fn deleted(&self) -> Value {
+        let path = self.folder["path"].as_array().unwrap().iter();
+        let hash_of = |state: &Value| state["manifestHash"].as_str().unwrap().to_owned();
+        let hashes: Vec<String> = path.map(hash_of).collect();
+        let mut sorted = hashes.clone();
+        sorted.sort_unstable();
+        let body = json!({
+            "eventType": "container.delete",
+            "authorizingContainerManifestHashes": hashes,
+        });
+        let input = AccessEventSignInput {
+            object_kind: "container",
+            object_id: CONTAINER_ID,
+            organization_id: ORG_ID,
+            event_type: "container.delete",
+            previous_manifest_hash: hashes.last().map(String::as_str),
+            dependency_manifest_hashes: &sorted,
+            body: &body,
+            event_id: "00000000-0000-4000-8000-0000000000d1",
+            signed_at: NOW_ISO,
+        };
+        let alice = live_actor(&self.groups.fx.alice, ORG_ID);
+        let mut rng = HostRng::new(&self.groups.host);
+        let signed = sign_access_event(&mut rng, &input, &alice.author).unwrap();
+        let mut answer = served(&self.folder);
+        let folder = answer["results"][0]["projection"].take();
+        let levels = folder["containerKeks"].as_array().unwrap().iter();
+        let earlier = levels.flat_map(|it| it["containerManifestHistory"].as_array().unwrap());
+        let mut gone = failed(CONTAINER_ID, 404, "container_not_found");
+        answer["results"][0] = gone["results"][0].take();
+        answer["results"][0]["deletion"] = json!({
+            "organizationId": ORG_ID, "event": signed.event, "body": body,
+            "path": folder["path"], "containerManifestHistory": earlier.collect::<Vec<_>>(),
+        });
+        answer
+    }
+
+    /// Commits a change of the group once the folder was deleted. Returns the epoch of
+    /// the group's key.
     fn commit_without_the_folder(&mut self, operation: &str, change: &Value) -> u64 {
-        let asked = self.ask(
-            operation,
-            change,
-            &failed(CONTAINER_ID, 404, "container_not_found"),
-        );
+        let asked = self.ask(operation, change, &self.deleted());
         let change = self.next_change(asked);
         let policy = &self.accept(&change, &[])["groupPolicy"];
         assert_eq!(policy["containerMutations"], json!([]), "{operation}");
@@ -124,6 +168,7 @@ impl SharedFolder {
                     None => failed(BELOW_ID, 404, "container_not_found"),
                 },
                 _ => match self.refusal {
+                    GONE => self.deleted(),
                     Some((status, code)) => failed(CONTAINER_ID, status, code),
                     None => served(&self.folder),
                 },
@@ -161,7 +206,7 @@ impl SharedFolder {
 
     /// The states of both folders.
     fn states(&self) -> [Value; 2] {
-        [&self.folder["path"][0], &self.other.bundle].map(|newest| newest["state"].clone())
+        [&self.folder["path"][LEVEL], &self.other.bundle].map(|newest| newest["state"].clone())
     }
 
     /// The server accepts `commit`, which rewrites folders that were in the states
@@ -182,7 +227,7 @@ impl SharedFolder {
             let mut change = change.clone();
             if change["keyring"].is_null() && *id == CONTAINER_ID {
                 // A grant sends no earlier keys. The server confirms those that it has.
-                change["keyring"] = self.folder["containerKeks"][0]["keyring"].clone();
+                change["keyring"] = self.folder["containerKeks"][LEVEL]["keyring"].clone();
             }
             build_share_ack(&change, state.unwrap())
         });
@@ -222,7 +267,7 @@ impl SharedFolder {
     }
 }
 
-/// The server says that the folder was deleted.
+/// The folder was deleted.
 const GONE: Option<(u16, &str)> = Some((404, "container_not_found"));
 
 /// The server's answer for the folder `id`, which it does not serve.
@@ -279,14 +324,50 @@ fn a_folder_that_the_server_only_refuses_to_show_stops_the_change() {
     }
 }
 
+/// Bob would keep reading the folder if a server could hide it from the change.
+#[test]
+fn a_folder_that_is_only_said_to_be_deleted_stops_the_change() {
+    let mut shared = SharedFolder::new();
+    let unproven = failed(CONTAINER_ID, 404, "container_not_found");
+    let refused = shared.ask("addUserToGroup", &add_bob(), &unproven);
+    assert_eq!(refused["activeHttpRequestIds"], json!([]), "{refused}");
+    let result = &refused["lastWorkflowResult"];
+    assert_eq!(result["ok"], false, "{refused}");
+    let error = result["error"].as_str().unwrap();
+    assert!(error.contains("does not show who deleted it"), "{error}");
+    assert_eq!(shared.notices(), [""; 0]);
+    assert_eq!(shared.incidents(), 0);
+}
+
+#[test]
+fn a_false_proof_stops_the_change_and_is_reported() {
+    let mut shared = SharedFolder::new();
+    let mut forged = shared.deleted();
+    forged["results"][0]["deletion"]["event"]["signedAt"] = json!("2026-04-01T12:00:01.000Z");
+    let refused = shared.ask("addUserToGroup", &add_bob(), &forged);
+    assert_eq!(refused["activeHttpRequestIds"], json!([]), "{refused}");
+    assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
+    assert_eq!(shared.notices(), [""; 0]);
+    assert_eq!(shared.incidents(), 1);
+}
+
+/// The server may serve the folder again, or prove that it was deleted, at any time.
+#[test]
+fn the_change_goes_through_once_the_server_has_the_proof() {
+    let mut shared = SharedFolder::new();
+    let unproven = failed(CONTAINER_ID, 404, "container_not_found");
+    let _ = shared.ask("addUserToGroup", &add_bob(), &unproven);
+    let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+    assert_eq!(shared.incidents(), 0);
+}
+
 /// A grant is about this very folder, so it does not go on without it.
 #[test]
 fn a_grant_of_the_deleted_folder_itself_stops() {
     let grant = json!({ "containerId": CONTAINER_ID, "accessLevel": "read" });
     for operation in ["setGrant", "revokeGrant"] {
         let mut shared = SharedFolder::new();
-        let gone = failed(CONTAINER_ID, 404, "container_not_found");
-        let refused = shared.ask(operation, &grant, &gone);
+        let refused = shared.ask(operation, &grant, &shared.deleted());
         assert_eq!(refused["activeHttpRequestIds"], json!([]), "{refused}");
         assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
     }

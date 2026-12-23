@@ -3,7 +3,10 @@ import { expectAccess } from "../harness/expectations";
 import { World } from "../harness/world";
 import {
   firstDevice,
+  folderOfGroup,
   folderWithBobsKey,
+  hideFolder,
+  leftOutNotices,
   memberOf,
   writesOf,
 } from "./deletedFolder.testUtils";
@@ -18,6 +21,27 @@ const incidentOf = (incident: unknown) => {
   if (typeof incident !== "object" || incident === null) return null;
   return [Reflect.get(incident, "code"), Reflect.get(incident, "objectId")];
 };
+
+test("a server alone cannot keep a folder out of a removal", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await memberOf(world, alice, "bob");
+  const { folder, team } = await folderOfGroup(world, alice, bob, "Hidden");
+  const document = await world.createDocument(alice, folder, "before");
+  await expectAccess(world, document);
+  const keyEpoch = await world.keyEpoch(alice, folder);
+
+  const showAgain = await hideFolder(folder);
+  await expect(world.removeFromGroup(alice, team, bob)).rejects.toThrow(
+    "does not show who deleted it",
+  );
+  expect((await leftOutNotices(firstDevice(alice))).messages).toEqual([]);
+  await showAgain();
+
+  await world.removeFromGroup(alice, team, bob);
+  expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch + 1);
+  await expectAccess(world, document);
+}, 300_000);
 
 test("nothing is written to a hidden folder before it has a new key", async () => {
   world = await World.create();

@@ -1,0 +1,280 @@
+//! Which proofs that a folder was deleted a device accepts, and what is left of them.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpPort, HttpRequest};
+use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode as Code};
+
+use super::FolderDeletions;
+use crate::admin_roster_vouching_fixtures::{ALICE, CAROL, ORG_ID as ORG};
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync::SyncError;
+use crate::sync::projections_citations::UsedHeldCitations;
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::purge_world::{
+    ALICE_, CAROL_, DAVE_, EVE_, Person, ROOT, SUB, TRASH, World, forge_signature,
+};
+use crate::sync_container_stale_projection_helpers::folder_in;
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
+};
+use crate::sync_folder_deletion_helpers::{encode_deletions, sign_deletion};
+use crate::test_support::{FixedClock, TestRng, seed_founder};
+
+const QUERY: &str = "/containers/writer-projections/query";
+
+/// `person` deletes `folder`, which the server serves with all of its history.
+fn deleted_by(world: &World, person: &Person, folder: &Value) -> Value {
+    let mut proof = sign_deletion(&mut SplitMixRng(0xDE1), folder, &person.actor.author);
+    let path = folder["path"].as_array().unwrap();
+    proof["containerKeks"][0]["containerManifestHistory"] = json!(world.states_behind(path, &[]));
+    proof
+}
+
+fn used(hash: &str) -> UsedHeldCitations {
+    let mut used = UsedHeldCitations::default();
+    let _ = used.bundle_hashes.insert(hash.to_owned());
+    used
+}
+
+/// This device checks `proof` before it leaves the folder out of a change. The server
+/// sends `again` if it is asked once more. Returns what this device asked for.
+fn check(
+    world: &mut World,
+    proof: &Value,
+    used: UsedHeldCitations,
+    again: Option<&Value>,
+) -> (Result<(), SyncError>, Vec<String>) {
+    let mut proven = StringSet::new();
+    let (checked, asked) = check_unless_proven(world, proof, used, again, &mut proven);
+    let id = proof["containerId"].as_str().unwrap();
+    assert_eq!(proven.contains(id), checked.is_ok());
+    (checked, asked)
+}
+
+fn check_unless_proven(
+    world: &mut World,
+    proof: &Value,
+    used: UsedHeldCitations,
+    again: Option<&Value>,
+    proven: &mut StringSet,
+) -> (Result<(), SyncError>, Vec<String>) {
+    let id = proof["containerId"].as_str().unwrap();
+    let (keys, targets) = (ALICE_.actor.caller_keys(), StringMap::new());
+    let (groups, signers) = (StringMap::new(), signer_keys_for(&[&ALICE_.actor]));
+    let ctx = make_ctx(&ALICE_.actor, &keys, &targets, &groups, &signers);
+    let people = &mut world.people;
+    let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+        if !request.url.ends_with(QUERY) {
+            return people.send(request).unwrap();
+        }
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["includeDeletionProofs"], true, "{body}");
+        assert_eq!(body["containerIds"], json!([id]), "{body}");
+        encode_deletions(&[again.expect("a proof that nobody asked for")])
+    });
+    let checked = FolderDeletions::new(vec![(id.to_owned(), proof.clone())], used).prove(
+        &mut world.db,
+        &mut authed_mock_client(&mut http, &FixedClock(1_775_200_000_000)),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(0xDE2),
+        &mut HeldProjectionCitations::default(),
+        &ctx,
+        proven,
+    );
+    let asked = http.requests.into_iter().map(|request| request.url);
+    (checked, asked.collect())
+}
+
+/// The epochs that this device has verified of the folders on the way to [`SUB`].
+fn epochs(world: &mut World) -> [Option<i64>; 3] {
+    [ROOT, TRASH, SUB].map(|id| world.verified_epoch(id))
+}
+
+/// The proof is accepted, and what this device knows of the folders stays as it is.
+fn accepts(world: &mut World, proof: &Value) {
+    let before = epochs(world);
+    let (checked, asked) = check(world, proof, UsedHeldCitations::default(), None);
+    checked.unwrap();
+    assert!(!asked.iter().any(|url| url.ends_with(QUERY)), "{asked:?}");
+    assert_eq!(epochs(world), before);
+    assert_eq!(incidents(world), [""; 0]);
+}
+
+/// The proof is refused, the user is told why, and nothing of it stays.
+fn refuses(world: &mut World, proof: &Value, code: Code) {
+    let before = epochs(world);
+    let (checked, _) = check(world, proof, UsedHeldCitations::default(), None);
+    let err = checked.unwrap_err();
+    let SyncError::Keying(refusal) = &err else {
+        panic!("not refused as {code:?}: {err:?}");
+    };
+    assert_eq!(refusal.kind, KeyingRefusalKind::Verification(code), "{err}");
+    assert_eq!(epochs(world), before);
+    assert_eq!(incidents(world), [code.as_str()]);
+}
+
+fn incidents(world: &mut World) -> Vec<String> {
+    let incidents = list_security_incidents(&mut world.db, 10).unwrap();
+    incidents.into_iter().map(|it| it.code).collect()
+}
+
+#[test]
+fn an_admin_whom_this_device_has_not_met_may_have_deleted_the_folder() {
+    let mut world = World::new();
+    world.read_folder(SUB).unwrap();
+    let proof = deleted_by(&world, &CAROL_, &world.folder(SUB));
+    assert!(!world.trusts(&CAROL_));
+    accepts(&mut world, &proof);
+    assert!(world.trusts(&CAROL_));
+
+    // A new device can check it as well, and knows none of the folders afterwards.
+    let mut world = World::new();
+    accepts(&mut world, &proof);
+    assert_eq!(epochs(&mut world), [None; 3]);
+}
+
+#[test]
+fn only_an_admin_of_the_folder_can_have_deleted_it() {
+    let mut world = World::new();
+    world.trust(&EVE_);
+    let proof = deleted_by(&world, &EVE_, &world.folder(SUB));
+    refuses(&mut world, &proof, Code::Unauthorized);
+}
+
+#[test]
+fn a_proof_that_was_changed_is_refused() {
+    let mut world = World::new();
+    let genuine = deleted_by(&world, &ALICE_, &world.folder(SUB));
+    accepts(&mut world, &genuine);
+
+    let mut forged = genuine.clone();
+    forge_signature(&mut forged["deletion"]["event"]["event"]);
+    refuses(&mut world, &forged, Code::SignatureMismatch);
+}
+
+/// The server takes the proof of one folder for another.
+#[test]
+fn the_proof_of_another_folder_shows_nothing() {
+    let mut world = World::new();
+    let mut proof = deleted_by(&world, &ALICE_, &world.folder(SUB));
+    let trash = deleted_by(&world, &ALICE_, &world.folder(TRASH));
+    proof["deletion"] = trash["deletion"].clone();
+    refuses(&mut world, &proof, Code::ObjectMismatch);
+
+    let mut world = World::new();
+    let mut proof = trash;
+    proof["containerId"] = json!(SUB);
+    let (checked, _) = check(&mut world, &proof, UsedHeldCitations::default(), None);
+    let err = checked.unwrap_err();
+    assert!(err.to_string().contains("disagrees"), "{err}");
+}
+
+/// Somebody restored the folder, or gave it to others, after the state in the proof.
+#[test]
+fn a_proof_for_an_older_state_of_the_folder_is_refused() {
+    let mut world = World::new();
+    let proof = deleted_by(&world, &ALICE_, &world.folder(SUB));
+    world.rekey(SUB);
+    world.read_folder(SUB).unwrap();
+    refuses(&mut world, &proof, Code::Rollback);
+}
+
+/// Two states of one folder at the same time cannot both be true.
+#[test]
+fn a_proof_with_another_history_is_refused() {
+    for id in [SUB, TRASH, ROOT] {
+        let mut world = World::new();
+        let before = world.folder(id);
+        world.rekey(id);
+        world.read_folder(SUB).unwrap();
+        world.change(id, &before);
+        world.rekey(id);
+        let proof = deleted_by(&world, &ALICE_, &world.folder(SUB));
+        refuses(&mut world, &proof, Code::Equivocation);
+    }
+}
+
+/// Nothing shows whether the signer still had access, but no other proof will ever
+/// exist. If the change stopped, nobody could be removed from the group any more.
+#[test]
+fn a_folder_above_may_have_changed_since() {
+    let mut world = World::new();
+    world.share_trash_with_dave();
+    world.trust(&DAVE_);
+    let proof = deleted_by(&world, &DAVE_, &world.folder(SUB));
+    world.take_trash_from_dave();
+    world.read_folder(TRASH).unwrap();
+    let known = world.verified_epoch(TRASH);
+    assert!(known > proof["path"][1]["state"]["epoch"].as_i64());
+    accepts(&mut world, &proof);
+    assert_eq!(world.verified_epoch(TRASH), known);
+}
+
+/// It has to lead from what this device has verified to the states in the proof.
+#[test]
+fn a_proof_without_its_history_is_not_accepted() {
+    let mut world = World::new();
+    world.read_folder(SUB).unwrap();
+    world.rekey(TRASH);
+    let mut proof = deleted_by(&world, &ALICE_, &world.folder(SUB));
+    accepts(&mut world, &proof);
+    proof["containerKeks"][0]["containerManifestHistory"] = json!([]);
+    let (checked, _) = check(&mut world, &proof, UsedHeldCitations::default(), None);
+    let _ = checked.unwrap_err();
+}
+
+/// A stranger could sign a root folder with the ID of the organization.
+#[test]
+fn a_new_root_has_to_be_from_the_founder_of_the_organization() {
+    let mut world = World::new();
+    world.trust(&EVE_);
+    seed_founder(&mut world.db, ORG, ALICE);
+    let (eve, mut rng) = (&EVE_.actor, SplitMixRng(0xDE3));
+    let root = make_root_plan(&mut TestRng(77), ORG, "ctr-made-up", eve).writer_projection;
+    let folder = folder_in(&mut rng, &root, SUB, eve);
+    let proof = sign_deletion(&mut rng, &folder, &eve.author);
+    refuses(&mut world, &proof, Code::SignerMismatch);
+}
+
+/// The server shows other keys for Carol, and has signed with them itself.
+#[test]
+fn a_new_signer_has_to_be_the_one_that_the_folders_name() {
+    let mut world = World::new();
+    let impostor = Person::new(99, CAROL);
+    world.replace_keys_with_those_of_eve(&CAROL_);
+    let proof = deleted_by(&world, &impostor, &world.folder(SUB));
+    let (checked, _) = check(&mut world, &proof, UsedHeldCitations::default(), None);
+    let _ = checked.unwrap_err();
+    assert!(!world.trusts(&CAROL_));
+}
+
+/// What this device had of the states may be damaged, so it asks for them again.
+#[test]
+fn a_proof_that_rests_on_what_this_device_had_is_asked_for_again() {
+    let mut world = World::new();
+    let genuine = deleted_by(&world, &ALICE_, &world.folder(SUB));
+    let mut damaged = genuine.clone();
+    forge_signature(&mut damaged["path"][0]["event"]["event"]);
+    let held = used(genuine["path"][0]["manifestHash"].as_str().unwrap());
+    let (checked, asked) = check(&mut world, &damaged, held, Some(&genuine));
+    checked.unwrap();
+    assert_eq!(asked.iter().filter(|url| url.ends_with(QUERY)).count(), 1);
+    assert_eq!(incidents(&mut world), [""; 0]);
+}
+
+/// A change reads its folders more than once if it has to give one a new key first.
+#[test]
+fn a_folder_is_proven_gone_once_in_a_change() {
+    let mut world = World::new();
+    let mut proof = deleted_by(&world, &ALICE_, &world.folder(SUB));
+    let (mut proven, unused) = (StringSet::new(), UsedHeldCitations::default);
+    let (checked, _) = check_unless_proven(&mut world, &proof, unused(), None, &mut proven);
+    checked.unwrap();
+    forge_signature(&mut proof["deletion"]["event"]["event"]);
+    let (checked, asked) = check_unless_proven(&mut world, &proof, unused(), None, &mut proven);
+    checked.unwrap();
+    assert_eq!(asked, [""; 0]);
+}

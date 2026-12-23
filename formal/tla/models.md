@@ -175,11 +175,11 @@ container history. See the [mapping and boundaries](./container-keying/Principal
 
 [`container-keying/SignedContainerDeletion.tla`](./container-keying/SignedContainerDeletion.tla)
 models when a device may leave a deleted folder out of a group's key change on
-the strength of a signed deletion. It belongs to a design that is not
-implemented yet. An honest deletion has to stay acceptable after the folder
-above has changed and after its signer has left, or the group could never change
-its key again. Seven negative controls cover the rules. See the
-[mapping and boundaries](./container-keying/SignedContainerDeletion.md).
+the strength of a signed deletion. The engine does not drop the grant of such a
+folder yet, which the model has too. An honest deletion has to stay acceptable
+after the folder above has changed and after its signer has left, or the group
+could never change its key again. Seven negative controls cover the rules. See
+the [mapping and boundaries](./container-keying/SignedContainerDeletion.md).
 
 ## Document Sync
 

@@ -218,10 +218,12 @@ where
                 DecodedContainerProjectionItem::Failure {
                     container_id,
                     failure,
+                    ..
                 } if says_deleted(&failure) => (container_id, Ok(())),
                 DecodedContainerProjectionItem::Failure {
                     container_id,
                     failure,
+                    ..
                 } => (container_id, Err(failure.into())),
             };
             match is_settled {

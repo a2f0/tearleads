@@ -281,6 +281,8 @@ mod sync_document_voids_tests;
 #[cfg(test)]
 mod sync_false_deletions_tests;
 #[cfg(test)]
+mod sync_folder_deletion_helpers;
+#[cfg(test)]
 mod sync_lane_guards_tests;
 #[cfg(test)]
 mod sync_left_organization_tests;

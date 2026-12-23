@@ -109,19 +109,10 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
     renewed: &mut StringSet,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
-    let read = |ports: &mut RematClientPorts<'_, '_, '_, '_, H>| {
-        fetch_verified_projections_batch(
-            ports.storage,
-            ports.client,
-            ports.held,
-            container_ids,
-            &containers.may_be_deleted,
-            ports.signers,
-            ports.warmed_chains,
-            inputs.author,
-            inputs.group_policies,
-            inputs.now_iso,
-        )
+    let mut proven = StringSet::new();
+    let mut read = |ports: &mut RematClientPorts<'_, '_, '_, '_, H>| {
+        let may_be_deleted = &containers.may_be_deleted;
+        fetch_verified_projections_batch(ports, inputs, container_ids, may_be_deleted, &mut proven)
     };
     let mut before = inputs.group_policies.clone();
     let member = containers.member.as_ref().map(|it| &it.before_commit);

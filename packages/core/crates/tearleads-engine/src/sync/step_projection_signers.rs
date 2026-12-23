@@ -10,12 +10,15 @@ use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_
 use super::executor_principals::{
     StagedGroupPolicyWarmup, apply_warmed_group_policies, persist_warmed_group_policies,
 };
+use super::executor_trust::{
+    cache_verified_container_projection, cache_verified_document_projection,
+};
 use super::held_people::{HeldPeople, StoredPeople};
 use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::ProjectionTarget;
 use super::step_projection_checkpoints::record_keying_security_incident;
-use super::step_projection_codec::VerifiedServedBatch;
+use super::step_projection_codec::{VerifiedServedBatch, is_served_document};
 use super::vouched_users::{VouchedUsers, accept_served};
 use super::{SyncError, WriterKeyMap};
 
@@ -89,6 +92,37 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
         })?;
     apply_accepted_trust(deps.exec, staged, &stored_policy, &stored)?;
     Ok(accepted)
+}
+
+/// Keeps what was accepted for `target`, so that nobody asks for it again soon. A folder
+/// that is gone is asked for only when one of its groups changes.
+pub(super) fn cache_accepted_projections<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    target: &ProjectionTarget,
+    projection: &Value,
+    extras: Vec<(String, Value)>,
+) {
+    let (held, exec) = (&mut *deps.held_citations, &mut *deps.exec);
+    match target {
+        ProjectionTarget::DeletedContainer(_) => {}
+        ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
+            cache_verified_container_projection(held, projection);
+        }
+        ProjectionTarget::Document(_)
+        | ProjectionTarget::DocumentBatch { .. }
+        | ProjectionTarget::ContainerMetadata { .. } => {
+            cache_verified_document_projection(held, projection);
+        }
+    }
+    for (id, extra) in extras {
+        if is_served_document(target, true, &extra) {
+            cache_verified_document_projection(held, &extra);
+            exec.insert_prefetched_doc_projection(id, extra);
+        } else {
+            cache_verified_container_projection(held, &extra);
+            exec.prime_verified_container_projection(id, extra);
+        }
+    }
 }
 
 /// Applies accepted group policies and registers newly stored signers after
@@ -191,6 +225,7 @@ pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
         | ProjectionTarget::ContainerMetadata {
             container_id: id, ..
         } => ("container.destination.verify", "container", id),
+        ProjectionTarget::DeletedContainer(id) => ("container.deletion.verify", "container", id),
         ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
             ("document.sync", "document", id)
         }

@@ -1,5 +1,5 @@
-//! A change to a group leaves a folder out only if the server says that it was
-//! deleted, and if nothing else the server says contradicts that.
+//! A change to a group leaves a folder out only if the server shows who deleted it, and
+//! if nothing else the server says contradicts that.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
@@ -16,6 +16,7 @@ use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
 };
+use crate::sync_folder_deletion_helpers::{deletion_result, sign_deletion};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 const ORG: &str = "org-1";
@@ -30,6 +31,8 @@ struct Folders {
     root: Value,
     kept: Value,
     in_gone: Value,
+    /// The proof that the server has of the deletion of "gone".
+    proof: Option<Value>,
     _dir: TempTestDir,
 }
 
@@ -45,6 +48,7 @@ impl Folders {
             db,
             kept: folder_in(&mut rng, &root, "kept", &alice),
             in_gone: folder_in(&mut rng, &gone, "in-gone", &alice),
+            proof: Some(sign_deletion(&mut rng, &gone, &alice.author)),
             root,
             _dir: dir,
         }
@@ -61,11 +65,13 @@ impl Folders {
         failure: Failure,
     ) -> (Result<Vec<String>, SyncError>, Vec<String>) {
         let mut asked = Vec::new();
+        let proof = self.proof.as_ref();
         let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
             let body: Value = serde_json::from_slice(&request.body).unwrap();
             let ids: Vec<String> = serde_json::from_value(body["containerIds"].clone()).unwrap();
             asked.extend(ids.clone());
-            answer(&ids, served, failure)
+            let proof = proof.filter(|_| body["includeDeletionProofs"] == true);
+            answer(&ids, served, failure, proof)
         });
         let ids: Vec<String> = ids.iter().map(|&id| id.to_owned()).collect();
         let granted: StringSet = granted.iter().map(|&id| id.to_owned()).collect();
@@ -77,12 +83,17 @@ impl Folders {
             &ids,
             &granted,
         );
-        let found = found.map(|folders| folders.into_iter().map(|(id, _)| id).collect());
+        let found = found.map(|folders| folders.served.into_iter().map(|(id, _)| id).collect());
         (found, asked)
     }
 }
 
-fn answer(ids: &[String], served: &[&Value], (status, code): Failure) -> HttpResponse {
+fn answer(
+    ids: &[String],
+    served: &[&Value],
+    (status, code): Failure,
+    proof: Option<&Value>,
+) -> HttpResponse {
     let there = |id: &String| served.iter().find(|folder| folder["containerId"] == **id);
     let found: Vec<&Value> = ids.iter().filter_map(there).copied().collect();
     let mut response = encode_container_query_response(&found);
@@ -92,7 +103,12 @@ fn answer(ids: &[String], served: &[&Value], (status, code): Failure) -> HttpRes
         if let Some(code) = code {
             failure["code"] = json!(code);
         }
-        let result = json!({ "containerId": id, "failure": failure });
+        let mut result = json!({ "containerId": id, "failure": failure });
+        if let Some(proof) = proof.filter(|proof| proof["containerId"] == **id) {
+            let bundles = body["bundles"].as_object_mut().unwrap();
+            result["deletion"] = deletion_result(proof, bundles)["deletion"].take();
+            body["policyEvidenceByOrganization"][ORG] = proof["policyEvidence"].clone();
+        }
         body["results"].as_array_mut().unwrap().push(result);
     }
     response.body = serde_json::to_vec(&body).unwrap();
@@ -122,6 +138,23 @@ fn a_granted_folder_that_was_deleted_is_left_out() {
 }
 
 /// It may still be there, and whoever left the group would keep its key.
+#[test]
+fn a_folder_that_is_only_said_to_be_deleted_stops_the_change() {
+    let mut folders = Folders::new();
+    folders.proof = None;
+    let kept = folders.kept.clone();
+    let ids = ["gone", "kept"];
+    let (found, _) = folders.query(&ids, &ids, &[&kept], DELETED);
+    let Err(SyncError::Protocol(message)) = found else {
+        panic!("not refused: {found:?}");
+    };
+    assert!(
+        message.contains("does not show who deleted it"),
+        "{message}"
+    );
+}
+
+/// Not even with a proof: the server says that it is there.
 #[test]
 fn any_other_answer_stops_the_change() {
     let mut folders = Folders::new();

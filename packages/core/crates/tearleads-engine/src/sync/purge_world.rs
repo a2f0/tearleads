@@ -296,7 +296,7 @@ impl World {
 
     /// Every folder state that led to those on `path` and in `cited`, or that one
     /// of these names. The API serves the same.
-    fn states_behind(&self, path: &[Value], cited: &[&Value]) -> Vec<Value> {
+    pub(super) fn states_behind(&self, path: &[Value], cited: &[&Value]) -> Vec<Value> {
         let levels = self.folders.values().flat_map(|folder| {
             let earlier = folder["containerKeks"].as_array().unwrap();
             let earlier = earlier

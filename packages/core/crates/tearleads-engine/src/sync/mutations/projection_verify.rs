@@ -58,23 +58,58 @@ pub(super) fn verify_container_writer_projection_with_memo(
     group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
+    let length = |field| {
+        projection
+            .get(field)
+            .and_then(Value::as_array)
+            .map(Vec::len)
+    };
+    if length("containerKeks") != length("path") {
+        return Err(SyncError::protocol(
+            "projection containerKeks length must match path",
+        ));
+    }
+    let verified_path = verify_served_path(
+        projection,
+        extra_history,
+        signer_public_keys,
+        group_policies,
+        memo,
+    )?;
+    let keks = projection.get("containerKeks").and_then(Value::as_array);
+    for (verified, level) in verified_path.iter().zip(keks.into_iter().flatten()) {
+        verify_kek_level_against_bundle(verified, level)?;
+        verify_kek_level_parent_as_signed(verified, level, memo)?;
+    }
+    Ok(())
+}
+
+/// Verifies the states on the path of `projection`, root first, with the history in its
+/// `containerKeks`, and that the last one is of the folder that `projection` names.
+///
+/// # Errors
+/// Returns [`SyncError`] if a state or a signature is not valid, or if they are not in
+/// order.
+pub(super) fn verify_served_path(
+    projection: &Value,
+    extra_history: &[Value],
+    signer_public_keys: &super::super::WriterKeyMap,
+    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    memo: &mut VerificationMemo,
+) -> Result<Vec<VerifiedContainerNode>, SyncError> {
     let path = projection
         .get("path")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty() && a.len() <= MAX_CONTAINER_PATH_LENGTH)
         .ok_or_else(|| SyncError::protocol("projection missing valid path"))?;
-    let keks = projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .filter(|a| a.len() == path.len())
-        .ok_or_else(|| SyncError::protocol("projection containerKeks length must match path"))?;
+    let keks = projection.get("containerKeks").and_then(Value::as_array);
     let mut bundles_by_hash = collect_history_by_hash(extra_history);
     for b in path {
         if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
             let _ = bundles_by_hash.insert(mh.to_owned(), b);
         }
     }
-    for level in keks {
+    for level in keks.into_iter().flatten() {
         if let Some(hist) = level
             .get("containerManifestHistory")
             .and_then(Value::as_array)
@@ -94,10 +129,6 @@ pub(super) fn verify_container_writer_projection_with_memo(
         group_policies,
         memo,
     )?;
-    for (verified, level) in verified_path.iter().zip(keks.iter()) {
-        verify_kek_level_against_bundle(verified, level)?;
-        verify_kek_level_parent_as_signed(verified, level, memo)?;
-    }
     let leaf = verified_path
         .last()
         .ok_or_else(|| SyncError::protocol("empty verified container path"))?;
@@ -115,7 +146,7 @@ pub(super) fn verify_container_writer_projection_with_memo(
             "projection organizationId disagrees with verified path",
         ));
     }
-    Ok(())
+    Ok(verified_path)
 }
 
 pub(super) fn verify_container_manifest_path(

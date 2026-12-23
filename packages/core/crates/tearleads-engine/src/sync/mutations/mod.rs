@@ -37,6 +37,7 @@ mod projection_replay;
 pub(in crate::sync) mod projection_signers;
 /// Cryptographic verification of container and document writer projections.
 pub(super) mod projection_verify;
+mod projection_verify_deletion;
 pub(in crate::sync) mod projection_verify_doc;
 mod projection_verify_doc_chain;
 pub(in crate::sync) mod projection_verify_doc_changes;

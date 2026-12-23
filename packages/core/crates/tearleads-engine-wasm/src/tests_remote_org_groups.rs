@@ -235,8 +235,9 @@ struct Groups {
     state: WasmEngineState,
     fx: GroupFixture,
     directory_hash: String,
-    /// A container that only Alice holds a grant to.
+    /// A container that only Alice holds a grant to, and the folder it is in, if any.
     container: ContainerFixture,
+    home: Option<ContainerFixture>,
     /// The metadata container, whose key seals group names.
     folder: ContainerFixture,
 }
@@ -260,6 +261,7 @@ impl Groups {
             fx,
             directory_hash,
             container,
+            home: None,
             folder,
         }
     }
@@ -304,7 +306,7 @@ impl Groups {
     /// Asks for a change, and answers the engine when it reads the container.
     fn ask_for_grant(&mut self) -> Value {
         let asked = self.ask("setGrant", &write_grant());
-        let answer = projection_batch(ORG_ID, &[&self.container]);
+        let answer = projection_batch(ORG_ID, &self.path());
         let (id, ..) = first_http(&asked);
         deliver_json(&self.host, &mut self.state, id, 200, &answer)
     }

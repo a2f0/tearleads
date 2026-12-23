@@ -47,15 +47,22 @@ impl SharedFolder {
     }
 
     fn make_folder_below(&self, alice: &LiveActor) -> Value {
-        let (bundle, kek) = (&self.folder["path"][0], &self.folder["containerKeks"][0]);
+        let (bundle, kek) = (
+            &self.folder["path"][LEVEL],
+            &self.folder["containerKeks"][LEVEL],
+        );
+        let path = self.folder["path"].as_array().unwrap();
+        let hashes: Vec<&Value> = path.iter().map(|state| &state["manifestHash"]).collect();
         let text = |value: &Value| value.as_str().unwrap().to_owned();
         let above = ContainerFixture {
             manifest_hash: text(&bundle["manifestHash"]),
             key_epoch_id: text(&kek["containerKeyEpochId"]),
             key_pk_b64: text(&bundle["state"]["containerKeyPublicKey"]),
             bundle: bundle.clone(),
-            above: Vec::new(),
-            proj_wire: json!({ "path": [bundle["manifestHash"]], "containerKeks": [kek] }),
+            above: path[..LEVEL].to_vec(),
+            proj_wire: json!({
+                "path": hashes, "containerKeks": self.folder["containerKeks"],
+            }),
             signers: self.groups.container.signers.clone(),
         };
         let above = (CONTAINER_ID, &above);
@@ -85,7 +92,7 @@ impl SharedFolder {
     }
 
     fn state_below(&self) -> Value {
-        self.below.as_ref().unwrap()["path"][1]["state"].clone()
+        self.below.as_ref().unwrap()["path"][LEVEL + 1]["state"].clone()
     }
 
     /// Whether Bob reads the key below that `commit` sends, if the folder above is as it
@@ -107,7 +114,7 @@ impl SharedFolder {
     /// The id of the folder key below that Bob reads out of `wraps`. He opens the folder
     /// above with one of `keys`, and everything that was wrapped for its key with that.
     fn read_by_bob(&self, keys: &[SecretKey], wraps: &Value, epoch: &Value) -> Option<String> {
-        let above = &self.folder["containerKeks"][0]["wraps"];
+        let above = &self.folder["containerKeks"][LEVEL]["wraps"];
         let mut held = keys.to_vec();
         for key in opened_with(keys, above) {
             let pair = derive_container_kek_wrapping_key_pair(CONTAINER_ID, &key).unwrap();
@@ -124,7 +131,7 @@ impl SharedFolder {
 fn a_folder_below_gets_no_key_that_hangs_on_one_bob_has() {
     let (mut shared, keys) = SharedFolder::with_a_folder_below();
     let before = shared.folder.clone();
-    let old = shared.below.as_ref().unwrap()["containerKeks"][1].clone();
+    let old = shared.below.as_ref().unwrap()["containerKeks"][LEVEL + 1].clone();
     let read = shared.read_by_bob(&keys, &old["wraps"], &old["containerKeyEpoch"]);
     assert_eq!(read.as_deref(), old["containerKeyEpochId"].as_str());
 
@@ -193,7 +200,7 @@ fn a_removal_that_goes_ahead_is_completed_with_the_folder_above() {
     let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
     let members = [shared.group_key(MEMBER_GRP, &alice)];
     let opened_by_members = |wraps: &Value| opened_with(&members, wraps).len();
-    let old = &shared.below.as_ref().unwrap()["containerKeks"][1]["wraps"];
+    let old = &shared.below.as_ref().unwrap()["containerKeks"][LEVEL + 1]["wraps"];
     assert_eq!(opened_by_members(old), 1);
 
     shared.refusal = Some((403, "forbidden"));

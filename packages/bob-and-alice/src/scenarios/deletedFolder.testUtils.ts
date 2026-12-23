@@ -3,6 +3,7 @@ import { db } from "@tearleads/api/test-runtime";
 import type { Device } from "../harness/device";
 import { expectAccess } from "../harness/expectations";
 import type { Folder, User, World } from "../harness/world";
+import { signDeletionThatIsNotCarriedOut } from "./signedDeletion.testUtils";
 
 export function firstDevice(user: User): Device {
   const [device] = user.devices;
@@ -68,7 +69,7 @@ export async function leftOutNotices(device: Device) {
  * deleted, as a dishonest server would. Everything but the row that the API goes
  * by stays. Returns the call that brings the folder back as it was.
  */
-async function hideFolder({ id }: Folder): Promise<() => Promise<void>> {
+export async function hideFolder({ id }: Folder): Promise<() => Promise<void>> {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("expected a folder id");
   const copy = `"hidden_${id.replaceAll("-", "")}"`;
   const run = (statement: string) =>
@@ -88,8 +89,8 @@ async function hideFolder({ id }: Folder): Promise<() => Promise<void>> {
 
 /**
  * Bob is removed from a group while the server says that one of its folders was
- * deleted. Then the folder is back, with the key that Bob still has. The people
- * called `others` stay in the group. `share` can give the folder to a guest
+ * deleted, for which Alice has given it a proof. Then the folder is back, with
+ * the key that Bob still has. The people called `others` stay in the group. `share` can give the folder to a guest
  * before that.
  */
 export async function folderWithBobsKey<Guest>(
@@ -108,6 +109,7 @@ export async function folderWithBobsKey<Guest>(
   await expectAccess(world, document);
 
   const keyEpoch = await world.keyEpoch(alice, folder);
+  await signDeletionThatIsNotCarriedOut(alice, folder);
   const showAgain = await hideFolder(folder);
   await world.removeFromGroup(alice, team, bob);
   await showAgain();

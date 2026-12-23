@@ -16,6 +16,7 @@ use super::containers::container_roles::confirm_signed_container;
 use super::document_stale_heal_support::req_field;
 use super::mutations::projection_signers::Signatures;
 use super::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
+use super::projections::deletion::compare_deletion;
 use super::remote_reset::run_sync_savepoint;
 use super::root_founders::{Founders, refused_root};
 use super::served_organization::{
@@ -27,7 +28,7 @@ use super::{SyncError, WriterKeyMap};
 
 const MAX_CHECKPOINT_LINEAGE_STEPS: usize = 2048;
 
-fn map_checkpoint_err(err: RepoError) -> SyncError {
+pub(super) fn map_checkpoint_err(err: RepoError) -> SyncError {
     match err {
         RepoError::RollbackDetected { .. } => SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::Rollback,
@@ -83,7 +84,7 @@ pub(super) fn collect_container_projection_links(
     }
 }
 
-fn manifest_descends_from_checkpoint(
+pub(super) fn manifest_descends_from_checkpoint(
     head_hash: &str,
     existing: &AccessManifestCheckpoint,
     links: &StringMap<(Option<String>, i64)>,
@@ -412,6 +413,7 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
         ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
             enforce_container_projection_checkpoint(storage, projection, now_iso)?;
         }
+        ProjectionTarget::DeletedContainer(_) => compare_deletion(storage, projection)?,
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }
         | ProjectionTarget::ContainerMetadata { .. } => {

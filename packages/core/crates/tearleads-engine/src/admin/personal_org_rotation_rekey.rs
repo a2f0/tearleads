@@ -8,7 +8,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::{StringMap, StringSet, collect_btree_map};
 use zeroize::Zeroizing;
 
-use super::granted_folders::{query_folders_to_rewrite, renew_returned_ancestor};
+use super::granted_folders::{FoldersRead, query_folders_to_rewrite, renew_returned_ancestor};
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_remat::{
@@ -39,28 +39,37 @@ pub(super) struct RekeyPlanState {
     pub(super) requests: Vec<Value>,
 }
 
-/// Reads the folders `ids` and verifies them, except one of `may_be_deleted` that the
-/// server says was deleted. See [`query_folders_to_rewrite`].
-pub(super) fn fetch_verified_projections<S, H, K>(
+/// Reads the folders `ids` and verifies them. Leaves out one of `may_be_deleted` that was
+/// deleted, and adds it to `proven` once the proof is verified. See
+/// [`query_folders_to_rewrite`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fetch_verified_projections<S, H, K, C, R>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
     held: &mut HeldProjectionCitations,
     ids: &[String],
     may_be_deleted: &StringSet,
+    proven: &mut StringSet,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<BTreeMap<String, Value>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
 {
-    let served = query_folders_to_rewrite(
+    let FoldersRead { served, deletions } = query_folders_to_rewrite(
         storage,
         client.as_sync_client_mut(),
         held,
         ids,
         may_be_deleted,
     )?;
+    let sync_client = client.as_sync_client_mut();
+    deletions.prove(storage, sync_client, crypto, rng, held, ctx, proven)?;
     for (_, projection) in &served {
         ctx.accept(storage, projection)?;
     }
@@ -81,6 +90,7 @@ pub(super) fn renew_returned_ancestors<S, H, K, R, C>(
     held: &mut HeldProjectionCitations,
     ids: &[String],
     may_be_deleted: &StringSet,
+    proven: &mut StringSet,
     ctx: &ContainerMutationContext<'_>,
     before_policies: &StringMap<GroupPrincipalPolicyRef>,
     served: &mut BTreeMap<String, Value>,
@@ -120,7 +130,17 @@ where
             continue;
         }
         evicted.extend(path.iter().cloned());
-        *served = fetch_verified_projections(storage, client, held, ids, may_be_deleted, ctx)?;
+        *served = fetch_verified_projections(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            ids,
+            may_be_deleted,
+            proven,
+            ctx,
+        )?;
     }
     Ok(())
 }

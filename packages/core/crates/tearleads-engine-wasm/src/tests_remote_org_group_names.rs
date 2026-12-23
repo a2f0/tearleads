@@ -36,9 +36,14 @@ pub(super) fn cached_group(host: &NativeCallbackHost, group_id: &str) -> GroupPr
 }
 
 impl Groups {
+    /// The container, after the folder that it is in.
+    pub(super) fn path(&self) -> Vec<&ContainerFixture> {
+        self.home.iter().chain([&self.container]).collect()
+    }
+
     /// Alice's container, shared with `group`.
     pub(super) fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
-        let projection = create(&[&self.container])["metadataProjection"].clone();
+        let projection = create(&self.path())["metadataProjection"].clone();
         let recipient = ContainerShareRecipient::Group {
             policy: group,
             access_level: "write",

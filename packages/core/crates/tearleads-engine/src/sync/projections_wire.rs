@@ -9,6 +9,7 @@ use tearleads_core::canonical::StringSet;
 
 use serde_json::{Map, Value};
 
+use super::projections::deletion::decode_deletion;
 pub use super::projections_citations::{
     DecodedContainerProjectionBatch, DecodedContainerProjectionItem,
     DecodedDocumentProjectionBatch, DecodedDocumentProjectionItem, HeldProjectionCitations,
@@ -87,7 +88,7 @@ fn resolve_bundle(by_hash: &BTreeMap<String, Value>, val: &Value) -> Result<Valu
         .ok_or_else(|| SyncError::Protocol(format!("manifest {hash} is cited without a bundle")))
 }
 
-fn resolve_bundle_array(
+pub(super) fn resolve_bundle_array(
     by_hash: &BTreeMap<String, Value>,
     val: &Value,
     label: &str,
@@ -102,7 +103,7 @@ fn resolve_bundle_array(
     Ok(Value::Array(out))
 }
 
-fn decode_policy_evidence(
+pub(super) fn decode_policy_evidence(
     resp: &Value,
     org_id: &str,
     held: &HeldProjectionCitations,
@@ -298,7 +299,11 @@ pub fn decode_container_writer_projections_batch(
             &mut seen,
         )?;
         if let Some(fail_val) = obj.get("failure") {
+            let deletion = obj.get("deletion").map(|proof| {
+                decode_deletion(&container_id, proof, resp, &by_hash, held, &mut used)
+            });
             decoded.push(DecodedContainerProjectionItem::Failure {
+                deletion: deletion.transpose()?,
                 container_id,
                 failure: parse_batch_failure(fail_val, "container projection")?,
             });

@@ -38,13 +38,14 @@ scoped to the active [organization](../glossary/principals.md#organization):
   queued container move that hit `path_too_deep` or
   `carried_rekey_limit_reached`) until dismissed.
 - **Folders that a key change left out**: when a group gets a new key and the
-  server says that a folder shared with it was deleted, `folders_left_out`
-  remembers that folder. One notice per organization names them until it is
-  dismissed. Documents and unsent changes in such a folder stay as they are.
-  The table also keeps the name of a folder that the server lists as deleted,
-  in case a later key change leaves it out. Such a name is in no notice, and it
-  goes when the user logs out, with a remote reset, or with a key change after
-  which no group has a grant to the folder.
+  server [shows](../keying-design/signed-container-deletion.md) that a folder
+  shared with it was deleted, `folders_left_out` remembers that folder. One
+  notice per organization names them until it is dismissed. Documents and
+  unsent changes in such a folder stay as they are. The table also keeps the
+  name of a folder that the server lists as deleted, in case a later key change
+  leaves it out. Such a name is in no notice, and it goes when the user logs
+  out, with a remote reset, or with a key change after which no group has a
+  grant to the folder.
 
 Classification is projection-based over non-hidden document kinds. Explorer
 listings also require a hydrated document projection, so unhydrated remote

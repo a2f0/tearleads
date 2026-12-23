@@ -1,11 +1,11 @@
 # Signed container deletion
 
 [`SignedContainerDeletion.tla`](./SignedContainerDeletion.tla) models a design
-that is **not implemented yet**: the
+that is **implemented except for dropped grants**: the
 [signed folder deletion](../../../docs/keying-design/signed-container-deletion.md)
-of [#4202](https://github.com/a2f0/tearleads/issues/4202). It decides which
-rules a device may apply to a deletion proof before any code is written. The
-seams below are the code of today that each part describes or will replace.
+of [#4202](https://github.com/a2f0/tearleads/issues/4202). It decided which rules
+a device may apply to a deletion proof before that code was written. The seams
+below are the code that each part describes.
 
 A group is granted one leaf folder below one other folder. A device gives the
 group a new key, for which it has to rewrite the leaf or leave it out as
@@ -18,9 +18,9 @@ may lose that access. The signer `other` keeps it.
 | `DeleteLeaf` | [`deleteContainerWithExecutor`](../../../packages/api/src/workflows/containers/deleteContainer.ts), which checks admin access and emptiness under locks and keeps the signed states; it takes no signature today |
 | `HonestSync` / `DishonestSync` | [`enforce_container_projection_checkpoint`](../../../packages/core/crates/tearleads-engine/src/sync/step_projection_checkpoints.rs) pins the states on a path |
 | `RewriteInChange` | [`plan_group_grants_batch`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat_plan.rs) |
-| `HonestLeaveOut` / `DishonestLeaveOut` / `LeftOutOnlyByAnAdmin` | [`query_folders_to_rewrite`](../../../packages/core/crates/tearleads-engine/src/admin/granted_folders.rs), which takes the server's word today; the first negative control below is that state |
-| `Signed` | will be the counterpart of [`verify_document_purge_event`](../../../packages/core/crates/tearleads-core/src/keying/document/access/purge.rs) for a container |
-| `KnownRevokedSince` / `RefuseSignerRevokedSince` | what [`still_allows`](../../../packages/core/crates/tearleads-engine/src/sync/purge_path.rs) does for a document purge, and what must not be done here |
+| `HonestLeaveOut` / `DishonestLeaveOut` / `LeftOutOnlyByAnAdmin` | [`query_folders_to_rewrite`](../../../packages/core/crates/tearleads-engine/src/admin/granted_folders.rs), which refuses a folder that is gone without a proof, and [`FolderDeletions`](../../../packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs), which verifies the proof |
+| `Signed` | [`verify_container_deletion`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify_deletion.rs) |
+| `KnownRevokedSince` / `RefuseSignerRevokedSince` | what [`still_allows`](../../../packages/core/crates/tearleads-engine/src/sync/purge_path.rs) does for a document purge, and what [`compare_deletion`](../../../packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs) must not do: a later state of a folder above is no reason to refuse |
 | `grantDropped` | [`livePrincipalContainerGrants`](../../../packages/api/src/workflows/principals/principalContainerGrants.ts) accepts a policy without the grant of a deleted container; the client keeps it today |
 
 ## Properties
@@ -77,5 +77,5 @@ residual described in [NoBrickedDevice](./NoBrickedDevice.md). It abstracts
 signatures, the history that connects a cited state with a pinned one, group
 references on the path, and what happens when a folder that was left out comes
 back, which [the renewal of returned
-folders](../../../docs/security-guarantees/boundaries.md#a-deleted-folder-is-the-servers-word)
+folders](../../../docs/security-guarantees/boundaries.md#deleting-a-folder-takes-an-admins-signature)
 covers.

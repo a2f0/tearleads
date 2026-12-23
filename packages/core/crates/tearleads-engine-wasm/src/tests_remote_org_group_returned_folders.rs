@@ -75,9 +75,9 @@ impl SharedFolder {
     /// The server changes a folder as `body` asks, and confirms it.
     fn change_folder(&mut self, body: &Value) -> Value {
         let (folder, depth) = if body["event"]["objectId"] == BELOW_ID {
-            (self.below.as_mut().unwrap(), 1)
+            (self.below.as_mut().unwrap(), LEVEL + 1)
         } else {
-            (&mut self.folder, 0)
+            (&mut self.folder, LEVEL)
         };
         let before = folder["path"][depth].clone();
         let ack = build_share_ack(body, &before["state"]);
@@ -103,7 +103,7 @@ impl SharedFolder {
         folder["path"][depth] = next;
         if let Some(below) = self.below.as_mut() {
             for levels in ["path", "containerKeks"] {
-                below[levels][0] = self.folder[levels][0].clone();
+                below[levels][LEVEL] = self.folder[levels][LEVEL].clone();
             }
         }
         ack
@@ -154,7 +154,9 @@ fn folder_in(
 ) -> Value {
     let made = container(host, id, Some(above), None, alice);
     let mut folder = made.proj_wire;
-    folder["path"] = json!([above.1.bundle, made.bundle]);
+    let mut path = above.1.above.clone();
+    path.extend([above.1.bundle.clone(), made.bundle]);
+    folder["path"] = Value::Array(path);
     folder["policyEvidence"] = json!({ "organizationPayloads": [] });
     folder
 }
@@ -285,11 +287,11 @@ fn returned_with_bob(
 }
 
 /// Taking the folder away from the group makes a new key in the commit as well. It is
-/// for Alice alone, and nothing that Bob has opens it.
+/// for Alice and her folder above, and nothing that Bob has opens it.
 #[test]
 fn a_revoked_folder_needs_no_request_of_its_own() {
     let (mut shared, keys) = returned_with_bob(|_, _| {});
-    let before = &shared.folder["containerKeks"][0]["wraps"];
+    let before = &shared.folder["containerKeks"][LEVEL]["wraps"];
     assert_eq!(opened_with(&keys, before).len(), 1);
 
     let asked = shared
@@ -299,7 +301,7 @@ fn a_revoked_folder_needs_no_request_of_its_own() {
     assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
     let change = change_of(CONTAINER_ID, &commit, "groupPolicy");
     assert_eq!(change["event"]["eventType"], "container.revoke");
-    let old_key = &shared.folder["containerKeks"][0]["containerKeyEpochId"];
+    let old_key = &shared.folder["containerKeks"][LEVEL]["containerKeyEpochId"];
     assert_ne!(change["keyEpoch"]["id"], *old_key);
     let recipients: Vec<_> = change["wraps"]
         .as_array()
@@ -307,7 +309,7 @@ fn a_revoked_folder_needs_no_request_of_its_own() {
         .iter()
         .map(|wrap| &wrap["recipientId"])
         .collect();
-    assert_eq!(recipients, [USER_ID]);
+    assert_eq!(recipients, [HOME_ID, USER_ID]);
     assert_eq!(opened_with(&keys, &change["wraps"]).len(), 0);
 }
 

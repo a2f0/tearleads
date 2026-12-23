@@ -469,6 +469,7 @@ where
             DecodedContainerProjectionItem::Failure {
                 container_id: cid,
                 failure,
+                ..
             } if cid == container_id => {
                 return Err(failure.into());
             }
