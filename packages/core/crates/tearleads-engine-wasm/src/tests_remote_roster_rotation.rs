@@ -297,6 +297,23 @@ fn the_answer_to_a_shared_rotation_says_whether_to_run_it_again() {
     assert_eq!(slices, ROTATED);
 }
 
+/// The groups may look different, and the user may have been told something.
+#[test]
+fn a_settled_change_is_announced_although_nothing_was_rotated() {
+    let (data, slices) = encode_shared_rotation(&SharedOrgRotationOutcome {
+        rotated_group_ids: Vec::new(),
+        renewed_folder_ids: Vec::new(),
+        state: KeyLookState::Finished,
+        refused_now: false,
+        effects: PersonalOrgRotationEffects {
+            settled_change: true,
+            ..PersonalOrgRotationEffects::default()
+        },
+    });
+    assert_eq!(data["status"], "none");
+    assert_eq!(slices, ["org-manager", "explorer"]);
+}
+
 /// Whoever tells the user about groups must not take a folder for one.
 #[test]
 fn the_refusal_of_a_folder_names_no_group() {

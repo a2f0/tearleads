@@ -313,13 +313,13 @@ pub(crate) fn encode_shared_rotation(
         KeyLookState::Refused(refusals) => ("refused", Some(encode_key_refusals(refusals))),
     };
     let data = rotation_answer(status, rotated, refusals);
-    let slices = if has_new_keys {
-        vec!["org-manager", "explorer", "system-monitor"]
-    } else if outcome.refused_now {
-        vec!["system-monitor"]
-    } else {
-        Vec::new()
-    };
+    let mut slices = Vec::new();
+    if has_new_keys || outcome.effects.settled_change {
+        slices.extend(["org-manager", "explorer"]);
+    }
+    if has_new_keys || outcome.refused_now {
+        slices.push("system-monitor");
+    }
     (data, slices)
 }
 
