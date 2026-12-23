@@ -31,13 +31,15 @@ export interface TearleadsOptions {
   blobStoreFactory?: BlobStoreFactory | undefined;
   database?: TearleadsDatabaseOptions | undefined;
   /**
-   * What this install is: its platform and, when known, its operating system.
-   * A sign-in that adds the install to its user's device chain seals it into
-   * the new entry, so the Devices list can tell the install apart; omitted,
-   * the entry has none. The constructor throws a `RangeError` for one that
-   * cannot be sealed. Registration takes its own `deviceDescriptor`.
+   * Says what this install is: its platform and, when known, its operating
+   * system. A sign-in that adds the install to its user's device chain asks,
+   * and seals the answer into the new entry, so the Devices list can tell the
+   * install apart. Without an answer that can be sealed the entry has none.
+   * Registration and recovery take a descriptor of their own.
    */
-  deviceDescriptor?: UserDeviceDescriptor | null | undefined;
+  detectDeviceDescriptor?:
+    | (() => Promise<UserDeviceDescriptor | null>)
+    | undefined;
   documentProjectors?: DocumentProjectorRegistryInput | undefined;
   events?: ReadonlyArray<unknown> | undefined;
   identity?: IdentityOptions | undefined;

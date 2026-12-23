@@ -54,8 +54,10 @@ exposes the full pairing, management, and recovery workflow:
   fetches `GET /auth/device-pairing/{pairingId}`, verifies the self-signature
   and out-of-band commitment, and opens the sealed descriptor;
   `approvePairing(candidate, options)` commits the successor device state via
-  `PUT /auth/device-state` (re-sealing the confirmed label and descriptor) and
-  completes the rendezvous via `POST /auth/device-pairing/{pairingId}/complete`.
+  `PUT /auth/device-state` (sealing the given label and the descriptor that the
+  new device reported) and completes the rendezvous via
+  `POST /auth/device-pairing/{pairingId}/complete`; a descriptor that the user
+  corrected follows as a second `PUT /auth/device-state`.
 - **Cold recovery:** `recoverWithSeedPhrase(seedPhrase, options)` derives root
   keys transiently from the 24-word recovery phrase, unwraps prior key epochs
   via the root recovery key, signs a successor state adding a fresh device (and

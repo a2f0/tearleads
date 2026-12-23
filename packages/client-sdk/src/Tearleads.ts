@@ -2,6 +2,7 @@ import type {
   ApiNetworkFailureDetails,
   ApiRequestMetrics,
 } from "@tearleads/api-client";
+import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import type { Blobs, Thumbnails } from "./client/blobs";
 import type { ContainerContents } from "./client/containerContents";
 import type { DeviceFirst } from "./client/deviceFirst";
@@ -48,6 +49,8 @@ export interface Tearleads {
   readonly thumbnails: Thumbnails;
   readonly twoFactor: TwoFactor;
   readonly userIdentities: UserIdentities;
+  /** What the host says this install is; null if it cannot. Never rejects. */
+  detectDeviceDescriptor?(): Promise<UserDeviceDescriptor | null>;
   dispose(): void;
   log(message: string): void;
   logError(message: string | Error, cause?: unknown): void;
