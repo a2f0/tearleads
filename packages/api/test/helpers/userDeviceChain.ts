@@ -65,8 +65,9 @@ export async function authorDeviceChange(
 }
 
 /**
- * Commits a device change and returns the new head. It has a session of its own,
- * which belongs to the device that it adds.
+ * Commits a device change and returns the new head. An addition has a session of
+ * its own, which belongs to the new device. A removal has the user's, which
+ * would end with it otherwise, since it names no device.
  */
 export async function commitDeviceChange(
   user: TestActor,
@@ -78,7 +79,7 @@ export async function commitDeviceChange(
   const authored = await authorDeviceChange(user, change);
   const res = await commitUserDeviceState(
     authored.bundle,
-    await rootSignIn(user),
+    change.add ? await rootSignIn(user) : user.token,
   );
   expect(res.status).toBe(200);
   const stateHash = authored.progress.stateHashes.at(-1);

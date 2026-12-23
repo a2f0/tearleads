@@ -1,5 +1,5 @@
 // The key/value store outside Workers (the local Bun server and tests): one
-// process's Maps, with the same TTL, GETDEL, and SET XX KEEPTTL semantics
+// process's Maps, with the same TTL, GETDEL, and replaceKeepTtl semantics
 // the KeyValueStore Durable Object serves on Workers.
 
 interface StringEntry {

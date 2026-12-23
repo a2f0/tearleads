@@ -16,7 +16,6 @@ import {
   createPairingRequest,
 } from "../../../test/helpers/devicePairing";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
-import { rootSignIn } from "../../../test/helpers/signIn";
 import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { routeApp } from "../../routeApp";
 import { DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS } from "../../services/auth/devicePairing";
@@ -382,8 +381,6 @@ describe("auth device pairing rendezvous routes", () => {
       removeDeviceId: device.deviceId,
       signedAt: "2026-12-04T03:03:00.000Z",
     });
-    // Her session names no device, so the removal has ended it.
-    carol.token = await rootSignIn(carol);
     const staleHistoricalHeadRes = await postCompletePairing(
       pairingId,
       carol.token,
