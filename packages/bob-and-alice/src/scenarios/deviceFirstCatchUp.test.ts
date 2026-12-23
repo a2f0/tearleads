@@ -128,7 +128,9 @@ test("a settled reload skips untouched notes and catches up only the note a peer
     ).toEqual([]);
   }
 
-  // Alice edits only the note in Active while Bob reloads.
+  // Alice edits only the note in Active while Bob reloads. His old session is
+  // offline, or it could pull the edit and leave the reload nothing to sync.
+  bobDevice.setOnline(false);
   await world.editDocument(alice, activeDoc, "active v2 from alice");
   bobDevice = await world.reloadDevice(bob, bobDevice);
   const peerEditFrom = bobDevice.transport.history.length;
@@ -242,7 +244,9 @@ test("#3291: a settled shared folder discovers a peer's new document without an 
   );
   await settleQuiet(bobDevice);
 
-  // Alice adds a new document while Bob restarts without realtime.
+  // Alice adds a new document while Bob restarts without realtime. His old
+  // session is offline, so only the restart can discover it.
+  bobDevice.setOnline(false);
   const lateDoc = await world.createDocument(alice, folder, "added offline");
   bobDevice = await world.reloadDevice(bob, bobDevice);
   const attempt = bobDevice.sdk.events.beginConnectAttempt();
@@ -306,6 +310,8 @@ test("#3291: a quiet settled folder sends no document listing on an unacknowledg
   expect(quietHandle.view.getSnapshot().ready).toBe(true);
 
   // Alice edits the already-settled document while Bob restarts unacknowledged.
+  // His old session is offline, so only the restart can pull the edit.
+  bobDevice.setOnline(false);
   await world.editDocument(alice, doc, "v2");
   bobDevice = await world.reloadDevice(bob, bobDevice);
   await bobDevice.openDeviceFirst();
