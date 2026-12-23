@@ -1,4 +1,0 @@
-# Issue #4202: a folder is deleted only by a signed `container.delete` event at
-# `POST /containers/{containerId}/delete`, so the unsigned route goes away.
-# Remove this exact diagnostic as soon as main contains the new contract.
-DELETE /containers/{containerId} api path removed without deprecation
