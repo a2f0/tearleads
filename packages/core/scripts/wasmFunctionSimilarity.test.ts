@@ -85,6 +85,16 @@ describe("orderBySimilarity", () => {
     expect(orderBySimilarity(bodies)).toEqual([0, 1, 2, 3]);
   });
 
+  it("keeps the first bodies in place and compares the next with them", () => {
+    const first = randomBytes(24, 300);
+    const second = randomBytes(25, 300);
+    const other = randomBytes(26, 300);
+    const bodies = [first, second, nearCopy(first, 27), other, first];
+    expect(orderBySimilarity(bodies)).toEqual([0, 4, 2, 1, 3]);
+    expect(orderBySimilarity(bodies, 2)).toEqual([0, 1, 4, 2, 3]);
+    expect(orderBySimilarity(bodies, 9)).toEqual([0, 1, 2, 3, 4]);
+  });
+
   it("places bodies that are too short to compare", () => {
     expect(orderBySimilarity([])).toEqual([]);
     expect(
