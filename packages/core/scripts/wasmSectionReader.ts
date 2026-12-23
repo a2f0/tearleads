@@ -87,6 +87,22 @@ export class BinaryReader {
     throw new Error("Malformed LEB128 varuint32 in WASM binary");
   }
 
+  /** Reads a signed number, such as the operand of `i32.const`. */
+  readVarInt32(): number {
+    let result = 0;
+    let shift = 0;
+    while (shift < 35) {
+      const byte = this.readByte();
+      result |= (byte & 0x7f) << shift;
+      shift += 7;
+      if ((byte & 0x80) === 0) {
+        const negative = shift < 32 && (byte & 0x40) !== 0;
+        return negative ? result | (-1 << shift) : result;
+      }
+    }
+    throw new Error("Malformed LEB128 varint32 in WASM binary");
+  }
+
   readString(): string {
     const length = this.readVarUint32();
     if (this.offset + length > this.end) {
@@ -98,6 +114,33 @@ export class BinaryReader {
   }
 }
 
+export interface WasmSection {
+  readonly id: number;
+  readonly start: number;
+  readonly payloadStart: number;
+  readonly end: number;
+}
+
+export function readSections(bytes: Uint8Array): WasmSection[] {
+  if (
+    bytes.byteLength < WASM_MAGIC.length ||
+    WASM_MAGIC.some((byte, index) => bytes[index] !== byte)
+  ) {
+    throw new Error("Invalid WebAssembly binary header or version");
+  }
+  const reader = new BinaryReader(bytes, WASM_MAGIC.length);
+  const sections: WasmSection[] = [];
+  while (reader.remaining > 0) {
+    const start = reader.position;
+    const id = reader.readByte();
+    const size = reader.readVarUint32();
+    const payloadStart = reader.position;
+    reader.skip(size);
+    sections.push({ id, start, payloadStart, end: reader.position });
+  }
+  return sections;
+}
+
 function skipLimits(reader: BinaryReader): void {
   const flags = reader.readByte();
   reader.readVarUint32();
@@ -106,20 +149,22 @@ function skipLimits(reader: BinaryReader): void {
   }
 }
 
-export function parseImportFunctionCount(
+/** What a module imports: the number of functions and of globals. */
+export function parseImportCounts(
   bytes: Uint8Array,
   start: number,
   end: number,
-): number {
+): { readonly functions: number; readonly globals: number } {
   const reader = new BinaryReader(bytes, start, end);
   const count = reader.readVarUint32();
-  let importedFunctions = 0;
+  let functions = 0;
+  let globals = 0;
   for (let i = 0; i < count; i += 1) {
     reader.readString();
     reader.readString();
     const kind = reader.readByte();
     if (kind === 0x00) {
-      importedFunctions += 1;
+      functions += 1;
       reader.readVarUint32();
     } else if (kind === 0x01) {
       reader.readByte();
@@ -127,13 +172,14 @@ export function parseImportFunctionCount(
     } else if (kind === 0x02) {
       skipLimits(reader);
     } else if (kind === 0x03) {
+      globals += 1;
       reader.readByte();
       reader.readByte();
     } else {
       throw new Error(`Unsupported WASM import kind 0x${kind.toString(16)}`);
     }
   }
-  return importedFunctions;
+  return { functions, globals };
 }
 
 export function parseExportFunctionNames(

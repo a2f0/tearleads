@@ -4,9 +4,10 @@ import { routeApp } from "../../../src/routeApp";
 export function commitUserDeviceState(
   bundle: UserDeviceStateBundle | object,
   token: string,
+  app = routeApp,
 ): Promise<Response> {
   return Promise.resolve(
-    routeApp.request("/auth/device-state", {
+    app.request("/auth/device-state", {
       method: "PUT",
       headers: {
         Authorization: `Bearer ${token}`,

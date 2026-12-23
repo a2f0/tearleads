@@ -126,11 +126,35 @@ class WindowScores {
   }
 }
 
+/** Which of the `remaining` functions fits best after those in the window. */
+function bestCandidate(
+  remaining: readonly number[],
+  bodies: readonly Uint8Array[],
+  scores: Float64Array,
+): number {
+  let best = 0;
+  let bestScore = -1;
+  for (let i = 0; i < remaining.length; i += 1) {
+    const fn = remaining[i] ?? 0;
+    const size = bodies[fn]?.length ?? 0;
+    const score = (scores[fn] ?? 0) / (size + SIZE_OFFSET_BYTES);
+    if (score > bestScore) {
+      best = i;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 /**
  * Returns the indices of `bodies` in the order to lay them out, starting with
- * the first body. Equally good candidates keep their original order.
+ * the first body. The first `keptInPlace` bodies stay where they are, and
+ * equally good candidates keep their original order.
  */
-export function orderBySimilarity(bodies: readonly Uint8Array[]): number[] {
+export function orderBySimilarity(
+  bodies: readonly Uint8Array[],
+  keptInPlace = 0,
+): number[] {
   const window = new WindowScores(indexShingles(bodies));
   const remaining = bodies.map((_, fn) => fn);
   const order: number[] = [];
@@ -138,18 +162,11 @@ export function orderBySimilarity(bodies: readonly Uint8Array[]): number[] {
   let oldest = 0;
 
   while (remaining.length > 0) {
-    let best = 0;
-    let bestScore = -1;
-    for (let i = 0; i < remaining.length; i += 1) {
-      const fn = remaining[i] ?? 0;
-      const size = bodies[fn]?.length ?? 0;
-      const score = (window.scores[fn] ?? 0) / (size + SIZE_OFFSET_BYTES);
-      if (score > bestScore) {
-        best = i;
-        bestScore = score;
-      }
-    }
-    const [placed = 0] = remaining.splice(best, 1);
+    const next =
+      order.length < keptInPlace
+        ? 0
+        : bestCandidate(remaining, bodies, window.scores);
+    const [placed = 0] = remaining.splice(next, 1);
     order.push(placed);
     window.enter(placed);
     windowBytes += bodies[placed]?.length ?? 0;

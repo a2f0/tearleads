@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
@@ -23,7 +23,10 @@ import {
   totpCode,
   totpStep,
 } from "../../workflows/auth/twoFactor/totp";
-import { getDefaultApiServiceRuntime } from "../runtime";
+import {
+  type ApiServiceRuntime,
+  getDefaultApiServiceRuntime,
+} from "../runtime";
 import {
   beginTwoFactorSetup,
   enableTwoFactor,
@@ -89,6 +92,28 @@ async function currentTotpCodeForRecord(
   return totpCode(secret, totpStep(nowMs));
 }
 
+/** A user with a pending secret, and the request that turns two-factor on. */
+async function pendingEnrollment() {
+  const user = createTestUser();
+  await registerAndAuthenticateWithOrganization(user);
+  const runtime = getDefaultApiServiceRuntime();
+  const caller = callerFor(user);
+  const setup = await beginTwoFactorSetup(
+    runtime,
+    caller,
+    await signedTwoFactorSetupBody(user),
+  );
+  const pending = await loadTwoFactorRecord(db, user.userId);
+  if (!pending) throw new Error("expected pending record");
+  const request = {
+    code: await currentTotpCodeForRecord(pending),
+    rememberDevice: false,
+    rootSignature: signedTwoFactorEnableSignature(user, setup.setupChallenge),
+    setupChallenge: setup.setupChallenge,
+  };
+  return { caller, request, runtime, user };
+}
+
 test("enableTwoFactor refuses an interleaved secret replacement without incrementing failure count", async () => {
   const user = createTestUser();
   await registerAndAuthenticateWithOrganization(user);
@@ -141,31 +166,9 @@ test("enableTwoFactor refuses an interleaved secret replacement without incremen
 });
 
 test("enableTwoFactor returns 409 already_enabled when a concurrent enrollment wins", async () => {
-  const user = createTestUser();
-  await registerAndAuthenticateWithOrganization(user);
-  const runtime = getDefaultApiServiceRuntime();
-  const caller = callerFor(user);
-
-  const setup = await beginTwoFactorSetup(
-    runtime,
-    caller,
-    await signedTwoFactorSetupBody(user),
-  );
-  const pending = await loadTwoFactorRecord(db, user.userId);
-  if (!pending) throw new Error("expected pending record");
-  const validCode = await currentTotpCodeForRecord(pending);
-  const rootSignature = signedTwoFactorEnableSignature(
-    user,
-    setup.setupChallenge,
-  );
-
+  const { caller, request, runtime, user } = await pendingEnrollment();
   const racingDb = racingTransaction(async () => {
-    await enableTwoFactor(runtime, createTestSessions(), caller, {
-      code: validCode,
-      rememberDevice: false,
-      rootSignature,
-      setupChallenge: setup.setupChallenge,
-    });
+    await enableTwoFactor(runtime, createTestSessions(), caller, request);
   });
 
   await expect(
@@ -173,12 +176,7 @@ test("enableTwoFactor returns 409 already_enabled when a concurrent enrollment w
       { ...runtime, db: racingDb },
       createTestSessions(),
       caller,
-      {
-        code: validCode,
-        rememberDevice: false,
-        rootSignature,
-        setupChallenge: setup.setupChallenge,
-      },
+      request,
     ),
   ).rejects.toMatchObject({
     code: TWO_FACTOR_ERROR_CODES.alreadyEnabled,
@@ -191,24 +189,8 @@ test("enableTwoFactor returns 409 already_enabled when a concurrent enrollment w
 });
 
 test("checkSecondFactorCode against a stale secret record does not penalize a newer enabled secret", async () => {
-  const user = createTestUser();
-  await registerAndAuthenticateWithOrganization(user);
-  const runtime = getDefaultApiServiceRuntime();
-  const caller = callerFor(user);
-
-  const setup = await beginTwoFactorSetup(
-    runtime,
-    caller,
-    await signedTwoFactorSetupBody(user),
-  );
-  const pending = await loadTwoFactorRecord(db, user.userId);
-  if (!pending) throw new Error("expected pending record");
-  await enableTwoFactor(runtime, createTestSessions(), caller, {
-    code: await currentTotpCodeForRecord(pending),
-    rememberDevice: false,
-    rootSignature: signedTwoFactorEnableSignature(user, setup.setupChallenge),
-    setupChallenge: setup.setupChallenge,
-  });
+  const { caller, request, runtime, user } = await pendingEnrollment();
+  await enableTwoFactor(runtime, createTestSessions(), caller, request);
   const active = await loadTwoFactorRecord(db, user.userId);
   if (!active) throw new Error("expected active record");
 
@@ -239,4 +221,80 @@ test("checkSecondFactorCode against a stale secret record does not penalize a ne
   const after = await loadTwoFactorRecord(db, user.userId);
   expect(after?.failedAttempts).toBe(0);
   expect(after?.lastUsedStep).toBe(active.lastUsedStep);
+});
+
+/** Turns two-factor on while one step after it fails, and checks the answer. */
+async function enableWithFailure(
+  sessions: Partial<TwoFactorSessionStore>,
+  rememberIn?: ApiServiceRuntime["keyValueStore"],
+) {
+  const { caller, request, runtime, user } = await pendingEnrollment();
+  const consoleError = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const answer = await enableTwoFactor(
+      { ...runtime, keyValueStore: rememberIn ?? runtime.keyValueStore },
+      { ...createTestSessions(), ...sessions },
+      caller,
+      { ...request, rememberDevice: rememberIn !== undefined },
+    );
+    expect(answer).toEqual({
+      enabled: true,
+      recoveryCodes: expect.any(Array),
+    });
+    expect(answer.recoveryCodes).toHaveLength(10);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+  } finally {
+    consoleError.mockRestore();
+  }
+  const active = await loadTwoFactorRecord(db, user.userId);
+  expect(active?.enabledAt).not.toBeNull();
+}
+
+const openSessions = async () =>
+  ["sess-1", "sess-2", "sess-3"].map((id) => ({ id }));
+
+test("a session that cannot be marked as verified does not cost the recovery codes", async () => {
+  const ended: string[] = [];
+  await enableWithFailure({
+    destroyUserSession: async ({ sessionId }) => {
+      ended.push(sessionId);
+      return true;
+    },
+    listUserSessions: openSessions,
+    updateSessionTwoFactorStanding: async () => {
+      throw new Error("session store unavailable");
+    },
+  });
+  expect(ended).toEqual(["sess-2", "sess-3"]);
+});
+
+test("a session that cannot be ended costs neither the codes nor the end of the others", async () => {
+  const ended: string[] = [];
+  await enableWithFailure({
+    destroyUserSession: async ({ sessionId }) => {
+      if (sessionId === "sess-2") throw new Error("session store unavailable");
+      // The answer has to wait for this one, although the other has failed.
+      await Bun.sleep(20);
+      ended.push(sessionId);
+      return true;
+    },
+    listUserSessions: openSessions,
+  });
+  expect(ended).toEqual(["sess-3"]);
+});
+
+test("a device that cannot be remembered does not cost the recovery codes", async () => {
+  const { keyValueStore } = getDefaultApiServiceRuntime();
+  await enableWithFailure(
+    {},
+    {
+      ...keyValueStore,
+      set: async (key, value, ttlSeconds) => {
+        if (key.startsWith("two-factor-device:")) {
+          throw new Error("session store unavailable");
+        }
+        await keyValueStore.set(key, value, ttlSeconds);
+      },
+    },
+  );
 });

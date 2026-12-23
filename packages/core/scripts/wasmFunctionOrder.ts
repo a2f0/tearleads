@@ -5,6 +5,9 @@
  * {@link orderBySimilarity} for how the order is chosen. Only the order of
  * functions changes: no function body does.
  *
+ * The first functions stay in front, up to index 127, because a call names them
+ * in one byte. `wasm-opt --reorder-functions` puts the most called ones there.
+ *
  * Run it on the optimized module, because the order depends on the final
  * bodies. `wasm-opt` can optimize without names and still sort by them here:
  * the module needs no name section, and gets one that names every function.
@@ -20,43 +23,20 @@ import {
   encodeVarUint32,
   parseCodeBodies,
   parseFunctionNameSubsection,
-  parseImportFunctionCount,
+  parseImportCounts,
+  readSections,
   WASM_MAGIC,
+  type WasmSection,
 } from "./wasmSectionReader";
 
 /** Separates a position from the original name. No Rust symbol contains it. */
 const POSITION_SEPARATOR = "\t";
+/** How many function indices a call can encode in one byte. */
+const ONE_BYTE_INDICES = 128;
 const NAME_SUBSECTION_FUNCTIONS = 1;
 const SECTION_CUSTOM = 0;
 const SECTION_IMPORT = 2;
 const SECTION_CODE = 10;
-
-interface WasmSection {
-  readonly id: number;
-  readonly start: number;
-  readonly payloadStart: number;
-  readonly end: number;
-}
-
-function readSections(bytes: Uint8Array): WasmSection[] {
-  if (
-    bytes.byteLength < WASM_MAGIC.length ||
-    WASM_MAGIC.some((byte, index) => bytes[index] !== byte)
-  ) {
-    throw new Error("Invalid WebAssembly binary header or version");
-  }
-  const reader = new BinaryReader(bytes, WASM_MAGIC.length);
-  const sections: WasmSection[] = [];
-  while (reader.remaining > 0) {
-    const start = reader.position;
-    const id = reader.readByte();
-    const size = reader.readVarUint32();
-    const payloadStart = reader.position;
-    reader.skip(size);
-    sections.push({ id, start, payloadStart, end: reader.position });
-  }
-  return sections;
-}
 
 /** Returns where the subsections of a `name` section start, or `null`. */
 function nameSubsectionsStart(
@@ -136,19 +116,24 @@ function replaceNames(
 /**
  * Returns a copy of `bytes` whose defined functions are named by the position
  * each should have. Imported functions always come first and keep their names.
+ * Functions whose index is below `keptIndices` keep it.
  */
-export function nameFunctionsByPosition(bytes: Uint8Array): Uint8Array {
+export function nameFunctionsByPosition(
+  bytes: Uint8Array,
+  keptIndices = ONE_BYTE_INDICES,
+): Uint8Array {
   const sections = readSections(bytes);
   const find = (id: number) => sections.find((section) => section.id === id);
   const code = find(SECTION_CODE);
   if (!code) throw new Error("WASM module defines no functions to order");
   const imports = find(SECTION_IMPORT);
   const importedFunctions = imports
-    ? parseImportFunctionCount(bytes, imports.payloadStart, imports.end)
+    ? parseImportCounts(bytes, imports.payloadStart, imports.end).functions
     : 0;
   const bodies = parseCodeBodies(bytes, code.payloadStart, code.end);
   const names = readFunctionNames(bytes, sections);
-  orderBySimilarity(bodies).forEach((body, position) => {
+  const keptInPlace = Math.max(0, keptIndices - importedFunctions);
+  orderBySimilarity(bodies, keptInPlace).forEach((body, position) => {
     const index = importedFunctions + body;
     const key = String(position).padStart(10, "0");
     names.set(index, `${key}${POSITION_SEPARATOR}${names.get(index) ?? ""}`);

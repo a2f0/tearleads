@@ -6,9 +6,11 @@ import {
   type UserDeviceStateLink,
   verifyUserDeviceChain,
 } from "@tearleads/crypto";
+import { UserDeviceChainFixture } from "@tearleads/crypto/user-device-state-test-fixtures";
 import type { createTestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
 import { commitUserDeviceState, fetchUserDeviceChain } from "./api";
+import { rootSignIn } from "./signIn";
 
 type TestActor = ReturnType<typeof createTestUser>;
 
@@ -62,7 +64,11 @@ export async function authorDeviceChange(
   });
 }
 
-/** Commits a device change and returns the new head. */
+/**
+ * Commits a device change and returns the new head. An addition has a session of
+ * its own, which belongs to the new device. A removal has the user's, which
+ * would end with it otherwise, since it names no device.
+ */
 export async function commitDeviceChange(
   user: TestActor,
   change: DeviceChange,
@@ -71,9 +77,43 @@ export async function commitDeviceChange(
   readonly version: number;
 }> {
   const authored = await authorDeviceChange(user, change);
-  const res = await commitUserDeviceState(authored.bundle, user.token);
+  const res = await commitUserDeviceState(
+    authored.bundle,
+    change.add ? await rootSignIn(user) : user.token,
+  );
   expect(res.status).toBe(200);
   const stateHash = authored.progress.stateHashes.at(-1);
   invariant(stateHash, "expected stateHash");
   return { stateHash, version: authored.progress.head.version };
+}
+
+/** An empty chain of `user`, authored locally with the user's root keys. */
+export function deviceChainOf(user: TestActor): UserDeviceChainFixture {
+  return new UserDeviceChainFixture({
+    identity: {
+      userId: user.userId,
+      rootSigningPublicKey: user.signing.signingPublicKey,
+      rootRecoveryPublicKey: user.kem.publicKey,
+    },
+    rootRecoveryKeyPair: user.kem,
+    rootSigningKeyPair: user.signing,
+  });
+}
+
+/** The chain that `user`'s registration started, ready for its next state. */
+export async function registeredDeviceChain(
+  user: TestActor,
+): Promise<UserDeviceChainFixture> {
+  const chain = deviceChainOf(user);
+  const served = (await (
+    await fetchUserDeviceChain(user.userId, user.token)
+  ).json()) as { links: UserDeviceStateLink[] };
+  const verified = await verifyUserDeviceChain({
+    identity: chain.identity,
+    links: served.links,
+  });
+  if (!verified.ok) throw verified.error;
+  chain.progress = verified.value;
+  chain.secrets[0] = user.userKeyEpochSecret;
+  return chain;
 }

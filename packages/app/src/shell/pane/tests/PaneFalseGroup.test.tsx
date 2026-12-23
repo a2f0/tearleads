@@ -23,13 +23,9 @@ import {
   waitForLifecycleConnection,
   waitForLifecycleQuiet,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
-import {
-  cleanupPaneTestEnvironment,
-  createTestHostConfig,
-  waitForPersistedPaneLocalIdentity,
-} from "../../../../test/helpers/paneTestUtils";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
-import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/paneTestUtils";
+import { renderPersistedLifecyclePane } from "../../../../test/helpers/persistedLifecyclePane";
+import type { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
@@ -116,18 +112,11 @@ function storeFalseState(storage: Storage, groupId: string) {
 // else before they set up the device again, so that has to work.
 test("a note in a folder of a refused group opens, and its text can be copied", async () => {
   useTestApiAppHandlers();
-  const storage = createWasmPersistedPaneStorage();
-  const namespace = `false-group-${crypto.randomUUID()}`;
-  const hostConfig = createTestHostConfig({
-    autoProvisionIdentity: true,
-    localIdentityNamespace: namespace,
-  }).withOverrides(storage.hostOverrides());
-
-  const first = renderLifecyclePane(hostConfig);
-  await waitForSinglePaneProvisioning(first.pane);
-  await waitForPersonalBootstrap(1);
-  await waitForLifecycleConnection(first.sdk(), 1, first.engineClient);
-  await waitForPersistedPaneLocalIdentity(namespace);
+  const {
+    hostConfig,
+    install: first,
+    storage,
+  } = await renderPersistedLifecyclePane("false-group");
   await openExplorer(first.pane);
   await createNoteInContainer(first.pane, "/", TEXT);
   await openAdmins(first.pane);

@@ -11,8 +11,8 @@ export interface KeyValueStoreRpc {
   /** Atomically increments a fixed-window counter and returns the new count. */
   incrementWindow(key: string, windowSeconds: number): number;
   sadd(key: string, member: string): void;
+  replaceKeepTtl(key: string, expected: string, value: string): boolean;
   set(key: string, value: string, ttlSeconds?: number): void;
-  setKeepTtl(key: string, value: string): void;
   /** One page of members greater than `after`, in member order. */
   smembers(key: string, after: string | null): string[];
   srem(key: string, member: string): void;
