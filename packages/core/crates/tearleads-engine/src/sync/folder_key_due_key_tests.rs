@@ -61,6 +61,29 @@ fn due_with(
     (shared, lane, server)
 }
 
+/// Nobody has a newer key. Each question for somebody whom this device has never met takes two
+/// requests, and those are what is limited.
+#[test]
+fn a_question_that_takes_two_requests_counts_twice() {
+    let people = strangers(10);
+    let folder = shared_with_all(shared_with(&[]).0, &people);
+    for (notes, asked) in [(1, 16), (2, 20)] {
+        let (mut shared, lane) = shared_with(&[]);
+        shared.sub = folder.clone();
+        let server = people
+            .iter()
+            .fold(server_for(&mut shared), Server::introducing);
+        let connect: Event<'_> = &|lane| lane.follow_announcements(Some(connected("org-1", 1)));
+        let events = vec![connect; notes];
+        let (sent, label) = write_after((&mut shared, lane), &server, Write::NewNote, &events);
+        assert_eq!(
+            requests_of(&sent.steps())[..2],
+            [asked, 0],
+            "{notes}, {label}"
+        );
+    }
+}
+
 /// The 16 are for those of whom nobody knows whether they have a newer key.
 #[test]
 fn a_due_key_comes_first_in_a_folder_with_thirty_people() {
