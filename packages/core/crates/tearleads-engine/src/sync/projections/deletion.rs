@@ -12,7 +12,7 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_core::keying::KeyingVerificationCode;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use crate::sync::SyncError;
 use crate::sync::executor::DefaultSyncLaneExecutor;
@@ -22,7 +22,7 @@ use crate::sync::projections_citations::{DecodedContainerProjectionItem, UsedHel
 use crate::sync::projections_wire::{
     HeldProjectionCitations, decode_policy_evidence, resolve_bundle_array,
 };
-use crate::sync::purge_standing::{contradiction, identity_of};
+use crate::sync::purge_standing::identity_of;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::step_projection_checkpoints::{
@@ -206,7 +206,7 @@ pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
     for (index, bundle) in path.iter().enumerate() {
         let (id, organization_id, hash, epoch) = identity_of(bundle, "containerId")?;
         if organization_id != folder.organization_id {
-            return Err(contradiction(
+            return Err(refusal(
                 KeyingVerificationCode::ObjectMismatch,
                 "the folder was deleted in another organization",
             ));
@@ -217,19 +217,25 @@ pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
         };
         if epoch < known.epoch {
             if index + 1 == path.len() {
-                return Err(contradiction(
+                return Err(refusal(
                     KeyingVerificationCode::Rollback,
                     "this device has verified a later state of the folder",
                 ));
             }
         } else if !manifest_descends_from_checkpoint(hash, &known, &links) {
-            return Err(contradiction(
+            return Err(refusal(
                 KeyingVerificationCode::Equivocation,
                 "this device has verified another state of a folder on its path",
             ));
         }
     }
     Ok(())
+}
+
+/// Not the refusal of a document's proof: the user is told something else about that one.
+fn refusal(code: KeyingVerificationCode, what: &str) -> SyncError {
+    let message = format!("refused the server's proof that a folder was deleted: {what}");
+    SyncError::Keying(KeyingRefusal::verification(code, message))
 }
 
 #[cfg(test)]

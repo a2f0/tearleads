@@ -95,8 +95,8 @@ that the server reports as `404 container_not_found`:
 | Proof | Normative Client Action |
 | --- | --- |
 | Valid: the signer was an admin of the folder through the signed path, which has the last state of the folder that the client has verified or a later one | Leave the folder out of the change, keep its grant, and tell the user. A later state of a folder above it **MUST NOT** stop the change |
-| Missing | Stop the change without recording a security incident |
-| Invalid, from another organization than the group's, for an older state of the folder, or with a state of a folder on its path that is not older than the one the client has verified and does not follow from it | Stop the change and record a security incident |
+| Missing, malformed, or without the states that connect its path | Stop the change. Nothing shows a false signature, so a security incident is not required |
+| Not signed by an admin of the folder, from another organization than the group's, for an older state of the folder, or with a state of a folder on its path that is not older than the one the client has verified and does not follow from it | Stop the change and record a security incident |
 
 Accepting a proof **MUST NOT** advance a checkpoint. A client **MUST** also stop
 the change if the server still serves a folder inside the deleted one.

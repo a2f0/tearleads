@@ -1,6 +1,8 @@
 //! A folder that was deleted does not stop a change of the group it was shared with.
 //! The device leaves it out only if somebody who might has signed that it was deleted.
 
+use std::collections::BTreeMap;
+
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::local_sync_notices::list_local_sync_notices;
@@ -11,6 +13,8 @@ use super::names::cached_group;
 use super::recipients::{policy_of, served};
 use super::*;
 
+#[path = "tests_remote_org_group_deleted_by_others.rs"]
+mod by_others;
 #[path = "tests_remote_org_group_returned_folders.rs"]
 mod returned;
 
@@ -34,6 +38,10 @@ struct SharedFolder {
     other: ContainerFixture,
     /// The status and the code that the server refuses to show the folder with.
     refusal: Option<(u16, &'static str)>,
+    /// Who deletes the folder. This device has met Alice only.
+    deleter: LiveActor,
+    /// The server's answers about the deleter, by the path that they are read at.
+    known_of_deleter: BTreeMap<String, Value>,
 }
 
 /// A change that the engine asks the server for.
@@ -82,6 +90,8 @@ impl SharedFolder {
             below: None,
             other,
             refusal: None,
+            deleter: actor,
+            known_of_deleter: BTreeMap::new(),
         };
         shared.follow(&commit);
         shared
@@ -104,7 +114,7 @@ impl SharedFolder {
         deliver_json(&self.groups.host, &mut self.groups.state, id, 200, answer)
     }
 
-    /// The server's answer once Alice has deleted the folder, with the proof.
+    /// The server's answer once the folder was deleted, with the proof.
     fn deleted(&self) -> Value {
         let path = self.folder["path"].as_array().unwrap().iter();
         let hash_of = |state: &Value| state["manifestHash"].as_str().unwrap().to_owned();
@@ -126,9 +136,8 @@ impl SharedFolder {
             event_id: "00000000-0000-4000-8000-0000000000d1",
             signed_at: NOW_ISO,
         };
-        let alice = live_actor(&self.groups.fx.alice, ORG_ID);
         let mut rng = HostRng::new(&self.groups.host);
-        let signed = sign_access_event(&mut rng, &input, &alice.author).unwrap();
+        let signed = sign_access_event(&mut rng, &input, &self.deleter.author).unwrap();
         let mut answer = served(&self.folder);
         let folder = answer["results"][0]["projection"].take();
         let levels = folder["containerKeks"].as_array().unwrap().iter();
@@ -181,6 +190,16 @@ impl SharedFolder {
         answer
     }
 
+    /// What the server says at `url` if that is about the deleter. It says it once.
+    fn about_deleter(&mut self, url: &str) -> Option<Value> {
+        let path = self
+            .known_of_deleter
+            .keys()
+            .find(|path| url.contains(*path));
+        let path = path?.clone();
+        self.known_of_deleter.remove(&path)
+    }
+
     /// Answers what the engine reads from `step` on, until it asks for a change.
     fn next_change(&mut self, mut step: Value) -> Change {
         loop {
@@ -188,6 +207,8 @@ impl SharedFolder {
             let (id, method, url, body) = first_http(&step);
             let answer = if url.ends_with("/writer-projections/query") {
                 self.read(&body["containerIds"])
+            } else if let Some(known) = self.about_deleter(&url) {
+                known
             } else if method == "GET" {
                 policy_of(&self.groups.host, url.rsplit('/').nth(1).unwrap())
             } else {

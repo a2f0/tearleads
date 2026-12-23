@@ -122,6 +122,8 @@ gone, the proof decides:
 | Missing, invalid, or for an older state of the folder than the device has verified | The change stops | Kept |
 
 An invalid proof and one for an older state are recorded as a security incident.
+One that is malformed or incomplete only stops the change, like a folder that the
+server serves that way.
 
 A valid proof also belongs where the group is. Its path lies in the group's
 organization. If the device has no checkpoint of the root folder, the

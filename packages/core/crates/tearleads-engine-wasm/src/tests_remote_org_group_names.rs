@@ -48,11 +48,21 @@ impl Groups {
             policy: group,
             access_level: "write",
         };
+        self.shared_further(&projection, &recipient, actor)
+    }
+
+    /// The container of `projection` once `actor` has shared it with `recipient`.
+    pub(super) fn shared_further(
+        &self,
+        projection: &Value,
+        recipient: &ContainerShareRecipient<'_>,
+        actor: &LiveActor,
+    ) -> Value {
         let plan = build_container_share_plan(
             &PureRustBulkCrypto,
             &mut HostRng::new(&self.host),
-            &projection,
-            &recipient,
+            projection,
+            recipient,
             &actor.author,
             &keys_of(actor),
             &StringMap::new(),
@@ -61,7 +71,7 @@ impl Groups {
             NOW_ISO,
         )
         .unwrap();
-        speculative_share_projection(&projection, &plan.head).unwrap()
+        speculative_share_projection(projection, &plan.head).unwrap()
     }
 
     /// The container of `projection` with a new key, given to `group` as it is now.

@@ -3,7 +3,8 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest};
-use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::incidents::{SecurityIncident, list_security_incidents};
+use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode as Code};
 
@@ -105,6 +106,11 @@ fn accepts(world: &mut World, proof: &Value) {
 
 /// The proof is refused, the user is told why, and nothing of it stays.
 fn refuses(world: &mut World, proof: &Value, code: Code) {
+    refuses_as(world, proof, code, "container.deletion.verify");
+}
+
+/// The `operation` of the incident decides what the app says about it.
+fn refuses_as(world: &mut World, proof: &Value, code: Code, operation: &str) {
     let before = epochs(world);
     let (checked, _) = check(world, proof, UsedHeldCitations::default(), None);
     let err = checked.unwrap_err();
@@ -113,12 +119,13 @@ fn refuses(world: &mut World, proof: &Value, code: Code) {
     };
     assert_eq!(refusal.kind, KeyingRefusalKind::Verification(code), "{err}");
     assert_eq!(epochs(world), before);
-    assert_eq!(incidents(world), [code.as_str()]);
+    assert_eq!(incidents(world), [format!("{} {operation}", code.as_str())]);
 }
 
 fn incidents(world: &mut World) -> Vec<String> {
     let incidents = list_security_incidents(&mut world.db, 10).unwrap();
-    incidents.into_iter().map(|it| it.code).collect()
+    let named = |it: SecurityIncident| format!("{} {}", it.code, it.operation);
+    incidents.into_iter().map(named).collect()
 }
 
 #[test]
@@ -170,6 +177,8 @@ fn the_proof_of_another_folder_shows_nothing() {
     let (checked, _) = check(&mut world, &proof, UsedHeldCitations::default(), None);
     let err = checked.unwrap_err();
     assert!(err.to_string().contains("disagrees"), "{err}");
+    // Nobody signed anything false here. The server sent the wrong thing.
+    assert_eq!(incidents(&mut world), [""; 0]);
 }
 
 /// Somebody restored the folder, or gave it to others, after the state in the proof.
@@ -236,7 +245,7 @@ fn a_new_root_has_to_be_from_the_founder_of_the_organization() {
     let root = make_root_plan(&mut TestRng(77), ORG, "ctr-made-up", eve).writer_projection;
     let folder = folder_in(&mut rng, &root, SUB, eve);
     let proof = sign_deletion(&mut rng, &folder, &eve.author);
-    refuses(&mut world, &proof, Code::SignerMismatch);
+    refuses_as(&mut world, &proof, Code::SignerMismatch, ROOT_REFUSED);
 }
 
 /// Whoever runs the server can found an organization of their own, and give a folder in
