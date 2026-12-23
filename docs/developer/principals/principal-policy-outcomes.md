@@ -28,9 +28,10 @@ standalone receipts. A null database group ID therefore does not identify the
 operation domain.
 
 Clients must preserve the authored request while its outcome is unknown. The
-SDK's principal policy journal does this for all four operation kinds. See [HTTP
-acceptance evidence](../../principals/principal-history-acceptance.md) for the
-complete revocation and recovery scenario.
+SDK's principal policy journal does this for compound requests, group creation
+and group deletion, which are all that it sends. See [HTTP acceptance
+evidence](../../principals/principal-history-acceptance.md) for the complete
+revocation and recovery scenario.
 
 Receipts survive until their group or organization is deleted. Expiring them on
 a time limit would make an old unknown outcome indistinguishable from a failed
@@ -67,13 +68,13 @@ after later policies advance. Deletion receipts return the original directory
 head after the group is gone. Neither creates another read-model change on
 replay. Both require current administrator access under mutation locks.
 The runtime journals these operations in the same durable organization lane as
-compound and standalone organization policy requests.
+compound policy requests.
 
 ## Durable principal requests
 
 The [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts) runtime saves
-the complete JSON request before submitting a compound policy, standalone
-organization policy, group creation or group deletion mutation. A separate
+the complete JSON request before submitting a compound policy, group creation or
+group deletion mutation. A separate
 signature by the local actor authenticates the whole wire body, including
 ciphertext and envelopes outside individual state signatures. Its domain binds
 the API [identity trust domain](../client-sdk/trusted-user-identity.md),
@@ -97,11 +98,13 @@ so an older receipt cannot roll them back.
 Calls sharing an executor and scope serialize submission, recovery and explicit
 abandonment. Recovery waits for an owned dispatch instead of sending it again.
 This in-memory wait does not span separate executors or tabs; durable claims and
-server transaction receipts still protect concurrent transport attempts. Runtime
-recovery has a host-configurable request deadline; expiration retains the
-journal. Read-only inspection can observe an in-flight request without waiting
-for its acknowledgement. Retry, abandonment and discard still wait for an owned
-dispatch.
+server transaction receipts still protect concurrent transport attempts. The page
+waits [30
+seconds](../../../packages/client-sdk/src/engine-workflows/engineWorkflowDispatch.ts)
+for a submission or a recovery, which no option changes. The engine goes on with
+the request after that, so the change may still be made. Read-only inspection
+can observe an in-flight request without waiting for its acknowledgement. Retry,
+abandonment and discard still wait for an owned dispatch.
 
 A known first-attempt refusal or cancellation before dispatch retires the
 journal. A disconnected request, an invalid acknowledgement or an expired
@@ -171,31 +174,18 @@ keep API-client failure classifications intact. The helpers return ordinary
 receipts, not verified policy capabilities. If a submission adapter throws, the
 saved request remains unresolved and the helper throws
 `PrincipalMutationOutcomeUnknownError` with the original error as its cause. A
-thrown exception cannot establish that dispatch did not commit. Built-in
-interactive dispatch and recovery default to a 60-second deadline, combined with
-any caller cancellation signal. Set
-`new Tearleads({ principalMutationTimeoutMs: 120_000 })` for a larger budget.
-The value must be a positive integer at most 2,147,483,647 milliseconds. It
-covers the entire submission, including preparation continuations; it is not a
-claim that every healthy compound commit finishes within the default. Hosts with
-large [rewraps](../../glossary/keys.md#rewrap) or slow servers should configure
-their own budget. A fresh client with a longer deadline can retry the exact
-saved request after timeout. Expiry preserves uncertain work and releases the
-local lane so inspection and actions can proceed. All four operation kinds share
-the same lane and require an explicit signed operation kind: `compound`,
-`organization`, `group-create`, or `group-delete`. Standalone organization rows
-have no group target. Missing or unsupported kinds are rejected. Recovery
-dispatches only that authenticated route and checks the matching receipt before
-removing the journal row. Group creation also checks the exact authored genesis
-against the returned summary; deletion checks both organization and deleted
-group IDs.
+thrown exception cannot establish that dispatch did not commit. The three
+operation kinds share the same lane and require an explicit signed operation
+kind: `compound`, `group-create` or `group-delete`. Missing or unsupported kinds
+are rejected. Recovery dispatches only that authenticated route and checks the
+matching receipt before removing the journal row. Group creation also checks the
+exact authored genesis against the returned summary; deletion checks both
+organization and deleted group IDs.
 
-Real HTTP tests with SQLite and PostgreSQL withhold a committed response,
-advance the policy from another client, and recover the first receipt without a
-duplicate commit. Process cases cover compound, standalone organization, group
-creation and group deletion writes. They kill the submitting SDK process after
-commit but before acknowledgement, advance the directory, then start a fresh
-process with only its restored identity and SQLite file. Removing the journal
-makes recovery fail. These tests use native SQLite to exercise disk durability.
-The in-process test uses the production WASM SQLite engine; these tests do not
-establish browser OPFS process recovery.
+The API's tests replay [compound
+requests](../../../packages/api/src/routes/principals/policyCommitOutcome.test.ts)
+and [group creation and
+deletion](../../../packages/api/src/routes/organizations/groupOperationOutcome.test.ts)
+after later policies have committed. No test ends an SDK process in the middle of
+such a request, and none establishes that a browser's OPFS database has the row
+on disk by then.

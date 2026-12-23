@@ -118,9 +118,8 @@ const tearleads = new Tearleads({
   blobStore, blobStoreFactory, database, documentProjectors, events,
   identity, identityProvisioning, identityTrustDomain, logger,
   onSecurityIncident, online, peerScope, principalHistoryKeyProvider,
-  principalMutationTimeoutMs, probeApiNetworkFailures,
-  provisionedSystemContainers, requestSignal, streamingDownloads,
-  verificationDeadline,
+  probeApiNetworkFailures, provisionedSystemContainers, requestSignal,
+  streamingDownloads, verificationDeadline,
 });
 ```
 
@@ -138,10 +137,9 @@ and container uses its own peer id for the signed-in user).
 `provisionedSystemContainers` names app-owned system containers, such as Trash,
 created for every new organization. `principalHistoryKeyProvider` is covered in
 [history recovery](../../principals/principal-history-recovery.md),
-`principalMutationTimeoutMs` (default 60 s) in
-[policy outcomes](../../principals/principal-policy-outcomes.md), `probeApiNetworkFailures`
-in [API network failures](../../api/api-network-failures.md), and
-`requestSignal` stops
+`probeApiNetworkFailures` in
+[API network failures](../../api/api-network-failures.md), and `requestSignal`
+stops
 command work while allowing authenticated remote logout to finish.
 
 HTTP uses `apiBaseUrl` ([SDK hosting](../sdk-hosting.md));
