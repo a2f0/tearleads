@@ -77,6 +77,22 @@ test("a refusal shows whichever id the queue has for the note", () => {
   ).toMatchObject({ ...blocked, pendingUpdateCount: 1 });
 });
 
+test("a note's own refusal comes before a folder move that it waits for", () => {
+  const waiting = queued({ primaryRefusalCode: "folder_move_refused" });
+  const own = queued({
+    localId: "document-remote-id",
+    primaryRefusalCode: "move_access_denied",
+    status: "blocked",
+  });
+  for (const queue of [
+    [waiting, own],
+    [own, waiting],
+  ]) {
+    expect(stateOf(queue)?.refusalCode).toBe("move_access_denied");
+  }
+  expect(stateOf([waiting])?.refusalCode).toBe("folder_move_refused");
+});
+
 test("work of anything else leaves a note as it was", () => {
   const local = { ...NOTE, documentId: null };
   for (const note of [NOTE, local]) {
