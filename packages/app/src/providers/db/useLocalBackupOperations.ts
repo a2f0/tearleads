@@ -19,6 +19,7 @@ import { useTearleads } from "../sdk/TearleadsProvider";
 import { type DatabaseContextValue, useDatabase } from "./DatabaseProvider";
 import {
   exportLocalBackupViaEngineClient,
+  hidesRestoredFolders,
   restoreLocalBackupViaEngineClient,
 } from "./engineBackupStreaming";
 
@@ -34,6 +35,11 @@ interface ExportLocalBackupInput extends LocalBackupOperationInput {}
 
 interface RestoreLocalBackupInput extends LocalBackupOperationInput {
   readonly source: BackupByteSource;
+}
+
+interface RestoreLocalBackupResult {
+  readonly foldersAreHidden: boolean;
+  readonly summary: BackupSummary;
 }
 
 interface ExportLocalBackupResult {
@@ -121,7 +127,7 @@ export function useLocalBackupOperations() {
       onProgress,
       password,
       source,
-    }: RestoreLocalBackupInput): Promise<BackupSummary> => {
+    }: RestoreLocalBackupInput): Promise<RestoreLocalBackupResult> => {
       const runtime = await resolveRuntime();
       if (!runtime.trustDomain) {
         throw new Error(
@@ -131,12 +137,19 @@ export function useLocalBackupOperations() {
       // The Rust engine records `security_incidents` directly inside SQLite
       // using `trustDomain` on purge-checkpoint conflicts; `signingFingerprint`
       // is source metadata rather than a cross-identity rejection gate.
-      return restoreLocalBackupViaEngineClient(runtime.engineClient, {
+      const { engineClient, trustDomain } = runtime;
+      const summary = await restoreLocalBackupViaEngineClient(engineClient, {
         onProgress,
         password,
         source,
-        trustDomain: runtime.trustDomain,
+        trustDomain,
       });
+      // The backup is restored, whether or not the engine answers this.
+      const foldersAreHidden = await hidesRestoredFolders(
+        engineClient,
+        trustDomain,
+      ).catch(() => false);
+      return { foldersAreHidden, summary };
     },
     [resolveRuntime],
   );

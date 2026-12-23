@@ -383,3 +383,6 @@ fn a_folder_below_is_verified_before_anyone_is_read_for_it() {
         }
     }
 }
+
+#[path = "restored_identity_tests.rs"]
+mod restored;

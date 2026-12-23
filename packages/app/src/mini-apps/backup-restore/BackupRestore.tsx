@@ -90,7 +90,13 @@ function BackupRestoreStatus({ model }: { model: BackupRestoreModel }) {
       {model.progress && (
         <MiniAppStatus>{formatProgress(model.progress)}</MiniAppStatus>
       )}
-      {model.restoreComplete && (
+      {model.restored?.foldersAreHidden && (
+        <MiniAppStatus>
+          Until you sign in, Explorer opens on a new, empty folder. To see your
+          restored folders, choose "Show Sidebar" there and open the other "/".
+        </MiniAppStatus>
+      )}
+      {model.restored && (
         <MiniAppButton
           className="backup-restore-inline-action"
           onClick={model.handleReload}

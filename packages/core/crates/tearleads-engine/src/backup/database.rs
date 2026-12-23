@@ -6,42 +6,18 @@ use tearleads_client::backup::table::{
     merge_security_anchor_indexes,
 };
 use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
+use tearleads_client::repos::watermarks::forget_all_listing_marks;
 use tearleads_client::schema::{ensure_all_client_tables, run_local_repairs};
 use tearleads_core::canonical::StringSet;
 
 use super::EngineBackupError;
 pub use super::anchors_reconcile::{merge_all_security_anchors, preflight_security_anchors};
 use super::anchors_reconcile::{rebuild_all_fts5_tables, reconcile_restored_backup_documents};
+use super::device_tables::drop_unkept_tables;
+pub use super::device_tables::{DEVICE_LOCAL_TABLE_NAMES, is_device_local_table_name};
 pub use super::validation::validate_backup_schema;
 
 const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize", "_config"];
-
-/// Tables belonging strictly to this install (never exported, never dropped or
-/// overwritten on restore), matching `DEVICE_LOCAL_TABLE_NAMES`. `local_repairs`,
-/// `container_signed_places`, `container_listed_places` and
-/// `document_orphan_blob_reclaims` are emptied by a restore so repairs rerun, signed
-/// folder places fail closed until heads are re-verified, and no file is deleted that
-/// the restored notes can need.
-pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
-    "blob_thumbnails",
-    "container_listed_places",
-    "container_signed_places",
-    "document_orphan_blob_reclaims",
-    "folders_left_out",
-    "local_repairs",
-    "local_sync_notices",
-    "organization_key_looks",
-    "pending_personal_org_rotations",
-    "user_device_chain_checkpoints",
-    "user_device_enrollments",
-];
-
-/// Returns `true` when `name` (case-insensitive) is device-local.
-#[must_use]
-pub fn is_device_local_table_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    DEVICE_LOCAL_TABLE_NAMES.contains(&lower.as_str())
-}
 
 /// Quotes a SQLite identifier safely (`"..."`, doubling internal `"`).
 #[must_use]
@@ -462,19 +438,10 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         for idx in &merged_indexes {
             let _ = exec_plain(storage, &idx.sql)?;
         }
-        // The restored rows are not the ones this device has corrected.
-        let _ = exec_plain(storage, "DROP TABLE IF EXISTS \"local_repairs\"")?;
-        // Verified signed places are derived from signed heads; clear them on
-        // restore so older snapshots never roll back revoked readers.
-        let _ = exec_plain(storage, "DROP TABLE IF EXISTS \"container_signed_places\"")?;
-        let _ = exec_plain(storage, "DROP TABLE IF EXISTS \"container_listed_places\"")?;
-        // The history of a restored note can need a file that nothing used before.
-        let _ = exec_plain(
-            storage,
-            "DROP TABLE IF EXISTS \"document_orphan_blob_reclaims\"",
-        )?;
+        drop_unkept_tables(storage)?;
         // The backup can be older than a table, and the engine keeps running.
         ensure_all_client_tables(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
+        forget_all_listing_marks(storage)?;
         reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;
         rebuild_all_fts5_tables(storage)
     })();
