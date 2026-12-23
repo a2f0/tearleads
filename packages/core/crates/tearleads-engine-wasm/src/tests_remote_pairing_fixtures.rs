@@ -220,7 +220,8 @@ pub(crate) struct MockAuthServer {
     pub(crate) leave_requests: Vec<Value>,
     key_envelopes: Value,
     sealed_keyring: Value,
-    pairing_seq: u32,
+    /// How many pairings were started.
+    pub(crate) pairing_seq: u32,
     pairing_id: String,
     status_token: String,
     pending_pairing: Option<Value>,
@@ -230,6 +231,11 @@ pub(crate) struct MockAuthServer {
     pub(crate) created_organizations: Vec<Value>,
     /// Sent in place of a device's key epochs.
     pub(crate) key_answer: Option<(u16, Value)>,
+    /// Sent in place of a challenge.
+    pub(crate) challenge_answer: Option<(u16, Value)>,
+    /// How many challenges were asked for, and how many sessions were ended.
+    pub(crate) challenges: u32,
+    pub(crate) logouts: u32,
 }
 
 impl MockAuthServer {
@@ -248,7 +254,9 @@ impl MockAuthServer {
         body: &Value,
     ) -> Option<(u16, Value)> {
         if method == "POST" && url.ends_with("/auth/challenge") {
-            return Some((200, json!({ "challenge": "a".repeat(64) })));
+            self.challenges += 1;
+            let known = (200, json!({ "challenge": "a".repeat(64) }));
+            return Some(self.challenge_answer.clone().unwrap_or(known));
         }
         if method == "POST" && url.ends_with("/auth/verify") {
             self.tok_seq += 1;
@@ -264,6 +272,7 @@ impl MockAuthServer {
             ));
         }
         if method == "POST" && url.ends_with("/auth/logout") {
+            self.logouts += 1;
             return Some((200, json!({ "loggedOut": true })));
         }
         if method == "POST" && url.ends_with("/auth/ws-ticket") {

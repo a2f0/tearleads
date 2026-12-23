@@ -13,7 +13,14 @@ export type PairThisDeviceCopyStatus =
 const COPY_IDLE: PairThisDeviceCopyStatus = { status: "idle" };
 
 export type PairThisDeviceState =
-  | { readonly request: symbol; readonly status: "starting" }
+  | {
+      /** Pairs with whatever account approves, though this install has its own. */
+      readonly anyAccount?: boolean | undefined;
+      readonly request: symbol;
+      readonly status: "starting";
+    }
+  /** The server knows this install's device, so it signs in instead. */
+  | { readonly status: "still-registered" }
   | {
       readonly copyStatus: PairThisDeviceCopyStatus;
       readonly pairing: StartedDevicePairing;
@@ -51,7 +58,12 @@ export type PairThisDeviceState =
     };
 
 export type PairThisDeviceEvent =
-  | { readonly request: symbol; readonly type: "start" }
+  | {
+      readonly anyAccount?: boolean | undefined;
+      readonly request: symbol;
+      readonly type: "start";
+    }
+  | { readonly request: symbol; readonly type: "still-registered" }
   | {
       readonly pairing: StartedDevicePairing;
       readonly request: symbol;
@@ -285,7 +297,15 @@ export function transitionPairThisDevice(
 ): PairThisDeviceState {
   switch (event.type) {
     case "start":
-      return { request: event.request, status: "starting" };
+      return {
+        ...(event.anyAccount ? { anyAccount: true } : {}),
+        request: event.request,
+        status: "starting",
+      };
+    case "still-registered":
+      return isMatchingRequest(state, "starting", event.request)
+        ? { status: "still-registered" }
+        : state;
     case "started":
       return isMatchingRequest(state, "starting", event.request)
         ? {

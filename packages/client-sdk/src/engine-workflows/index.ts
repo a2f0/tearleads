@@ -41,6 +41,11 @@ export {
   trackSubsequentAuthenticatedSignIn,
 } from "./auth/engineDeviceLogout";
 export {
+  type EngineDevicePairingAccount,
+  type EngineStartDevicePairingOutcome,
+  startEngineDevicePairing,
+} from "./auth/engineDevicePairingStart";
+export {
   beginEngineTwoFactorSetup,
   disableEngineTwoFactor,
   type EngineTwoFactorSetupResult,
@@ -80,7 +85,6 @@ export {
   pollEngineDevicePairing,
   recoverEngineWithSeedPhrase,
   runRustEngineSeedPhraseRecovery,
-  startEngineDevicePairing,
 } from "./auth/enginePairingAndDevices";
 export { renewSessionViaEngine } from "./auth/engineRenewalSignIn";
 export { bindEngineSessionRenewal } from "./auth/engineSessionRenewal";

@@ -1,7 +1,4 @@
-import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  type UserDeviceDescriptor,
-} from "@tearleads/crypto";
+import { generateIdentityKeyPairsFromSeedPhrase } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import type {
   ApproveDevicePairingOptions,
@@ -14,7 +11,6 @@ import type {
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
   RootPublicIdentity,
-  StartDevicePairingOutcome,
 } from "../../client";
 import { errorMessage as unknownErrorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
@@ -39,6 +35,10 @@ import {
   parseEngineDeviceDescriptor,
   resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
+import {
+  DEVICE_STILL_REGISTERED_REASON,
+  isDeviceStillRegistered,
+} from "./engineDevicePairingStart";
 import { runRustEngineSeedPhraseRecoveryWith } from "./engineSeedRecoveryOrchestrator";
 
 interface EngineInspectedCandidateBinding {
@@ -71,37 +71,6 @@ export function isEnginePairingCandidate(
   candidate: DevicePairingCandidate,
 ): boolean {
   return engineInspectedCandidates.has(candidate);
-}
-
-export async function startEngineDevicePairing(
-  client: EngineClient,
-  descriptor?: UserDeviceDescriptor | undefined,
-): Promise<StartDevicePairingOutcome> {
-  try {
-    const claimToken = generateEngineClaimToken();
-    const mappedDescriptor = mapDeviceDescriptorInput(descriptor);
-    const data = await runEngineRemoteAuthWorkflow(client, {
-      claimToken,
-      ...(mappedDescriptor ? { descriptor: mappedDescriptor } : {}),
-      operation: "startDevicePairing",
-    });
-    const pairingId = readNonEmptyString(readRecordField(data, "pairingId"));
-    const sasCode = readNonEmptyString(readRecordField(data, "sasCode"));
-    const token = readNonEmptyString(readRecordField(data, "pairingToken"));
-    const expiresAt = readNonEmptyString(readRecordField(data, "expiresAt"));
-    if (!pairingId || !sasCode || !token || !expiresAt) {
-      return {
-        reason: "Incomplete pairing response from engine.",
-        status: "unavailable",
-      };
-    }
-    return {
-      pairing: { expiresAt, pairingId, sasCode, token },
-      status: "started",
-    };
-  } catch (error: unknown) {
-    return { reason: unknownErrorMessage(error), status: "unavailable" };
-  }
 }
 
 export type EnginePollDevicePairingOutcome =
@@ -194,6 +163,9 @@ export async function finishEngineDevicePairing(
       ...(twoFactor ? { twoFactor } : {}),
     });
   } catch (error: unknown) {
+    if (isDeviceStillRegistered(error)) {
+      return { reason: DEVICE_STILL_REGISTERED_REASON, status: "unavailable" };
+    }
     translateEngineAuthError(error);
   }
   if (!sameSignIn() || tearleads.identity.snapshot !== identitySnapshot) {

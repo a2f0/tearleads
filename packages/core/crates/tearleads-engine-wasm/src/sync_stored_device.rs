@@ -11,6 +11,7 @@ use tearleads_engine::auth::device_management::DeviceMutationActor;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
+use crate::commands_remote_enrollment_precommit::DeviceEnrollmentReplayState;
 use crate::commands_remote_rotation_marker::TapePrecommitReplay;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_runtime::WasmSyncRuntime;
@@ -126,7 +127,8 @@ impl WasmSyncRuntime {
         replay: &mut TapePrecommitReplay,
     ) {
         replay.found_removal = true;
-        if replay.device_enrollment.is_none() {
+        let sent = replay.device_enrollment.as_deref();
+        if sent.is_none_or(DeviceEnrollmentReplayState::keeps_prior_device) {
             self.remember_own_removal(host, user_id, now_iso);
         } else {
             // The keys of the next device are stored already. The old ones are only in

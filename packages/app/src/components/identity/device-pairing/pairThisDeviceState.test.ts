@@ -204,3 +204,24 @@ test("handles poll-failed and expired transitions and supports restarting", () =
     status: "error",
   });
 });
+
+test("a device that is still registered signs in, or pairs with another account", () => {
+  const first = Symbol("first");
+  const starting = createInitialPairThisDeviceState(first);
+  const event = { request: first, type: "still-registered" } as const;
+  const refused = transitionPairThisDevice(starting, event);
+  expect(refused).toEqual({ status: "still-registered" });
+
+  const second = Symbol("second");
+  const again = transitionPairThisDevice(refused, {
+    anyAccount: true,
+    request: second,
+    type: "start",
+  });
+  expect(again).toEqual({
+    anyAccount: true,
+    request: second,
+    status: "starting",
+  });
+  expect(transitionPairThisDevice(again, event)).toBe(again);
+});
