@@ -31,6 +31,7 @@ import {
   logOut,
   pairInstall,
   removeOtherDevice,
+  sendToAccountFolder,
   sentSince,
   signedIn,
   storedDevice,
@@ -58,30 +59,6 @@ async function loseDatabase(
     persistence: "opfs-sahpool",
     scopeKey: "",
   });
-}
-
-/**
- * The folder that the note was written in is not the account's own, which this
- * install did not know. The page asks before it sends the note there.
- */
-async function sendToAccountFolder(install: Install, title: string) {
-  await expectNotes(install, [title]);
-  const explorer = install.pane.querySelector<HTMLElement>(".explorer");
-  if (!explorer) throw new Error("Expected Explorer.");
-  const table = within(explorer).getByRole("table");
-  await interact(() => {
-    fireEvent.click(within(table).getByRole("button", { name: title }));
-  });
-  const send = { name: "Send to new location" };
-  const banner = await within(install.pane).findByRole("button", send, TIMEOUT);
-  await interact(() => {
-    fireEvent.click(banner);
-  });
-  const dialog = await within(install.pane).findByRole("dialog");
-  await interact(() => {
-    fireEvent.click(within(dialog).getByRole("button", send));
-  });
-  await waitForLifecycleQuiet();
 }
 
 /** Without a connection, the page says so and the button does what it did. */
