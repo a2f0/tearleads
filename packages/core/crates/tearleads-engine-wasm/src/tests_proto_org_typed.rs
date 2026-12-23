@@ -5,6 +5,11 @@ use serde_json::{Value, json};
 use tearleads_client::repos::org_ops::{
     OrganizationDataUsageSnapshot, save_org_data_usage_snapshot,
 };
+use tearleads_client::repos::org_read_model::{
+    ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgContainerGrantRow,
+    OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupRow,
+    OrgReadModelMode, OrgReadModelStateRow, apply_org_read_model_response,
+};
 use tearleads_proto::engine::v1::{
     GetOrgReadModelRequest, GetOrgReadModelResponse, OrgDeviceDocumentUsageCategory,
     RemoteRootAdminRequest, RemoteRootAdminResponse, RemoteWorkflowKind, RootAdminOperation,
@@ -167,5 +172,110 @@ fn remote_root_admin_fails_closed_for_non_root_and_dispatches_for_root() -> Test
     assert_eq!(jobs_wf.operation, "listJobs");
     let parsed: Value = serde_json::from_str(jobs_wf.data_json.as_deref().ok_or("missing data")?)?;
     assert_eq!(parsed["jobs"], json!([]));
+    Ok(())
+}
+
+/// A directory in which every time and hash differs from the others.
+fn stored_read_model() -> ApplyOrgReadModelInput {
+    let organization_id = "org-stored".to_owned();
+    ApplyOrgReadModelInput {
+        organization_id: organization_id.clone(),
+        requester_user_id: "alice".to_owned(),
+        is_org_admin: true,
+        requested_cursor: None,
+        mode: OrgReadModelMode::Snapshot,
+        state: OrgReadModelStateRow {
+            organization_id: organization_id.clone(),
+            organization_state_version: 1,
+            organization_key_epoch: 1,
+            organization_member_count: 1,
+            organization_key_fingerprint: "organization-key".to_owned(),
+            organization_state_hash: "organization-hash".to_owned(),
+            member_group_id: "members".to_owned(),
+            member_group_state_hash: "members-hash".to_owned(),
+            profile_document_id: None,
+            cursor: "cursor-1".to_owned(),
+            updated_at: "2026-04-09T00:00:00.000Z".to_owned(),
+        },
+        directory_users: Some(vec![OrgDirectoryUserRow {
+            organization_id: organization_id.clone(),
+            user_id: "alice".to_owned(),
+            sort_order: 0,
+            signing_key_fingerprint: "signing-key".to_owned(),
+            encapsulation_key_fingerprint: "encapsulation-key".to_owned(),
+            is_personal_organization_owner: false,
+            created_at: "2026-04-01T00:00:00.000Z".to_owned(),
+            status: OrgDirectoryUserStatus::Active,
+            profile_document_id: None,
+            joined_at: "2026-04-02T00:00:00.000Z".to_owned(),
+            updated_at: "2026-04-03T00:00:00.000Z".to_owned(),
+            disabled_at: None,
+            disabled_by_user_id: None,
+            leave_request: None,
+            two_factor_required: false,
+        }]),
+        groups: Some(vec![OrgGroupRow {
+            organization_id: organization_id.clone(),
+            group_id: "engineers".to_owned(),
+            sort_order: 0,
+            name: "Engineers".to_owned(),
+            created_at: "2026-04-04T00:00:00.000Z".to_owned(),
+            is_builtin: false,
+            verified_state: None,
+            members_state_hash: None,
+        }]),
+        replaced_memberships: Vec::new(),
+        deleted_group_ids: Vec::new(),
+        grants: Some(vec![OrgContainerGrantRow {
+            organization_id,
+            container_id: "folder".to_owned(),
+            subject: OrgContainerGrantSubject::User {
+                id: "alice".to_owned(),
+                signing_key_fingerprint: None,
+            },
+            sort_order: 0,
+            access_level: "admin".to_owned(),
+            created_at: "2026-04-05T00:00:00.000Z".to_owned(),
+            depth: 0,
+            is_builtin: false,
+            metadata_access_epoch: 7,
+            metadata_access_state_hash: "access-hash".to_owned(),
+            metadata_document_id: Some("folder-metadata".to_owned()),
+            parent_id: None,
+            updated_at: "2026-04-06T00:00:00.000Z".to_owned(),
+        }]),
+    }
+}
+
+#[test]
+fn the_read_model_sends_what_is_stored_of_members_groups_and_grants() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    let applied =
+        apply_org_read_model_response(&mut HostStoragePort::new(&h.host), &stored_read_model())?;
+    assert_eq!(applied, ApplyOrgReadModelOutcome::Applied);
+
+    let response: GetOrgReadModelResponse = h.call(
+        "tearleads.engine.v1.EngineOrgService/GetOrgReadModel",
+        &GetOrgReadModelRequest {
+            organization_id: "org-stored".to_owned(),
+            requester_user_id: Some("alice".to_owned()),
+        },
+    )?;
+
+    let model = response.read_model.ok_or("no read model")?;
+    let user = model.directory_users.first().ok_or("no user")?;
+    assert_eq!(user.created_at, "2026-04-01T00:00:00.000Z");
+    assert_eq!(user.joined_at.as_deref(), Some("2026-04-02T00:00:00.000Z"));
+    let group = model.groups.first().ok_or("no group")?;
+    assert_eq!(group.created_at, "2026-04-04T00:00:00.000Z");
+    let grant = model.grants.first().ok_or("no grant")?;
+    assert_eq!(grant.created_at, "2026-04-05T00:00:00.000Z");
+    assert_eq!(grant.updated_at, "2026-04-06T00:00:00.000Z");
+    assert_eq!(grant.metadata_access_epoch, 7);
+    assert_eq!(grant.metadata_access_state_hash, "access-hash");
+    assert_eq!(
+        grant.metadata_document_id.as_deref(),
+        Some("folder-metadata")
+    );
     Ok(())
 }

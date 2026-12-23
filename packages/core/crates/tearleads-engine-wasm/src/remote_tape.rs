@@ -242,6 +242,8 @@ pub(crate) struct TapeRun {
     pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
     pub(crate) pinned_projections: Option<Box<PinnedProjections>>,
     pub(crate) precommit_replay: TapePrecommitReplay,
+    /// Whether an incident was recorded for a step that went on all the same.
+    pub(crate) has_recorded_refusal: bool,
 }
 
 /// In-flight tape-replayed remote workflow state.

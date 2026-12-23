@@ -24,7 +24,7 @@ use crate::sync_container_query_helpers::{
 };
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
-    make_ctx, make_root_plan, signer_keys_for, status_resp,
+    make_ctx, make_root_plan, next_state_fields_for_event, signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -293,6 +293,8 @@ pub(crate) fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &
     let prev_state = &prev_leaf["state"];
     let prev_kek = prev_keks.last().unwrap();
     let (ev, body) = (&req["event"], &req["body"]);
+    let (grants, principals, users, parent_id, parent_hash, _) =
+        next_state_fields_for_event(body, Some(prev_state));
     let derived = derive_container_manifest_from_state(&json!({
         "version": 1,
         "containerId": prev_state["containerId"],
@@ -300,15 +302,15 @@ pub(crate) fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &
         "epoch": ack["manifestHead"]["epoch"],
         "previousManifestHash": prev_leaf["manifestHash"],
         "eventHash": ack["eventHash"],
-        "parentContainerId": prev_state["parentContainerId"],
-        "parentManifestHash": body["parentManifestHash"],
+        "parentContainerId": parent_id,
+        "parentManifestHash": parent_hash,
         "metadataDocumentId": prev_state["metadataDocumentId"],
         "systemSlot": prev_state["systemSlot"],
         "containerKeyEpochId": body["containerKeyEpochId"],
         "containerKeyPublicKey": body["containerKeyPublicKey"],
-        "directGrants": prev_state["directGrants"],
-        "referencedPrincipalHeads": body["referencedPrincipalHeads"],
-        "referencedUserDeviceHeads": body["referencedUserDeviceHeads"],
+        "directGrants": grants,
+        "referencedPrincipalHeads": principals,
+        "referencedUserDeviceHeads": users,
     }))
     .unwrap();
     let next_leaf = json!({
@@ -325,6 +327,9 @@ pub(crate) fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &
             .iter()
             .cloned(),
     );
+    // A share keeps the key, and so its keyring.
+    let keyring = [&req["keyring"], &prev_kek["keyring"]];
+    let keyring = keyring.into_iter().find(|it| !it.is_null());
     let next_kek = json!({
         "containerId": prev_state["containerId"],
         "accessManifestHash": derived.manifest_hash,
@@ -333,7 +338,7 @@ pub(crate) fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &
         "containerManifestHistory": hist,
         "keyEpoch": req["keyEpoch"],
         "keyEpochHash": ack["containerKek"]["keyEpochHash"],
-        "keyring": req["keyring"],
+        "keyring": keyring,
         "keyTargetHash": ack["containerKek"]["keyTargetHash"],
         "parentContainerKeyEpochId": ack["containerKek"]["parentContainerKeyEpochId"],
         "recipientTargets": Value::Null,

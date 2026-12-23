@@ -230,6 +230,9 @@ export interface EnginePendingQueuedUpdateItem {
   readonly newestCreatedAt: string | null;
   readonly syncFailureCode: string | null;
   readonly syncFailureMessage: string | null;
+  /** When the last attempt failed. */
+  readonly syncFailureAttemptedAt: string | null;
+  readonly organizationId: string | null;
 }
 
 export interface EnginePendingAttachmentUploadItem {
@@ -244,6 +247,12 @@ export interface EnginePendingAttachmentUploadItem {
   readonly containerId: string | null;
   readonly title: string | null;
   readonly syncFailureCode: string | null;
+  readonly organizationId: string | null;
+}
+
+export interface EnginePendingLocalIntentItem extends EngineLocalIntentSummary {
+  /** The organization of the target folder. */
+  readonly organizationId: string | null;
 }
 
 export interface EnginePendingHeldPlace {
@@ -267,7 +276,7 @@ export interface EngineConfirmHeldPlaceResult {
 export interface EnginePendingWritesResult {
   readonly queuedUpdates: ReadonlyArray<EnginePendingQueuedUpdateItem>;
   readonly pendingAttachments: ReadonlyArray<EnginePendingAttachmentUploadItem>;
-  readonly localIntents: ReadonlyArray<EngineLocalIntentSummary>;
+  readonly localIntents: ReadonlyArray<EnginePendingLocalIntentItem>;
   readonly orphanedDocumentCount: number;
   readonly orphanedDocumentIds: ReadonlyArray<string>;
   readonly retainedRecoveryFolderCount: number;

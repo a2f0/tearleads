@@ -26,6 +26,7 @@ function folderMove(
     id: `move-${folderId}`,
     intentType: "container.move",
     lane: "container.move",
+    lastAttemptedAt: null,
     lastError: null,
     localId: null,
     sourceContainerId: "root",

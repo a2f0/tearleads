@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+
+// What waits to be sent, as `EngineQueryService.ListPendingWrites` lists it.
+
+message PendingQueuedUpdateItem {
+  string app_kind = 1;
+  string local_id = 2;
+  optional string document_id = 3;
+  optional string container_id = 4;
+  optional string document_kind = 5;
+  optional string title = 6 [(tearleads.core.v1.zeroize) = true];
+  uint64 update_count = 7;
+  optional string oldest_created_at = 8;
+  optional string newest_created_at = 9;
+  optional string sync_failure_code = 10;
+  optional string sync_failure_message = 11;
+  // When the last attempt failed.
+  optional string sync_failure_attempted_at = 12;
+  optional string organization_id = 13;
+}
+
+message PendingAttachmentUploadItem {
+  string local_id = 1;
+  string slot_id = 2;
+  string name = 3 [(tearleads.core.v1.zeroize) = true];
+  optional string mime_type = 4;
+  uint64 byte_length = 5;
+  string created_at = 6;
+  bool requeued = 7;
+  optional string document_id = 8;
+  optional string container_id = 9;
+  optional string title = 10 [(tearleads.core.v1.zeroize) = true];
+  optional string sync_failure_code = 11;
+  optional string organization_id = 12;
+}
+
+// Unsent work waiting for confirmation of a changed verified signed folder path.
+message PendingHeldPlace {
+  string app_kind = 1;
+  string local_id = 2;
+  string held_path = 3;
+  repeated string container_ids = 4;
+  repeated string container_names = 5 [(tearleads.core.v1.zeroize) = true];
+}

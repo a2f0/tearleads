@@ -318,6 +318,7 @@ pub(crate) fn decode_remote_auth_workflow_request(
         RemoteAuthWorkflowOperation::StartDevicePairing => {
             Ok(AuthWorkflowSpec::StartDevicePairing {
                 descriptor: decode_opt_descriptor(req.descriptor.as_ref())?,
+                user_id: opt_string(req.user_id.as_deref(), "userId")?,
             })
         }
         RemoteAuthWorkflowOperation::PollDevicePairingStatus => {

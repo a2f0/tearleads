@@ -87,6 +87,7 @@ export function makeOrgReadModelResult(input: {
       appliedCursor: input.appliedCursor ?? null,
       dataUsage: null,
       directoryUsers: (input.directoryUsers ?? []).map((u, idx) => ({
+        createdAt: "2026-01-01T00:00:00Z",
         disabledAt: null,
         disabledByUserId: null,
         encapsulationKeyFingerprint: null,
@@ -104,6 +105,7 @@ export function makeOrgReadModelResult(input: {
       grants: [],
       groupMembers: [],
       groups: (input.groups ?? []).map((g, idx) => ({
+        createdAt: "2026-01-01T00:00:00Z",
         groupId: g.groupId,
         isBuiltin: false,
         keyEpoch: null,

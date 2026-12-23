@@ -249,10 +249,15 @@ pub(super) fn persist_paired_enrollment_atomically<S: StoragePort + ?Sized>(
             ));
         }
         let _ = advance_user_device_chain_checkpoint(tx, checkpoint)?;
-        let existing = get_user_device_enrollment(tx, api_origin, &approved.user_id)?;
-        let allow_recovery_replacement =
-            existing.is_some_and(|prev| prev.status == DeviceEnrollmentStatus::Removed);
-        save_user_device_enrollment(tx, row, allow_recovery_replacement)
+        // The caller has made sure that another device stored here is not listed any more.
+        if let Some(mut prev) = get_user_device_enrollment(tx, api_origin, &approved.user_id)?
+            && prev.device_id != row.device_id
+            && prev.status != DeviceEnrollmentStatus::Removed
+        {
+            prev.mark_removed(now_iso);
+            let _ = save_user_device_enrollment(tx, &prev, false)?;
+        }
+        save_user_device_enrollment(tx, row, true)
     });
     if let Some(err) = inner_err {
         return Err(err);

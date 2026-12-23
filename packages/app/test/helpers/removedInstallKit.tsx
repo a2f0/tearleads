@@ -1,0 +1,212 @@
+import { expect } from "bun:test";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  answerAccountNamePrompt,
+  chooseNewIdentity,
+  confirmRecoveryKeyBackup,
+} from "./accountNamePrompt";
+import {
+  interact,
+  openIdentityManagerForPane,
+  selectContainerAndWaitForItemTable,
+} from "./dual-pane/dualPaneCore";
+import {
+  openExplorer,
+  writeNoteInContainer,
+} from "./dual-pane/dualPaneExplorerKit";
+import { requestPath } from "./dualPaneRequestSummary";
+import { listProxiedApiRequests } from "./msw/server";
+import {
+  type renderLifecyclePane,
+  waitForLifecycleQuiet,
+} from "./paneLifecycleTestUtils";
+import {
+  createTestHostConfig,
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+} from "./paneTestUtils";
+
+export const API_ORIGIN = "http://localhost:3001";
+export const TIMEOUT = { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS };
+
+export type Install = ReturnType<typeof renderLifecyclePane>;
+
+/**
+ * An install with its own storage. One that `remembers` its identity has it
+ * again after a reload. One that does not could register it for a moment while
+ * its recovery opens the database again.
+ */
+export function installConfig(name: string, remembers: boolean) {
+  return createTestHostConfig({
+    autoProvisionIdentity: true,
+    localIdentityNamespace: remembers
+      ? `${name}-${crypto.randomUUID()}`
+      : undefined,
+    reopenableEngineVaults: true,
+    promptAccountName: true,
+  });
+}
+
+export function signedIn(install: Install): boolean {
+  return install.sdk().session.snapshot.isAuthenticated;
+}
+
+export async function openDevices(install: Install): Promise<HTMLElement> {
+  const window = await openIdentityManagerForPane(install.pane);
+  await interact(() => {
+    fireEvent.click(within(window).getByRole("button", { name: "Devices" }));
+  });
+  return window;
+}
+
+export function deviceCards(window: HTMLElement): HTMLElement[] {
+  return [
+    ...window.querySelectorAll<HTMLElement>(".identity-manager-device-card"),
+  ];
+}
+
+/** Removes the account's one other device. */
+export async function removeOtherDevice(install: Install): Promise<void> {
+  const window = await openDevices(install);
+  await waitFor(() => expect(deviceCards(window)).toHaveLength(2), TIMEOUT);
+  const [other] = deviceCards(window).filter(
+    (card) => within(card).queryByText("This device") === null,
+  );
+  if (!other) throw new Error("Expected the other device.");
+  await interact(() => {
+    fireEvent.click(within(other).getByRole("button", { name: "Remove" }));
+  });
+  const dialog = await within(install.pane).findByRole("dialog");
+  await interact(() => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remove Device" }),
+    );
+  });
+  await waitFor(() => expect(deviceCards(window)).toHaveLength(1), TIMEOUT);
+}
+
+/**
+ * What the install holds about its own device. The number of key epochs and the
+ * contacts slot come from the account's secret keys, if they are still there.
+ */
+export async function storedDevice(install: Install) {
+  const { userId } = install.sdk().session.snapshot;
+  if (!userId) throw new Error("Expected an account.");
+  const answer = await install.engineClient()?.dispatch({
+    identityTrustDomain: API_ORIGIN,
+    method: "getDeviceEnrollment",
+    userId,
+  });
+  return answer?.kind === "deviceEnrollment" ? answer.enrollment : null;
+}
+
+async function showExplorer(install: Install): Promise<void> {
+  if (!install.pane.querySelector(".explorer")) {
+    await openExplorer(install.pane);
+  }
+}
+
+export async function writeNote(
+  install: Install,
+  title: string,
+): Promise<void> {
+  await showExplorer(install);
+  await writeNoteInContainer(install.pane, "/", title);
+}
+
+export async function expectNotes(
+  install: Install,
+  titles: readonly string[],
+): Promise<void> {
+  await showExplorer(install);
+  const table = await selectContainerAndWaitForItemTable(install.pane, "/");
+  for (const title of titles) {
+    await within(table).findByRole("button", { name: title }, TIMEOUT);
+  }
+}
+
+/** Goes through the first launch, and returns the account's recovery phrase. */
+export async function createAccount(install: Install): Promise<string> {
+  await chooseNewIdentity(install.pane);
+  await answerAccountNamePrompt(install.pane);
+  await confirmRecoveryKeyBackup(install.pane);
+  await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
+  await waitForLifecycleQuiet();
+  const { seedPhrase } = install.sdk().identity.snapshot;
+  if (!seedPhrase) throw new Error("Expected a recovery phrase.");
+  return seedPhrase;
+}
+
+export async function clickOnScreen(name: string): Promise<void> {
+  const button = await screen.findByRole("button", { name }, TIMEOUT);
+  await interact(() => {
+    fireEvent.click(button);
+  });
+}
+
+/** Signs out by hand, and keeps the local data with the device in it. */
+export async function logOut(install: Install): Promise<void> {
+  const window = await openIdentityManagerForPane(install.pane);
+  const toolbar = within(window).getByRole("toolbar", { name: "Toolbar" });
+  await interact(() => {
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Log Out" }));
+  });
+  const dialog = await within(install.pane).findByRole("dialog");
+  await interact(() => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Log Out" }));
+  });
+  await waitFor(() => expect(signedIn(install)).toBe(false), TIMEOUT);
+  await waitForLifecycleQuiet();
+}
+
+/** Opens the dialog behind the button in the tray. */
+export async function openPairing(install: Install): Promise<void> {
+  await interact(() => {
+    fireEvent.click(
+      within(install.pane).getByRole("button", { name: "Pair Device" }),
+    );
+  });
+}
+
+/** Has `approver` add the install that shows its pairing code, which then finishes. */
+export async function approvePairing(
+  install: Install,
+  approver: Install,
+): Promise<void> {
+  const code = await screen.findByLabelText<HTMLInputElement>(
+    "This device's pairing code",
+    {},
+    TIMEOUT,
+  );
+  await openPairing(approver);
+  fireEvent.change(await screen.findByLabelText("Pairing code"), {
+    target: { value: code.value },
+  });
+  await clickOnScreen("Continue");
+  await clickOnScreen("Approve Device");
+  await clickOnScreen("Pair with this account");
+  await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
+}
+
+/** Brings a new install into the account of `approver`, without its phrase. */
+export async function pairInstall(
+  install: Install,
+  approver: Install,
+): Promise<void> {
+  fireEvent.click(
+    await within(install.pane).findByRole("button", {
+      name: "Pair this device",
+    }),
+  );
+  await approvePairing(install, approver);
+  await clickOnScreen("Done");
+  await waitForLifecycleQuiet();
+}
+
+export function sentSince(from: number, method: string, path: string) {
+  return listProxiedApiRequests()
+    .slice(from)
+    .filter(
+      (request) =>
+        request.method === method && requestPath(request.url) === path,
+    );
+}

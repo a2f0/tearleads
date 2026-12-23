@@ -17,6 +17,7 @@ type WorkflowInput = Readonly<Record<string, unknown>>;
 
 function group(groupId: string, name: string, isBuiltin: boolean) {
   return {
+    createdAt: "2026-01-01T00:00:00Z",
     groupId,
     isBuiltin,
     keyEpoch: 1,

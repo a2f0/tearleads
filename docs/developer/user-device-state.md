@@ -417,8 +417,8 @@ install verifies a chain that removed it (live read, enrollment check, or a
 recovery, even one that then fails), it erases its device keys and epoch secrets
 and writes a `removed` marker. Else its next sign-in gets the API's "Unknown
 fingerprint" and sets `session.deviceSignInRemoved`. That answer is not signed,
-so it erases nothing. Cold recovery is the way back, and sends the changes that
-were not sent. Pairing replaces only a device that is marked `removed`.
+so it erases nothing. Unsent changes are sent after a cold recovery or a
+[pairing](user-device-pairing.md#pairing-an-install-again), the two ways back.
 
 ## Enrollment
 

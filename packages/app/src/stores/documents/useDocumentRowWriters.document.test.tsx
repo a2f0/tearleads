@@ -113,6 +113,27 @@ test.each([
   },
 );
 
+test("a document that was reset takes the reader's name from a row until it is sent", async () => {
+  const fixture = holdAttributionReads();
+  const { publish, result } = mountInDocument(SYNCED, () =>
+    RowWriters.useDocumentRowWriters(true),
+  );
+  // Another writer put the reader's name into the row.
+  const shown = () => result.current("7", "reader-1");
+  await fixture.complete(0, attributionResponse("doc-1", "writer-1"));
+  expect(shown()).toEqual(provenWriter("writer-1"));
+
+  // The reset clears the id and queues the whole history again.
+  publish({ documentId: null, hasPendingLocalWrites: true });
+  expect(shown()).toEqual(provenWriter("reader-1"));
+
+  // The reader's account signs all of it when it is sent.
+  publish({ documentId: "doc-2", hasPendingLocalWrites: false });
+  expect(shown()).toEqual(UNKNOWN_WRITER);
+  await fixture.complete(1, attributionResponse("doc-2", "reader-1"));
+  expect(shown()).toEqual(provenWriter("reader-1"));
+});
+
 /** A complete response in which each peer has its own signed uploader. */
 function signedBy(users: Readonly<Record<string, string>>) {
   return {

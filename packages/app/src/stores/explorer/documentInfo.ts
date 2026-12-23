@@ -3,11 +3,16 @@ import type {
   DocumentAttributionRangesPage,
   DocumentInfo,
   EngineClient,
+  EngineClientCommandResult,
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
 
 type DocumentInfoAttachment = DocumentInfo["attachments"][number];
 type DocumentInfoLocalDetails = DocumentInfo["local"];
+type PendingWrites = Extract<
+  EngineClientCommandResult,
+  { kind: "pendingWrites" }
+>["result"];
 
 import {
   listEngineDocumentFinalVoidUpdateIds,
@@ -82,6 +87,21 @@ function resolveDocumentLocalSyncStatus(input: {
   return input.hasPendingWork ? "pending" : "synced";
 }
 
+/** What waits of a document's text, and when and why it was last refused. */
+function describeQueuedText(
+  update: PendingWrites["queuedUpdates"][number] | null,
+  attachments: PendingWrites["pendingAttachments"],
+) {
+  return {
+    pendingUpdateCount: update?.updateCount ?? 0,
+    syncFailureAttemptedAt: update?.syncFailureAttemptedAt ?? null,
+    syncFailureCode: parseSyncRefusalCode(
+      update?.syncFailureCode ?? attachments[0]?.syncFailureCode,
+    ),
+    syncFailureMessage: update?.syncFailureMessage ?? null,
+  };
+}
+
 export async function loadEngineLocalDocumentInfo(
   engineClient: EngineClient,
   localId: string,
@@ -115,10 +135,7 @@ export async function loadEngineLocalDocumentInfo(
     (sum, att) => sum + att.byteLength,
     0,
   );
-  const pendingUpdateCount = pendingUpdate?.updateCount ?? 0;
-  const syncFailureCode = parseSyncRefusalCode(
-    pendingUpdate?.syncFailureCode ?? pendingAttachments[0]?.syncFailureCode,
-  );
+  const queuedText = describeQueuedText(pendingUpdate, pendingAttachments);
   const hasDocumentId = Boolean(summary?.documentId);
   const local: DocumentInfoLocalDetails = {
     accessEpoch: null,
@@ -137,15 +154,13 @@ export async function loadEngineLocalDocumentInfo(
     peerPreemptionCount: 0,
     pendingAttachmentByteLength,
     pendingAttachmentCount: pendingAttachments.length,
-    pendingUpdateCount,
+    ...queuedText,
     syncCategory: null,
-    syncFailureAttemptedAt: null,
-    syncFailureCode,
-    syncFailureMessage: pendingUpdate?.syncFailureMessage ?? null,
     syncStatus: resolveDocumentLocalSyncStatus({
       hasDocumentId,
-      hasPendingWork: pendingUpdateCount > 0 || pendingAttachments.length > 0,
-      hasSyncFailure: syncFailureCode !== null,
+      hasPendingWork:
+        queuedText.pendingUpdateCount > 0 || pendingAttachments.length > 0,
+      hasSyncFailure: queuedText.syncFailureCode !== null,
     }),
     title: summary?.title ?? null,
     updatedAt: summary?.updatedAt ?? null,

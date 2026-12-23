@@ -137,6 +137,16 @@ pub enum SyncError {
     /// that the verified folder names.
     #[error("the keys of the people {0:?} have to be read first")]
     PeopleUnread(StringMap<Vec<String>>),
+    /// Somebody replaced their key, and the folder has to get a new one before it is shared
+    /// with them again. It could not now but may later, so nothing was shared. A reason that
+    /// means more than that is returned by itself.
+    #[error("container {container_id} was not shared, as it got no new key: {reason}")]
+    FolderKeyNotRenewed {
+        /// The folder that was to be shared.
+        container_id: String,
+        /// Why it got no key.
+        reason: Box<SyncError>,
+    },
     /// Folders that get a new key with another one are signed by somebody whose key this
     /// device lacks.
     #[error("the signers of the folders {0:?} have to be read first")]
@@ -208,6 +218,9 @@ pub enum OwnDeviceFault {
     /// It has no enrolled device, and was not given a key that may sign instead.
     #[error("this device is not enrolled, so it cannot sign for its user")]
     NotEnrolled,
+    /// Its device is in use, so a pairing puts no other one in its place.
+    #[error("this device is still registered with its account")]
+    StillRegistered,
     /// What it stored of its device cannot be read, so it may have been removed.
     #[error("the stored keys of this device cannot be read: {0}")]
     Unreadable(String),
@@ -220,6 +233,7 @@ impl OwnDeviceFault {
         match self {
             Self::Removed { .. } => "device_removed",
             Self::NotEnrolled => "enrollment_required",
+            Self::StillRegistered => "device_still_registered",
             Self::Unreadable(_) => "device_unreadable",
         }
     }

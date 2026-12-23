@@ -15,7 +15,10 @@ import {
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
-import { mapDeviceDescriptorInput } from "./engineAuthSessionHelpers";
+import {
+  ensureAuthenticatedEngineSyncSession,
+  mapDeviceDescriptorInput,
+} from "./engineAuthSessionHelpers";
 import {
   offerDeviceActor,
   parseEngineDeviceDescriptor,
@@ -46,10 +49,16 @@ type UpdateDeviceDescriptorOutcome = Awaited<
 >;
 type RemoveDeviceOutcome = Awaited<ReturnType<Tearleads["devices"]["remove"]>>;
 
+/**
+ * With `apiBaseUrl`, signs the engine in first, for a caller that may ask before
+ * sync has started: the engine refuses the read until then.
+ */
 export async function listEngineDevices(
   client: EngineClient,
   tearleads: Tearleads,
+  apiBaseUrl?: string,
 ): Promise<UserDeviceList> {
+  await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   const userId = tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
   // Root-backed installs unwrap with `encapsulationKeyPair.secretKey`;

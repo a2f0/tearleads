@@ -23,8 +23,15 @@ fn restore_precommitted_deletes_matching_pending_and_ignores_enrolled_or_other_d
 
     // Mismatched device id leaves the row untouched.
     assert!(
-        !restore_precommitted_user_device_enrollment(&mut db, DOMAIN, "user-1", "dev-other", None)
-            .unwrap()
+        !restore_precommitted_user_device_enrollment(
+            &mut db,
+            DOMAIN,
+            "user-1",
+            "dev-other",
+            None,
+            false,
+        )
+        .unwrap()
     );
     assert!(
         get_user_device_enrollment(&mut db, DOMAIN, "user-1")
@@ -34,8 +41,15 @@ fn restore_precommitted_deletes_matching_pending_and_ignores_enrolled_or_other_d
 
     // Matching pending row with prior=None deletes it.
     assert!(
-        restore_precommitted_user_device_enrollment(&mut db, DOMAIN, "user-1", "dev-pending", None)
-            .unwrap()
+        restore_precommitted_user_device_enrollment(
+            &mut db,
+            DOMAIN,
+            "user-1",
+            "dev-pending",
+            None,
+            false,
+        )
+        .unwrap()
     );
     assert_eq!(
         get_user_device_enrollment(&mut db, DOMAIN, "user-1").unwrap(),
@@ -46,8 +60,10 @@ fn restore_precommitted_deletes_matching_pending_and_ignores_enrolled_or_other_d
     let enrolled = sample_enrollment("dev-live", DeviceEnrollmentStatus::Enrolled, 2, "hash-2");
     let saved = save_user_device_enrollment(&mut db, &enrolled, false).unwrap();
     assert!(
-        !restore_precommitted_user_device_enrollment(&mut db, DOMAIN, "user-1", "dev-live", None)
-            .unwrap()
+        !restore_precommitted_user_device_enrollment(
+            &mut db, DOMAIN, "user-1", "dev-live", None, false
+        )
+        .unwrap()
     );
     assert_eq!(
         get_user_device_enrollment(&mut db, DOMAIN, "user-1").unwrap(),
@@ -70,6 +86,7 @@ fn restore_precommitted_restores_prior_removed_scrubbed_and_prior_enrolled_and_r
             "user-1",
             "dev-new",
             Some(&prior_removed),
+            false,
         )
         .unwrap()
     );
@@ -94,6 +111,7 @@ fn restore_precommitted_restores_prior_removed_scrubbed_and_prior_enrolled_and_r
             "user-1",
             "dev-cand",
             Some(&prior_enrolled),
+            false,
         )
         .unwrap()
     );
@@ -131,6 +149,7 @@ fn restore_precommitted_restores_prior_removed_scrubbed_and_prior_enrolled_and_r
             "user-1",
             "dev-check",
             Some(&bad_neg),
+            false,
         ),
         Err(RepoError::InvalidInput(_))
     ));
@@ -142,7 +161,32 @@ fn restore_precommitted_restores_prior_removed_scrubbed_and_prior_enrolled_and_r
             "user-1",
             "dev-check",
             Some(&bad_enrolled),
+            false,
         ),
         Err(RepoError::InvalidInput(_))
     ));
+}
+
+/// Only the caller that has marked the device itself gets its row back.
+#[test]
+fn restore_precommitted_replaces_a_removed_row_only_after_a_found_removal() {
+    let mut db = open_db();
+    let prior = sample_enrollment("dev-late", DeviceEnrollmentStatus::Pending, 1, "hash-1");
+    let _ = save_user_device_enrollment(&mut db, &prior, false).unwrap();
+    let mut removed = prior.clone();
+    removed.mark_removed("t2");
+    let removed = save_user_device_enrollment(&mut db, &removed, false).unwrap();
+    for (found_removal, expected) in [(false, &removed), (true, &prior)] {
+        let restored = restore_precommitted_user_device_enrollment(
+            &mut db,
+            DOMAIN,
+            "user-1",
+            "dev-late",
+            Some(&prior),
+            found_removal,
+        );
+        assert_eq!(restored.unwrap(), found_removal);
+        let stored = get_user_device_enrollment(&mut db, DOMAIN, "user-1").unwrap();
+        assert_eq!(stored.as_ref(), Some(expected));
+    }
 }

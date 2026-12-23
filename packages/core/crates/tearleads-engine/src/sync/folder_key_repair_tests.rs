@@ -428,10 +428,10 @@ fn a_further_grant_below_a_closed_folder_is_sent_unless_a_second_factor_is_missi
             let sent = case.run(case.lane(), &server, |l| share_with(l, DEEP, deep, &bob));
             let was_sent = sent.steps().contains(&share);
             assert_eq!(was_sent, code == "forbidden", "{code}: {:?}", sent.steps());
-            let err = sent.result.as_ref().unwrap_err();
-            let shown = classify_sync_error(err);
-            let is_second_factor = shown == Some(SyncRefusalCode::TwoFactorRequired);
-            assert_eq!(is_second_factor, code == SECOND_FACTOR, "{err:?}");
+            let shown = sent.result.as_ref().err().map(classify_sync_error);
+            let expected = Some(Some(SyncRefusalCode::TwoFactorRequired));
+            let expected = expected.filter(|_| code == SECOND_FACTOR);
+            assert_eq!(shown, expected, "{:?}", sent.result);
         }
     }
 }
