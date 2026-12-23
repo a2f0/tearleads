@@ -132,22 +132,6 @@ async function addHome(contacts: HTMLElement) {
   await click(home, "Details / attribution");
 }
 
-/** Leaves the own contact, and opens the attribution of "Home" again. */
-async function comeBackToHome(contacts: HTMLElement) {
-  await click(
-    screen.getByRole("dialog", { name: "Home — attribution" }),
-    "Close",
-  );
-  await click(contacts, "New Contact");
-  await click(contacts, "You");
-  const home = await within(contacts).findByRole(
-    "group",
-    { name: "Home" },
-    WAIT_OPTIONS,
-  );
-  await click(home, "Details / attribution");
-}
-
 /** Changes the street of the address, and leaves its attribution open. */
 async function moveHome(contacts: HTMLElement, street: string) {
   await click(
@@ -258,11 +242,7 @@ test(
     expect(shownWriters()).toEqual(["", ""]);
     upload.resolve();
     upload = null;
-    // Once everything is sent, a reader who comes back is given a new answer.
-    for (let visits = 0; visits < 30 && reads === 1; visits += 1) {
-      await comeBackToHome(contacts);
-      await act(() => Bun.sleep(100));
-    }
+    // The read after the upload does not wait for the one from before.
     await waitFor(
       () => expect(shownWriters()).toEqual([" by you", " by you"]),
       WAIT_OPTIONS,

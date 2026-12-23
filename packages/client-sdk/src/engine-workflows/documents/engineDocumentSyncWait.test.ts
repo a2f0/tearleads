@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import type {
   EngineClient,
@@ -11,12 +11,17 @@ import { makeDocumentsRuntime } from "./replaceableEngine.testUtils";
 const LOCAL_ID = "local-note-1";
 const DOC_ID = "doc-note-1";
 
+afterEach(() => {
+  mock.restore();
+});
+
 function createSyncingEngine(initialText: string) {
   let diskText = initialText;
   let openCount = 0;
   let closeCount = 0;
   let isOpen = false;
   let pendingDocSync = false;
+  let stored = { hasPendingLocalWrites: false, versionVector: "v1" };
   const syncStatusListeners = new Set<(status: EngineWasmSyncStatus) => void>();
 
   const buildStatus = (): EngineWasmSyncStatus => ({
@@ -75,7 +80,6 @@ function createSyncingEngine(initialText: string) {
               documentKind: "note",
               effectiveAccessLevel: "write",
               fieldValidationIssues: [],
-              hasPendingLocalWrites: false,
               icon: null,
               localId: LOCAL_ID,
               pendingBaseVersion: "{}",
@@ -87,8 +91,8 @@ function createSyncingEngine(initialText: string) {
               text: diskText,
               title: diskText,
               unsavedLocalEdits: false,
-              versionVector: "v1",
               writeAccess: "writable",
+              ...stored,
             },
           };
         case "closeDocumentSession":
@@ -149,7 +153,12 @@ function createSyncingEngine(initialText: string) {
       pendingDocSync = false;
       emitSyncStatus();
     },
-    changeNote() {
+    startRemoteSync() {
+      pendingDocSync = true;
+      emitSyncStatus();
+    },
+    changeNote(change: Partial<typeof stored> = {}) {
+      stored = { ...stored, ...change };
       for (const listener of [...sliceListeners]) listener();
     },
     holdReads() {
@@ -180,13 +189,12 @@ async function flushMicrotasks(turns = 8): Promise<void> {
 
 function openSyncStore(initialText = "in Inside") {
   const fake = createSyncingEngine(initialText);
-  const store = getOrCreateEngineDocumentStore(
-    fake.client,
-    LOCAL_ID,
-    makeDocumentsRuntime(),
-    { containerId: "ctr-inside", documentId: DOC_ID },
-  );
-  return { fake, store };
+  const runtime = makeDocumentsRuntime();
+  const store = getOrCreateEngineDocumentStore(fake.client, LOCAL_ID, runtime, {
+    containerId: "ctr-inside",
+    documentId: DOC_ID,
+  });
+  return { apiClient: runtime.apiClient, fake, store };
 }
 
 test("unretained requestRemoteSyncAndWait refreshes snapshot after sync and closes cleanly", async () => {
@@ -334,3 +342,55 @@ test("an older read does not replace what a newer one has shown", async () => {
   expect(await shownWhenDone).toBe("written without Bob");
   release();
 });
+
+type SyncingEngine = ReturnType<typeof createSyncingEngine>;
+
+test.each([
+  {
+    news: "the end of a sync",
+    reads: 2,
+    tell: (fake: SyncingEngine) => fake.completeRemoteSync("in Inside"),
+  },
+  {
+    news: "the upload of an edit",
+    reads: 2,
+    tell: (fake: SyncingEngine) =>
+      fake.changeNote({ hasPendingLocalWrites: false }),
+  },
+  {
+    news: "an edit of somebody else",
+    reads: 2,
+    tell: (fake: SyncingEngine) => fake.changeNote({ versionVector: "v2" }),
+  },
+  {
+    news: "nothing new",
+    reads: 1,
+    tell: (fake: SyncingEngine) => fake.changeNote(),
+  },
+])(
+  "after $news, all readers of the signatures share $reads reads",
+  async ({ reads, tell }) => {
+    // No read is ever answered, so each is still under way for the next one.
+    const requests = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(() => new Promise<never>(() => undefined), {
+        preconnect: () => undefined,
+      }),
+    );
+    const { apiClient, fake, store } = openSyncStore();
+    const release = store.retainSession();
+    fake.changeNote({ hasPendingLocalWrites: true });
+    fake.startRemoteSync();
+    expect(await store.ensureInitialized()).toBe(true);
+    const read = () => void apiClient.getDocumentEditAttribution(DOC_ID);
+    read();
+    await flushMicrotasks();
+    expect(requests).toHaveBeenCalledTimes(1);
+    // Two parts of a page, which each read as soon as they hear of a change.
+    store.subscribe(read);
+    store.subscribe(read);
+    tell(fake);
+    await flushMicrotasks();
+    expect(requests).toHaveBeenCalledTimes(reads);
+    release();
+  },
+);

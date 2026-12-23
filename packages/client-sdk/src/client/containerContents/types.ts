@@ -257,14 +257,8 @@ export interface ContainerContents {
     documentId?: string | null | undefined;
   }): void;
   loadDocumentInfo(input: DocumentInfoInput): Promise<DocumentInfo>;
-  /**
-   * Who signed which operations. Reads with the same `requestKey` share an
-   * answer that is still under way, which the server may have given before the
-   * later read was asked for.
-   */
   loadDocumentEditAttribution(
     documentId: string,
-    requestKey?: string | undefined,
   ): Promise<DocumentEditAttributionResponse | null>;
   loadDocumentAttributionRanges(
     input: DocumentAttributionRangesInput,

@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test";
+import type { DocumentStore } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import {
@@ -11,9 +12,11 @@ import {
   UNKNOWN_WRITER,
   UNPROVEN_WRITER,
 } from "../../../test/helpers/rowWriters";
+import { DocumentContext } from "./DocumentsProvider";
 import { serverCopyOf } from "./serverCopy";
 import {
   type RowWriterResolver,
+  useDocumentAttributionSegments,
   useRowWritersForDocument,
 } from "./useDocumentRowWriters";
 
@@ -24,16 +27,20 @@ afterEach(() => {
   mock.restore();
 });
 
-/** A row, by who really wrote it. All rows name the reader as their writer. */
+/** An edit, by who really wrote it. All rows name the reader as their writer. */
 interface Entry {
   readonly author: string;
   readonly peer: string;
   readonly signed: boolean;
+  /** How many operations of its peer come before it. */
+  readonly start?: number;
 }
 const OLD: Entry = { author: "writer-1", peer: "7", signed: true };
 const OWN: Entry = { author: READER, peer: "9", signed: true };
 const FOREIGN: Entry = { author: "writer-2", peer: "8", signed: true };
 const UNSIGNED: Entry = { author: "writer-3", peer: "6", signed: false };
+const LATER: Entry = { ...OLD, start: 5 };
+const SECOND_SIGNER: Entry = { ...FOREIGN, peer: OLD.peer, start: 5 };
 
 /** What the server has, and what has reached the page so far. */
 interface World {
@@ -55,6 +62,7 @@ const SENT: World = {
   signedIn: true,
   syncing: false,
 };
+const EDITED: World = { ...SENT, pending: true, shown: [OLD, OWN] };
 const UNSENT: World = {
   ...SENT,
   documentId: null,
@@ -71,13 +79,17 @@ interface Step {
 type Steps = Readonly<Record<string, Step>>;
 
 const MOUNT: Steps = { mount: { next: () => ({}) } };
+const UPLOAD: Steps = {
+  uploaded: { next: ({ server }) => ({ server: [...server, OWN] }) },
+  settled: { after: ["uploaded"], next: () => ({ pending: false }) },
+};
 const OWN_EDIT: Steps = {
+  ...UPLOAD,
   edited: { next: ({ shown }) => ({ pending: true, shown: [...shown, OWN] }) },
   uploaded: {
     after: ["edited"],
     next: ({ server }) => ({ server: [...server, OWN] }),
   },
-  settled: { after: ["uploaded"], next: () => ({ pending: false }) },
 };
 const arrivalOf = (entry: Entry, after: ReadonlyArray<string> = []): Steps => ({
   received: { after, next: ({ server }) => ({ server: [...server, entry] }) },
@@ -116,9 +128,13 @@ function truthOf(world: World, { author, peer, signed }: Entry) {
   if (world.documentId === null) {
     return author === READER ? provenWriter(READER) : UNKNOWN_WRITER;
   }
-  if (signed) {
-    const proof = world.server.some((entry) => entry.peer === peer);
-    return proof ? provenWriter(author) : UNKNOWN_WRITER;
+  const signers = new Set(
+    world.server
+      .filter((entry) => entry.peer === peer && entry.signed)
+      .map((entry) => entry.author),
+  );
+  if (signed && signers.size < 2) {
+    return signers.size === 1 ? provenWriter(author) : UNKNOWN_WRITER;
   }
   const settled = !world.pending && !world.syncing;
   const arrived = world.shown.every((entry) => world.server.includes(entry));
@@ -136,25 +152,31 @@ async function runInOneOrder(
 ) {
   let world = start;
   const history: string[] = [];
+  // Counts what the document has said, and what the server had as a sync ended.
+  let news = 0;
+  let synced: World["server"] = [];
+  const open = new Set(Object.keys(steps));
+  const signaturesOf = (server: World["server"]) =>
+    server
+      .filter(({ signed }) => signed)
+      .map(({ author, peer, start = 0 }) => ({
+        authorityKind: "direct" as const,
+        endCounter: start + 5,
+        peerId: peer,
+        startCounter: start,
+        writerKeyFingerprint: `fp-${author}`,
+        writerUserId: author,
+      }));
   const answers = new Map<string, PromiseWithResolvers<void>>();
   const inFlight = new Map<string, Promise<object>>();
   const { runtime } = mockAttributionRuntime({
-    // Like the API client: a read joins an equal one that has no answer yet.
-    // The server may read its signatures as soon as it is asked.
-    loadDocumentEditAttribution(documentId: string, key = "") {
-      const name = `${documentId} ${key}`;
+    // Like the SDK: a read joins one that has no answer yet, unless the document
+    // has said something new. The server reads as soon as it is asked.
+    loadDocumentEditAttribution(documentId: string) {
+      const name = `${documentId} ${news}`;
       const shared = inFlight.get(name);
       if (shared) return shared;
-      const segments = world.server
-        .filter(({ signed }) => signed)
-        .map(({ author, peer }) => ({
-          authorityKind: "direct" as const,
-          endCounter: 5,
-          peerId: peer,
-          startCounter: 0,
-          writerKeyFingerprint: `fp-${author}`,
-          writerUserId: author,
-        }));
+      const segments = signaturesOf(world.server);
       const answer = Promise.withResolvers<void>();
       answers.set(name, answer);
       const read = answer.promise.then(() => {
@@ -170,6 +192,10 @@ async function runInOneOrder(
     for (const entry of world.shown) {
       const shown = resolve(entry.peer, READER);
       if (shown.status === "unknown") continue;
+      // A name that was proven may stay until everything has reached the page.
+      const isEarlier = open.size > 0 && entry.peer === OLD.peer;
+      if (isEarlier && Bun.deepEquals(shown, provenWriter(OLD.author)))
+        continue;
       if (!Bun.deepEquals(shown, truthOf(world, entry))) {
         wrong.push(`${history.join(", ")}: ${entry.peer} is ${shown.status}`);
       }
@@ -178,7 +204,7 @@ async function runInOneOrder(
   const props = () => ({
     currentAuthorId: READER,
     enabled: world.open,
-    rows: rowsWrittenBy(...world.shown.map(({ peer }) => peer)),
+    rows: rowsWrittenBy(...new Set(world.shown.map(({ peer }) => peer))),
     serverCopy: serverCopyOf({
       documentId: world.documentId,
       hasPendingLocalWrites: world.pending,
@@ -186,15 +212,28 @@ async function runInOneOrder(
       syncing: world.syncing,
     }),
   });
+  const store = {
+    getSnapshot: () => world,
+    subscribe: () => () => undefined,
+  } as unknown as DocumentStore;
+  // The rows, and the history of the same document beside them.
   const mount = () =>
     renderHook(
       (input) => {
         const resolve = useRowWritersForDocument(input);
+        const segments = useDocumentAttributionSegments(input.enabled);
         // Every commit counts, not only the last one of a step.
         useLayoutEffect(() => check(resolve));
-        return resolve;
+        return { resolve, segments };
       },
-      { initialProps: props() },
+      {
+        initialProps: props(),
+        wrapper: ({ children }) => (
+          <DocumentContext.Provider value={store}>
+            {children}
+          </DocumentContext.Provider>
+        ),
+      },
     );
   let page: ReturnType<typeof mount> | null = null;
   const answer = async (name: string) => {
@@ -202,7 +241,6 @@ async function runInOneOrder(
     answers.delete(name);
     await act(async () => pending?.resolve());
   };
-  const open = new Set(Object.keys(steps));
   while (open.size > 0) {
     const ready = [...open].filter(
       (name) => !steps[name]?.after?.some((earlier) => open.has(earlier)),
@@ -213,7 +251,12 @@ async function runInOneOrder(
     history.push(step ?? `answer to ${answered}`);
     if (step !== undefined) {
       open.delete(step);
-      world = { ...world, ...steps[step]?.next(world) };
+      const change = steps[step]?.next(world) ?? {};
+      world = { ...world, ...change };
+      if ("shown" in change || "pending" in change || "syncing" in change) {
+        news += 1;
+      }
+      if (step === "syncEnded") synced = world.server;
       runtime.auth.isAuthenticated = world.signedIn;
       if (step === "mount") page = mount();
       else page?.rerender(props());
@@ -223,9 +266,17 @@ async function runInOneOrder(
   }
   while (answers.size > 0) await answer([...answers.keys()][0] ?? "");
   for (const entry of world.shown) {
-    const shown = page?.result.current(entry.peer, READER);
+    const shown = page?.result.current.resolve(entry.peer, READER);
     if (!Bun.deepEquals(shown, truthOf(world, entry))) {
       wrong.push(`${history.join(", ")}: ${entry.peer} ends ${shown?.status}`);
+    }
+  }
+  const inHistory = page?.result.current.segments ?? [];
+  for (const signature of signaturesOf(synced)) {
+    if (!inHistory.some((held) => Bun.deepEquals(held, signature))) {
+      wrong.push(
+        `${history.join(", ")}: the history lacks ${signature.peerId}`,
+      );
     }
   }
   cleanup();
@@ -260,8 +311,18 @@ test.each([
   ],
   [
     "a row of somebody else while an own edit is sent",
+    EDITED,
+    { ...UPLOAD, ...arrivalOf(FOREIGN), ...syncOf("uploaded") },
+  ],
+  [
+    "a later edit of the same writer",
     SENT,
-    { ...OWN_EDIT, ...arrivalOf(FOREIGN), ...syncOf("uploaded") },
+    { ...arrivalOf(LATER), ...syncOf("received") },
+  ],
+  [
+    "a second signer of the same peer",
+    SENT,
+    { ...arrivalOf(SECOND_SIGNER), ...syncOf("received") },
   ],
   [
     "another sign-in while a row comes",

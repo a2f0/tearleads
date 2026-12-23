@@ -124,7 +124,6 @@ describe("engineRuntimeShellAttribution", () => {
       },
     };
     const seenExpectedRevisions: Array<number | undefined> = [];
-    const seenRequestKeys: Array<string | undefined> = [];
     let compactCalls = 0;
     const api = {
       async getDocumentEditAttribution() {
@@ -137,9 +136,7 @@ describe("engineRuntimeShellAttribution", () => {
           readonly cursor?: string | null;
           readonly expectedRevision?: number;
         },
-        requestKey?: string,
       ) {
-        seenRequestKeys.push(requestKey);
         seenExpectedRevisions.push(opts?.expectedRevision);
         return pages[opts?.cursor ?? "first"] ?? null;
       },
@@ -149,11 +146,9 @@ describe("engineRuntimeShellAttribution", () => {
       api,
       "doc-1",
       async () => ["upd-void"],
-      "req-key-1",
     );
     expect(compactCalls).toBe(0);
     expect(seenExpectedRevisions).toEqual([undefined, 9]);
-    expect(seenRequestKeys).toEqual(["req-key-1", "req-key-1"]);
     expect(result).toEqual({
       attributionRevision: 9,
       documentId: "doc-1",

@@ -178,13 +178,6 @@ export function useRowWritersForDocument({
   return resolve;
 }
 
-// Reads with the same key share an answer that is under way, and the server may
-// have given it before the later one was asked for. So a read shares only with
-// one that covers the same peers, whose signatures the server had by then too.
-function requestKeyOf({ coveredPeers }: AttributionReadRequest): string {
-  return [...coveredPeers].sort().join(" ");
-}
-
 function useAttributionSegmentsForDocument(input: {
   coveredPeers?: ReadonlySet<string> | undefined;
   documentId: string | null;
@@ -196,10 +189,9 @@ function useAttributionSegmentsForDocument(input: {
   const { holdAcrossRefresh } = input;
   const { readAgain, request } = useAttributionRequest(input);
   const load = useCallback(
-    async (request: AttributionReadRequest) => {
-      const { documentId } = request;
+    async ({ documentId }: AttributionReadRequest) => {
       const response = await containerContents
-        .loadDocumentEditAttribution(documentId, requestKeyOf(request))
+        .loadDocumentEditAttribution(documentId)
         .catch(() => null);
       const segments = selectAttributionSegments(
         response?.documentId === documentId ? response : null,

@@ -286,12 +286,11 @@ export function createShellContainerContents(input: {
         query,
         loadDocumentFinalVoidUpdateIds,
       ),
-    loadDocumentEditAttribution: (documentId, requestKey) =>
+    loadDocumentEditAttribution: (documentId) =>
       loadShellDocumentEditAttribution(
         apiClient,
         documentId,
         loadDocumentFinalVoidUpdateIds,
-        requestKey,
       ),
     loadDocumentInfo: (infoInput) => {
       const resolved =
