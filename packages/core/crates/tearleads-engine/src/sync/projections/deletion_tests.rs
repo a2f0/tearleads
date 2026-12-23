@@ -19,7 +19,8 @@ use crate::sync::purge_world::{
 };
 use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
+    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
+    signer_keys_for,
 };
 use crate::sync_folder_deletion_helpers::{encode_deletions, sign_deletion};
 use crate::test_support::{FixedClock, TestRng, seed_founder};
@@ -255,7 +256,14 @@ fn a_proof_from_another_organization_shows_nothing() {
     let mut world = World::new();
     world.trust(&EVE_);
     seed_founder(&mut world.db, "org-made-up", EVE);
-    let (eve, mut rng) = (&EVE_.actor, SplitMixRng(0xDE4));
+    let mut author = EVE_.actor.author.clone();
+    "org-made-up".clone_into(&mut author.organization_id);
+    let eve = &UserActor {
+        author,
+        target: EVE_.actor.target.clone(),
+        kem_sk: EVE_.actor.kem_sk.clone(),
+    };
+    let mut rng = SplitMixRng(0xDE4);
     let root = make_root_plan(&mut TestRng(78), "org-made-up", "ctr-made-up", eve);
     let folder = folder_in(&mut rng, &root.writer_projection, SUB, eve);
     let proof = sign_deletion(&mut rng, &folder, &eve.author);

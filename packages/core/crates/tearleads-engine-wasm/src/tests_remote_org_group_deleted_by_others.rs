@@ -10,9 +10,17 @@ const CAROL_ID: &str = "77777777-7777-4777-8777-777777777777";
 /// Carol was made an admin of the folder, and has deleted it.
 fn deleted_by_carol() -> SharedFolder {
     let mut shared = SharedFolder::new();
-    let mut keys = gen_keys(0xC1);
-    let (devices, device_hash) = keys.first_device(CAROL_ID, keys.epoch_secret[0]);
-    keys.device_hash = device_hash;
+    // She signs with one key, and what is sealed for her opens with that of her device.
+    let (root, device) = (gen_keys(0xC1), gen_keys(0xC9));
+    let (devices, device_hash) = root.first_device(CAROL_ID, device.epoch_secret[0]);
+    let identity = root.identity(CAROL_ID);
+    let keys = TestKeys {
+        verify_key: root.verify_key,
+        sign_key: root.sign_key,
+        signing_fp: root.signing_fp,
+        device_hash,
+        ..device
+    };
     let mut carol = live_actor(&keys, ORG_ID);
     CAROL_ID.clone_into(&mut carol.author.signer_user_id);
     CAROL_ID.clone_into(&mut carol.target.user_id);
@@ -27,10 +35,7 @@ fn deleted_by_carol() -> SharedFolder {
     shared.folder = folder;
     shared.deleter = carol;
     shared.known_of_deleter = BTreeMap::from([
-        (
-            format!("/auth/user-identity/{CAROL_ID}"),
-            keys.identity(CAROL_ID),
-        ),
+        (format!("/auth/user-identity/{CAROL_ID}"), identity),
         (format!("/auth/device-states/{CAROL_ID}"), devices),
     ]);
     shared.refusal = GONE;
