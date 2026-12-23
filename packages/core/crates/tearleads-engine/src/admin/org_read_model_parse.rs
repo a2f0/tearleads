@@ -170,7 +170,9 @@ fn parse_directory_lane(
             disabled_by_user_id: r.opt_str("disabledByUserId"),
             leave_request,
             two_factor_required: r.req_bool("twoFactorRequired"),
-            user_key_epoch: r.opt_i64("userKeyEpoch"),
+            user_key_epoch: r
+                .opt_u64("userKeyEpoch")
+                .and_then(|epoch| i64::try_from(epoch).ok()),
         };
         users.push(r.finish(row)?);
     }
