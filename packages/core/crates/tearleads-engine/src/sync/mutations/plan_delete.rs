@@ -53,7 +53,7 @@ pub(super) fn build_container_delete_request<R: RngPort + ?Sized>(
     assert_author_access_on_projection(
         projection,
         &author.signer_user_id,
-        &author.organization_id,
+        leaf.organization_id,
         ContainerAccessLevel::Admin,
         &policies,
     )?;

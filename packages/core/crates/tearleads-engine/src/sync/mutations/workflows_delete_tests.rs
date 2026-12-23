@@ -18,11 +18,12 @@ use super::{
     build_child_container_create_plan, build_container_move_plan,
 };
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_at};
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_ctx,
-    make_root_plan, make_system_folder_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, RecordedRequest, SplitMixRng, UserActor, authed_mock_client, make_root_plan,
+    make_system_folder_plan, status_resp,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -95,8 +96,7 @@ impl World {
         }
     }
 
-    /// Deletes `id` as Alice. `served` answers the reads in turn, and `answers` the
-    /// deletions.
+    /// Deletes `id` as Alice on a device that knows nothing of it.
     fn delete(
         &mut self,
         id: &str,
@@ -104,13 +104,26 @@ impl World {
         served: Vec<HttpResponse>,
         answers: Vec<HttpResponse>,
     ) -> (Result<Option<String>, SyncError>, Vec<RecordedRequest>) {
+        self.delete_known(id, None, ancestor, served, answers)
+    }
+
+    /// Deletes `id` as Alice, whose device has verified it as `known` before.
+    /// `served` answers the reads in turn, and `answers` the deletions.
+    fn delete_known(
+        &mut self,
+        id: &str,
+        known: Option<&Value>,
+        ancestor: Option<&str>,
+        served: Vec<HttpResponse>,
+        answers: Vec<HttpResponse>,
+    ) -> (Result<Option<String>, SyncError>, Vec<RecordedRequest>) {
         let dir = TempTestDir::new("ctr-signed-delete");
         let mut db = open_chacha_db(&dir, "client.db", 9);
-        let actor = &self.alice;
-        let caller_keys = actor.caller_keys();
-        let (targets, groups) = (StringMap::new(), StringMap::new());
-        let signers = signer_keys_for(&[actor]);
-        let ctx = make_ctx(actor, &caller_keys, &targets, &groups, &signers);
+        let (author, keys) = (self.alice.author.clone(), self.alice.caller_keys());
+        let mut exec = DefaultSyncLaneExecutor::new(author, keys, "note", 1);
+        if let Some(known) = known {
+            exec.prime_verified_container_projection(id.to_owned(), known.clone());
+        }
         let clock = FixedClock(3_000);
         let (mut served, mut answers) = (served.into_iter(), answers.into_iter());
         let mut http = DynamicMockHttp::new(|request| {
@@ -126,13 +139,14 @@ impl World {
             turn.expect("a request that this test does not expect")
         });
         let outcome = delete_container_signed(
+            &mut exec,
             &mut db,
             &mut authed_mock_client(&mut http, &clock),
             &mut self.rng,
             &mut HeldProjectionCitations::default(),
             id,
             ancestor,
-            &ctx,
+            SIGNED_AT,
         );
         (outcome, http.requests)
     }
@@ -264,6 +278,59 @@ fn a_folder_that_moved_meanwhile_is_read_and_signed_again() {
     assert!(refused.is_conflict_with_code("container_mutation_state_stale"));
 }
 
+/// Most folders are deleted without a read, and what the device knew never decides
+/// against the user.
+#[test]
+fn what_the_device_knows_is_tried_first_and_read_again_if_it_is_behind() {
+    let mut world = World::new();
+    let root = world.root.writer_projection.clone();
+    let parent = world.folder("ctr-parent", &root);
+    let before = world.folder("ctr-gone", &root);
+    let after = world.moved(&before, &parent);
+    let delete = |world: &mut World, known, ancestor, served: Vec<&Value>, answers| {
+        let served = served.into_iter().map(read).collect();
+        world.delete_known("ctr-gone", Some(known), ancestor, served, answers)
+    };
+    let done = || deleted("ctr-gone");
+    let stale = || refusal(409, "container_mutation_state_stale");
+
+    let (outcome, requests) = delete(&mut world, &before, None, vec![], vec![done()]);
+    assert_eq!(outcome.unwrap().as_deref(), Some(DELETED_AT));
+    verify(sent(&requests)[0], &before, &world.alice);
+
+    let answers = vec![stale(), done()];
+    let (outcome, requests) = delete(&mut world, &before, None, vec![&after], answers);
+    assert_eq!(outcome.unwrap().as_deref(), Some(DELETED_AT));
+    verify(sent(&requests)[1], &after, &world.alice);
+
+    // It has come into the required folder since.
+    let ancestor = Some("ctr-parent");
+    let (outcome, requests) = delete(&mut world, &before, ancestor, vec![&after], vec![done()]);
+    assert_eq!(outcome.unwrap().as_deref(), Some(DELETED_AT));
+    assert_eq!(sent(&requests).len(), 1);
+    verify(sent(&requests)[0], &after, &world.alice);
+}
+
+/// The right to delete a folder can be newer than what the device knows of it.
+#[test]
+fn an_admin_since_a_moment_ago_may_delete() {
+    let mut world = World::new();
+    let folder = world.folder("ctr-gone", &world.root.writer_projection.clone());
+    let mut before = folder.clone();
+    for level in before["path"].as_array_mut().unwrap() {
+        level["state"]["directGrants"] = json!([]);
+    }
+    let (outcome, requests) = world.delete_known(
+        "ctr-gone",
+        Some(&before),
+        None,
+        vec![read(&folder)],
+        vec![deleted("ctr-gone")],
+    );
+    assert_eq!(outcome.unwrap().as_deref(), Some(DELETED_AT));
+    verify(sent(&requests)[0], &folder, &world.alice);
+}
+
 #[test]
 fn a_folder_that_is_gone_counts_as_deleted() {
     let mut world = World::new();
@@ -319,10 +386,12 @@ fn a_root_and_a_system_folder_are_never_signed_away() {
     }
 }
 
+/// The folder may be in another organization than the one that Bob has open.
 #[test]
 fn only_an_admin_signs_a_deletion() {
     let mut world = World::new();
     let folder = world.folder("ctr-gone", &world.root.writer_projection.clone());
+    world.bob.author.organization_id = "org-2".to_owned();
     for (level, may_delete) in [("write", false), ("admin", true)] {
         let (shared, _) = share_container_at(
             &mut SplitMixRng(17),
