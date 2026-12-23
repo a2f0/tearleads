@@ -117,10 +117,23 @@ two minutes for sync to become quiet. It reads the device chain of every member
 and compares it with the keys that the groups are wrapped for. A group with an
 outdated member gets a new key, which is wrapped for everybody's current one, and
 its folders get new keys in the same commit. One run sends a limited number of
-requests and rotates at most one group. The engine keeps what it has read until
-the look is finished, but drops it when the session ends or the `Members` group
-changes, and reads a chain again after 10 minutes.
+requests and rotates at most one group. Once no group is outdated, the look goes
+on to the folders that are shared with a member by name, which no group's
+rotation reaches
+([`shared_org_rotation_direct.rs`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs)).
+It reads those of members who have replaced a key, and gives each one that is
+still wrapped for an old key a new one, parents first. The engine keeps what it
+has read until the look is finished, but drops it when the session ends or the
+`Members` group changes, and reads a chain again after 10 minutes.
 
+- **Nobody has to wait for an administrator.** An install that may change such a
+  folder, and knows of the member's new key, gives the folder one before it writes
+  there
+  ([`people_with_newer_keys.rs`](../../../packages/core/crates/tearleads-engine/src/sync/people_with_newer_keys.rs)).
+  If that fails, it writes under the old key. After a temporary failure, such as
+  a busy server, it asks again with the next write. Otherwise it does once the
+  member has a newer key or the app was restarted. If the answer was lost, it
+  reads the folder again first, as the server may have taken the key.
 - **A failed read is an error**, not a look that found nothing. It is tried again
   with the pauses above and counts for no day. An answer that breaks off counts
   as a failed read.
@@ -137,6 +150,18 @@ changes, and reads a chain again after 10 minutes.
   a member through a link: the refused one, or an administrator who vouches for
   them. Without such a sign, it is tried again after 10 minutes, and each further
   refusal doubles the wait, up to a day.
+- **A refused folder does not stop the others either.** It keeps its key if one
+  of its readers is refused, if this user may not change it, if the install does
+  not know who signed its last change, or if other changes overtake it twice. The
+  readers of folders above and below that get new keys with it count too. It is
+  recorded and tried again like a group, but `getGroupKeyRefusals` and the banner
+  name only groups.
+- **The member supplies only a public key**, in their own signed device list. The
+  installs that look make the new keys of groups and folders. A list that a
+  removed device extended is refused, and so is one that leaves out a removal
+  that this install has seen. Which folders are shared by name comes from the
+  directory, which nobody signs. It only says where to look: the readers come
+  from the folder's signed state.
 - **A policy that contradicts a pinned user is an incident.** A policy whose
   signer this install has never seen is not: the install cannot check it, so it
   leaves the rotation to another administrator. Nor is a folder whose last change
@@ -238,7 +263,9 @@ current organization members, including non-admin members.
 
 `OrganizationPolicyHistoryEntry.groupChanges` describes group creation,
 deletion, membership, grants, and key rotation; `null` means the server gave no
-answer about the groups. The exported
+answer about the groups. The server keeps the own history of a deleted group to
+itself. If a page needs it, the `changes` and `grantChanges` of that group are
+`null`, and the other groups on the page keep theirs. The exported
 [`OrganizationPolicyGroupChange`](../../../packages/client-sdk/src/workflows/organizations/policyHistory/policyHistoryTypes.ts)
 and `OrganizationPolicyGrantChange` types describe those details. They are
 derived on every read and not persisted; only the verified group histories behind
@@ -270,27 +297,16 @@ local work from shared folders with inaccessible parents.
 
 ## Durable principal-history recovery
 
-Standalone document and container workflow constructors accept
-`withPrincipalHistoryProtection: PrincipalHistoryProtectionLease`. This private
-input binds the view's `principalPolicies` service, which derived document and
-store adapters share; the lease never appears on runtime views. The host owns
-key cleanup and must invalidate the lease when its authority or local storage
-changes. Authority loaders take exact heads, including cached citations. See
-[recovery](../principals/principal-history-recovery.md) for offline reads and
-the key-custody contract.
+The Rust engine reads and verifies principal histories.
+[`PolicyHistoryReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs)
+verifies one principal's history, and
+[`PolicyHistoryPageReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs)
+reads a page of an organization's history together with the groups that its signed
+directories name. See [recovery](../principals/principal-history-recovery.md) for
+offline reads and key custody.
 
-[`fetch_and_verify_projection_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
-resolves compact projection sources into verified historical authorization
-selections. Standalone hosts provide private local protection, the projection's
-manifest references, trusted identity resolution, and a lifetime predicate.
-Attach it through the policy warmer's `resolveProjectionHistory` capability and
-return the same lifetime predicate with the selections. Projection verification
-rechecks that lifetime and the latest local pins at final admission. Recovery
-never advances current-policy checkpoints or creates current key material.
-Terminal [purge verification](../../sync/document-purge-verification.md) uses
-`historicalProof: true` to defer currency enforcement until all signed artifacts
-have authenticated; this option alone is not permission to admit a selection.
-Only the complete purge commit admits its public observations together with
+In a terminal [purge verification](../../sync/document-purge-verification.md),
+only the complete purge commit admits its public observations together with
 local document teardown, under the original lifetime guard. Requests to
 `RemoteDocumentService.purgeRemoteDocument` and deletion handlers accept
 `warmReferencedPrincipalPolicies` and `stillCurrent` for that purpose. For a

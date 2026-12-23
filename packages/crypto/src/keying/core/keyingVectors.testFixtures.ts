@@ -10,7 +10,10 @@ import {
 } from "./artifactJson";
 import { serializeKeyingCanonicalJson } from "./canonical";
 import type { KeyingCanonicalJson } from "./canonicalJsonTypes";
-import { KeyingVerificationError } from "./verificationError";
+import {
+  KeyingVerificationError,
+  type KeyingVerificationResult,
+} from "./verificationError";
 
 /*
  * Keying vectors: what a TypeScript verifier answers, recorded so that its
@@ -238,4 +241,35 @@ export async function expectKeyingVectorFile(
     }
   }
   expect(current.length).toBe(recorded.length);
+}
+
+/**
+ * Holds the vector file at `file` to what `verify` answers for each of `scenes`:
+ * true for one it accepts. `crossing` is what of a scene the core reads.
+ */
+export async function expectVerifierVectorFile<Input>(
+  file: string,
+  header: readonly string[],
+  op: string,
+  scenes: readonly (readonly [name: string, scene: object])[],
+  crossing: (input: Input) => unknown,
+  verify: (input: Input) => Promise<KeyingVerificationResult<unknown>>,
+): Promise<void> {
+  await expectKeyingVectorFile(
+    file,
+    header,
+    scenes.map(([name, scene]) => ({
+      name: `${op} of ${name}`,
+      op,
+      args: { input: scene, crossing: crossing(scene as Input) },
+    })),
+    {
+      [op]: async ({ input }: { input: Input }) => {
+        const result = await verify(input);
+        if (!result.ok) throw result.error;
+        return true;
+      },
+    },
+    { ignoreCrossing: true },
+  );
 }

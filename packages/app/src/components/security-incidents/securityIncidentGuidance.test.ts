@@ -3,8 +3,10 @@ import { KEYING_VERIFICATION_CODES } from "@tearleads/crypto";
 import {
   getMostUrgentSecurityIncident,
   getSecurityIncidentGuidance,
+  getSecurityIncidentRecoveryGuidance,
   listSecurityIncidentRecoveries,
   securityIncidentsStartOver,
+  WRONG_KEYS_GUIDANCE,
 } from "./securityIncidentGuidance";
 
 const operation = "sync";
@@ -112,6 +114,44 @@ test("a false group says how to start over, and what would bring it back", () =>
   for (const step of ["copy", "Identity Manager", "recovery key", "backup"]) {
     expect(guidance.explanation).toContain(step);
   }
+});
+
+test("refused keys are named as that, and only for a person", () => {
+  const refused = {
+    code: "object_mismatch",
+    objectKind: "user",
+    operation: "principal.group.rotate",
+  } as const;
+  const guidance = getSecurityIncidentGuidance(refused);
+  expect(guidance.title).toBe("Person's keys refused");
+  expect(guidance.recovery).toBe("report");
+  for (const other of [
+    { ...refused, objectKind: "principal" } as const,
+    { ...refused, operation },
+  ]) {
+    expect(getSecurityIncidentGuidance(other).title).toBe("Wrong object");
+  }
+  // An older state of the person's devices has other causes and another way out.
+  expect(
+    getSecurityIncidentGuidance({ ...refused, code: "rollback" }).recovery,
+  ).toBe("restore");
+});
+
+test("a repair of the server is not said to help against wrong keys", () => {
+  expect(getSecurityIncidentRecoveryGuidance("report").description).toContain(
+    "continues on its own, unless it remembers wrong keys for somebody",
+  );
+  // In this order: without the recovery key, the second step locks the user out.
+  const steps = [
+    "Have your recovery key at hand",
+    "copy changes that have not been sent",
+    "“Destroy Key Pair”",
+    "restore this identity from your recovery key",
+    "Do not restore a backup made on this device",
+    "remove this device's old entry",
+  ].map((step) => WRONG_KEYS_GUIDANCE.description.indexOf(step));
+  expect(steps).not.toContain(-1);
+  expect(steps).toEqual([...steps].sort((left, right) => left - right));
 });
 
 test("recoveries are listed once each, most urgent first", () => {

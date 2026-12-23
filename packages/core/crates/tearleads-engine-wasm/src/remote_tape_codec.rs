@@ -44,6 +44,10 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "status": 403,
             "errorCode": "account_suspended",
         },
+        SyncError::OwnDevice(fault) => json_obj! {
+            "error": fault.to_string(),
+            "errorCode": fault.code(),
+        },
         // The policy that this device holds is at fault, so asking again does not help.
         SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => json_obj! {
             "error": err.to_string(),

@@ -28,11 +28,34 @@ fn people_whom_the_page_left_out_come_from_the_lane() {
     let change = json!({
         "subjectType": "user",
         "subjectId": BOB_ID,
-        "claimToken": "0123456789abcdef",
         "userTargets": [],
     });
     let asked = shared.groups.ask_container("revoke", &projection, &change);
     assert!(first_http(&asked).2.ends_with("/revoke"));
+}
+
+/// The engine makes the folder's new key and keeps it to itself. A token would claim
+/// it from the answer, and is not needed without one.
+#[test]
+fn a_revoke_does_not_hand_the_page_the_new_folder_key() {
+    for token in [json!({ "claimToken": "0123456789abcdef" }), json!({})] {
+        let mut shared = Shared::new();
+        let projection = shared.shared_with_bob();
+        let mut change = json!({ "subjectType": "user", "subjectId": BOB_ID });
+        for (field, value) in token.as_object().unwrap() {
+            change[field] = value.clone();
+        }
+        let asked = shared.groups.ask_container("revoke", &projection, &change);
+        let (id, _, _, body) = first_http(&asked);
+        let ack = build_share_ack(&body, &projection["path"][0]["state"]);
+        let Groups { host, state, .. } = &mut shared.groups;
+        let revoked = deliver_json(host, state, id, 200, &ack);
+        let result = &revoked["lastWorkflowResult"];
+        assert_eq!(result["ok"], true, "{revoked}");
+        assert_eq!(result["data"]["primaryAck"]["containerId"], CONTAINER_ID);
+        assert!(result["sensitiveResultAvailable"].is_null(), "{result}");
+        assert!(!result.to_string().contains("KekBase64"), "{result}");
+    }
 }
 
 /// More than `MAX_ROUNDS_OF_UNREAD` (4) omitted direct-share recipients across separate

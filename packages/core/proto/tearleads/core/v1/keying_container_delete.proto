@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/keying.proto";
+
+// The deletion of a container, as `ContainerKeyingService` reads it.
+
+message NormalizeContainerDeleteBodyRequest {
+  ArtifactJson body = 1;
+}
+
+message NormalizeContainerDeleteBodyResponse {
+  oneof outcome {
+    ContainerDeleteBody value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// The manifests, root first, of the path that makes the signer of a
+// `container.delete` event an admin. The last is the deleted container's.
+message ContainerDeleteBody {
+  repeated string authorizing_container_manifest_hashes = 1;
+}
+
+// `body` is the body of a verified `container.delete` event. `evidence` holds
+// the event, the path its body names, the container the caller expects, and
+// the policies of the groups that the path cites:
+// `{ event, authorizingContainerPath, expectedContainerId, principalPolicies }`.
+message VerifyContainerDeleteEventRequest {
+  ArtifactJson body = 1;
+  ArtifactJson evidence = 2;
+}
+
+message VerifyContainerDeleteEventResponse {
+  oneof outcome {
+    // Always true: an admin of the container signed its deletion.
+    bool held = 1;
+    KeyingRefusal refusal = 2;
+  }
+}

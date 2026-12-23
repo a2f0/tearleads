@@ -22,7 +22,7 @@ use crate::test_host::{FaultySqlHost, NativeCallbackHost};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
 use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
-    serve_request, setup_host, start_sync,
+    new_install, serve_request, start_sync,
 };
 use crate::tests_remote_unanswered_rotation::{Request, pending};
 
@@ -106,13 +106,6 @@ pub(crate) fn advance_to_device_state_put(
     panic!("PUT /auth/device-state was never sent");
 }
 
-fn fresh_second_install(server: &mut MockAuthServer) -> (NativeCallbackHost, WasmEngineState) {
-    let (host, state) = setup_host(TEST_USER_ID, true);
-    host.start_rng_at(1 + server.installs * 1_000_000);
-    server.installs += 1;
-    (host, state)
-}
-
 fn reopen_unrolled(host: &NativeCallbackHost) -> WasmEngineState {
     let mut state = WasmEngineState::new();
     start_sync(host, &mut state, TEST_USER_ID, "dev-test", true);
@@ -124,7 +117,7 @@ fn an_enrollment_stores_pending_keys_before_put_and_replays_cleanly() {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = fresh_second_install(&mut server);
+    let (host, mut state) = new_install(&mut server, true);
 
     let started = start_enroll(&host, &mut state, &keys);
     let (at_put, put_req) =
@@ -173,7 +166,7 @@ fn an_enrollment_that_hits_409_conflict_retries_with_the_same_device_keys() {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = fresh_second_install(&mut server);
+    let (host, mut state) = new_install(&mut server, true);
 
     let started = start_enroll(&host, &mut state, &keys);
     let (_at_put, put_req) =
@@ -201,7 +194,7 @@ fn an_enrollment_whose_answer_is_lost_after_server_commit_adopts_without_a_secon
         let keys = RootKeys::new();
         let mut server = MockAuthServer::new(TEST_USER_ID);
         let _phone = enroll_root(&mut server, &keys);
-        let (host, mut state) = fresh_second_install(&mut server);
+        let (host, mut state) = new_install(&mut server, true);
 
         let started = start_enroll(&host, &mut state, &keys);
         let (at_put, put_req) =
@@ -239,7 +232,7 @@ fn an_enrollment_whose_put_never_arrived_reuses_stored_keys_on_restart() {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = fresh_second_install(&mut server);
+    let (host, mut state) = new_install(&mut server, true);
 
     let started = start_enroll(&host, &mut state, &keys);
     let _ = advance_to_device_state_put(&host, &mut state, &mut server, started, true);
@@ -264,7 +257,7 @@ fn an_enrollment_clearly_refused_by_server_erases_pending_keys() {
         let keys = RootKeys::new();
         let mut server = MockAuthServer::new(TEST_USER_ID);
         let _phone = enroll_root(&mut server, &keys);
-        let (host, mut state) = fresh_second_install(&mut server);
+        let (host, mut state) = new_install(&mut server, true);
 
         let started = start_enroll(&host, &mut state, &keys);
         let (_at_put, put_req) =
@@ -290,7 +283,7 @@ fn an_enrollment_clearly_refused_by_server_erases_pending_keys() {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = fresh_second_install(&mut server);
+    let (host, mut state) = new_install(&mut server, true);
     let mut cur = start_enroll(&host, &mut state, &keys);
     for attempt in 0..3 {
         let (_at_put, put_req) =
@@ -312,7 +305,7 @@ fn an_enrollment_with_503_keeps_pending_keys_and_previously_interrupted_refusal_
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let _phone = enroll_root(&mut server, &keys);
-    let (host, mut state) = fresh_second_install(&mut server);
+    let (host, mut state) = new_install(&mut server, true);
 
     let started = start_enroll(&host, &mut state, &keys);
     let (_at_put, put_req) =
@@ -408,7 +401,7 @@ fn storage_failure_during_precommit_refuses_to_send_device_state_put() {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let _phone = enroll_root(&mut server, &keys);
-    let (inner, mut state) = fresh_second_install(&mut server);
+    let (inner, mut state) = new_install(&mut server, true);
     let host = FaultySqlHost {
         inner,
         fail_matching: Cell::new(Some("SAVEPOINT precommit_device_enrollment")),

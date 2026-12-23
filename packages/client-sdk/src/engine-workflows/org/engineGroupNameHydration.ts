@@ -103,6 +103,21 @@ function keyStatesOf(directory: OrganizationDirectoryAndGroups): string {
 }
 
 /**
+ * How long to wait at least before reading the names again that `groups` lack, or
+ * null if none of them was missed.
+ */
+export function engineGroupNameRetryDelay(
+  client: EngineClient,
+  groups: OrganizationDirectoryAndGroups["groups"],
+): number | null {
+  const cache = getGroupNameCache(client);
+  const states = groups.map(({ currentState, groupId }) =>
+    cache.get(groupNameCacheKey(groupId, currentState?.stateHash ?? "")),
+  );
+  return groupNameRetryDelay(states, Date.now());
+}
+
+/**
  * Adds the names of the groups that the caller can read. A name that could not be
  * read yet stays empty, and `onMissed` gets the time to wait at least before the
  * next call.
@@ -115,11 +130,8 @@ export async function hydrateEngineCustomGroupNames(
   try {
     return await hydrateDueGroupNames(input);
   } finally {
-    const cache = getGroupNameCache(input.client);
-    const states = input.directory.groups.map(({ currentState, groupId }) =>
-      cache.get(groupNameCacheKey(groupId, currentState?.stateHash ?? "")),
-    );
-    const delay = groupNameRetryDelay(states, Date.now());
+    const { client, directory } = input;
+    const delay = engineGroupNameRetryDelay(client, directory.groups);
     if (delay !== null) input.onMissed?.(delay);
   }
 }

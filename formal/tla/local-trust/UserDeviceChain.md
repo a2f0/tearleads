@@ -68,6 +68,11 @@ the checkpoint.
   installs). The model's `Root` represents the recovery phrase wherever it is
   entered for cold recovery.
 - Sealed keyrings and reading earlier key epochs are not modeled.
+- `RemovedDevicesCannotOpenNewUserWraps` is about wraps made after the removal.
+  A folder shared directly with the user keeps the wrap it had, which the
+  removed device can open, until somebody gives the folder a new key;
+  [DirectGrantKeyCurrency](../container-keying/DirectGrantKeyCurrency.md) models
+  who does.
 - `StartSignIn` and `FinishSignIn` model a sign-in challenge that overlaps a
   concurrent device removal; `WrapToUser` models user-targeted key wraps;
   `StartPairing` and `ApprovePairing` model out-of-band public-key pairing

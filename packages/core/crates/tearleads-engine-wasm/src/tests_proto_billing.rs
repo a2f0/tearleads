@@ -263,17 +263,6 @@ fn proto_billing_service_unimplemented_in_oss_build() -> Result<(), Box<dyn std:
             "remoteOrgWorkflow",
             json!({
                 "operation": "createOrganization",
-                "userId": "u-1",
-                "organizationId": "org-1",
-                "rootContainerId": "ctr-1",
-                "requestBody": {},
-                "nativeSubscriptionRestore": true,
-            }),
-        ),
-        (
-            "remoteOrgWorkflow",
-            json!({
-                "operation": "createOrganization",
                 "finalizeReplacement": true,
                 "nativeSubscriptionRestore": true,
                 "userId": "u-1",

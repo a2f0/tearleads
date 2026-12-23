@@ -194,7 +194,7 @@ app has its own in `engineDocumentIndexes.ts`.
 
 | Functions | Does the job now |
 | --- | --- |
-| `fetch_and_verify_projection_policy_history` | `PolicyHistoryReadStep` ([`policy_history_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs)) |
+| `fetch_and_verify_projection_policy_history`, **gone** since | `PolicyHistoryReadStep` ([`policy_history_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs)) |
 | `fetch_organization_policy_history_page`, `verify_organization_directory_payload` | The step versions in [`policy_history_page_step.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs), since [#4125](https://github.com/a2f0/tearleads/pull/4125) |
 | `fetch_principal_member_envelopes` | [`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs) and [`roster_vouching.rs`](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs) |
 | `reclaim_principal_history_nodes` | `reclaim_nodes_in_tx` ([`principal_history_retention.rs:163`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_retention.rs)), called wherever a saved stage or prefix changes |
@@ -323,11 +323,6 @@ or when the function goes.
   the dormant metadata sweep.
 - [Local keyring](../client-sdk/local-keyring.md): the two subscription restore
   calls.
-- [Runtime behavior](../client-sdk/runtime-behavior.md),
-  [Principal directory bindings](../principals/principal-directory-bindings.md),
-  [Principal history recovery](../principals/principal-history-recovery.md) and
-  the model `PrincipalRecoveryReuse`:
-  `fetch_and_verify_projection_policy_history`.
 - The mapping tables of these models: `DiscoveryLaneResumption`, `VoidUpdateProgress`,
   `DocumentListingConvergence`,
   `DocumentMovePlacement`, `DocumentCreateAdoption`, `ContainerCreateAdoption`,

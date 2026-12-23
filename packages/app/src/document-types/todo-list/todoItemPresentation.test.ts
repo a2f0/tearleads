@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { TODO_ITEM_FIELDS } from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
+import { rowWritersByPeer } from "../../../test/helpers/rowWriters";
 import {
   countOverdueTodoItems,
   type TodoItemLabels,
@@ -15,7 +16,7 @@ const AT = "2026-11-28T09:30:00.000Z";
 // Only "peer-ada" is a verified writer; any other peer resolves to nobody.
 const labels: TodoItemLabels = {
   labelFor: (userId) => (userId === ADA ? "Ada Lovelace" : userId),
-  resolveRowWriter: (peer) => (peer === "peer-ada" ? ADA : null),
+  resolveRowWriter: rowWritersByPeer({ "peer-ada": ADA }),
   today: "2026-11-28",
 };
 

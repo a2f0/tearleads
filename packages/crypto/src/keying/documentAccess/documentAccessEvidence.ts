@@ -4,6 +4,7 @@ import {
   type ContainerMembershipQuestion,
   type ContainerPathEvidenceEntry,
   containerPathEvidence,
+  eventEvidence,
 } from "../containerAccess/containerAccessEvidence";
 import type { VerifiedContainerAccessManifest } from "../containerAccess/containerAccessTypes";
 import { principalPolicyDirectoryEvidence } from "../principalPolicy/principalPolicyCrossingLookup";
@@ -26,23 +27,6 @@ import type { VerifyDocumentPurgeEventInput } from "./documentPurgeTypes";
 
 type Path = readonly VerifiedContainerAccessManifest[];
 type Paths = readonly Path[];
-
-/** A verified event as the core reads it: its hash and what it says. */
-function eventEvidence(event: VerifyDocumentLinkSetManifestInput["event"]) {
-  const signed = event?.event;
-  return {
-    eventHash: event?.eventHash,
-    event: {
-      objectKind: signed?.objectKind,
-      eventType: signed?.eventType,
-      objectId: signed?.objectId,
-      organizationId: signed?.organizationId,
-      previousManifestHash: signed?.previousManifestHash,
-      signerUserId: signed?.signerUserId,
-      dependencyManifestHashes: signed?.dependencyManifestHashes,
-    },
-  };
-}
 
 /** A verified link set as the core reads it: its hash and where it links. */
 export function linkSetEvidence(

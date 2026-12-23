@@ -16,6 +16,7 @@ import {
   encodeNullableStringMap,
   encodeWellFormedStringMap,
   mapBlameReport,
+  mapDocumentRowData,
   toRequiredBigInt,
 } from "./engineProtoDocumentShared";
 import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
@@ -137,7 +138,7 @@ export function mapReadDocumentResponse(
     documentKind: res.documentKind,
     fields,
     localId: res.localId,
-    rows: res.rows.map((r) => ({ fields: { ...r.fields }, id: r.id })),
+    rows: res.rows.map(mapDocumentRowData),
     text: res.text,
     versionVector: res.versionVector,
   };

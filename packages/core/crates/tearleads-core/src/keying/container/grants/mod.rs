@@ -10,6 +10,8 @@
 //! - [`verify_container_access_manifest`] reads an event's body, derives the
 //!   state the event leaves its container in, and holds the manifest of that
 //!   state to its expected hash, in one pass.
+//! - [`verify_container_delete_event`] holds the terminal event of a container to
+//!   the path that makes its signer an admin.
 //! - [`ContainerPath`] is the verified manifests from a root down to a
 //!   container; [`assert_container_path_integrity`],
 //!   [`require_container_path_user_access`], and
@@ -25,6 +27,7 @@
 
 mod body;
 mod change;
+mod delete;
 mod edge;
 mod grant;
 pub(super) mod js;
@@ -32,6 +35,7 @@ mod key;
 mod path;
 mod rotation;
 mod state;
+pub(in crate::keying) mod terminal;
 mod transition;
 mod verify;
 pub(crate) mod wire;
@@ -43,6 +47,7 @@ pub(super) use self::grant::sort_unique;
 
 pub use self::body::{ContainerAccessEventBody, CreateBody, GrantBody};
 pub use self::change::MAX_CONTAINER_RECITATION_EPOCH;
+pub use self::delete::{ContainerDeleteAccessEventBody, verify_container_delete_event};
 pub use self::edge::{ParentEdgeStanding, ParentHistoryPart, verify_container_parent_edge};
 pub use self::grant::{
     ContainerDirectGrant, assert_heads_match_direct_grants, container_access_level_rank,

@@ -50,11 +50,21 @@ build_engine() {
     echo "error: expected built WASM module at $built_wasm" >&2
     exit 1
   fi
+  bun "$PKG_ROOT/scripts/wasmMemoryLayout.ts" "$built_wasm"
   cp "$built_wasm" "$wasm_file"
+  # `--low-memory-unused` folds an added constant into the offset of a load or
+  # store (~12 KB of gzip). It relies on the layout that was checked above.
+  # `--reorder-functions` puts the most called functions first, where a call
+  # names them in one byte and wasmFunctionOrder.ts leaves them (~10 KB).
+  # `--dealign` clears the alignment hints of loads and stores, which change no
+  # result, so that equal code has equal bytes (~15 KB).
   wasm-opt -Oz \
     --converge \
+    --low-memory-unused \
     --one-caller-inline-max-function-size=10 \
     --merge-similar-functions \
+    --reorder-functions \
+    --dealign \
     --strip-debug \
     --strip-producers \
     "${features[@]}" \

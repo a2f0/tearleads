@@ -9,8 +9,6 @@ use tearleads_client::repos::device_enrollments::{
 };
 use tearleads_client::repos::identity_pins::get_user_device_chain_checkpoint;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::device::progress::UserDeviceChain;
-use tearleads_core::keying::limits::MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
@@ -20,8 +18,7 @@ use crate::auth::device_enrollment::{
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{
     DeviceFieldUpdate, DeviceMutationActor, list_user_devices, remove_user_device,
-    requires_root_for_device_chain_mutation, rotate_user_device_key_epoch,
-    update_user_device_field,
+    rotate_user_device_key_epoch, update_user_device_field,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -45,7 +42,7 @@ pub(crate) fn gen_root_keys<R: RngPort>(rng: &mut R) -> RootKeyMaterial {
 }
 
 /// Stateful in-memory device-chain server for enrollment/management/pairing tests.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct StatefulDeviceChainHttp {
     pub(crate) links: Vec<Value>,
     pub(crate) head: Option<Value>,
@@ -193,6 +190,7 @@ fn enroll_rename_rotate_remove_and_409_retry_end_to_end() {
         device_id: &dev_a_id,
         signing_secret_key: &dev_a_sign_sk,
         encapsulation_secret_key: &dev_a_kem_sk,
+        root_key: None,
     };
     exercise_rename_and_rotate(&mut db_a, &mut ctx, actor_a, &second_device_id);
     exercise_remove_and_scrub(
@@ -452,7 +450,7 @@ fn exercise_remove_and_scrub(
 }
 
 #[test]
-fn device_enrollment_fails_after_three_409_conflicts_and_checks_headroom() {
+fn device_enrollment_fails_after_three_409_conflicts() {
     let dir = TempTestDir::new("auth-dev-409");
     let (mut db, mut rng, clock) = (
         open_chacha_db(&dir, "dev.db", 0x41),
@@ -480,16 +478,4 @@ fn device_enrollment_fails_after_three_409_conflicts_and_checks_headroom() {
     .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus { status: 409, .. }));
     assert_eq!(http.put_count, 3);
-    let near_limit = UserDeviceChain {
-        user_id: "u".to_owned(),
-        root_signing_key_fingerprint: String::new(),
-        root_recovery_key_fingerprint: String::new(),
-        head_version: f64::from(MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION),
-        head_key_epoch: 1.0,
-        head_user_encryption_key_fingerprint: String::new(),
-        head_state_hash: None,
-        devices: Vec::new(),
-        key_epoch_fingerprints: Vec::new(),
-    };
-    assert!(requires_root_for_device_chain_mutation(&near_limit, false, false).unwrap());
 }

@@ -72,7 +72,15 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
 
         const read = engine.readDocument("doc-1");
         expect(read.text).toBe("Second revision");
-        expect(read.rows).toHaveLength(1);
+        const peer = read.rows[0]?.createdByPeer ?? "";
+        expect(BigInt(peer)).toBeGreaterThan(0n);
+        expect(read.rows).toMatchObject([
+          {
+            fieldEditors: { k: peer },
+            fields: { k: "v" },
+            updatedByPeer: peer,
+          },
+        ]);
         expect(read.fields).toMatchObject({ tag: "v1" });
 
         const docs = engine.listDocuments(f1.container.id);

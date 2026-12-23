@@ -69,16 +69,16 @@
       "bytes": 31883
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
-      "lines": 565,
-      "bytes": 19998
+      "lines": 568,
+      "bytes": 20290
     },
     "packages/crypto/src/index.ts": {
-      "lines": 591,
-      "bytes": 19266
+      "lines": 595,
+      "bytes": 19408
     },
     "scripts/architecture/subsystems.ts": {
-      "lines": 629,
-      "bytes": 24503
+      "lines": 631,
+      "bytes": 24595
     }
   },
   "suppressions": {

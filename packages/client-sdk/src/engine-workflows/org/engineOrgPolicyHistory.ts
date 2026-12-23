@@ -10,7 +10,7 @@ import {
   isEngineSyncAuthenticated,
 } from "../auth/engineAuthSessionHelpers";
 import { runEngineRemoteOrgWorkflow } from "../engineRemoteWorkflow";
-import { loadOrSyncOrgReadModel } from "./engineOrgMutationEnv";
+import { findOrSyncOrgReadModel } from "./engineOrgMutationEnv";
 import {
   parseGroupPolicyHistoryPage,
   parseOrganizationPolicyHistoryPage,
@@ -33,6 +33,16 @@ interface PolicyHistoryReader {
   readonly signers: Awaited<ReturnType<typeof resolvePolicyReaderSigners>>;
 }
 
+/**
+ * A page that the server gave no answer about. The newest one is null. An older one
+ * fails, so that nobody takes it for the end of the history.
+ */
+function withoutAnswer({ beforeVersion }: PolicyHistoryPageInput): null {
+  if (beforeVersion === undefined) return null;
+  throw new Error("Older policy history is unavailable");
+}
+
+/** Null if there is nobody to ask, or nothing says which head to ask for. */
 async function openPolicyHistoryReader({
   apiBaseUrl,
   client,
@@ -48,12 +58,13 @@ async function openPolicyHistoryReader({
   // Without a session, as offline since sign-in, there is no server to ask.
   if (!(await isEngineSyncAuthenticated(client))) return null;
   // A new organization can be opened before its first read-model sync.
-  const readModel = await loadOrSyncOrgReadModel(
+  const readModel = await findOrSyncOrgReadModel(
     client,
     organizationId,
     userId,
     online,
   );
+  if (!readModel) return null;
   const signers = await resolvePolicyReaderSigners({
     ...reader,
     apiBaseUrl,
@@ -68,7 +79,7 @@ export async function loadEngineOrganizationPolicyHistory(
 ): Promise<OrganizationPolicyHistory | null> {
   const reader = await openPolicyHistoryReader(input);
   const stateHash = reader?.readModel.state?.organizationStateHash;
-  if (!reader || !stateHash) return null;
+  if (!reader || !stateHash) return withoutAnswer(input);
   const { organizationId, signers } = reader;
   const page = await runEngineRemoteOrgWorkflow(input.client, {
     ...(input.beforeVersion === undefined
@@ -89,11 +100,11 @@ export async function loadEngineGroupPolicyHistory(
   input: PolicyHistoryPageInput & { readonly groupId: string },
 ): Promise<OrganizationGroupPolicyHistory | null> {
   const reader = await openPolicyHistoryReader(input);
-  if (!reader) return null;
+  if (!reader) return withoutAnswer(input);
   const { organizationId, readModel, signers } = reader;
   const { client, groupId } = input;
   const group = readModel.groups.find((item) => item.groupId === groupId);
-  if (!group?.stateHash) return null;
+  if (!group?.stateHash) return withoutAnswer(input);
   const page = await runEngineRemoteOrgWorkflow(client, {
     ...(input.beforeVersion === undefined
       ? {}

@@ -6,6 +6,7 @@
 //! may hold text that only this device has.
 
 use loro::LoroDoc;
+use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::get_document;
@@ -13,7 +14,6 @@ use tearleads_client::repos::history::{
     HistoryUpdateState, get_history_checkpoint, has_queued_history_updates,
     list_history_tail_updates, list_queued_history_updates,
 };
-use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use zeroize::Zeroizing;
 
 use crate::crdt::{
@@ -25,7 +25,7 @@ use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::editing::local_projection_queries::write_shown_metadata;
 
 use super::SyncError;
-use super::containers::container_roles::is_signed_name_of;
+use super::containers::container_roles::{is_signed_name_of, require_signed_name};
 use super::document_write::random_uuid_v4;
 use super::executor_doc_pull::{
     PeerRecoveryCommit, commit_peer_recovery_cas, sample_fresh_peer_salt,
@@ -182,6 +182,12 @@ impl DocumentSyncStepMachine {
         Ok(())
     }
 
+    /// Fails if `newer`, a copy of the document from the middle of a sync, is not the name of
+    /// this folder any more. To be asked before anything is decided from it.
+    pub(super) fn require_own_name(&self, newer: &Value) -> Result<(), SyncError> {
+        require_signed_name(&self.app_kind, &self.local_id, &self.document_id, newer)
+    }
+
     /// Whether the document that is held is the one that the folder's signed head names.
     fn holds_signed_name(&self) -> bool {
         self.doc_projection
@@ -211,8 +217,9 @@ impl DocumentSyncStepMachine {
         {
             return Err(damage);
         }
-        if self.outgoing != OutgoingWrites::ReadOnly
-            && has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
+        // Another pass would only read once more if the changes still have to wait.
+        if has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
+            && !self.edits_wait(deps)?
         {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);

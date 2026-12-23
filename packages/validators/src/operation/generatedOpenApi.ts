@@ -625,6 +625,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/containers/{containerId}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a container with a signed event
+         * @description Deletes an empty folder through a signed `container.delete` event that cites its exact current path, and keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.
+         */
+        post: operations["containers.signedDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/containers/{containerId}/kek-log": {
         parameters: {
             query?: never;
@@ -816,7 +836,7 @@ export type paths = {
         put?: never;
         /**
          * Query container writer projections in batch
-         * @description Returns writer projections for up to 32 containers in one snapshot, sharing one manifest `bundles` dictionary and per-organization `policyEvidenceByOrganization`. When `includeMetadataDocument: true`, each readable container also includes the writer projection of the metadata document bound in its verified head manifest without re-walking the container path. Body `knownCitations` accepts up to 512 manifest and KEK-level digests and 64 organization directory digests. Per-container access or consistency errors report per item while sibling containers still resolve; a 202 asks the client to retry after policy history preparation.
+         * @description Returns writer projections for up to 32 containers in one snapshot, sharing one manifest `bundles` dictionary and per-organization `policyEvidenceByOrganization`. When `includeMetadataDocument: true`, each readable container also includes the writer projection of the metadata document bound in its verified head manifest without re-walking the container path. When `includeDeletionProofs: true`, the `container_not_found` failure of a deleted container that granted a group access also carries the signed `deletion` for current organization admins; everybody else gets the plain failure. Body `knownCitations` accepts up to 512 manifest and KEK-level digests and 64 organization directory digests. Per-container access or consistency errors report per item while sibling containers still resolve; a 202 asks the client to retry after policy history preparation.
          */
         post: operations["containers.writerProjections.query"];
         delete?: never;
@@ -2557,10 +2577,32 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description A signed `container.delete` whose body cites the container's exact current path, from its root. */
+        ContainerDeleteRequest: {
+            body: unknown;
+            event: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
         /** @description Confirms a container deletion. */
         ContainerDeleteResponse: {
             containerId: string;
             deletedAt: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description The signed `container.delete` event of a deleted container, with the manifest path that it cites and the manifests that link that path to older states. Its organization's policy evidence is in `policyEvidenceByOrganization`. */
+        ContainerDeletionProofWire: {
+            body: unknown;
+            containerManifestHistory: string[];
+            event: {
+                [key: string]: unknown;
+            };
+            organizationId: string;
+            /** @description The path that the event cites, root first, ending with the deleted container's last manifest. */
+            path: string[];
         } & {
             [key: string]: unknown;
         };
@@ -5082,6 +5124,8 @@ export type components = {
         QueryContainerWriterProjectionsRequest: {
             /** @description Unique container ids to resolve. */
             containerIds: string[];
+            /** @description Also return the proof of each deletion that the caller, as an organization admin, needs to change a group that the deleted container granted access. */
+            includeDeletionProofs?: boolean;
             /** @description When true, resolves each readable container's verified metadata document projection in the same batch. */
             includeMetadataDocument?: boolean;
             /** @description Held digests omitted from the response. */
@@ -5135,6 +5179,7 @@ export type components = {
                 };
             } | {
                 containerId: string;
+                deletion?: components["schemas"]["ContainerDeletionProofWire"];
                 failure: components["schemas"]["ContainerWriterProjectionBatchFailure"];
             })[];
         };
@@ -6412,7 +6457,7 @@ export type components = {
         /** @description One of the signed-in user's live sessions. */
         UserSessionResponse: {
             createdAt: string;
-            /** @description The device whose key signed in; null when the root identity signed in. */
+            /** @description The device that the session belongs to: the one whose key signed in, or the one that a root session enrolled. Null for a root session that has enrolled none. */
             deviceId?: string | null;
             /** @description Session id, used to sign the session out. */
             id: string;
@@ -8785,6 +8830,104 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContainerDeleteResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContainerNotFoundErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContainerMutationFailureResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "containers.signedDelete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContainerDeleteRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

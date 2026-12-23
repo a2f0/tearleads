@@ -1,6 +1,6 @@
 //! Resumable principal policy history read behind
-//! [`super::policy_history::fetch_and_verify_principal_policy_history`] and
-//! [`super::policy_history::fetch_and_verify_projection_policy_history`].
+//! [`super::policy_history::fetch_and_verify_principal_policy_history`] and the
+//! reads of a history page.
 
 use tearleads_core::canonical::StringSet;
 
@@ -51,8 +51,6 @@ pub enum PolicyHistorySource {
     Projection {
         /// Opaque server grant token.
         grant: String,
-        /// Signed `currentState` the caller already holds.
-        known_current_state: Option<Value>,
     },
 }
 
@@ -128,16 +126,6 @@ impl PolicyHistoryReadStep {
         }
     }
 
-    fn known_current_state(&self) -> Option<&Value> {
-        match &self.read.source {
-            PolicyHistorySource::Projection {
-                known_current_state,
-                ..
-            } => known_current_state.as_ref(),
-            PolicyHistorySource::Principal { .. } => None,
-        }
-    }
-
     /// Validates the request and returns the head hash it already names.
     fn requested_head(&self) -> Result<Option<String>, SyncError> {
         validate_principal_kind(&self.read.principal_type)?;
@@ -154,19 +142,13 @@ impl PolicyHistoryReadStep {
                 }
                 Ok(pinned_state_hash.clone())
             }
-            PolicyHistorySource::Projection {
-                grant,
-                known_current_state,
-            } => {
+            PolicyHistorySource::Projection { grant } => {
                 if grant.is_empty() || grant.len() > 4096 {
                     return Err(SyncError::protocol(
                         "projection history grant must be 1..=4096 bytes",
                     ));
                 }
-                known_current_state
-                    .as_ref()
-                    .map(extract_state_hash)
-                    .transpose()
+                Ok(None)
             }
         }
     }
@@ -230,18 +212,10 @@ impl PolicyHistoryReadStep {
                 }
                 path
             }
-            PolicyHistorySource::Projection {
-                grant,
-                known_current_state,
-            } => {
+            PolicyHistorySource::Projection { grant } => {
                 let mut path = "/principals/history".to_owned();
                 push_query_param(&mut path, "grant", grant);
                 push_query_param(&mut path, "afterVersion", &after_version);
-                if known_current_state.is_some()
-                    && let Some(hash) = walk.active_pin.as_deref()
-                {
-                    push_query_param(&mut path, "knownStateHash", hash);
-                }
                 path
             }
         };
@@ -257,7 +231,7 @@ impl PolicyHistoryReadStep {
         mut walk: Box<Walk>,
         body: &Value,
     ) -> Result<Progress, SyncError> {
-        let page = parse_policy_page(body, walk.after_version, self.known_current_state())?;
+        let page = parse_policy_page(body, walk.after_version)?;
         assert_or_pin_page_state_hash(&mut walk.active_pin, &page.current_state)?;
         let warmup = Box::new(SignerWarmup::begin(
             storage,

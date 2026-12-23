@@ -2,6 +2,7 @@ import type {
   EngineLocalIntentLane,
   EngineLocalIntentStatus,
 } from "./engineLocalIntents";
+import type { EngineDocumentSessionRow } from "./engineSessionTypes";
 import type {
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
@@ -168,10 +169,7 @@ export interface EngineWasmReadDocumentResult {
   readonly documentKind: string;
   readonly text: string;
   readonly fields: Readonly<Record<string, unknown>>;
-  readonly rows: ReadonlyArray<{
-    readonly id: string;
-    readonly fields: Readonly<Record<string, string>>;
-  }>;
+  readonly rows: ReadonlyArray<EngineDocumentSessionRow>;
   readonly attachments: ReadonlyArray<{
     readonly slotId: string;
     readonly name: string;

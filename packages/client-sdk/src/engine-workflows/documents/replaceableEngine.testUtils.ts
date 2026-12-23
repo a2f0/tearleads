@@ -272,10 +272,7 @@ export class ReplaceableEngine {
         documentKind: held.documentKind,
         fields: { ...held.structuredFields },
         localId,
-        rows: held.rows.map(({ fields, id }) => ({
-          fields: { ...fields },
-          id,
-        })),
+        rows: held.rows,
         text: held.text,
         versionVector: "{}",
       },

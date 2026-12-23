@@ -211,7 +211,7 @@ pub(super) fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized>(
     }
 }
 
-fn persist_verified_container_path_checkpoints<S: StoragePort + ?Sized>(
+pub(crate) fn persist_verified_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
     now_iso: &str,

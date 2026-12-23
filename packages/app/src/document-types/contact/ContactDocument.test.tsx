@@ -392,9 +392,12 @@ test("Explorer resolves address attribution from signed uploader segments", asyn
           recordType: "postalAddress",
           street: "Explorer street",
         }),
-        fieldEditors: { street: "7" },
+        // No signed segment covers peer 9, and only the row itself names a writer.
+        fieldEditors: { locality: "9", street: "7" },
         createdAt: "2026-01-01T10:00:00Z",
         createdByPeer: "7",
+        updatedAt: "2026-01-02T10:00:00Z",
+        updatedByPeer: "9",
       },
     ],
   });
@@ -403,8 +406,12 @@ test("Explorer resolves address attribution from signed uploader segments", asyn
   const dialog = within(view.getByRole("dialog"));
   await waitFor(() => expect(dialog.getByText("set by uploader")).toBeTruthy());
   expect(dialog.getByText(/2026-01-01 10:00 by uploader/)).toBeTruthy();
+  expect(
+    dialog.getByText("2026-01-02 10:00, writer not verified"),
+  ).toBeTruthy();
   expect(dialog.queryByText(/untrusted/)).toBeNull();
-  expect(dialog.getAllByText("Unknown").length).toBeGreaterThan(0);
+  expect(dialog.getAllByText("set by uploader")).toHaveLength(1);
+  expect(dialog.getAllByText("Unknown")).toHaveLength(6);
 });
 
 test.each(["trash", "permission", "hydration"] as const)(

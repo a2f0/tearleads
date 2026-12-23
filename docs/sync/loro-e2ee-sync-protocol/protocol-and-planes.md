@@ -86,6 +86,7 @@ Access write routes are the signed `/containers` mutation family:
 - `POST /containers/:containerId/rekey`
 - `POST /containers/:containerId/move`
 - `POST /containers/:containerId/recite`
+- `POST /containers/:containerId/delete`
 
 Container mutations cite every [manifest](../../glossary/access.md#access-manifest)
 the server already stores (previous head, current and destination paths, KEK

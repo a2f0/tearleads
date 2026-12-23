@@ -16,6 +16,7 @@ use super::step_repair::{
     CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
 use super::step_repair_carried::{decode_descendant_batch_response, people_of_descendants};
+use super::step_repair_people::Level;
 use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 
 impl RepairDocumentAncestorsStep {
@@ -84,7 +85,10 @@ impl RepairDocumentAncestorsStep {
                 self.phase = RepairPhase::RefreshDocumentProjection(sub);
                 Ok(SyncStepProgress::NeedHttp(req))
             }
-            SyncStepProgress::Done(refreshed) => Ok(SyncStepProgress::Done(refreshed)),
+            SyncStepProgress::Done(refreshed) => {
+                self.require_own_name(&refreshed)?;
+                Ok(SyncStepProgress::Done(refreshed))
+            }
         }
     }
 
@@ -93,7 +97,7 @@ impl RepairDocumentAncestorsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         target: Box<TargetRepairState>,
-        stale_level_id: String,
+        level: Level,
         stale_proj: Value,
         mut refresh: RecipientRefreshStep,
         incoming: Option<Result<HttpResponse, PortError>>,
@@ -102,17 +106,22 @@ impl RepairDocumentAncestorsStep {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefreshRecipients {
                     target,
-                    stale_level_id,
+                    level,
                     stale_proj,
                     refresh,
                 };
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(())) => {
-                self.submit_primary_rekey(deps, target, stale_level_id, stale_proj)
+                self.submit_primary_rekey(deps, target, level, stale_proj)
             }
             Err(err) if self.rollback.excuses(&err) => {
-                self.plan_and_start_rekey(deps, target, stale_level_id, stale_proj)
+                self.phase = RepairPhase::PlanRekey {
+                    target,
+                    level,
+                    stale_proj,
+                };
+                Ok(None)
             }
             Err(err) => Err(err.into()),
         }
@@ -198,7 +207,7 @@ impl RepairDocumentAncestorsStep {
             return Err(classify_rekey_error(
                 deps.exec,
                 &ctx.target.projection,
-                &ctx.stale_level_id,
+                &ctx.level.id,
                 classified,
             ));
         }
@@ -228,11 +237,9 @@ impl RepairDocumentAncestorsStep {
             Err(err) => return Err(err),
         }
         self.phase = RepairPhase::FetchStaleLevelContainer {
-            sub: Box::new(FetchVerifiedProjectionStep::container(
-                ctx.stale_level_id.clone(),
-            )),
+            sub: Box::new(FetchVerifiedProjectionStep::container(ctx.level.id.clone())),
             target: ctx.target,
-            stale_level_id: ctx.stale_level_id,
+            level: ctx.level,
         };
         Ok(None)
     }

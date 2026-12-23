@@ -257,13 +257,13 @@ where
         user_targets: &trust.user_targets,
         user_chain_histories: Some(&trust.user_chain_histories),
         group_policies,
+        unread_groups: Some(&trust.unreadable_groups),
         signer_public_keys: &trust.writer_signers,
         now_iso,
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
     let granted = StringSet::from_iter(ids.iter().cloned());
-    let mut served =
-        fetch_verified_projections(storage, client, held, &ids, &granted, &ctx, trust)?;
+    let mut served = fetch_verified_projections(storage, client, held, &ids, &granted, &ctx)?;
     let mut before_policies = group_policies.clone();
     let _ = before_policies.insert(
         target_policy_before.principal_id.clone(),
@@ -280,7 +280,6 @@ where
         &granted,
         &ctx,
         &before_policies,
-        trust,
         &mut served,
         &mut temp_keks,
         &mut effects.evicted_container_ids,
@@ -315,7 +314,6 @@ where
         group_policy_req,
         org_policy_req,
         &ctx,
-        trust,
         &mut plan_state,
         effects,
     )?;
@@ -349,7 +347,6 @@ fn submit_with_carried_rekeys<S, H, K, R, C>(
     mut group_policy_req: Value,
     org_policy_req: &Value,
     ctx: &ContainerMutationContext<'_>,
-    trust: &ResolvedRotationTrust,
     plan_state: &mut RekeyPlanState,
     effects: &mut PersonalOrgRotationEffects,
 ) -> Result<Value, SyncError>
@@ -412,7 +409,7 @@ where
                 }
                 let none = StringSet::new();
                 let fetched =
-                    fetch_verified_projections(storage, client, held, &missing, &none, ctx, trust)?;
+                    fetch_verified_projections(storage, client, held, &missing, &none, ctx)?;
                 plan_state.projections_by_id.extend(fetched);
                 plan_rekeys_for_ids(storage, crypto, rng, ctx, &missing, plan_state)?;
                 round += 1;

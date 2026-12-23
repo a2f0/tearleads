@@ -37,14 +37,7 @@ test("setup keeps the organizations requiring it, and cancelling returns to off"
   });
 });
 
-test("new codes show once, then a reload reports two-factor on", () => {
-  const shown = run([
-    { current: OFF_STATUS, type: "loaded" },
-    { setup: SETUP, type: "setup-started" },
-    { recoveryCodes: ["a", "b"], type: "codes-issued" },
-  ]);
-  expect(shown).toEqual({ recoveryCodes: ["a", "b"], status: "showing-codes" });
-
+test("a reload reports two-factor on", () => {
   const on = {
     ...OFF_STATUS,
     enabled: true,
@@ -53,7 +46,12 @@ test("new codes show once, then a reload reports two-factor on", () => {
     sessionVerified: true,
   };
   expect(
-    run([{ type: "load" }, { current: on, type: "loaded" }], shown),
+    run([
+      { current: OFF_STATUS, type: "loaded" },
+      { setup: SETUP, type: "setup-started" },
+      { type: "load" },
+      { current: on, type: "loaded" },
+    ]),
   ).toEqual({ current: on, status: "on" });
 });
 
@@ -64,9 +62,9 @@ test("a failure only replaces a load in flight", () => {
   });
   const off = run([{ current: OFF_STATUS, type: "loaded" }]);
   expect(run([{ message: "late", type: "failed" }], off)).toBe(off);
-  // Setup starts only from off; a stale answer while codes show is ignored.
-  const shown = run([{ recoveryCodes: ["a"], type: "codes-issued" }], off);
-  expect(run([{ setup: SETUP, type: "setup-started" }], shown)).toBe(shown);
+  // Setup starts only from off; a stale answer during a reload is ignored.
+  const loading = run([{ type: "load" }], off);
+  expect(run([{ setup: SETUP, type: "setup-started" }], loading)).toBe(loading);
 });
 
 test("turning off forgets the organizations requiring it", () => {

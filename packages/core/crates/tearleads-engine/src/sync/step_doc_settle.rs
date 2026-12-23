@@ -34,7 +34,6 @@ use super::step_doc_push::{
 use super::step_http::{StepPorts, StepRuntimeDeps, require_incoming_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_targets::needs_repair;
 
 const MAX_DOCUMENT_SYNC_PASSES: u32 = 16;
@@ -56,10 +55,7 @@ impl DocumentSyncStepMachine {
                 )));
             }
             self.pass_count = self.pass_count.saturating_add(1);
-            let proj = self
-                .doc_projection
-                .as_ref()
-                .ok_or_else(|| SyncError::protocol("missing verified doc projection"))?;
+            let proj = self.current_projection()?;
             let held = HeldNote {
                 app_kind: &self.app_kind,
                 local_id: &self.local_id,
@@ -103,10 +99,9 @@ impl DocumentSyncStepMachine {
         }
         if matches!(entry, PassEntry::Fresh) && needs_repair(deps, &proj)? {
             self.doc_projection = None;
-            let sub = RepairDocumentAncestorsStep::new(self.document_id.clone(), proj);
             self.phase = DocSyncPhase::RepairAncestors {
                 after_409_repair: false,
-                sub: Box::new(sub),
+                sub: self.ancestor_repair(proj),
             };
             return Ok(None);
         }

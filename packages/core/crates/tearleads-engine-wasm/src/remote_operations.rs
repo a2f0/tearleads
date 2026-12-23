@@ -233,9 +233,7 @@ impl OrgWorkflowSpec {
             Self::SyncDataUsage { .. } => OrgOperation::SyncDataUsage,
             Self::ListPendingBlobDeletions { .. } => OrgOperation::ListPendingBlobDeletions,
             Self::PolicyJournalRecover { .. } => OrgOperation::PolicyJournalRecover,
-            Self::CreateOrganization { .. } | Self::FinalizeOrganizationReplacement { .. } => {
-                OrgOperation::CreateOrganization
-            }
+            Self::FinalizeOrganizationReplacement { .. } => OrgOperation::CreateOrganization,
             #[cfg(feature = "billing")]
             Self::CompleteNativeSubscriptionRestore { .. } => OrgOperation::CreateOrganization,
             Self::ProvisionOrganization { .. } => OrgOperation::ProvisionOrganization,

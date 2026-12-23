@@ -83,6 +83,25 @@ const historyWithAddition: OrganizationPolicyHistory = {
   ],
 };
 
+const ALICE = new Map([["member-user", "Alice"]]);
+
+/** The fixture's one entry and its one changed group. */
+function fixtureEntry() {
+  const entry = historyWithAddition.entries[0];
+  const group = entry?.groupChanges?.[0];
+  const member = group?.changes?.[0];
+  if (!entry || !group || !member) throw new Error("Expected group fixture");
+  return { entry, group, member };
+}
+
+/** The fixture with `fields` in place of its entry's own. */
+const historyWith = (
+  fields: Partial<ReturnType<typeof fixtureEntry>["entry"]>,
+) => ({
+  ...historyWithAddition,
+  entries: [{ ...fixtureEntry().entry, ...fields }],
+});
+
 test("organization history shows group details and resolves current roster names", () => {
   const groups = [
     {
@@ -120,13 +139,8 @@ test("unavailable group evidence is explicit and unresolved names use identifier
   expect(view.getByTitle("support-group")).toBeTruthy();
   expect(view.getByTitle("member-user")).toBeTruthy();
   cleanup();
-  const entry = historyWithAddition.entries[0];
-  if (!entry) throw new Error("Expected history entry");
   const missing = renderSection({
-    history: {
-      ...historyWithAddition,
-      entries: [{ ...entry, groupChanges: null }],
-    },
+    history: historyWith({ groupChanges: null }),
   });
   expect(
     missing.getByText(ORG_MANAGER_LABELS.policyGroupDetailsUnavailable),
@@ -136,23 +150,35 @@ test("unavailable group evidence is explicit and unresolved names use identifier
   ).toBeNull();
 });
 
-test("group detail hides exact mirrored changes while retaining other organization changes", () => {
-  const entry = historyWithAddition.entries[0];
-  const mirrored = entry?.groupChanges?.[0]?.changes[0];
-  if (!entry || !mirrored) throw new Error("Expected membership fixture");
+test("a deleted group without details leaves the others as they are", () => {
+  const { group } = fixtureEntry();
+  const withheld = { ...group, changes: null, grantChanges: null };
   const view = renderSection({
-    history: {
-      ...historyWithAddition,
-      entries: [
-        {
-          ...entry,
-          changes: [
-            mirrored,
-            { ...mirrored, userId: "another-admin", nextRole: "admin" },
-          ],
-        },
+    history: historyWith({
+      groupChanges: [{ ...withheld, groupId: "deleted-group" }, group],
+    }),
+    profileDisplayNamesByUserId: ALICE,
+  });
+  expect(view.getByTitle("deleted-group")).toBeTruthy();
+  expect(
+    view.getAllByText(ORG_MANAGER_LABELS.policyGroupDetailsGone),
+  ).toHaveLength(1);
+  expect(view.getByTitle("support-group")).toBeTruthy();
+  expect(view.getByText(/Alice/)).toBeTruthy();
+  expect(
+    view.queryByText(ORG_MANAGER_LABELS.policyGroupDetailsUnavailable),
+  ).toBeNull();
+});
+
+test("group detail hides exact mirrored changes while retaining other organization changes", () => {
+  const { member } = fixtureEntry();
+  const view = renderSection({
+    history: historyWith({
+      changes: [
+        member,
+        { ...member, userId: "another-admin", nextRole: "admin" },
       ],
-    },
+    }),
     profileDisplayNamesByUserId: new Map([
       ["member-user", "Alice"],
       ["another-admin", "Bob"],

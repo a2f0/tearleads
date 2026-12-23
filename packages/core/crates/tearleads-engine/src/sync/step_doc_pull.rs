@@ -10,6 +10,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
+use super::containers::container_roles::require_signed_name;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
@@ -365,7 +366,14 @@ impl DrainPullPagesStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         stale_attempt: u32,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let (mut frontier, mut sent_cursor) = if self.verify.is_some() {
+        require_signed_name(
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            &self.doc_projection,
+        )?;
+        let (mut frontier, mut sent_cursor) = if let Some(verify) = self.verify.as_mut() {
+            verify.restart();
             (
                 build_raw_pull_frontier(&self.document_id, &self.doc_projection)?,
                 None,

@@ -5,6 +5,7 @@ import {
   QueryDocumentWriterProjectionsRequestSchema,
 } from "../request";
 import {
+  ContainerDeletionProofWireSchema,
   ContainerMetadataDocumentProjectionWireSchema,
   ContainerWriterProjectionBatchFailureSchema,
   DocumentWriterProjectionBatchFailureSchema,
@@ -31,6 +32,8 @@ describeSchema(
   "Batch request for up to 32 container writer projections, optionally including each container's bound metadata document projection.",
   {
     containerIds: "Unique container ids to resolve.",
+    includeDeletionProofs:
+      "Also return the proof of each deletion that the caller, as an organization admin, needs to change a group that the deleted container granted access.",
     includeMetadataDocument:
       "When true, resolves each readable container's verified metadata document projection in the same batch.",
     knownCitations: "Held digests omitted from the response.",
@@ -40,6 +43,14 @@ describeSchema(
 describeSchema(
   ContainerWriterProjectionBatchFailureSchema,
   "Per-container access or consistency failure inside a batched writer-projection response.",
+);
+
+describeSchema(
+  ContainerDeletionProofWireSchema,
+  "The signed `container.delete` event of a deleted container, with the manifest path that it cites and the manifests that link that path to older states. Its organization's policy evidence is in `policyEvidenceByOrganization`.",
+  {
+    path: "The path that the event cites, root first, ending with the deleted container's last manifest.",
+  },
 );
 
 describeSchema(

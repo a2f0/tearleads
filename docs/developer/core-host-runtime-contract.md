@@ -342,7 +342,7 @@ The host executes each effect asynchronously and delivers results back via
   host must sign in interactively.
 - **One-shot sensitive workflow claims (`TakeRemoteWorkflowResult`)**: Remote
   workflows that yield secrets (`secret`, `otpauthUri`, `recoveryCodes`,
-  `deviceToken`, `containerKekBase64`, `metadataDocumentDekBase64`) redact those
+  `deviceToken`) redact those
   fields from broadcast `SyncStatus.last_workflow_result`. Callers MUST supply a
   random `claim_token` nonce (16–256 chars, `[(zeroize) = true]`) on the
   initiating RPC and retrieve the unredacted payload exactly once via
@@ -360,8 +360,7 @@ objects** that originate from or are signed for the REST API. Hosts treat these
 fields as opaque JSON without mutating key names or schema structure:
 
 - **Request fields** (`OpenGroupNameRequest.projection_json`, `metadata_projection_json`,
-  `projection_json`, `pairing_session_handoff_json`, `request_body_json`,
-  `leave_request_json`, `known_current_state_json`): carry both
+  `projection_json`, `pairing_session_handoff_json`): carry both
   `[(require_well_formed) = true]` and `[(zeroize) = true]`.
 - **Workflow result payload** (`data_json` on `TakeRemoteWorkflowResultResponse`
   and `RemoteWorkflowResult`, the `remote_workflow` arm of

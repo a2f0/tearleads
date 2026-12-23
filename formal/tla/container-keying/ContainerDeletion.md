@@ -13,7 +13,7 @@ pairs survive later organization purge.
 | `CheckLiveContainer` | [`loadLiveContainerOrganizations`](../../../packages/api/src/workflows/containers/liveContainerRows.ts) requires a live row |
 | `CommitCreate` | [`insertDocumentRow`](../../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts) and [`storeVerifiedAccessManifestInTransaction`](../../../packages/api/src/access/shared/internal/accessManifestStore.ts) commit the document, its head and its target links (the head's link projection) |
 | `BeginDelete` | `deleteContainer` takes an exclusive manifest-head lock |
-| `CommitDelete` / `RefuseNonemptyDelete` | [`deleteLeafContainerRow`](../../../packages/api/src/workflows/containers/deleteContainer.ts) rejects containers with children or with a document whose current head links them ([`containerHasCurrentDocumentLink`](../../../packages/api/src/access/shared/internal/currentDocumentLinks.ts)) |
+| `CommitDelete` / `RefuseNonemptyDelete` | [`deleteLeafContainerRow`](../../../packages/api/src/workflows/containers/containerDeletion.ts) rejects containers with children or with a document whose current head links them ([`containerHasCurrentDocumentLink`](../../../packages/api/src/access/shared/internal/currentDocumentLinks.ts)) |
 | `PreserveMetadataReservation` | [`teardownContainerMetadataDocument`](../../../packages/api/src/workflows/documents/mutations/purgeDocument.ts) retains the metadata binding |
 | `BeginMetadataCreate` | [`assertCreateCanAdvanceDocumentHead`](../../../packages/api/src/workflows/documents/mutations/shared/documentRows.ts) rejects retired IDs |
 | `CheckMetadataScope` | `assertCreateCanAdvanceDocumentHead` binds metadata to its owning container |

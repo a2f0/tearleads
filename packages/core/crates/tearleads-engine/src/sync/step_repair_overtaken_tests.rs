@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_core::canonical::StringMap;
@@ -17,6 +17,7 @@ use crate::sync_container_query_helpers::{encode_container_query_response, share
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
 use crate::sync_container_test_helpers::SplitMixRng;
 use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
+use crate::sync_transport_tests::json_resp;
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
@@ -176,4 +177,87 @@ fn a_group_may_be_overtaken_after_a_write_that_carries_a_folder() {
     assert_eq!((asked, done.writes.len()), (2, 2), "{:?}", done.result);
     assert_eq!(done.group_reads(), 3, "{:?}", done.result);
     assert_refused("group", done.result, KeyingVerificationCode::Rollback);
+}
+
+/// The folder is read only because Dana has a newer key, which nobody depends on. The group
+/// is another matter: it changes meanwhile, and the server does not say how. So nothing may
+/// be written, also if the folder cannot be read.
+#[test]
+fn a_group_that_is_overtaken_stops_a_repair_for_somebodys_key() {
+    // Which state of the group the server shows if it changes, whether the folder can be read,
+    // and how many keys are sent.
+    for (changes, is_busy, writes) in [
+        (None, false, 1),
+        (None, true, 0),
+        (Some(BEFORE), false, 0),
+        (Some(BEFORE), true, 0),
+        (Some(AFTER), false, 1),
+        (Some(AFTER), true, 1),
+    ] {
+        let mut team = Team::new();
+        let dana = build_device_chain_fixture();
+        pin_fixture_root_identity(&mut team.here.storage, &dana);
+        let devices = read_on_the_page(&dana, true, &mut team.here.storage);
+        let known = team
+            .lane
+            .register_synced_user_chain(&dana.root_sign_pk, &devices);
+        known.unwrap();
+        let recipient = ContainerShareRecipient::User {
+            target: &target_of(&dana),
+            access_level: "read",
+        };
+        let folder = team.folder_shared_with(BEFORE, "ctr-team").current;
+        let rng = &mut SplitMixRng(9);
+        let (folder, _) = share_container_to(rng, &folder, &team.alice, &recipient, SIGNED_AT);
+        let document = team.document_in(&folder);
+
+        let (was_read, was_busy) = (Cell::new(false), Cell::new(!is_busy));
+        let reads = |request: &HttpRequest| {
+            let is_folder = request
+                .url
+                .ends_with("/containers/writer-projections/query");
+            was_read.set(was_read.get() || is_folder);
+            if is_folder && !was_busy.replace(true) {
+                return Some(json_resp(503, &json!({ "error": "busy" })));
+            }
+            policy_answer(&team.served[changes.unwrap_or(BEFORE)], request)
+        };
+        let newer = &team.states[AFTER];
+        let newer_version = i64::try_from(newer.version).unwrap();
+        let meanwhile = |storage: &mut NativeSqliteConnection,
+                         lane: &mut DefaultSyncLaneExecutor| {
+            if changes.is_some() && was_read.take() {
+                advance_principal_policy_checkpoint(
+                    storage,
+                    "group",
+                    TEAM,
+                    ORG,
+                    newer_version,
+                    &newer.state_hash,
+                    SIGNED_AT,
+                )
+                .unwrap();
+                lane.note_trust_commit();
+            }
+        };
+        let lane = &mut team.lane.clone();
+        let storage = &mut team.here.storage;
+        let refuse = |_: &Value| json_resp(403, &json!({ "error": "no" }));
+        let done = repair_document_while(
+            lane,
+            storage,
+            document.clone(),
+            &folder,
+            reads,
+            refuse,
+            meanwhile,
+        );
+        let label = format!("changes: {changes:?}, busy: {is_busy}: {:?}", done.result);
+        assert_eq!(done.group_reads() > 0, changes.is_some(), "{label}");
+        assert_eq!(done.writes.len(), writes, "{label}");
+        assert_eq!(done.result.is_err(), changes.is_some(), "{label}");
+        if changes == Some(AFTER) {
+            assert_eq!(done.cited(), [newer.version], "{label}");
+        }
+    }
 }

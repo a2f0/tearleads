@@ -3,11 +3,7 @@
 //! (`flushPersonalOrgRotation`) parsers and executors.
 
 use serde_json::Value;
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, get_user_device_enrollment,
-};
-use tearleads_core::canonical::{StringMap, device_signer_name};
-use tearleads_core::hash::sha256_bytes;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusalKind;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::key_look_schedule::{
@@ -24,15 +20,14 @@ use tearleads_engine::admin::shared_org_rotation::{
     KeyLookState, SharedOrgRotationOutcome, rotate_stale_shared_org_groups,
 };
 use tearleads_engine::admin::shared_org_rotation_refusals::encode_key_refusals;
-use tearleads_engine::auth::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
+use tearleads_engine::auth::device_management::DeviceMutationActor;
+use tearleads_engine::auth::enrolled_signer::EnrolledSigner;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -50,6 +45,7 @@ use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePo
 #[cfg(test)]
 use crate::remote_tape::req_b64_bytes;
 use crate::sync_effects::StepHttpPort;
+use crate::sync_stored_device::DeviceChangeSigner;
 
 pub(crate) struct VerifyRosterRecipientSpec {
     pub(crate) organization_id: String,
@@ -230,59 +226,32 @@ fn collect_rotation_signer<H: EngineHostCallbacks>(
     let mut user_keys = executor
         .map(|exec| exec.caller_keys().user_secret_keys_by_fingerprint.clone())
         .unwrap_or_default();
-    let enrollment_row = get_user_device_enrollment(storage, api_origin, &spec.user_id)?;
-    if let Some(ref row) = enrollment_row
-        && row.status == DeviceEnrollmentStatus::Enrolled
-    {
-        let secrets = decode_key_epoch_secrets(&row.key_epoch_secrets)?;
-        for secret in &secrets {
-            let pair = derive_user_encryption_key_pair(secret)?;
-            let fp = hex_lower(&sha256_bytes(&pair.public_key));
-            let _ = user_keys.insert(fp, pair.secret_key);
+    match DeviceChangeSigner::pick(storage, api_origin, &spec.user_id, &spec.actor)? {
+        // The limits that leave a device change to the root key do not apply here.
+        DeviceChangeSigner::Enrolled(device, _) => {
+            let signer = EnrolledSigner::from_enrollment(&device.0)?;
+            user_keys.extend(signer.user_secret_keys_by_fingerprint);
+            Ok(ResolvedRotationSigner {
+                signer_device_id: signer.signer_name,
+                device_id: Some(signer.device_id),
+                signing_public_key: signer.signing_public_key,
+                signing_secret_key: signer.signing_secret_key,
+                user_secret_keys_by_fingerprint: user_keys,
+            })
         }
-    }
-    // The device that the caller names, with its key, or the enrolled one.
-    let (named, no_device, no_name) = match &spec.actor {
-        OwnedDeviceActor::Root(root) => {
-            return Ok(ResolvedRotationSigner {
+        DeviceChangeSigner::Offered(DeviceMutationActor::Root(root)) => {
+            Ok(ResolvedRotationSigner {
                 signer_device_id: "root".to_owned(),
                 device_id: None,
                 signing_public_key: root.signing_public_key.clone(),
                 signing_secret_key: root.signing_secret_key.clone(),
                 user_secret_keys_by_fingerprint: user_keys,
-            });
+            })
         }
-        OwnedDeviceActor::EnrolledDevice => (
-            None,
-            "no active enrolled device for personal org rotation",
-            "enrolled device missing valid device signer name",
-        ),
-        OwnedDeviceActor::Device {
-            device_id,
-            signing_secret_key,
-            ..
-        } => (
-            Some((device_id, signing_secret_key)),
-            "explicit device actor does not match active enrolled device",
-            "device actor missing valid device signer name",
-        ),
-    };
-    let row = enrollment_row
-        .filter(|row| {
-            row.status == DeviceEnrollmentStatus::Enrolled
-                && named.is_none_or(|(device_id, _)| row.device_id == *device_id)
-        })
-        .ok_or_else(|| SyncError::protocol(no_device))?;
-    let keys = decode_enrollment_keys(&row)?;
-    let signer_device_id = device_signer_name(&keys.device_id, &row.chain_state_hash)
-        .ok_or_else(|| SyncError::protocol(no_name))?;
-    Ok(ResolvedRotationSigner {
-        signer_device_id,
-        device_id: Some(keys.device_id),
-        signing_public_key: keys.signing_public_key,
-        signing_secret_key: named.map_or(keys.signing_secret_key, |(_, key)| key.clone()),
-        user_secret_keys_by_fingerprint: user_keys,
-    })
+        DeviceChangeSigner::Offered(DeviceMutationActor::Device { .. }) => {
+            Err(OwnDeviceFault::NotEnrolled.into())
+        }
+    }
 }
 
 fn apply_rotation_effects<H: EngineHostCallbacks>(
@@ -330,19 +299,21 @@ fn rotation_answer(status: &str, rotated: &[String], refusals: Option<Vec<Value>
 
 /// `idle` means that no look was due, at no request. `continue` asks for another
 /// run. `refused` is an answer and not an error, so that the security incidents
-/// it recorded are kept. `refusals` names the groups that keep their keys.
+/// it recorded are kept. `refusals` names the groups and folders that keep their keys.
+/// `rotated` can stand alone for folders that are shared with a user by name.
 pub(crate) fn encode_shared_rotation(
     outcome: &SharedOrgRotationOutcome,
 ) -> (Value, Vec<&'static str>) {
     let rotated = &outcome.rotated_group_ids;
+    let has_new_keys = !rotated.is_empty() || !outcome.renewed_folder_ids.is_empty();
     let (status, refusals) = match &outcome.state {
         KeyLookState::Unfinished => ("continue", None),
-        KeyLookState::Finished if rotated.is_empty() => ("none", None),
+        KeyLookState::Finished if !has_new_keys => ("none", None),
         KeyLookState::Finished => ("rotated", None),
         KeyLookState::Refused(refusals) => ("refused", Some(encode_key_refusals(refusals))),
     };
     let data = rotation_answer(status, rotated, refusals);
-    let slices = if !rotated.is_empty() {
+    let slices = if has_new_keys {
         vec!["org-manager", "explorer", "system-monitor"]
     } else if outcome.refused_now {
         vec!["system-monitor"]

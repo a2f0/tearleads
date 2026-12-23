@@ -21,7 +21,7 @@ export function LiveSyncHarness({
 
 export function makeLiveSyncFixture(options?: {
   /** What the engine stored for this install's device, if it has one. */
-  readonly deviceStatus?: "enrolled" | "removed";
+  readonly deviceStatus?: "enrolled" | "pending" | "removed";
   readonly failFirstStart?: boolean;
   readonly startRetryBaseDelayMs?: number;
 }) {

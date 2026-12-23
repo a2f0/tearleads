@@ -18,6 +18,7 @@ pub struct UserIdentityReadStep {
     signing_key_fingerprint: Option<String>,
     encapsulation_key_fingerprint: Option<String>,
     bundle_fingerprint: Option<String>,
+    signed_bundle_fingerprint: Option<String>,
     requested: bool,
 }
 
@@ -37,6 +38,7 @@ impl UserIdentityReadStep {
                 .encapsulation_key_fingerprint
                 .map(str::to_owned),
             bundle_fingerprint: expected.bundle_fingerprint.map(str::to_owned),
+            signed_bundle_fingerprint: expected.signed_bundle_fingerprint.map(str::to_owned),
             requested: false,
         }
     }
@@ -69,6 +71,7 @@ impl VerifiedReadStep for UserIdentityReadStep {
                 signing_key_fingerprint: self.signing_key_fingerprint.as_deref(),
                 encapsulation_key_fingerprint: self.encapsulation_key_fingerprint.as_deref(),
                 bundle_fingerprint: self.bundle_fingerprint.as_deref(),
+                signed_bundle_fingerprint: self.signed_bundle_fingerprint.as_deref(),
             },
         )?;
         Ok(VerifiedReadProgress::Done(

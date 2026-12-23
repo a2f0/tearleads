@@ -140,7 +140,6 @@ mod executor_peer_warmup;
 #[cfg(test)]
 mod executor_policy_detach_tests;
 mod executor_principal_signers;
-pub(crate) use executor_principal_signers::collect_projection_group_refs;
 mod executor_principals;
 #[cfg(test)]
 mod executor_recovery_tests;
@@ -155,7 +154,6 @@ pub mod false_deletions;
 pub mod folder_group_keys;
 pub mod folder_key_currency;
 mod group_owners;
-pub(crate) use group_owners::check_stored_group_owners;
 #[cfg(test)]
 mod group_owners_tests;
 #[cfg(test)]
@@ -163,8 +161,6 @@ mod half_read_name_tests;
 mod held_people;
 #[cfg(test)]
 mod held_people_fixtures;
-#[cfg(test)]
-mod held_people_tests;
 pub mod held_placements;
 mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
@@ -185,8 +181,6 @@ mod invented_signer_tests;
 #[cfg(test)]
 mod listed_epoch_tests;
 mod listing_reads;
-#[cfg(test)]
-mod listing_reads_tests;
 /// Cryptographically verified local-only root and system container reconciliation.
 pub mod local_root_reconcile;
 mod local_root_reconcile_fold;
@@ -212,6 +206,7 @@ mod origin;
 mod outdated_folder_replay_tests;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
+mod people_with_newer_keys;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
 pub mod principal_sync;
 mod principal_sync_fetch;
@@ -232,6 +227,9 @@ pub mod projections_wire;
 pub mod purge;
 mod purge_claim;
 pub(crate) use purge_claim::fetch_and_commit_claim;
+mod refused_folder;
+#[cfg(test)]
+pub(crate) use refused_folder::explain_refused_folder;
 mod purge_path;
 /// Checks that a document is still where the user chose to delete it.
 pub mod purge_placement;
@@ -391,8 +389,10 @@ mod step_recipient_refresh_user_tests;
 mod step_refused_group_removal_tests;
 mod step_repair;
 mod step_repair_carried;
+mod step_repair_inspect;
 #[cfg(test)]
 mod step_repair_overtaken_tests;
+mod step_repair_people;
 mod step_repair_post;
 #[cfg(test)]
 mod step_repair_stale_tests;
@@ -430,7 +430,7 @@ use tearleads_core::canonical::canonicalize_json;
 use tearleads_core::keying::KeyingRefusal;
 use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
-pub use self::error::SyncError;
+pub use self::error::{OwnDeviceFault, SyncError};
 mod primitives;
 /// Refused folder moves: what wakes them, and what makes them out of date.
 pub mod refused_moves;
@@ -441,6 +441,9 @@ pub use self::executor_doc_pull::{
     RecordWriter, derive_record_peer_id, draw_new_row_salt, new_record_writer,
     resolve_record_writer,
 };
+#[cfg(test)]
+pub(crate) use self::executor_keys::persist_verified_container_path_checkpoints;
+pub(crate) use self::executor_peer_collect::collect_missing_projection_signer_users;
 pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;

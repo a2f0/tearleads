@@ -35,7 +35,7 @@ use crate::commands_remote_containers_parse::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
-use crate::sync_stored_device::{EnrolledDevice, StoredDevice, read_stored_device};
+use crate::sync_stored_device::{EnrolledDevice, own_device};
 
 pub(crate) enum SyncAuthorInputCore {
     Explicit(ContainerMutationAuthor),
@@ -288,18 +288,11 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
     }
     let cfg = runtime.engine.config().clone();
     let mut storage = HostStoragePort::new(host);
-    let enrolled = match read_stored_device(&mut storage, &cfg)? {
-        StoredDevice::Enrolled(device) => Some(*device),
-        // Until a device is enrolled here, the page signs with its own key.
-        StoredDevice::Absent | StoredDevice::Pending => None,
-        StoredDevice::Removed => {
-            runtime.executor = None;
-            return Err((
-                "device_removed",
-                "this device was removed from the account".to_owned(),
-            ));
-        }
-    };
+    // Until a device is enrolled here, the page signs with its own key.
+    let enrolled = own_device(&mut storage, &cfg.api_origin, &cfg.user_id).map_err(|fault| {
+        runtime.stop_for(&fault);
+        (fault.code(), fault.to_string())
+    })?;
     let root_pin = get_trusted_user_identity_pin(&mut storage, &cfg.api_origin, &cfg.user_id)
         .map_err(crate::cmd_errors::repo_err)?;
 
@@ -399,7 +392,7 @@ pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
 /// encryption target, and device signer identity from SQLite after a device
 /// chain mutation (pairing, removal, key-epoch rotation, or cold recovery).
 ///
-/// If this device was removed itself, the executor goes, with the keys it holds:
+/// If this install may not act any more, the executor goes, with the keys it holds:
 /// live sync would sign with them until the page reacts.
 pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
     host: &H,
@@ -407,14 +400,14 @@ pub(crate) fn refresh_live_executor_enrollment_keys<H: EngineHostCallbacks>(
 ) {
     let cfg = runtime.engine.config().clone();
     let mut storage = HostStoragePort::new(host);
-    let (row, keys) = match read_stored_device(&mut storage, &cfg) {
-        Ok(StoredDevice::Enrolled(device)) => *device,
-        Ok(StoredDevice::Removed) => {
-            runtime.executor = None;
+    let (row, keys) = match own_device(&mut storage, &cfg.api_origin, &cfg.user_id) {
+        Ok(Some(device)) => device,
+        // There are no newer keys to take over.
+        Ok(None) => return,
+        Err(fault) => {
+            runtime.stop_for(&fault);
             return;
         }
-        // There are no newer keys to take over.
-        Ok(StoredDevice::Absent | StoredDevice::Pending) | Err(_) => return,
     };
     let Some(executor) = runtime.executor.as_mut() else {
         return;

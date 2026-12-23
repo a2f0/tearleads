@@ -27,10 +27,18 @@ export interface EngineDocumentSessionAttachmentInput
 export interface EngineDocumentSessionRow {
   readonly id: string;
   readonly fields: Readonly<Record<string, string>>;
+  /** What the writing device said. The peers and signed intervals prove it. */
   readonly createdBy: string | null;
   readonly createdAt: string | null;
+  /** The Loro peer that created the row, in decimal. */
+  readonly createdByPeer: string | null;
+  /** What the writing device said, like `createdBy`. */
   readonly updatedBy: string | null;
   readonly updatedAt: string | null;
+  /** The Loro peer that last changed the row, in decimal. */
+  readonly updatedByPeer: string | null;
+  /** The Loro peer that last wrote each cell, by its key in `fields`. */
+  readonly fieldEditors: Readonly<Record<string, string>>;
 }
 
 export interface EngineDocumentValidationIssue {

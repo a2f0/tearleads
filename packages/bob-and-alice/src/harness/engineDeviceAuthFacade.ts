@@ -373,7 +373,7 @@ export function createEngineDevicesFacade(
     },
     async remove(deviceId) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
-      const outcome = await removeEngineDevice(engine, shell, deviceId, origin);
+      const outcome = await removeEngineDevice(engine, shell, deviceId);
       if (outcome.status === "removed" && !outcome.thisInstall) {
         await syncLiveEngineCredentials(engine, shell, origin);
       }
@@ -381,17 +381,11 @@ export function createEngineDevicesFacade(
     },
     async rename(deviceId, label) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
-      return renameEngineDevice(engine, shell, deviceId, label, origin);
+      return renameEngineDevice(engine, shell, deviceId, label);
     },
     async updateDescriptor(deviceId, descriptor) {
       await ensureAuthenticatedEngineSyncSession(engine, origin, shell);
-      return updateEngineDeviceDescriptor(
-        engine,
-        shell,
-        deviceId,
-        descriptor,
-        origin,
-      );
+      return updateEngineDeviceDescriptor(engine, shell, deviceId, descriptor);
     },
   };
 }

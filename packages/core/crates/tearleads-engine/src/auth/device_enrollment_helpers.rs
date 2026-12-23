@@ -170,12 +170,16 @@ pub(super) fn scrub_removed_enrollment<S: StoragePort + ?Sized>(
     Ok(save_user_device_enrollment(storage, &removed, false)?)
 }
 
+/// Stores the keys of the device that is about to be enrolled. The row of one that
+/// takes the place of a removed device names the newest state of the chain, which
+/// tells it from a first enrollment: that one starts without a state.
 pub(super) fn prepare_pending_enrollment<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
     rng: &mut R,
     api_origin: &str,
     user_id: &str,
     existing: Option<&UserDeviceEnrollment>,
+    newest: &UserDeviceChainCheckpoint,
     now_iso: &str,
 ) -> Result<(GeneratedDeviceKeys, bool), SyncError> {
     match existing {
@@ -190,8 +194,8 @@ pub(super) fn prepare_pending_enrollment<S: StoragePort + ?Sized, R: RngPort + ?
                 DeviceEnrollmentStatus::Pending,
                 &fresh,
                 &[],
-                row.chain_version,
-                &row.chain_state_hash,
+                newest.version,
+                &newest.state_hash,
                 now_iso,
             )?;
             let _ = save_user_device_enrollment(storage, &pending, true)?;

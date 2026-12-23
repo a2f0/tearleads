@@ -13,7 +13,6 @@ export {
   dispatchEngineLoginWorkflow,
   type EngineLoginKeyResolution,
   ensureRootLoginDeviceEnrolled,
-  renewSessionViaEngine,
   resolveEngineLoginKey,
 } from "./auth/engineAuthLoginHelpers";
 export {
@@ -33,7 +32,6 @@ export {
 export {
   extractApprovedRootIdentity,
   parseEngineDeviceDescriptor,
-  resolveMutationActor,
   resolveRootPublicKeys,
 } from "./auth/engineDeviceIdentityHelpers";
 export {
@@ -84,6 +82,7 @@ export {
   runRustEngineSeedPhraseRecovery,
   startEngineDevicePairing,
 } from "./auth/enginePairingAndDevices";
+export { renewSessionViaEngine } from "./auth/engineRenewalSignIn";
 export { bindEngineSessionRenewal } from "./auth/engineSessionRenewal";
 export { bindEngineSessionRoot } from "./auth/engineSessionRoot";
 export {
@@ -142,6 +141,7 @@ export {
   parseEngineAccessLevel,
   parseSyncRefusalCode,
 } from "./documents/engineDocumentQueryMappers";
+export { mapEngineDocumentRow } from "./documents/engineDocumentRow";
 export {
   type EngineDocumentCloseMode,
   type EngineDocumentSessionEffect,
@@ -288,6 +288,7 @@ export {
 export { commitEngineGroupContainerGrant } from "./org/engineGroupGrantCommit";
 export {
   cacheEngineCustomGroupName,
+  engineGroupNameRetryDelay,
   hydrateEngineCustomGroupNames,
 } from "./org/engineGroupNameHydration";
 export { listEngineLocalOrganizations } from "./org/engineLocalOrganizations";

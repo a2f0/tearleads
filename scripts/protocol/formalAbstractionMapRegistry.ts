@@ -13,6 +13,7 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/tla/container-keying/ContainerDepth.md": 1,
     "formal/tla/container-keying/ContainerGrantScope.md": 1,
     "formal/tla/container-keying/ContainerTombstoneRecovery.md": 1,
+    "formal/tla/container-keying/DirectGrantKeyCurrency.md": 1,
     "formal/tla/container-keying/GroupGrantRevocation.md": 1,
     "formal/tla/container-keying/InaccessibleIntermediateRepair.md": 1,
     "formal/tla/container-keying/KeyringReachability.md": 1,

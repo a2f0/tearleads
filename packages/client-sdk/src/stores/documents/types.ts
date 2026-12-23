@@ -154,6 +154,11 @@ export interface DocumentSnapshot {
   title: string;
   syncing: boolean;
   /**
+   * Whether this device has changes of the document that the server does not
+   * have yet; absent before the store is ready.
+   */
+  readonly hasPendingLocalWrites?: boolean | undefined;
+  /**
    * Another view relinked a local record onto this document while this view
    * had it open. The view keeps its own record, read-only, until it reopens.
    */

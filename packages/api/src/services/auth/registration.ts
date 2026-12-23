@@ -1,9 +1,4 @@
-import {
-  bytesToHex,
-  CHALLENGE_TTL_SECONDS,
-  generateChallenge,
-  toFingerprint,
-} from "@tearleads/crypto";
+import { toFingerprint } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import type { RegistrationRequest } from "@tearleads/validators/request";
 import type { RegistrationResponse } from "@tearleads/validators/response";
@@ -14,6 +9,7 @@ import {
   RegistrationError,
   runRegistrationWorkflow,
 } from "../../workflows/auth/registration";
+import { issueSignInChallenge } from "../../workflows/auth/signInChallenge";
 import { toOrganizationProvisioningResponse } from "../../workflows/organizations/provisionOrganizationResponse";
 import type { ApiServiceRuntime } from "../runtime";
 
@@ -22,20 +18,6 @@ export {
   LegalTermsOutdatedError,
   RegistrationError,
 };
-
-async function issueRegistrationChallenge(
-  runtime: ApiServiceRuntime,
-  fingerprint: string,
-) {
-  const challengeBytes = generateChallenge();
-  const challengeHex = bytesToHex(challengeBytes);
-  await runtime.keyValueStore.set(
-    `challenge:${fingerprint}`,
-    challengeHex,
-    CHALLENGE_TTL_SECONDS,
-  );
-  return challengeHex;
-}
 
 export async function registerUser(
   runtime: ApiServiceRuntime,
@@ -61,7 +43,11 @@ export async function registerUser(
     ip: options.sourceIpAddress ?? null,
     signingKeyBytes,
   });
-  const challengeHex = await issueRegistrationChallenge(runtime, fingerprint);
+  const challengeHex = await issueSignInChallenge(
+    runtime.keyValueStore,
+    fingerprint,
+    result.enrolledDeviceId,
+  );
 
   await runtime.eventPublisher.publish({
     type: "user_registered",

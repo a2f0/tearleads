@@ -22,9 +22,8 @@ const STORED: EngineSliceView<"document-session"> = {
   status: "ready",
 };
 
-/** What the page shows of a document whose store could not open it. */
-function shown(typed: Partial<DocumentSnapshot>) {
-  const unopened: DocumentSnapshot = {
+function unopened(typed: Partial<DocumentSnapshot>): DocumentSnapshot {
+  return {
     attachmentStatusBySlotId: {},
     attachmentStorageKeyBySlotId: {},
     attachments: [],
@@ -44,8 +43,12 @@ function shown(typed: Partial<DocumentSnapshot>) {
     title: "",
     ...typed,
   };
+}
+
+/** What the page shows of a document whose store could not open it. */
+function shown(typed: Partial<DocumentSnapshot>) {
   const { structuredFields, text } = applyDocumentSessionEngineSlice(
-    unopened,
+    unopened(typed),
     STORED,
   );
   return { structuredFields, text };
@@ -77,4 +80,28 @@ test("what was cleared before the document opened stays cleared", () => {
     structuredFields: { name: "Ada" },
     text: "",
   });
+});
+
+test("a document that is not open yet shows when and by whom its rows were written", () => {
+  const row = {
+    createdAt: "2026-01-01T00:00:00.000Z",
+    createdBy: "user-ada",
+    createdByPeer: "7",
+    fieldEditors: { city: "9", label: "7" },
+    fields: { city: "Bern", label: "Home" },
+    id: "home",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    updatedBy: "user-ben",
+    updatedByPeer: "9",
+  };
+  const { document } = STORED.state;
+  if (!document) throw new Error("the slice holds no document");
+  const stored = {
+    ...STORED,
+    state: { ...STORED.state, document: { ...document, rows: [row] } },
+  };
+
+  expect(applyDocumentSessionEngineSlice(unopened({}), stored).rows).toEqual([
+    row,
+  ]);
 });

@@ -4,6 +4,7 @@ import {
   type EngineSliceParamsMap,
   type EngineSliceView,
 } from "@tearleads/client-sdk";
+import { mapEngineDocumentRow } from "@tearleads/client-sdk/engine-workflows";
 import { useMemo } from "react";
 import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 
@@ -94,17 +95,7 @@ export function applyDocumentSessionEngineSlice(
     })),
     documentKind,
     ready: true,
-    rows: doc.rows.map((row) => ({
-      createdAt: "",
-      createdBy: "",
-      createdByPeer: null,
-      fieldEditors: {},
-      fields: { ...row.fields },
-      id: row.id,
-      updatedAt: "",
-      updatedBy: "",
-      updatedByPeer: null,
-    })),
+    rows: doc.rows.map(mapEngineDocumentRow),
     structuredFields,
     text,
     title,

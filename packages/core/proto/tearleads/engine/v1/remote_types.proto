@@ -160,7 +160,7 @@ message RemoteGroupCommit {
 }
 
 message RemoteOrgWorkflowRequest {
-  reserved 1, 28 to 46, 56, 57, 65 to 67, 77, 78;
+  reserved 1, 14 to 16, 24, 28 to 46, 53, 54, 56 to 58, 65 to 67, 77, 78;
   reserved "params_json", "journal", "request_json", "name", "payload_ciphertext", "initial_projection";
   reserved "member_targets", "initial_grants", "external_authority_head", "organization_policy_json";
   reserved "current", "target_member", "target_encryption", "signer_encryption_secret_key";
@@ -168,7 +168,8 @@ message RemoteOrgWorkflowRequest {
   reserved "container_id", "retirement_pin", "current_member_envelopes";
   reserved "expected_encapsulation_public_key", "caller_keys";
   reserved "external_authority_json", "authority_group_id", "authority_state_hash";
-  reserved "expected_references";
+  reserved "expected_references", "root_container_id", "request_body_json", "creation_intent";
+  reserved "leave_request_json", "grant", "known_current_state_json", "stage_id";
   RemoteOrgWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -183,15 +184,9 @@ message RemoteOrgWorkflowRequest {
   optional PolicyJournalScope scope = 10;
   optional bytes signing_public_key = 11;
   optional string read_model_cursor = 12 [(tearleads.core.v1.require_well_formed) = true];
-  // `createOrganization` / `provisionOrganization` fields.
+  // `provisionOrganization` creates an organization; `createOrganization` only
+  // finishes a replacement or a store restore, with `finalize_replacement`.
   bool finalize_replacement = 13;
-  optional string root_container_id = 14 [(tearleads.core.v1.require_well_formed) = true];
-  // Opaque signed HTTP JSON request body for `createOrganization` (zeroized on drop).
-  optional string request_body_json = 15 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
-  optional string creation_intent = 16 [(tearleads.core.v1.require_well_formed) = true];
   optional string replaces_organization_id = 17 [(tearleads.core.v1.require_well_formed) = true];
   bool native_subscription_restore = 18;
   optional bytes replacement_signer_public_key = 19;
@@ -200,11 +195,6 @@ message RemoteOrgWorkflowRequest {
   repeated RemoteProvisionedSystemContainer system_containers = 22;
   // `leaveOrganization` / `updateOrganizationMembership` fields.
   bool withdraw = 23;
-  // Opaque pre-signed HTTP JSON request body for `leaveOrganization` (zeroized on drop).
-  optional string leave_request_json = 24 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
   optional RemotePrincipalHeadRef members_head = 25;
   // The root key, which the page holds. `leaveOrganization` takes `actor`
   // instead where the enrolled device signs with the key that the engine holds.
@@ -220,14 +210,7 @@ message RemoteOrgWorkflowRequest {
   optional string principal_type = 50 [(tearleads.core.v1.require_well_formed) = true];
   optional string principal_id = 51 [(tearleads.core.v1.require_well_formed) = true];
   optional string pinned_state_hash = 52 [(tearleads.core.v1.require_well_formed) = true];
-  optional string grant = 53 [(tearleads.core.v1.require_well_formed) = true];
-  // Opaque server policy state JSON object for `loadPolicyHistory` (zeroized on drop).
-  optional string known_current_state_json = 54 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
   repeated RemotePolicyHistorySigner policy_signers = 55;
-  optional string stage_id = 58 [(tearleads.core.v1.require_well_formed) = true];
   IdentityPinProvenance provenance = 59;
   optional string expected_signing_key_fingerprint = 60 [(tearleads.core.v1.require_well_formed) = true];
   optional string expected_encapsulation_key_fingerprint = 61 [(tearleads.core.v1.require_well_formed) = true];

@@ -13,8 +13,8 @@ import {
 import { useDocument } from "./DocumentsProvider";
 import {
   type AttributionReadContext,
+  type AttributionReadInput,
   useAttributionRead,
-  useAttributionRequest,
 } from "./useAttributionRead";
 
 /** A document's per-upload attribution: each range names one upload. */
@@ -202,13 +202,10 @@ async function readOnFrom(
  * A document's per-upload attribution ranges, for hosts without a
  * DocumentProvider. See `useDocumentAttributionRanges`.
  */
-export function useAttributionRangesForDocument(input: {
-  documentId: string | null;
-  syncing: boolean;
-  enabled: boolean;
-}): DocumentAttributionRanges | null {
+export function useAttributionRangesForDocument(
+  input: AttributionReadInput,
+): DocumentAttributionRanges | null {
   const { containerContents } = useTearleads();
-  const request = useAttributionRequest(input);
   const load = useCallback(
     (
       { documentId }: AttributionReadRequest,
@@ -223,7 +220,7 @@ export function useAttributionRangesForDocument(input: {
       }),
     [containerContents],
   );
-  const state = useAttributionRead(request, load);
+  const { request, state } = useAttributionRead(input, load);
   // Nothing to read (offline, unsynced, unauthenticated): no ranges.
   if (request === null) return NO_RANGES;
   // A range never changes once read: an operation's first upload stays its
@@ -244,14 +241,14 @@ export function useAttributionRangesForDocument(input: {
  * that upload. Null until the first read for this document and session
  * settles, so a reader can wait for it rather than show what the ranges
  * would change. Empty when attribution is unavailable (offline, unsynced,
- * unauthenticated, too many to read, or failed). Asked for again after each
- * completed sync, like the compact segments, keeping what is held until the
- * new read is ready and reading every page again only when something was
- * uploaded.
+ * unauthenticated, too many to read, or failed). Asked for again when a sync
+ * or an upload brings another version, like the compact segments, keeping what
+ * is held until the new read is ready and reading every page again only when
+ * something was uploaded.
  */
 export function useDocumentAttributionRanges(
   enabled: boolean,
 ): DocumentAttributionRanges | null {
-  const { documentId, syncing } = useDocument();
-  return useAttributionRangesForDocument({ documentId, syncing, enabled });
+  const { serverCopy } = useDocument();
+  return useAttributionRangesForDocument({ enabled, serverCopy });
 }

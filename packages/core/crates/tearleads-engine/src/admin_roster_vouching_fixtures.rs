@@ -69,9 +69,9 @@ pub(crate) struct RosterUser {
 
 /// The database and the server's chain behind a [`RosterUser`]'s device.
 pub(crate) struct RosterDevice {
-    _dir: TempTestDir,
+    pub(crate) _dir: TempTestDir,
     pub(crate) db: NativeSqliteConnection,
-    chain: StatefulDeviceChainHttp,
+    pub(crate) chain: StatefulDeviceChainHttp,
 }
 
 fn authed_session(user_id: &str, token: &str, issued_at_ms: u64) -> SessionContext {
@@ -83,7 +83,7 @@ fn authed_session(user_id: &str, token: &str, issued_at_ms: u64) -> SessionConte
     }
 }
 
-fn authed_chain_client<'a>(
+pub(crate) fn authed_chain_client<'a>(
     http: &'a mut StatefulDeviceChainHttp,
     clock: &'a FixedClock,
     user_id: &str,
@@ -213,11 +213,7 @@ impl RosterUser {
             self.user_id,
             &self.root.signing_public_key,
             &self.root.recovery_public_key,
-            DeviceMutationActor::Device {
-                device_id: &keys.device_id,
-                signing_secret_key: &keys.signing_secret_key,
-                encapsulation_secret_key: &keys.encapsulation_secret_key,
-            },
+            DeviceMutationActor::device(&keys, None),
             NOW_ISO,
         )
         .unwrap();

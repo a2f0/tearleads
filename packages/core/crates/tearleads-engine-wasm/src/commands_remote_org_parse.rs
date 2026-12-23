@@ -3,6 +3,7 @@
 //! `updateOrgProfile`, `updateRosterEntry`,
 //! `setRosterTwoFactorRequired`, `loadPolicyHistory`, `importVerifiedUser`).
 
+#[cfg(test)]
 use serde_json::Value;
 #[cfg(test)]
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
@@ -32,7 +33,6 @@ use crate::remote_tape::req_b64_bytes;
 
 pub(crate) enum LeaveOrgPayload {
     Withdraw,
-    PreSigned(Value),
     Sign {
         members_head: OrganizationLeaveMembersHead,
         signer: OwnedPrincipalSigner,
@@ -140,6 +140,7 @@ fn parse_import_verified_user(params: &Value) -> Result<OrgWorkflowSpec, (&'stat
         )
     })?;
     Ok(OrgWorkflowSpec::ImportVerifiedUser {
+        organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
         user_id: req_str(params, "userId")?.to_owned(),
         provenance,
         expected_signing_key_fingerprint: opt_str(params, "expectedSigningKeyFingerprint")?
@@ -156,25 +157,37 @@ fn parse_import_verified_user(params: &Value) -> Result<OrgWorkflowSpec, (&'stat
     })
 }
 
-#[cfg(test)]
-#[inline(never)]
-fn parse_provision_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let native_subscription_restore = opt_bool(params, "nativeSubscriptionRestore", false)?;
-    #[cfg(not(feature = "billing"))]
-    if native_subscription_restore {
-        return Err((
-            "invalid_params",
-            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
-        ));
-    }
-    let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
-    #[cfg(feature = "billing")]
-    if native_subscription_restore && replaces_organization_id.is_some() {
+#[cfg(all(test, feature = "billing"))]
+fn parse_native_restore(params: &Value) -> Result<bool, (&'static str, String)> {
+    let restores = opt_bool(params, "nativeSubscriptionRestore", false)?;
+    if restores && opt_str(params, "replacesOrganizationId")?.is_some() {
         return Err((
             "invalid_params",
             "nativeSubscriptionRestore cannot be combined with replacesOrganizationId".to_owned(),
         ));
     }
+    Ok(restores)
+}
+
+#[cfg(all(test, not(feature = "billing")))]
+fn refuse_native_restore(params: &Value) -> Result<(), (&'static str, String)> {
+    if opt_bool(params, "nativeSubscriptionRestore", false)? {
+        return Err((
+            "invalid_params",
+            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[inline(never)]
+fn parse_provision_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    #[cfg(not(feature = "billing"))]
+    refuse_native_restore(params)?;
+    #[cfg(feature = "billing")]
+    let native_subscription_restore = parse_native_restore(params)?;
+    let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
     Ok(OrgWorkflowSpec::ProvisionOrganization {
         user_id: req_str(params, "userId")?.to_owned(),
         organization_profile_name: opt_str(params, "organizationProfileName")?.map(str::to_owned),
@@ -189,24 +202,22 @@ fn parse_provision_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str,
 #[cfg(test)]
 #[inline(never)]
 fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let finalize_replacement = opt_bool(params, "finalizeReplacement", false)?;
-    let native_subscription_restore = opt_bool(params, "nativeSubscriptionRestore", false)?;
+    if !opt_bool(params, "finalizeReplacement", false)? {
+        return Err((
+            "invalid_params",
+            "createOrganization requires 'finalizeReplacement'".to_owned(),
+        ));
+    }
     #[cfg(not(feature = "billing"))]
-    if native_subscription_restore {
-        return Err((
-            "invalid_params",
-            "nativeSubscriptionRestore is unavailable in this build".to_owned(),
-        ));
-    }
-    let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
+    refuse_native_restore(params)?;
     #[cfg(feature = "billing")]
-    if native_subscription_restore && replaces_organization_id.is_some() {
-        return Err((
-            "invalid_params",
-            "nativeSubscriptionRestore cannot be combined with replacesOrganizationId".to_owned(),
-        ));
+    if parse_native_restore(params)? {
+        return Ok(OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
+            user_id: req_str(params, "userId")?.to_owned(),
+            organization_id: req_str(params, "organizationId")?.to_owned(),
+        });
     }
-    let replacement_signer_public_key = if params
+    let signer_public_key = if params
         .get("replacementSignerPublicKeyBase64")
         .is_some_and(|v| !v.is_null())
     {
@@ -214,36 +225,16 @@ fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, St
     } else {
         None
     };
-    if finalize_replacement {
-        #[cfg(feature = "billing")]
-        if native_subscription_restore {
-            return Ok(OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
-                user_id: req_str(params, "userId")?.to_owned(),
-                organization_id: req_str(params, "organizationId")?.to_owned(),
-            });
-        }
-        let replaced = replaces_organization_id.ok_or_else(|| {
-            (
-                "invalid_params",
-                "finalizeReplacement requires 'replacesOrganizationId'".to_owned(),
-            )
-        })?;
-        return Ok(OrgWorkflowSpec::FinalizeOrganizationReplacement {
-            replaces_organization_id: replaced,
-            user_id: req_str(params, "userId")?.to_owned(),
-            signer_public_key: replacement_signer_public_key,
-        });
-    }
-    Ok(OrgWorkflowSpec::CreateOrganization {
+    let replaced = opt_str(params, "replacesOrganizationId")?.ok_or_else(|| {
+        (
+            "invalid_params",
+            "finalizeReplacement requires 'replacesOrganizationId'".to_owned(),
+        )
+    })?;
+    Ok(OrgWorkflowSpec::FinalizeOrganizationReplacement {
+        replaces_organization_id: replaced.to_owned(),
         user_id: req_str(params, "userId")?.to_owned(),
-        organization_id: req_str(params, "organizationId")?.to_owned(),
-        root_container_id: req_str(params, "rootContainerId")?.to_owned(),
-        request_body: req_obj_field(params, "requestBody")?.clone(),
-        creation_intent: opt_str(params, "creationIntent")?.map(str::to_owned),
-        replaces_organization_id,
-        #[cfg(feature = "billing")]
-        native_subscription_restore,
-        replacement_signer_public_key,
+        signer_public_key,
     })
 }
 
@@ -253,8 +244,6 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
     let organization_id = req_str(params, "organizationId")?.to_owned();
     let payload = if opt_bool(params, "withdraw", false)? {
         LeaveOrgPayload::Withdraw
-    } else if let Some(req_val) = params.get("leaveRequest").filter(|v| v.is_object()) {
-        LeaveOrgPayload::PreSigned(req_val.clone())
     } else {
         let mh = req_obj_field(params, "membersHead")?;
         let members_head = OrganizationLeaveMembersHead {
@@ -367,12 +356,6 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
         principal_type: req_str(params, "principalType")?.to_owned(),
         principal_id: req_str(params, "principalId")?.to_owned(),
         pinned_state_hash: opt_str(params, "pinnedStateHash")?.map(str::to_owned),
-        grant: opt_str(params, "grant")?.map(str::to_owned),
-        known_current_state: params
-            .get("knownCurrentState")
-            .filter(|v| v.is_object())
-            .cloned(),
         signers,
-        stage_id: opt_str(params, "stageId")?.map(str::to_owned),
     })
 }

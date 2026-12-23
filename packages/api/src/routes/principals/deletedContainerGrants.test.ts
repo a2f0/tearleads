@@ -1,53 +1,13 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
-import { grantContainerThroughReadGroup } from "../../../test/helpers/containerGroupGrant";
-import { createChildContainerFixture } from "../../../test/helpers/keyingWriterProjectionChild";
-import {
-  accessManifestFromContainerResponse,
-  bootstrapRoot,
-  kekStateFromContainerResponse,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+import { grantedChild } from "../../../test/helpers/grantedChildContainer";
 import { deleteGroupRequest } from "../../../test/helpers/organizationGroup";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
 import {
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { signGroupSuccessor } from "../../../test/helpers/rotatedReadGroupGrant";
 import { getCurrentAccessManifestHeads } from "../../access/read/accessManifestStore";
-import { routeApp } from "../../routeApp";
-
-async function grantedChild() {
-  const owner = createTestUser();
-  await registerAndAuthenticateUsers(owner);
-  const organizationId = await getDefaultOrganizationId(owner.userId);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainerFixture({
-    parent: { bundle: root.bundle, kekState: root.kekState },
-    signer: owner,
-  });
-  const containerId = child.response.containerId;
-  const { groupId } = await grantContainerThroughReadGroup({
-    actor: owner,
-    container: {
-      bundle: await accessManifestFromContainerResponse(child.response),
-      kekState: await kekStateFromContainerResponse(child.response),
-      plaintextKek: child.plaintextKek,
-    },
-    parentKekState: root.kekState,
-    parentPath: [root.bundle],
-  });
-  const remove = async () => {
-    const response = await routeApp.request(`/containers/${containerId}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${owner.token}` },
-    });
-    expect(response.status, await response.clone().text()).toBe(200);
-  };
-  return { owner, organizationId, containerId, groupId, remove };
-}
 
 test.each(["retain", "drop"] as const)(
   "a group can rotate and %s its signed grant after container deletion",

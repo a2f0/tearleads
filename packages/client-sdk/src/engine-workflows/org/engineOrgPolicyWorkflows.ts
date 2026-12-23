@@ -19,7 +19,7 @@ import {
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import {
-  DeviceRemovedError,
+  OwnDeviceError,
   policyJournalScopeOf,
   resolveEngineOrgSigner,
   resolveRootOrgSigner,
@@ -63,7 +63,7 @@ async function resolvePolicyJournalContexts(
     userId,
   }).catch((error: unknown) => {
     // It sends nothing more, but can still drop what the root key left.
-    if (purpose === "inspect" && error instanceof DeviceRemovedError) {
+    if (purpose === "inspect" && error instanceof OwnDeviceError) {
       return null;
     }
     throw error;

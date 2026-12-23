@@ -14,6 +14,7 @@ function renderWithReplaceableEngine(
 ) {
   const fixture = makeLiveSyncFixture(options);
   const listeners = new Set<() => void>();
+  const recordListeners = new Set<() => void>();
   const { engineClient } = fixture.baseInput;
   if (!engineClient) throw new Error("the fixture has no engine");
   const device = { lostReads: 0, status: options?.deviceStatus };
@@ -35,6 +36,16 @@ function renderWithReplaceableEngine(
     engineClient: {
       ...engineClient,
       dispatch,
+      getSnapshot: ((slice) => ({
+        ...engineClient.getSnapshot(slice),
+        status: "ready",
+      })) as typeof engineClient.getSnapshot,
+      subscribe: (_: string, listener: () => void) => {
+        recordListeners.add(listener);
+        return () => {
+          recordListeners.delete(listener);
+        };
+      },
       onEngineRestart: (listener: () => void) => {
         listeners.add(listener);
         return () => {
@@ -50,6 +61,10 @@ function renderWithReplaceableEngine(
     replaceEngine: () =>
       act(() => {
         for (const listener of [...listeners]) listener();
+      }),
+    reportRecord: () =>
+      act(() => {
+        for (const listener of [...recordListeners]) listener();
       }),
     sent: (): string[] => fixture.dispatched.map(({ method }) => method),
     sentCommands: fixture.dispatched,
@@ -147,6 +162,26 @@ test("a device that was removed while the engine was replaced never gets the pag
   for (const { author } of installed) {
     expect(author).toMatchObject({ useEnrolledDeviceSigner: true });
   }
+});
+
+test("live sync starts by itself once the enrollment after a removal is finished", async () => {
+  const { device, input, reportRecord, sent, sentCommands, view } =
+    renderWithReplaceableEngine({ deviceStatus: "pending" });
+  // The engine would refuse the root key of the page, each time it is offered.
+  expect(input.crypto?.signingKeyPair).toBeTruthy();
+  await waitFor(() => expect(sent()).toEqual(["syncStart"]));
+  view.rerender(<LiveSyncHarness input={{ ...input, authToken: "token-b" }} />);
+  await waitFor(() => expect(sent().at(-1)).toBe("syncSetSession"));
+  expect(sent()).not.toContain("syncInstallCredentials");
+
+  device.status = "enrolled";
+  reportRecord();
+  await waitFor(() =>
+    expect(sentCommands.at(-1)).toMatchObject({
+      credentials: { author: { useEnrolledDeviceSigner: true } },
+      method: "syncInstallCredentials",
+    }),
+  );
 });
 
 test("a closed page no longer listens", async () => {

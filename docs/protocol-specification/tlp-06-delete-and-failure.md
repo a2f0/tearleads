@@ -80,6 +80,10 @@ container's metadata document receives no purge tombstone because it is withheld
 from client discovery; any guard failure on `DELETE /containers/:containerId`
 **MUST** roll back the entire transaction.
 
+`POST /containers/:containerId/delete` does the same for a signed
+`container.delete` event and keeps the event. No client uses it yet; see [signed
+folder deletion](../keying-design/signed-container-deletion.md).
+
 ## Failure Semantics
 
 The protocol is strictly [fail-closed](../glossary/access.md#fail-closed).

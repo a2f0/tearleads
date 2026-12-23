@@ -22,7 +22,7 @@ hooks. Four files run at a time, so they are not elapsed time.
 | `after Phase 4` | 36 | 848.0 |
 | Total | 73 | 1,704.2 |
 
-- Almost nothing can be retired today. The one `retire` row saves 0.2 seconds.
+- Almost nothing can be retired: the one `retire` row saves 0.2 seconds.
 - Half of the time waits for Phase 4 of
   [#4060](https://github.com/a2f0/tearleads/issues/4060), which moves the
   remaining TypeScript organization, sign-in, and container signing workflows
@@ -31,10 +31,10 @@ hooks. Four files run at a time, so they are not elapsed time.
   for every file, and `shareAfterGroupShare`. What is left is in the
   [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 106 test files: 100 scenarios, 5 harness tests, and
+There are 108 test files: 101 scenarios, 6 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
-The timings table has 61. The rows of newer ones say `not timed`, and the
-seconds above leave them out.
+The timings table has 61. Newer ones say `not timed` and are not
+counted.
 
 ## How the verdicts were given
 
@@ -118,6 +118,7 @@ check them before adding a simulator test for the same thing.
 | [`deviceSignIn`](../../../packages/bob-and-alice/src/scenarios/deviceSignIn.test.ts) | 33.6 | Each device has its own session and signs its own writes. An enrolled device shares, edits, rotates, and revokes. A removed one cannot sign in. | Sign-in, its refusal, accepted device signatures. | Live 01 signs in. The CLI persistent seed creates one folder signed by an enrolled device. Left out: sharing, editing, rotating, and revoking from that device, removal. |
 | [`attachmentAccess`](../../../packages/bob-and-alice/src/scenarios/attachmentAccess.test.ts) | 33.1 | Attachment bytes, history, secrecy after a revoke, removal, and a bind that races an edit. | The `409 attachment_document_changed` from a real race, the device signature. | Live 04 and sim `attachment_upload_stale_stage_reuse_hydration_and_detach`, where the refusals are injected. Left out: revocation, the race, the signature. |
 | [`deviceRemovalKeyIsolation`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalKeyIsolation.test.ts) | 28.5 | After a removal, folders, Admins, and direct shares wrap to the new key only. A surviving device rotates groups the remover could not. | Ended sessions, refused sign-in, stored key wraps. | None. |
+| [`deviceRemovalDirectShare`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalDirectShare.test.ts) | not timed | A removed key opens nothing new. | Key wraps. | None. |
 | [`realtimeHints`](../../../packages/bob-and-alice/src/scenarios/realtimeHints.test.ts) | 27.0 | Acknowledgements name only readable folders. Hints stop after a move or revoke. Ending a session closes the socket. | All of it. | Live 03 sees a share hint and a document hint. Left out: which folders are acknowledged, hints that stop, the closed socket. Sim `a_hint_reaches_peers_that_cover_the_folder` and `a_revoked_folder_hints_nobody` test the simulator's server. |
 | [`devicePairing`](../../../packages/bob-and-alice/src/scenarios/devicePairing.test.ts) | 25.5 | Pairing without the recovery phrase, a third device paired by the second, removal, and recovery by phrase. | The pairing routes. | None. |
 | [`crossBoundaryMultiLink`](../../../packages/bob-and-alice/src/scenarios/crossBoundaryMultiLink.test.ts) | 25.4 | A member who sees one of two linked folders gets only public data about the other, and can still heal keys and attach. | The redaction. | None. |

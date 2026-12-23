@@ -1588,6 +1588,23 @@
         "additionalProperties": {},
         "description": "Acknowledges a container and its metadata document."
       },
+      "ContainerDeleteRequest": {
+        "type": "object",
+        "properties": {
+          "body": {},
+          "event": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "body",
+          "event"
+        ],
+        "additionalProperties": {},
+        "description": "A signed `container.delete` whose body cites the container's exact current path, from its root."
+      },
       "ContainerDeleteResponse": {
         "type": "object",
         "properties": {
@@ -1604,6 +1621,45 @@
         ],
         "additionalProperties": {},
         "description": "Confirms a container deletion."
+      },
+      "ContainerDeletionProofWire": {
+        "type": "object",
+        "properties": {
+          "body": {},
+          "containerManifestHistory": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "event": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {}
+          },
+          "organizationId": {
+            "type": "string"
+          },
+          "path": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The path that the event cites, root first, ending with the deleted container's last manifest."
+          }
+        },
+        "required": [
+          "body",
+          "containerManifestHistory",
+          "event",
+          "organizationId",
+          "path"
+        ],
+        "additionalProperties": {},
+        "description": "The signed `container.delete` event of a deleted container, with the manifest path that it cites and the manifests that link that path to older states. Its organization's policy evidence is in `policyEvidenceByOrganization`."
       },
       "ContainerDocumentHeadResponse": {
         "type": "object",
@@ -11064,6 +11120,10 @@
             "minItems": 1,
             "description": "Unique container ids to resolve."
           },
+          "includeDeletionProofs": {
+            "type": "boolean",
+            "description": "Also return the proof of each deletion that the caller, as an organization admin, needs to change a group that the deleted container granted access."
+          },
           "includeMetadataDocument": {
             "type": "boolean",
             "description": "When true, resolves each readable container's verified metadata document projection in the same batch."
@@ -11268,6 +11328,9 @@
                   "properties": {
                     "containerId": {
                       "type": "string"
+                    },
+                    "deletion": {
+                      "$ref": "#/components/schemas/ContainerDeletionProofWire"
                     },
                     "failure": {
                       "$ref": "#/components/schemas/ContainerWriterProjectionBatchFailure"
@@ -16084,7 +16147,7 @@
                 "type": "null"
               }
             ],
-            "description": "The device whose key signed in; null when the root identity signed in."
+            "description": "The device that the session belongs to: the one whose key signed in, or the one that a root session enrolled. Null for a root session that has enrolled none."
           },
           "id": {
             "maxLength": 64,
@@ -19883,7 +19946,7 @@
       "post": {
         "operationId": "containers.writerProjections.query",
         "summary": "Query container writer projections in batch",
-        "description": "Returns writer projections for up to 32 containers in one snapshot, sharing one manifest `bundles` dictionary and per-organization `policyEvidenceByOrganization`. When `includeMetadataDocument: true`, each readable container also includes the writer projection of the metadata document bound in its verified head manifest without re-walking the container path. Body `knownCitations` accepts up to 512 manifest and KEK-level digests and 64 organization directory digests. Per-container access or consistency errors report per item while sibling containers still resolve; a 202 asks the client to retry after policy history preparation.",
+        "description": "Returns writer projections for up to 32 containers in one snapshot, sharing one manifest `bundles` dictionary and per-organization `policyEvidenceByOrganization`. When `includeMetadataDocument: true`, each readable container also includes the writer projection of the metadata document bound in its verified head manifest without re-walking the container path. When `includeDeletionProofs: true`, the `container_not_found` failure of a deleted container that granted a group access also carries the signed `deletion` for current organization admins; everybody else gets the plain failure. Body `knownCitations` accepts up to 512 manifest and KEK-level digests and 64 organization directory digests. Per-container access or consistency errors report per item while sibling containers still resolve; a 202 asks the client to retry after policy history preparation.",
         "tags": [
           "Containers"
         ],
@@ -19985,6 +20048,135 @@
           {
             "description": "every cited manifest hash names one bundles entry, every bundles key equals its bundle's manifestHash, and every bundle is cited",
             "id": "response.writer-projection-manifest-bundles"
+          }
+        ]
+      }
+    },
+    "/containers/{containerId}/delete": {
+      "post": {
+        "operationId": "containers.signedDelete",
+        "summary": "Delete a container with a signed event",
+        "description": "Deletes an empty folder through a signed `container.delete` event that cites its exact current path, and keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.",
+        "tags": [
+          "Containers"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContainerDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerDeleteResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRequiredErrorResponse"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerNotFoundErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerMutationFailureResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
           }
         ]
       }

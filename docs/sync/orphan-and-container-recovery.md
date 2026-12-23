@@ -217,10 +217,11 @@ the copy is damaged. The document must be the one that the folder's signed head
 names, both before the read and after it.
 
 Nothing is replaced if the read fails, if the server serves no update, if the
-checks put an update off, or if the history lacks something that the server had
-confirmed before. The sync then fails and is tried again. An update is put off
-when a page holds changes that cannot be imported, and building the history anew
-after them takes more than 32 MiB.
+read is not at its end after 64 requests, or if the history lacks something that
+the server had confirmed before. The sync then fails and is tried again. An
+update is put off when a page holds changes that cannot be imported, and building
+the history anew after them takes more than 32 MiB. The page is then requested
+again for the rest.
 
 Until the sync has run, a rename, a new icon or a new primary document is
 refused. The refusal asks for the sync, and the SDK steps sync after a refused

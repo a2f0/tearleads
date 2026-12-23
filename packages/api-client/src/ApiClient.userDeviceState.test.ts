@@ -5,8 +5,8 @@ import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   generateUserDeviceKeys,
-  signDevicePairingRequest,
 } from "@tearleads/crypto";
+import { signedDevicePairingFields } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { HttpResponse, http } from "msw";
 import {
@@ -122,18 +122,8 @@ testApiClient(
     const pairingId = "0123456789abcdef0123456789abcdef";
     const statusToken = "a".repeat(64);
     const device = generateUserDeviceKeys();
-    const signingPublicKey = bytesToBase64(
-      device.signingKeyPair.signingPublicKey,
-    );
-    const encapsulationPublicKey = bytesToBase64(
-      device.encapsulationKeyPair.publicKey,
-    );
-    const selfSignature = signDevicePairingRequest({
-      deviceId: device.deviceId,
-      signingPrivateKey: device.signingKeyPair.signingPrivateKey,
-      signingPublicKey: device.signingKeyPair.signingPublicKey,
-      encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-    });
+    const { encapsulationPublicKey, selfSignature, signingPublicKey } =
+      signedDevicePairingFields(device);
     const rootSigningPublicKey = bytesToBase64(
       generateSigningSeedAndKeyPair().signingPublicKey,
     );

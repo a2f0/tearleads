@@ -370,8 +370,10 @@ What a dishonest server gains, without any security incident on the device:
 - **It can take a name away.** Run: a wrong name document in the listing alone
   left the folder without a name, and no error.
 
-Whether the server can show the name of *another* folder is not answered yet. In
-the run, the swapped document never reached the client.
+The server alone cannot show the name of *another* folder: the event that
+creates a folder names one document for good. A writer of the folder could move
+that document elsewhere in the middle of a sync, and the engine did not check it
+again. It does now, before it reads or writes a name.
 
 ### 15. The listing sets a folder's access level
 

@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { ENV_FILE_VARIABLE_NAME_PATTERN } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { rowWritersByPeer } from "../../../test/helpers/rowWriters";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
+import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { EnvFileFields } from "./EnvFile";
 import type { EnvFileQuickVariable } from "./EnvFileQuickAdd";
 import type { EnvVariableRow } from "./envFileVariables";
@@ -76,7 +78,7 @@ function renderEnvFileFields(params?: {
   onToggleEditing?: () => void;
   onUpdateVariable?: (id: string, field: string, value: string) => void;
   ready?: boolean;
-  resolveRowWriter?: (updatedByPeer: string | null) => string | null;
+  resolveRowWriter?: RowWriterResolver;
   variables?: EnvVariableRow[];
 }) {
   return render(
@@ -228,15 +230,7 @@ test("read mode drills into a variable detail, keeping secrets masked", () => {
         fieldEditors: { key: "7", value: "9" },
       }),
     ],
-    resolveRowWriter: (peer) => {
-      if (peer === "9") {
-        return "user-bob";
-      }
-      if (peer === "7") {
-        return "user-alice";
-      }
-      return null;
-    },
+    resolveRowWriter: rowWritersByPeer({ "7": "user-alice", "9": "user-bob" }),
   });
 
   expect(view.queryByRole("dialog")).toBeNull();
@@ -419,7 +413,7 @@ test("each variable saves independently beside Remove", () => {
   const view = renderEnvFileFields({
     currentAuthorId: "user-alice",
     onRemoveVariable: (id) => removals.push(id),
-    resolveRowWriter: (peer) => (peer === "9" ? "user-bob" : null),
+    resolveRowWriter: rowWritersByPeer({ "9": "user-bob" }),
     variables: [
       makeVariable({
         id: "v1",

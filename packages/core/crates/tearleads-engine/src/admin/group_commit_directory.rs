@@ -1,10 +1,11 @@
 //! The organization directory a group commit builds on, read from the cache.
 
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::principal_policy::get_signed_member_identity;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::group_commit::GroupCommitInput;
-use super::policy_history_directory::directory_in;
+use super::policy_history_directory::{directory_in, held_directory};
 use super::policy_mutations::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 use super::policy_snapshot::{
     CachedPolicy, build_group_policy_ref, file_group_keys, load_cached_policy,
@@ -80,6 +81,28 @@ pub fn directory_group_policies<S: StoragePort + ?Sized>(
             listed.map(|grant| grant.container_id),
         ),
     })
+}
+
+/// The identity that the groups of `organization_id` name for `user_id`. `None` if none
+/// of them names the user, or if two of them differ.
+///
+/// Only the organization's signed directory says which groups are its own, and in which
+/// state. This device may hold other organizations' groups as well, whose admins can say
+/// about the user what they like.
+///
+/// # Errors
+/// Returns [`SyncError`] if storage cannot be read.
+pub fn directory_member_identity<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    user_id: &str,
+) -> Result<Option<String>, SyncError> {
+    let Some(directory) = held_directory(storage, organization_id)? else {
+        return Ok(None);
+    };
+    let heads = directory.group_heads.iter();
+    let states: Vec<_> = heads.map(|head| head.state_hash.as_str()).collect();
+    Ok(get_signed_member_identity(storage, &states, user_id)?)
 }
 
 /// Adds the groups that `policies` lacks, and files the keys they open.

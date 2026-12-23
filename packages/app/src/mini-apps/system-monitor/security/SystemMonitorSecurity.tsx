@@ -20,6 +20,7 @@ import {
   listSecurityIncidentRecoveries,
   type SecurityIncidentRecovery,
   securityIncidentsStartOver,
+  WRONG_KEYS_GUIDANCE,
 } from "../../../components/security-incidents/securityIncidentGuidance";
 import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
 import { useGroupKeyRefusalNotices } from "../../../stores/security-incidents/useGroupKeyRefusalNotices";
@@ -110,34 +111,29 @@ function IncidentRow({ incident }: { readonly incident: SecurityIncident }) {
   );
 }
 
-function SecurityIncidentList({
+function SecurityIncidentTable({
   incidents,
 }: {
   readonly incidents: ReadonlyArray<SecurityIncident>;
 }) {
   return (
-    <div className="system-monitor-security">
-      {listSecurityIncidentRecoveries(incidents).map((recovery) => (
-        <RecoveryBanner
-          incidents={incidents}
-          key={recovery}
-          recovery={recovery}
-        />
-      ))}
-      <MiniAppTableFrame className="system-monitor-security-table">
-        <MiniAppTable aria-label="Security incidents" columns={columns}>
-          {incidents.map((incident) => (
-            <IncidentRow incident={incident} key={incident.id} />
-          ))}
-        </MiniAppTable>
-      </MiniAppTableFrame>
-    </div>
+    <MiniAppTableFrame className="system-monitor-security-table">
+      <MiniAppTable aria-label="Security incidents" columns={columns}>
+        {incidents.map((incident) => (
+          <IncidentRow incident={incident} key={incident.id} />
+        ))}
+      </MiniAppTable>
+    </MiniAppTableFrame>
   );
 }
 
-function SecurityIncidentLedger() {
-  const state = useSecurityIncidents();
-  switch (state.status) {
+/** What the tab says while it has no incident to list. */
+function NoIncidentsPanel({
+  status,
+}: {
+  readonly status: ReturnType<typeof useSecurityIncidents>["status"];
+}) {
+  switch (status) {
     case "loading":
       return <MiniAppStatePanel busy title="Reading security incidents" />;
     case "unavailable":
@@ -148,14 +144,12 @@ function SecurityIncidentLedger() {
         />
       );
     case "ready":
-      return state.incidents.length === 0 ? (
+      return (
         <MiniAppStatePanel
           description="This device has not refused any data from the server."
           icon={<ShieldCheckIcon size={32} />}
           title="No security incidents"
         />
-      ) : (
-        <SecurityIncidentList incidents={state.incidents} />
       );
   }
 }
@@ -163,20 +157,50 @@ function SecurityIncidentLedger() {
 /**
  * The Security tab: the groups that keep an old key, and the verification
  * failures this device recorded in its local incident ledger, with what each
- * means and how to recover.
+ * means and how to recover. The way out of wrong keys comes once, below the
+ * recoveries: they are more urgent, and one of them leads to it.
  */
 export function SystemMonitorSecurity() {
   const notices = useGroupKeyRefusalNotices();
+  const state = useSecurityIncidents();
+  const incidents = state.status === "ready" ? state.incidents : [];
+  const recoveries = listSecurityIncidentRecoveries(incidents);
+  const mayRememberWrongKeys =
+    notices.some(({ member }) => member !== null) ||
+    recoveries.includes("report");
   return (
     <>
-      {notices.length > 0 ? (
+      {notices.length > 0 || incidents.length > 0 ? (
         <div className="system-monitor-security">
           {notices.map((notice) => (
-            <GroupKeyRefusalBanner key={notice.id} notices={[notice]} />
+            <GroupKeyRefusalBanner
+              key={notice.id}
+              notices={[notice]}
+              shownIn="securityTab"
+            />
           ))}
+          {recoveries.map((recovery) => (
+            <RecoveryBanner
+              incidents={incidents}
+              key={recovery}
+              recovery={recovery}
+            />
+          ))}
+          {mayRememberWrongKeys ? (
+            <MiniAppNoticeBanner
+              description={WRONG_KEYS_GUIDANCE.description}
+              title={WRONG_KEYS_GUIDANCE.title}
+              tone="info"
+            />
+          ) : null}
+          {incidents.length > 0 ? (
+            <SecurityIncidentTable incidents={incidents} />
+          ) : null}
         </div>
       ) : null}
-      <SecurityIncidentLedger />
+      {incidents.length === 0 ? (
+        <NoIncidentsPanel status={state.status} />
+      ) : null}
     </>
   );
 }

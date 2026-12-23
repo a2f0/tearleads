@@ -5,7 +5,6 @@ import { removeEngineDevice } from "./engineDevicesAndTwoFactor";
 import { getGroupKeyRefusals } from "./engineGroupKeyRefusals";
 import {
   ALICE,
-  API_BASE_URL,
   CONNECTED,
   cleanUp,
   cleanups,
@@ -119,13 +118,17 @@ describe("shared organizations", () => {
   test("other work gets its turn between the runs of a look", async () => {
     const { engine } = follow();
     engine.looks.push(...Array(50).fill({ status: "continue" }));
+    const firstRun = Promise.withResolvers<void>();
+    engine.local.orgAnswer = firstRun.promise;
     engine.emit(memberOf([TEAM]));
     await until(() => engine.rotations().length > 0);
-    const runs = await enqueueClientWorkflow(
+    const runs = enqueueClientWorkflow(
       engine.client,
       async () => engine.rotations().length,
     );
-    expect(runs).toBeLessThan(50);
+    firstRun.resolve();
+    expect(await runs).toBe(1);
+    await until(() => engine.rotations().length === 51);
   });
 
   test("a changed organization is asked about again", async () => {
@@ -143,7 +146,7 @@ describe("shared organizations", () => {
     await until(() => engine.rotations().length === 1);
     await settle();
     expect(
-      await removeEngineDevice(engine.client, tearleads, "phone", API_BASE_URL),
+      await removeEngineDevice(engine.client, tearleads, "phone"),
     ).toMatchObject({ personalOrgRotated: true });
     await until(() => engine.rotations().length === 3);
     expect(engine.rotations()).toEqual([TEAM, PERSONAL, TEAM]);
@@ -204,15 +207,15 @@ describe("shared organizations", () => {
     const { engine, tearleads } = followed;
     const errors: unknown[] = [];
     tearleads.logError = (message) => void errors.push(message);
-    engine.looks.push(...Array(1_000).fill({ status: "continue" }));
+    const firstRun = Promise.withResolvers<void>();
+    engine.local.orgAnswer = firstRun.promise;
+    engine.looks.push(...Array(50).fill({ status: "continue" }));
     engine.emit(memberOf([TEAM]));
     await until(() => engine.rotations().length > 0);
     end(followed);
+    firstRun.resolve();
     await settle();
-    const runs = engine.rotations().length;
-    await settle();
-    expect(engine.rotations()).toHaveLength(runs);
-    expect(runs).toBeLessThan(1_000);
+    expect(engine.rotations()).toEqual([TEAM]);
     expect(errors).toEqual([]);
   });
 

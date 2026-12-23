@@ -50,7 +50,9 @@ test("the message names the group and the member and says what happened", () => 
   expect(text()).toContain(
     "The keys of Carol could not be verified, so the group “Design” in Acme keeps its old key.",
   );
-  expect(text()).toContain("Tearleads tries again by itself.");
+  expect(text()).toContain(
+    "Tearleads tries again by itself. That does not help if this device remembers wrong keys for a member. If this notice stays, the Security tab says what to do.",
+  );
 });
 
 test("a refusal that is about nobody still names the group", () => {
@@ -58,13 +60,17 @@ test("a refusal that is about nobody still names the group", () => {
   expect(text()).toContain(
     "The change was refused, so the group “Members” keeps its old key.",
   );
+  expect(text()).toContain("Tearleads tries again by itself.");
+  expect(text()).not.toContain("wrong keys");
 });
 
 test("several groups share one banner", () => {
-  const { text, view } = show([carol, nobody]);
+  const { text, update, view } = show([carol, nobody]);
   expect(view.getAllByRole("status")).toHaveLength(1);
   expect(text()).toContain("The keys of some groups were not renewed");
   expect(text()).toContain("1 more notice like this.");
+  update([nobody, carol]);
+  expect(text()).toContain("remembers wrong keys for a member");
 });
 
 test("a dismissed message stays away, and the next one is shown", () => {

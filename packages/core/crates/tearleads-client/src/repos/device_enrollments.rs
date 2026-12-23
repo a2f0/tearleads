@@ -7,6 +7,8 @@ pub use precommit::{
     restore_pending_personal_org_rotation, restore_precommitted_user_device_enrollment,
 };
 
+use zeroize::Zeroize as _;
+
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
@@ -72,6 +74,23 @@ pub struct UserDeviceEnrollment {
     pub chain_state_hash: String,
     /// ISO-8601 timestamp when last updated.
     pub updated_at: String,
+}
+
+impl UserDeviceEnrollment {
+    /// Overwrites the secret keys in memory.
+    pub fn wipe_secrets(&mut self) {
+        self.signing_private_key.zeroize();
+        self.encapsulation_secret_key.zeroize();
+        self.key_epoch_secrets.zeroize();
+    }
+
+    /// Says that the device was removed, and wipes its secret keys. The repository
+    /// stores such a row without any key.
+    pub fn mark_removed(&mut self, updated_at: &str) {
+        self.wipe_secrets();
+        self.status = DeviceEnrollmentStatus::Removed;
+        updated_at.clone_into(&mut self.updated_at);
+    }
 }
 
 /// Reads the `user_device_enrollments` row for `(identity_trust_domain, user_id)`,
@@ -205,12 +224,13 @@ fn validate_enrollment_transition(
             "cannot insert removed enrollment without prior state for {scope}"
         ))),
         (Some(existing), next_status) if existing.status == DeviceEnrollmentStatus::Removed => {
+            // A pending row without a state stands for a first enrollment.
             let valid_recovery = allow_recovery_replacement
                 && next.device_id != existing.device_id
                 && ((next_status == DeviceEnrollmentStatus::Enrolled
                     && next.chain_version > existing.chain_version)
                     || (next_status == DeviceEnrollmentStatus::Pending
-                        && next.chain_version >= existing.chain_version));
+                        && next.chain_version >= existing.chain_version.max(1)));
             if valid_recovery {
                 Ok((next.chain_version, next.chain_state_hash.clone()))
             } else {

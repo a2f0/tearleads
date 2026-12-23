@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin, list_user_device_chain_heads,
@@ -16,9 +17,14 @@ use tearleads_core::canonical::StringSet;
 use crate::admin::shared_org_rotation::{KeyLookState, ROTATION_OPERATION};
 use crate::admin::shared_org_rotation_refusals::encode_key_refusals;
 use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID, RosterUser};
-use crate::admin_shared_org_rotation_fixtures::{
-    ADMIN_GRP, ALICE, CAROL, CommitFate, DAVE, MEMBER_GRP, Member, ORIGIN, SharedOrg,
+use crate::admin_shared_org_rotation_carol_fixtures::{
+    CarolWithTwoDevices, after_a_removal, after_a_removal_with_dave,
 };
+use crate::admin_shared_org_rotation_direct_fixtures::{FOLDER, OTHER_FOLDER};
+use crate::admin_shared_org_rotation_fixtures::{
+    ADMIN_GRP, ALICE, CAROL, CommitFate, DAVE, Failure, MEMBER_GRP, Member, ORIGIN, SharedOrg,
+};
+use crate::admin_shared_org_rotation_folder_fixtures::actor;
 use crate::test_support::TestRng;
 
 /// Alice, Bob, Carol and Dave, after Alice's key changed, which makes both
@@ -74,8 +80,96 @@ fn a_refused_member_stops_only_their_own_groups() {
     let (rotated, refusals) = org.rotate_what_is_possible(&mut rng);
     assert_eq!(rotated, [ADMIN_GRP]);
     assert_eq!(refusals.len(), 1);
-    assert_eq!(refusals[0].group_id, MEMBER_GRP);
+    assert_eq!(refusals[0].group_id(), Some(MEMBER_GRP));
     assert_eq!(refusals[0].user_id.as_deref(), Some(DAVE));
+}
+
+/// Carol's new key must not be used, because nobody vouches for her or because it cannot be
+/// read. Her folder keeps its key like her group does, and Bob is told about both, also if the
+/// folder is only read because Alice has replaced a key too.
+#[test]
+fn a_folder_of_a_refused_member_is_not_passed_over() {
+    for (is_unread, alice_reads_it) in [(false, false), (true, false), (true, true)] {
+        let case = format!("unread {is_unread}, with Alice {alice_reads_it}");
+        let mut rng = TestRng(171);
+        let mut carol = CarolWithTwoDevices::create(&mut rng);
+        let pin = Some(if is_unread {
+            IdentityPinProvenance::Link
+        } else {
+            IdentityPinProvenance::Observed
+        });
+        let member = Member {
+            user: &carol.carol,
+            pin,
+        };
+        let mut org = SharedOrg::create(&mut rng, &[member]);
+        org.renew_founders_key(&mut rng);
+        assert_eq!(org.rotate_all(&mut rng).len(), 2, "{case}");
+
+        let bob = actor(&org.bob);
+        org.add_direct_folder_of(&mut rng, &bob, FOLDER, &[&carol.carol]);
+        if alice_reads_it {
+            org.list_folder(FOLDER, 0, &[ALICE]);
+        }
+        let devices = carol.remove_phone(&mut rng);
+        org.http.show_devices(CAROL, &devices);
+        if is_unread {
+            let path = format!("/auth/device-states/{CAROL}");
+            org.http.fail(&path, Failure::Status(404), 99);
+        } else {
+            org.forget_that_alice_is_verified();
+        }
+
+        let (rotated, refusals) = org.rotate_what_is_possible(&mut rng);
+        assert_eq!(rotated, [""; 0], "{case}");
+        assert_eq!(org.http.renewed_folders, [""; 0], "{case}");
+        assert!(
+            refusals.iter().any(|it| it.group_id() == Some(MEMBER_GRP)),
+            "{case}"
+        );
+        let of_folders: Vec<_> = refusals
+            .iter()
+            .filter_map(|it| Some((it.folder_id()?, it.user_id.as_deref()?)))
+            .collect();
+        assert_eq!(of_folders, [(FOLDER, CAROL)], "{case}");
+    }
+}
+
+/// Bob's install cannot use its copy of a folder below the renewed one. The look has to end
+/// all the same, or Bob would never be told what it refused.
+#[test]
+fn a_damaged_copy_below_a_new_key_does_not_stop_the_look() {
+    let mut rng = TestRng(173);
+    let (_, mut org) = after_a_removal(&mut rng, &[FOLDER]);
+    org.hold_folder_below(FOLDER, OTHER_FOLDER);
+    let damage = SqlQuery {
+        sql: r#"UPDATE "verified_access_manifest_bundles" SET bundle_json = '{' WHERE object_id = ?1"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(OTHER_FOLDER.to_owned())],
+    };
+    let _ = org.bob_device.db.exec(&damage).unwrap();
+
+    assert_eq!(org.rotate_all(&mut rng), [MEMBER_GRP]);
+    assert_eq!(org.http.renewed_folders, [FOLDER]);
+}
+
+/// Dave shares a folder with Carol, and one below it that does not name him. Nobody vouches
+/// for him, so both keep their keys. His own key is current, and nothing is wrong with
+/// `Members`.
+#[test]
+fn a_group_is_not_blamed_for_the_folders_of_a_refused_member() {
+    let mut rng = TestRng(172);
+    let (carol, dave, mut org) = after_a_removal_with_dave(&mut rng);
+    org.forget_that_alice_is_verified();
+    let dave = actor(&dave);
+    org.add_direct_folder_of(&mut rng, &dave, FOLDER, &[&carol.carol]);
+    org.add_direct_folder_below(&dave, FOLDER, OTHER_FOLDER, &[&carol.carol]);
+
+    let (_, refusals) = org.rotate_what_is_possible(&mut rng);
+    let of_groups: Vec<_> = refusals.iter().filter_map(|it| it.group_id()).collect();
+    assert_eq!(of_groups, [""; 0], "{refusals:?}");
+    let of_folders: Vec<_> = refusals.iter().filter_map(|it| it.folder_id()).collect();
+    assert_eq!(of_folders, [FOLDER, OTHER_FOLDER]);
 }
 
 /// Dave's pin, the newest device list of his that was verified, and the key that
@@ -144,7 +238,7 @@ fn a_member_with_a_contradicting_device_list_stops_only_their_own_groups() {
         let (rotated, refusals) = org.rotate_what_is_possible(&mut rng);
         assert_eq!(rotated, [ADMIN_GRP], "{code}");
         assert_eq!(refusals.len(), 1, "{code}");
-        assert_eq!(refusals[0].group_id, MEMBER_GRP);
+        assert_eq!(refusals[0].group_id(), Some(MEMBER_GRP));
         assert_eq!(refusals[0].user_id.as_deref(), Some(DAVE));
         assert_eq!(org.http.chain_reads(DAVE) - before, reads, "{code}");
         // Nothing of the list is kept, and Dave stays in the group.
@@ -202,7 +296,7 @@ fn a_group_whose_policy_is_refused_does_not_stop_the_others() {
     let (rotated, refusals) = org.rotate_what_is_possible(&mut rng);
     assert_eq!(rotated, [ADMIN_GRP]);
     assert_eq!(refusals.len(), 1);
-    assert_eq!(refusals[0].group_id, MEMBER_GRP);
+    assert_eq!(refusals[0].group_id(), Some(MEMBER_GRP));
     let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
     assert_eq!(incidents.len(), 1, "{incidents:?}");
     assert_eq!(incidents[0].operation, ROTATION_OPERATION);

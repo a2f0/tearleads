@@ -451,6 +451,7 @@ pub(crate) fn make_ctx<'a>(
         user_targets,
         user_chain_histories: None,
         group_policies,
+        unread_groups: None,
         signer_public_keys,
         now_iso: "2026-04-01T00:00:00.000Z",
     }
