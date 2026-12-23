@@ -87,8 +87,7 @@ async function assertEventDeletes(input: {
 
 async function deleteContainerWithExecutor(input: {
   readonly containerId: string;
-  readonly event?: VerifiedAccessEvent | undefined;
-  readonly requiredAncestorId?: string | undefined;
+  readonly event: VerifiedAccessEvent;
   readonly executor: DatabaseTransaction;
   readonly userId: string;
 }): Promise<DeleteContainerOutcome> {
@@ -98,59 +97,15 @@ async function deleteContainerWithExecutor(input: {
   if (target.state.organizationId !== initial.target.state.organizationId) {
     throw new DeleteContainerError("Container organization mismatch", 409);
   }
-  if (
-    input.requiredAncestorId !== undefined &&
-    !verifiedPath.some(
-      (head) => head.state.containerId === input.requiredAncestorId,
-    )
-  ) {
-    throw new DeleteContainerError(
-      "Container moved outside the requested purge subtree",
-      409,
-    );
-  }
-  const { event, executor } = input;
-  if (event) {
-    await assertEventDeletes({ ...input, event, verifiedPath });
-    await runConflictBoundary(() =>
-      storeVerifiedAccessEventInTransaction(event, executor),
-    );
-  }
-  return commitContainerDeletion({
-    executor,
-    userId: input.userId,
-    verifiedPath,
-  });
+  const { event, executor, userId } = input;
+  await assertEventDeletes({ ...input, verifiedPath });
+  await runConflictBoundary(() =>
+    storeVerifiedAccessEventInTransaction(event, executor),
+  );
+  return commitContainerDeletion({ executor, userId, verifiedPath });
 }
 
 export interface DeleteContainerInput {
-  readonly containerId: string;
-  readonly requiredAncestorId?: string | undefined;
-  readonly userId: string;
-}
-
-export async function deleteContainer(
-  db: ApiDatabase,
-  input: DeleteContainerInput,
-): Promise<DeleteContainerOutcome> {
-  if (!isCanonicalLowercaseUuid(input.containerId)) {
-    throw new DeleteContainerError("Invalid containerId", 400);
-  }
-  if (
-    input.requiredAncestorId !== undefined &&
-    !isCanonicalLowercaseUuid(input.requiredAncestorId)
-  ) {
-    throw new DeleteContainerError("Invalid requiredAncestorId", 400);
-  }
-  return db.transaction((tx) =>
-    deleteContainerWithExecutor({
-      ...input,
-      executor: tx,
-    }),
-  );
-}
-
-export interface DeleteSignedContainerInput {
   readonly containerId: string;
   readonly fingerprint: string;
   readonly request: ContainerDeleteRequest;
@@ -158,9 +113,9 @@ export interface DeleteSignedContainerInput {
 }
 
 /** Deletes a container by the event an admin signed, and keeps the event. */
-export async function deleteSignedContainer(
+export async function deleteContainer(
   db: ApiDatabase,
-  input: DeleteSignedContainerInput,
+  input: DeleteContainerInput,
 ): Promise<DeleteContainerOutcome> {
   const { containerId, fingerprint, request, userId } = input;
   if (!isCanonicalLowercaseUuid(containerId)) {

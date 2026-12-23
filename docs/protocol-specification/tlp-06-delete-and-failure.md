@@ -7,14 +7,13 @@ Part of the [protocol specification](../protocol-specification.md)
 ## Delete And Purge Semantics
 
 Removal is terminal and structural. Link, unlink, share, revoke, rekey, move,
-document purge, and container delete carry signed access events. The API still
-accepts a container delete without one as well.
+document purge, and container delete carry signed access events.
 
 | Operation | Route & Signed Artifact | Reversible? | Preconditions | Peer Signal & Blob Effect |
 | --- | --- | --- | --- | --- |
 | **Trash relocation** | `document.link` + `document.unlink` or `container.move` under Trash system slot | Yes (ordinary signed relocation) | Trash is a `systemSlot` container and cannot be deleted or purged; move guards only the moved container's own slot | Normal manifest/link updates; no purge tombstone; blobs stay bound |
 | **Document purge** | `POST /documents/:documentId/purge` (signed `document.purge` event) | No (terminal) | Admin on sole linked container path; document linked to **exactly 1** container (unlink multi-links first); not a container metadata document | Retains signed manifest chain + authorization path + redacted group snapshots at `GET /documents/:documentId/purge`; sole-reference blobs stamped with `dereferencedAt` for GC grace period (revivable by bind during grace; multi-bound blobs untouched) |
-| **Leaf container delete** | `POST /containers/:containerId/delete` (signed `container.delete` event); `DELETE /containers/:containerId` (unsigned) is still accepted | No (terminal) | Admin; empty, non-root, non-system leaf container (no child containers or linked user documents; own metadata document excluded from guard) | Single transaction writes per-recipient `deleted` sync tombstone (sole peer signal), deletes container row, tears down metadata document and orphaned blobs (stamped using DB wall clock after row locks so lock waits never consume GC grace) |
+| **Leaf container delete** | `POST /containers/:containerId/delete` (signed `container.delete` event) | No (terminal) | Admin; empty, non-root, non-system leaf container (no child containers or linked user documents; own metadata document excluded from guard) | Single transaction keeps the signed event, writes per-recipient `deleted` sync tombstone (sole peer signal), deletes container row, tears down metadata document and orphaned blobs (stamped using DB wall clock after row locks so lock waits never consume GC grace) |
 
 ### Signed Document Purge And Retained Proofs (`TLP-06-R01` – `TLP-06-R02`)
 
@@ -81,10 +80,10 @@ withheld from client discovery; any guard failure on a container delete **MUST**
 roll back the entire transaction, the stored event included.
 
 The `container.delete` event names every manifest hash of the container's current
-root-to-leaf path, and the API keeps it as the proof of the deletion; see
+root-to-leaf path. The API **MUST** verify its signature and the signer's admin
+access through that path, and answer `409 container_mutation_state_stale` if a
+hash is no longer current. It keeps the event as the proof of the deletion; see
 [signed folder deletion](../keying-design/signed-container-deletion.md).
-`DELETE /containers/:containerId` does the same without an event. No client uses
-it any more.
 
 ## Failure Semantics
 

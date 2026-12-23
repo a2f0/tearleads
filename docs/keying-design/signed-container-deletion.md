@@ -4,10 +4,9 @@ Part of the [keying design](../keying-design.md).
 
 **Status: implemented in part**
 ([#4202](https://github.com/a2f0/tearleads/issues/4202)). The client signs each
-deletion of a folder, and the API checks, keeps and serves the signed event. No
-client asks for that proof yet when it gives a group a new key, and the API still
-takes an unsigned deletion as well. The rules below were checked with the TLA+
-model
+deletion of a folder, and the API accepts no other. It checks, keeps and serves
+the signed event. No client asks for that proof yet when it gives a group a new
+key. The rules below were checked with the TLA+ model
 [SignedContainerDeletion](../../formal/tla/container-keying/SignedContainerDeletion.md)
 first.
 

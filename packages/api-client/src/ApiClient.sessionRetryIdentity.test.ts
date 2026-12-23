@@ -7,6 +7,11 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  onSessionWrite,
+  sendSessionWrite,
+  sessionWriteAnswer,
+} from "../test/helpers/sessionWrite";
 import { ApiClient } from "./ApiClient";
 
 const expired = () =>
@@ -14,16 +19,10 @@ const expired = () =>
     { code: SESSION_ERROR_CODES.refreshRequired, error: "Expired session" },
     { status: 401 },
   );
-const deleted = () =>
-  HttpResponse.json({
-    containerId: "target",
-    deletedAt: "2026-10-10T00:00:00.000Z",
-  });
-const path = `${apiBaseUrl}/containers/target`;
 
 for (const replacement of ["identity-b", null]) {
   testApiClient(
-    `a delayed DELETE 401 cannot cross a token replacement (${replacement})`,
+    `a delayed write's 401 cannot cross a token replacement (${replacement})`,
     async () => {
       const client = new ApiClient(apiBaseUrl);
       client.setAuthToken("identity-a");
@@ -36,15 +35,15 @@ for (const replacement of ["identity-b", null]) {
         return false;
       });
       server.use(
-        http.delete(path, async ({ request }) => {
+        onSessionWrite(async ({ request }) => {
           calls.push(request.headers.get("Authorization"));
-          if (calls.length > 1) return deleted();
+          if (calls.length > 1) return sessionWriteAnswer();
           entered.resolve();
           await release.promise;
           return expired();
         }),
       );
-      const pending = client.deleteContainerResult("target", {
+      const pending = sendSessionWrite(client, {
         reportErrors: false,
       });
       await entered.promise;
@@ -59,7 +58,7 @@ for (const replacement of ["identity-b", null]) {
 
 for (const switches of [false, true]) {
   testApiClient(
-    `DELETE renewal cannot adopt a later identity (switch: ${switches})`,
+    `a write's renewal cannot adopt a later identity (switch: ${switches})`,
     async () => {
       const client = new ApiClient(apiBaseUrl);
       client.setAuthToken("identity-a");
@@ -73,12 +72,12 @@ for (const switches of [false, true]) {
         return true;
       });
       server.use(
-        http.delete(path, ({ request }) => {
+        onSessionWrite(({ request }) => {
           calls.push(request.headers.get("Authorization"));
-          return calls.length === 1 ? expired() : deleted();
+          return calls.length === 1 ? expired() : sessionWriteAnswer();
         }),
       );
-      const pending = client.deleteContainerResult("target", {
+      const pending = sendSessionWrite(client, {
         reportErrors: false,
       });
       await renewed.promise;
@@ -105,12 +104,12 @@ testApiClient(
       return true;
     });
     server.use(
-      http.delete(path, ({ request }) => {
+      onSessionWrite(({ request }) => {
         calls.push(request.headers.get("Authorization"));
-        return calls.length === 1 ? expired() : deleted();
+        return calls.length === 1 ? expired() : sessionWriteAnswer();
       }),
     );
-    const result = await client.deleteContainerResult("target", {
+    const result = await sendSessionWrite(client, {
       reportErrors: false,
       onSessionRenewed: () => {
         client.setAuthToken("identity-b");
@@ -171,8 +170,8 @@ testApiClient(
       entered.resolve();
       return release.promise;
     });
-    server.use(http.delete(path, expired));
-    const request = client.deleteContainerResult("target", {
+    server.use(onSessionWrite(expired));
+    const request = sendSessionWrite(client, {
       reportErrors: false,
     });
     await entered.promise;
@@ -204,9 +203,11 @@ testApiClient(
       return true;
     });
     server.use(
-      http.delete(path, () => (++attempts === 1 ? expired() : deleted())),
+      onSessionWrite(() =>
+        ++attempts === 1 ? expired() : sessionWriteAnswer(),
+      ),
     );
-    const result = await client.deleteContainerResult("target", {
+    const result = await sendSessionWrite(client, {
       stillCurrent: () => current,
       reportErrors: false,
     });

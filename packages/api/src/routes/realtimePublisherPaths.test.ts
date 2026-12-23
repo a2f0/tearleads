@@ -6,6 +6,7 @@ import {
   buildDetach,
   stageBlob,
 } from "../../test/helpers/blobAttachmentKit";
+import { deleteContainerAs } from "../../test/helpers/containerDelete";
 import {
   bootstrapRoot,
   createDocument,
@@ -22,7 +23,6 @@ import {
   type PublishedRealtimeEvent,
   parsePublishedRealtimeEvent,
 } from "../realtime/publishedRealtimeEvents";
-import { routeApp } from "../routeApp";
 import {
   bindBlobAttachment,
   detachBlobAttachment,
@@ -145,10 +145,7 @@ test("container create, share, rekey, move, delete, and document link publish ve
     // 5. deleteContainer publishes access_changed + container_deleted with verified ancestors
     const leaf = await tree.createChild(parentB);
     capture.events.length = 0;
-    const deleteResponse = await routeApp.request(`/containers/${leaf}`, {
-      headers: { Authorization: `Bearer ${tree.owner.token}` },
-      method: "DELETE",
-    });
+    const deleteResponse = await deleteContainerAs(leaf, tree.owner);
     expect(deleteResponse.status).toBe(200);
     expect(capture.events).toContainEqual({
       containerId: leaf,

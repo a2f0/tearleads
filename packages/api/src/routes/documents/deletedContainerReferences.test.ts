@@ -3,6 +3,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "@tearleads/validators/response";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
+import { deleteContainerAs } from "../../../test/helpers/containerDelete";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
@@ -38,10 +39,7 @@ test("document create rejects a retained manifest belonging to a deleted contain
       kekState: await kekStateFromContainerResponse(child),
     },
   });
-  const deleted = await routeApp.request(`/containers/${child.containerId}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
+  const deleted = await deleteContainerAs(child.containerId, owner);
   expect(deleted.status, await deleted.clone().text()).toBe(200);
   const created = await routeApp.request("/documents", {
     method: "POST",

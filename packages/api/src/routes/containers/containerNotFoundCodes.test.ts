@@ -8,23 +8,12 @@ import {
   decodeServedContainerProjectionItem,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { routeApp } from "../../routeApp";
 
 test("behavior-bearing container 404s carry the exact absence code", async () => {
   const owner = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
   const containerId = crypto.randomUUID();
-
-  const deleteResponse = await routeApp.request(`/containers/${containerId}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
-  expect(deleteResponse.status).toBe(404);
-  expect(await deleteResponse.json()).toEqual({
-    code: CONTAINER_NOT_FOUND_ERROR_CODE,
-    error: "Container not found",
-  });
 
   const projectionResponse = await queryContainerWriterProjectionRequest(
     containerId,

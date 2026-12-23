@@ -24,7 +24,6 @@ export abstract class ApiClientAreas implements ApiClientSelf {
   abstract clearWriterProjectionCaches: ApiClientSelf["clearWriterProjectionCaches"];
   abstract commitOrganizationGroupPolicyResult: ApiClientSelf["commitOrganizationGroupPolicyResult"];
   abstract createOrganizationGroupResult: ApiClientSelf["createOrganizationGroupResult"];
-  abstract deleteContainerResult: ApiClientSelf["deleteContainerResult"];
   abstract deleteOrganizationGroupResult: ApiClientSelf["deleteOrganizationGroupResult"];
   abstract evictDocumentWriterProjection: ApiClientSelf["evictDocumentWriterProjection"];
   abstract getRequestFailure: ApiClientSelf["getRequestFailure"];
