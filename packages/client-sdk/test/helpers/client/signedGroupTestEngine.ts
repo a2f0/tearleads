@@ -7,13 +7,13 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import type { ContainerContentsStoreRuntime } from "../../client";
+import type { ContainerContentsStoreRuntime } from "../../../src/client";
 import type {
   EngineClient,
   EngineClientCommand,
   EngineClientCommandResult,
-} from "../../engine";
-import { hasValidExtraMethodPayload } from "../../sqlite/engine-worker/coLocatedRustEngineExtraValidators";
+} from "../../../src/engine";
+import { hasValidExtraMethodPayload } from "../../../src/sqlite/engine-worker/coLocatedRustEngineExtraValidators";
 
 export const ORG_ID = "11111111-2222-4333-8444-555555555555";
 export const FOLDER_ID = "folder-1";

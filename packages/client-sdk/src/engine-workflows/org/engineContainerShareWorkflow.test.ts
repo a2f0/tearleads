@@ -1,10 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type { ContainerContentsStoreRuntime } from "../../client";
-import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
-import type { EngineClient } from "../../engine";
-import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
-import { createEngineContainerStoreOperations } from "../containers/engineContainerContentsOps";
-import { runEngineShareContainerWithGroup } from "./engineContainerShareWorkflow";
 import {
   API_BASE_URL,
   AUTHOR_RUNTIME,
@@ -14,7 +8,13 @@ import {
   GROUP_ID,
   type GroupEngineOptions,
   ORG_ID,
-} from "./engineSignedGroup.testUtils";
+} from "../../../test/helpers/client/signedGroupTestEngine";
+import type { ContainerContentsStoreRuntime } from "../../client";
+import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
+import type { EngineClient } from "../../engine";
+import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
+import { createEngineContainerStoreOperations } from "../containers/engineContainerContentsOps";
+import { runEngineShareContainerWithGroup } from "./engineContainerShareWorkflow";
 
 function share(
   client: EngineClient,

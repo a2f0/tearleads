@@ -1,4 +1,11 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
+import {
+  API_BASE_URL,
+  AUTHOR_RUNTIME,
+  createGroupEngine,
+  GROUP_ID,
+  STATE_HASH,
+} from "../../../test/helpers/client/signedGroupTestEngine";
 import type { OrganizationDirectoryAndGroups } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
@@ -6,13 +13,6 @@ import {
   cacheEngineCustomGroupName,
   hydrateEngineCustomGroupNames,
 } from "./engineGroupNameHydration";
-import {
-  API_BASE_URL,
-  AUTHOR_RUNTIME,
-  createGroupEngine,
-  GROUP_ID,
-  STATE_HASH,
-} from "./engineSignedGroup.testUtils";
 
 afterEach(() => {
   setSystemTime();
