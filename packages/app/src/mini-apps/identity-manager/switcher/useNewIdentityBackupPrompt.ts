@@ -2,34 +2,12 @@ import type { Tearleads } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
+import {
+  createMemoryStore,
+  type MemoryStore,
+} from "../../../utils/memoryStore";
 
-interface PendingBackupStore {
-  readonly snapshot: ReadonlySet<string>;
-  subscribe(listener: () => void): () => void;
-  update(change: (fingerprints: Set<string>) => void): void;
-}
-
-function createPendingBackupStore(): PendingBackupStore {
-  let snapshot: ReadonlySet<string> = new Set();
-  const listeners = new Set<() => void>();
-  return {
-    get snapshot() {
-      return snapshot;
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    update(change) {
-      const next = new Set(snapshot);
-      change(next);
-      snapshot = next;
-      for (const listener of listeners) listener();
-    },
-  };
-}
+type PendingBackupStore = MemoryStore<ReadonlySet<string>>;
 
 /**
  * Identities Identity Manager created whose recovery key the user has not yet
@@ -42,7 +20,7 @@ const pendingByRuntime = new WeakMap<Tearleads, PendingBackupStore>();
 function getOrCreatePendingBackupStore(sdk: Tearleads): PendingBackupStore {
   let store = pendingByRuntime.get(sdk);
   if (!store) {
-    store = createPendingBackupStore();
+    store = createMemoryStore<ReadonlySet<string>>(new Set());
     pendingByRuntime.set(sdk, store);
   }
   return store;
@@ -60,11 +38,12 @@ export function useNewIdentityBackupPrompt(activeFingerprint: string | null) {
   /** Call once a creation resolves, while its identity is the active one. */
   const identityCreated = useCallback(() => {
     const created = tearleads.identity.signingFingerprint;
-    if (created) store.update((pending) => pending.add(created));
+    if (created) store.set(new Set(store.snapshot).add(created));
   }, [store, tearleads]);
   const confirm = useCallback(() => {
-    if (activeFingerprint) {
-      store.update((pending) => pending.delete(activeFingerprint));
+    const pending = new Set(store.snapshot);
+    if (activeFingerprint && pending.delete(activeFingerprint)) {
+      store.set(pending);
     }
   }, [activeFingerprint, store]);
   return {
