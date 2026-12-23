@@ -53,7 +53,7 @@ export function metadataDrift(
   const refreshed = {
     ...observed,
     ...(name === "database"
-      ? { default_branch_table_count: 42 }
+      ? { default_branch_table_count: 42, open_deploy_requests_count: 0 }
       : {
           has_roles: true,
           latest_image_version: "fixture-v2",
