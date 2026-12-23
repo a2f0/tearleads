@@ -1,6 +1,7 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import { readEngineBoundUserId } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useMemo, useState } from "react";
+import { startRetriedEngineRead } from "../engine/retriedEngineRead";
 import { useEngineDeviceEnrollment } from "../engine/useEngineDeviceEnrollment";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
@@ -8,8 +9,9 @@ import { useTearleadsStoreSnapshot } from "../sdk/useTearleadsSubscription";
 
 /**
  * What the database of a signed-out install that holds the root key says of the
- * identity's account. It is `unknown` where nobody asks, and where the database
- * cannot be read: a sign-in asks the same and says what it finds.
+ * identity's account. It is `unknown` where nobody asks, and after a read that
+ * failed until a later one answers. An install that needs its account's sign-in
+ * to finish bootstrap does not sign in by itself until then.
  */
 export type AccountBinding =
   | { readonly status: "unknown" }
@@ -38,24 +40,29 @@ function useAccountBinding(
   } | null>(null);
   useEffect(() => {
     if (!question) return undefined;
-    let current = true;
-    const settle = (binding: AccountBinding) => {
-      if (current) setAnswer({ binding, question });
-    };
-    void readEngineBoundUserId(
-      question.engineClient,
-      question.apiBaseUrl,
-      question.signingFingerprint,
-    ).then(
-      (userId) =>
-        settle(
-          userId === null ? { status: "unbound" } : { status: "bound", userId },
+    const { stop } = startRetriedEngineRead({
+      engineClient: question.engineClient,
+      onAnswer: (userId) =>
+        setAnswer({
+          binding:
+            userId === null
+              ? { status: "unbound" }
+              : { status: "bound", userId },
+          question,
+        }),
+      // What was read before another engine took over still holds.
+      onFailure: () =>
+        setAnswer((last) =>
+          last?.question === question ? last : { binding: UNKNOWN, question },
         ),
-      () => settle(UNKNOWN),
-    );
-    return () => {
-      current = false;
-    };
+      read: () =>
+        readEngineBoundUserId(
+          question.engineClient,
+          question.apiBaseUrl,
+          question.signingFingerprint,
+        ),
+    });
+    return stop;
   }, [question]);
   if (!question) return UNKNOWN;
   // The render that brings another identity still holds the last one's answer.

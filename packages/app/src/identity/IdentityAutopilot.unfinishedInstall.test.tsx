@@ -106,19 +106,28 @@ for (const [why, how] of [
   );
 }
 
-/** Answers what account the database names once the test says so. */
-function holdAccountBinding() {
+/**
+ * Answers what account the database names once the test says so. Until then a
+ * read waits, or fails.
+ */
+function holdAccountBinding(until: "waits" | "fails" = "waits") {
   const answer = Promise.withResolvers<void>();
+  let isAnswered = false;
   const read = engineWorkflows.readEngineBoundUserId;
   const reads = spyOn(
     engineWorkflows,
     "readEngineBoundUserId",
   ).mockImplementation(async (...question) => {
+    if (until === "fails" && !isAnswered)
+      throw new Error("The database cannot be read.");
     await answer.promise;
     return read(...question);
   });
   return {
-    answer: () => answer.resolve(),
+    answer: () => {
+      isAnswered = true;
+      answer.resolve();
+    },
     reads,
     stop: () => {
       answer.resolve();
@@ -126,6 +135,31 @@ function holdAccountBinding() {
     },
   };
 }
+
+test(
+  "an install closed before its first downloads signs in once its database can be read",
+  async () => {
+    const faults = useFaultyApi();
+    const closed = await closeUnfinishedInstall(faults, "withholdsDocuments");
+    const binding = holdAccountBinding("fails");
+    try {
+      faults.signIns = 0;
+      const install = await reopen(closed, true);
+      await waitFor(
+        () => expect(binding.reads.mock.calls.length).toBeGreaterThan(2),
+        TIMEOUT,
+      );
+      expect(faults.signIns).toBe(0);
+      binding.answer();
+      await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
+      await expectOneAccount(install, closed);
+      expect(faults.signIns).toBe(1);
+    } finally {
+      binding.stop();
+    }
+  },
+  LONG,
+);
 
 for (const ending of ["ends", "fails"] as const) {
   test(

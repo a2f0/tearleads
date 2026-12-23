@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { EngineClientCommandResult } from "@tearleads/client-sdk";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import * as IdentityProvider from "../identity/IdentityProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
@@ -102,6 +102,55 @@ for (const [name, change, accountBinding] of [
       accountBinding,
       lacksDeviceKeys: false,
     });
+  });
+}
+
+for (const again of ["after a pause", "when another engine takes over"]) {
+  test(`an account that could not be read is read again ${again}`, async () => {
+    const spies = mockInstall(
+      { ...WIPED, userId: null },
+      { signingFingerprint: "root", signingKeyPair: {} },
+    );
+    let isBroken = true;
+    const listeners = new Set<() => void>();
+    const restart = () =>
+      act(async () => {
+        for (const listener of listeners) listener();
+      });
+    const { client } = createFakeEngineClient({
+      dispatch: async ({ method }) => {
+        if (isBroken) throw new Error("The database cannot be read.");
+        return method === "getBoundUserId"
+          ? { kind: "boundUserId", userId: "user" }
+          : { enrollment: null, kind: "deviceEnrollment" };
+      },
+    });
+    client.onEngineRestart = (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    try {
+      const { result } = renderHook(() =>
+        useKnownAccount(client, "https://api.test"),
+      );
+      await act(async () => undefined);
+      expect(result.current).toEqual(NOT_ASKED);
+      isBroken = false;
+      if (again === "after a pause") {
+        await waitFor(() =>
+          expect(result.current.accountBinding).toBe("bound"),
+        );
+        return;
+      }
+      await restart();
+      expect(result.current.accountBinding).toBe("bound");
+      // The next engine's failure does not take the answer back.
+      isBroken = true;
+      await restart();
+      expect(result.current.accountBinding).toBe("bound");
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 }
 
