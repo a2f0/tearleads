@@ -26,7 +26,7 @@ use super::step_http::{
 };
 use super::step_projection_checkpoints::record_keying_security_incident;
 use super::verified_read::is_rollback_refusal;
-use super::vouched_users::check_named_devices;
+use super::vouched_users::{check_named_devices, of_devices};
 use super::{SyncError, validate_path_segment};
 
 /// Maximum distinct collaborator user chains warmed during a single sync pass.
@@ -231,10 +231,12 @@ impl PeerChainWarmupStep {
     ) -> Result<Option<HttpRequest>, SyncError> {
         let named = self.named_states.get(&state.user_id);
         let read = state.chain.step_with_deps(deps, incoming);
-        match read.inspect_err(|err| {
+        match read.map_err(|err| {
             // Another operation may have read them further meanwhile.
-            if named.is_some() && !is_rollback_refusal(err) {
-                record_refusal(deps, &state.user_id, err);
+            if named.is_some() && !is_rollback_refusal(&err) {
+                record_refusal(deps, &state.user_id, err)
+            } else {
+                err
             }
         })? {
             ChainSyncProgress::NeedHttp(req) => {
@@ -252,7 +254,7 @@ impl PeerChainWarmupStep {
         {
             let histories = deps.exec.trusted_chain_histories();
             let _ = check_named_devices(histories, user_id, named)
-                .inspect_err(|err| record_refusal(deps, user_id, err))?;
+                .map_err(|err| record_refusal(deps, user_id, err))?;
         }
         Ok(None)
     }
@@ -271,7 +273,7 @@ impl PeerChainWarmupStep {
         if let Some(named) = self.named_states.get(user_id) {
             let vouched = added
                 .and_then(|()| check_named_devices(&person.histories, user_id, named))
-                .inspect_err(|err| record_refusal(deps, user_id, err))?;
+                .map_err(|err| record_refusal(deps, user_id, err))?;
             return HeldPeople::of(person).store_vouched(deps, &vouched);
         }
         added?;
@@ -312,8 +314,14 @@ fn sync_device_chain(
     }))
 }
 
-/// Records why the devices that the server gave for `user_id` were refused.
-fn record_refusal<P: StepPorts>(deps: &mut StepRuntimeDeps<'_, P>, user_id: &str, err: &SyncError) {
+/// Records why the devices that the server gave for `user_id` were refused. Whoever records
+/// the error that this returns adds to the same incident.
+fn record_refusal<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    user_id: &str,
+    err: SyncError,
+) -> SyncError {
+    let err = of_devices(user_id, err);
     record_keying_security_incident(
         deps.storage,
         Some(deps.env.api_origin),
@@ -321,9 +329,10 @@ fn record_refusal<P: StepPorts>(deps: &mut StepRuntimeDeps<'_, P>, user_id: &str
         "user",
         Some(user_id),
         None,
-        err,
+        &err,
         deps.env.now_iso,
     );
+    err
 }
 
 /// Pre-registers root ML-DSA-87 signing keys for any candidate `user_id`

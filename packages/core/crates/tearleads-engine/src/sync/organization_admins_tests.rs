@@ -21,8 +21,7 @@ use crate::admin::policy_history::{
     fetch_and_verify_principal_policy_history,
 };
 use crate::admin::policy_mutations_ops::{
-    AddGroupMemberInput, GroupPolicyUpdateContext, InitialOrgPolicyInput,
-    build_add_group_member_policy, build_initial_organization_policy,
+    AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
 };
 use crate::admin::policy_types::{PrincipalHeadRef, SignedPrincipalPolicyOutput};
 use crate::admin_group_commit_fixtures::SIGNED_AT;
@@ -50,7 +49,7 @@ use super::http::SessionContext;
 use super::mutations::{
     ContainerMutationAuthor, ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
-use super::organization_admins_folder_fixtures::keys_in;
+use super::organization_admins_folder_fixtures::{founded_with, keys_in};
 use super::principal_sync::PrincipalPolicySignerKey;
 use super::projections_wire::HeldProjectionCitations;
 use super::step_recipient_refresh_fixtures::{
@@ -395,22 +394,9 @@ pub(super) fn read_on_the_page_as(
 pub(super) fn founded_by(
     founder: &RosterUser,
     organization_id: &str,
-    [admins, members]: [&PrincipalHeadRef; 2],
+    heads: [&PrincipalHeadRef; 2],
 ) -> SignedPrincipalPolicyOutput {
-    build_initial_organization_policy(
-        &mut TestRng(71),
-        &founder.root_signer(),
-        &InitialOrgPolicyInput {
-            organization_id,
-            admin_group_id: &admins.principal_id,
-            member_group_id: &members.principal_id,
-            group_heads: &[admins.clone(), members.clone()],
-            founder_projection: &founder.projection("admin"),
-            founder_target: &founder.target(),
-            signed_at: NOW_ISO,
-        },
-    )
-    .unwrap()
+    founded_with(&founder.root_signer(), founder, organization_id, heads)
 }
 
 /// The next state of a group that has only `founder` in it, signed by `signer` as

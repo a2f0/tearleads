@@ -7,11 +7,8 @@ use std::cell::Cell;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
-};
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin_group_commit_fixtures::{
@@ -24,10 +21,13 @@ use crate::sync_container_test_helpers::{DynamicMockHttp, UserActor, authed_mock
 use crate::sync_device_chain_tests::pin_fixture_root_identity;
 use crate::sync_transport_tests::json_resp;
 
+use super::SyncError;
 use super::containers::container_roles::signed_metadata_document_id;
 use super::document_link_set_authority_tests::policies_served;
 use super::executor_trust::fetch_and_verify_container_projection;
-use super::held_people_fixtures::{FOLDER, Person, rekeyed_by, shared_by, two_danas};
+use super::held_people_fixtures::{
+    FOLDER, Person, has_seen_other_devices, rekeyed_by, shared_by, two_danas,
+};
 use super::invented_signer_batch_tests::answer_for;
 use super::invented_signer_tests::{Group, two_bobs};
 use super::mutations::ContainerShareRecipient;
@@ -37,7 +37,6 @@ use super::step_projection::{FetchVerifiedProjectionStep, ProjectionTarget};
 use super::step_recipient_refresh_fixtures::{CLOCK, Folder, policy_answer, remove, team_of};
 use super::step_recipient_refresh_identity_tests::{Here, introduce_signer, root_key_of};
 use super::step_repair_stale_tests::lane_of;
-use super::{SyncError, hex_lower};
 
 const OTHER: &str = "ctr-other";
 const ORIGIN: &str = "https://api.tearleads.test";
@@ -315,16 +314,7 @@ fn a_pinned_signer_whose_device_chain_fails_is_left_out() {
             here.lane.register_user_target(here.alice.target.clone());
         } else {
             pin_fixture_root_identity(&mut here.org.storage, dana);
-            let cp = UserDeviceChainCheckpoint {
-                identity_trust_domain: ORIGIN.into(),
-                user_id: dana.user_id.into(),
-                root_signing_key_fingerprint: root_key_of(dana),
-                root_recovery_key_fingerprint: hex_lower(&sha256_bytes(&dana.root_rec_pk)),
-                version: 1,
-                state_hash: "0".repeat(64),
-                updated_at: SIGNED_AT.into(),
-            };
-            advance_user_device_chain_checkpoint(&mut here.org.storage, &cp).unwrap();
+            has_seen_other_devices(&mut here.org.storage, dana.user_id);
         }
         let dev_path = format!("/auth/device-states/{}", dana.user_id);
         let answer = |req: &HttpRequest| {
@@ -343,9 +333,17 @@ fn a_pinned_signer_whose_device_chain_fails_is_left_out() {
         let err = here.read_while(step, None, answer).unwrap_err();
         assert!(match err {
             SyncError::Repo(RepoError::RollbackDetected { .. }) => is_rollback,
-            SyncError::Repo(RepoError::EquivocationDetected { .. }) => !is_rollback,
+            SyncError::Keying(refusal) => {
+                !is_rollback
+                    && refusal.kind
+                        == KeyingRefusalKind::Verification(KeyingVerificationCode::Equivocation)
+            }
             other => panic!("unexpected refusal: {other:?}"),
         });
+        if !is_rollback {
+            let codes = Vec::from_iter(here.incidents().into_iter().map(|it| it.0));
+            assert_eq!(codes, ["equivocation"]);
+        }
     }
 
     let mut ctr = ProjectionTarget::ContainerBatch {

@@ -25,7 +25,7 @@ use crate::remote_secrets::{
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
     RemoteWorkflowOpState, TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload,
-    http_request_digest, is_mutating_http_request, push_invalidation_effect,
+    http_request_digest, is_mutating_http_request, outlives_the_run, push_invalidation_effect,
     run_in_remote_savepoint,
 };
 use crate::sync_effects::{StepHttpPort, TapePhase};
@@ -424,10 +424,7 @@ fn finish_tape_phase<S: StoragePort + ?Sized>(
             Err(err) => {
                 let payload = encode_sync_error_payload(&err, may_have_committed);
                 let invalidate_slices = refusal_slices(spec, &err);
-                if matches!(
-                    err,
-                    SyncError::Keying(_) | SyncError::OwnDevice(OwnDeviceFault::Removed { .. })
-                ) {
+                if outlives_the_run(&err) {
                     *kept_err = Some(err);
                 }
                 RemoteStepOutcome::Finished {
@@ -484,3 +481,7 @@ pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
         now_iso,
     );
 }
+
+#[cfg(test)]
+#[path = "tests_remote_tape_refusals.rs"]
+mod refusal_tests;

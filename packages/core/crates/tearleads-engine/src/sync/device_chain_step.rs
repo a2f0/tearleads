@@ -14,7 +14,8 @@ use super::device_chain::{
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::verified_read::{
-    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, take_read_response,
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, as_contradiction,
+    take_read_response,
 };
 
 /// Whose chain to read, and from where.
@@ -156,13 +157,18 @@ impl DeviceChainSyncStep {
         if pages.links.is_empty() && self.target.starting_chain.is_none() {
             return self.without_chain(&prep, deps.env.api_origin);
         }
-        let synced = self.verify(
+        let verified = self.verify(
             deps.storage,
             deps.env.api_origin,
             deps.env.now_iso,
             prep,
             pages,
-        )?;
+        );
+        let synced = verified.map_err(|err| match err {
+            // Another operation can be the reason for an older answer, and never for this.
+            SyncError::Repo(RepoError::EquivocationDetected { .. }) => as_contradiction(err),
+            other => other,
+        })?;
         deps.exec.note_trust_commit();
         deps.exec
             .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?;

@@ -333,6 +333,30 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         disproved,
     })
 }
+
+/// Starts the message of a refusal that is recorded under the user whose devices it is about.
+const DEVICES_OF: &str = "the devices served for user ";
+
+/// Marks `err` as a refusal of the devices that the server gave for `user_id`.
+pub(crate) fn of_devices(user_id: &str, err: SyncError) -> SyncError {
+    match err {
+        SyncError::Keying(mut refusal) if !refusal.message.starts_with(DEVICES_OF) => {
+            refusal.message = format!("{DEVICES_OF}{user_id} are refused: {}", refusal.message);
+            SyncError::Keying(refusal)
+        }
+        err => err,
+    }
+}
+
+/// The user whose devices `err` refuses, if [`of_devices`] marked it.
+pub(super) fn refused_devices(err: &SyncError) -> Option<&str> {
+    let SyncError::Keying(refusal) = err else {
+        return None;
+    };
+    let (user_id, _) = refusal.message.strip_prefix(DEVICES_OF)?.split_once(' ')?;
+    Some(user_id)
+}
+
 /// Compares the devices of `user_id` with `named_states`, the ones that folders name. The
 /// folders vouch for them if they match. The caller has accepted the folders that name them:
 /// the type cannot show that.
@@ -359,8 +383,6 @@ pub(super) fn check_named_devices(
     }
     Err(SyncError::Keying(KeyingRefusal::verification(
         KeyingVerificationCode::HashMismatch,
-        format!(
-            "the devices served for user {user_id} are not the ones that a folder is shared with"
-        ),
+        format!("{DEVICES_OF}{user_id} are not the ones that a folder is shared with"),
     )))
 }

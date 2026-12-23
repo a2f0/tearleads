@@ -30,7 +30,8 @@ use crate::commands_remote_verify_history::VerifyDocumentHistoryOpState;
 use crate::commands_verified_read::VerifiedReadOpState;
 pub(crate) use crate::remote_tape_codec::{
     encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
-    encode_sync_error_payload, push_invalidation_effect, req_b64_bytes, req_b64_secret,
+    encode_sync_error_payload, outlives_the_run, push_invalidation_effect, req_b64_bytes,
+    req_b64_secret,
 };
 #[cfg(test)]
 pub(crate) use crate::remote_tape_codec::{opt_bool_tri, opt_u32};
