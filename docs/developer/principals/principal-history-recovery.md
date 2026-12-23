@@ -3,48 +3,37 @@
 For a known signed [principal](../../glossary/principals.md#principal)
 [head](../../glossary/sync.md#head),
 [`fetch_and_verify_principal_policy_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
-verifies paged principal-policy history incrementally and stores accepted
-progress in local SQLite. Provide a `historyReader`, `expectedHead`,
-`organizationId`, `execSql`, a [trusted
-identity](../client-sdk/trusted-user-identity.md) resolver, and a `stillCurrent`
-guard covering the session and database lifetime, including organization reset.
-Invalidate the guard before resetting so an in-flight recovery cannot recreate
-provisional rows afterward. `protection.localKey` must be a private 32-byte
-client-controlled key; `protection.context` must identify the local identity,
-[API trust domain](../../glossary/principals.md#identity-trust-domain), and
-trust policy revision consistently across restarts. Never obtain either trust
-decision from server-issued continuation data. Rotate the key or context when
-retiring prior verification decisions.
+reads the pages of a principal's policy history, checks each signature and saves
+the verified history in local SQLite. A caller names the organization, the
+principal, the head if it is known, and the public keys of the
+[trusted](../client-sdk/trusted-user-identity.md) signers.
+
+The sections from [Runtime use](#runtime-use) on still name a private key,
+authenticated progress, a read that resumes at a later page, and an offline mode.
+The engine has none of these. [Key custody](#key-custody) says what it does.
 
 ## Key custody
 
-`TearleadsOptions.principalHistoryKeyProvider` supplies an owned 32-byte key
-scoped to the signing fingerprint and API identity trust domain
-([`TearleadsOptions.ts`](../../../packages/client-sdk/src/TearleadsOptions.ts),
-[`identity_index.rs`](../../../packages/core/crates/tearleads-host/src/identity_index.rs)).
-The runtime clears each returned key after use and checks database, identity,
-session, and disposal lifetimes before and after asynchronous work. Without a
-provider, a private ephemeral key permits same-runtime reuse; a restart safely
-requires replay. Refreshing a session token expires outstanding leases while
-retaining that key for the same database, signing identity, and API trust
-domain. Provider failures propagate instead of silently changing keys.
+The saved history has no key of its own. No host supplies one, and no option of
+the SDK takes one. The history is protected only as the rest of the local
+database is, by the [encryption of that database](../../cipher-suites.md#at-rest-database).
+Whoever can write to the open database can change it.
 
-Engine-backed hosts pass history-protection custody through the engine runtime
-and host ports
-([`ports.rs`](../../../packages/core/crates/tearleads-client/src/ports.rs),
-[`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)),
-supplying a private 32-byte key and trust context that stay valid only for the
-owning database, identity, session authority, and host lifetime. Custody must
-support nested reads during sharing or mutations; see
-[sharing custody](principal-current-sharing.md). Omitting custody leaves
-compact projection recovery unavailable.
+After the last page,
+[`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)
+saves the signed entries, the index, the verified head and the
+[checkpoint](../../glossary/sync.md#checkpoint) in one transaction. The saved
+`progress` is only the version and the root of the index. A read that stops
+earlier saves no entry, and the next one starts at the first page.
 
-The app derives a separate purpose from its existing protected SQLite keyring
-root, binding the API and identity. It releases keyring sessions after
-derivation. Deleting that local root retires recovery keys too; no signing
-secret is used. Recovery only loads the existing session, so a missing root
-cannot silently create a replacement. Derivation times out after 15 seconds,
-releases the queue, and clears any key bytes returned after that timeout.
+Saved history is used again in two ways, and neither checks the signatures again:
+
+- A read that names the head which is saved as current gets the saved history
+  without a request. It compares the payload and the member envelopes with the
+  hashes in the saved state
+  ([`policy_history_bundle.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_bundle.rs)).
+- A single entry is checked against the saved root of the index
+  ([`policy_history_proof.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_proof.rs)).
 
 ## Runtime use
 

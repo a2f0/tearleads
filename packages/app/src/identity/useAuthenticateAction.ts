@@ -11,12 +11,14 @@ import { useLog } from "../providers/logging/LogProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalValue } from "../providers/sdk/useTearleadsSubscription";
 import {
+  type AuthenticateActionState,
   INITIAL_AUTHENTICATE_ACTION_STATE,
   transitionAuthenticateAction,
 } from "./authenticateActionMachine";
 import {
   DEVICE_KEY_RECOVERY_HINT,
   DEVICE_REMOVED_MESSAGE,
+  DEVICE_UNKNOWN_MESSAGE,
   holdsDeviceKeyOnly,
 } from "./autoAuthentication";
 import {
@@ -60,7 +62,7 @@ function isAccountSuspended(error: unknown): boolean {
 }
 
 /**
- * Human-facing reason for a failed authentication attempt. Three causes are
+ * Human-facing reason for a failed authentication attempt. Four causes are
  * worth calling out on their own. A suspended account cannot sign in until the
  * suspension is lifted, so retrying will not help. A server that answered this
  * identity with a different account is an integrity refusal, never a
@@ -100,13 +102,20 @@ export interface AuthenticateAction {
   readonly authenticate: (twoFactor?: SessionTwoFactorCode) => Promise<boolean>;
   readonly authenticating: boolean;
   /**
+   * What the sign-in button has to say in place of its own words, if this
+   * install has no device keys for its account: `authenticate` then adds it as a
+   * new device. Null for an ordinary sign-in.
+   */
+  readonly addDeviceLabel: string | null;
+  /**
    * A human reason for the most recent failure, or why this install is signed
-   * out: its device was removed. Null when there is none.
+   * out: its device was removed, or it has no keys for the account. Null when
+   * there is none.
    */
   readonly error: string | null;
   /**
-   * Forgets a failed attempt. That the device was removed stays: it is so until
-   * a sign-in works or the identity changes.
+   * Forgets a failed attempt. That the device was removed, or has no keys for
+   * the account, stays: it is so until a sign-in works or the identity changes.
    */
   readonly clearError: () => void;
   /**
@@ -117,6 +126,27 @@ export interface AuthenticateAction {
 }
 
 /**
+ * What the page says while no attempt runs. That the device was removed belongs
+ * to the session and not to an attempt: such a session ends by itself, and the
+ * next identity has another one. An earlier failure makes way for it, and it
+ * makes way for a code. An install without keys for its account can be added,
+ * which can fail like any sign-in, so there the failure comes first.
+ */
+function signInError(
+  state: AuthenticateActionState,
+  install: { readonly addsDevice: boolean; readonly wasRemoved: boolean },
+): string | null {
+  if (state.status === "authenticating") return null;
+  const failure = state.status === "failed" ? state : null;
+  if (install.wasRemoved && !failure?.prompt) {
+    return DEVICE_REMOVED_MESSAGE;
+  }
+  return (
+    failure?.message ?? (install.addsDevice ? DEVICE_UNKNOWN_MESSAGE : null)
+  );
+}
+
+/**
  * Shared "log in with the current identity" action: runs the crypto-session
  * login, tracks a busy flag, and derives a human error on failure — surfacing a
  * lost connection instead of the generic message. Used by both the Identity
@@ -124,13 +154,15 @@ export interface AuthenticateAction {
  * reason from one place.
  */
 export function useAuthenticateAction(): AuthenticateAction {
-  const { login, loginWithSecondFactor } = useCryptoSession();
+  const { lacksDeviceKeys, login, loginWithSecondFactor } = useCryptoSession();
   const { logError } = useLog();
   const tearleads = useTearleads();
-  const deviceRemoved = useTearleadsExternalValue(
+  const signInRefusal = useTearleadsExternalValue(
     tearleads.session.subscribe,
-    () => tearleads.session.deviceSignInRemoved,
+    () => tearleads.session.snapshot.signInRefusal,
   );
+  // A sign-in can find it before the page has read it.
+  const addsDevice = lacksDeviceKeys || signInRefusal === "device_unknown";
   const [state, dispatch] = useReducer(
     transitionAuthenticateAction,
     INITIAL_AUTHENTICATE_ACTION_STATE,
@@ -147,12 +179,12 @@ export function useAuthenticateAction(): AuthenticateAction {
       };
       try {
         const authenticated = twoFactor
-          ? await loginWithSecondFactor(twoFactor)
-          : await login();
+          ? await loginWithSecondFactor(twoFactor, { addDevice: addsDevice })
+          : await login({ addDevice: addsDevice });
         if (authenticated) {
           finish({ type: "succeeded" });
-        } else if (tearleads.session.deviceSignInRemoved) {
-          finish({ type: "device-removed" });
+        } else if (tearleads.session.snapshot.signInRefusal !== null) {
+          finish({ type: "device-refused" });
         } else {
           // Read the network store now, not a render-time snapshot, so a source
           // event that arrived during the authentication attempt is reflected.
@@ -201,28 +233,22 @@ export function useAuthenticateAction(): AuthenticateAction {
         return false;
       }
     },
-    [login, loginWithSecondFactor, logError, tearleads],
+    [addsDevice, login, loginWithSecondFactor, logError, tearleads],
   );
 
   const clearError = useCallback(() => {
     dispatch({ type: "dismissed" });
   }, []);
 
-  const twoFactorPrompt = state.status === "idle" ? null : state.prompt;
-  // It belongs to the session and not to an attempt: a removed device's session
-  // ends by itself, and the next identity has another one. An earlier failure
-  // makes way for it, and it makes way for an attempt and for a code.
-  const signedOutReason =
-    deviceRemoved && state.status !== "authenticating" && !twoFactorPrompt
-      ? DEVICE_REMOVED_MESSAGE
-      : null;
-  const failure = state.status === "failed" ? state.message : null;
-
   return {
+    addDeviceLabel: addsDevice ? "Add This Device" : null,
     authenticate,
     authenticating: state.status === "authenticating",
     clearError,
-    error: signedOutReason ?? failure,
-    twoFactorPrompt,
+    error: signInError(state, {
+      addsDevice,
+      wasRemoved: signInRefusal === "device_removed",
+    }),
+    twoFactorPrompt: state.status === "idle" ? null : state.prompt,
   };
 }

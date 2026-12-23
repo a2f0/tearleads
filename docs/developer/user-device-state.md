@@ -294,15 +294,15 @@ signing fingerprint and may submit the same: see
 
 The SDK signs in with the install's device key once it is stored as `enrolled`
 ([`engineAuthLoginHelpers.ts`](../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts)).
-It uses the root key only for the first sign-in after registration or when no
-device is enrolled yet. If that finishes an enrollment that got no answer before,
-it signs in once more with the device key. If the device was removed, it ends the
-session and refuses. After any other failure, such as a code that is needed, it
-keeps the root session, which names no device and so ends with the next removal
-of any device. A database that is not ready, an unset trust domain, a failed
-enrollment lookup, and a removed device never fall back to the root key.
-`listSessions()` reports each session's `deviceId`, null for a root session that
-has enrolled none. See [staying signed in](user-device-pairing.md#staying-signed-in).
+It uses the root key only for an account's first sign-in here, to finish an
+enrollment, or if [asked](user-device-pairing.md#changing-the-users-devices). If
+an enrollment got no answer before, it signs in again with the device key. If
+the device was removed, it ends the session and refuses. After any other
+failure, such as a missing code, it keeps the root session, which names no
+device and ends when any device is removed. A database that is not ready, an
+unset trust domain, a failed enrollment lookup, and a removed device never fall
+back to the root key. `listSessions()` reports each session's `deviceId`, null
+for a root session that has enrolled none. See [staying signed in](user-device-pairing.md#staying-signed-in).
 
 ## Device signers
 
@@ -413,12 +413,12 @@ After the commit the remover stores the new epoch's secret and head, or forgets
 its keys if it removed itself; seedless [log out](user-device-pairing.md#logging-out)
 likewise tries to self-revoke before wiping local data. The API ends the removed
 device's sessions and refuses its key for sign-in and signatures. When an
-install verifies a chain that removed it (live read or enrollment check), it
-erases its device keys and epoch secrets and writes a `removed` marker. Else its
-next sign-in gets the API's "Unknown fingerprint" and sets
-`session.deviceSignInRemoved`. That answer is not signed, so it erases nothing.
-Cold recovery is the way back, and sends the changes that were not sent. Pairing
-replaces only a device that is marked `removed`.
+install verifies a chain that removed it (live read, enrollment check, or a
+recovery, even one that then fails), it erases its device keys and epoch secrets
+and writes a `removed` marker. Else its next sign-in gets the API's "Unknown
+fingerprint" and sets `session.deviceSignInRemoved`. That answer is not signed,
+so it erases nothing. Unsent changes are sent after a cold recovery or a
+[pairing](user-device-pairing.md#pairing-an-install-again), the two ways back.
 
 ## Enrollment
 

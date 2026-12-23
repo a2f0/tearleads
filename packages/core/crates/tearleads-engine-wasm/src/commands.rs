@@ -44,7 +44,7 @@ use crate::{
         cmd_set_org_sync_pause,
     },
     commands_org_read_model::{cmd_get_org_read_model, cmd_list_local_organizations},
-    commands_pending_writes::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes},
+    commands_pending_writes::json::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes},
     commands_projection::{
         cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
         cmd_list_recovery_folders, cmd_set_container_primary_document,

@@ -1,7 +1,8 @@
 /**
  * What the server has of a document, as far as this device can tell.
  *
- * - `none`: the document was never sent, so it has no id there.
+ * - `none`: the server has no copy, so the document has no id there. It was not
+ *   sent yet, or a remote reset cleared the id and all of it waits again.
  * - `unsettled`: changes are on their way in either direction, or the document
  *   is not open and says nothing yet. The id is null where it is not known.
  * - `complete`: every change that this device shows, up to `version`.

@@ -5,13 +5,13 @@ import { createTestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import { eq, sql } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
+import { deleteContainerAs } from "../../../test/helpers/containerDelete";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { deleteContainer } from "./deleteContainer";
 
 async function waitForBlockedBackend(blockerPid: number): Promise<void> {
   const deadline = Date.now() + 5_000;
@@ -58,7 +58,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       slotId: "container-delete-timestamp",
     });
 
-    let deletion: ReturnType<typeof deleteContainer> | undefined;
+    let deletion: Promise<Response> | undefined;
     try {
       let blockerReleasedAt = 0;
       await db.transaction(async (blocker) => {
@@ -75,10 +75,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
           .where(eq(blobs.id, blobId))
           .for("update");
 
-        deletion = deleteContainer(db, {
-          containerId: child.containerId,
-          userId: owner.userId,
-        });
+        deletion = deleteContainerAs(child.containerId, owner);
         await Promise.race([
           waitForBlockedBackend(blockerPid),
           deletion.then(() => {
@@ -92,7 +89,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       if (!deletion) {
         throw new Error("Expected container deletion to start");
       }
-      await deletion;
+      expect((await deletion).status).toBe(200);
       const [blob] = await db
         .select({ dereferencedAt: blobs.dereferencedAt })
         .from(blobs)

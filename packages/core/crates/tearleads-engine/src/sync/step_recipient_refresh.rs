@@ -3,10 +3,8 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, HttpResponse, PortError, StoragePort};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
@@ -22,7 +20,7 @@ use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_policy_warmup::GroupPolicyWarmupStep;
-use super::verified_read::MAX_VERIFIED_READ_RESTARTS;
+use super::verified_read::{MAX_VERIFIED_READ_RESTARTS, as_contradiction};
 
 const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
 
@@ -105,6 +103,23 @@ impl OutdatedRecipients {
         Ok(outdated)
     }
 
+    /// Everybody whom the verified folder of `projection` is shared with directly.
+    pub(super) fn people_of(projection: &Value) -> Self {
+        let mut everybody = Self::default();
+        for id in direct_grants(projection, "user").filter(|id| !id.is_empty()) {
+            let named = named_devices(projection, id).map(str::to_owned);
+            everybody.add_person(id, Vec::from_iter(named));
+        }
+        everybody
+    }
+
+    fn add_person(&mut self, id: &str, named: Vec<String>) {
+        self.users.push(id.to_owned());
+        if let Some(states) = self.named_states.get_or_insert_default(id) {
+            states.extend(named);
+        }
+    }
+
     /// Adds the people whom the container of `projection` is shared with directly, if the
     /// executor holds no state of them or an older one than it has verified, or if it has
     /// not seen the devices that the container names. The container has to be verified.
@@ -123,10 +138,7 @@ impl OutdatedRecipients {
                     || have_had(exec.trusted_chain_histories(), id, &named)
             };
             if !is_current || !is_theirs() {
-                self.users.push(id.to_owned());
-                if let Some(states) = self.named_states.get_or_insert_default(id) {
-                    states.extend(named);
-                }
+                self.add_person(id, named);
             }
         }
     }
@@ -387,9 +399,10 @@ impl RecipientRefreshStep {
             referenced,
         } = &mut self.phase
         {
+            // The newer state is the reason for asking, so an older answer is a refusal.
             if let SyncStepProgress::NeedHttp(request) = users
                 .step(deps, incoming.take(), attempted_users)
-                .map_err(withheld)?
+                .map_err(as_contradiction)?
             {
                 return Ok(SyncStepProgress::NeedHttp(request));
             }
@@ -419,17 +432,6 @@ impl RecipientRefreshStep {
                 }))
             }
         }
-    }
-}
-
-/// Device chains report an older answer as a local refusal. Here the newer state
-/// is the reason for asking, so it counts as the server's.
-pub(crate) fn withheld(err: SyncError) -> SyncError {
-    match err {
-        SyncError::Repo(RepoError::RollbackDetected { .. }) => SyncError::Keying(
-            KeyingRefusal::verification(KeyingVerificationCode::Rollback, err.to_string()),
-        ),
-        other => other,
     }
 }
 

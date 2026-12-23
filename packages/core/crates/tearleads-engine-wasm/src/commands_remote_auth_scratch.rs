@@ -61,6 +61,8 @@ pub(crate) struct AuthRuntimeScratch {
     pub(crate) session_transition: AuthSessionTransition,
     pub(crate) authenticated_root: Option<(String, String, String)>,
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
+    /// The user whose device was stored here, if a recovery found that it was removed.
+    pub(crate) removed_for: Option<String>,
 }
 
 /// Copy of the active pairings that commits only those a workflow changed, so
@@ -150,6 +152,7 @@ impl AuthRuntimeScratch {
             session_transition: AuthSessionTransition::Unchanged,
             authenticated_root: None,
             primed_bootstrap: None,
+            removed_for: None,
         }
     }
 

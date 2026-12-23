@@ -46,16 +46,14 @@ function toDirectoryUser(
   user: EngineOrgDirectoryUserSummary,
   requesterUserId: string | null,
 ): OrganizationDirectoryUser {
-  const joinedAt = user.joinedAt ?? user.updatedAt;
   return {
-    createdAt: joinedAt,
-    disabledAt:
-      user.disabledAt ?? (user.status === "disabled" ? user.updatedAt : null),
+    createdAt: user.createdAt,
+    disabledAt: user.disabledAt,
     disabledByUserId: user.disabledByUserId,
     encapsulationKeyFingerprint: user.encapsulationKeyFingerprint ?? "",
     isPersonalOrganizationOwner: user.isPersonalOrganizationOwner,
     isSelf: requesterUserId !== null && user.userId === requesterUserId,
-    joinedAt,
+    joinedAt: user.joinedAt ?? "",
     leaveRequest: parseStoredLeaveRequest(user.leaveRequest),
     profileDocumentId: user.profileDocumentId,
     signingKeyFingerprint: user.signingKeyFingerprint ?? "",
@@ -78,7 +76,6 @@ function resolveEngineGroupName(
 function toGroupSummary(
   group: EngineOrgGroupSummary,
   organizationId: string,
-  fallbackCreatedAt: string,
   memberGroupId: string | null,
 ): OrganizationGroupSummary {
   const hasCurrentState =
@@ -87,7 +84,7 @@ function toGroupSummary(
     group.keyEpoch !== null &&
     group.memberCount !== null;
   return {
-    createdAt: fallbackCreatedAt,
+    createdAt: group.createdAt,
     currentState: hasCurrentState
       ? {
           keyEpoch: group.keyEpoch,
@@ -100,6 +97,7 @@ function toGroupSummary(
     groupId: group.groupId,
     isBuiltin: group.isBuiltin,
     name: resolveEngineGroupName(group, memberGroupId),
+    // Only opening the signed name tells, which the name hydration does.
     nameUnreadable: false,
     organizationId,
   };
@@ -147,14 +145,7 @@ export function projectEngineDirectoryAndGroups(
     .map((user) => toDirectoryUser(user, requesterUserId));
   const groups = [...readModel.groups]
     .sort((left, right) => left.sortOrder - right.sortOrder)
-    .map((group) =>
-      toGroupSummary(
-        group,
-        organizationId,
-        state.updatedAt,
-        state.memberGroupId,
-      ),
-    );
+    .map((group) => toGroupSummary(group, organizationId, state.memberGroupId));
   return {
     directory: {
       currentUser: {
@@ -193,6 +184,25 @@ export function projectEngineGroupMembers(
   };
 }
 
+/** What a grant says of its container, whoever has the grant. */
+function toGrantedContainer(
+  grant: EngineOrgContainerGrantSummary,
+  containerNamesById: ReadonlyMap<string, string | null>,
+) {
+  return {
+    containerId: grant.containerId,
+    createdAt: grant.createdAt,
+    updatedAt: grant.updatedAt,
+    containerDisplayName: containerNamesById.get(grant.containerId) ?? null,
+    depth: grant.depth,
+    isBuiltin: grant.isBuiltin,
+    metadataAccessEpoch: grant.metadataAccessEpoch,
+    metadataAccessStateHash: grant.metadataAccessStateHash,
+    metadataDocumentId: grant.metadataDocumentId,
+    parentId: grant.parentId,
+  };
+}
+
 function toContainerGrant(
   grant: EngineOrgContainerGrantSummary,
   groupNamesById: ReadonlyMap<string, string>,
@@ -206,24 +216,13 @@ function toContainerGrant(
   }
   const isGroup = grant.subjectType === "group";
   return {
+    ...toGrantedContainer(grant, containerNamesById),
     accessLevel: grant.accessLevel,
-    containerDisplayName: containerNamesById.get(grant.containerId) ?? null,
-    containerId: grant.containerId,
-    createdAt: grant.updatedAt,
-    depth: grant.depth,
     groupId: isGroup ? grant.subjectId : null,
     groupName: isGroup ? (groupNamesById.get(grant.subjectId) ?? null) : null,
-    isBuiltin: grant.isBuiltin,
-    // Compact engine grant summaries omit metadata document keying fields;
-    // keep neutral sentinel values rather than inventing an epoch or hash.
-    metadataAccessEpoch: 0,
-    metadataAccessStateHash: "",
-    metadataDocumentId: null,
-    parentId: grant.parentId,
     signingKeyFingerprint: isGroup ? null : grant.signingKeyFingerprint,
     subjectId: grant.subjectId,
     subjectType: grant.subjectType,
-    updatedAt: grant.updatedAt,
     userId: isGroup ? null : grant.subjectId,
   };
 }
@@ -239,17 +238,8 @@ export function projectEngineGroupContainers(
     if (grant.subjectType !== "group" || grant.subjectId !== groupId) continue;
     if (!isOrganizationGroupContainerAccessLevel(grant.accessLevel)) continue;
     containers.push({
+      ...toGrantedContainer(grant, containerNamesById),
       accessLevel: grant.accessLevel,
-      containerDisplayName: containerNamesById.get(grant.containerId) ?? null,
-      containerId: grant.containerId,
-      createdAt: grant.updatedAt,
-      depth: grant.depth,
-      isBuiltin: grant.isBuiltin,
-      metadataAccessEpoch: 0,
-      metadataAccessStateHash: "",
-      metadataDocumentId: null,
-      parentId: grant.parentId,
-      updatedAt: grant.updatedAt,
     });
   }
   return {
@@ -313,18 +303,12 @@ export function projectEngineUserDetail(
   ) {
     groupNamesById.set(readModel.state.memberGroupId, "Members");
   }
-  const stateUpdatedAt = readModel.state?.updatedAt ?? "";
   const memberGroupId = readModel.state?.memberGroupId ?? null;
   const groups = readModel.groups
     .filter((group) => userGroupIds.has(group.groupId))
     .sort((left, right) => left.sortOrder - right.sortOrder)
     .map((group) =>
-      toGroupSummary(
-        group,
-        readModel.organizationId,
-        stateUpdatedAt,
-        memberGroupId,
-      ),
+      toGroupSummary(group, readModel.organizationId, memberGroupId),
     );
   const directGrants: OrganizationContainerGrant[] = [];
   const groupGrants: OrganizationContainerGrant[] = [];

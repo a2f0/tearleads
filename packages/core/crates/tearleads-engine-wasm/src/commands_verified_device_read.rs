@@ -179,8 +179,11 @@ pub(crate) fn prepare_device_list<S: StoragePort + ?Sized>(
     else {
         return Err(SyncError::Protocol("expected ListDevices spec".to_owned()));
     };
-    let stored = get_user_device_enrollment(storage, api_origin, &user_id)?;
-    let enrolled_secret = match &stored {
+    // Without its keys, a removed device is not the one in use, even if it is on the list.
+    // One whose enrollment is still pending here can be.
+    let own = get_user_device_enrollment(storage, api_origin, &user_id)?
+        .filter(|row| row.status != DeviceEnrollmentStatus::Removed);
+    let enrolled_secret = match &own {
         Some(row) if row.status == DeviceEnrollmentStatus::Enrolled => {
             Some(decode_enrollment_keys(row)?.encapsulation_secret_key)
         }
@@ -199,8 +202,7 @@ pub(crate) fn prepare_device_list<S: StoragePort + ?Sized>(
                 root_signing_public_key,
                 root_recovery_public_key,
                 unwrap_secret_key,
-                // The list may have a device whose enrollment is still pending here.
-                current_device_id: current_device_id.or(stored.map(|row| row.device_id)),
+                current_device_id: current_device_id.or(own.map(|row| row.device_id)),
             },
         ),
     ))))

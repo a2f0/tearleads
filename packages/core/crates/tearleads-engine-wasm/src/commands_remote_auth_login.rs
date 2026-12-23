@@ -2,6 +2,8 @@
 //! signing key), `logout`, and `recoverWithSeedPhrase`, plus transactional
 //! in-memory pairing/session scratch for `WasmSyncRuntime`.
 
+use std::cell::Cell;
+
 use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
@@ -364,6 +366,7 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
         two_factor.as_ref(),
         two_factor_device_token.as_deref().map(String::as_str),
     );
+    let found_removed = Cell::new(None);
     let outcome = recover_with_seed_phrase(
         ctx.storage,
         ctx.client,
@@ -378,10 +381,12 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
             remember_device: auth_opts.remember_device,
             two_factor_device_token: auth_opts.two_factor_device_token,
             expected_root_fingerprint: expected_root_fingerprint.as_deref(),
+            found_removed: Some(&found_removed),
         },
         ctx.now_iso,
-    )?;
-    match outcome {
+    );
+    scratch.removed_for = found_removed.into_inner();
+    match outcome? {
         SeedPhraseRecoveryOutcome::InvalidSeedPhrase { reason } => Ok((
             tearleads_engine::json_obj! {
                 "status": "invalid_seed_phrase",

@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import type { AppHostConfig } from "../../src/host/AppHostConfig";
 import { useIdentityEngineClient } from "../../src/providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../src/providers/sdk/TearleadsProvider";
+import { useDeviceFirstContainerContents } from "../../src/stores/device-first/DeviceFirstProvider";
 import { waitForAppTestRuntimeToSettle } from "./appRuntimeIdle";
 import {
   interact,
@@ -77,14 +78,25 @@ export async function listLifecyclePendingWritesCount(
     .length;
 }
 
+type ContainerStore = ReturnType<
+  typeof useDeviceFirstContainerContents
+>["containerStore"];
+
 function SdkProbe({
   capture,
+  captureContainerStore,
   captureEngineClient,
 }: {
   capture: (sdk: Tearleads) => void;
+  captureContainerStore: (store: ContainerStore) => void;
   captureEngineClient: (client: EngineClient | null) => void;
 }) {
   const sdk = useTearleads();
+  const { containerStore } = useDeviceFirstContainerContents();
+  useEffect(
+    () => captureContainerStore(containerStore),
+    [captureContainerStore, containerStore],
+  );
   const engineClient = useIdentityEngineClient();
   useEffect(() => capture(sdk), [capture, sdk]);
   useEffect(() => {
@@ -104,6 +116,7 @@ export function renderLifecyclePane(
   > = {},
 ) {
   let current: Tearleads | undefined;
+  let currentContainerStore: ContainerStore | undefined;
   let currentEngineClient: EngineClient | null = null;
   const view = renderPane({
     ...options,
@@ -112,6 +125,9 @@ export function renderLifecyclePane(
       <SdkProbe
         capture={(sdk) => {
           current = sdk;
+        }}
+        captureContainerStore={(store) => {
+          currentContainerStore = store;
         }}
         captureEngineClient={(client) => {
           currentEngineClient = client;
@@ -122,6 +138,10 @@ export function renderLifecyclePane(
   const pane = view.container.querySelector<HTMLElement>(".pane");
   invariant(pane, "Expected lifecycle pane");
   return {
+    containerStore: () => {
+      invariant(currentContainerStore, "Expected mounted container store");
+      return currentContainerStore;
+    },
     engineClient: () => currentEngineClient,
     pane,
     view,

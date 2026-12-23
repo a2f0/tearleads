@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
 use tearleads_client::repos::attachments::upsert_pending_attachment;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -31,7 +31,8 @@ use super::super::mutations::rebase_container_writer_projection;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::super::step_machine_repair_tests::seed_typed_places_from_projection;
 use super::super::step_recipient_refresh_identity_tests::introduce;
-use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, served_in};
+use super::super::step_recipient_refresh_user_tests::answer;
+use super::fixture::{DOCUMENT, NOTE, Removed, SECRET, SLOT, last_kek, served_in};
 
 /// A server that keeps the folder keys it is sent, and answers queries with them.
 pub(super) struct Server {
@@ -44,8 +45,8 @@ pub(super) struct Server {
     refused_rekey: Option<(u16, Value)>,
     /// What the document has become when a file is first bound to it, and the 409 code.
     next_document: RefCell<Option<(Value, &'static str)>>,
-    /// The only person whom it says something of.
-    person: Option<Rc<DeviceChainFixture>>,
+    /// The only people whom it says something of, and whether each has removed a device.
+    people: Vec<(Rc<DeviceChainFixture>, bool)>,
     /// Whether it says of everybody else that there is no such user.
     knows_nobody: bool,
     /// Whether it takes the next folder key and answers with an error.
@@ -65,7 +66,7 @@ impl Server {
             closed: None,
             refused_rekey: None,
             next_document: RefCell::new(None),
-            person: None,
+            people: Vec::new(),
             knows_nobody: false,
             loses_an_answer: Cell::new(false),
             leaves_after_a_rekey: false,
@@ -85,7 +86,14 @@ impl Server {
     }
 
     pub(super) fn introducing(mut self, person: &Rc<DeviceChainFixture>) -> Self {
-        self.person = Some(Rc::clone(person));
+        self.people.push((Rc::clone(person), false));
+        self
+    }
+
+    /// Introduces `person`, who has removed a device since. It takes no folder key any more
+    /// that is wrapped for their older one.
+    pub(super) fn introducing_with_a_newer_key(mut self, person: &Rc<DeviceChainFixture>) -> Self {
+        self.people.push((Rc::clone(person), true));
         self
     }
 
@@ -129,6 +137,11 @@ impl Server {
         self
     }
 
+    /// Whether `person` has a newer key than the one that `body` names.
+    fn is_overtaken((person, has_newer): &(Rc<DeviceChainFixture>, bool), body: &Value) -> bool {
+        *has_newer && body.to_string().contains(&person.hash1)
+    }
+
     /// The folder `id` as this server has it now.
     pub(super) fn folder(&self, id: &Value) -> Value {
         let folders = self.folders.borrow();
@@ -144,7 +157,8 @@ impl Server {
         self.document.borrow().clone().unwrap()
     }
 
-    fn rekey(&self, id: &Value, body: &Value) -> HttpResponse {
+    /// Gives the folder `id` the key or the grant in `body`.
+    fn change(&self, id: &Value, body: &Value) -> HttpResponse {
         let before = self.folder(id);
         let path = before["path"].as_array().unwrap();
         let above = path
@@ -159,9 +173,21 @@ impl Server {
             let stale = json!({ "code": "stale", "error": "of an earlier state" });
             return status_resp(409, &stale);
         }
-        let state = &leaf["state"];
+        let (state, kek) = (&leaf["state"], last_kek(&before));
+        let is_other_wrap = |old: &Value, new: &Value| {
+            let is_same_key = ["containerKeyEpochId", "recipientId", "recipientKeyEpochId"]
+                .iter()
+                .all(|&field| old[field] == new[field]);
+            is_same_key && old != new
+        };
+        let mut wraps = kek["wraps"].as_array().unwrap().iter();
+        let sent = body["wraps"].as_array().unwrap();
+        if wraps.any(|old| sent.iter().any(|new| is_other_wrap(old, new))) {
+            return status_resp(500, &json!({ "error": "Container key wrap conflict" }));
+        }
         let above = above.and_then(Value::as_str);
-        let ack = ack_from_mutation_request(body, Some(state), None, above, None);
+        let keyring = Some(&kek["keyring"]).filter(|it| !it.is_null());
+        let ack = ack_from_mutation_request(body, Some(state), keyring, above, None);
         let next = build_updated_proj_from_req(&before, body, &ack);
         for folder in self.folders.borrow_mut().iter_mut() {
             if folder["containerId"] == *id {
@@ -194,10 +220,27 @@ impl Server {
         )
     }
 
+    /// Gives the folder `id` a new key, unless this server refuses all of them.
+    fn rekey(&self, id: &Value, body: &Value) -> HttpResponse {
+        if let Some((status, refusal)) = &self.refused_rekey {
+            return status_resp(*status, refusal);
+        }
+        if self.people.iter().any(|it| Self::is_overtaken(it, body)) {
+            return status_resp(409, &json!({ "code": "stale", "error": "an older key" }));
+        }
+        self.has_rekeyed.set(true);
+        let taken = self.change(id, body);
+        if self.loses_an_answer.take() {
+            return status_resp(503, &json!({ "error": "lost" }));
+        }
+        taken
+    }
+
     /// Takes everything else it is sent with an error, and keeps it.
     pub(super) fn answer(&self, req: &HttpRequest) -> HttpResponse {
-        if let Some(person) = &self.person
-            && let Some(answer) = introduce(person, req)
+        let mut people = self.people.iter();
+        if let Some((person, has_newer)) = people.find(|it| req.url.contains(it.0.user_id))
+            && let Some(answer) = answer(person, *has_newer, req).or_else(|| introduce(person, req))
         {
             return answer;
         }
@@ -234,18 +277,11 @@ impl Server {
             let now = || self.document();
             return encode_document_query_response(&earlier.unwrap_or_else(now));
         }
-        if req.url.ends_with("/rekey")
-            && let Some((status, body)) = &self.refused_rekey
-        {
-            return status_resp(*status, body);
-        }
         if let Some(url) = req.url.strip_suffix("/rekey") {
-            self.has_rekeyed.set(true);
-            let taken = self.rekey(&json!(url.rsplit('/').next()), &body);
-            if self.loses_an_answer.take() {
-                return status_resp(503, &json!({ "error": "lost" }));
-            }
-            return taken;
+            return self.rekey(&json!(url.rsplit('/').next()), &body);
+        }
+        if let Some(url) = req.url.strip_suffix("/share") {
+            return self.change(&json!(url.rsplit('/').next()), &body);
         }
         if req.url.ends_with("/link") || req.url.ends_with("/unlink") {
             return json_resp(200, &json!({}));
@@ -257,7 +293,7 @@ impl Server {
             });
             return json_resp(200, &proof);
         }
-        if req.method == HttpMethod::Delete {
+        if req.url.ends_with("/delete") {
             return json_resp(200, &json!({ "deletedAt": NOW }));
         }
         if req.url.ends_with("/attachments") {

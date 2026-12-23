@@ -170,6 +170,25 @@ test("report serializes write-queue item and operation detail", () => {
   );
 });
 
+test("report gives a size only for an attachment", () => {
+  const report = formatSystemMonitorReport({
+    capturedAt: CAPTURED_AT,
+    environment: [],
+    logEntries: [],
+    status: createStatus(),
+    writeQueue: {
+      status: "available",
+      items: [
+        createWriteItem({
+          operations: [createOperation({ count: 2, kind: "update" })],
+        }),
+      ],
+    },
+  });
+
+  expect(report).toContain("| update | pending | - | - | 2 | - |");
+});
+
 test("report identifies unnamed queued objects by opaque id", () => {
   const report = formatSystemMonitorReport({
     capturedAt: CAPTURED_AT,
@@ -214,7 +233,7 @@ test("report redacts caller-controlled queue identifiers and namespaces", () => 
   expect(report).toContain("| Namespace | [redacted] |");
   expect(report).toContain("| Local ID | [redacted] |");
   expect(report).toContain(
-    "| update | pending | - | - | 1 | 0 | - | - | - | [redacted] | - |",
+    "| update | pending | - | - | 1 | - | - | - | - | [redacted] | - |",
   );
 });
 

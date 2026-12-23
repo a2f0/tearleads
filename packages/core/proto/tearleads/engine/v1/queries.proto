@@ -5,6 +5,7 @@ package tearleads.engine.v1;
 import "tearleads/core/v1/rpc.proto";
 import "tearleads/engine/v1/documents.proto";
 import "tearleads/engine/v1/org.proto";
+import "tearleads/engine/v1/queries_types.proto";
 
 // Stateful local read/query commands: cross-container document listings,
 // hybrid search, calendar & source queries, contact & identity candidate
@@ -355,43 +356,6 @@ message ListPendingWritesRequest {
   optional uint32 limit = 1;
 }
 
-message PendingQueuedUpdateItem {
-  string app_kind = 1;
-  string local_id = 2;
-  optional string document_id = 3;
-  optional string container_id = 4;
-  optional string document_kind = 5;
-  optional string title = 6 [(tearleads.core.v1.zeroize) = true];
-  uint64 update_count = 7;
-  optional string oldest_created_at = 8;
-  optional string newest_created_at = 9;
-  optional string sync_failure_code = 10;
-  optional string sync_failure_message = 11;
-}
-
-message PendingAttachmentUploadItem {
-  string local_id = 1;
-  string slot_id = 2;
-  string name = 3 [(tearleads.core.v1.zeroize) = true];
-  optional string mime_type = 4;
-  uint64 byte_length = 5;
-  string created_at = 6;
-  bool requeued = 7;
-  optional string document_id = 8;
-  optional string container_id = 9;
-  optional string title = 10 [(tearleads.core.v1.zeroize) = true];
-  optional string sync_failure_code = 11;
-}
-
-// Unsent work waiting for confirmation of a changed verified signed folder path.
-message PendingHeldPlace {
-  string app_kind = 1;
-  string local_id = 2;
-  string held_path = 3;
-  repeated string container_ids = 4;
-  repeated string container_names = 5 [(tearleads.core.v1.zeroize) = true];
-}
-
 message ListPendingWritesResponse {
   repeated PendingQueuedUpdateItem queued_updates = 1;
   repeated PendingAttachmentUploadItem pending_attachments = 2;
@@ -402,6 +366,8 @@ message ListPendingWritesResponse {
   repeated string retained_recovery_folder_ids = 7;
   uint64 total_count = 8;
   repeated PendingHeldPlace held_places = 9;
+  // The organization of each local intent's target folder, by intent id.
+  map<string, string> intent_organization_ids = 10;
 }
 
 message ListPendingDownloadsRequest {}

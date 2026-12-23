@@ -6,6 +6,7 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   containerIconReadOnlyNotice: "This folder's icon cannot be changed.",
   containerIconUpdateFailure: "Failed to update the folder icon.",
   containerInfoChooseGroupError: "Choose a group.",
+  containerInfoChooseGroupOption: "Choose a group",
   containerInfoChooseUserError: "Choose a user.",
   containerInfoChooseUserOption: "Choose a user",
   containerInfoChosenGroupUnavailableError:
@@ -87,6 +88,8 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   containerInfoUserField: "User",
   containerInfoWrapCountOne: "wrap",
   containerInfoWrapCountOther: "wraps",
+  containerInfoShareToUserNeedsNewFolderKey:
+    "The recipient has removed a device, so this folder needs a new key before it is shared with them again. It could not get one now. Nothing was shared; try again later.",
   iconPickerCountAll: (total: string) => `${total} icons`,
   iconPickerCountFiltered: (filtered: string, total: string) =>
     `${filtered} of ${total} icons`,

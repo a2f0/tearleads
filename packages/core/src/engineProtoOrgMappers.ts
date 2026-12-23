@@ -154,6 +154,7 @@ function mapOrgDirectoryUser(
   u: OrgDirectoryUserSummary,
 ): EngineOrgDirectoryUserSummary {
   return {
+    createdAt: u.createdAt,
     disabledAt: u.disabledAt ?? null,
     disabledByUserId: u.disabledByUserId ?? null,
     encapsulationKeyFingerprint: u.encapsulationKeyFingerprint ?? null,
@@ -194,8 +195,12 @@ export function mapOrgReadModel(rm: OrgReadModel): EngineOrgReadModelResult {
     grants: rm.grants.map((g) => ({
       accessLevel: g.accessLevel,
       containerId: g.containerId,
+      createdAt: g.createdAt,
       depth: Number(g.depth),
       isBuiltin: g.isBuiltin,
+      metadataAccessEpoch: Number(g.metadataAccessEpoch),
+      metadataAccessStateHash: g.metadataAccessStateHash,
+      metadataDocumentId: g.metadataDocumentId ?? null,
       parentId: g.parentId ?? null,
       signingKeyFingerprint: g.signingKeyFingerprint ?? null,
       subjectId: g.subjectId,
@@ -210,6 +215,7 @@ export function mapOrgReadModel(rm: OrgReadModel): EngineOrgReadModelResult {
       userId: m.userId,
     })),
     groups: rm.groups.map((g) => ({
+      createdAt: g.createdAt,
       groupId: g.groupId,
       isBuiltin: g.isBuiltin,
       keyEpoch: optNum(g.keyEpoch),
@@ -268,6 +274,7 @@ export function mapLocalIntent(
     id: r.id,
     intentType: r.intentType,
     lane: decodeIntentLane(r.lane),
+    lastAttemptedAt: r.lastAttemptedAt ?? null,
     lastError: r.lastError ?? null,
     localId: r.localId ?? null,
     sourceContainerId: r.sourceContainerId ?? null,

@@ -20,6 +20,9 @@ use crate::sync_effects::StepHttpPort;
 
 use super::*;
 
+#[path = "tests_remote_org_shared_again.rs"]
+mod shared_again;
+
 /// The page leaves out whoever only a folder below is shared with.
 #[test]
 fn people_whom_the_page_left_out_come_from_the_lane() {

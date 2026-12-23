@@ -7,6 +7,11 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
+import {
+  postContainerDelete,
+  signContainerDelete,
+} from "../../../test/helpers/containerDelete";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
@@ -18,7 +23,6 @@ import {
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
 import { lockDocumentLifecycleInTransaction } from "../../workflows/documents/mutations/documentLifecycleLock";
 
 for (const first of ["create", "delete"] as const) {
@@ -35,25 +39,11 @@ for (const first of ["create", "delete"] as const) {
       // A separately writable path does not lock the container being retired.
       // Only the stable metadata-ID lifecycle lock orders these transactions.
       const request = await createDocumentRequest({ owner, root, documentId });
+      const deletion = await signContainerDelete(child.containerId, owner);
       const operations = {
         create: () =>
-          Promise.resolve(
-            routeApp.request("/documents", {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${owner.token}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(request),
-            }),
-          ),
-        delete: () =>
-          Promise.resolve(
-            routeApp.request(`/containers/${child.containerId}`, {
-              method: "DELETE",
-              headers: { Authorization: `Bearer ${owner.token}` },
-            }),
-          ),
+          postJson({ path: "/documents", request, token: owner.token }),
+        delete: () => postContainerDelete(child.containerId, owner, deletion),
       };
       const lock = await holdPostgresLock((tx) =>
         lockDocumentLifecycleInTransaction(tx, documentId),

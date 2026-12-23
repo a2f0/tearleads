@@ -35,17 +35,19 @@ import {
 } from "./useBootstrapCryptoSessionContainer";
 import {
   SignInDatabaseUnavailableError,
+  type SignInOptions,
   useCryptoAuthActions,
 } from "./useCryptoAuthActions";
 import { useEngineAuthBindings } from "./useEngineAuthBindings";
 import { useEnsureDatabaseForIdentity } from "./useEnsureDatabaseForIdentity";
+import { type KnownAccount, useKnownAccount } from "./useKnownAccount";
 import { usePersistCryptoSession } from "./usePersistCryptoSession";
 import {
   type RestoreReloadDrop,
   usePrepareForRestoreReload,
 } from "./usePrepareForRestoreReload";
 
-export interface CryptoSessionContextValue {
+export interface CryptoSessionContextValue extends KnownAccount {
   userId: string | null;
   organizationId: string | null;
   containerId: string | null;
@@ -70,10 +72,13 @@ export interface CryptoSessionContextValue {
    * used instead of registering a duplicate one on every reload.
    */
   sessionRestoreSettled: boolean;
-  login: () => Promise<boolean>;
+  login: (options?: SignInOptions) => Promise<boolean>;
   loginWithChallenge: (challengeHex: string) => Promise<boolean>;
   /** Signs in with the code an identity with two-factor on was asked for. */
-  loginWithSecondFactor: (twoFactor: SessionTwoFactorCode) => Promise<boolean>;
+  loginWithSecondFactor: (
+    twoFactor: SessionTwoFactorCode,
+    options?: SignInOptions,
+  ) => Promise<boolean>;
   logout: () => void;
   /**
    * Leaves a signed-out record that keeps this identity's root
@@ -270,18 +275,16 @@ function useCryptoSessionContextValue(
   sessionRestoreSettled: boolean,
   actions: ReturnType<typeof useCryptoAuthActions>,
   prepareForRestoreReload: () => Promise<RestoreReloadDrop>,
+  knownAccount: KnownAccount,
 ) {
-  const { login, loginWithChallenge, loginWithSecondFactor, logout } = actions;
   return useMemo<CryptoSessionContextValue>(
     () => ({
+      ...actions,
       authToken: sessionState.authToken,
       containerId: sessionState.containerId,
       isAuthenticated: sessionState.isAuthenticated,
       isRoot: sessionState.isRoot,
-      login,
-      loginWithChallenge,
-      loginWithSecondFactor,
-      logout,
+      ...knownAccount,
       prepareForRestoreReload,
       organizationId: sessionState.organizationId,
       pendingInitialSignIn: sessionState.pendingInitialSignIn,
@@ -289,10 +292,8 @@ function useCryptoSessionContextValue(
       userId: sessionState.userId,
     }),
     [
-      login,
-      loginWithChallenge,
-      loginWithSecondFactor,
-      logout,
+      actions,
+      knownAccount,
       prepareForRestoreReload,
       sessionRestoreSettled,
       sessionState.authToken,
@@ -403,6 +404,10 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     signingFingerprint,
   );
   useEngineAuthBindings(activeEngineClient, hostConfig.apiBaseUrl);
+  const knownAccount = useKnownAccount(
+    activeEngineClient,
+    hostConfig.apiBaseUrl,
+  );
 
   const sessionRestoreSettled = useCryptoSessionPersistenceAndBootstrap({
     dbClient,
@@ -437,6 +442,7 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     sessionRestoreSettled,
     actions,
     prepareForRestoreReload,
+    knownAccount,
   );
 
   return (

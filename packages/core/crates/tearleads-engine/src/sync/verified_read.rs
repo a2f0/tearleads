@@ -115,7 +115,9 @@ pub(crate) fn ask_again_if_older<T>(
     }
 }
 
-fn as_contradiction(err: SyncError) -> SyncError {
+/// What contradicts a local checkpoint, as a refusal of what the server said. An older answer
+/// is only one if no other operation has moved the checkpoint meanwhile.
+pub(crate) fn as_contradiction(err: SyncError) -> SyncError {
     let code = match &err {
         SyncError::Repo(RepoError::RollbackDetected { .. }) => KeyingVerificationCode::Rollback,
         // Two lists that differ at one version cannot both be true.

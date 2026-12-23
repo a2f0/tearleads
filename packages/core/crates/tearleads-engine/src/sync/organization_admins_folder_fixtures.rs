@@ -10,13 +10,16 @@ use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use crate::admin::policy_mutations::{SignPrincipalPolicyInput, sign_principal_policy_request};
+use crate::admin::policy_mutations_ops::{
+    InitialOrgPolicyInput, build_initial_organization_policy,
+};
 use crate::admin::policy_types::{
-    OrganizationAuthorityDescriptor, SignedPrincipalPolicyOutput,
-    encode_organization_authority_descriptor,
+    OrganizationAuthorityDescriptor, PrincipalHeadRef, PrincipalSigner,
+    SignedPrincipalPolicyOutput, encode_organization_authority_descriptor,
 };
 use crate::admin_group_commit_fixtures::SIGNED_AT;
 use crate::admin_policy_tests::snapshot_from_output;
-use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID};
+use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORG_ID, RosterUser};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
@@ -431,6 +434,29 @@ pub(super) fn opened_key(
         bundle["contentKeyCommitment"].as_str()?,
         bundle["targets"].as_array(),
         keys,
+    )
+    .unwrap()
+}
+
+/// The first policy of an organization that `founder` made, signed with their key `signer`.
+pub(super) fn founded_with(
+    signer: &PrincipalSigner<'_>,
+    founder: &RosterUser,
+    organization_id: &str,
+    [admins, members]: [&PrincipalHeadRef; 2],
+) -> SignedPrincipalPolicyOutput {
+    build_initial_organization_policy(
+        &mut TestRng(71),
+        signer,
+        &InitialOrgPolicyInput {
+            organization_id,
+            admin_group_id: &admins.principal_id,
+            member_group_id: &members.principal_id,
+            group_heads: &[admins.clone(), members.clone()],
+            founder_projection: &founder.projection("admin"),
+            founder_target: &founder.target(),
+            signed_at: NOW_ISO,
+        },
     )
     .unwrap()
 }

@@ -20,9 +20,10 @@ import { AccountNameContactSeeder } from "./AccountNameContactSeeder";
 import type { AccountNamingState } from "./accountNamingMachine";
 import {
   type AutoAuthenticationState,
-  deviceSignInFailureMessage,
+  needsSystemBootstrap,
   resolveAutoAuthentication,
   runAutoAuthentication,
+  signInFailureMessage,
 } from "./autoAuthentication";
 import {
   AUTO_PROVISIONING_IDLE,
@@ -259,13 +260,20 @@ function useAutoAuthentication(pending: PendingRegistration) {
   const { identityTransitionInFlight, signingFingerprint, signingKeyPair } =
     useIdentity();
   const { vaultReady } = useVaultReady(signingFingerprint);
-  const { containerId, isAuthenticated, login, pendingInitialSignIn, userId } =
-    useCryptoSession();
+  const {
+    accountBinding,
+    containerId,
+    isAuthenticated,
+    login,
+    pendingInitialSignIn,
+    userId,
+  } = useCryptoSession();
   const { canRegisterCurrentIdentity, registerCurrentIdentity } =
     useRegisterCurrentIdentity();
   const tearleads = useTearleads();
   const { accountName, awaitingInput } = pendingRegistration(pending);
   const authentication = resolveAutoAuthentication({
+    accountBinding,
     canRegisterCurrentIdentity,
     identityTransitionInFlight,
     isAuthenticated,
@@ -275,25 +283,33 @@ function useAutoAuthentication(pending: PendingRegistration) {
     signingKeyPair,
     userId,
   });
-  const describeDeviceSignInFailure = useCallback(
-    () =>
-      deviceSignInFailureMessage({
+  const describeSignInFailure = useCallback(
+    (deviceKeyOnly: boolean) =>
+      signInFailureMessage({
+        deviceKeyOnly,
         deviceRemoved: tearleads.session.deviceSignInRemoved,
         online: tearleads.network.online,
       }),
     [tearleads],
   );
   const current: AutoAuthenticationState = {
+    accountBinding,
     accountName,
     authentication,
-    describeDeviceSignInFailure,
+    describeSignInFailure,
     login,
     recovered: pending.recovered,
     registerCurrentIdentity,
   };
   const currentRef = useRef(current);
   currentRef.current = current;
-  return { authentication, awaitingInput, currentRef, signingFingerprint };
+  return {
+    authentication,
+    awaitingBootstrap: needsSystemBootstrap(current),
+    awaitingInput,
+    currentRef,
+    signingFingerprint,
+  };
 }
 
 function useAutoRegisterIdentity(
@@ -305,8 +321,13 @@ function useAutoRegisterIdentity(
   const { ensureBootstrapped, status: systemBootstrapStatus } =
     useSystemBootstrap();
   const { logError } = useLog();
-  const { authentication, awaitingInput, currentRef, signingFingerprint } =
-    useAutoAuthentication(pending);
+  const {
+    authentication,
+    awaitingBootstrap,
+    awaitingInput,
+    currentRef,
+    signingFingerprint,
+  } = useAutoAuthentication(pending);
   const { rearm, registration, settle, start } =
     useRegistrationRuns(signingFingerprint);
 
@@ -326,10 +347,8 @@ function useAutoRegisterIdentity(
       // effect. In both cases wait for a later input/status change (e.g. the
       // runtime advancing, prerequisites arriving) to re-arm bootstrap rather
       // than spinning here. The manual Register action remains as a fallback.
-      // A paired install's sign-in is what yields the keys bootstrap needs, so
-      // it does not wait for bootstrap.
-      (authentication !== "device-sign-in" &&
-        isSystemBootstrapHeld(systemBootstrapStatus)) ||
+      // A sign-in that yields what bootstrap needs does not wait for it.
+      (awaitingBootstrap && isSystemBootstrapHeld(systemBootstrapStatus)) ||
       // An already-registered identity finishing an interrupted first sign-in
       // and a paired install only log in, so neither waits on
       // registration-only inputs.
@@ -355,6 +374,7 @@ function useAutoRegisterIdentity(
     }).then((step) => settle(run, step));
   }, [
     authentication,
+    awaitingBootstrap,
     awaitingInput,
     currentRef,
     enabled,

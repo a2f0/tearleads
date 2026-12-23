@@ -134,6 +134,20 @@ has read until the look is finished, but drops it when the session ends or the
   a busy server, it asks again with the next write. Otherwise it does once the
   member has a newer key or the app was restarted. If the answer was lost, it
   reads the folder again first, as the server may have taken the key.
+- **Sharing again waits for the new key.** Sharing a folder with somebody who is
+  in it already names their newest key in the folder's signed state. Afterwards
+  no install could tell that a removed device opens the folder's key, so the
+  engine gives the folder a new one first
+  ([`folder_key_share.rs`](../../../packages/core/crates/tearleads-engine/src/sync/folder_key_share.rs)).
+  After a conflict it reads the folder and its people again and tries once more.
+  If there is still no new key, nothing is shared. The app says so if a key may
+  come later, for example from a busy server. Any other reason is returned as it
+  is, and the app shows its general message, as it does before live sync has
+  started, when the engine cannot give a new key at all. Only less access than
+  before is granted all the same, under the old key; if the engine refused what
+  the server said of the folder or its people, it records a security incident
+  before it asks for that. Such a folder, and one that was shared again before
+  the engine did this, keeps the old key until something else replaces it.
 - **A failed read is an error**, not a look that found nothing. It is tried again
   with the pauses above and counts for no day. An answer that breaks off counts
   as a failed read.
@@ -303,7 +317,7 @@ verifies one principal's history, and
 [`PolicyHistoryPageReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs)
 reads a page of an organization's history together with the groups that its signed
 directories name. See [recovery](../principals/principal-history-recovery.md) for
-offline reads and key custody.
+what is saved and how it is used again.
 
 In a terminal [purge verification](../../sync/document-purge-verification.md),
 only the complete purge commit admits its public observations together with

@@ -24,6 +24,7 @@ use crate::tests_live_sync_fixtures::{
     install_credentials_with_foreign_signer,
 };
 use crate::tests_mutations::{ROOT_ID, upsert_root};
+use crate::tests_remote_purge_placement::failing;
 
 #[test]
 fn sync_refresh_root_lane_confirms_root_listing_generation() {
@@ -73,7 +74,7 @@ fn sync_refresh_root_lane_confirms_root_listing_generation() {
 
 #[test]
 fn remote_delete_container_records_tombstone_and_404_maximal_fence() {
-    let (host, mut state, _actor) = setup_authed_engine(false);
+    let (host, mut state, _actor) = setup_authed_engine(true);
     upsert_root(&host, &mut state);
     let synced_child = "20000000-0000-4000-8000-000000000010";
     let _ = call_ok(
@@ -97,19 +98,15 @@ fn remote_delete_container_records_tombstone_and_404_maximal_fence() {
         &json!({ "containerId": synced_child, "requiredAncestorId": ROOT_ID }),
     );
     assert_eq!(res["mode"], "remote");
-    let (req_id, method, url, _) = find_http_effect(&res["syncStatus"]).expect("DELETE HTTP");
-    assert_eq!(method, "DELETE");
-    assert!(url.contains(synced_child));
-    assert!(url.contains(ROOT_ID));
+    // The signature names the folder's place, so that is read first.
+    let (req_id, _, url, body) = find_http_effect(&res["syncStatus"]).expect("folder read");
+    assert!(url.ends_with("/containers/writer-projections/query"));
+    assert_eq!(body["containerIds"], json!([synced_child]));
 
     // 404 container_not_found still deletes locally and records tombstone fence.
-    let done = deliver_http_json(
-        &host,
-        &mut state,
-        req_id,
-        404,
-        &json!({ "code": "container_not_found", "error": "not found" }),
-    );
+    let gone = json!({ "status": 404, "code": "container_not_found", "error": "not found" });
+    let gone = failing("containerId", synced_child, &gone);
+    let done = deliver_http_json(&host, &mut state, req_id, 200, &gone);
     assert_eq!(done["lastWorkflowResult"]["kind"], "containerDeletePurge");
     assert_eq!(done["lastWorkflowResult"]["ok"], true);
     let mut storage = HostStoragePort::new(&host);

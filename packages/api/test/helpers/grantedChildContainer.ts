@@ -1,6 +1,9 @@
 import { expect } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { routeApp } from "../../src/routeApp";
+import {
+  buildContainerDeleteRequest,
+  postContainerDelete,
+} from "./containerDelete";
 import { grantContainerThroughReadGroup } from "./containerGroupGrant";
 import { createChildContainerFixture } from "./keyingWriterProjectionChild";
 import {
@@ -12,8 +15,8 @@ import { getDefaultOrganizationId } from "./organizationMembership";
 import { registerAndAuthenticateUsers } from "./principalPolicyReadFixtures";
 
 /**
- * A folder below its owner's root that a group may read. `remove` deletes it by
- * the unsigned route; `path` is what a signed deletion cites.
+ * A folder below its owner's root that a group may read. `remove` deletes it and
+ * returns the deletion that the owner signed for `path`.
  */
 export async function grantedChild() {
   const owner = createTestUser();
@@ -35,16 +38,15 @@ export async function grantedChild() {
     parentKekState: root.kekState,
     parentPath: [root.bundle],
   });
-  const remove = async () => {
-    const response = await routeApp.request(`/containers/${containerId}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${owner.token}` },
-    });
-    expect(response.status, await response.clone().text()).toBe(200);
-  };
   const path = [
     root.bundle,
     await accessManifestFromContainerResponse(granted),
   ];
+  const remove = async () => {
+    const request = await buildContainerDeleteRequest({ path, signer: owner });
+    const response = await postContainerDelete(containerId, owner, request);
+    expect(response.status, await response.clone().text()).toBe(200);
+    return request;
+  };
   return { owner, organizationId, containerId, groupId, path, remove, root };
 }

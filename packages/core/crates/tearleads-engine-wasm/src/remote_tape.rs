@@ -12,6 +12,7 @@ use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::org_read_model::OrgReadModelReconciler;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::executor::PinnedProjections;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -30,7 +31,8 @@ use crate::commands_remote_verify_history::VerifyDocumentHistoryOpState;
 use crate::commands_verified_read::VerifiedReadOpState;
 pub(crate) use crate::remote_tape_codec::{
     encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
-    encode_sync_error_payload, push_invalidation_effect, req_b64_bytes, req_b64_secret,
+    encode_sync_error_payload, outlives_the_run, push_invalidation_effect, req_b64_bytes,
+    req_b64_secret,
 };
 #[cfg(test)]
 pub(crate) use crate::remote_tape_codec::{opt_bool_tri, opt_u32};
@@ -239,7 +241,10 @@ pub(crate) struct TapeRun {
     pub(crate) completed: Vec<RecordedHttpStep>,
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
     pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
+    pub(crate) pinned_projections: Option<Box<PinnedProjections>>,
     pub(crate) precommit_replay: TapePrecommitReplay,
+    /// Whether an incident was recorded for a step that went on all the same.
+    pub(crate) has_recorded_refusal: bool,
 }
 
 /// In-flight tape-replayed remote workflow state.

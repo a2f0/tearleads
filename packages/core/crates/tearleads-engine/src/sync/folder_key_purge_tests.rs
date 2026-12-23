@@ -32,8 +32,8 @@ const DEEP: &str = "ctr-deep";
 /// A note in `BIN` that was never sent. Its turn comes after `NOTE`.
 const AFTER: &str = "note-2";
 
-/// `NOTE` is in `BIN` and in `DEEP`, which is in `SUB`. Carol may write in both,
-/// and cannot open `SUB`.
+/// `NOTE` is in `BIN` and in `DEEP`, which is in `SUB`. Carol may delete `BIN`
+/// and write in `DEEP`, and cannot open `SUB`.
 struct TwoFolders {
     case: Removed,
     bin: Value,
@@ -49,7 +49,7 @@ impl TwoFolders {
         let rng = &mut SplitMixRng(0xB1);
         let home = &case.world.other.writer_projection;
         let bin = folder_in(&mut TestRng(95), home, BIN, alice);
-        let (bin, _) = share_container_at(rng, &bin, alice, carol, "write", NOW);
+        let (bin, _) = share_container_at(rng, &bin, alice, carol, "admin", NOW);
         let deep = folder_in(&mut TestRng(94), &case.made_in, DEEP, alice);
         let (deep, _) = share_container_at(rng, &deep, alice, carol, carol_in_deep, NOW);
         let document = case.document_in(&bin);
@@ -308,13 +308,14 @@ fn a_folder_that_contradicts_its_signature_ends_the_deletion() {
 /// Deleting a folder encrypts nothing, so it needs no key.
 #[test]
 fn an_empty_folder_goes_without_the_key_that_the_one_above_needs() {
-    let mut two = TwoFolders::new("write").outdated();
+    let mut two = TwoFolders::new("admin").outdated();
     seed_container(&mut two.case.world.db, DEEP, "org-1", Some(SUB), false);
     let server = Server::of(&[&two.deep, &two.case.stale], None).closing(SUB);
     let lane = two.case.lane_for(&two.case.world.carol);
     let (sent, outcome) = delete_for_good(&mut two.case, lane, &server, DEEP);
     sent.result.as_ref().unwrap();
     assert_eq!(outcome.unwrap().deleted_container_ids, [DEEP]);
-    let deletion = format!("/containers/{DEEP}?requiredAncestorId={SUB}");
-    assert_eq!(sent.steps(), [deletion.as_str()]);
+    let deletion = format!("/containers/{DEEP}/delete");
+    let read = "/containers/writer-projections/query";
+    assert_eq!(sent.steps(), [read, deletion.as_str()]);
 }

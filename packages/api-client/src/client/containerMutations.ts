@@ -1,6 +1,5 @@
 import {
   createContainerWithMetadataDocumentOperation,
-  deleteContainerOperation,
   moveContainerOperation,
   reciteContainerOperation,
   rekeyContainerOperation,
@@ -15,14 +14,12 @@ import type {
 } from "@tearleads/validators/request";
 import type {
   ContainerCreateWithMetadataDocumentResponse,
-  ContainerDeleteResponse,
   ContainerRotationResponse,
   ContainerShareResponse,
 } from "@tearleads/validators/response";
 import { bindPrototypeMethods } from "../requestInternals";
 import {
   containerCreateWithMetadataDocument,
-  containerDelete,
   containerMove,
   containerRecite,
   containerRekey,
@@ -31,7 +28,7 @@ import {
 } from "../routes/containers/mutations";
 import type { RequestResult, RequestResultOptions } from "../types";
 import { type ApiClientContext, dataOrNull } from "./apiClientContext";
-import type { ApiClientSelf, DeleteContainerOptions } from "./apiClientSelf";
+import type { ApiClientSelf } from "./apiClientSelf";
 
 /** The rotations that may carry descendant rekeys, each with its operation. */
 const CONTAINER_ROTATIONS = {
@@ -41,7 +38,7 @@ const CONTAINER_ROTATIONS = {
 } as const;
 
 /**
- * Container creates, shares, rotations, recitals, and deletes. Every access
+ * Container creates, shares, rotations, and recitals. Every access
  * change clears the writer-projection caches, whatever its outcome.
  */
 export class ContainerMutationArea {
@@ -49,9 +46,7 @@ export class ContainerMutationArea {
     private readonly context: ApiClientContext,
     private readonly self: Pick<
       ApiClientSelf,
-      | "clearWriterProjectionCaches"
-      | "deleteContainerResult"
-      | "shareContainerResult"
+      "clearWriterProjectionCaches" | "shareContainerResult"
     >,
   ) {
     bindPrototypeMethods(this, ContainerMutationArea.prototype);
@@ -208,30 +203,5 @@ export class ContainerMutationArea {
     return this.rotationResult("move", containerId, input, options).then(
       dataOrNull,
     );
-  }
-
-  async deleteContainer(
-    containerId: string,
-    options: DeleteContainerOptions = {},
-  ) {
-    const result = await this.self.deleteContainerResult(containerId, options);
-    return result.ok ? result.data : null;
-  }
-
-  deleteContainerResult(
-    containerId: string,
-    options: DeleteContainerOptions = {},
-  ): Promise<RequestResult<ContainerDeleteResponse>> {
-    return this.context
-      .sendResult(
-        containerDelete,
-        containerDelete.path(containerId, options.requiredAncestorId),
-        deleteContainerOperation,
-        undefined,
-        options,
-      )
-      .finally(() => {
-        this.self.clearWriterProjectionCaches();
-      });
   }
 }

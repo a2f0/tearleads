@@ -149,7 +149,7 @@ fn read_container_projection<
 /// Fetches, warms any unknown peer chains and referenced `group` principal
 /// policies (plus caller group ML-KEM unwrap keys), and cryptographically
 /// verifies a batch of `ContainerWriterProjection`s, chunked by
-/// [`MAX_WRITER_PROJECTION_BATCH_ITEMS`].
+/// [`MAX_WRITER_PROJECTION_BATCH_ITEMS`], and caches them.
 pub(super) fn fetch_and_verify_container_projections_batch<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -178,7 +178,7 @@ pub(super) fn fetch_and_verify_container_projections_batch<
         } else {
             FetchVerifiedProjectionStep::container_batch(primary_id, extra_ids.to_vec())
         };
-        let _ = run_projection_step(
+        let primary = run_projection_step(
             exec,
             storage,
             client,
@@ -188,11 +188,13 @@ pub(super) fn fetch_and_verify_container_projections_batch<
             now_iso,
             None,
         )?;
+        exec.prime_verified_container_projection(primary_id.clone(), primary);
         for eid in extra_ids {
             if !step.verified_extra_ids.contains(eid) {
-                let _ = fetch_and_verify_container_projection(
+                let extra = fetch_and_verify_container_projection(
                     exec, storage, client, held, eid, now_iso,
                 )?;
+                exec.prime_verified_container_projection(eid.clone(), extra);
             }
         }
     }

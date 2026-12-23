@@ -67,6 +67,26 @@ exposes the full pairing, management, and recovery workflow:
   `pending` at `>=` the stored `chainVersion`, or `enrolled` at a strictly
   higher `chainVersion`).
 
+## Pairing an install again
+
+An install that was removed keeps the record of its old device until something
+signed tells it of the removal. So a pairing checks that record twice
+([`device_pairing_replace.rs`](../../packages/core/crates/tearleads-engine/src/auth/device_pairing_replace.rs)):
+
+- **Before the rendezvous opens,** the engine asks `POST /auth/challenge` about
+  the stored device's key. "Unknown fingerprint" lets the pairing start. If the
+  server knows the key, the engine answers `device_still_registered`, and the
+  app offers to sign in, or to pair with another account, which asks nothing.
+  Any other answer starts no pairing. None of this is signed, so the record
+  stays as it is.
+- **At the finish,** the verified device chain decides. If it no longer lists
+  the old device, the new one takes its place in one transaction. If it does,
+  the install keeps its device, and the new one removes itself from the chain
+  again. If that fails, it stays on the list without a session.
+
+An install that is signed in pairs to switch accounts, so it is not asked about
+its device.
+
 ## Two-way `Pair Device` tray app
 
 [`PairDeviceTrayApp`](../../packages/app/src/tray-apps/pair-device/PairDeviceTrayApp.tsx)
@@ -112,9 +132,14 @@ reload or restart in two ways:
   containers derive from the keys that sign-in yields. A session that names a
   user was signed out on purpose and stays signed out.
 
+An install that holds the root key and whose database names the account does not
+wait either: if it was closed before its first downloads arrived, it could not
+finish bootstrap without that sign-in. An identity that is not known here waits,
+because bootstrap makes a new account's folders before it registers.
+
 A sign-in that fails leaves the install signed out with the reason and the way
-out, not a sign-in in progress: restore the recovery key if the device was
-removed, or else log in, pair it again, or restore the recovery key.
+out, not a sign-in in progress: pair it again or restore the recovery key, or log
+in once more if the device was not removed.
 
 Live sync gets no key at all, not even the root key of an install that has one,
 while the install's own record of its device says `removed` or cannot be read
@@ -175,7 +200,15 @@ for example of a session that has ended, leaves that try unfinished, and the
 next one goes on with its keys. Only a refused first enrollment leaves no
 record. Restoring a backup does not touch the record. It is lost with the local
 database: if the user logs out without keeping the local data, destroys the key
-pair or resets the device. After that the install counts as a new one.
+pair or resets the device.
+
+An install that knows its account, from its session or its database, and has no
+record does not add itself. That includes one whose first enrollment was
+refused, once its session has ended. A sign-in sends nothing, and the page says
+that this device has no keys for the account. It becomes a new device when
+somebody chooses "Add This Device" or enters the recovery phrase. A note that
+was written there meanwhile waits until its author confirms the account's own
+folder. An install that lost its session too counts as a new one.
 
 This is a rule for the client. The API accepts a device list that the root key
 signed from anyone who holds that key.
@@ -197,3 +230,10 @@ revocation cannot finish in time — for example while offline — the log out
 falls back to a plain session logout and still wipes local data so the user is
 never trapped signed in; the entry can then be removed from another signed-in
 device's Devices list.
+
+An install with the root key may keep its local data, and its Login button then
+signs in as the same device. If the data is deleted, the device key goes too.
+The page says so from the moment the session ends, and not only once the emptied
+database is open again: the button is "Add This Device", and one press is enough.
+After a reload the page has to read the database first and says Login until then.
+A press in that short time sends nothing, and the next one adds the install.

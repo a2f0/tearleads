@@ -14,8 +14,9 @@ use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_rotation_marker::{
-    TapePrecommitReplay, YieldPrecommit, cleanup_refused_precommit, keep_yield_precommit,
-    read_yield_precommit, refuse_unmarked_request, restore_precommit_for_replay,
+    TapePrecommitReplay, YieldPrecommit, clean_up_unfinished_run, cleanup_refused_precommit,
+    keep_yield_precommit, read_yield_precommit, refuse_unmarked_request,
+    restore_precommit_for_replay,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_secrets::{
@@ -24,7 +25,7 @@ use crate::remote_secrets::{
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
     RemoteWorkflowOpState, TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload,
-    http_request_digest, is_mutating_http_request, push_invalidation_effect,
+    http_request_digest, is_mutating_http_request, outlives_the_run, push_invalidation_effect,
     run_in_remote_savepoint,
 };
 use crate::sync_effects::{StepHttpPort, TapePhase};
@@ -55,12 +56,7 @@ impl WasmSyncRuntime {
             response,
         });
         if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
-            let mut storage = HostStoragePort::new(host);
-            let _ = cleanup_refused_precommit(
-                &mut storage,
-                &st.run.precommit_replay,
-                &st.run.completed,
-            );
+            clean_up_unfinished_run(host, &st.run, effects);
             let committed = st
                 .run
                 .completed
@@ -75,12 +71,7 @@ impl WasmSyncRuntime {
             ));
         }
         if st.run.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
-            let mut storage = HostStoragePort::new(host);
-            let _ = cleanup_refused_precommit(
-                &mut storage,
-                &st.run.precommit_replay,
-                &st.run.completed,
-            );
+            clean_up_unfinished_run(host, &st.run, effects);
             return Some(encode_step_limit_result(
                 kind,
                 operation,
@@ -88,15 +79,14 @@ impl WasmSyncRuntime {
                 &st.run.completed,
             ));
         }
-        match self.run_workflow_step(host, &mut st.run) {
+        let outcome = self.run_workflow_step(host, &mut st.run);
+        if !matches!(outcome, RemoteStepOutcome::Yield(_)) {
+            st.run.precommit_replay.tell_of_removal(effects);
+        }
+        match outcome {
             RemoteStepOutcome::Yield(next_request) => {
                 if st.run.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
-                    let mut storage = HostStoragePort::new(host);
-                    let _ = cleanup_refused_precommit(
-                        &mut storage,
-                        &st.run.precommit_replay,
-                        &st.run.completed,
-                    );
+                    clean_up_unfinished_run(host, &st.run, effects);
                     return Some(encode_step_limit_result(
                         kind,
                         operation,
@@ -190,7 +180,7 @@ impl WasmSyncRuntime {
         };
         let last_ok_body = last_ok_body(completed);
 
-        let mut executor_scratch = self.executor.clone();
+        let mut executor_scratch = self.executor_for_step(input);
         let mut kept_err: Option<SyncError> = None;
         let mut precommit = None;
         let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
@@ -225,6 +215,9 @@ impl WasmSyncRuntime {
                 &mut kept_err,
             )
         });
+        if let Some(user_id) = auth_scratch.as_mut().and_then(|s| s.removed_for.take()) {
+            self.keep_found_removal(host, &user_id, input.now_iso, precommit_replay);
+        }
         if let Some(precommit) = &precommit
             && completed.len() < MAX_REMOTE_WORKFLOW_STEPS
             && let Err(err) = keep_yield_precommit(
@@ -276,6 +269,15 @@ impl WasmSyncRuntime {
         step_result
     }
 
+    /// The executor, with what it held when the workflow began if that is pinned.
+    fn executor_for_step(&self, input: &TapeStepInput<'_>) -> Option<DefaultSyncLaneExecutor> {
+        let mut executor = self.executor.clone()?;
+        if let Some(pinned) = input.pinned {
+            executor.restore_pinned_projections(pinned);
+        }
+        Some(executor)
+    }
+
     /// Drops the held folders if the workflow failed after it may have written. The server has
     /// newer ones then. This device verified them and forgot them again, so an older copy
     /// would pass for the newest.
@@ -321,8 +323,11 @@ impl WasmSyncRuntime {
                 if let Some(scratch) = auth_scratch {
                     scratch.commit_to_runtime(self).apply_to_payload(payload);
                 }
-                if !is_logout && executor_scratch.is_some() {
-                    self.executor = executor_scratch;
+                if !is_logout && let Some(mut executor) = executor_scratch {
+                    if let Some(pinned) = input.pinned {
+                        executor.release_pinned_projections(pinned);
+                    }
+                    self.executor = Some(executor);
                 }
                 if let Some(initial) = input.initial_held {
                     apply_held_citations_delta(
@@ -431,10 +436,7 @@ fn finish_tape_phase<S: StoragePort + ?Sized>(
             Err(err) => {
                 let payload = encode_sync_error_payload(&err, may_have_committed);
                 let invalidate_slices = refusal_slices(spec, &err);
-                if matches!(
-                    err,
-                    SyncError::Keying(_) | SyncError::OwnDevice(OwnDeviceFault::Removed { .. })
-                ) {
+                if outlives_the_run(&err) {
                     *kept_err = Some(err);
                 }
                 RemoteStepOutcome::Finished {
@@ -491,3 +493,7 @@ pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
         now_iso,
     );
 }
+
+#[cfg(test)]
+#[path = "tests_remote_tape_refusals.rs"]
+mod refusal_tests;

@@ -42,8 +42,12 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
     {
       accessLevel: "admin",
       containerId: "c-root",
+      createdAt: "2026-01-01T00:00:00Z",
       depth: 0,
       isBuiltin: true,
+      metadataAccessEpoch: 1,
+      metadataAccessStateHash: "hash-access",
+      metadataDocumentId: "doc-folder",
       parentId: null,
       signingKeyFingerprint: null,
       subjectId: "grp-admins",
@@ -62,6 +66,7 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
   ],
   groups: [
     {
+      createdAt: "2026-01-01T00:00:00Z",
       groupId: "grp-admins",
       isBuiltin: true,
       keyEpoch: 1,
@@ -74,6 +79,7 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
       stateVersion: 1,
     },
     {
+      createdAt: "2026-01-01T00:00:00Z",
       groupId: "grp-members",
       isBuiltin: true,
       keyEpoch: 2,
@@ -307,6 +313,7 @@ test("org manager actions and policy journal workflows route through EngineClien
           groups: [
             ...SAMPLE_READ_MODEL.groups,
             {
+              createdAt: "2026-01-01T00:00:00Z",
               groupId: "grp-team",
               isBuiltin: false,
               keyEpoch: 1,

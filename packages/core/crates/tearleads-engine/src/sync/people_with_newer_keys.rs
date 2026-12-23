@@ -5,10 +5,17 @@
 //! further down may not be able to make one. So nothing is ever refused over this. A device
 //! that can give the folder a new key does so before it writes, and writes anyway if that
 //! fails.
+//!
+//! Sharing a folder with somebody who is in it already is different. It names their newest
+//! key, so afterwards nobody can tell that a removed device opens the folder's key. See
+//! [`check_named_key`].
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::container::grants::container_access_level_rank;
+use tearleads_core::keying::enums::ContainerAccessLevel;
 
+use super::SyncError;
 use super::container_path_access::container_path_allows_write;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::extract_verified_container_path_json;
@@ -44,6 +51,14 @@ impl KeptFolderKeys {
         }
     }
 
+    /// Has the folder tried again, wherever something is written.
+    pub(super) fn forget(&mut self, container_id: &str) {
+        let _ = self.everywhere.remove(container_id);
+        for kept in self.only_in.values_mut_unordered() {
+            let _ = kept.remove(container_id);
+        }
+    }
+
     fn covers(&self, target: &str, container_id: &str, people: &NewerUserKeys) -> bool {
         let kept = [Some(&self.everywhere), self.only_in.get(target)];
         kept.into_iter().flatten().any(|kept| {
@@ -63,16 +78,59 @@ pub(super) struct OwedFolderKey {
     pub(super) people: NewerUserKeys,
 }
 
-/// Compares the user keys that a verified folder `state` names with those in `known`.
-fn people_with_newer_keys(state: &Value, known: &StringMap<UserEncryptionTarget>) -> NewerUserKeys {
+/// The people of a folder `state`, and the epoch of the key that it names of each.
+fn named_keys(state: &Value) -> impl Iterator<Item = (&str, u64)> {
     let named = state.get("referencedUserDeviceHeads");
     let named = named.and_then(Value::as_array).into_iter().flatten();
-    StringMap::from_pairs(named.filter_map(|head| {
+    named.filter_map(|head| {
         let user_id = head.get("userId").and_then(Value::as_str)?;
-        let wrapped_for = head.get("userKeyEpoch").and_then(Value::as_u64)?;
+        Some((user_id, head.get("userKeyEpoch").and_then(Value::as_u64)?))
+    })
+}
+
+/// Compares the user keys that a verified folder `state` names with those in `known`.
+fn people_with_newer_keys(state: &Value, known: &StringMap<UserEncryptionTarget>) -> NewerUserKeys {
+    StringMap::from_pairs(named_keys(state).filter_map(|(user_id, wrapped_for)| {
         let newest = known.get(user_id)?.user_key_epoch;
         (wrapped_for < u64::from(newest)).then(|| (user_id.to_owned(), newest))
     }))
+}
+
+/// Whether a folder `state` names an older key of `user` than this one.
+pub(super) fn names_older_key(state: &Value, user: &UserEncryptionTarget) -> bool {
+    named_keys(state).any(|(user_id, wrapped_for)| {
+        user_id == user.user_id && wrapped_for < u64::from(user.user_key_epoch)
+    })
+}
+
+/// Whether `access_level` is less than what `user_id` has in a folder `state` by name.
+pub(super) fn lowers_access(state: &Value, user_id: &str, access_level: &str) -> bool {
+    let rank = |level| ContainerAccessLevel::parse(level).map_or(0, container_access_level_rank);
+    let grants = state.get("directGrants").and_then(Value::as_array);
+    grants.into_iter().flatten().any(|grant| {
+        let field = |name| grant.get(name).and_then(Value::as_str);
+        field("subjectType") == Some("user")
+            && field("subjectId") == Some(user_id)
+            && rank(field("accessLevel").unwrap_or_default()) > rank(access_level)
+    })
+}
+
+/// Refuses to share a verified folder `state` with `user` if that hides that the folder's
+/// key is wrapped for an older one of theirs. Less access is never refused for that.
+///
+/// # Errors
+/// Returns [`SyncError::ContainerKekRepairRequired`] then.
+pub(super) fn check_named_key(
+    state: &Value,
+    user: &UserEncryptionTarget,
+    access_level: &str,
+) -> Result<(), SyncError> {
+    if !names_older_key(state, user) || lowers_access(state, &user.user_id, access_level) {
+        return Ok(());
+    }
+    Err(SyncError::ContainerKekRepairRequired {
+        container_id: container_id(state).unwrap_or_default().to_owned(),
+    })
 }
 
 impl DefaultSyncLaneExecutor {

@@ -152,6 +152,7 @@ message OrgDirectoryUserSummary {
   optional string disabled_by_user_id = 11;
   optional string leave_request = 12;
   bool two_factor_required = 13;
+  string created_at = 14;
 }
 
 message OrgGroupSummary {
@@ -165,6 +166,7 @@ message OrgGroupSummary {
   optional string key_fingerprint = 8;
   optional int64 member_count = 9;
   optional string members_state_hash = 10;
+  string created_at = 11;
 }
 
 message OrgGroupMemberSummary {
@@ -185,6 +187,10 @@ message OrgContainerGrantSummary {
   bool is_builtin = 7;
   optional string parent_id = 8;
   string updated_at = 9;
+  string created_at = 10;
+  int64 metadata_access_epoch = 11;
+  string metadata_access_state_hash = 12;
+  optional string metadata_document_id = 13;
 }
 
 message OrgDataUsageCategoryBreakdown {
@@ -258,6 +264,7 @@ message LocalIntentSummary {
   optional string last_error = 12;
   string created_at = 13;
   string updated_at = 14;
+  optional string last_attempted_at = 15;
 }
 
 message ListLocalIntentsRequest {

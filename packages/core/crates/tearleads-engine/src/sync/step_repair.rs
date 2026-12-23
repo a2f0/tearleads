@@ -160,6 +160,8 @@ pub(super) struct RepairDocumentAncestorsStep {
     /// Folders that got a key, or could not be given one for people who have a newer one.
     /// They get no further one for people.
     pub(super) tried: StringSet,
+    /// Why the last of these folders could not be given one.
+    pub(super) refusal: Option<SyncError>,
     pub(super) phase: RepairPhase,
 }
 
@@ -190,6 +192,12 @@ impl RepairDocumentAncestorsStep {
         Self::at(RepairPhase::InspectTarget(Box::new(target)))
     }
 
+    /// Reads and verifies `container_id` first.
+    #[must_use]
+    pub(super) fn of_unread_folder(container_id: String) -> Self {
+        Self::at(read_target(container_id, NeededBy::TheWrite))
+    }
+
     fn at(phase: RepairPhase) -> Self {
         Self {
             document_id: None,
@@ -202,6 +210,7 @@ impl RepairDocumentAncestorsStep {
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
             tried: StringSet::new(),
+            refusal: None,
             phase,
         }
     }

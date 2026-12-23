@@ -1,9 +1,8 @@
 # Current principal-policy consumers
 
 Org Manager label hydration and runtime metadata-root verification use paged
-current [policies](../../glossary/principals.md#principal-policy-state) and
-require [private history custody](principal-history-recovery.md#key-custody).
-Labels bind to the exact signed directory and group
+current [policies](../../glossary/principals.md#principal-policy-state). Labels
+bind to the exact signed directory and group
 [heads](../../glossary/sync.md#head). Their current artifacts stay paired with
 verified policies; they are never stored as fabricated full bundles.
 Directory/Admins admission still checks durable pins. Name reads alone leave

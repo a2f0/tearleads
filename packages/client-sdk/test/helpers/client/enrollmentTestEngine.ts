@@ -64,6 +64,8 @@ export type EnrollAnswer =
 export function createEnrollmentTestEngine(
   answers: EnrollAnswer[],
   options?: {
+    /** Its database names the account though it holds no record of a device. */
+    readonly knowsAccount?: boolean;
     readonly onEnroll?: () => Promise<void>;
     /** Answers a sign-out; without it, each one works. */
     readonly onLogout?: () => Promise<WorkflowError | null>;
@@ -126,7 +128,11 @@ export function createEnrollmentTestEngine(
   const client = {
     async dispatch(command: EngineClientCommand) {
       if (command.method === "getBoundUserId") {
-        return { kind: "boundUserId" as const, userId: ENROLLMENT_USER_ID };
+        const known = options?.knowsAccount || enrollmentStatus !== null;
+        return {
+          kind: "boundUserId" as const,
+          userId: known ? ENROLLMENT_USER_ID : null,
+        };
       }
       if (command.method === "getDeviceEnrollment") {
         return {

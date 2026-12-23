@@ -140,7 +140,7 @@ impl SharedOrg {
     }
 }
 
-fn device_signer<'a>(user: &'a RosterUser, device_id: &'a str) -> PrincipalSigner<'a> {
+pub(crate) fn device_signer<'a>(user: &'a RosterUser, device_id: &'a str) -> PrincipalSigner<'a> {
     PrincipalSigner {
         device_id,
         signing_public_key: &user.device_sig_pk,

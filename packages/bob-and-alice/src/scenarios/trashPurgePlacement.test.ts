@@ -284,7 +284,7 @@ test("emptying Trash after another device did so needs its signed proofs", async
       HEAD_READ,
       purged(inFolder),
       purged(loose),
-      `DELETE /containers/${folder.id} 200`,
+      `POST /containers/${folder.id}/delete 200`,
     ].sort(),
   );
 

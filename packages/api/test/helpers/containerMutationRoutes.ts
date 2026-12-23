@@ -72,18 +72,6 @@ export async function postJson(input: {
   });
 }
 
-export async function deleteContainerForUser(input: {
-  readonly containerId: string;
-  readonly token: string;
-}): Promise<Response> {
-  return routeApp.request(`/containers/${input.containerId}`, {
-    method: "DELETE",
-    headers: {
-      Authorization: `Bearer ${input.token}`,
-    },
-  });
-}
-
 export async function expectMutationSuccess(
   response: Response,
 ): Promise<StoredContainerMutation> {

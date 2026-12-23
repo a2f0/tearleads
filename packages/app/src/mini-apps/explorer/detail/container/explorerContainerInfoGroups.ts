@@ -23,7 +23,6 @@ export function useContainerInfoOrganizationGroups(params: {
   readonly projection?: OrganizationDirectoryAndGroups | null | undefined;
   readonly revision: number;
   readonly setContainerInfo: (info: ContainerInfo) => void;
-  readonly setDraftShareGroupId: (updater: (current: string) => string) => void;
 }) {
   const groups =
     params.revision > 0
@@ -52,14 +51,12 @@ export function useContainerInfoOrganizationGroups(params: {
         groups,
       ),
       setContainerInfo: params.setContainerInfo,
-      setDraftShareGroupId: params.setDraftShareGroupId,
     });
   }, [
     groups,
     params.containerId,
     params.containerInfoRef,
     params.setContainerInfo,
-    params.setDraftShareGroupId,
   ]);
   return [live, groups === null ? loadError : null] as const;
 }

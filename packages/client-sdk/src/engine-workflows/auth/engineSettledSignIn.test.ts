@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   createEnrollmentTestEngine,
   createRootShell,
@@ -79,10 +79,17 @@ describe("a sign-in with an enrollment that got no answer", () => {
       "two_factor_required",
       401,
     );
+    const logged = spyOn(tearleads, "logError");
     expect(await signIn()).toBe(true);
     expect(engine.signInKeys).toEqual(["root", "device"]);
     expect(tearleads.session.authToken).toBe("tok-1");
     expect(engine.logoutCalls).toBe(0);
+    expect(logged.mock.calls).toMatchObject([
+      [
+        "Failed to sign in as the enrolled device",
+        { errorCode: "two_factor_required" },
+      ],
+    ]);
   });
 
   test("asks for the second factor only once", async () => {
@@ -178,6 +185,64 @@ test("a first sign-in with the root key signs in once", async () => {
   expect(engine.enrollCalls).toBe(1);
   expect(engine.signInKeys).toEqual(["root"]);
   expect(tearleads.session.authToken).toBe("tok-1");
+});
+
+describe("an install that knows its account and has no keys for it", () => {
+  test("adds itself only if a person asked for it", async () => {
+    for (const knownFrom of ["session", "database"] as const) {
+      const { engine, signIn, tearleads } = await install([], {
+        knowsAccount: knownFrom === "database",
+      });
+      if (knownFrom === "session") {
+        tearleads.session.setContext({ userId: ENROLLMENT_USER_ID });
+      }
+      expect(await signIn()).toBe(false);
+      expect(tearleads.session.snapshot.signInRefusal).toBe("device_unknown");
+      // It knows without the server, which hears of no attempt.
+      expect(engine.signInKeys).toEqual([]);
+
+      expect(await signIn({ addDevice: true })).toBe(true);
+      expect(engine.signInKeys).toEqual(["root"]);
+      expect(engine.enrollCalls).toBe(1);
+      expect(tearleads.session.snapshot.signInRefusal).toBeNull();
+    }
+  });
+
+  test("does not add itself when its session ends", async () => {
+    const { engine, tearleads } = await install([]);
+    tearleads.session.setContext(STALE_SESSION);
+    expect(await tearleads.session.renewExpired()).toBe(false);
+    expect(tearleads.session.snapshot).toMatchObject({
+      authToken: null,
+      isAuthenticated: false,
+      signInRefusal: "device_unknown",
+    });
+    expect(engine.signInKeys).toEqual([]);
+  });
+
+  test("does not try a refused first enrollment again when its session ends", async () => {
+    const { engine, signIn, tearleads } = await install([
+      { error: "Forbidden", kind: "error", status: 403 },
+    ]);
+    expect(await signIn()).toBe(true);
+    expect(tearleads.session.authToken).toBe("tok-1");
+    expect(await tearleads.session.renewExpired()).toBe(false);
+    expect(tearleads.session.snapshot.signInRefusal).toBe("device_unknown");
+    expect(engine.signInKeys).toEqual(["root"]);
+
+    expect(await signIn({ addDevice: true })).toBe(true);
+    expect(engine.enrollCalls).toBe(2);
+    expect(tearleads.session.snapshot.signInRefusal).toBeNull();
+  });
+
+  test("stays out if it knows that it was removed", async () => {
+    const { engine, signIn, tearleads } = await install([], {
+      storedStatus: "removed",
+    });
+    expect(await signIn({ addDevice: true })).toBe(false);
+    expect(tearleads.session.snapshot.signInRefusal).toBe("device_removed");
+    expect(engine.signInKeys).toEqual([]);
+  });
 });
 
 test("an install that lost its registration's challenge signs in as its device", async () => {
