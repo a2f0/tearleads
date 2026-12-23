@@ -175,6 +175,9 @@ the documents, the folders, and where they were. A run that has no requests left
 hands back what it has not reached, and the caller starts the next run with that
 ([`engineContainerPurge.ts`](../../packages/client-sdk/src/engine-workflows/containers/engineContainerPurge.ts)).
 
+- A run reads the folders that it still has requests to delete in one request. If
+  that alone takes up its time, it deletes one of them all the same, so that every
+  run gets further.
 - Nothing about the deletion is stored. If the app closes between two runs, what
   was purged is gone, the rest is still in the Trash, and emptying the Trash again
   starts a new deletion.
