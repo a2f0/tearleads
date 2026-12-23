@@ -87,8 +87,8 @@ async function resolveDeviceEnrollmentMode(
       };
     }
     if (!rootKey) return { mode: "refused" };
-    // The root key would add this install as a new device. It was one before, so
-    // a person has to ask for that.
+    // The root key would add this install as a new device. It may be one that was
+    // removed, so a person has to ask for that.
     if (!enrolled.enrollment && !rootKey.addDevice) {
       return { mode: "refused", reason: "device_unknown" };
     }

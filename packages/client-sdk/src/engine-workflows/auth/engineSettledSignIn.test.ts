@@ -220,6 +220,21 @@ describe("an install that knows its account and has no keys for it", () => {
     expect(engine.signInKeys).toEqual([]);
   });
 
+  test("does not try a refused first enrollment again when its session ends", async () => {
+    const { engine, signIn, tearleads } = await install([
+      { error: "Forbidden", kind: "error", status: 403 },
+    ]);
+    expect(await signIn()).toBe(true);
+    expect(tearleads.session.authToken).toBe("tok-1");
+    expect(await tearleads.session.renewExpired()).toBe(false);
+    expect(tearleads.session.snapshot.signInRefusal).toBe("device_unknown");
+    expect(engine.signInKeys).toEqual(["root"]);
+
+    expect(await signIn({ addDevice: true })).toBe(true);
+    expect(engine.enrollCalls).toBe(2);
+    expect(tearleads.session.snapshot.signInRefusal).toBeNull();
+  });
+
   test("stays out if it knows that it was removed", async () => {
     const { engine, signIn, tearleads } = await install([], {
       storedStatus: "removed",
