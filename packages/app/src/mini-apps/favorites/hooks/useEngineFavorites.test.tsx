@@ -5,7 +5,7 @@ import {
   type EngineSliceView,
   type PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import {
   CREATED_AT,
   item,
@@ -82,11 +82,13 @@ test("a favorite note follows the write queue once the database is open", async 
     await waitFor(() => expect(status()).toBe("blocked"));
 
     queue = [];
-    engine.emitSlice("sync-queues", {
-      intents: [],
-      notices: [],
-      syncStatus: null,
-    });
+    act(() =>
+      engine.emitSlice("sync-queues", {
+        intents: [],
+        notices: [],
+        syncStatus: null,
+      }),
+    );
     await waitFor(() => expect(status()).toBe("synced"), { timeout: 3_000 });
 
     hook.rerender({ ...input, dbStatus: "ready", engineSlice: null });

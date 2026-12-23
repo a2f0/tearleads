@@ -78,7 +78,10 @@ test("a refusal shows whichever id the queue has for the note", () => {
 });
 
 test("a note's own refusal comes before a folder move that it waits for", () => {
-  const waiting = queued({ primaryRefusalCode: "folder_move_refused" });
+  const waiting = queued({
+    operations: [operation({ lastError: "the folder's move" })],
+    primaryRefusalCode: "folder_move_refused",
+  });
   const own = queued({
     localId: "document-remote-id",
     primaryRefusalCode: "move_access_denied",
@@ -88,9 +91,16 @@ test("a note's own refusal comes before a folder move that it waits for", () => 
     [waiting, own],
     [own, waiting],
   ]) {
-    expect(stateOf(queue)?.refusalCode).toBe("move_access_denied");
+    // The badge shows an error in place of the reason, so none may be left over.
+    expect(stateOf(queue)).toMatchObject({
+      lastError: null,
+      refusalCode: "move_access_denied",
+    });
   }
-  expect(stateOf([waiting])?.refusalCode).toBe("folder_move_refused");
+  expect(stateOf([waiting])).toMatchObject({
+    lastError: "the folder's move",
+    refusalCode: "folder_move_refused",
+  });
 });
 
 test("work of anything else leaves a note as it was", () => {
