@@ -112,14 +112,21 @@ restate the table locally with `unsafe_code = "deny"`:
     container/auth/org/root remote workflows) on `pkg/engine/` and
     `TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES` (default `2475000` bytes, adding
     `dev-services`) on `pkg/engine-dev/` after `wasm-opt -Oz --converge`.
+    Both WASM builds pass `--low-memory-unused`, which is safe only while the
+    linker puts the stack at the bottom of memory;
+    [wasmMemoryLayout.ts](../../packages/core/scripts/wasmMemoryLayout.ts) stops
+    the build otherwise. `--dealign` clears the alignment hints of loads and
+    stores, which change no result, so that equal code has equal bytes. The most
+    called functions come first, where a call names them in one byte.
     [wasmFunctionOrder.ts](../../packages/core/scripts/wasmFunctionOrder.ts)
-    then names each function by the position it should have, so that `wasm-opt`
-    lays functions with similar bodies out together and gzip finds their shared
-    bytes inside its 32 KiB window. Duplicate code therefore costs less than its
-    raw size suggests: judge a size change by the gate's number. Lookup tables
-    cost their full size, so build them in memory, and keep `flate2`'s gzip
-    types out of the engine: they bring in the 16 KB of tables of `crc32fast`
-    (see [gzip.rs](../../packages/core/crates/tearleads-engine/src/backup/gzip.rs)).
+    then names each other function by the position it should have, so that
+    `wasm-opt` lays functions with similar bodies out together and gzip finds
+    their shared bytes inside its 32 KiB window. Duplicate code therefore costs
+    less than its raw size suggests: judge a size change by the gate's number.
+    Lookup tables cost their full size, so build them in memory, and keep
+    `flate2`'s gzip types out of the engine: they bring in the 16 KB of tables
+    of `crc32fast` (see
+    [gzip.rs](../../packages/core/crates/tearleads-engine/src/backup/gzip.rs)).
 - **Narrow WASM ABIs**:
   - `crates/tearleads-wasm` exposes a minimal 6-symbol `extern "C"` bytes-in /
     bytes-out Protobuf ABI (`tearleads_wasm_alloc`, `tearleads_wasm_free`,

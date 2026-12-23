@@ -12,6 +12,7 @@ import {
   nameFunctionsByPosition,
   restoreFunctionNames,
 } from "./wasmFunctionOrder";
+import { assertStackBelowData } from "./wasmMemoryLayout";
 import {
   type ProfileWasmCliOptions,
   parseProfileWasmArgs,
@@ -139,6 +140,7 @@ async function buildSymbolizedWasm(
     "wasm-profiling",
     target.artifact,
   );
+  assertStackBelowData(new Uint8Array(await readFile(rawWasm)));
   const stem = target.artifact.replace(/\.wasm$/, "");
   const symbolizedPath = join(workDir, `${stem}.named.wasm`);
   runOrThrow(
@@ -146,8 +148,11 @@ async function buildSymbolizedWasm(
     [
       "-Oz",
       "--converge",
+      "--low-memory-unused",
       "--one-caller-inline-max-function-size=10",
       "--merge-similar-functions",
+      "--reorder-functions",
+      "--dealign",
       "--strip-producers",
       "--debuginfo",
       "--strip-dwarf",
