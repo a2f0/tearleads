@@ -17,7 +17,7 @@ import {
 import { requestPath } from "./dualPaneRequestSummary";
 import { listProxiedApiRequests } from "./msw/server";
 import {
-  type renderLifecyclePane,
+  renderLifecyclePane,
   waitForLifecycleQuiet,
 } from "./paneLifecycleTestUtils";
 import {
@@ -124,6 +124,30 @@ export async function expectNotes(
   }
 }
 
+/**
+ * The folder that the note was written in is not the account's own, which this
+ * install did not know. The page asks before it sends the note there.
+ */
+export async function sendToAccountFolder(install: Install, title: string) {
+  await expectNotes(install, [title]);
+  const explorer = install.pane.querySelector<HTMLElement>(".explorer");
+  if (!explorer) throw new Error("Expected Explorer.");
+  const table = within(explorer).getByRole("table");
+  await interact(() => {
+    fireEvent.click(within(table).getByRole("button", { name: title }));
+  });
+  const send = { name: "Send to new location" };
+  const banner = await within(install.pane).findByRole("button", send, TIMEOUT);
+  await interact(() => {
+    fireEvent.click(banner);
+  });
+  const dialog = await within(install.pane).findByRole("dialog");
+  await interact(() => {
+    fireEvent.click(within(dialog).getByRole("button", send));
+  });
+  await waitForLifecycleQuiet();
+}
+
 /** Goes through the first launch, and returns the account's recovery phrase. */
 export async function createAccount(install: Install): Promise<string> {
   await chooseNewIdentity(install.pane);
@@ -136,6 +160,24 @@ export async function createAccount(install: Install): Promise<string> {
   return seedPhrase;
 }
 
+/** Restores the account while the install is being set up. */
+export async function enterPhrase(
+  install: Install,
+  seedPhrase: string,
+): Promise<void> {
+  const onboarding = within(install.pane);
+  fireEvent.click(
+    await onboarding.findByRole("button", { name: "Restore identity" }),
+  );
+  fireEvent.change(
+    onboarding.getByRole("textbox", { name: "Recovery passphrase" }),
+    { target: { value: seedPhrase } },
+  );
+  fireEvent.click(
+    onboarding.getByRole("button", { name: "Restore from passphrase" }),
+  );
+}
+
 export async function clickOnScreen(name: string): Promise<void> {
   const button = await screen.findByRole("button", { name }, TIMEOUT);
   await interact(() => {
@@ -143,14 +185,22 @@ export async function clickOnScreen(name: string): Promise<void> {
   });
 }
 
-/** Signs out by hand, and keeps the local data with the device in it. */
-export async function logOut(install: Install): Promise<void> {
+/** Signs out by hand, and keeps the local data with the device in it, or not. */
+export async function logOut(
+  install: Install,
+  keepsLocalData = true,
+): Promise<void> {
   const window = await openIdentityManagerForPane(install.pane);
   const toolbar = within(window).getByRole("toolbar", { name: "Toolbar" });
   await interact(() => {
     fireEvent.click(within(toolbar).getByRole("button", { name: "Log Out" }));
   });
   const dialog = await within(install.pane).findByRole("dialog");
+  if (!keepsLocalData) {
+    await interact(() => {
+      fireEvent.click(within(dialog).getByRole("checkbox"));
+    });
+  }
   await interact(() => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Log Out" }));
   });
@@ -200,6 +250,15 @@ export async function pairInstall(
   await approvePairing(install, approver);
   await clickOnScreen("Done");
   await waitForLifecycleQuiet();
+}
+
+/** An account on two installs: one created it, the other was paired with it. */
+export async function openPairedInstalls(created: string, paired: string) {
+  const first = renderLifecyclePane(installConfig(created, false));
+  await createAccount(first);
+  const second = renderLifecyclePane(installConfig(paired, false));
+  await pairInstall(second, first);
+  return [first, second] as const;
 }
 
 export function sentSince(from: number, method: string, path: string) {

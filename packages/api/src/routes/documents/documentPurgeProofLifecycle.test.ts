@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import type { TestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import { isDocumentPurgeProofResponse } from "@tearleads/validators/response";
+import { deleteContainerAs } from "../../../test/helpers/containerDelete";
 import {
-  deleteContainerForUser,
   grantUserAccess,
   postJson,
   storedContainerFixture,
@@ -59,10 +59,10 @@ test("purge proof remains available after its container is deleted", async () =>
   const purgeResponse = await purge([root.bundle, child.bundle]);
   expect(purgeResponse.status).toBe(200);
 
-  const deleteResponse = await deleteContainerForUser({
-    containerId: child.kekState.containerId,
-    token: owner.token,
-  });
+  const deleteResponse = await deleteContainerAs(
+    child.kekState.containerId,
+    owner,
+  );
   expect(deleteResponse.status).toBe(200);
 
   const proofResponse = await requestDocumentPurgeProof(

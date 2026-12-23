@@ -29,6 +29,7 @@ import {
   type ExplorerShareScope,
   getContainerInfoShareableGroups,
   getContainerInfoShareableUsers,
+  useShareRecipientPick,
 } from "./explorerContainerInfoStateHelpers";
 
 export interface ExplorerContainerInfoPanelProps {
@@ -132,24 +133,25 @@ function useExplorerContainerInfoUserDraft(params: {
 }) {
   const [subjectType, setSubjectType] =
     useState<ExplorerShareSubjectType>("group");
-  const [draftUserId, setDraftUserId] = useState("");
   const userOptions = getShareableUserOptions(
     params.remoteInfo,
     params.readModelProjection,
     params.resolveUserLabel,
   );
-  const userId = userOptions.some((option) => option.id === draftUserId)
-    ? draftUserId
-    : "";
+  const [userId, setUserId] = useShareRecipientPick(
+    params.remoteInfo && params.readModelProjection
+      ? userOptions.map((option) => option.id)
+      : null,
+  );
 
   useEffect(() => {
     setSubjectType("group");
-    setDraftUserId("");
-  }, [params.containerId]);
+    setUserId("");
+  }, [params.containerId, setUserId]);
 
   return {
     setSubjectType,
-    setUserId: setDraftUserId,
+    setUserId,
     subjectType,
     userId,
     userOptions,
@@ -261,9 +263,9 @@ export function useExplorerContainerInfoPanelState(
     draftShareGroupId: containerInfoState.draftShareGroupId,
     // The label bound to the signed group name is the one displayed for the
     // chosen id at the moment Share is clicked, so what the user sees and
-    // what the SDK verifies never diverge; the default selection carries its
-    // label the same way. A label the read model changed underneath fails the
-    // share closed at the SDK rather than binding a stale one.
+    // what the SDK verifies never diverge. A label the read model changed
+    // underneath fails the share closed at the SDK rather than binding a stale
+    // one.
     draftShareGroupName: groupOptions.find(
       (group) => group.id === containerInfoState.draftShareGroupId,
     )?.label,

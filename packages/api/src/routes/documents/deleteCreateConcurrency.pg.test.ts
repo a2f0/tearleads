@@ -3,6 +3,11 @@ import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { createTestUser } from "@tearleads/test-utils";
 import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "@tearleads/validators/response";
 import { authenticate } from "../../../test/helpers/authenticate";
+import {
+  postContainerDelete,
+  signContainerDelete,
+} from "../../../test/helpers/containerDelete";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,
@@ -14,7 +19,6 @@ import {
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
 
 for (const first of ["create", "delete"] as const) {
   test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
@@ -35,25 +39,11 @@ for (const first of ["create", "delete"] as const) {
         },
         containerPath: [root.bundle, child.accessManifest],
       });
+      const deletion = await signContainerDelete(child.containerId, owner);
       const operations = {
         create: () =>
-          Promise.resolve(
-            routeApp.request("/documents", {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${owner.token}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(request),
-            }),
-          ),
-        delete: () =>
-          Promise.resolve(
-            routeApp.request(`/containers/${child.containerId}`, {
-              method: "DELETE",
-              headers: { Authorization: `Bearer ${owner.token}` },
-            }),
-          ),
+          postJson({ path: "/documents", request, token: owner.token }),
+        delete: () => postContainerDelete(child.containerId, owner, deletion),
       };
       const lock = await holdAccessManifestHeadForUpdate({
         objectKind: "container",

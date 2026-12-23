@@ -72,8 +72,7 @@ Write surfaces:
 | Rekey container | `POST /containers/:containerId/rekey` | `ContainerRotationRequest` |
 | Move container | `POST /containers/:containerId/move` | `ContainerRotationRequest` |
 | Re-cite a held container's current ancestor path | `POST /containers/:containerId/recite` | [`ContainerReciteRequest`](../packages/validators/src/request/container.ts) |
-| Delete container | `DELETE /containers/:containerId` | n/a |
-| Delete container with a signed event | `POST /containers/:containerId/delete` | [`ContainerDeleteRequest`](../packages/validators/src/request/container.ts) |
+| Delete container | `POST /containers/:containerId/delete` | [`ContainerDeleteRequest`](../packages/validators/src/request/container.ts) |
 | Create document | `POST /documents` | [`DocumentCreateRequest`](../packages/validators/src/request/document.ts) |
 | Link document to container | `POST /documents/:documentId/link` | [`DocumentLinkSetMutationRequest`](../packages/validators/src/request/document.ts) |
 | Unlink document from container | `POST /documents/:documentId/unlink` | `DocumentLinkSetMutationRequest` |

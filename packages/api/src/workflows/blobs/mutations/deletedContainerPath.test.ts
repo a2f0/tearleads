@@ -9,6 +9,7 @@ import {
   buildBind,
   stageBlob,
 } from "../../../../test/helpers/blobAttachmentKit";
+import { deleteContainerAs } from "../../../../test/helpers/containerDelete";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,
@@ -16,7 +17,7 @@ import {
 } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../../test/helpers/registerUser";
 import type { SessionEnv } from "../../../middleware/session";
-import { createRouteApp, routeApp } from "../../../routeApp";
+import { createRouteApp } from "../../../routeApp";
 import { BlobMutationError } from "./types";
 
 // #2278 M9: attachment binds resolve their authorizing paths through the same
@@ -58,10 +59,7 @@ test("attachment bind rejects an authorizing path through a deleted container", 
     ],
   };
 
-  const deleted = await routeApp.request(`/containers/${child.containerId}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
+  const deleted = await deleteContainerAs(child.containerId, owner);
   expect(deleted.status, await deleted.clone().text()).toBe(200);
 
   const bind = bindForTest({ blobId, owner, request });

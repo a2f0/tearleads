@@ -45,6 +45,7 @@ import { getIdentityState } from "./IdentityManagerIdentityState";
 import {
   buildLogoutSession,
   DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE,
+  sayDeviceKeysDeleted,
 } from "./sessions/buildLogoutSession";
 import { useIdentityManagerSessionList } from "./sessions/useIdentityManagerSessionList";
 import { useIdentitySwitcher } from "./switcher/useIdentitySwitcher";
@@ -163,6 +164,21 @@ function useEndRemoteSession(input: {
   );
 }
 
+/** The session that an action runs on, which another scope does not see. */
+function useSessionMutation() {
+  const scope = useTearleadsRuntime().state.domainScope;
+  const [mutation, setMutation] = useState<{
+    scope: typeof scope;
+    id: string;
+  } | null>(null);
+  const finishMutation = useCallback(
+    () => setMutation((active) => (active?.scope === scope ? null : active)),
+    [scope],
+  );
+  const mutatingSessionId = mutation?.scope === scope ? mutation.id : null;
+  return { finishMutation, mutatingSessionId, scope, setMutation };
+}
+
 function useIdentityManagerSessionMutations(
   input: SessionLogoutInput & {
     onDeviceRevokeNotConfirmed: () => void;
@@ -186,16 +202,8 @@ function useIdentityManagerSessionMutations(
     signingFingerprint,
     tearleads,
   } = input;
-  const scope = useTearleadsRuntime().state.domainScope;
-  const [mutation, setMutation] = useState<{
-    scope: typeof scope;
-    id: string;
-  } | null>(null);
-  const mutatingSessionId = mutation?.scope === scope ? mutation.id : null;
-  const finishMutation = useCallback(
-    () => setMutation((active) => (active?.scope === scope ? null : active)),
-    [scope],
-  );
+  const { finishMutation, mutatingSessionId, scope, setMutation } =
+    useSessionMutation();
 
   const logoutCurrentSession = useCallback(
     async ({ keepLocalData }: LogoutOptions = { keepLocalData: true }) => {
@@ -209,6 +217,7 @@ function useIdentityManagerSessionMutations(
           log,
           logError,
           onAfterLocalLogout: clearSessions,
+          onDeviceKeysDeleted: sayDeviceKeysDeleted(tearleads),
           onRemoteLogoutFailure: () =>
             setSessionError("Could not log out remote session."),
           purgeWorker,
@@ -242,6 +251,7 @@ function useIdentityManagerSessionMutations(
       purgeWorker,
       resetPurchases,
       scope,
+      setMutation,
       setSessionError,
       signingFingerprint,
       tearleads,

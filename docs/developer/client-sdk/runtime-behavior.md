@@ -321,7 +321,7 @@ verifies one principal's history, and
 [`PolicyHistoryPageReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs)
 reads a page of an organization's history together with the groups that its signed
 directories name. See [recovery](../principals/principal-history-recovery.md) for
-offline reads and key custody.
+what is saved and how it is used again.
 
 In a terminal [purge verification](../../sync/document-purge-verification.md),
 only the complete purge commit admits its public observations together with

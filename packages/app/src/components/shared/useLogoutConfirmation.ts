@@ -33,6 +33,11 @@ interface ConfirmedLogoutInput extends LogoutOptions {
   readonly onRemoteLogoutFailure?: () => void;
   readonly purgeWorker: (current: () => boolean) => Promise<void>;
   readonly resetPurchases?: () => Promise<void>;
+  /**
+   * Hears that the device keys go with the local data, or that they were not
+   * deleted after all.
+   */
+  readonly onDeviceKeysDeleted?: ((deleted: boolean) => void) | undefined;
   readonly session: Pick<Session, "logoutRemote">;
   readonly signingFingerprint: string | null;
 }
@@ -53,16 +58,20 @@ export function useLogoutConfirmationDialogState(scope: DomainScope) {
   return { closeLogoutDialog, isOpen: request !== null, requestLogout };
 }
 
-async function destroyLocalSessionData(input: {
-  readonly current: () => boolean;
-  readonly logError: (message: string, error: unknown) => void;
-  readonly purgeWorker: (current: () => boolean) => Promise<void>;
-  readonly signingFingerprint: string | null;
-}): Promise<void> {
+async function destroyLocalSessionData(
+  input: Pick<
+    ConfirmedLogoutInput,
+    "logError" | "onDeviceKeysDeleted" | "purgeWorker" | "signingFingerprint"
+  > & { readonly current: () => boolean },
+): Promise<void> {
+  // Said before it is done: a sign-in that is asked for meanwhile waits for the
+  // emptied database, and is one for an install without device keys.
+  input.onDeviceKeysDeleted?.(true);
   try {
     await input.purgeWorker(input.current);
   } catch (error: unknown) {
     input.logError("Failed to wipe local database", error);
+    if (input.current()) input.onDeviceKeysDeleted?.(false);
   }
 
   if (input.current() && input.signingFingerprint) {

@@ -12,6 +12,7 @@ import {
   asVerifiedContainerManifest,
   createSignedAccessEvent,
 } from "./keyingWriterProjectionKit";
+import { fetchContainerProjection } from "./pureApiContainerState";
 
 /**
  * A deletion of the last container of `path`, which is given root first. `altered`
@@ -59,4 +60,22 @@ export function postContainerDelete(
     request,
     token: user.token,
   });
+}
+
+/** Signs the deletion of the container in the place that `user` reads now. */
+export async function signContainerDelete(
+  containerId: string,
+  user: TestUser,
+): Promise<ContainerDeleteRequest> {
+  const { path } = await fetchContainerProjection(user, containerId);
+  return buildContainerDeleteRequest({ path, signer: user });
+}
+
+/** Deletes the container as an admin's client does: reads, signs and sends. */
+export async function deleteContainerAs(
+  containerId: string,
+  user: TestUser,
+): Promise<Response> {
+  const request = await signContainerDelete(containerId, user);
+  return postContainerDelete(containerId, user, request);
 }

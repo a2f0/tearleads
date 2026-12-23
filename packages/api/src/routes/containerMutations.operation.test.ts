@@ -7,7 +7,6 @@ import {
   rekeyContainerOperation,
   revokeContainerOperation,
   shareContainerOperation,
-  signedDeleteContainerOperation,
 } from "@tearleads/validators/operation";
 import { Hono, type MiddlewareHandler } from "hono";
 import type { SessionEnv } from "../middleware/session";
@@ -15,12 +14,8 @@ import type { ApiServiceRuntime } from "../services/runtime";
 import { createContainerDeleteRoute } from "./containers/delete";
 import { createContainerMutationsRoute } from "./containers/mutations";
 
-const deletions = [
-  deleteContainerOperation,
-  signedDeleteContainerOperation,
-] as const;
 const containerOperations = [
-  ...deletions,
+  deleteContainerOperation,
   createContainerWithMetadataDocumentOperation,
   moveContainerOperation,
   rekeyContainerOperation,
@@ -69,7 +64,7 @@ test("container mutations authenticate before boundary parsing", async () => {
   );
   for (const response of [
     await send(route, "not-a-container/share", shareContainerOperation),
-    await send(route, "not-a-container/delete", signedDeleteContainerOperation),
+    await send(route, "not-a-container/delete", deleteContainerOperation),
   ]) {
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "Unauthorized" });
@@ -82,7 +77,7 @@ test("container mutations reject invalid bodies at the HTTP boundary", async () 
   for (const response of [
     await send(route, "with-metadata-document", create),
     await send(route, "container-1/share", shareContainerOperation),
-    await send(route, "container-1/delete", signedDeleteContainerOperation),
+    await send(route, "container-1/delete", deleteContainerOperation),
     // Malformed JSON gets a JSON answer, too.
     await send(route, "with-metadata-document", create, "{"),
   ]) {

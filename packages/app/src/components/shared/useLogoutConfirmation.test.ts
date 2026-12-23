@@ -116,6 +116,47 @@ test("runConfirmedLogout resets purchases after local wipe without blocking logo
   ]);
 });
 
+for (const [name, input, said] of [
+  ["deletes the local data", {}, [true, "deleted"]],
+  ["cannot delete it", { fails: true }, [true, "deleted", false]],
+  ["keeps it", { keepLocalData: true }, []],
+  ["is overtaken", { fails: true, overtaken: true }, [true, "deleted"]],
+] as const) {
+  test(`a log out that ${name} says what became of the device keys`, async () => {
+    const { fails, keepLocalData, overtaken } = {
+      fails: false,
+      keepLocalData: false,
+      overtaken: false,
+      ...input,
+    };
+    const events: Array<boolean | string> = [];
+    let current = true;
+    await runConfirmedLogout({
+      getSigningFingerprint: () => "identity-a",
+      keepLocalData,
+      log: () => undefined,
+      logError: () => undefined,
+      onDeviceKeysDeleted: (deleted) => events.push(deleted),
+      purgeWorker: async () => {
+        events.push("deleted");
+        current = !overtaken;
+        if (fails) throw new Error("The database is in use.");
+      },
+      session: {
+        logoutRemote: async (onLocalLogout) => {
+          // The page never sees the ended session without it.
+          const cleanup = onLocalLogout?.(() => current);
+          expect(events).toEqual(said.slice(0, 2));
+          await cleanup;
+          return true;
+        },
+      },
+      signingFingerprint: "identity-a",
+    });
+    expect(events).toEqual([...said]);
+  });
+}
+
 test("useOptionalPurchases returns null outside PurchasesProvider", () => {
   const { result, unmount } = renderHook(() => useOptionalPurchases());
   try {

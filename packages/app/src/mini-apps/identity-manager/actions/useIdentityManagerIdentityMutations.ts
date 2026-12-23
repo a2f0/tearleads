@@ -5,6 +5,7 @@ import { registrationFailureMessage } from "../../../identity/registrationRecove
 import { useAuthenticateAction } from "../../../identity/useAuthenticateAction";
 import type { IdentityContextValue } from "../../../providers/identity/IdentityProvider";
 import type { useLog } from "../../../providers/logging/LogProvider";
+import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import type { IdentityBusyState } from "../toolbar/IdentityManagerActionToolbar";
 import { useDestroyIdentityDialog } from "./useDestroyIdentityDialog";
 
@@ -38,12 +39,14 @@ export function useIdentityManagerIdentityMutations({
   // result object, whose identity changes every render and would defeat the
   // useCallback memoization below.
   const {
+    addDeviceLabel,
     authenticate: runAuthenticate,
     authenticating,
     clearError: clearAuthError,
     error: authError,
     twoFactorPrompt,
   } = useAuthenticateAction();
+  const tearleads = useTearleads();
   const [registerError, setRegisterError] = useState<string | null>(null);
   const [registering, setRegistering] = useState(false);
   const onDestroyed = useCallback(() => {
@@ -67,7 +70,8 @@ export function useIdentityManagerIdentityMutations({
     clearAuthError();
     try {
       const registered = await registerCurrentIdentity();
-      if (!registered) {
+      // An install that was refused as its account's device has a better reason.
+      if (!registered && tearleads.session.snapshot.signInRefusal === null) {
         setRegisterError("Could not register key.");
       }
     } catch (error: unknown) {
@@ -76,7 +80,7 @@ export function useIdentityManagerIdentityMutations({
     } finally {
       setRegistering(false);
     }
-  }, [clearAuthError, logError, registerCurrentIdentity]);
+  }, [clearAuthError, logError, registerCurrentIdentity, tearleads]);
 
   const authenticate = useCallback(
     async (twoFactor?: SessionTwoFactorCode) => {
@@ -108,6 +112,7 @@ export function useIdentityManagerIdentityMutations({
 
   return {
     ...destroyDialog,
+    addDeviceLabel,
     authenticate,
     handleRegisterIdentity,
     identityBusy,

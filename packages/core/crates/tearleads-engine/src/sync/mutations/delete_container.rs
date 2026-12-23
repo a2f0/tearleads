@@ -1,4 +1,4 @@
-//! Remote container deletion (`DELETE /containers/{id}`), subtree purge
+//! Remote container deletion (`POST /containers/{id}/delete`), subtree purge
 //! (`purgeContainer`), and Trash emptying (`emptyTrash`).
 
 use std::sync::Arc;
@@ -24,7 +24,7 @@ pub use super::delete_container_local::{
     purge_container_tree_local, purge_local_document_rows, selection_for_remote_purge,
 };
 pub use super::delete_container_remote::delete_container_on_server;
-use super::delete_container_remote::{delete_folder_in_its_place, false_if_out_of_reach};
+use super::delete_container_remote::{delete_folders_in_their_place, false_if_out_of_reach};
 use super::delete_container_unlink::{next_unlink, show_where_still_linked, take_out_of};
 use super::purge_limits::has_room;
 use super::wire_types::{
@@ -339,7 +339,7 @@ where
 
 /// Purges the documents and folders of `selection` against the live API
 /// (`unlink` for multi-linked docs, `POST /documents/{id}/purge` for
-/// subtree-only docs, then leaf-first `DELETE /containers/{id}`).
+/// subtree-only docs, then leaf-first `POST /containers/{id}/delete`).
 ///
 /// Local rows only say what the user selected. A document or folder that has
 /// been moved out since, here or on another device, or to where the user may not
@@ -441,38 +441,25 @@ where
         }
     }
 
-    let mut folders_left = Vec::new();
-    let mut deleted_container_ids = Vec::new();
-    let mut kept_container_ids = Vec::new();
-    for folder in &selection.folders {
-        if !has_room(client.requests_sent(), max_requests) {
-            folders_left.push(folder.clone());
-            continue;
-        }
-        match delete_folder_in_its_place(
-            exec,
-            storage,
-            client,
-            held,
-            run,
-            &now,
-            folder,
-            &mut signed_places,
-            now_iso,
-        )? {
-            Some(true) => deleted_container_ids.push(folder.clone()),
-            Some(false) => kept_container_ids.push(folder.clone()),
-            None => {}
-        }
-    }
-
+    let folders = delete_folders_in_their_place(
+        exec,
+        storage,
+        client,
+        rng,
+        held,
+        run,
+        &now,
+        &mut signed_places,
+        max_requests,
+        now_iso,
+    )?;
     Ok(PurgeContainerOutcome {
         root_container_id: root_id.clone(),
         purged_document_count,
         unlinked_document_count,
         kept_document_count,
-        kept_container_ids,
-        deleted_container_ids,
-        not_reached: selection.left_with(documents_left, folders_left, unlink_count),
+        kept_container_ids: folders.kept,
+        deleted_container_ids: folders.deleted,
+        not_reached: selection.left_with(documents_left, folders.left, unlink_count),
     })
 }

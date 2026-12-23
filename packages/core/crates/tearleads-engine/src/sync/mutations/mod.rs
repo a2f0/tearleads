@@ -24,6 +24,7 @@ mod delete_container_unlink;
 pub mod move_intent_replay;
 mod plan_create;
 mod plan_create_assemble;
+mod plan_delete;
 pub(crate) mod plan_helpers;
 mod plan_kek_rotate;
 mod plan_metadata_doc;
@@ -50,6 +51,9 @@ pub mod wire_types;
 pub mod workflows;
 mod workflows_context;
 mod workflows_create;
+mod workflows_delete;
+#[cfg(test)]
+mod workflows_delete_tests;
 mod workflows_move;
 /// Imperative HTTP + SQLite container move, replay-move, and recite workflows.
 pub mod workflows_move_recite;
