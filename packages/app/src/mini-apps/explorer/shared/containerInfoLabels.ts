@@ -6,6 +6,7 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   containerIconReadOnlyNotice: "This folder's icon cannot be changed.",
   containerIconUpdateFailure: "Failed to update the folder icon.",
   containerInfoChooseGroupError: "Choose a group.",
+  containerInfoChooseGroupOption: "Choose a group",
   containerInfoChooseUserError: "Choose a user.",
   containerInfoChooseUserOption: "Choose a user",
   containerInfoChosenGroupUnavailableError:

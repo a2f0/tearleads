@@ -17,7 +17,7 @@ import {
 import { requestPath } from "./dualPaneRequestSummary";
 import { listProxiedApiRequests } from "./msw/server";
 import {
-  type renderLifecyclePane,
+  renderLifecyclePane,
   waitForLifecycleQuiet,
 } from "./paneLifecycleTestUtils";
 import {
@@ -250,6 +250,15 @@ export async function pairInstall(
   await approvePairing(install, approver);
   await clickOnScreen("Done");
   await waitForLifecycleQuiet();
+}
+
+/** An account on two installs: one created it, the other was paired with it. */
+export async function openPairedInstalls(created: string, paired: string) {
+  const first = renderLifecyclePane(installConfig(created, false));
+  await createAccount(first);
+  const second = renderLifecyclePane(installConfig(paired, false));
+  await pairInstall(second, first);
+  return [first, second] as const;
 }
 
 export function sentSince(from: number, method: string, path: string) {

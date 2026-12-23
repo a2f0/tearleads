@@ -175,7 +175,7 @@ test("getContainerInfoShareableGroups excludes groups without a readable name", 
   ).toEqual(["group-2"]);
 });
 
-test("useExplorerContainerInfo loads info and selects the first ungranted shareable group", async () => {
+test("useExplorerContainerInfo loads info and preselects no group", async () => {
   const loadContainerInfo = async () => createContainerInfo();
   const view = renderHook(() =>
     useExplorerContainerInfo({
@@ -189,7 +189,7 @@ test("useExplorerContainerInfo loads info and selects the first ungranted sharea
       view.result.current.containerInfo?.remoteInfo?.groups[2]?.groupId,
     ).toBe("group-2");
     expect(view.result.current.draftShareAccessLevel).toBe("write");
-    expect(view.result.current.draftShareGroupId).toBe("group-2");
+    expect(view.result.current.draftShareGroupId).toBe("");
     expect(view.result.current.isLoadingContainerInfo).toBe(false);
   });
 });
@@ -219,7 +219,7 @@ test("useExplorerContainerInfo reloads when the reload token changes", async () 
 
   act(() => {
     view.result.current.setDraftShareAccessLevel("admin");
-    view.result.current.setDraftShareGroupId("draft-group");
+    view.result.current.setDraftShareGroupId("group-2");
   });
 
   view.rerender({ reloadToken: "synced" });
@@ -228,7 +228,7 @@ test("useExplorerContainerInfo reloads when the reload token changes", async () 
     expect(requestedContainerIds).toEqual(["container-1", "container-1"]);
     expect(view.result.current.containerInfo?.remoteInfo).not.toBeNull();
     expect(view.result.current.draftShareAccessLevel).toBe("admin");
-    expect(view.result.current.draftShareGroupId).toBe("draft-group");
+    expect(view.result.current.draftShareGroupId).toBe("group-2");
   });
 });
 
