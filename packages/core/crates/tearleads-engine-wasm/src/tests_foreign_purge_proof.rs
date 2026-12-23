@@ -124,7 +124,7 @@ fn keeps_its_copy(has_pin: bool, invented: Invented<'_>) {
     let gone = not_found(ONLY);
     let mock = PurgeMock {
         only_proj: &gone,
-        child_ctr_batch: &folder,
+        folder_instead: Some((OTHER_FOLDER, &folder)),
         ..serving(&projs, &proof)
     };
     let input = json!({ "trashContainerId": TRASH });

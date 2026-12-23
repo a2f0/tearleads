@@ -3,7 +3,7 @@
 use serde_json::Value;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, PinnedProjections};
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::mutations::purge_request_limit;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
@@ -25,6 +25,7 @@ pub(crate) struct TapeStepInput<'a> {
     pub(crate) now_ms: u64,
     pub(crate) now_iso: &'a str,
     pub(crate) initial_held: Option<&'a HeldProjectionCitations>,
+    pub(crate) pinned: Option<&'a PinnedProjections>,
 }
 
 #[allow(clippy::too_many_arguments)]

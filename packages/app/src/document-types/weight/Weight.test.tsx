@@ -7,7 +7,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { rowWritersByPeer } from "../../../test/helpers/rowWriters";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
+import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { WeightFields } from "./Weight";
 import type { WeightQuickEntry } from "./WeightQuickAdd";
 import type { WeightEntryRow } from "./weightEntries";
@@ -70,15 +72,10 @@ const attributedEntry = makeEntry({
   },
 });
 
-const attributedResolver = (peer: string | null): string | null => {
-  if (peer === "9") {
-    return "user-bob";
-  }
-  if (peer === "7") {
-    return "user-alice";
-  }
-  return null;
-};
+const attributedResolver = rowWritersByPeer({
+  "7": "user-alice",
+  "9": "user-bob",
+});
 
 function renderWeightFields(params?: {
   currentAuthorId?: string | null;
@@ -93,7 +90,7 @@ function renderWeightFields(params?: {
   onToggleEditing?: () => void;
   onUpdateEntry?: (id: string, field: string, value: string) => void;
   ready?: boolean;
-  resolveRowWriter?: (updatedByPeer: string | null) => string | null;
+  resolveRowWriter?: RowWriterResolver;
   trackerName?: string;
   unit?: WeightUnit;
 }) {

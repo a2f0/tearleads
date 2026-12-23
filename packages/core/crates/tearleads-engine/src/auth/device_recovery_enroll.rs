@@ -19,8 +19,9 @@ use super::device_enrollment::{
 };
 use super::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, GeneratedDeviceKeys,
-    UserDeviceDescriptor, author_user_device_state, generate_user_device_keys,
+    author_user_device_state, generate_user_device_keys,
 };
+use super::device_recovery::SeedPhraseRecoveryOptions;
 use super::is_stale_device_chain_head_key_error;
 use crate::sync::SyncError;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
@@ -43,9 +44,7 @@ pub(super) fn enroll_recovered_device<S, H, K, C, R>(
     rng: &mut R,
     user_id: &str,
     root_keys: &RootKeyMaterial,
-    label: Option<&str>,
-    descriptor: Option<&UserDeviceDescriptor>,
-    remove_other_devices: bool,
+    options: &SeedPhraseRecoveryOptions<'_>,
     now_iso: &str,
 ) -> Result<EnrolledRecoveryState, SyncError>
 where
@@ -57,6 +56,10 @@ where
 {
     let api_origin = client.api_origin().to_owned();
     let fresh_device = generate_user_device_keys(rng)?;
+    // Each try compares this one with the list. A try stores the next device in its place.
+    let installed_id = get_user_device_enrollment(storage, &api_origin, user_id)?
+        .filter(|row| row.status != DeviceEnrollmentStatus::Removed)
+        .map(|row| row.device_id);
 
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
         let can_retry = attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS;
@@ -68,10 +71,9 @@ where
             &api_origin,
             user_id,
             root_keys,
+            installed_id.as_deref(),
             &fresh_device,
-            label,
-            descriptor,
-            remove_other_devices,
+            options,
             now_iso,
             can_retry,
         )? {
@@ -92,10 +94,9 @@ fn try_enroll_recovered_device_once<S, H, K, C, R>(
     api_origin: &str,
     user_id: &str,
     root_keys: &RootKeyMaterial,
+    installed_id: Option<&str>,
     fresh_device: &GeneratedDeviceKeys,
-    label: Option<&str>,
-    descriptor: Option<&UserDeviceDescriptor>,
-    remove_other_devices: bool,
+    options: &SeedPhraseRecoveryOptions<'_>,
     now_iso: &str,
     can_retry: bool,
 ) -> Result<Option<EnrolledRecoveryState>, SyncError>
@@ -117,6 +118,14 @@ where
     else {
         return Err(SyncError::EmptyDeviceChain);
     };
+    if let Some(device_id) = installed_id.filter(|id| was_removed(&snap, id)) {
+        // The caller has to know, also if the write fails.
+        if let Some(found) = options.found_removed {
+            found.set(Some(user_id.to_owned()));
+        }
+        mark_stored_device_removed(storage, api_origin, user_id, device_id, now_iso)?;
+    }
+    let stored = get_user_device_enrollment(storage, api_origin, user_id)?;
     let prior_secrets: Vec<Zeroizing<[u8; 32]>> = match fetch_and_open_user_device_keys(
         client,
         crypto,
@@ -136,10 +145,12 @@ where
         ));
     }
 
-    let stored = get_user_device_enrollment(storage, api_origin, user_id)?;
-    if let Some(adopted) =
-        adopt_active_local_device(stored.as_ref(), &snap, &prior_secrets, remove_other_devices)?
-    {
+    if let Some(adopted) = adopt_active_local_device(
+        stored.as_ref(),
+        &snap,
+        &prior_secrets,
+        options.remove_other_devices,
+    )? {
         return Ok(Some(adopted));
     }
 
@@ -149,10 +160,10 @@ where
         &snap,
         &device_keys.device_id,
         pending_already_active,
-        remove_other_devices,
+        options.remove_other_devices,
     );
     if !pending_already_active {
-        check_local_enrollment_replaceable(stored.as_ref(), &snap, &remove_device_ids)?;
+        check_local_enrollment_replaceable(stored.as_ref(), &remove_device_ids)?;
     }
 
     let mut next_secrets = prior_secrets;
@@ -185,14 +196,36 @@ where
         &snap,
         device_keys,
         pending_already_active,
-        label,
-        descriptor,
+        options,
         next_secrets,
         &raw_secrets,
         &remove_device_ids,
         now_iso,
         can_retry,
     )
+}
+
+fn was_removed(snap: &VerifiedDeviceChainSnapshot, device_id: &str) -> bool {
+    let mut devices = snap.chain.devices.iter();
+    devices.any(|d| d.device_id == device_id && !d.active)
+}
+
+/// Has the record say that `device_id` was removed, unless it is about the next device.
+fn mark_stored_device_removed<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+    device_id: &str,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    if let Some(mut row) = get_user_device_enrollment(storage, api_origin, user_id)?
+        && row.device_id == device_id
+        && row.status != DeviceEnrollmentStatus::Removed
+    {
+        row.mark_removed(now_iso);
+        let _ = save_user_device_enrollment(storage, &row, false)?;
+    }
+    Ok(())
 }
 
 fn collect_devices_to_remove(
@@ -224,8 +257,7 @@ fn commit_recovery_device_state<S, H, K, C, R>(
     snap: &VerifiedDeviceChainSnapshot,
     device_keys: GeneratedDeviceKeys,
     pending_already_active: bool,
-    label: Option<&str>,
-    descriptor: Option<&UserDeviceDescriptor>,
+    options: &SeedPhraseRecoveryOptions<'_>,
     next_secrets: Vec<Zeroizing<[u8; 32]>>,
     raw_secrets: &[[u8; 32]],
     remove_device_ids: &[String],
@@ -243,8 +275,8 @@ where
         device_id: &device_keys.device_id,
         signing_public_key: &device_keys.signing_public_key,
         encapsulation_public_key: &device_keys.encapsulation_public_key,
-        label,
-        descriptor,
+        label: options.label,
+        descriptor: options.descriptor,
     };
     let add_slice: &[AuthoredDeviceSpec<'_>] = if pending_already_active {
         &[]
@@ -345,25 +377,18 @@ fn choose_recovery_device_keys(
     if let Some(row) = stored
         && row.status == DeviceEnrollmentStatus::Pending
     {
-        let on_chain = snap
+        let is_active = snap
             .chain
             .devices
             .iter()
-            .find(|d| d.device_id == row.device_id);
-        if let Some(entry) = on_chain {
-            if entry.active {
-                return Ok((decode_enrollment_keys(row)?, true));
-            }
-            return Ok((fresh.clone(), false));
-        }
-        return Ok((decode_enrollment_keys(row)?, false));
+            .any(|d| d.device_id == row.device_id && d.active);
+        return Ok((decode_enrollment_keys(row)?, is_active));
     }
     Ok((fresh.clone(), false))
 }
 
 fn check_local_enrollment_replaceable(
     stored: Option<&UserDeviceEnrollment>,
-    snap: &VerifiedDeviceChainSnapshot,
     remove_device_ids: &[String],
 ) -> Result<(), SyncError> {
     let Some(row) = stored else {
@@ -372,12 +397,7 @@ fn check_local_enrollment_replaceable(
     if row.status != DeviceEnrollmentStatus::Enrolled {
         return Ok(());
     }
-    let already_removed = snap
-        .chain
-        .devices
-        .iter()
-        .any(|d| d.device_id == row.device_id && !d.active);
-    if !already_removed && !remove_device_ids.iter().any(|id| id == &row.device_id) {
+    if !remove_device_ids.iter().any(|id| id == &row.device_id) {
         return Err(SyncError::Protocol(
             "this install already has an active device enrollment; pass removeOtherDevices or sign in with the active device"
                 .to_owned(),
@@ -401,18 +421,11 @@ fn persist_pending_recovery_row<S: StoragePort + ?Sized>(
     if let Some(prev) = stored
         && prev.status != DeviceEnrollmentStatus::Removed
         && prev.device_id != device_keys.device_id
+        && remove_device_ids.iter().any(|id| id == &prev.device_id)
     {
-        let being_replaced = snap
-            .chain
-            .devices
-            .iter()
-            .any(|d| d.device_id == prev.device_id && !d.active)
-            || remove_device_ids.iter().any(|id| id == &prev.device_id);
-        if being_replaced {
-            let mut scrubbed = prev.clone();
-            scrubbed.mark_removed(now_iso);
-            let _ = save_user_device_enrollment(storage, &scrubbed, false)?;
-        }
+        let mut scrubbed = prev.clone();
+        scrubbed.mark_removed(now_iso);
+        let _ = save_user_device_enrollment(storage, &scrubbed, false)?;
     }
     let pending = build_enrollment_row(
         api_origin,

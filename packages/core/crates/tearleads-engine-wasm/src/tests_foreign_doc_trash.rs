@@ -251,17 +251,20 @@ fn delete_for_good(
     let mut changes = Vec::new();
     let mut step = call_ok(host, state, command, input)["syncStatus"].clone();
     while step["lastWorkflowResult"].is_null() {
-        let (id, method, url, body) = find_http_effect(&step).expect("a request or the result");
+        let (id, _, url, body) = find_http_effect(&step).expect("a request or the result");
         let (status, answer) = if url.ends_with("/purge") {
             (200, purge_proof(&server.document, &server.doc_id, &body))
-        } else if method == "DELETE" {
+        } else if url.ends_with("/delete") {
             (200, json!({ "deletedAt": "2026-04-07T00:05:01.000Z" }))
         } else if url.ends_with("/attachments") {
             (200, json!([]))
         } else {
             server.answer(&url, &body)
         };
-        if url.ends_with("/purge") || url.contains("/unlink") || method == "DELETE" {
+        if ["/purge", "/unlink", "/delete"]
+            .iter()
+            .any(|it| url.ends_with(it))
+        {
             changes.push(url.rsplit("api.example").next().unwrap().to_owned());
         }
         step = deliver_http_json(host, state, id, status, &answer);

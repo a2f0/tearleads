@@ -224,6 +224,7 @@ impl WasmSyncRuntime {
             now_ms: run.now_ms,
             now_iso: &run.now_iso,
             initial_held: run.initial_held_citations.as_deref(),
+            pinned: run.pinned_projections.as_deref(),
         };
         self.run_tape_step(
             host,

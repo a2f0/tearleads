@@ -33,11 +33,9 @@ import {
   INITIAL_FAVORITES_DOCUMENT_LOAD_STATE,
   transitionFavoritesDocumentLoadState,
 } from "../model/favoritesLoadMachine";
-import {
-  projectFavoritesEngineSlice,
-  resolveFavoritesLoadFlags,
-} from "./projectFavoritesEngineSlice";
+import { resolveFavoritesLoadFlags } from "./projectFavoritesEngineSlice";
 import { loadVisibleFavoriteDocumentRows } from "./resolveFavoriteDocuments";
+import { useEngineFavorites } from "./useEngineFavorites";
 import { useFavoritesContainerContext } from "./useFavoritesContainerContext";
 
 export interface FavoritesModel {
@@ -349,12 +347,14 @@ function useSortedFavoriteRows(input: {
 export function useFavoritesModel(): FavoritesModel {
   const appData = useTearleadsRuntime();
   const { engineSlice, favorites, removeFavorite } = useFavorites();
-  const engineFavorites = useMemo(
-    () => projectFavoritesEngineSlice(engineSlice),
-    [engineSlice],
-  );
-  const containerContext = useFavoritesContainerContext(appData);
   const documentQueries = useDomainDocumentQueries(appData);
+  const engineFavorites = useEngineFavorites({
+    dbStatus: appData.infra.dbStatus,
+    documentQueries,
+    domainScope: appData.state.domainScope,
+    engineSlice,
+  });
+  const containerContext = useFavoritesContainerContext(appData);
   const { documentLocalIds, hasContainerFavorites } =
     useFavoriteTargetSummary(favorites);
   const effectiveContainersReady =

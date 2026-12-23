@@ -148,6 +148,13 @@ impl World {
             ancestor,
             SIGNED_AT,
         );
+        if matches!(outcome, Ok(Some(_))) {
+            let left = exec.cached_container_projection(&mut db, id).unwrap();
+            assert!(
+                left.is_none(),
+                "the device still goes by the deleted folder"
+            );
+        }
         (outcome, http.requests)
     }
 }
@@ -234,7 +241,7 @@ fn a_folder_that_left_the_required_one_is_kept() {
     let (outcome, requests) =
         world.delete("ctr-gone", Some("ctr-trash"), vec![read(&folder)], vec![]);
     assert_eq!(outcome.unwrap(), None);
-    assert!(sent(&requests).is_empty());
+    assert_eq!(sent(&requests), Vec::<&Value>::new());
 }
 
 #[test]
@@ -349,7 +356,7 @@ fn a_folder_that_is_gone_counts_as_deleted() {
     );
     let (outcome, requests) = world.delete("ctr-gone", None, vec![unread], vec![]);
     assert_eq!(outcome.unwrap().as_deref(), Some(SIGNED_AT));
-    assert!(sent(&requests).is_empty());
+    assert_eq!(sent(&requests), Vec::<&Value>::new());
 
     // Any other refusal is for the caller.
     let (outcome, _) = world.delete(
@@ -382,7 +389,7 @@ fn a_root_and_a_system_folder_are_never_signed_away() {
         };
         let expected = KeyingRefusalKind::Verification(KeyingVerificationCode::InvalidDomain);
         assert_eq!(refusal.kind, expected);
-        assert!(sent(&requests).is_empty());
+        assert_eq!(sent(&requests), Vec::<&Value>::new());
     }
 }
 
@@ -426,5 +433,5 @@ fn no_other_folder_is_signed_away_in_its_place() {
     other["containerId"] = json!("ctr-gone");
     let (outcome, requests) = world.delete("ctr-gone", None, vec![read(&other)], vec![]);
     assert!(outcome.is_err());
-    assert!(sent(&requests).is_empty());
+    assert_eq!(sent(&requests), Vec::<&Value>::new());
 }

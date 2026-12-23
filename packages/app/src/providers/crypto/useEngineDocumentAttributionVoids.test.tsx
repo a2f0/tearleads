@@ -13,7 +13,9 @@ import {
 import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { type PropsWithChildren, StrictMode, useEffect } from "react";
+import { versionOf } from "../../../test/helpers/attributionReads";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import type { ServerCopy } from "../../stores/documents/serverCopy";
 import { useAttributionRangesForDocument } from "../../stores/documents/useDocumentAttributionRanges";
 import { useRowWritersForDocument } from "../../stores/documents/useDocumentRowWriters";
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
@@ -379,18 +381,23 @@ test("engineHost snapshot gating fails closed while opening or mismatched and re
     );
   }
 
+  const serverCopy: ServerCopy = {
+    documentId: TEST_DOC_ID,
+    status: "complete",
+    version: versionOf(["1", 63]),
+  };
   function AttributionReaders() {
     const resolveWriter = useRowWritersForDocument({
-      documentId: TEST_DOC_ID,
+      currentAuthorId: null,
       enabled: true,
-      syncing: false,
+      serverCopy,
     });
     const ranges = useAttributionRangesForDocument({
-      documentId: TEST_DOC_ID,
       enabled: true,
-      syncing: false,
+      serverCopy,
     });
-    latestWriter = resolveWriter("1");
+    const writer = resolveWriter("1");
+    latestWriter = writer.status === "proven" ? writer.userId : null;
     latestRangeIds = ranges?.map((item) => item.updateId) ?? null;
     return null;
   }

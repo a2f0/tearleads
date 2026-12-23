@@ -408,6 +408,7 @@ fn evaluate<H: EngineHostCallbacks>(
             now_ms: st.now_ms,
             now_iso: &st.now_iso,
             initial_held: None,
+            pinned: None,
         },
         input.last_ok_body,
     );

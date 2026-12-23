@@ -80,8 +80,9 @@ export function resolveAutoAuthentication(
 export const AUTO_SIGN_IN_INCOMPLETE_MESSAGE =
   "Automatic sign-in did not finish. Log in to continue.";
 
+/** Also true if the whole account is gone, or the server was set up anew. */
 export const DEVICE_REMOVED_MESSAGE =
-  "This device was removed from the account. Pair it again from a signed-in device, or restore your recovery key in Identity Manager.";
+  "This device is no longer registered with your account. It may have been removed. To use it again, restore your recovery key in Identity Manager.";
 
 /** What a paired install that cannot sign in with its device key can do. */
 export const DEVICE_KEY_RECOVERY_HINT =

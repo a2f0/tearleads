@@ -5,6 +5,7 @@ import { CopyMyIdentityLinkButton } from "../../components/identity/CopyMyIdenti
 import { IdentityLinkSignIn } from "../../components/identity/IdentityLinkSignIn";
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
 import { isContactAddressRow } from "../../document-types/contact/contactAddressModel";
+import { UNOPENED_SERVER_COPY } from "../../stores/documents/serverCopy";
 import { useRowWritersForDocument } from "../../stores/documents/useDocumentRowWriters";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { ContactsContextMenuLayer } from "./context-menu/ContactsContextMenu";
@@ -44,11 +45,11 @@ function ContactsDetailRoute({
     return release;
   }, [selectedStore]);
   const resolveAddressWriter = useRowWritersForDocument({
-    documentId: selected?.documentId ?? null,
+    currentAuthorId: model.currentUserId,
     enabled:
       model.route === "selection" &&
       selected?.rows?.some(isContactAddressRow) === true,
-    syncing: selected?.syncing ?? false,
+    serverCopy: selected?.serverCopy ?? UNOPENED_SERVER_COPY,
   });
   return (
     <ContactsDetailPanel

@@ -14,6 +14,7 @@ import { useOptionalEngineHost } from "../engine/EngineProvider";
 import { resolveReadyEngineClientForIdentity } from "../engine/resolveReadyEngineClientForIdentity";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useIdentity } from "../identity/IdentityProvider";
+import { resetSessionOfIdentity } from "../identity/identityRuntimeTransition";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../logging/LogProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
@@ -242,20 +243,10 @@ function useSdkBackedCryptoSessionState(
     tearleads.session.subscribe,
     () => tearleads.session.needsLocalRoot,
   );
-  const resetSession = useCallback(() => {
-    tearleads.session.setContext({
-      authToken: null,
-      containerId: null,
-      defaultOrganizationId: null,
-      isAuthenticated: false,
-      isRoot: false,
-      localRoot: null,
-      organizationId: null,
-      pendingInitialSignIn: false,
-      twoFactorDeviceToken: null,
-      userId: null,
-    });
-  }, [tearleads]);
+  const resetSession = useCallback(
+    () => resetSessionOfIdentity(tearleads),
+    [tearleads],
+  );
 
   return {
     authToken: snapshot.authToken,

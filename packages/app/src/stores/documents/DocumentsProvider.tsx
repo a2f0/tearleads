@@ -42,6 +42,7 @@ import {
   DocumentHistoryViewContext,
   useHistoricalDocumentStore,
 } from "../document-history/historicalDocumentView";
+import { type ServerCopy, serverCopyOf } from "./serverCopy";
 import {
   applyDocumentSessionEngineSlice,
   useDocumentSessionEngineSlice,
@@ -55,6 +56,8 @@ export interface AppDocumentContextValue extends DocumentContextValue {
    * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
    */
   readonly engineSlice: EngineSliceView<"document-session"> | null;
+  /** What the server has of the document. */
+  readonly serverCopy: ServerCopy;
 }
 
 export const DocumentContext = createContext<DocumentStore | null>(null);
@@ -417,7 +420,8 @@ export function useDocument(): AppDocumentContextValue {
       canAttach: effectiveSnapshot.canAttach && !readOnly,
       canWrite: effectiveSnapshot.canWrite && !readOnly,
       engineSlice,
+      serverCopy: serverCopyOf(snapshot),
     }),
-    [effectiveSnapshot, engineSlice, readOnly, store],
+    [effectiveSnapshot, engineSlice, readOnly, snapshot, store],
   );
 }

@@ -1,12 +1,24 @@
+import { versionVectorCounters } from "@tearleads/app-domain/utils/versionVector";
 import type {
   DocumentHistoryView,
   DocumentSnapshot,
   DocumentStore,
 } from "@tearleads/client-sdk";
+import { peersOfRows } from "../documents/rowPeers";
+
+/** Whether the live document already has the writers of the version's rows. */
+function knowsWritersOf(
+  live: DocumentSnapshot,
+  { rows }: DocumentHistoryView,
+): boolean {
+  const known = versionVectorCounters(live.versionVector);
+  return [...peersOfRows(rows)].every((peer) => known.has(peer));
+}
 
 /**
  * The snapshot a document shows at a past version: the version's content with
- * the live document's identity and access, and every write gate closed.
+ * the live document's identity, access and sync state, and every write gate
+ * closed.
  *
  * A past attachment keeps its bytes only while the live document still holds
  * the same bytes in the same slot; detached bytes are not retained. The live
@@ -46,13 +58,23 @@ export function historicalDocumentSnapshot(
     documentKind: view.documentKind,
     effectiveAccessLevel: live.effectiveAccessLevel,
     fieldValidationIssues: view.fieldValidationIssues,
+    // The version is always ready. Whether the server has its rows is only known
+    // from the live document, once that is open and has them. The version is read
+    // from the device, so it can hold what another tab has just stored.
+    hasPendingLocalWrites:
+      live.ready && knowsWritersOf(live, view)
+        ? live.hasPendingLocalWrites
+        : undefined,
     icon: live.icon,
     ready: true,
     rows: view.rows,
     structuredFields: view.structuredFields,
-    syncing: false,
+    syncing: live.syncing,
     text: view.text,
     title: view.title,
+    // How far the server's copy goes, not the past version: one read of the
+    // signatures does for every stop.
+    versionVector: live.versionVector,
   };
 }
 

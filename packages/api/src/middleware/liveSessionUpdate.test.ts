@@ -72,6 +72,15 @@ test("a session keeps the device that it got while another request was checked",
   });
 });
 
+test("a session that has a device stays with it", async () => {
+  const token = await openSession();
+  const tie = (deviceId: string) =>
+    tieSessionToDevice({ deviceId, sessionToken: token });
+  expect(await tie(DEVICE_ID)).toBe(true);
+  await tie("66666666-6666-4666-8666-666666666666");
+  expect((await storedSession(token)).deviceId).toBe(DEVICE_ID);
+});
+
 test("a session keeps the two-factor standing that it got meanwhile", async () => {
   for (const twoFactorVerified of [true, false]) {
     const token = await openSession(!twoFactorVerified);

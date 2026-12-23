@@ -25,7 +25,7 @@ afterEach(() => {
 const isUnlink = ({ path }: ObservedRequest) => path.endsWith("/unlink");
 const isPurge = ({ method, path }: ObservedRequest) =>
   method === "POST" && path.endsWith("/purge");
-const deleted = ({ id }: Folder) => `DELETE /containers/${id} 200`;
+const deleted = ({ id }: Folder) => `POST /containers/${id}/delete 200`;
 
 /** The folder that a request to unlink a document names. */
 function unlinkedFolder(body: unknown): string {
@@ -109,7 +109,7 @@ async function expectLeftIn(
     tree.emptyTrash(trash.id),
   );
   expect(result).toBe(false);
-  expect(requests.filter((request) => request.startsWith("DELETE"))).toEqual([
+  expect(requests.filter((request) => request.includes("/delete "))).toEqual([
     deleted(first),
   ]);
   expect(await shownFolder(phone, document)).toBe(folder?.id ?? null);
@@ -181,7 +181,7 @@ test("a folder goes that another device has just taken the document out of", asy
   );
   expect(result).toBe(true);
   expect(
-    requests.filter((request) => request.startsWith("DELETE")).sort(),
+    requests.filter((request) => request.includes("/delete ")).sort(),
   ).toEqual([deleted(first), deleted(second)].sort());
   expect(await shownFolder(phone, document)).toBe(home.id);
   expectNoSecurityIncidents(world);
@@ -210,7 +210,7 @@ test("a document in more folders than two runs can take it out of goes in one de
     requests.filter((request) => request.includes("/unlink ")),
   ).toHaveLength(others.length);
   expect(
-    requests.filter((request) => request.startsWith("DELETE")),
+    requests.filter((request) => request.includes("/delete ")),
   ).toHaveLength(others.length + 1);
   await expectGone(phone, document);
   expectNoSecurityIncidents(world);

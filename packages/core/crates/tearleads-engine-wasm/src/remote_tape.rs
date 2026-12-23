@@ -12,6 +12,7 @@ use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::org_read_model::OrgReadModelReconciler;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::executor::PinnedProjections;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -239,6 +240,7 @@ pub(crate) struct TapeRun {
     pub(crate) completed: Vec<RecordedHttpStep>,
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
     pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
+    pub(crate) pinned_projections: Option<Box<PinnedProjections>>,
     pub(crate) precommit_replay: TapePrecommitReplay,
 }
 

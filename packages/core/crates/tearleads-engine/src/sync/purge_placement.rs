@@ -241,7 +241,8 @@ impl ExpectedPurgePlacement {
     }
 
     /// Whether the selected folder is in a signed Trash, if this device shows
-    /// it in one. A folder's deletion has no signature that could tell.
+    /// it in one. The deletion of a folder is signed for the place that it has,
+    /// whatever that is, so it has to be known before.
     pub(super) fn root_is_in_signed_trash<S, H, K>(
         &self,
         exec: &mut DefaultSyncLaneExecutor,

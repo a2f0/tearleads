@@ -19,6 +19,13 @@ const RUN_MS: u64 = 15_000;
 /// a long one.
 const RUN_REQUESTS: usize = 24;
 
+/// How many folders a run can still delete, one request for each, after it has read
+/// them all in one. It does not go by the time that is left: a run that starts over
+/// has to read the same folders again.
+pub(super) const fn folders_to_read(requests_sent: usize) -> usize {
+    RUN_REQUESTS.saturating_sub(ITEM_REQUESTS + requests_sent)
+}
+
 /// The requests that a run may send if it has had `answered` answers in
 /// `elapsed_ms`. Once its time is up, no step begins after the last answer. What
 /// was decided before that answer stays as it was when the run starts over. A run

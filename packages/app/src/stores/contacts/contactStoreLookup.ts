@@ -9,6 +9,7 @@ import {
   readContactFields,
 } from "../../document-types/contact/contactDocumentModel";
 import { getDocumentAvatarRef } from "../../document-types/shared/avatar/documentAvatarRef";
+import { serverCopyOf } from "../documents/serverCopy";
 import type { ContactsStoreState } from "./contactStoreTypes";
 
 interface ContactKeyLookupDependencies {
@@ -70,7 +71,7 @@ export function contactEntryFromDocumentStore(
       canWrite: snapshot.canWrite,
       rows: snapshot.rows,
       documentId: snapshot.documentId,
-      syncing: snapshot.syncing,
+      serverCopy: serverCopyOf(snapshot),
     },
   );
 }
