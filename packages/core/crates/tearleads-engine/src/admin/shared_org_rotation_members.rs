@@ -17,7 +17,6 @@ use super::roster_vouching::{RosterRecipientAdmission, VerifyRosterRecipientInpu
 use super::roster_vouching_cache::decode_pin_root_keys;
 use super::roster_vouching_session::{RosterVouching, record_refused_user};
 use super::shared_org_rotation::{ROTATION_OPERATION, RotationRun};
-use super::shared_org_rotation_refusals::is_temporary;
 use crate::sync::SyncError;
 
 /// Whether a step of the look got through all members.
@@ -83,7 +82,7 @@ where
         }
         match read_member_key(storage, client, trust, look, run, user_id) {
             Ok(()) => {}
-            Err(err) if is_temporary(&err) => return Err(err),
+            Err(err) if err.is_temporary() => return Err(err),
             Err(err) => {
                 look.refuse_member(user_id.clone(), err);
             }
@@ -169,7 +168,7 @@ where
         }
         match admitted_identity(storage, client, trust, look, run, &user_id) {
             Ok(_) => {}
-            Err(err) if is_temporary(&err) => return Err(err),
+            Err(err) if err.is_temporary() => return Err(err),
             Err(err) => {
                 trust.remove_target(&user_id);
                 look.refuse_member(user_id, err);

@@ -263,6 +263,32 @@ impl SyncError {
         )
     }
 
+    /// Whether the failure says nothing about what was read or sent.
+    #[must_use]
+    pub(crate) fn is_temporary(&self) -> bool {
+        #[cfg(feature = "billing")]
+        if matches!(self, Self::PaymentRequired { .. }) {
+            return true;
+        }
+        if matches!(self, Self::Repo(RepoError::FalseGroupPolicy { .. })) {
+            return false;
+        }
+        self.is_transient_failure()
+            || self.is_unreadable_answer()
+            || matches!(
+                self,
+                Self::Port(_)
+                    | Self::Repo(_)
+                    | Self::TwoFactorRequired { .. }
+                    | Self::AccountSuspended(_)
+                    | Self::SessionActorChanged { .. }
+                    | Self::HttpStatus {
+                        status: 401 | 402 | 409 | 429,
+                        ..
+                    }
+            )
+    }
+
     /// Returns `true` only when the server returned HTTP `404` WITH the exact
     /// typed error `code` (e.g. `"document_not_found"` or `"container_not_found"`).
     /// Bare `404` responses without the authoritative code never authorize

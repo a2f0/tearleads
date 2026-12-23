@@ -95,15 +95,16 @@ async function openDocumentKey(
   });
 }
 
-test("after a device removal an administrator gives new keys to the groups and to a folder shared directly with the user", async () => {
-  const current = await World.create();
-  world = current;
+/**
+ * Shares a folder with Bob by name, and has his laptop remove his phone, whose key opened
+ * the folder.
+ */
+async function removeThePhone(current: World) {
   const alice = await current.register("alice");
   const bob = await current.register("bob");
   await current.addToOrganization(alice, bob);
   const [aliceDevice] = alice.devices;
   if (!aliceDevice) throw new Error("expected alice's device");
-  const [, membersId] = await loadBuiltinGroupIds(aliceDevice);
 
   const laptop = await current.restartDevice(bob);
   const phone = await current.restartDevice(bob, await current.newDevice(bob));
@@ -139,6 +140,32 @@ test("after a device removal an administrator gives new keys to the groups and t
   phone.dispose();
   const survivingKey = newestUserKey(laptop);
   expect(survivingKey).not.toEqual(removedPhoneKey);
+  return {
+    alice,
+    aliceDevice,
+    bob,
+    folder,
+    laptop,
+    removedPhoneKey,
+    survivingKey,
+    wrapBefore,
+  };
+}
+
+test("after a device removal an administrator gives new keys to the groups and to a folder shared directly with the user", async () => {
+  const current = await World.create();
+  world = current;
+  const {
+    alice,
+    aliceDevice,
+    bob,
+    folder,
+    laptop,
+    removedPhoneKey,
+    survivingKey,
+    wrapBefore,
+  } = await removeThePhone(current);
+  const [, membersId] = await loadBuiltinGroupIds(aliceDevice);
 
   // Alice's install looks at the members' keys. It rotates Members to Bob's new one,
   // and then gives the folder a new key too.
@@ -189,3 +216,43 @@ test("a removed device's key opens nothing written afterwards in a folder shared
     name: "OperationError",
   });
 });
+
+// No administrator's install has looked at the folder yet. The laptop may write there, so
+// it does not have to wait for one.
+test("a remaining device gives a folder shared directly with its user a new key before it writes there", async () => {
+  world?.dispose();
+  const current = await World.create();
+  world = current;
+  const {
+    aliceDevice,
+    alice,
+    bob,
+    folder,
+    laptop,
+    removedPhoneKey,
+    survivingKey,
+    wrapBefore,
+  } = await removeThePhone(current);
+  const wrapAfterRemoval = await readDirectWrap(laptop, folder, bob);
+  expect(wrapAfterRemoval.keyFingerprint).toBe(wrapBefore.keyFingerprint);
+
+  const written = await current.createDocument(bob, folder, "from the laptop");
+  const wrap = await readDirectWrap(laptop, folder, bob);
+  expect(wrap.keyFingerprint).not.toBe(wrapBefore.keyFingerprint);
+  const relabeled = { ...wrap, keyFingerprint: wrapBefore.keyFingerprint };
+  await expect(unwrapDek([relabeled], removedPhoneKey)).rejects.toMatchObject({
+    name: "OperationError",
+  });
+  const containerKek = await unwrapDek([wrap], survivingKey);
+  await openDocumentKey(laptop, folder, written, containerKek);
+
+  // Alice did nothing for this, and reads it.
+  const reader = await current.restartDevice(alice, aliceDevice);
+  await until(
+    async () =>
+      (await readText(reader, current.documentRef(written))) ===
+      "from the laptop",
+    "alice to read what the laptop wrote",
+  );
+  expectNoSecurityIncidents(current);
+}, 300_000);

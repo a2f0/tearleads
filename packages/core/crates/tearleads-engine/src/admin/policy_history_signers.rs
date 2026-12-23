@@ -18,7 +18,6 @@ use tearleads_core::keying::device::progress::HeldSigningKey;
 
 use super::policy_history_walk::VerifiedPageSlice;
 use super::policy_signer_identities::{authorizing_projection, knows_signer, projection_member};
-use super::shared_org_rotation_refusals::is_temporary;
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::device_chain_step::{DeviceChainPager, DeviceChainSyncStep, DeviceChainTarget};
 use crate::sync::named_identity::UnstoredIdentity;
@@ -147,7 +146,7 @@ impl SignerWarmup {
                         Ok(VerifiedReadProgress::Done(synced)) => {
                             add_device_signers(signers, &user_id, &synced);
                         }
-                        Err(err) if is_temporary(&err) || matches!(err, SyncError::Keying(_)) => {
+                        Err(err) if err.is_temporary() || matches!(err, SyncError::Keying(_)) => {
                             return Err(err);
                         }
                         Err(_) => {}
@@ -156,7 +155,7 @@ impl SignerWarmup {
                 Some(ActiveWarmup::HeldIdentity { user_id }) => {
                     let body = match take_read_response(incoming.take()) {
                         Ok(val) => val,
-                        Err(err) if is_temporary(&err) || matches!(err, SyncError::Keying(_)) => {
+                        Err(err) if err.is_temporary() || matches!(err, SyncError::Keying(_)) => {
                             return Err(err);
                         }
                         Err(_) => {
@@ -189,7 +188,7 @@ impl SignerWarmup {
                         {
                             true
                         }
-                        Err(err) if is_temporary(&err) || matches!(err, SyncError::Keying(_)) => {
+                        Err(err) if err.is_temporary() || matches!(err, SyncError::Keying(_)) => {
                             return Err(err);
                         }
                         Err(_) => {

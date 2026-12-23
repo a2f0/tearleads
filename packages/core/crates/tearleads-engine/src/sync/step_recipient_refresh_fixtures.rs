@@ -22,9 +22,7 @@ use crate::admin_group_commit_fixtures::{
     ADMINS, ALICE, BOB, CONTAINER, ORG, Organization, SIGNED_AT, TEAM,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_query_helpers::{
-    encode_container_query_response, encode_document_query_response, share_container_to,
-};
+use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
 use crate::sync_container_stale_projection_helpers::{
     folder_plan_in, opened_with, rekeyed, rekeyed_for,
 };
@@ -48,13 +46,15 @@ use super::projections_wire::HeldProjectionCitations;
 use super::step_http::run_step_machine_blocking;
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::MutationPorts;
-use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_stale_tests::lane_of;
 use super::verified_read::run_verified_read;
 
+#[path = "step_recipient_refresh_repairs.rs"]
+mod repairs;
 #[path = "step_recipient_refresh_report.rs"]
 mod report;
 
+pub(super) use self::repairs::{repair, repair_document_while, repair_held_folder, repair_while};
 pub(super) use self::report::{Repaired, cited_version, cites_an_older_group};
 
 pub(super) const CLOCK: FixedClock = FixedClock(2_000);
@@ -313,77 +313,6 @@ impl Team {
         let groups = StringMap::from([(TEAM.to_owned(), self.states[AFTER].clone())]);
         rekeyed_for(folder, &self.alice, &groups)
     }
-}
-
-/// Runs `lane`'s repair of `folder`. `reads` answers a request for a user or a
-/// group, and `answer` every write.
-pub(super) fn repair(
-    lane: &mut DefaultSyncLaneExecutor,
-    storage: &mut NativeSqliteConnection,
-    folder: &Value,
-    reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
-    answer: impl FnMut(&Value) -> HttpResponse,
-) -> Repaired {
-    repair_while(lane, storage, folder, reads, answer, |_, _| ())
-}
-
-/// [`repair`], with `meanwhile` running before each of its steps.
-pub(super) fn repair_while(
-    lane: &mut DefaultSyncLaneExecutor,
-    storage: &mut NativeSqliteConnection,
-    folder: &Value,
-    reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
-    answer: impl FnMut(&Value) -> HttpResponse,
-    meanwhile: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
-) -> Repaired {
-    let document = json!({ "authorizingContainerPaths": [folder] });
-    let document = ("doc-1".to_owned(), document);
-    repair_document_while(lane, storage, document, folder, reads, answer, meanwhile)
-}
-
-/// [`repair_while`] for a document in `folder` that the server can be asked for.
-pub(super) fn repair_document_while(
-    lane: &mut DefaultSyncLaneExecutor,
-    storage: &mut NativeSqliteConnection,
-    (document_id, document): (String, Value),
-    folder: &Value,
-    reads: impl Fn(&HttpRequest) -> Option<HttpResponse>,
-    mut answer: impl FnMut(&Value) -> HttpResponse,
-    mut meanwhile: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
-) -> Repaired {
-    let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
-        if let Some(found) = reads(request) {
-            return found;
-        }
-        if request
-            .url
-            .ends_with("/containers/writer-projections/query")
-        {
-            return encode_container_query_response(&[folder]);
-        }
-        if request.url.ends_with("/documents/writer-projections/query")
-            && document.get("documentId").is_some()
-        {
-            return encode_document_query_response(&document);
-        }
-        answer(&serde_json::from_slice(&request.body).unwrap())
-    });
-    let mut step = RepairDocumentAncestorsStep::new(document_id, document.clone());
-    let mut warmed = StringSet::new();
-    let result = run_step_machine_blocking(
-        lane,
-        storage,
-        &mut authed_mock_client(&mut http, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0xF0DE),
-        &mut HeldProjectionCitations::default(),
-        SIGNED_AT,
-        |deps, incoming| {
-            meanwhile(deps.storage, deps.exec);
-            step.step(deps, incoming, &mut warmed)
-        },
-    );
-    Repaired::new(http.requests, result.map(drop))
 }
 
 /// A folder that Alice shared.
