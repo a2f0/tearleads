@@ -21,6 +21,8 @@ import {
   useState,
 } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useIsIdentityEngineOpening } from "../../../providers/engine/useIsIdentityEngineOpening";
+import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { getOrCreateRecoveryCodesStore } from "../recovery-codes/useUnsavedRecoveryCodes";
 import {
@@ -134,6 +136,8 @@ function buildTwoFactorPanelActions(input: {
 export function useTwoFactorPanel() {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
+  const engineOpening = useIsIdentityEngineOpening();
+  const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl;
   const setupChallengeRef = useRef<string>("");
   const [state, dispatch] = useReducer(
     transitionTwoFactorPanel,
@@ -149,16 +153,18 @@ export function useTwoFactorPanel() {
     setBusy(null);
     setError(null);
     dispatch({ type: "load" });
+    // Still loading: this runs again once the engine has opened or failed.
+    if (engineOpening) return;
     try {
       const current = engineClient
-        ? await getEngineTwoFactorStatus(engineClient)
+        ? await getEngineTwoFactorStatus(engineClient, apiBaseUrl, tearleads)
         : await tearleads.twoFactor.status();
       if (tag === latest.current) dispatch({ current, type: "loaded" });
     } catch (caught) {
       if (tag !== latest.current) return;
       dispatch({ message: describeTwoFactorFailure(caught), type: "failed" });
     }
-  }, [engineClient, tearleads]);
+  }, [apiBaseUrl, engineClient, engineOpening, tearleads]);
 
   useEffect(() => {
     setupChallengeRef.current = "";

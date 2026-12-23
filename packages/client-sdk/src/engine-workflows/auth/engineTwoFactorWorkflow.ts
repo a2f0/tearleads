@@ -14,6 +14,7 @@ import {
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
+import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
 
 function mapTwoFactorWorkflowError(error: unknown): never {
   if (error instanceof EngineRemoteWorkflowError) {
@@ -134,10 +135,19 @@ export function getCachedEngineTwoFactorStatus(
   return req;
 }
 
+/**
+ * With `apiBaseUrl` and `tearleads`, signs the engine in first, for a caller that
+ * may ask before sync has started: the engine refuses the read until then.
+ */
 export async function getEngineTwoFactorStatus(
   client: EngineClient,
+  apiBaseUrl?: string,
+  tearleads?: Tearleads,
 ): Promise<TwoFactorStatus> {
   try {
+    if (tearleads) {
+      await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
+    }
     const data = await runEngineRemoteAuthWorkflow(client, {
       operation: "twoFactorStatus",
     });
