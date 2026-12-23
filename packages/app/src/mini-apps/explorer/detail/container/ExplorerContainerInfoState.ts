@@ -178,7 +178,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const [draftShareAccessLevel, setDraftShareAccessLevel] = useState(
     DEFAULT_SHARE_ACCESS_LEVEL,
   );
-  const [pickedGroupId, setPickedGroupId] = useState<string | null>(null);
+  const [pickedGroupId, setPickedGroupId] = useState("");
   const { dispatchReload, isLoadingContainerInfo } =
     useContainerInfoReloadState();
   const [panelError, setPanelError] = useState<string | null>(null);

@@ -355,6 +355,10 @@ describe("a change from another device, with the Sharing tab open", () => {
     return view.getByRole("combobox", { name: field }).textContent;
   }
 
+  function shareIsOff(view: ReturnType<typeof render>): boolean {
+    return view.getByRole("button", { name: "Share" }).hasAttribute("disabled");
+  }
+
   test("a removal and a new level from another device show in the open panel", async () => {
     serverHas(grant("user-carol"), grant("user-erin", "read"));
     const view = await openSharing();
@@ -418,10 +422,20 @@ describe("a change from another device, with the Sharing tab open", () => {
     expect(picked(view, "Permission")).toBe("admin");
   });
 
+  test("no group is the target before anyone chose it", async () => {
+    serverHas();
+    const view = await openSharing();
+    serverHas(grant("group-Admins"));
+    await reportChange();
+    expect(picked(view, "Group")).toBe("Choose a group");
+    expect(shareIsOff(view)).toBe(true);
+    pickOption(view, "Group", "Editors");
+    expect(shareIsOff(view)).toBe(false);
+  });
+
   test("a chosen group never turns into another one", async () => {
     serverHas();
     const view = await openSharing();
-    expect(picked(view, "Group")).toBe("Admins");
     pickOption(view, "Group", "Editors");
 
     serverHas(grant("group-Admins"));
@@ -433,9 +447,7 @@ describe("a change from another device, with the Sharing tab open", () => {
     await reportChange();
     expect(picked(view, "Group")).toBe("Choose a group");
     expect(openMenuOptions(view, "Group")).toHaveLength(1);
-    expect(
-      view.getByRole("button", { name: "Share" }).hasAttribute("disabled"),
-    ).toBe(true);
+    expect(shareIsOff(view)).toBe(true);
   });
 
   test("a reload that fails or finds nothing keeps the rows", async () => {

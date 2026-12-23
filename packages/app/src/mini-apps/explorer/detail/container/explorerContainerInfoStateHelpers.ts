@@ -117,22 +117,20 @@ export function replaceContainerInfoOrganizationGroups(
 }
 
 /**
- * The group a share goes to: the one the user picked, or the first one before
- * any pick. A pick that is gone or has got access since leaves none, so that a
- * share never goes to a group that nobody chose.
+ * The group a share goes to: the picked one, or none. No group is preselected,
+ * and a pick that is gone or has got access since leaves none, so that a share
+ * never goes to a group that nobody chose.
  */
 export function getDraftShareGroupId(
   info: ContainerInfo | null,
-  pickedGroupId: string | null,
+  pickedGroupId: string,
 ): string {
   const shareableGroups = info?.remoteInfo
     ? getContainerInfoShareableGroups(info.remoteInfo)
     : [];
-  const group =
-    pickedGroupId === null
-      ? shareableGroups[0]
-      : shareableGroups.find(({ groupId }) => groupId === pickedGroupId);
-  return group?.groupId ?? "";
+  return shareableGroups.some(({ groupId }) => groupId === pickedGroupId)
+    ? pickedGroupId
+    : "";
 }
 
 export function useMountedRef() {
@@ -244,7 +242,7 @@ export function isBlockingContainerInfoReload(
 export interface LiveOrganizationGroups {
   /** The names, or `null` while there is no projection. */
   current: ReadonlyArray<OrganizationGroupSummary> | null;
-  /** Records that loading the names failed, or `null` when a load begins. */
+  /** Records that loading the names failed, or `null` once that is over. */
   readonly setLoadError: (error: string | null) => void;
 }
 
@@ -263,7 +261,7 @@ interface ContainerInfoReloadRuntime {
   readonly setDraftShareAccessLevel: (value: ContainerShareAccessLevel) => void;
   readonly setPanelError: (error: string | null) => void;
   readonly setPickedGroupId: (
-    value: string | null | ((current: string | null) => string | null),
+    value: string | ((current: string) => string),
   ) => void;
 }
 
@@ -279,7 +277,7 @@ function isCurrentRequest(
 function resetContainerInfoState(runtime: ContainerInfoReloadRuntime): void {
   runtime.containerInfoRef.current = null;
   runtime.setContainerInfo(null);
-  runtime.setPickedGroupId(null);
+  runtime.setPickedGroupId("");
   runtime.setDraftShareAccessLevel(DEFAULT_SHARE_ACCESS_LEVEL);
   runtime.setPanelError(null);
 }
@@ -343,6 +341,7 @@ async function mergeOrganizationGroups(
       info: replaceContainerInfoOrganizationGroups(info, groups),
       setContainerInfo: runtime.setContainerInfo,
     });
+    runtime.organizationGroupsRef.setLoadError(null);
   } catch (error) {
     // Live names make this load's failure irrelevant.
     const superseded = runtime.organizationGroupsRef.current !== null;
@@ -367,7 +366,7 @@ function showOptimisticGrant(
   });
   // The group just shared with is not the pick for the next share.
   runtime.setPickedGroupId((picked) =>
-    picked === optimisticGrant.subjectId ? null : picked,
+    picked === optimisticGrant.subjectId ? "" : picked,
   );
 }
 
@@ -384,8 +383,9 @@ export async function reloadExplorerContainerInfo(
       ? "quiet"
       : "blocking";
   runtime.dispatchReload({ mode: reloadMode, requestId, type: "start" });
-  runtime.organizationGroupsRef.setLoadError(null);
+  // A quiet reload leaves an error on screen until what failed has loaded.
   if (reloadMode === "blocking") {
+    runtime.organizationGroupsRef.setLoadError(null);
     runtime.setContainerInfoError(null);
   }
   if (options.resetDrafts) {

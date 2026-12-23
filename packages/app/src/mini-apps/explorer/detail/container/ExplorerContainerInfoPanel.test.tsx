@@ -223,9 +223,7 @@ test("container info tabs split general, icon, sharing, security, and sync detai
 // matches the signed name fails the share closed instead of diverging.
 test("a group share binds the label displayed at submit", async () => {
   const shareCalls: Array<{ groupId: string; expectedGroupName: string }> = [];
-  // Writers is the preselected draft; the user picks Editors (group-3), which
-  // the server later relabels. Re-picking the preselected group would be a
-  // no-op for the menu and never exercise the choice.
+  // The user picks Editors (group-3), which the server later relabels.
   const groupsByName = (name: string) => [
     createGroup({ groupId: "group-1", name: "Admins" }),
     createGroup({ groupId: "group-2", name: "Writers" }),
@@ -278,40 +276,26 @@ test("a group share binds the label displayed at submit", async () => {
       { expectedGroupName: "Auditors", groupId: "group-3" },
     ]);
   });
-  // The next share starts with the first group again.
+  // The next share starts without a group again.
   await waitFor(() => {
     const group = view.getByRole("combobox", { name: "Group" });
-    expect(group.textContent).toBe("Writers");
+    expect(group.textContent).toBe("Choose a group");
   });
 });
 
-// The default selection the panel makes on load carries its label too, so
-// Share works without an explicit re-pick.
-test("the default group selection shares with its displayed label", async () => {
-  const shareCalls: Array<{ groupId: string; expectedGroupName: string }> = [];
-  const view = render(
-    containerInfoPanelElement({
-      shareWithGroup: async (
-        _containerId: string,
-        groupId: string,
-        _accessLevel: "admin" | "read" | "write",
-        options: { expectedGroupName: string },
-      ) => {
-        shareCalls.push({ groupId, ...options });
-        return true;
-      },
-    }),
-  );
+test("a group share waits for a chosen group", async () => {
+  const view = renderContainerInfoPanel();
   await waitFor(() => {
     expect(view.getByText("Local Details")).toBeTruthy();
   });
   fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
-  fireEvent.click(view.getByRole("button", { name: "Share" }));
-  await waitFor(() => {
-    expect(shareCalls).toEqual([
-      { expectedGroupName: "Writers", groupId: "group-2" },
-    ]);
-  });
+  const group = view.getByRole("combobox", { name: "Group" });
+  expect(group.textContent).toBe("Choose a group");
+  const share = view.getByRole("button", { name: "Share" });
+  expect(share.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(group);
+  fireEvent.click(view.getByRole("option", { name: "Writers" }));
+  expect(share.hasAttribute("disabled")).toBe(false);
 });
 
 test("container info sharing grant rows open grant detail from a click or the row menu", async () => {

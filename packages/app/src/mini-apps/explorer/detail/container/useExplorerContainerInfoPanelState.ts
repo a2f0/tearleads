@@ -261,9 +261,9 @@ export function useExplorerContainerInfoPanelState(
     draftShareGroupId: containerInfoState.draftShareGroupId,
     // The label bound to the signed group name is the one displayed for the
     // chosen id at the moment Share is clicked, so what the user sees and
-    // what the SDK verifies never diverge; the default selection carries its
-    // label the same way. A label the read model changed underneath fails the
-    // share closed at the SDK rather than binding a stale one.
+    // what the SDK verifies never diverge. A label the read model changed
+    // underneath fails the share closed at the SDK rather than binding a stale
+    // one.
     draftShareGroupName: groupOptions.find(
       (group) => group.id === containerInfoState.draftShareGroupId,
     )?.label,

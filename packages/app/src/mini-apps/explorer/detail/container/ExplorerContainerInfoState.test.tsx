@@ -175,7 +175,7 @@ test("getContainerInfoShareableGroups excludes groups without a readable name", 
   ).toEqual(["group-2"]);
 });
 
-test("useExplorerContainerInfo loads info and selects the first ungranted shareable group", async () => {
+test("useExplorerContainerInfo loads info and preselects no group", async () => {
   const loadContainerInfo = async () => createContainerInfo();
   const view = renderHook(() =>
     useExplorerContainerInfo({
@@ -189,7 +189,7 @@ test("useExplorerContainerInfo loads info and selects the first ungranted sharea
       view.result.current.containerInfo?.remoteInfo?.groups[2]?.groupId,
     ).toBe("group-2");
     expect(view.result.current.draftShareAccessLevel).toBe("write");
-    expect(view.result.current.draftShareGroupId).toBe("group-2");
+    expect(view.result.current.draftShareGroupId).toBe("");
     expect(view.result.current.isLoadingContainerInfo).toBe(false);
   });
 });
