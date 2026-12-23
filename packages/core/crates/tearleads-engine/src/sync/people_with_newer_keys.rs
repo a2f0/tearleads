@@ -263,7 +263,7 @@ impl DefaultSyncLaneExecutor {
                 (!is_known && !is_followed).then_some(epoch)
             };
             for folder in self.folders_to_renew(path, |state| people_with_newer_keys(state, news)) {
-                for (user_id, key_epoch) in folder.people.iter() {
+                for (user_id, key_epoch) in &folder.people {
                     if !found.iter().any(|person| person.user_id == *user_id) {
                         found.push(AnnouncedKey {
                             user_id: user_id.clone(),
