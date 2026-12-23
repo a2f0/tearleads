@@ -42,22 +42,13 @@ use crate::remote_tape::encode_sync_error_payload;
 use crate::sync_effects::StepHttpPort;
 
 type CommitReport = (Value, Vec<&'static str>);
-type CommitResult = Result<CommitReport, SyncError>;
+pub(crate) type CommitResult = Result<CommitReport, SyncError>;
 
 /// What became of one attempt to commit a group change.
 enum CommitAttempt {
     Finished(CommitReport),
     /// The server refused it, so nothing was committed.
     Refused(SyncError),
-}
-
-/// The signed request that `mutation` submits.
-pub(crate) const fn request_of(mutation: &AuthoredPrincipalMutation) -> &Value {
-    match mutation {
-        AuthoredPrincipalMutation::Compound { request, .. }
-        | AuthoredPrincipalMutation::GroupCreate { request, .. }
-        | AuthoredPrincipalMutation::GroupDelete { request, .. } => request,
-    }
 }
 
 pub(crate) fn submit_group_commit<H: EngineHostCallbacks>(
@@ -126,7 +117,7 @@ fn finish_commit<H: EngineHostCallbacks>(
         executor,
         &spec.caller_keys,
         &scope.organization_id,
-        request_of(mutation),
+        mutation.request(),
         response,
         now_iso,
     );

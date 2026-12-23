@@ -13,8 +13,9 @@ use super::http::AdminHttpClient;
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_rekey::rotate_one_personal_group;
-use super::personal_org_rotation_remat::{is_rotation_pending, recover_pending_rotation_journal};
+use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{ResolvedRotationTrust, trust_own_devices};
+use super::policy_journal_settlement::resend_before_rotation;
 use super::shared_org_rotation_members::{Progress, resume_look_chains};
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group, load_organization};
 use super::shared_org_rotation_refusals::{
@@ -275,9 +276,8 @@ where
     let mut effects = PersonalOrgRotationEffects::default();
     let mut trust = trust_own_devices(storage, client, actor, now_iso)?;
     trust.is_shared = true;
-    let recovered =
-        recover_pending_rotation_journal(storage, client, actor, organization_id, &mut effects)?;
-    let mut rotated_group_ids: Vec<String> = recovered.into_iter().collect();
+    let resent = resend_before_rotation(storage, client, actor, organization_id, &mut effects)?;
+    let mut rotated_group_ids: Vec<String> = resent.group_id.iter().cloned().collect();
     let organization = match load_organization(
         storage,
         client,
@@ -302,6 +302,15 @@ where
             ));
         }
     };
+    let api_origin = client.as_sync_client().api_origin().to_owned();
+    effects.settled_change = resent.settle(
+        storage,
+        &api_origin,
+        actor,
+        organization_id,
+        &organization.summary,
+        now_iso,
+    )?;
     let descriptor = &organization.descriptor;
     if !organization
         .admins
@@ -319,7 +328,6 @@ where
         });
     }
 
-    let api_origin = client.as_sync_client().api_origin().to_owned();
     resume_look_chains(
         storage,
         &api_origin,

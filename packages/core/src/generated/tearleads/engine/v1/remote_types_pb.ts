@@ -520,7 +520,7 @@ export type RemoteOrgWorkflowRequest = Message<"tearleads.engine.v1.RemoteOrgWor
 
   /**
    * `loadPolicyHistory`, `loadPolicyHistoryPage`, `importVerifiedUser`,
-   * `verifyRosterRecipient`.
+   * `verifyRosterRecipient`; the signers also with `policyJournalRecover`.
    *
    * @generated from field: optional string principal_type = 50;
    */

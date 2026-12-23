@@ -125,8 +125,7 @@ const ORGANIZATION_FOUNDERS: TableDefinition = TableDefinition {
 /// - `user_id`: User who started the attempt; another user's attempt is refused.
 /// - `organization_id`: Id of the organization the attempt provisions.
 /// - `root_container_id`: Id of the new organization's root container.
-/// - `identity_bundle_format`: Principal identity format of the stored artifacts. Rows keep the
-///   default `1`; a backup restore refuses any other value as obsolete.
+/// - `identity_bundle_format`: Principal identity format of the stored artifacts. Always `1`.
 /// - `serialized_artifacts`: JSON of the provisioning artifacts: the signed initial groups,
 ///   organization policy, and root container, the replacement
 ///   authorization or null, and the container and document bootstraps

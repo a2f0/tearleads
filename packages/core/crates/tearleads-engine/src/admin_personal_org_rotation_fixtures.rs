@@ -38,6 +38,8 @@ pub(crate) struct StatefulPersonalOrgHttp {
     pub(crate) members_entries: Vec<StoredPolicy>,
     /// The status that every commit fails with.
     pub(crate) commit_failure: Option<u16>,
+    /// The statuses that the next commits fail with; the ones after them succeed.
+    pub(crate) refusals: Vec<u16>,
     pub(crate) commit_count: usize,
     /// What the server answers when it is asked for a container. It says that the
     /// container was deleted if this is null.
@@ -57,6 +59,7 @@ impl StatefulPersonalOrgHttp {
             admins_entries: vec![stored_policy(admins)],
             members_entries: vec![stored_policy(members)],
             commit_failure: None,
+            refusals: Vec::new(),
             commit_count: 0,
             container: Value::Null,
         }
@@ -157,7 +160,8 @@ impl HttpPort for StatefulPersonalOrgHttp {
             return Ok(json_resp(200, &answer));
         }
         if request.method == HttpMethod::Put && base.ends_with("/policy-commit") {
-            if let Some(status) = self.commit_failure {
+            let refusal = (!self.refusals.is_empty()).then(|| self.refusals.remove(0));
+            if let Some(status) = refusal.or(self.commit_failure) {
                 return Ok(json_resp(status, &json!({ "error": "not committed" })));
             }
             self.commit_count += 1;

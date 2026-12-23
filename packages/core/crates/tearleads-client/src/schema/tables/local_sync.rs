@@ -164,8 +164,9 @@ const LOCAL_INTENTS: TableDefinition = TableDefinition {
 ///
 /// Columns:
 /// - `id`: Notice id: a random UUID unless the writer supplies one.
-/// - `kind`: What the automatic action was. `container_move_reverted` is the only
-///   kind stored here, and a row of an unknown kind is skipped when notices are listed.
+/// - `kind`: What the notice is about. `container_move_reverted` and
+///   `group_change_not_made` are stored here, and a row of an unknown kind is skipped when
+///   notices are listed.
 /// - `organization_id`: Organization of the affected object, or null when it has none. A
 ///   listing shows the current organization's notices and those with none,
 ///   plus, when given the accessible organizations, those whose organization

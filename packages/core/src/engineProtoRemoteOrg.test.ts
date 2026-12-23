@@ -235,6 +235,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           {
             operation: "policyJournalRecover",
             scope: GROUP_COMMIT.scope,
+            signers: [{ signingPublicKeyBase64: SIG_PUB_B64, userId: USER_ID }],
             signingPublicKeyBase64: SIG_PUB_B64,
           },
           { kind: "local", ok: true },
