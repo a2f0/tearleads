@@ -189,6 +189,8 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     })
 }
 
+/// The live folder's organization comes first. The note's own copy may be outdated,
+/// so it is used only without one. An empty text names none.
 #[inline(never)]
 fn query_queued_updates<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -203,15 +205,15 @@ fn query_queued_updates<H: EngineHostCallbacks>(
                       d.document_id, d.sync_failure_code, d.sync_failure_message,
                       d.sync_failure_attempted_at,
                       p.container_id, p.document_kind, p.title,
-                      COALESCE(p.organization_id, (
-                        SELECT c.organization_id FROM "containers" c
-                        WHERE c.id = COALESCE(p.container_id, u.local_id)
-                      )) AS organization_id
+                      COALESCE(NULLIF(c.organization_id, ''), NULLIF(p.organization_id, ''))
+                        AS organization_id
                     FROM "document_history_updates" u
                     LEFT JOIN "documents" d
                       ON d.app_kind = u.app_kind AND d.local_id = u.local_id
                     LEFT JOIN "document_projection" p
                       ON u.app_kind = 'documents' AND p.local_id = u.local_id
+                    LEFT JOIN "containers" c
+                      ON c.id = COALESCE(p.container_id, u.local_id)
                     WHERE u.update_id IS NOT NULL
                     GROUP BY u.app_kind, u.local_id
                     ORDER BY oldest_created_at ASC, u.local_id ASC
@@ -241,6 +243,7 @@ fn query_queued_updates<H: EngineHostCallbacks>(
         .collect())
 }
 
+/// Names the organization as [`query_queued_updates`] does.
 #[inline(never)]
 fn query_pending_attachments<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -252,14 +255,13 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
                       a.local_id, a.slot_id, a.name, a.mime_type, a.byte_length,
                       a.created_at, a.requeued, p.document_id, p.container_id, p.title,
                       d.sync_failure_code, d.sync_failure_message,
-                      COALESCE(p.organization_id, (
-                        SELECT c.organization_id FROM "containers" c
-                        WHERE c.id = p.container_id
-                      )) AS organization_id
+                      COALESCE(NULLIF(c.organization_id, ''), NULLIF(p.organization_id, ''))
+                        AS organization_id
                     FROM "document_pending_attachments" a
                     LEFT JOIN "documents" d
                       ON d.app_kind = 'documents' AND d.local_id = a.local_id
                     LEFT JOIN "document_projection" p ON p.local_id = a.local_id
+                    LEFT JOIN "containers" c ON c.id = p.container_id
                     ORDER BY a.created_at ASC, a.local_id ASC, a.slot_id ASC
                     LIMIT ?1"#
                 .to_owned(),
@@ -297,7 +299,7 @@ fn query_intent_organizations<H: EngineHostCallbacks>(
         .exec(&SqlQuery {
             sql: r#"SELECT i.id, c.organization_id FROM "local_intents" i
                     JOIN "containers" c ON c.id = i.target_container_id
-                    WHERE i.sync_status <> 'synced'"#
+                    WHERE i.sync_status <> 'synced' AND c.organization_id <> ''"#
                 .to_owned(),
             bindings: Vec::new(),
         })
