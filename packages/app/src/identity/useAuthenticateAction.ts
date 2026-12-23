@@ -114,8 +114,8 @@ export interface AuthenticateAction {
    */
   readonly error: string | null;
   /**
-   * Forgets a failed attempt. That the device was removed stays: it is so until
-   * a sign-in works or the identity changes.
+   * Forgets a failed attempt. That the device was removed, or has no keys for
+   * the account, stays: it is so until a sign-in works or the identity changes.
    */
   readonly clearError: () => void;
   /**

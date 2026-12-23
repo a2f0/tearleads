@@ -6,6 +6,7 @@ import {
 } from "../../test/helpers/dual-pane/dualPaneCore";
 import { restorePaneRecoveryKey } from "../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import { requestPath } from "../../test/helpers/dualPaneRequestSummary";
+import { withManualIdentity } from "../../test/helpers/manualIdentityProfile";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -84,10 +85,44 @@ async function sendToAccountFolder(install: Install, title: string) {
   await waitForLifecycleQuiet();
 }
 
+/** Without a connection, the page says so and the button does what it did. */
+async function failToAdd(window: HTMLElement): Promise<void> {
+  const add = { name: "Add This Device" };
+  const button = await within(window).findByRole("button", add, TIMEOUT);
+  await interact(() => {
+    fireEvent.click(button);
+  });
+  await within(window).findByText(
+    "Authentication failed: no network connection.",
+    {},
+    TIMEOUT,
+  );
+  within(window).getByRole("button", add);
+}
+
+/** Restores the account while the install is being set up. */
+async function enterPhrase(install: Install, seedPhrase: string) {
+  const onboarding = within(install.pane);
+  fireEvent.click(
+    await onboarding.findByRole("button", { name: "Restore identity" }),
+  );
+  fireEvent.change(
+    onboarding.getByRole("textbox", { name: "Recovery passphrase" }),
+    { target: { value: seedPhrase } },
+  );
+  fireEvent.click(
+    onboarding.getByRole("button", { name: "Restore from passphrase" }),
+  );
+}
+
 async function addThisDevice(install: Install): Promise<void> {
   const window = await openIdentityManagerForPane(install.pane);
   await within(window).findByText(DEVICE_UNKNOWN_MESSAGE, {}, TIMEOUT);
   expect(within(window).queryByRole("button", { name: "Login" })).toBeNull();
+  await clickAddThisDevice(install, window);
+}
+
+async function clickAddThisDevice(install: Install, window: HTMLElement) {
   await interact(() => {
     fireEvent.click(
       within(window).getByRole("button", { name: "Add This Device" }),
@@ -176,19 +211,7 @@ test(
     await logOut(install, false);
     connected = false;
     await setLifecycleNetworkMode(install.pane, true);
-    const window = await openIdentityManagerForPane(install.pane);
-    const add = { name: "Add This Device" };
-    const button = await within(window).findByRole("button", add, TIMEOUT);
-    await interact(() => {
-      fireEvent.click(button);
-    });
-    await within(window).findByText(
-      "Authentication failed: no network connection.",
-      {},
-      TIMEOUT,
-    );
-    // It is still what the button does.
-    within(window).getByRole("button", add);
+    await failToAdd(await openIdentityManagerForPane(install.pane));
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 2,
 );
@@ -222,6 +245,59 @@ test(
     const window = await openIdentityManagerForPane(install.pane);
     await within(window).findByRole("button", { name: "Login" }, TIMEOUT);
     expect(within(window).queryByText(DEVICE_UNKNOWN_MESSAGE)).toBeNull();
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 2,
+);
+
+test(
+  "an install whose database alone knows the account stays with its reason and its button after a failure",
+  async () => {
+    let enrolls = true;
+    let connected = true;
+    useTestApiAppHandlers({
+      rewriteResponse: async (request, response) => {
+        const path = requestPath(request.url);
+        if (!connected && path === "/auth/challenge") return Response.error();
+        return !enrolls &&
+          request.method === "PUT" &&
+          path === "/auth/device-state"
+          ? new Response(null, { status: 403 })
+          : response;
+      },
+    });
+    const created = renderLifecyclePane(installConfig("created", false));
+    const seedPhrase = await createAccount(created);
+
+    // Its enrollment is refused, so it is signed in and holds no device keys.
+    const config = installConfig("restored", true);
+    let install = renderLifecyclePane(config);
+    enrolls = false;
+    await enterPhrase(install, seedPhrase);
+    await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
+    await waitForLifecycleQuiet();
+    expect(await storedDevice(install)).toBeNull();
+    await unmountLifecyclePane(install);
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("tearleads.local-session:"))
+        localStorage.removeItem(key);
+    }
+
+    connected = false;
+    install = renderLifecyclePane(
+      config.withOverrides({ profile: withManualIdentity(config.profile) }),
+    );
+    await waitForLifecycleQuiet();
+    expect(install.sdk().session.snapshot.userId).toBeNull();
+    await setLifecycleNetworkMode(install.pane, true);
+    const window = await openIdentityManagerForPane(install.pane);
+    await within(window).findByText(DEVICE_UNKNOWN_MESSAGE, {}, TIMEOUT);
+    await failToAdd(window);
+
+    enrolls = true;
+    connected = true;
+    await setLifecycleNetworkMode(install.pane, false);
+    await clickAddThisDevice(install, window);
+    expect((await storedDevice(install))?.status).toBe("enrolled");
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 2,
 );

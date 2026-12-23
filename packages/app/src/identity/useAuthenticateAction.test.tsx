@@ -151,53 +151,73 @@ test("the reason for a sign-out makes room for an attempt", async () => {
   }
 });
 
-test("an install without keys for its account is added only by a button that says so", async () => {
+const ADD_THIS_DEVICE = {
+  addDeviceLabel: "Add This Device",
+  error: DEVICE_UNKNOWN_MESSAGE,
+};
+
+test("a button that adds this device says so, also after a failure and with a code", async () => {
   const allowed: unknown[] = [];
-  const session = signedOutSession(null);
-  const spies = mockSignIn(
-    {
-      login: async (options) => {
-        allowed.push(options?.addDevice);
-        if (allowed.length === 2) throw new Error("no answer");
-        if (allowed.length === 3) {
-          throw new TwoFactorLoginError("two_factor_required");
-        }
-        return false;
-      },
-      loginWithSecondFactor: async (_code, options) => {
-        allowed.push(options?.addDevice);
-        return true;
-      },
+  const spies = mockSignIn({
+    lacksDeviceKeys: true,
+    login: async (options) => {
+      allowed.push(options?.addDevice);
+      if (allowed.length === 1) return false;
+      throw new TwoFactorLoginError("two_factor_required");
     },
-    session,
-  );
+    loginWithSecondFactor: async (_code, options) => {
+      allowed.push(options?.addDevice);
+      return true;
+    },
+  });
   try {
     const view = renderHook(() => useAuthenticateAction());
     const signIn = (code?: SessionTwoFactorCode) =>
       act(async () => {
         await view.result.current.authenticate(code);
       });
-    expect(view.result.current).toMatchObject({
-      addDeviceLabel: null,
-      error: null,
-    });
-    // The button still says "Login", and the sign-in finds out.
-    session.snapshot.signInRefusal = "device_unknown";
+    expect(view.result.current).toMatchObject(ADD_THIS_DEVICE);
     await signIn();
     expect(view.result.current).toMatchObject({
-      addDeviceLabel: "Add This Device",
-      error: DEVICE_UNKNOWN_MESSAGE,
-    });
-    // What went wrong shows, and the button goes on saying what it does.
-    await signIn();
-    expect(view.result.current).toMatchObject({
-      addDeviceLabel: "Add This Device",
+      ...ADD_THIS_DEVICE,
       error: "Authentication failed.",
     });
+    act(() => view.result.current.clearError());
+    expect(view.result.current).toMatchObject(ADD_THIS_DEVICE);
     await signIn();
     expect(view.result.current.twoFactorPrompt).toBe("two_factor_required");
     await signIn({ code: "123456", method: "totp", rememberDevice: false });
-    expect(allowed).toEqual([false, true, true, true]);
+    expect(allowed).toEqual([true, true, true]);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+});
+
+test("a Login that finds no keys for the account adds nothing, and the next click does", async () => {
+  const allowed: unknown[] = [];
+  const session = signedOutSession(null);
+  const spies = mockSignIn(
+    {
+      login: async (options) => {
+        allowed.push(options?.addDevice);
+        const added = options?.addDevice === true;
+        session.snapshot.signInRefusal = added ? null : "device_unknown";
+        return added;
+      },
+    },
+    session,
+  );
+  try {
+    const view = renderHook(() => useAuthenticateAction());
+    const signIn = () =>
+      act(async () => {
+        await view.result.current.authenticate();
+      });
+    expect(view.result.current.addDeviceLabel).toBeNull();
+    await signIn();
+    expect(view.result.current).toMatchObject(ADD_THIS_DEVICE);
+    await signIn();
+    expect(allowed).toEqual([false, true]);
   } finally {
     for (const spy of spies) spy.mockRestore();
   }
