@@ -140,6 +140,27 @@ export function pickOption(
   fireEvent.click(option);
 }
 
+/** Who has access by the open Sharing tab: name, type and permission. */
+export function rows(view: ReturnType<typeof render>): string[] {
+  const section = view
+    .getByRole("heading", { name: "Principal Grants" })
+    .closest("section");
+  return Array.from(section?.querySelectorAll("tbody tr") ?? []).map((row) =>
+    Array.from(row.querySelectorAll("td"))
+      .slice(0, 3)
+      .map((cell) => cell.textContent)
+      .join(" "),
+  );
+}
+
+export function picked(view: ReturnType<typeof render>, field: string) {
+  return view.getByRole("combobox", { name: field }).textContent;
+}
+
+export function shareIsOff(view: ReturnType<typeof render>): boolean {
+  return view.getByRole("button", { name: "Share" }).hasAttribute("disabled");
+}
+
 export async function openUserShare(view: ReturnType<typeof render>) {
   await waitFor(() => {
     expect(view.getByText("Local Details")).toBeTruthy();

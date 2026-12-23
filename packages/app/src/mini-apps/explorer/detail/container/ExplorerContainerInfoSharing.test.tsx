@@ -27,9 +27,12 @@ import {
   openMenuOptions,
   openUserShare,
   panelElement,
+  picked,
   pickOption,
   READ_MODEL,
+  rows,
   type ShareWithUser,
+  shareIsOff,
 } from "../../../../../test/helpers/containerInfoPanelKit";
 import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as IdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
@@ -339,26 +342,6 @@ describe("a change from another device, with the Sharing tab open", () => {
     await pass(CONTAINER_INFO_COLLECT_MS);
   }
 
-  function rows(view: ReturnType<typeof render>): string[] {
-    const section = view
-      .getByRole("heading", { name: "Principal Grants" })
-      .closest("section");
-    return Array.from(section?.querySelectorAll("tbody tr") ?? []).map((row) =>
-      Array.from(row.querySelectorAll("td"))
-        .slice(0, 3)
-        .map((cell) => cell.textContent)
-        .join(" "),
-    );
-  }
-
-  function picked(view: ReturnType<typeof render>, field: string) {
-    return view.getByRole("combobox", { name: field }).textContent;
-  }
-
-  function shareIsOff(view: ReturnType<typeof render>): boolean {
-    return view.getByRole("button", { name: "Share" }).hasAttribute("disabled");
-  }
-
   test("a removal and a new level from another device show in the open panel", async () => {
     serverHas(grant("user-carol"), grant("user-erin", "read"));
     const view = await openSharing();
@@ -450,6 +433,27 @@ describe("a change from another device, with the Sharing tab open", () => {
     expect(shareIsOff(view)).toBe(true);
   });
 
+  for (const [field, label, granted] of [
+    ["Group", "Editors", grant("group-Editors")],
+    ["User", "Bob", grant("user-bob")],
+  ] as const) {
+    test(`a chosen ${field.toLowerCase()} that got access and lost it is not chosen again`, async () => {
+      serverHas();
+      const view = await openSharing();
+      pickOption(view, "Share with", field);
+      pickOption(view, field, label);
+      serverHas(granted);
+      await reportChange();
+      expect(rows(view)).toHaveLength(1);
+      await pass(CONTAINER_INFO_REST_MS);
+      serverHas();
+      await reportChange();
+      expect(rows(view)).toEqual([]);
+      expect(picked(view, field)).toBe(`Choose a ${field.toLowerCase()}`);
+      expect(shareIsOff(view)).toBe(true);
+    });
+  }
+
   test("a reload that fails or finds nothing keeps the rows", async () => {
     serverHas(grant("user-carol"));
     const view = await openSharing();
@@ -465,6 +469,13 @@ describe("a change from another device, with the Sharing tab open", () => {
     expect(rows(view)).toEqual(["Carol user write"]);
     expect(view.container.textContent).toContain("could not be loaded");
 
+    // The old rows are no newer for a reload without access data.
+    await pass(CONTAINER_INFO_REST_MS);
+    answer = async () => ({ ...containerInfo(), remoteInfo: null });
+    await reportChange();
+    expect(rows(view)).toEqual(["Carol user write"]);
+    expect(view.container.textContent).toContain("could not be loaded");
+
     await pass(CONTAINER_INFO_REST_MS);
     const later = Promise.withResolvers<ContainerInfo>();
     answer = () => later.promise;
@@ -473,6 +484,6 @@ describe("a change from another device, with the Sharing tab open", () => {
     await act(async () => later.resolve(containerInfo([])));
     expect(rows(view)).toEqual([]);
     expect(view.container.textContent).not.toContain("could not be loaded");
-    expect(loads).toBe(4);
+    expect(loads).toBe(5);
   });
 });

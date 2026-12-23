@@ -4,7 +4,7 @@ import type {
   OrganizationDirectoryUser,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
@@ -117,20 +117,18 @@ export function replaceContainerInfoOrganizationGroups(
 }
 
 /**
- * The group a share goes to: the picked one, or none. No group is preselected,
- * and a pick that is gone or has got access since leaves none, so that a share
- * never goes to a group that nobody chose.
+ * Whom the next share goes to: the picked recipient, or "". Nobody is
+ * preselected, and a pick is dropped as soon as it can no longer be shared with,
+ * even if it can be again later, so that a share only goes to a choice that
+ * still stands. `shareableIds` is null while they are not known.
  */
-export function getDraftShareGroupId(
-  info: ContainerInfo | null,
-  pickedGroupId: string,
-): string {
-  const shareableGroups = info?.remoteInfo
-    ? getContainerInfoShareableGroups(info.remoteInfo)
-    : [];
-  return shareableGroups.some(({ groupId }) => groupId === pickedGroupId)
-    ? pickedGroupId
-    : "";
+export function useShareRecipientPick(
+  shareableIds: ReadonlyArray<string> | null,
+): readonly [string, (id: string) => void] {
+  const [picked, setPicked] = useState("");
+  const isShareable = shareableIds?.includes(picked) ?? false;
+  if (shareableIds !== null && !isShareable && picked !== "") setPicked("");
+  return [isShareable ? picked : "", setPicked];
 }
 
 export function useMountedRef() {
@@ -260,9 +258,7 @@ interface ContainerInfoReloadRuntime {
   readonly setContainerInfoError: (error: string | null) => void;
   readonly setDraftShareAccessLevel: (value: ContainerShareAccessLevel) => void;
   readonly setPanelError: (error: string | null) => void;
-  readonly setPickedGroupId: (
-    value: string | ((current: string) => string),
-  ) => void;
+  readonly setPickedGroupId: (groupId: string) => void;
 }
 
 function isCurrentRequest(
@@ -288,13 +284,14 @@ function resetContainerInfoState(runtime: ContainerInfoReloadRuntime): void {
  * no names while the organization's live projection has them, since those would
  * be discarded. Live names go away only when the scope changes, and the panel
  * then loads again or shows nothing. Access data on screen stays when a load
- * has none, as while offline.
+ * has none, as while offline; `isOld` says so.
  */
 async function loadInfoWithKnownGroups(
   runtime: ContainerInfoReloadRuntime,
 ): Promise<{
   readonly groupsLoading: GroupsLoading | null;
   readonly info: ContainerInfo;
+  readonly isOld: boolean;
 }> {
   const shown = runtime.containerInfoRef.current?.remoteInfo ?? null;
   const pending: { groups: GroupsLoading | null } = { groups: null };
@@ -315,6 +312,7 @@ async function loadInfoWithKnownGroups(
   return {
     groupsLoading: pending.groups,
     info: groups ? replaceContainerInfoOrganizationGroups(info, groups) : info,
+    isOld: loaded.remoteInfo === null && shown !== null,
   };
 }
 
@@ -364,10 +362,6 @@ function showOptimisticGrant(
     options: { optimisticGrant },
     setContainerInfo: runtime.setContainerInfo,
   });
-  // The group just shared with is not the pick for the next share.
-  runtime.setPickedGroupId((picked) =>
-    picked === optimisticGrant.subjectId ? "" : picked,
-  );
 }
 
 export async function reloadExplorerContainerInfo(
@@ -383,20 +377,21 @@ export async function reloadExplorerContainerInfo(
       ? "quiet"
       : "blocking";
   runtime.dispatchReload({ mode: reloadMode, requestId, type: "start" });
-  // A quiet reload leaves an error on screen until what failed has loaded.
-  if (reloadMode === "blocking") {
-    runtime.organizationGroupsRef.setLoadError(null);
-    runtime.setContainerInfoError(null);
-  }
   if (options.resetDrafts) {
     resetContainerInfoState(runtime);
   }
   const shown = runtime.containerInfoRef.current;
+  // An error beside info on screen stays until what failed has loaded.
+  if (!shown) {
+    runtime.organizationGroupsRef.setLoadError(null);
+    runtime.setContainerInfoError(null);
+  }
   if (options.optimisticGrant && shown) {
     showOptimisticGrant(runtime, shown, options.optimisticGrant);
   }
   try {
-    const { groupsLoading, info } = await loadInfoWithKnownGroups(runtime);
+    const { groupsLoading, info, isOld } =
+      await loadInfoWithKnownGroups(runtime);
     if (!isCurrentRequest(runtime, requestId)) {
       return;
     }
@@ -407,7 +402,7 @@ export async function reloadExplorerContainerInfo(
       options,
       setContainerInfo: runtime.setContainerInfo,
     });
-    runtime.setContainerInfoError(null);
+    if (!isOld) runtime.setContainerInfoError(null);
     if (groupsLoading) {
       void mergeOrganizationGroups(runtime, requestId, groupsLoading);
     }

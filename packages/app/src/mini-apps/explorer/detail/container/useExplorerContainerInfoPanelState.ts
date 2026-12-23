@@ -29,6 +29,7 @@ import {
   type ExplorerShareScope,
   getContainerInfoShareableGroups,
   getContainerInfoShareableUsers,
+  useShareRecipientPick,
 } from "./explorerContainerInfoStateHelpers";
 
 export interface ExplorerContainerInfoPanelProps {
@@ -132,24 +133,25 @@ function useExplorerContainerInfoUserDraft(params: {
 }) {
   const [subjectType, setSubjectType] =
     useState<ExplorerShareSubjectType>("group");
-  const [draftUserId, setDraftUserId] = useState("");
   const userOptions = getShareableUserOptions(
     params.remoteInfo,
     params.readModelProjection,
     params.resolveUserLabel,
   );
-  const userId = userOptions.some((option) => option.id === draftUserId)
-    ? draftUserId
-    : "";
+  const [userId, setUserId] = useShareRecipientPick(
+    params.remoteInfo && params.readModelProjection
+      ? userOptions.map((option) => option.id)
+      : null,
+  );
 
   useEffect(() => {
     setSubjectType("group");
-    setDraftUserId("");
-  }, [params.containerId]);
+    setUserId("");
+  }, [params.containerId, setUserId]);
 
   return {
     setSubjectType,
-    setUserId: setDraftUserId,
+    setUserId,
     subjectType,
     userId,
     userOptions,

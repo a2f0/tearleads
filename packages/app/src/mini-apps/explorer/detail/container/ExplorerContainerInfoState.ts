@@ -23,7 +23,7 @@ import { useContainerInfoOrganizationGroups } from "./explorerContainerInfoGroup
 import {
   DEFAULT_SHARE_ACCESS_LEVEL,
   type ExplorerShareScope,
-  getDraftShareGroupId,
+  getContainerInfoShareableGroups,
   INITIAL_CONTAINER_INFO_RELOAD_STATE,
   isBlockingContainerInfoReload,
   type ReloadExplorerContainerInfo,
@@ -32,6 +32,7 @@ import {
   transitionContainerInfoReload,
   useContainerInfoAutoReload,
   useMountedRef,
+  useShareRecipientPick,
   useShareScopeGuard,
 } from "./explorerContainerInfoStateHelpers";
 
@@ -113,6 +114,14 @@ function useScopedContainerInfoState(
   return { containerInfo, hasCurrentPresentationScope, setContainerInfo };
 }
 
+function usePickedShareGroup(info: ContainerInfo | null) {
+  const groups =
+    info?.remoteInfo && getContainerInfoShareableGroups(info.remoteInfo);
+  return useShareRecipientPick(
+    groups ? groups.map(({ groupId }) => groupId) : null,
+  );
+}
+
 function useContainerInfoReloadState() {
   const [reloadState, dispatchReload] = useReducer(
     transitionContainerInfoReload,
@@ -178,7 +187,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const [draftShareAccessLevel, setDraftShareAccessLevel] = useState(
     DEFAULT_SHARE_ACCESS_LEVEL,
   );
-  const [pickedGroupId, setPickedGroupId] = useState("");
+  const [pickedGroupId, setPickedGroupId] = usePickedShareGroup(containerInfo);
   const { dispatchReload, isLoadingContainerInfo } =
     useContainerInfoReloadState();
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -214,7 +223,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
         },
         options,
       ),
-    [containerId, dispatchReload, setScopedContainerInfo],
+    [containerId, dispatchReload, setPickedGroupId, setScopedContainerInfo],
   );
   const reloadContainerInfo = useContainerInfoReloads({
     containerId,
@@ -231,9 +240,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
     draftShareAccessLevel: hasCurrentPresentationScope
       ? draftShareAccessLevel
       : DEFAULT_SHARE_ACCESS_LEVEL,
-    draftShareGroupId: hasCurrentPresentationScope
-      ? getDraftShareGroupId(containerInfo, pickedGroupId)
-      : "",
+    draftShareGroupId: hasCurrentPresentationScope ? pickedGroupId : "",
     isLoadingContainerInfo: hasCurrentPresentationScope
       ? isLoadingContainerInfo
       : false,
