@@ -169,6 +169,12 @@ older one is ignored. That includes the head by which a refused move is put
 back. A document that the user has deleted meanwhile gets no link and keeps no
 hold.
 
+One change does not move the checkpoint yet: a link or unlink that this device
+has sent and the server has accepted. A server that then answers with an older
+head can put the old folders back, until a listing names the newer head and the
+device reads it. `store_own_link_set` closes this, but nothing calls it yet
+([#4105](https://github.com/a2f0/tearleads/issues/4105)).
+
 No write stores a folder that hides the document as its main folder. A sync that
 stores one page and then fails would otherwise put it back there. Every write
 goes through `first_folder_sql`
