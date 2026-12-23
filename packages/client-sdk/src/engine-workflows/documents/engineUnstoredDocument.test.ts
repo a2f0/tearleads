@@ -234,6 +234,38 @@ test("a stored document is not blank while it opens, or if that is refused", asy
   expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(false);
 });
 
+test("a late refusal says nothing of the request that came after it", async () => {
+  const { engine, store } = await openBlank();
+  const late = Promise.withResolvers<never>();
+  const { dispatch } = engine.client;
+  engine.client.dispatch = () => late.promise;
+  const writes = [store.setText("M")];
+  await turns();
+  writes.push(store.setText("Milk"));
+  engine.client.dispatch = dispatch;
+  // The next engine stores the text, and is lost before it can say so.
+  engine.nextCreations.push("lost-after");
+  engine.replace();
+  late.reject(new Error("[INTERNAL] [repo_error] disk failure"));
+  await turns();
+  expect(engine.text(NOTE)).toBe("Milk");
+  engine.store(NOTE, { text: "Milk!" });
+  writes.push(store.setText("Milk and bread"));
+  await Promise.all(writes);
+  expect(engine.text(NOTE)).toBe("Milk! and bread");
+});
+
+test("a document with an unsaved field is not blank", async () => {
+  const { engine, store } = await openBlank();
+  engine.nextCreations.push("refused");
+  await store.setStructuredFields("contact", { name: "Ada" });
+  expect(store.getSnapshot().unsaved).toBe("refused");
+  engine.replace();
+  await turns();
+  expect(engine.openings).toEqual([false, true, false]);
+  expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(false);
+});
+
 test("a document deleted while it is open is not created by typing", async () => {
   const { engine, store } = await openBlank();
   await store.setText("Milk.");

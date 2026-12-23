@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { deriveStableDocumentId } from "@tearleads/client-sdk";
-import { waitFor } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import { interact } from "../../../test/helpers/dual-pane/dualPaneCore";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -29,6 +29,7 @@ import {
   storedNoteTexts,
   typeNote,
 } from "../../../test/helpers/storedNotes";
+import { NOTES_LABELS } from "./labels";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 afterEach(() => window.history.replaceState(null, "", "/"));
@@ -98,6 +99,15 @@ test(
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );
+
+/** What the page sees of Back and Forward. */
+async function goTo(address: string): Promise<void> {
+  await interact(() => {
+    window.history.pushState(null, "", address);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await waitForLifecycleQuiet();
+}
 
 async function openBlankAddress() {
   useTestApiAppHandlers();
@@ -181,11 +191,7 @@ test.each(["slow", "refused"] as const)(
       await answered.promise;
     });
     const address = `/app/notes/note/${noteId}`;
-    await interact(() => {
-      window.history.pushState(null, "", address);
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    await waitForLifecycleQuiet();
+    await goTo(address);
     expect(hasNoteEditor(phone.pane)).toBe(false);
     // Nobody knows yet whether a note is stored under this address.
     expect(window.location.pathname).toBe(address);
@@ -200,6 +206,59 @@ test.each(["slow", "refused"] as const)(
       TIMEOUT,
     );
     expect(window.location.pathname).toEndWith(`/note/${arrivedId}`);
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "a note that arrived while another one was open is there after Back",
+  async () => {
+    const { address, noteId, phone } = await openBlankAddress();
+    // The server would take the notes for new ones, and give them other IDs.
+    await goOnline(phone, false);
+    await writeAtHome(phone, crypto.randomUUID(), "Another note.");
+    const name = "Another note.";
+    const row = await within(phone.pane).findByRole("button", { name });
+    await interact(() => {
+      fireEvent.click(row);
+    });
+    await waitForLifecycleQuiet();
+    expect((await findNoteEditor(phone.pane)).value).toBe(name);
+
+    const arrivedId = await deriveStableDocumentId(noteId);
+    await writeAtHome(phone, arrivedId, "From the laptop.");
+    await waitForLifecycleQuiet();
+    await goTo(address);
+    await waitFor(
+      async () =>
+        expect((await findNoteEditor(phone.pane)).value).toBe(
+          "From the laptop.",
+        ),
+      TIMEOUT,
+    );
+    expect(window.location.pathname).toEndWith(`/note/${arrivedId}`);
+  },
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "New Note at the address of a note that is not here starts another one",
+  async () => {
+    const { laptop, noteId, phone } = await openAddressEarly();
+    await interact(() => {
+      fireEvent.click(
+        within(phone.pane).getByRole("button", {
+          name: NOTES_LABELS.newNoteAction,
+        }),
+      );
+    });
+    await waitForLifecycleQuiet();
+    await typeNote(phone.pane, "New here.");
+    await writeAtHome(laptop, noteId, "From the laptop.");
+    await waitFor(async () => {
+      const texts = await storedNoteTexts(phone);
+      expect(texts.sort()).toEqual(["From the laptop.", "New here."]);
+    }, TIMEOUT);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );

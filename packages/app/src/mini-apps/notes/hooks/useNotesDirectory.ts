@@ -8,14 +8,9 @@ import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEn
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useDocumentSummaries } from "../../../stores/documents/useDocumentSummaries";
 import { useDocumentTrash } from "../../shared/trash/useDocumentTrash";
-import type { ActiveNoteSelection } from "../types";
+import type { ActiveNoteSelection, SelectNoteRoute } from "../types";
 import { useArrivedNote } from "./useArrivedNote";
 import { useNotesDraft, useShownDraft } from "./useNotesDraft";
-
-type SelectNoteRoute = (
-  selection: ActiveNoteSelection,
-  options?: { replace?: boolean | undefined },
-) => void;
 
 interface NotesDirectoryInput {
   autoSelectInitialNote: boolean;
@@ -277,14 +272,14 @@ export function useNotesDirectory({
   });
   useShownDraft(domainScope, draft, selectedNoteId === draft.id);
 
-  const onArrived = useCallback(
-    (noteId: string) => {
-      setSelectedNoteId(noteId);
-      selectNoteRoute({ noteId }, { replace: true });
-    },
-    [selectNoteRoute, setSelectedNoteId],
-  );
-  useArrivedNote({ explicitSelection, notes, onArrived, ready });
+  useArrivedNote({
+    explicitSelection,
+    notes,
+    ready,
+    selectedNoteId,
+    selectNoteRoute,
+    setSelectedNoteId,
+  });
 
   const visibleNotes = useNotesWithShownOne({
     draft,

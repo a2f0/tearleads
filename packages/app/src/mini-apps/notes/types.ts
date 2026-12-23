@@ -12,4 +12,9 @@ export interface ActiveNoteSelection {
   documentId?: string | null;
 }
 
+export type SelectNoteRoute = (
+  selection: ActiveNoteSelection,
+  options?: { replace?: boolean | undefined },
+) => void;
+
 export type NotesSetSidebar = (sidebar: ReactNode | null) => void;

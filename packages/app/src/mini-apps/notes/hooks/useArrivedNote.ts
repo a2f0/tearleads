@@ -5,7 +5,7 @@ import {
 import { watchOpenEngineDocumentBlank } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useState } from "react";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
-import type { ActiveNoteSelection } from "../types";
+import type { ActiveNoteSelection, SelectNoteRoute } from "../types";
 
 /** The ID that the server gives the note with this address. */
 function useServerNoteId(missing: ActiveNoteSelection | null): string | null {
@@ -37,14 +37,19 @@ function useServerNoteId(missing: ActiveNoteSelection | null): string | null {
 export function useArrivedNote(input: {
   explicitSelection: ActiveNoteSelection | null;
   notes: ReadonlyArray<DocumentSummary>;
-  onArrived: (noteId: string) => void;
   ready: boolean;
+  selectedNoteId: string | null;
+  selectNoteRoute: SelectNoteRoute;
+  setSelectedNoteId: (noteId: string) => void;
 }): void {
-  const { explicitSelection, notes, onArrived, ready } = input;
+  const { explicitSelection, notes, ready, selectedNoteId } = input;
+  const { selectNoteRoute, setSelectedNoteId } = input;
   const engineClient = useIdentityEngineClient();
   const isMissing =
     ready &&
     explicitSelection !== null &&
+    // After Back, the note that was open before is still shown for a moment.
+    explicitSelection.noteId === selectedNoteId &&
     !notes.some((note) => note.id === explicitSelection.noteId);
   const missing = isMissing ? explicitSelection : null;
   const serverId = useServerNoteId(missing);
@@ -58,8 +63,9 @@ export function useArrivedNote(input: {
     if (arrivedId === null || missingId === null || !engineClient) {
       return undefined;
     }
-    return watchOpenEngineDocumentBlank(engineClient, missingId, () =>
-      onArrived(arrivedId),
-    );
-  }, [arrivedId, engineClient, missingId, onArrived]);
+    return watchOpenEngineDocumentBlank(engineClient, missingId, () => {
+      setSelectedNoteId(arrivedId);
+      selectNoteRoute({ noteId: arrivedId }, { replace: true });
+    });
+  }, [arrivedId, engineClient, missingId, selectNoteRoute, setSelectedNoteId]);
 }

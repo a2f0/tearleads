@@ -50,7 +50,11 @@ export function useNotesDraft(input: {
   }
   const { draft } = current;
 
-  /** The blank note of this window, or a new one if it is not blank any more. */
+  /**
+   * The blank note of this window, or a new one if it is not blank any more. A
+   * blank page at an address is never taken: a note of another device may
+   * belong there, and sync would merge the two.
+   */
   const takeDraft = useCallback(() => {
     if (engineClient && isOpenEngineDocumentBlank(engineClient, draft.id)) {
       return draft;

@@ -313,7 +313,8 @@ export function getOrCreateEngineDocumentStore(
     isBlank: () =>
       state.sessionState.status === "unstored" &&
       state.queuedWriteCount === 0 &&
-      state.typedText.status === "none",
+      state.typedText.status === "none" &&
+      unsavedReasonOf(state) === null,
     joinOpen(next) {
       const { status } = state.sessionState;
       if (status === "idle" || status === "unstored") {

@@ -152,7 +152,10 @@ export async function runEngineOpenSessionEffect(input: {
     });
   } catch (error) {
     const cause = openFailureOf(error, creation === "later");
-    if (cause === "refused") taken.onRefused();
+    const { sessionState } = state;
+    const isCurrent =
+      sessionState.status === "opening" && sessionState.requestId === requestId;
+    if (cause === "refused" && isCurrent) taken.onRefused();
     if (cause !== "unstored") {
       state.runtime.util.logError?.(
         "Failed to open engine document session",
