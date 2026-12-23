@@ -2,21 +2,25 @@ import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
+import {
+  postContainerDelete,
+  signContainerDelete,
+} from "../../../test/helpers/containerDelete";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import {
   holdAccessManifestHeadForUpdate,
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
-import { routeApp } from "../../routeApp";
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
-  "subtree deletion rechecks scope after a competing signed move commits",
+  "a deletion signed before a competing move commits is refused as stale",
   async () => {
     const tree = await createOwnedTree(0);
     try {
       const selected = await tree.createChild(tree.rootId);
       const outside = await tree.createChild(tree.rootId);
       const target = await tree.createChild(selected);
+      const request = await signContainerDelete(target, tree.owner);
       const lock = await holdAccessManifestHeadForUpdate({
         objectKind: "container",
         objectId: target,
@@ -29,15 +33,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
           blockerPid: lock.backendPid,
           queryFragment: "access_manifest_heads",
         });
-        deleting = Promise.resolve(
-          routeApp.request(
-            `/containers/${target}?requiredAncestorId=${selected}`,
-            {
-              method: "DELETE",
-              headers: { Authorization: `Bearer ${tree.owner.token}` },
-            },
-          ),
-        );
+        deleting = postContainerDelete(target, tree.owner, request);
         await waitForPostgresLockWait({
           blockerPid: lock.backendPid,
           queryFragment: "organization_read_model_heads",
@@ -47,7 +43,11 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         await Promise.all([moving, deleting]);
       }
       expect(await moving).not.toBeNull();
-      expect((await deleting)?.status).toBe(409);
+      const refused = await deleting;
+      expect(refused?.status).toBe(409);
+      expect(await refused?.json()).toMatchObject({
+        code: "container_mutation_state_stale",
+      });
       expect(
         await db
           .select({ parentId: containers.parentId })

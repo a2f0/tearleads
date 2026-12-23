@@ -143,8 +143,6 @@ export class ApiClient extends ApiClientAreas {
   moveContainer = this.containerWrites.moveContainer;
   moveContainerResult = this.containerWrites.moveContainerResult;
   reciteContainer = this.containerWrites.reciteContainer;
-  deleteContainer = this.containerWrites.deleteContainer;
-  deleteContainerResult = this.containerWrites.deleteContainerResult;
 
   // Container reads: rotation log and lanes.
   getContainerKekLog = this.containerReads.getContainerKekLog;

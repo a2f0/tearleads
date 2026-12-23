@@ -605,26 +605,6 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/containers/{containerId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete a container
-         * @description Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. Requires admin access; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone, and an unknown container returns 404 `container_not_found`.
-         */
-        delete: operations["containers.delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/containers/{containerId}/delete": {
         parameters: {
             query?: never;
@@ -635,10 +615,10 @@ export type paths = {
         get?: never;
         put?: never;
         /**
-         * Delete a container with a signed event
-         * @description Deletes an empty folder through a signed `container.delete` event that cites its exact current path, and keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.
+         * Delete a container
+         * @description Deletes an empty folder: a container with no child containers and no linked user documents, along with its own metadata document. A signed `container.delete` event cites its exact current path, and the API keeps the event as proof that an admin wanted the folder gone. Requires admin access through that path; root and system containers cannot be deleted. Peers learn of the deletion from a sync tombstone. A stale path returns 409 `container_mutation_state_stale`, and an unknown container, such as one that is already deleted, returns 404 `container_not_found`.
          */
-        post: operations["containers.signedDelete"];
+        post: operations["containers.delete"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8819,102 +8799,6 @@ export interface operations {
         };
     };
     "containers.delete": {
-        parameters: {
-            query?: {
-                requiredAncestorId?: string;
-            };
-            header?: never;
-            path: {
-                containerId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContainerDeleteResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFailureResponse"];
-                };
-            };
-            /** @description Payment Required */
-            402: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContainerNotFoundErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContainerMutationFailureResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    "containers.signedDelete": {
         parameters: {
             query?: never;
             header?: never;

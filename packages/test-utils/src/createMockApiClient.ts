@@ -29,7 +29,6 @@ export function createMockApiClient(
     bindBlobAttachment: async () => null,
     createContainerWithMetadataDocument: async () => null,
     createDocument: async () => null,
-    deleteContainer: async () => null,
     detachBlobAttachment: async () => null,
     getBlobBytes: async () => null,
     getContainerWriterProjection: async () => null,
@@ -91,22 +90,6 @@ export function createMockApiClient(
       return mockRequestFailure({
         message: `POST ${path}: mock createContainerWithMetadataDocument returned null`,
         method: "POST",
-        path,
-      });
-    };
-  }
-
-  if (!overrides.deleteContainerResult) {
-    apiClient.deleteContainerResult = async (containerId) => {
-      const data = await apiClient.deleteContainer(containerId);
-      if (data) {
-        return { data, ok: true };
-      }
-
-      const path = `/containers/${containerId}`;
-      return mockRequestFailure({
-        message: `DELETE ${path}: mock deleteContainer returned null`,
-        method: "DELETE",
         path,
       });
     };

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
+import { deleteContainerAs } from "../../../test/helpers/containerDelete";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import { createChildContainerFixture } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
@@ -55,13 +56,7 @@ test("a deleted folder direct grant does not block roster removal", async () => 
     (error: unknown) => String(error),
   );
   expect(beforeDelete).toContain("409");
-  const deleted = await routeApp.request(
-    `/containers/${childKek.containerId}`,
-    {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${owner.token}` },
-    },
-  );
+  const deleted = await deleteContainerAs(childKek.containerId, owner);
   expect(deleted.status).toBe(200);
   const error = await removeMemberGroupUser({
     actor: owner,

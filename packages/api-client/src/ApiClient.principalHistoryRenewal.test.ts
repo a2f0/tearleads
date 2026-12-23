@@ -14,6 +14,11 @@ import {
   organizationPolicyHistoryResponseFor,
   principalPolicyAcknowledgementFor,
 } from "../test/helpers/principalPolicyPage";
+import {
+  onSessionWrite,
+  sendSessionWrite,
+  sessionWriteAnswer,
+} from "../test/helpers/sessionWrite";
 import { ApiClient } from "./ApiClient";
 
 const firstId = "11111111-1111-4111-8111-111111111111";
@@ -139,12 +144,8 @@ testApiClient(
           return HttpResponse.json(committed);
         },
       ),
-      http.delete(`${apiBaseUrl}/containers/target`, () => {
-        if (!rejectNext)
-          return HttpResponse.json({
-            containerId: "target",
-            deletedAt: "2026-10-10T00:00:00.000Z",
-          });
+      onSessionWrite(() => {
+        if (!rejectNext) return sessionWriteAnswer();
         rejectNext = false;
         return HttpResponse.json(
           { code: SESSION_ERROR_CODES.refreshRequired, error: "Expired" },
@@ -162,9 +163,9 @@ testApiClient(
     );
     try {
       await started.promise;
-      expect((await client.deleteContainerResult("target")).ok).toBe(true);
+      expect((await sendSessionWrite(client)).ok).toBe(true);
       rejectNext = true;
-      const renewal = client.deleteContainerResult("target");
+      const renewal = sendSessionWrite(client);
       await installed.promise;
       release.resolve();
       // The response arrives while the trusted handler is still verifying.
@@ -215,17 +216,13 @@ testApiClient(
           return HttpResponse.json(committed);
         },
       ),
-      http.delete(`${apiBaseUrl}/containers/target`, () => {
-        if (expiredOnce)
-          return HttpResponse.json({
-            containerId: "target",
-            deletedAt: "2026-10-10T00:00:00.000Z",
-          });
+      onSessionWrite(() => {
+        if (expiredOnce) return sessionWriteAnswer();
         expiredOnce = true;
         return expired();
       }),
     );
-    const renewal = client.deleteContainerResult("target");
+    const renewal = sendSessionWrite(client);
     try {
       expect(await sent.promise).toBe("Bearer original");
     } finally {
@@ -259,9 +256,9 @@ testApiClient(
           return HttpResponse.json({ error: "unexpected" }, { status: 409 });
         },
       ),
-      http.delete(`${apiBaseUrl}/containers/target`, expired),
+      onSessionWrite(expired),
     );
-    await client.deleteContainerResult("target");
+    await sendSessionWrite(client);
     await expect(write).resolves.toMatchObject({
       ok: false,
       kind: "cancelled",

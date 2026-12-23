@@ -1,12 +1,10 @@
 import {
   createContainerWithMetadataDocumentOperation,
-  deleteContainerOperation,
   isContainerMutationOperationRequest,
   isContainerRotationOperationRequest,
   isContainerRotationOperationResponse,
   isCreateContainerWithMetadataDocumentOperationRequest,
   isCreateContainerWithMetadataDocumentOperationResponse,
-  isDeleteContainerOperationResponse,
   isShareContainerOperationResponse,
   moveContainerOperation,
   operationRequestPath,
@@ -78,15 +76,4 @@ export const containerMove = {
   method: moveContainerOperation.method,
   path: (containerId: string) =>
     containerMutationPath(moveContainerOperation, containerId),
-} as const;
-
-export const containerDelete = {
-  isResponse: isDeleteContainerOperationResponse,
-  method: deleteContainerOperation.method,
-  path: (containerId: string, requiredAncestorId?: string) =>
-    operationRequestPathWithQuery(
-      deleteContainerOperation,
-      { containerId },
-      { requiredAncestorId },
-    ),
 } as const;

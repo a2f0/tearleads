@@ -1,15 +1,8 @@
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
-import type {
-  ContainerDeleteResponse,
-  ContainerMutationResponse,
-} from "@tearleads/validators/response";
+import type { ContainerMutationResponse } from "@tearleads/validators/response";
 import type { ApiRequestRuntime } from "../apiRequestRuntime";
 import type { PrincipalPolicyRequests } from "../principalPolicyRequests";
 import type { RequestResult, RequestResultOptions } from "../types";
-
-export type DeleteContainerOptions = RequestResultOptions & {
-  requiredAncestorId?: string | undefined;
-};
 
 /**
  * The public client methods an area calls back through instead of calling its
@@ -20,10 +13,6 @@ export interface ApiClientSelf {
   clearWriterProjectionCaches(): void;
   commitOrganizationGroupPolicyResult: PrincipalPolicyRequests["commitResult"];
   createOrganizationGroupResult: PrincipalPolicyRequests["createResult"];
-  deleteContainerResult(
-    containerId: string,
-    options?: DeleteContainerOptions,
-  ): Promise<RequestResult<ContainerDeleteResponse>>;
   deleteOrganizationGroupResult: PrincipalPolicyRequests["deleteResult"];
   evictDocumentWriterProjection(documentId: string): void;
   getRequestFailure: ApiRequestRuntime["getRequestFailure"];
