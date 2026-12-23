@@ -236,6 +236,7 @@ fn a_workflow_that_changed_the_server_never_starts_over() {
         request_digest: [0; 32],
         mutating,
         response: Err(PortError::Network("offline".to_owned())),
+        answered_at_ms: 0,
     };
     assert!(may_start_over(&[]));
     assert!(may_start_over(&[answer(false), answer(false)]));

@@ -170,6 +170,7 @@ impl WasmSyncRuntime {
             request_digest: st.request_digest,
             mutating: false,
             response,
+            answered_at_ms: host.now_ms(),
         });
         self.continue_leave_request_check(host, Some(st.workflow_id), run, effects);
     }

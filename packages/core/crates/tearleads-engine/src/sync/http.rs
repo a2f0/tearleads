@@ -172,6 +172,11 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         self.clock.now_ms()
     }
 
+    /// [`Self::now_ms`], or when the last answer arrived if answers are repeated.
+    pub(super) fn answered_at_ms(&self) -> u64 {
+        self.http.answered_at_ms().unwrap_or_else(|| self.now_ms())
+    }
+
     /// Sends a JSON `GET` request to `path_and_query` (e.g. `"/auth/device-states/..."`).
     ///
     /// # Errors

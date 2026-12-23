@@ -256,6 +256,7 @@ impl Removed {
             let (id, devices) = (known.target.user_id.clone(), devices_of(known));
             let _ = exec.trusted_chain_histories.insert(id, devices);
         }
+        exec.has_asked("org-1", ["alice", "bob", "carol"]);
         exec
     }
 

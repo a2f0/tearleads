@@ -179,12 +179,13 @@ When a user removes a device, they get a new key, and every group they belong
 to still wraps to the old one until an administrator rotates it. The optional
 `userKeyEpoch` of a directory row says which key epoch the server's newest
 [device state](../developer/user-device-state.md) for that member has. It is a
-hint and nothing more. Before a client writes in a folder that it may give a new
-key, it compares the hint with the epoch that the folder names. If the hint is
-newer than that and than what the client has verified, it reads and verifies the
-member's device chain, once for each hinted number. It never wraps to a key
-because of the hint. A server can leave it out or lie about it, so clients also
-look for newer keys without it.
+hint and nothing more. A client that writes in a folder which it may give a new
+key [asks the folder's people first](./request-budgets/questions-before-a-write.md),
+and does not repeat that with each write. If the hint is newer than the epoch
+that the folder names and than what the client has verified, it asks at once, once
+for each hinted number. It reads and verifies the member's device chain then, and
+never wraps to a key because of the hint. A server can leave it out or lie about
+it, which changes only when a client asks.
 
 A device state that opens a key epoch stamps the `directory` lane of every
 organization its user is an active member of. This is the one stamp outside the

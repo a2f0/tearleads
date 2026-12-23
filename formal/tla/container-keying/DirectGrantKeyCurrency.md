@@ -24,7 +24,7 @@ only `leaf`.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `RemoveDevice` | [`commitUserDeviceState`](../../../packages/api/src/services/auth/userDeviceState.ts); it cannot carry new folder keys, because the user may only read the folder |
-| `Hear` | [`sync_user_device_chain`](../../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs) verifies the user's devices; the API already names the newest key in the organization's directory ([`runStampMemberKeyEpochChangeWorkflow`](../../../packages/api/src/workflows/organizations/memberKeyEpochChange.ts)), and [`people_to_read`](../../../packages/core/crates/tearleads-engine/src/sync/people_with_newer_keys.rs) has the client read their devices before a write if that number is news |
+| `Hear` | [`sync_user_device_chain`](../../../packages/core/crates/tearleads-engine/src/sync/device_chain.rs) verifies the user's devices; the API already names the newest key in the organization's directory ([`runStampMemberKeyEpochChangeWorkflow`](../../../packages/api/src/workflows/organizations/memberKeyEpochChange.ts)). A writer brings it about itself: [`people_to_read`](../../../packages/core/crates/tearleads-engine/src/sync/people_with_newer_keys.rs) has it read the devices of the folder's people before a write, unless [`AskedPeople`](../../../packages/core/crates/tearleads-engine/src/sync/asked_people.rs) says that it did so lately |
 | `RekeyTop` | [`build_container_rekey_plan`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_rekey.rs), which wraps for the current key of each person ([`refresh_user_device_heads`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/plan_kek_rotate.rs)); [`assertUserRecipientKeysCurrent`](../../../packages/api/src/workflows/containers/mutations/shared/containerKek.ts) refuses an earlier one |
 | `RekeyBeforeWrite` / `OwesRekey` | [`folder_keys_owed_to_people`](../../../packages/core/crates/tearleads-engine/src/sync/people_with_newer_keys.rs) finds the folders on the path of a write that name an older key of a person than this device has verified, and that its user may change. [`StaleLevels`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/stale_levels.rs), which refuses a write, still compares groups and parent folders only |
 | `LookAtDirectGrants` | [`renew_directly_shared_folders`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs), which reads the folders that the organization's directory lists for a user with a new key. The directory is not signed, so the model assumes that it names the folder |
@@ -42,6 +42,12 @@ cannot give `top` a new key, and nobody else has to.
 
 So the new key is something a device does if it can, and never a condition:
 
+- A device that may write in the folder asks its people for their devices before
+  it writes there. The model lets `Hear` come at any time or never, because the
+  question can fail, and one write asks for two seconds at most. The write goes
+  on then. An answer also counts for the next writes, as the
+  [request budget](../../../docs/sync/request-budgets/questions-before-a-write.md)
+  says.
 - A device that has heard of the removal and may write in the folder gives it a
   new key first, and then writes.
 - If that is refused, it writes under the old key. It tries again once the person
@@ -74,9 +80,11 @@ a read because of an outdated wrap.
 
 `NoAvoidableExposure` says what is gained: whatever a removed device can open was
 written by a device that had not heard of the removal, or that could not give
-the folder a new key. `KeyLookEndsExposure` depends on another device, the
-administrator's. It bounds how long the exposure lasts, and nobody waits for it.
-It does not hold for a user whom no administrator's device can vouch for.
+the folder a new key. If a device had not heard, its question failed, or it had
+asked before the removal and counted on that. `KeyLookEndsExposure` depends on
+another device, the administrator's. It bounds how long the exposure lasts, and
+nobody waits for it. It does not hold for a user whom no administrator's device
+can vouch for.
 
 The [configuration](./DirectGrantKeyCurrency.cfg) allows three removals and
 explores 2,364 generated and 546 distinct states.

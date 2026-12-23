@@ -10,11 +10,13 @@ use tearleads_core::canonical::StringMap;
 use super::SyncError;
 use super::executor_peer_warmup::record_refusal;
 use super::mutations::stale_levels::{container_id, path_states};
-use super::people_with_newer_keys::{AnnouncedKey, OwedFolderKey};
+use super::people_with_newer_keys::{
+    AskedPeopleEvent, Outcome, OwedFolderKey, PersonToRead, Question,
+};
 use super::recipient_checkpoints::RecipientCheckpoints;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::container_projection_is_current;
+use super::step_projection_checkpoints::{container_projection_is_current, keying_incident_code};
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
 use super::step_repair_targets::RepairStepError;
@@ -132,79 +134,104 @@ fn may_try_again(err: &SyncError) -> bool {
     !is_about_people && err.is_temporary()
 }
 
-fn read_person(person: &AnnouncedKey) -> RecipientRefreshStep {
+fn read_person(user_id: &str, named_states: Vec<String>) -> RecipientRefreshStep {
     let mut outdated = OutdatedRecipients::default();
-    outdated.add_person(&person.user_id, person.named_states.clone());
+    outdated.add_person(user_id, named_states);
     RecipientRefreshStep::new(outdated)
 }
 
 impl RepairDocumentAncestorsStep {
     /// Whom to read before the folders of the verified `paths` are compared, without those
-    /// whom this repair has read.
+    /// whom this repair has read. Nobody once it has asked for long enough.
     pub(super) fn people_to_ask<'p, P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
         paths: impl IntoIterator<Item = &'p Value>,
-    ) -> Result<Vec<AnnouncedKey>, SyncError> {
-        let mut people = deps.exec.people_to_read(deps.storage, paths)?;
+    ) -> Result<Vec<PersonToRead>, SyncError> {
+        let now_ms = deps.env.now_ms;
+        if !self.asking.is_left(now_ms) {
+            return Ok(Vec::new());
+        }
+        let mut people = deps.exec.people_to_read(deps.storage, paths, now_ms)?;
         people.retain(|person| !self.asked.contains(&person.user_id));
         Ok(people)
     }
 
     /// Reads `people` and goes on with `then`. One at a time, so that nobody is left out
-    /// because of somebody else.
-    pub(super) fn read_next_person(&mut self, mut people: Vec<AnnouncedKey>, then: RepairPhase) {
-        let Some(person) = people.pop() else {
+    /// because of somebody else, and as long as [`AskingTime`] allows.
+    pub(super) fn read_next_person<P: StepPorts>(
+        &mut self,
+        deps: &StepRuntimeDeps<'_, P>,
+        mut people: std::vec::IntoIter<PersonToRead>,
+        then: RepairPhase,
+    ) {
+        let now_ms = deps.env.now_ms;
+        let next = self.asking.is_left(now_ms).then(|| people.next());
+        let Some(person) = next.flatten() else {
             self.phase = then;
             return;
         };
+        self.asking = self.asking.asking(now_ms);
         let _ = self.asked.insert(person.user_id.clone());
         self.rollback.query_sent();
+        let refresh = read_person(&person.user_id, person.named_states);
+        let asked = &deps.exec.asked_people;
         self.phase = RepairPhase::ReadPeople {
-            refresh: read_person(&person),
-            person,
+            question: asked.question(person.user_id, person.named_epoch, now_ms),
+            refresh,
             others: people,
             then: Box::new(then),
         };
     }
 
-    /// Reads the devices of `person`. If that fails, their folders keep their keys, and the
-    /// next write asks again if it may succeed then.
+    /// Reads the devices that `question` asks for. If that fails, the folders keep their
+    /// keys, and the write goes on.
     pub(super) fn step_read_people<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        person: AnnouncedKey,
+        question: Question,
         mut refresh: RecipientRefreshStep,
-        others: Vec<AnnouncedKey>,
+        others: std::vec::IntoIter<PersonToRead>,
         then: RepairPhase,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         match refresh.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 self.phase = RepairPhase::ReadPeople {
-                    person,
+                    question,
                     refresh,
                     others,
                     then: Box::new(then),
                 };
                 return Ok(Some(request));
             }
-            Ok(SyncStepProgress::Done(())) => deps.exec.followed_directory.followed(person),
+            Ok(SyncStepProgress::Done(())) => {
+                let answered = AskedPeopleEvent::Ended(question, Outcome::Answered);
+                deps.exec.change_asked_people(answered);
+            }
             Err(err @ SyncError::SessionActorChanged { .. }) => return Err(err),
             // Another operation has read them further meanwhile.
             Err(err) if self.rollback.excuses(&err) => {}
-            Err(mut err) => {
+            Err(err) => {
+                let outcome = match keying_incident_code(&err) {
+                    Some(_) => Outcome::Refused,
+                    None => Outcome::Failed,
+                };
                 // The read records every other refusal itself.
-                if is_rollback_refusal(&err) {
-                    err = record_refusal(deps, &person.user_id, err);
+                let err = if is_rollback_refusal(&err) {
+                    record_refusal(deps, &question.user_id, err)
+                } else {
+                    err
+                };
+                if outcome == Outcome::Refused {
+                    self.refusal = Some(err);
                 }
-                if !may_try_again(&err) {
-                    deps.exec.followed_directory.followed(person);
-                }
+                let ended = AskedPeopleEvent::Ended(question, outcome);
+                deps.exec.change_asked_people(ended);
             }
         }
         self.rollback.settle();
-        self.read_next_person(others, then);
+        self.read_next_person(deps, others, then);
         Ok(None)
     }
 

@@ -100,6 +100,12 @@ fn repair_step_while(
         }
         answer(&serde_json::from_slice(&request.body).unwrap())
     });
+    // Only what the repair itself reads counts here, and not whom a write asks first.
+    let folders = folder["path"].as_array().unwrap().iter();
+    let named = folders.flat_map(|it| it["state"]["referencedUserDeviceHeads"].as_array());
+    let people = named.flatten().filter_map(|head| head["userId"].as_str());
+    lane.has_asked(folder["organizationId"].as_str().unwrap(), people);
+
     let mut warmed = StringSet::new();
     let result = run_step_machine_blocking(
         lane,

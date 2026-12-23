@@ -32,7 +32,10 @@ where
         projection: Value,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
-        let people = self.exec.people_to_read(self.storage, [&projection])?;
+        let now_ms = self.client.answered_at_ms();
+        let people = self
+            .exec
+            .people_to_read(self.storage, [&projection], now_ms)?;
         match StaleLevels::of(self.storage, &projection, self.exec.group_policies()) {
             Ok(stale)
                 if people.is_empty()

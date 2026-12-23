@@ -1,5 +1,5 @@
 //! The organization's directory names a newer key of somebody than a folder does. The server
-//! signs none of that, so it is a reason to read their devices, and never a key.
+//! signs none of that, so it is a reason to read their devices again, and never a key.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::rc::Rc;
@@ -30,7 +30,7 @@ use super::{EVERY_WRITE, NOW, REKEY_SUB, SUB, Server, Shared, Write};
 const ORIGIN: &str = "https://api.tearleads.test";
 
 /// Erin has a real history of devices, and has removed one since this device read it.
-fn erin() -> DeviceChainFixture {
+pub(super) fn erin() -> DeviceChainFixture {
     device_chain_fixture_for("55555555-5555-4555-8555-555555555555", 0x30)
 }
 
@@ -41,13 +41,16 @@ fn shared_with(erin: &DeviceChainFixture) -> Shared {
     shared
 }
 
-/// Alice's lane, which has read Erin's devices from before the removal.
-fn lane_that_met(shared: &mut Shared, erin: &DeviceChainFixture) -> DefaultSyncLaneExecutor {
+/// Alice's lane, which has asked Erin for her devices before the removal.
+fn lane_that_asked(shared: &mut Shared, erin: &DeviceChainFixture) -> DefaultSyncLaneExecutor {
     let exec = shared.unaware_lane_for(&shared.case.world.alice);
-    having_met(shared, erin, exec)
+    let mut exec = having_met(shared, erin, exec);
+    exec.has_asked("org-1", [erin.user_id]);
+    exec
 }
 
-fn having_met(
+/// The lane `exec`, which has read Erin's devices from before the removal some time ago.
+pub(super) fn having_met(
     shared: &mut Shared,
     erin: &DeviceChainFixture,
     mut exec: DefaultSyncLaneExecutor,
@@ -62,7 +65,7 @@ fn having_met(
 
 /// Has the device read the organization's directory, which has Alice and these people, and
 /// names these key epochs.
-fn read_the_directory(shared: &mut Shared, named: &[(&str, Option<u64>)]) {
+pub(super) fn read_the_directory(shared: &mut Shared, named: &[(&str, Option<u64>)]) {
     let page = read_model_snapshot_page("cur-1", None).to_string();
     let page = page.replace(ORG_ID, "org-1").replace(USER_ID, "alice");
     let mut page: Value = serde_json::from_str(&page).unwrap();
@@ -94,10 +97,10 @@ fn read_the_directory(shared: &mut Shared, named: &[(&str, Option<u64>)]) {
     let _ = reconcile_organization_read_model(db, &mut client, "org-1", "alice", NOW).unwrap();
 }
 
-/// `SUB` is shared with Erin, whom Alice's lane has met, and the directory names this key epoch.
+/// `SUB` is shared with Erin, whom Alice has asked, and the directory names this key epoch.
 fn naming(erin: &DeviceChainFixture, key_epoch: u64) -> (Shared, DefaultSyncLaneExecutor) {
     let mut shared = shared_with(erin);
-    let lane = lane_that_met(&mut shared, erin);
+    let lane = lane_that_asked(&mut shared, erin);
     read_the_directory(&mut shared, &[(erin.user_id, Some(key_epoch))]);
     (shared, lane)
 }
@@ -133,7 +136,7 @@ fn write_named(
 }
 
 /// How often somebody's devices were asked for, and how often `SUB` got a new key.
-fn assert_asked(sent: &Sent, label: &str, (reads, rekeys): (usize, usize)) {
+pub(super) fn assert_asked(sent: &Sent, label: &str, (reads, rekeys): (usize, usize)) {
     let steps = sent.steps();
     let of_devices = steps.iter().filter(|it| it.contains("/auth/"));
     assert_eq!(of_devices.count(), reads, "{label}");
@@ -141,7 +144,7 @@ fn assert_asked(sent: &Sent, label: &str, (reads, rekeys): (usize, usize)) {
 }
 
 /// How many folder keys in `sent` her earlier key opens, and how many her newer one.
-fn opened_by(person: &DeviceChainFixture, sent: &Sent) -> [usize; 2] {
+pub(super) fn opened_by(person: &DeviceChainFixture, sent: &Sent) -> [usize; 2] {
     [&person.ep1_secret, &person.ep2_secret].map(|secret| opened(&sent.requests, secret))
 }
 
@@ -181,7 +184,7 @@ fn a_directory_without_news_costs_no_request() {
             (Some(Some(1)), Some(9)),
         ] {
             let mut shared = shared_with(&erin);
-            let lane = lane_that_met(&mut shared, &erin);
+            let lane = lane_that_asked(&mut shared, &erin);
             if let Some(key_epoch) = directory {
                 read_the_directory(&mut shared, &[(erin.user_id, key_epoch), ("alice", hers)]);
             }
@@ -208,15 +211,14 @@ fn devices_that_are_taken_back_do_not_stop_the_write_and_are_recorded() {
     }
 }
 
-/// A busy server is asked again with the next write, and one that refuses is not.
 #[test]
 fn devices_that_cannot_be_read_do_not_stop_the_write() {
     let erin = Rc::new(erin());
-    for (status, reads) in [(503, 3), (429, 3), (422, 1)] {
+    for status in [503, 429, 422] {
         for write in EVERY_WRITE {
             let failing = |server: Server| server.failing_for_others(status);
             let (_, sent, label) = write_named((&erin, 2), (write, 3), failing);
-            assert_asked(&sent, &format!("{status}, {label}"), (reads, 0));
+            assert_asked(&sent, &format!("{status}, {label}"), (1, 0));
         }
     }
 }
@@ -233,6 +235,7 @@ fn somebody_who_cannot_be_read_hides_nobody_else() {
             for person in &people {
                 shared.share_sub(&target_of(person), "read");
                 lane = having_met(&mut shared, person, lane);
+                lane.has_asked("org-1", [person.user_id]);
             }
             let named = people.each_ref().map(|person| (person.user_id, Some(2)));
             read_the_directory(&mut shared, &named);

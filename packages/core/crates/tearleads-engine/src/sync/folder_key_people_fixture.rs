@@ -152,6 +152,22 @@ impl Shared {
         write: Write,
         times: usize,
     ) -> Sent {
+        self.write_after(
+            exec,
+            server,
+            write,
+            &vec![|_: &mut DefaultSyncLaneExecutor| {}; times],
+        )
+    }
+
+    /// Has `exec` write in `SUB` after each of these `events`.
+    pub(super) fn write_after(
+        &mut self,
+        exec: DefaultSyncLaneExecutor,
+        server: &Server,
+        write: Write,
+        events: &[impl Fn(&mut DefaultSyncLaneExecutor)],
+    ) -> Sent {
         let made = (write != Write::NewNote).then_some(DOCUMENT);
         self.case.write_note(made, SUB);
         let mut blobs = (write == Write::File).then(|| {
@@ -159,25 +175,28 @@ impl Shared {
             self.case.attach_file()
         });
         self.case.run(exec, server, |l: &mut Lane<'_, '_>| {
-            (1..=times).try_for_each(|number| match (write, &mut blobs) {
-                (Write::File, Some(blobs)) => match sync_the_file(l, blobs) {
-                    // The server keeps the file, and its answer lacks this.
-                    Err(SyncError::Protocol(why)) if why.contains("bind ack missing") => Ok(()),
-                    // It takes no file a second time.
-                    Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
-                    other => other,
-                },
-                (Write::Edit, _) => {
-                    if number > 1 {
-                        Removed::edit_the_note(l.db, number);
+            events.iter().zip(1..).try_for_each(|(event, number)| {
+                event(l.exec);
+                match (write, &mut blobs) {
+                    (Write::File, Some(blobs)) => match sync_the_file(l, blobs) {
+                        // The server keeps the file, and its answer lacks this.
+                        Err(SyncError::Protocol(why)) if why.contains("bind ack missing") => Ok(()),
+                        // It takes no file a second time.
+                        Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
+                        other => other,
+                    },
+                    (Write::Edit, _) => {
+                        if number > 1 {
+                            Removed::edit_the_note(l.db, number);
+                        }
+                        sync_the_note(l)
                     }
-                    sync_the_note(l)
+                    _ => match create_the_note(l, SUB) {
+                        // The server keeps every new note, and answers with an error.
+                        Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
+                        other => other,
+                    },
                 }
-                _ => match create_the_note(l, SUB) {
-                    // The server keeps every new note, and answers with an error.
-                    Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
-                    other => other,
-                },
             })
         })
     }

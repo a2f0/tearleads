@@ -31,7 +31,7 @@ pub const LOOK_AT_MEMBER_KEYS_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a look counts although the organization has changed since. One that
 /// left a refused group does not count then, because the change may have ended the
 /// refusal. The keys that it read are kept, see `UnfinishedKeyLook::finish`.
-const LOOK_AFTER_CHANGE_EVERY_MS: i64 = 10 * 60 * 1000;
+pub(crate) const LOOK_AFTER_CHANGE_EVERY_MS: i64 = 10 * 60 * 1000;
 
 /// What an install knew when it finished a look.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -394,6 +394,7 @@ impl DefaultSyncLaneExecutor {
             return;
         }
         self.projection_cache_state.trust_commit_epoch = prev.trust_commit_epoch() + 1;
+        self.asked_people.clone_from(&prev.asked_people);
         for (uid, hist) in &prev.trusted_chain_histories {
             if let Some(prev_chain) = prev.trusted_user_chains.get(uid) {
                 let keep_newer_self = self

@@ -11,7 +11,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
-use super::people_with_newer_keys::AnnouncedKey;
+use super::people_with_newer_keys::{AskingTime, PersonToRead, Question};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::document_projection_is_current;
@@ -89,11 +89,11 @@ pub(super) enum RepairPhase {
         refresh: RecipientRefreshStep,
         then: Box<RepairPhase>,
     },
-    /// A directory says that these people have newer keys. Nothing depends on that.
+    /// These people may have newer keys. Nothing depends on that.
     ReadPeople {
-        person: AnnouncedKey,
+        question: Question,
         refresh: RecipientRefreshStep,
-        others: Vec<AnnouncedKey>,
+        others: std::vec::IntoIter<PersonToRead>,
         then: Box<RepairPhase>,
     },
     NextTarget,
@@ -168,9 +168,11 @@ pub(super) struct RepairDocumentAncestorsStep {
     /// Folders that got a key, or could not be given one for people who have a newer one.
     /// They get no further one for people.
     pub(super) tried: StringSet,
-    /// Whom this repair has read because of a directory.
+    /// Whom this repair has asked for their devices, and since when it does.
     pub(super) asked: StringSet,
-    /// Why the last of these folders could not be given one.
+    pub(super) asking: AskingTime,
+    /// Why the last of these folders could not be given one, or what this device refused when
+    /// it asked for somebody's devices.
     pub(super) refusal: Option<SyncError>,
     pub(super) phase: RepairPhase,
 }
@@ -221,6 +223,7 @@ impl RepairDocumentAncestorsStep {
             rollback: RollbackCheck::new(),
             tried: StringSet::new(),
             asked: StringSet::new(),
+            asking: AskingTime::default(),
             refusal: None,
             phase,
         }
@@ -296,11 +299,11 @@ impl RepairDocumentAncestorsStep {
                 self.step_refresh_groups(deps, refresh, then, incoming)?
             }
             RepairPhase::ReadPeople {
-                person,
+                question,
                 refresh,
                 others,
                 then,
-            } => self.step_read_people(deps, person, refresh, others, *then, incoming)?,
+            } => self.step_read_people(deps, question, refresh, others, *then, incoming)?,
             RepairPhase::NextTarget => return Ok(self.enter_next_target(deps)?),
             RepairPhase::FetchTargetContainer {
                 container_id,

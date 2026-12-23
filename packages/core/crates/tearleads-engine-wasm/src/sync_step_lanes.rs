@@ -239,6 +239,9 @@ impl WasmSyncRuntime {
             self.engine.settle_lane(key, token);
             return LaneStartOutcome::Settled;
         }
+        if incoming.is_none() {
+            self.follow_announcements();
+        }
         let step_res = self.step_live_machine(host, sync_deps, now_ms, &mut op, incoming);
         let read_name = match op {
             LiveSyncOp::Document(ref doc_op)

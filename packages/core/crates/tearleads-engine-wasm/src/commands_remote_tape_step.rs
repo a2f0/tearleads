@@ -54,6 +54,7 @@ impl WasmSyncRuntime {
             request_digest: st.pending_request_digest,
             mutating: st.pending_request_mutating,
             response,
+            answered_at_ms: host.now_ms(),
         });
         if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
             clean_up_unfinished_run(host, &st.run, effects);

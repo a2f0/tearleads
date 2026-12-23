@@ -53,7 +53,10 @@ pub(super) fn needs_repair<P: StepPorts>(
     }
     let owed = deps.exec.document_folders_owed_to_people(doc_projection);
     let paths = linked_paths(doc_projection);
-    Ok(!owed.is_empty() || !deps.exec.people_to_read(deps.storage, paths)?.is_empty())
+    let people = deps
+        .exec
+        .people_to_read(deps.storage, paths, deps.env.now_ms)?;
+    Ok(!owed.is_empty() || !people.is_empty())
 }
 
 /// Whether nothing may be sealed for a document before its folders have new keys.
@@ -175,7 +178,8 @@ impl RepairDocumentAncestorsStep {
         let paths = linked_paths(projection);
         let people = self.people_to_ask(deps, paths)?;
         if !people.is_empty() {
-            self.read_next_person(people, RepairPhase::FindTargets { refetched });
+            let then = RepairPhase::FindTargets { refetched };
+            self.read_next_person(deps, people.into_iter(), then);
             return Ok(());
         }
         let groups = deps.exec.group_policies();

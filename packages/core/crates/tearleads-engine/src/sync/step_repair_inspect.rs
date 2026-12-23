@@ -25,7 +25,8 @@ impl RepairDocumentAncestorsStep {
     ) -> Result<(), SyncError> {
         let people = self.people_to_ask(deps, [&target.projection])?;
         if !people.is_empty() {
-            self.read_next_person(people, RepairPhase::InspectTarget(target));
+            let then = RepairPhase::InspectTarget(target);
+            self.read_next_person(deps, people.into_iter(), then);
             return Ok(());
         }
         let groups = deps.exec.group_policies();

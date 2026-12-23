@@ -272,6 +272,7 @@ impl WasmSyncRuntime {
         if slot == TapeSlot::Logout {
             self.cancel_inflight_http(host, &mut effects);
         }
+        self.follow_announcements();
         let kind = spec.workflow_kind();
         let operation = spec.operation_name();
         let initial_held_citations = matches!(
