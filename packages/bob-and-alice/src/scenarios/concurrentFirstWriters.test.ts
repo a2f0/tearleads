@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { writerByPeerId } from "@tearleads/client-sdk";
 import { readDocument, readText } from "../harness/documentReads";
 import {
   expectAccess,
@@ -71,6 +72,31 @@ test("two first writers after revocation retry a stale write and preserve both e
     true,
   );
   expect(await world.contentKeyEpoch(alice, document)).toBeGreaterThan(before);
+
+  // A row holds the peers that wrote it, and the signed updates say whose they
+  // are: Bob adds an address, Carol corrects its city, and Alice sees who did what.
+  const rowId = await firstStore.addRow({ city: "Basel", label: "Home" });
+  if (!rowId) throw new Error("Expected Bob's row");
+  await first.idle();
+  await readDocument(second, world.documentRef(document));
+  await secondStore.updateRowFields(rowId, { city: "Bern" });
+  await second.idle();
+  const shown = await readDocument(owner, world.documentRef(document));
+  const [row] = shown?.getSnapshot().rows ?? [];
+  const signed = await owner.sdk.containerContents.loadDocumentEditAttribution(
+    document.documentId,
+  );
+  const writers = writerByPeerId(signed?.segments ?? []);
+  const writer = (peer: string | null | undefined) =>
+    writers.get(peer ?? "")?.writerUserId;
+  expect(row?.fields).toEqual({ city: "Bern", label: "Home" });
+  const cells = Object.entries(row?.fieldEditors ?? {});
+  expect(
+    Object.fromEntries(cells.map(([field, peer]) => [field, writer(peer)])),
+  ).toEqual({ city: carol.userId, label: bob.userId });
+  expect(writer(row?.createdByPeer)).toBe(bob.userId);
+  expect(writer(row?.updatedByPeer)).toBe(carol.userId);
+
   for (const user of [alice, bob, carol, dave]) await world.newDevice(user);
   await expectAccess(world, document);
   expectNoSecurityIncidents(world);
