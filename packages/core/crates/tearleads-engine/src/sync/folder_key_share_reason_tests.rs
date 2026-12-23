@@ -2,9 +2,11 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use tearleads_client::ports::PortError;
+use tearleads_client::repos::RepoError;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::super::recipient_checkpoints::Recipient;
+use super::super::super::step_projection_checkpoints::keying_incident_code;
 use super::super::super::{OwnDeviceFault, SyncError};
 use super::{FolderForShare, without_a_key};
 
@@ -31,6 +33,44 @@ fn rolled_back() -> SyncError {
         KeyingVerificationCode::Rollback,
         "Bob's devices are from before",
     ))
+}
+
+/// What the server said that this device refuses, and the code of its incident.
+fn refused() -> [(SyncError, &'static str); 5] {
+    let bobs = || "user_device_chain:bob".to_owned();
+    [
+        (rolled_back(), "rollback"),
+        (
+            SyncError::Repo(RepoError::RollbackDetected {
+                scope: bobs(),
+                stored_version: 2,
+                candidate_version: 1,
+            }),
+            "rollback",
+        ),
+        (
+            SyncError::Repo(RepoError::EquivocationDetected {
+                scope: bobs(),
+                detail: "another history".to_owned(),
+            }),
+            "equivocation",
+        ),
+        (
+            SyncError::Repo(RepoError::OwnershipMismatch {
+                scope: "principal_policy:group/team".to_owned(),
+                expected_org: "org-1".to_owned(),
+                actual_org: "org-2".to_owned(),
+            }),
+            "unauthorized",
+        ),
+        (
+            SyncError::Repo(RepoError::FalseGroupPolicy {
+                organization_id: "org-1".to_owned(),
+                group_id: "team".to_owned(),
+            }),
+            "unauthorized",
+        ),
+    ]
 }
 
 /// Trying again later may give the folder its key.
@@ -85,15 +125,14 @@ fn only_a_passing_reason_is_told_as_a_missing_key() {
             other => panic!("{why}: {other:?}"),
         }
     }
-    let others = lasting().into_iter().chain([removed(), rolled_back()]);
-    for reason in others {
+    for reason in lasting().into_iter().chain([removed()]) {
         let why = format!("{reason:?}");
         let told = without_a_key(FOLDER, false, reason).expect_err(&why);
         assert_eq!(format!("{told:?}"), why);
     }
 }
 
-/// It goes on with the old key. What this device refused is handed on, to be recorded.
+/// It goes on with the old key.
 #[test]
 fn less_access_waits_for_no_key_unless_this_device_was_removed() {
     for reason in passing().into_iter().chain(lasting()) {
@@ -102,18 +141,30 @@ fn less_access_waits_for_no_key_unless_this_device_was_removed() {
         let silently = matches!(goes_on, Ok(FolderForShare::AsGiven { refusal: None }));
         assert!(silently, "{why}: {goes_on:?}");
     }
-    let goes_on = without_a_key(FOLDER, true, rolled_back());
-    let told = matches!(
-        goes_on,
-        Ok(FolderForShare::AsGiven {
-            refusal: Some(SyncError::Keying(_))
-        })
-    );
-    assert!(told, "{goes_on:?}");
     let stops = without_a_key(FOLDER, true, removed());
     let is_removed = matches!(
         stops,
         Err(SyncError::OwnDevice(OwnDeviceFault::Removed { .. }))
     );
     assert!(is_removed, "{stops:?}");
+}
+
+/// Whoever shares the folder can record it, for more access and for less.
+#[test]
+fn what_this_device_refused_is_handed_on_with_its_code() {
+    for (reason, code) in refused() {
+        let why = format!("{reason:?}");
+        let told = without_a_key(FOLDER, false, reason).expect_err(&why);
+        assert_eq!(keying_incident_code(&told), Some(code), "{why}");
+    }
+    for (reason, code) in refused() {
+        let why = format!("{reason:?}");
+        let Ok(FolderForShare::AsGiven {
+            refusal: Some(told),
+        }) = without_a_key(FOLDER, true, reason)
+        else {
+            panic!("{why}: not told");
+        };
+        assert_eq!(keying_incident_code(&told), Some(code), "{why}");
+    }
 }

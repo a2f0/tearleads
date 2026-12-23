@@ -263,13 +263,17 @@ impl Groups {
 
     /// This device has followed a user's devices to the state `state_hash`.
     fn follow_devices(&self, user_id: &str, keys: &TestKeys, state_hash: &str) {
+        self.follow_devices_to(2, user_id, keys, state_hash);
+    }
+
+    fn follow_devices_to(&self, version: i64, user_id: &str, keys: &TestKeys, state_hash: &str) {
         pin_identity(&self.host, user_id, keys);
         let checkpoint = UserDeviceChainCheckpoint {
             identity_trust_domain: API.to_owned(),
             user_id: user_id.to_owned(),
             root_signing_key_fingerprint: keys.signing_fp.clone(),
             root_recovery_key_fingerprint: hex_lower(&sha256_bytes(&keys.encap_key)),
-            version: 2,
+            version,
             state_hash: state_hash.to_owned(),
             updated_at: NOW_ISO.to_owned(),
         };

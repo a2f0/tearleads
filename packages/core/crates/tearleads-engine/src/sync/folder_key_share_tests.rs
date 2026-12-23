@@ -170,18 +170,36 @@ fn a_refused_key_stops_only_a_share_that_gives_more() {
             assert_eq!(sent.rekeys(), [REKEY_SUB], "{label}");
         }
         for (before, after) in [("write", "read"), ("admin", "write")] {
-            let (sent, now) = share_without_a_key(status, before, after);
+            let (sent, server, carol) = share_without_a_key(status, before, after);
             let label = format!("{before} to {after} after {status}: {:?}", sent.steps());
             assert!(sent.result.is_ok(), "{label}: {:?}", sent.result);
             assert_eq!(sent.rekeys(), [REKEY_SUB], "{label}");
             assert_eq!(sent.count(SHARE_SUB), 1, "{label}");
-            assert_eq!(now, after, "{label}");
+            assert_eq!(named_in_sub(&server, "carol")[0], after, "{label}");
+            // One key, and it is not the one that the removed device has.
+            let keys = keys_in_sub(&server, "carol");
+            assert_eq!(keys, [json!(carol.key_fingerprint)], "{label}");
         }
     }
 }
 
-/// Shares `SUB` with Carol on a server that gives it no key. Returns her access then.
-fn share_without_a_key(status: u16, before: &str, after: &str) -> (Sent, Value) {
+/// The keys of `user_id` that `SUB` is wrapped for.
+fn keys_in_sub(server: &Server, user_id: &str) -> Vec<Value> {
+    let folder = server.folder(&json!(SUB));
+    let wraps = last_kek(&folder)["wraps"].as_array().unwrap().iter();
+    let theirs = wraps.filter(|wrap| wrap["recipientId"] == user_id);
+    theirs
+        .map(|wrap| wrap["recipientKeyFingerprint"].clone())
+        .collect()
+}
+
+/// Shares `SUB` with Carol on a server that gives it no key. Returns what it has then, and
+/// who she is now.
+fn share_without_a_key(
+    status: u16,
+    before: &str,
+    after: &str,
+) -> (Sent, Server, UserEncryptionTarget) {
     let mut shared = Shared::below_at(before);
     let refusal = json!({ "code": "refused", "error": "not now" });
     let server = Server::of(&[&shared.root, &shared.sub], None).refusing_rekeys(status, refusal);
@@ -190,8 +208,7 @@ fn share_without_a_key(status: u16, before: &str, after: &str) -> (Sent, Value) 
     let sent = shared
         .case
         .run(exec, &server, |l| share(l, &held, &carol, after));
-    let [access_level, _] = named_in_sub(&server, "carol");
-    (sent, access_level)
+    (sent, server, carol)
 }
 
 /// `SUB` got no key when something was written, and is not asked for one with every write.

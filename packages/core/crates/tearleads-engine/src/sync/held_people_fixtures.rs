@@ -2,12 +2,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpRequest, HttpResponse, StoragePort};
+use tearleads_client::repos::identity_pins::{
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint, get_trusted_user_identity_pin,
+};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
 use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
+use crate::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response, share_container_to,
@@ -87,6 +91,23 @@ pub(super) fn two_danas(organization: &str) -> [Person; 2] {
         build_device_chain_fixture_of(0x50),
     ];
     both.map(|who| Person::of(who, organization))
+}
+
+/// This device has seen other devices of `user_id` than the server shows. It knows who they
+/// are.
+pub(super) fn has_seen_other_devices(storage: &mut impl StoragePort, user_id: &str) {
+    let pin = get_trusted_user_identity_pin(storage, ORIGIN, user_id);
+    let pin = pin.unwrap().unwrap();
+    let seen = UserDeviceChainCheckpoint {
+        identity_trust_domain: pin.identity_trust_domain,
+        user_id: pin.user_id,
+        root_signing_key_fingerprint: pin.signing_key_fingerprint,
+        root_recovery_key_fingerprint: pin.encapsulation_key_fingerprint,
+        version: 1,
+        state_hash: "0".repeat(64),
+        updated_at: SIGNED_AT.to_owned(),
+    };
+    let _ = advance_user_device_chain_checkpoint(storage, &seen).unwrap();
 }
 
 /// The folder `id` of `alice`, which she has shared with `person`.

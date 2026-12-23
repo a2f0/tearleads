@@ -412,7 +412,7 @@ mod unused_files_tests;
 pub mod user_identity_step;
 /// Resumable verified reads shared by blocking and step-driven hosts.
 pub mod verified_read;
-mod vouched_users;
+pub(crate) mod vouched_users;
 #[cfg(test)]
 mod wave8b_more_tests;
 #[cfg(test)]

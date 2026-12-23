@@ -22,7 +22,7 @@ use crate::sync::device_chain::{
 use crate::sync::device_keys::RecoveredUserKeyEpochs;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
-use crate::sync::step_recipient_refresh::withheld;
+use crate::sync::verified_read::as_contradiction;
 use crate::sync::{OwnDeviceFault, SyncError, f64_to_u64};
 
 const NOT_ENROLLED: &str = "this requires an enrolled user device encryption key";
@@ -165,7 +165,7 @@ where
             now_iso,
         },
     )
-    .map_err(withheld)?;
+    .map_err(as_contradiction)?;
     if let Some(removed) = removed_enrollment(&enrollment, &synced, now_iso) {
         let _ = save_user_device_enrollment(storage, &removed, false)?;
         return Err(SyncError::protocol(REMOVED));
