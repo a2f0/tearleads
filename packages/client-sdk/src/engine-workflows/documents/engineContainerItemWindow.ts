@@ -15,10 +15,7 @@ import {
   createContainerDocumentObjectSyncState,
   syncedContainerDocumentObjectSyncState,
 } from "../../workflows/container-contents/syncState";
-import {
-  leadingRefusalCode,
-  parseSyncRefusalCode,
-} from "./engineDocumentQueryMappers";
+import { leadingRefusal, storedRefusal } from "./engineDocumentSyncState";
 
 type ContainerItemWindow = Awaited<
   ReturnType<ContainerDocumentQueries["listContainerItemWindow"]>
@@ -82,10 +79,10 @@ function buildDocumentSyncStateFromPending(
       entry.localId === doc.localId ||
       (doc.documentId !== null && entry.subjectId === doc.documentId),
   );
-  const refusalCode = leadingRefusalCode(
-    parseSyncRefusalCode(update?.syncFailureCode),
-    parseSyncRefusalCode(attachments[0]?.syncFailureCode),
-    parseSyncRefusalCode(intent?.failureCode),
+  const { lastError, refusalCode } = leadingRefusal(
+    storedRefusal(update?.syncFailureCode, update?.syncFailureMessage),
+    storedRefusal(attachments[0]?.syncFailureCode),
+    storedRefusal(intent?.failureCode, intent?.lastError),
   );
   const blocked =
     refusalCode !== null ||
@@ -109,7 +106,7 @@ function buildDocumentSyncStateFromPending(
   return createContainerDocumentObjectSyncState({
     blocked,
     hasPendingIntent,
-    lastError: update?.syncFailureMessage ?? intent?.lastError ?? null,
+    lastError,
     localOnly,
     pendingAttachmentBytes,
     pendingAttachmentCount: attachments.length,
@@ -130,9 +127,9 @@ function buildContainerSyncStateFromSummary(
   const intent = pending?.localIntents.find(
     (entry) => entry.subjectId === summary.id,
   );
-  const refusalCode = leadingRefusalCode(
-    parseSyncRefusalCode(update?.syncFailureCode),
-    parseSyncRefusalCode(intent?.failureCode),
+  const { lastError, refusalCode } = leadingRefusal(
+    storedRefusal(update?.syncFailureCode, update?.syncFailureMessage),
+    storedRefusal(intent?.failureCode, intent?.lastError),
   );
   const blocked =
     summary.syncState === "blocked" ||
@@ -147,7 +144,7 @@ function buildContainerSyncStateFromSummary(
   return createContainerDocumentObjectSyncState({
     blocked,
     hasPendingIntent,
-    lastError: update?.syncFailureMessage ?? intent?.lastError ?? null,
+    lastError,
     localOnly,
     pendingUpdateCount,
     refusalCode,
