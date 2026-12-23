@@ -88,5 +88,6 @@ This is what it checks before it uses such keys, and what stays open.
   pin provenance nor enables `resolveVerified` or `createLinkFor`, and adds no
   anchor-exchange protocol, cold-start rollback protection, or fork
   consistency. Deliver links through an authenticated channel; neither
-  mechanism proves revocation, freshness, or global consistency. An unencrypted
-  backup can seed `link` provenance, so restoring one trusts its origin.
+  mechanism proves revocation, freshness, or global consistency. A backup can
+  bring identities that this device has not seen, but only as `observed` ones,
+  which admit nobody.

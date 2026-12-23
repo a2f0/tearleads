@@ -1,4 +1,5 @@
 import type { SignInOptions } from "../providers/crypto/useCryptoAuthActions";
+import type { KnownAccount } from "../providers/crypto/useKnownAccount";
 import {
   AUTO_PROVISIONING_IDLE,
   type AutoProvisioningStep,
@@ -9,8 +10,9 @@ import { autoRegisterFailureMessage } from "./registrationRecoveryError";
  * What the autopilot runs for the current identity, when it can run anything:
  *
  * - `register`: registers the identity, or signs a key this device already
- *   binds to an account back in. It needs the root signing key, system
- *   bootstrap, and whatever a new account's registration asks the person for.
+ *   binds to an account back in. It needs the root signing key and whatever a
+ *   new account's registration asks the person for, and to register also system
+ *   bootstrap (see {@link needsSystemBootstrap}).
  * - `initial-sign-in`: finishes the first sign-in of an account a registration
  *   committed before a reload.
  * - `device-sign-in`: signs in an install that holds no root signing key, as
@@ -40,7 +42,9 @@ export function holdsDeviceKeyOnly(identity: InstallIdentity): boolean {
   );
 }
 
-export interface AutoAuthenticationInput extends InstallIdentity {
+export interface AutoAuthenticationInput
+  extends InstallIdentity,
+    Pick<KnownAccount, "accountBinding"> {
   /** The identity, root container and database a registration needs are in. */
   readonly canRegisterCurrentIdentity: boolean;
   /**
@@ -59,12 +63,15 @@ export interface AutoAuthenticationInput extends InstallIdentity {
  * A session that names a user and is signed out was signed out on purpose (or
  * awaits its first sign-in), so only a session naming no user, the state a
  * reload leaves when no stored session survived it, signs a paired install
- * back in.
+ * back in. A key runs nothing while the database is still being asked whether it
+ * has an account: it would either register or sign back in.
  */
 export function resolveAutoAuthentication(
   input: AutoAuthenticationInput,
 ): AutoAuthentication | null {
-  if (input.canRegisterCurrentIdentity) return "register";
+  if (input.canRegisterCurrentIdentity) {
+    return input.accountBinding === "reading" ? null : "register";
+  }
   if (input.isAuthenticated || !input.localStoreReady) return null;
   if (input.signingKeyPair !== null) {
     return input.pendingInitialSignIn && input.userId !== null
@@ -89,7 +96,7 @@ export const DEVICE_REMOVED_MESSAGE =
 export const DEVICE_KEY_RECOVERY_HINT =
   "If it keeps failing, pair this device again from a signed-in device, or restore your recovery key in Identity Manager.";
 
-const DEVICE_SIGN_IN_OFFLINE_MESSAGE =
+const SIGN_IN_OFFLINE_MESSAGE =
   "Automatic sign-in did not finish: no network connection. Log in once this device is back online.";
 
 const DEVICE_SIGN_IN_FAILED_MESSAGE = `${AUTO_SIGN_IN_INCOMPLETE_MESSAGE} ${DEVICE_KEY_RECOVERY_HINT}`;
@@ -99,31 +106,50 @@ export const DEVICE_UNKNOWN_MESSAGE =
   "This device has no keys for your account. Its data was deleted here, it was removed, or it was never fully added.";
 
 /**
- * Why a paired install's sign-in failed, with what the person can do about
- * it. Read once the attempt has settled, so a connection lost during it shows.
+ * Why a login was refused, with what the person can do about it. Read once the
+ * attempt has settled, so a connection lost during it shows.
  */
-export function deviceSignInFailureMessage(state: {
+export function signInFailureMessage(state: {
+  /** A paired install has only its device key to sign in with. */
+  readonly deviceKeyOnly: boolean;
   readonly deviceRemoved: boolean;
   readonly online: boolean;
 }): string {
-  if (state.deviceRemoved) return DEVICE_REMOVED_MESSAGE;
-  return state.online
+  if (state.deviceKeyOnly && state.deviceRemoved) return DEVICE_REMOVED_MESSAGE;
+  if (!state.online) return SIGN_IN_OFFLINE_MESSAGE;
+  return state.deviceKeyOnly
     ? DEVICE_SIGN_IN_FAILED_MESSAGE
-    : DEVICE_SIGN_IN_OFFLINE_MESSAGE;
+    : AUTO_SIGN_IN_INCOMPLETE_MESSAGE;
 }
 
-export interface AutoAuthenticationState {
+export interface AutoAuthenticationState
+  extends Pick<KnownAccount, "accountBinding"> {
   readonly accountName: string | undefined;
   /** What the autopilot can run now; null once nothing is left to run. */
   readonly authentication: AutoAuthentication | null;
-  /** Why a device sign-in that just failed did. */
-  readonly describeDeviceSignInFailure: () => string;
+  /** Why a login that was just refused was. */
+  readonly describeSignInFailure: (deviceKeyOnly: boolean) => string;
   readonly login: (options?: SignInOptions) => Promise<boolean>;
   readonly registerCurrentIdentity: (options?: {
     readonly accountName?: string | undefined;
   }) => Promise<boolean>;
   /** A key recovered from its passphrase only signs in. */
   readonly recovered: boolean;
+}
+
+/**
+ * Whether the autopilot waits until system bootstrap has completed. Registering
+ * does: the new account's folders and self contact are made here first. An
+ * account that exists has them, and an install that does not hold them yet, say
+ * because it was closed before its first downloads, gets them only by signing
+ * in. Waiting there would never end.
+ */
+export function needsSystemBootstrap(
+  state: Pick<AutoAuthenticationState, "accountBinding" | "authentication">,
+): boolean {
+  return state.authentication === "register"
+    ? state.accountBinding !== "bound"
+    : state.authentication !== "device-sign-in";
 }
 
 /** Whether what the autopilot can run now, if anything, is a login alone. */
@@ -140,17 +166,17 @@ function refusedSignInMessage(
   state: AutoAuthenticationState,
   started: AutoAuthentication | null,
 ): string {
-  return started === "device-sign-in" ||
-    state.authentication === "device-sign-in"
-    ? state.describeDeviceSignInFailure()
-    : AUTO_SIGN_IN_INCOMPLETE_MESSAGE;
+  return state.describeSignInFailure(
+    started === "device-sign-in" || state.authentication === "device-sign-in",
+  );
 }
 
 /**
  * One autopilot run. System bootstrap is a hard precondition of registering:
  * only register once the system containers and self contact are in place. A
  * paired install's system containers derive from the user encryption keys its
- * sign-in yields, so its sign-in cannot wait for them.
+ * sign-in yields, so its sign-in cannot wait for them, and neither can that of
+ * another key whose account this device knows.
  */
 export function runAutoAuthentication(input: {
   readonly currentRef: { readonly current: AutoAuthenticationState };
@@ -160,17 +186,19 @@ export function runAutoAuthentication(input: {
   const { currentRef, ensureBootstrapped, logError } = input;
   const started = currentRef.current.authentication;
   const startedSignInOnly = signsInOnly(currentRef.current);
-  const bootstrapped =
-    started === "device-sign-in"
-      ? Promise.resolve({ completed: true })
-      : ensureBootstrapped();
+  const bootstrapped = needsSystemBootstrap(currentRef.current)
+    ? ensureBootstrapped().then(({ completed }) => completed)
+    : Promise.resolve(false);
   return bootstrapped
-    .then((result) => {
+    .then((completed) => {
       // ensureBootstrapped never rejects, so a failed/incomplete run resolves
       // with completed: false — skip registration and let a later
       // status/input change re-arm the autopilot to retry bootstrap (and then
       // register).
-      if (!result.completed || currentRef.current.authentication === null) {
+      if (
+        currentRef.current.authentication === null ||
+        (!completed && needsSystemBootstrap(currentRef.current))
+      ) {
         return null;
       }
       // A run that skipped bootstrap only ever signs in.

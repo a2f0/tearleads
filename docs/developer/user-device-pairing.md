@@ -54,8 +54,10 @@ exposes the full pairing, management, and recovery workflow:
   fetches `GET /auth/device-pairing/{pairingId}`, verifies the self-signature
   and out-of-band commitment, and opens the sealed descriptor;
   `approvePairing(candidate, options)` commits the successor device state via
-  `PUT /auth/device-state` (re-sealing the confirmed label and descriptor) and
-  completes the rendezvous via `POST /auth/device-pairing/{pairingId}/complete`.
+  `PUT /auth/device-state` (sealing the given label and the descriptor that the
+  new device reported) and completes the rendezvous via
+  `POST /auth/device-pairing/{pairingId}/complete`; a descriptor that the user
+  corrected follows as a second `PUT /auth/device-state`.
 - **Cold recovery:** `recoverWithSeedPhrase(seedPhrase, options)` derives root
   keys transiently from the 24-word recovery phrase, unwraps prior key epochs
   via the root recovery key, signs a successor state adding a fresh device (and
@@ -131,6 +133,11 @@ reload or restart in two ways:
   without registering and without waiting for system bootstrap, whose
   containers derive from the keys that sign-in yields. A session that names a
   user was signed out on purpose and stays signed out.
+
+An install that holds the root key and whose database names the account does not
+wait either: if it was closed before its first downloads arrived, it could not
+finish bootstrap without that sign-in. An identity that is not known here waits,
+because bootstrap makes a new account's folders before it registers.
 
 A sign-in that fails leaves the install signed out with the reason and the way
 out, not a sign-in in progress: pair it again or restore the recovery key, or log

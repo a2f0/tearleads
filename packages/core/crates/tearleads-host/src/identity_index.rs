@@ -25,8 +25,6 @@ pub enum StorageKeyPurpose {
     Blobs,
     /// 32-byte HMAC-SHA-256 key deriving opaque blob filenames.
     BlobNames,
-    /// 32-byte principal-history store key.
-    PrincipalHistory,
 }
 
 impl StorageKeyPurpose {
@@ -37,7 +35,6 @@ impl StorageKeyPurpose {
             Self::Sqlite => "sqlite",
             Self::Blobs => "blobs",
             Self::BlobNames => "blob-names",
-            Self::PrincipalHistory => "principal-history",
         }
     }
 }

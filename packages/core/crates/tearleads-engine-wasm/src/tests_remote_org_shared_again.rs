@@ -8,15 +8,23 @@ use tearleads_engine::sync::mutations::{ContainerShareRecipient, UserEncryptionT
 use super::*;
 use crate::tests_remote_mutations_fixtures::build_share_ack;
 
+#[path = "tests_remote_org_shared_again_devices.rs"]
+mod devices;
+
 /// The folder of `groups`, shared with Bob at `access_level` before he removed the device.
 fn shared_with_bob(groups: &Groups, access_level: &str) -> Value {
+    shared_with(groups, BOB_ID, access_level)
+}
+
+/// The folder of `groups`, shared with `user_id`, who has Bob's key.
+fn shared_with(groups: &Groups, user_id: &str, access_level: &str) -> Value {
     let folder = create(&[&groups.container])["metadataProjection"].clone();
-    let bob = UserEncryptionTarget {
-        user_id: BOB_ID.to_owned(),
+    let target = UserEncryptionTarget {
+        user_id: user_id.to_owned(),
         ..live_actor(&groups.fx.bob, ORG_ID).target
     };
     let recipient = ContainerShareRecipient::User {
-        target: &bob,
+        target: &target,
         access_level,
     };
     let alice = live_actor(&groups.fx.alice, ORG_ID);
@@ -28,10 +36,20 @@ fn share_again(groups: &mut Groups, folder: &Value, access_level: &str) -> Value
     let bobs_newer_keys = gen_keys(0x92);
     // Reading them recorded which state of his devices is the newest.
     groups.follow_devices(BOB_ID, &groups.fx.bob, &bobs_newer_keys.device_hash);
-    let mut newer = target_json(BOB_ID, &bobs_newer_keys);
+    ask_to_share(groups, folder, (BOB_ID, &bobs_newer_keys), access_level)
+}
+
+/// The page asks for `folder` to be shared with the second key of a user.
+fn ask_to_share(
+    groups: &mut Groups,
+    folder: &Value,
+    (user_id, newer_keys): (&str, &TestKeys),
+    access_level: &str,
+) -> Value {
+    let mut newer = target_json(user_id, newer_keys);
     newer["userKeyEpoch"] = json!(2);
     let change = json!({
-        "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": access_level },
+        "recipient": { "kind": "user", "userId": user_id, "accessLevel": access_level },
         "userTargets": [target_json(USER_ID, &groups.fx.alice), newer],
     });
     groups.ask_container("share", folder, &change)
@@ -91,21 +109,25 @@ fn more_access_is_refused_for_a_history_that_was_taken_back() {
 fn less_access_goes_on_and_a_history_that_was_taken_back_is_recorded() {
     for status in [200, 409, 503] {
         let (mut groups, folder, next) = share_without_a_key("write", "read", 404);
-        let (id, _, url, body) = first_http(&next);
-        assert!(url.ends_with("/share"), "{url}");
-        assert_eq!(body["body"]["grant"]["accessLevel"], "read");
         assert_eq!(incidents(&groups), one_rollback(), "before {status}");
-
-        let answer = if status == 200 {
-            build_share_ack(&body, &folder["path"][0]["state"])
-        } else {
-            json!({ "error": "not now", "code": "refused" })
-        };
-        let ended = deliver_json(&groups.host, &mut groups.state, id, status, &answer);
-        let result = &ended["lastWorkflowResult"];
-        assert_eq!(result["ok"], status == 200, "{ended}");
+        answer_less_access(&mut groups, &folder, &next, status);
         assert_eq!(incidents(&groups), one_rollback(), "after {status}");
     }
+}
+
+/// Answers with `status` the request in `next`, which shares `folder` for reading only.
+fn answer_less_access(groups: &mut Groups, folder: &Value, next: &Value, status: u16) {
+    let (id, _, url, body) = first_http(next);
+    assert!(url.ends_with("/share"), "{url}");
+    assert_eq!(body["body"]["grant"]["accessLevel"], "read");
+    let answer = if status == 200 {
+        build_share_ack(&body, &folder["path"][0]["state"])
+    } else {
+        json!({ "error": "not now", "code": "refused" })
+    };
+    let ended = deliver_json(&groups.host, &mut groups.state, id, status, &answer);
+    let result = &ended["lastWorkflowResult"];
+    assert_eq!(result["ok"], status == 200, "{ended}");
 }
 
 /// A busy server is no reason for an incident, and the app says that a key may come later.

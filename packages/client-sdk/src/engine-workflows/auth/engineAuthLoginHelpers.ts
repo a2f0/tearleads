@@ -17,6 +17,7 @@ import {
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import {
+  buildEnrollDeviceInput,
   buildRootKeysFromIdentity,
   ensureUnauthenticatedEngineSyncActive,
 } from "./engineAuthSessionHelpers";
@@ -108,7 +109,9 @@ async function resolveDeviceEnrollmentMode(
  * binding/enrollment lookup, or a `removed` enrollment NEVER falls back to
  * signing with the root key. Nor does an install that knows its account but has
  * no device keys for it, unless a person asked to `addDevice`. An account that
- * is not known here yet is being created, or its recovery phrase was entered.
+ * is not known here is being created, its recovery phrase was entered, or this
+ * install lost both its session and its database. The last cannot be told from a
+ * new install, so it adds itself without being asked.
  */
 export async function resolveEngineLoginKey(
   client: EngineClient,
@@ -295,11 +298,10 @@ async function runRootDeviceEnrollment(input: {
         session: { issuedAtMs: Date.now(), token, userId },
       });
     });
-    const data = await runEngineRemoteAuthWorkflow(client, {
-      operation: "enrollDevice",
-      rootKeys,
-      userId,
-    });
+    const data = await runEngineRemoteAuthWorkflow(
+      client,
+      await buildEnrollDeviceInput(input.tearleads, rootKeys, userId),
+    );
     clearDeferredEnrollmentNeeded(client, userId);
     return readEnrollmentOutcome(data);
   } catch (error: unknown) {

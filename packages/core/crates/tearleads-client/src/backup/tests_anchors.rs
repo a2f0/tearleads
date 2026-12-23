@@ -250,25 +250,31 @@ fn trusted_identity_pins_enforce_invariants() {
         ])
     };
 
-    // Provenance rises observed -> link, never demotes link -> observed.
-    let cur = make_table(
-        "trusted_user_identity_pins",
-        pin_cols,
-        vec![pin_row("u1", &hash_a, "observed")],
-    );
-    let res = make_table(
-        "trusted_user_identity_pins",
-        pin_cols,
-        vec![pin_row("u1", &hash_a, "link")],
-    );
-    let raised = merge_trusted_identity_pins(Some(&cur), Some(&res))
-        .unwrap()
-        .unwrap();
-    assert_eq!(raised.rows[0].get("provenance"), Some(&str_val("link")));
-    let kept = merge_trusted_identity_pins(Some(&res), Some(&cur))
-        .unwrap()
-        .unwrap();
-    assert_eq!(kept.rows[0].get("provenance"), Some(&str_val("link")));
+    // A file neither raises nor lowers how this device established a pin, and a pin that
+    // only the file has is one that a server named.
+    let pin = |provenance: &str| {
+        let row = pin_row("u1", &hash_a, provenance);
+        make_table("trusted_user_identity_pins", pin_cols, vec![row])
+    };
+    let cur = pin("observed");
+    for in_the_file in ["observed", "link", "self"] {
+        let file = pin(in_the_file);
+        for (device, expected) in [
+            (None, "observed"),
+            (Some("observed"), "observed"),
+            (Some("link"), "link"),
+            (Some("self"), "self"),
+        ] {
+            let device = device.map(pin);
+            let merged = merge_trusted_identity_pins(device.as_ref(), Some(&file));
+            assert_eq!(
+                merged.unwrap().unwrap().rows[0].get("provenance"),
+                Some(&str_val(expected)),
+                "{device:?} {in_the_file}"
+            );
+        }
+    }
+    assert!(merge_trusted_identity_pins(None, Some(&pin("checked"))).is_err());
 
     // One user per signing key within a trust domain.
     let other_user_same_key = make_table(

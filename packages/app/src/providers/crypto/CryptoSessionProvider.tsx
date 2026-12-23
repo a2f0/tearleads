@@ -40,14 +40,14 @@ import {
 } from "./useCryptoAuthActions";
 import { useEngineAuthBindings } from "./useEngineAuthBindings";
 import { useEnsureDatabaseForIdentity } from "./useEnsureDatabaseForIdentity";
-import { useLacksDeviceKeys } from "./useLacksDeviceKeys";
+import { type KnownAccount, useKnownAccount } from "./useKnownAccount";
 import { usePersistCryptoSession } from "./usePersistCryptoSession";
 import {
   type RestoreReloadDrop,
   usePrepareForRestoreReload,
 } from "./usePrepareForRestoreReload";
 
-export interface CryptoSessionContextValue {
+export interface CryptoSessionContextValue extends KnownAccount {
   userId: string | null;
   organizationId: string | null;
   containerId: string | null;
@@ -72,8 +72,6 @@ export interface CryptoSessionContextValue {
    * used instead of registering a duplicate one on every reload.
    */
   sessionRestoreSettled: boolean;
-  /** Signed out, with an account that this install has no device keys for. */
-  lacksDeviceKeys: boolean;
   login: (options?: SignInOptions) => Promise<boolean>;
   loginWithChallenge: (challengeHex: string) => Promise<boolean>;
   /** Signs in with the code an identity with two-factor on was asked for. */
@@ -277,7 +275,7 @@ function useCryptoSessionContextValue(
   sessionRestoreSettled: boolean,
   actions: ReturnType<typeof useCryptoAuthActions>,
   prepareForRestoreReload: () => Promise<RestoreReloadDrop>,
-  lacksDeviceKeys: boolean,
+  knownAccount: KnownAccount,
 ) {
   return useMemo<CryptoSessionContextValue>(
     () => ({
@@ -286,7 +284,7 @@ function useCryptoSessionContextValue(
       containerId: sessionState.containerId,
       isAuthenticated: sessionState.isAuthenticated,
       isRoot: sessionState.isRoot,
-      lacksDeviceKeys,
+      ...knownAccount,
       prepareForRestoreReload,
       organizationId: sessionState.organizationId,
       pendingInitialSignIn: sessionState.pendingInitialSignIn,
@@ -295,7 +293,7 @@ function useCryptoSessionContextValue(
     }),
     [
       actions,
-      lacksDeviceKeys,
+      knownAccount,
       prepareForRestoreReload,
       sessionRestoreSettled,
       sessionState.authToken,
@@ -406,7 +404,7 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     signingFingerprint,
   );
   useEngineAuthBindings(activeEngineClient, hostConfig.apiBaseUrl);
-  const lacksDeviceKeys = useLacksDeviceKeys(
+  const knownAccount = useKnownAccount(
     activeEngineClient,
     hostConfig.apiBaseUrl,
   );
@@ -444,7 +442,7 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     sessionRestoreSettled,
     actions,
     prepareForRestoreReload,
-    lacksDeviceKeys,
+    knownAccount,
   );
 
   return (

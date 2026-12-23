@@ -23,15 +23,15 @@ import {
 } from "../../test/helpers/paneTestUtils";
 import {
   createAccount,
-  deviceCards,
   enterPhrase,
   expectNotes,
+  expectPlatforms,
   type Install,
   installConfig,
   logOut,
-  openDevices,
   pairInstall,
   removeOtherDevice,
+  sendToAccountFolder,
   sentSince,
   signedIn,
   storedDevice,
@@ -59,30 +59,6 @@ async function loseDatabase(
     persistence: "opfs-sahpool",
     scopeKey: "",
   });
-}
-
-/**
- * The folder that the note was written in is not the account's own, which this
- * install did not know. The page asks before it sends the note there.
- */
-async function sendToAccountFolder(install: Install, title: string) {
-  await expectNotes(install, [title]);
-  const explorer = install.pane.querySelector<HTMLElement>(".explorer");
-  if (!explorer) throw new Error("Expected Explorer.");
-  const table = within(explorer).getByRole("table");
-  await interact(() => {
-    fireEvent.click(within(table).getByRole("button", { name: title }));
-  });
-  const send = { name: "Send to new location" };
-  const banner = await within(install.pane).findByRole("button", send, TIMEOUT);
-  await interact(() => {
-    fireEvent.click(banner);
-  });
-  const dialog = await within(install.pane).findByRole("dialog");
-  await interact(() => {
-    fireEvent.click(within(dialog).getByRole("button", send));
-  });
-  await waitForLifecycleQuiet();
 }
 
 /** Without a connection, the page says so and the button does what it did. */
@@ -168,11 +144,7 @@ for (const lost of ["at the log out", "with its database"] as const) {
       const added = await storedDevice(install);
       expect(added?.status).toBe("enrolled");
       expect(added?.deviceId).not.toBe(device?.deviceId);
-      const devices = await openDevices(install);
-      await waitFor(
-        () => expect(deviceCards(devices)).toHaveLength(2),
-        TIMEOUT,
-      );
+      await expectPlatforms(install, ["Web browser", "Web browser"]);
       await sendToAccountFolder(install, SIGNED_OUT_NOTE);
       await expectNotes(other, [EARLIER_NOTE, SIGNED_OUT_NOTE]);
     },
@@ -194,6 +166,7 @@ test(
     expect(sentSince(enteredAt, "PUT", "/auth/device-state")).toHaveLength(1);
     // It holds the root key as before, and not only a device's own.
     expect(install.sdk().identity.snapshot.signingKeyPair).not.toBeNull();
+    await expectPlatforms(install, ["Web browser", "Web browser"]);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 2,
 );

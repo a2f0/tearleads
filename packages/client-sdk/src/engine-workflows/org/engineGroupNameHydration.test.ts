@@ -1,4 +1,11 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
+import {
+  API_BASE_URL,
+  AUTHOR_RUNTIME,
+  createGroupEngine,
+  GROUP_ID,
+  STATE_HASH,
+} from "../../../test/helpers/client/signedGroupTestEngine";
 import type { OrganizationDirectoryAndGroups } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
@@ -7,9 +14,6 @@ import {
   hydrateEngineCustomGroupNames,
 } from "./engineGroupNameHydration";
 
-const GROUP = "group-1";
-const STATE = "a".repeat(64);
-
 afterEach(() => {
   setSystemTime();
 });
@@ -17,8 +21,8 @@ afterEach(() => {
 const directory = {
   groups: [
     {
-      currentState: { stateHash: STATE },
-      groupId: GROUP,
+      currentState: { stateHash: STATE_HASH },
+      groupId: GROUP_ID,
       isBuiltin: false,
       name: "",
       nameUnreadable: false,
@@ -75,8 +79,43 @@ test("a name that could not be read says when to ask again", async () => {
 test("a name that is known asks for nothing more", async () => {
   const page = pageWithoutSession();
   expect(await page.load()).toBe("");
-  cacheEngineCustomGroupName(page.client, GROUP, STATE, "Family");
+  cacheEngineCustomGroupName(page.client, GROUP_ID, STATE_HASH, "Family");
   expect(await page.load()).toBe("Family");
   expect(page.waits).toHaveLength(1);
   expect(page.attempts()).toBe(1);
+});
+
+test("a name that the engine cannot open is marked as unreadable", async () => {
+  const signedIn = {
+    identity: { signingFingerprint: null, snapshot: null },
+    runtime: { input: () => AUTHOR_RUNTIME },
+    session: { authToken: null, captureSignIn: () => () => true },
+  } as unknown as Tearleads;
+  const load = async (openGroupNameError?: Error) => {
+    const { client } = await createGroupEngine({
+      groupRole: "custom",
+      hasReadModel: true,
+      openGroupNameError,
+      signedGroupName: "Family",
+    });
+    const hydrated = await hydrateEngineCustomGroupNames({
+      apiBaseUrl: API_BASE_URL,
+      client,
+      directory,
+      tearleads: signedIn,
+    });
+    return hydrated.groups[0];
+  };
+
+  const unreadable = new Error("[group_name_unreadable] invalid name");
+  expect(await load(unreadable)).toMatchObject({
+    name: "",
+    nameUnreadable: true,
+  });
+  // A key that is not there yet, and a name that opens, are not marked.
+  expect(await load(new Error("no key"))).toMatchObject({
+    name: "",
+    nameUnreadable: false,
+  });
+  expect(await load()).toMatchObject({ name: "Family", nameUnreadable: false });
 });

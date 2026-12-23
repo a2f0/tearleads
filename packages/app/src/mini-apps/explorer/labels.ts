@@ -208,24 +208,6 @@ export function getExplorerContainerInfoGrantSummaryLabel(input: {
   })}`;
 }
 
-function getExplorerBooleanLabel(value: boolean): string {
-  return value
-    ? EXPLORER_LABELS.documentInfoBooleanYes
-    : EXPLORER_LABELS.documentInfoBooleanNo;
-}
-
-export function getExplorerDocumentInfoBundleStateLabel(input: {
-  hasContentKeyBundle: boolean;
-  hasDocumentKekTargets: boolean;
-  hasDocumentManifestBundle: boolean;
-}): string {
-  return [
-    `${EXPLORER_LABELS.documentInfoBundleManifest} ${getExplorerBooleanLabel(input.hasDocumentManifestBundle)}`,
-    `${EXPLORER_LABELS.documentInfoBundleContentKey} ${getExplorerBooleanLabel(input.hasContentKeyBundle)}`,
-    `${EXPLORER_LABELS.documentInfoBundleDocumentKek} ${getExplorerBooleanLabel(input.hasDocumentKekTargets)}`,
-  ].join(", ");
-}
-
 export function getExplorerDocumentInfoPendingChangesLabel(input: {
   pendingAttachmentByteLength: number;
   pendingAttachmentCount: number;

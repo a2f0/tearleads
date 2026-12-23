@@ -7,15 +7,13 @@ import type {
   DocumentContributor,
   DocumentFieldBlame,
 } from "../../../data/documents/editAttribution";
-import type {
-  SyncAttentionCategory,
-  SyncRefusalCode,
-} from "../../../data/sync/syncAttention";
+import type { SyncRefusalCode } from "../../../data/sync/syncAttention";
 import type { ContainerDocumentObjectSyncStatus } from "../syncState";
 
 export type DocumentInfoRemoteMode = "if-synced" | "never";
 
 export interface DocumentInfoLocalDetails {
+  /** Null until the hash of the signed state is known. */
   accessEpoch: number | null;
   /** The document's avatar once its bytes are on this device; absent without one. */
   avatar?: DocumentListAvatar;
@@ -23,18 +21,14 @@ export interface DocumentInfoLocalDetails {
   containerId: string | null;
   documentId: string | null;
   documentKind: StoredDocumentKind | null;
-  hasContentKeyBundle: boolean;
-  hasDocumentKekTargets: boolean;
-  hasDocumentManifestBundle: boolean;
   icon?: string | null | undefined;
   lastCommitLsn: string | null;
-  localDocumentManifestHash: string | null;
   localId: string;
+  /** How many updates have reused operation IDs of this device. */
   peerPreemptionCount: number;
   pendingAttachmentByteLength: number;
   pendingAttachmentCount: number;
   pendingUpdateCount: number;
-  syncCategory: SyncAttentionCategory | null;
   syncFailureAttemptedAt: string | null;
   syncFailureCode: SyncRefusalCode | null;
   syncFailureMessage: string | null;

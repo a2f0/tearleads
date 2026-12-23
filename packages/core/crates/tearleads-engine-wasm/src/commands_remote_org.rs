@@ -5,24 +5,20 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, OrgReadModelReconciler, OrgReadModelSnapshot, OrgReadModelStep,
-    apply_committed_read_model_delta,
 };
 use tearleads_engine::admin::org_usage::{
     OrgDataUsageSyncOutcome, OrganizationDataUsage, list_organization_pending_blob_deletions,
     sync_organization_data_usage,
-};
-use tearleads_engine::admin::policy_journal::{
-    AuthoredPrincipalMutation, JournalRecoveryOutcome, recover_journaled_principal_mutation,
 };
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::verified_read::is_rollback_refusal;
 
+use crate::commands_remote_org_identity::merge_trusted_signers;
 pub(crate) use crate::commands_remote_org_local::OrgWorkflowSpec;
 #[cfg(test)]
 pub(crate) use crate::commands_remote_org_local::parse_org_workflow_spec;
@@ -35,6 +31,11 @@ use crate::remote_tape::{
 };
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
+
+#[path = "commands_remote_org_unanswered.rs"]
+mod unanswered;
+
+use unanswered::recover_saved_change;
 
 impl WasmSyncRuntime {
     pub(crate) fn start_org_read_model_sync<H: EngineHostCallbacks>(
@@ -323,56 +324,19 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             scope,
             signing_public_key,
             read_model_cursor,
+            signers,
         } => {
-            let outcome = recover_journaled_principal_mutation(
+            let signers = merge_trusted_signers(signers.clone(), executor.as_deref());
+            recover_saved_change(
                 storage,
                 client,
                 scope,
                 signing_public_key,
                 read_model_cursor.as_deref(),
-            )?;
-            let (data, slices) = match outcome {
-                JournalRecoveryOutcome::NothingPending => (
-                    tearleads_engine::json_obj! { "outcome": "nothing_pending" },
-                    Vec::new(),
-                ),
-                JournalRecoveryOutcome::Recovered { mutation, response } => {
-                    if let AuthoredPrincipalMutation::Compound { request, .. } = &mutation {
-                        // The commit stands, with or without the notice.
-                        let _ = record_folders_without_new_key(
-                            storage,
-                            &scope.organization_id,
-                            request,
-                            now_iso,
-                        );
-                    }
-                    if let (Some(cursor), Some(rm)) = (
-                        read_model_cursor.as_deref(),
-                        response.get("readModel").filter(|v| !v.is_null()),
-                    ) {
-                        let _ = apply_committed_read_model_delta(
-                            storage,
-                            &scope.organization_id,
-                            &scope.user_id,
-                            cursor,
-                            rm,
-                            now_iso,
-                        )?;
-                    }
-                    (
-                        tearleads_engine::json_obj! { "outcome": "recovered", "mutation": mutation.to_json(), "response": response },
-                        vec!["org-manager", "explorer", "system-monitor"],
-                    )
-                }
-                JournalRecoveryOutcome::OutcomeUnknown { error } => (
-                    tearleads_engine::json_obj! {
-                        "outcome": "outcome_unknown",
-                        "error": error.to_string(),
-                    },
-                    Vec::new(),
-                ),
-            };
-            Ok((data, slices))
+                &signers,
+                now_ms,
+                now_iso,
+            )
         }
         other => crate::commands_remote_org_mutations::execute_extended_org_workflow(
             storage, client, rng, held, executor, other, now_ms, now_iso,

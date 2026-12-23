@@ -16,12 +16,12 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::http::AdminHttpClient;
 use super::personal_org_rotation_rekey::{rotate_one_personal_group, should_rotate_group};
-use super::personal_org_rotation_remat::recover_pending_rotation_journal;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
     load_org_and_descriptor, trust_own_devices,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_journal_settlement::resend_before_rotation;
 use super::policy_mutations::OrganizationAuthorityDescriptor;
 use super::policy_snapshot::parse_snapshot_from_summary;
 
@@ -69,6 +69,9 @@ pub struct PersonalOrgRotationEffects {
     pub evicted_container_ids: StringSet,
     /// `(compound_request, server_response)` pairs committed for `Admins` / `Members`.
     pub committed_requests: Vec<(Value, Value)>,
+    /// Whether a saved change that the server refused was settled. Whoever shows groups or
+    /// notices has to look again, also if nothing was rotated.
+    pub settled_change: bool,
 }
 
 impl std::fmt::Debug for PersonalOrgRotationEffects {
@@ -77,6 +80,7 @@ impl std::fmt::Debug for PersonalOrgRotationEffects {
             .field("new_kek_count", &self.new_keks.len())
             .field("evicted_container_ids", &self.evicted_container_ids)
             .field("committed_requests", &self.committed_requests.len())
+            .field("settled_change", &self.settled_change)
             .finish()
     }
 }
@@ -99,7 +103,8 @@ pub struct PersonalOrgRotationOutcome {
 pub enum PendingPersonalOrgRotationFlushOutcome {
     /// Neither a satisfied pending marker nor stale personal-org envelopes existed.
     None,
-    /// Rotation completed (or cleared a satisfied marker whose envelopes were already current).
+    /// Rotation completed (or cleared a satisfied marker whose envelopes were already current,
+    /// or settled a saved change).
     Rotated {
         /// Whether `Admins` group was rotated.
         rotated_admins: bool,
@@ -140,8 +145,7 @@ where
     let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let mut effects = PersonalOrgRotationEffects::default();
     let mut trust = trust_own_devices(storage, client, actor, now_iso)?;
-    let recovered_group_id =
-        recover_pending_rotation_journal(storage, client, actor, organization_id, &mut effects)?;
+    let resent = resend_before_rotation(storage, client, actor, organization_id, &mut effects)?;
 
     let (cur_org, cur_desc, cur_admins, members_summary) = load_initial_personal_groups(
         storage,
@@ -151,6 +155,16 @@ where
         now_iso,
         now_epoch_ms,
     )?;
+    let api_origin = client.as_sync_client().api_origin();
+    effects.settled_change = resent.settle(
+        storage,
+        api_origin,
+        actor,
+        organization_id,
+        &cur_org,
+        now_iso,
+    )?;
+    let recovered_group_id = resent.group_id;
     let rotate_admins = should_rotate_group(
         &parse_snapshot_from_summary(&cur_admins)?.member_envelopes,
         actor.user_id,
@@ -364,7 +378,7 @@ where
     if has_satisfied_pending_marker && let Ok(ep_i64) = i64::try_from(target_key_epoch) {
         let _ = clear_pending_personal_org_rotation(storage, &api_origin, actor.user_id, ep_i64)?;
     }
-    if outcome.skipped && !has_satisfied_pending_marker {
+    if outcome.skipped && !has_satisfied_pending_marker && !outcome.effects.settled_change {
         return Ok(PendingPersonalOrgRotationFlushOutcome::None);
     }
     Ok(PendingPersonalOrgRotationFlushOutcome::Rotated {

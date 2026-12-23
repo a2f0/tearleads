@@ -31,6 +31,7 @@ use super::document_stale_heal_support::req_field;
 use super::mutations::projection_signers::Signatures;
 use super::purge_standing::{DELETION_REFUSED, is_refused_deletion};
 use super::step_projection_checkpoints::linked_folder_paths;
+use super::vouched_users::refused_devices;
 
 /// The operation of an incident about a false organization that this device once
 /// accepted. Edits may have gone there.
@@ -200,7 +201,8 @@ type IncidentSubject<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>);
 
 /// What to record the refusal `err` under, if it happened to `subject`. The user has
 /// to do something else about [`ORGANIZATION_UNDECIDED`] than about other refusals.
-/// A false group has one incident, whatever was being done with it.
+/// A false group has one incident, whatever was being done with it, and so have the devices
+/// of a user that are not the ones that a folder names.
 pub(super) fn incident_subject<'a>(
     err: &'a SyncError,
     subject: IncidentSubject<'a>,
@@ -222,7 +224,9 @@ pub(super) fn incident_subject<'a>(
             Some(group_id),
             Some(organization_id),
         ),
-        _ => subject,
+        _ => refused_devices(err).map_or(subject, |user_id| {
+            ("container.recipient.verify", "user", Some(user_id), None)
+        }),
     }
 }
 

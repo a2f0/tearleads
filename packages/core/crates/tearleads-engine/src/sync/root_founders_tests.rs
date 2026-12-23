@@ -480,8 +480,14 @@ mod root_founders_behind_tests;
 #[path = "root_founders_copies_tests.rs"]
 mod root_founders_copies_tests;
 
+#[path = "root_founders_devices_tests.rs"]
+mod root_founders_devices_tests;
+
 #[path = "root_founders_push_tests.rs"]
 mod root_founders_push_tests;
+
+#[path = "root_founders_restored_tests.rs"]
+mod root_founders_restored_tests;
 
 #[path = "root_founders_shown_tests.rs"]
 mod root_founders_shown_tests;

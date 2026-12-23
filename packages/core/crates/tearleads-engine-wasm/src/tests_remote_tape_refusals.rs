@@ -1,0 +1,70 @@
+//! What a remote workflow remembers of the error that it ends with. Whatever the run wrote is
+//! taken back, so an incident has to be written after that.
+#![allow(clippy::unwrap_used)]
+
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+use tearleads_engine::sync::step_projection_checkpoints::keying_incident_code;
+
+use super::*;
+use crate::test_host::NativeCallbackHost;
+use crate::tests_remote_auth_ops::setup_sync;
+
+const ORG: &str = "11111111-1111-4111-8111-111111111111";
+const TEAM: &str = "22222222-2222-4222-8222-222222222222";
+
+fn false_group() -> SyncError {
+    SyncError::Repo(RepoError::FalseGroupPolicy {
+        organization_id: ORG.to_owned(),
+        group_id: TEAM.to_owned(),
+    })
+}
+
+/// The error that is kept of a run that ends with `err`.
+fn kept_of(
+    storage: &mut HostStoragePort<'_, NativeCallbackHost>,
+    err: SyncError,
+) -> Option<SyncError> {
+    let (mut precommit, mut kept) = (None, None);
+    let ended = finish_tape_phase(
+        storage,
+        "https://api.tearleads.test",
+        &listing(),
+        &[],
+        TapePhase::Replaying { cursor: 0 },
+        Err(err),
+        &mut precommit,
+        &mut kept,
+    );
+    assert!(matches!(
+        ended,
+        RemoteStepOutcome::Finished { ok: false, .. }
+    ));
+    kept
+}
+
+fn listing() -> RemoteTapeSpec {
+    RemoteTapeSpec::OrgWorkflow(Box::new(OrgWorkflowSpec::ListUserOrganizations))
+}
+
+#[test]
+fn whatever_is_an_incident_outlives_the_run_that_found_it() {
+    let (host, _state) = setup_sync(true);
+    let storage = &mut HostStoragePort::new(&host);
+    let forked = KeyingRefusal::verification(KeyingVerificationCode::Equivocation, "forked");
+    for (err, code) in [
+        (false_group(), "unauthorized"),
+        (SyncError::Keying(forked), "equivocation"),
+    ] {
+        let kept = kept_of(storage, err).unwrap();
+        assert_eq!(keying_incident_code(&kept), Some(code));
+    }
+    assert!(kept_of(storage, SyncError::protocol("not what was asked for")).is_none());
+
+    // A false group has its own incident, whatever was being done with it.
+    record_workflow_keying_incident(storage, "origin", &listing(), &false_group(), "now");
+    let incidents = list_security_incidents(storage, 10).unwrap();
+    let about = Vec::from_iter(incidents.iter().map(|it| it.object_id.as_deref()));
+    assert_eq!(about, [Some(TEAM)]);
+}

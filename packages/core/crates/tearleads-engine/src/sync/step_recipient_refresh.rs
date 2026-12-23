@@ -3,10 +3,8 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, HttpResponse, PortError, StoragePort};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
@@ -22,7 +20,7 @@ use super::projections_wire::HeldProjectionCitations;
 use super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_policy_warmup::GroupPolicyWarmupStep;
-use super::verified_read::MAX_VERIFIED_READ_RESTARTS;
+use super::verified_read::{MAX_VERIFIED_READ_RESTARTS, as_contradiction};
 
 const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
 
@@ -401,9 +399,10 @@ impl RecipientRefreshStep {
             referenced,
         } = &mut self.phase
         {
+            // The newer state is the reason for asking, so an older answer is a refusal.
             if let SyncStepProgress::NeedHttp(request) = users
                 .step(deps, incoming.take(), attempted_users)
-                .map_err(withheld)?
+                .map_err(as_contradiction)?
             {
                 return Ok(SyncStepProgress::NeedHttp(request));
             }
@@ -433,17 +432,6 @@ impl RecipientRefreshStep {
                 }))
             }
         }
-    }
-}
-
-/// Device chains report an older answer as a local refusal. Here the newer state
-/// is the reason for asking, so it counts as the server's.
-pub(crate) fn withheld(err: SyncError) -> SyncError {
-    match err {
-        SyncError::Repo(RepoError::RollbackDetected { .. }) => SyncError::Keying(
-            KeyingRefusal::verification(KeyingVerificationCode::Rollback, err.to_string()),
-        ),
-        other => other,
     }
 }
 

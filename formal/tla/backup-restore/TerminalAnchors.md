@@ -38,7 +38,7 @@ merges each by its kind:
 | --- | --- | --- |
 | `document_purge_checkpoints` | immutable | union; a different value for one document is refused |
 | `organization_founders` | immutable | union; a different founder is refused |
-| `trusted_user_identity_pins` | immutable | union; a different pinned identity is refused |
+| `trusted_user_identity_pins` | immutable | union; a different pinned identity is refused; how a pin was established stays as this device has it, and is `observed` for one that only the file has |
 | `principal_grant_retirements` | immutable | union of retired grants |
 | `security_incidents` | append-only | union under the retention rule below |
 | `access_manifest_checkpoints` | monotone | the higher epoch; one hash per epoch |

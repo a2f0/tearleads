@@ -64,6 +64,24 @@ export function deviceCards(window: HTMLElement): HTMLElement[] {
   ];
 }
 
+/** Opens the Devices list, which names these platforms, in any order. */
+export async function expectPlatforms(
+  install: Install,
+  platforms: readonly string[],
+): Promise<void> {
+  const window = await openDevices(install);
+  await waitFor(() => {
+    // A device that does not say what it is shows its ID there.
+    const listed = deviceCards(window).map(
+      (card) =>
+        card
+          .querySelector(".identity-manager-device-meta")
+          ?.textContent?.split(" · ")[0],
+    );
+    expect(listed.sort()).toEqual([...platforms].sort());
+  }, TIMEOUT);
+}
+
 /** Removes the account's one other device. */
 export async function removeOtherDevice(install: Install): Promise<void> {
   const window = await openDevices(install);
@@ -122,6 +140,30 @@ export async function expectNotes(
   for (const title of titles) {
     await within(table).findByRole("button", { name: title }, TIMEOUT);
   }
+}
+
+/**
+ * The folder that the note was written in is not the account's own, which this
+ * install did not know. The page asks before it sends the note there.
+ */
+export async function sendToAccountFolder(install: Install, title: string) {
+  await expectNotes(install, [title]);
+  const explorer = install.pane.querySelector<HTMLElement>(".explorer");
+  if (!explorer) throw new Error("Expected Explorer.");
+  const table = within(explorer).getByRole("table");
+  await interact(() => {
+    fireEvent.click(within(table).getByRole("button", { name: title }));
+  });
+  const send = { name: "Send to new location" };
+  const banner = await within(install.pane).findByRole("button", send, TIMEOUT);
+  await interact(() => {
+    fireEvent.click(banner);
+  });
+  const dialog = await within(install.pane).findByRole("dialog");
+  await interact(() => {
+    fireEvent.click(within(dialog).getByRole("button", send));
+  });
+  await waitForLifecycleQuiet();
 }
 
 /** Goes through the first launch, and returns the account's recovery phrase. */
@@ -193,10 +235,14 @@ export async function openPairing(install: Install): Promise<void> {
   });
 }
 
-/** Has `approver` add the install that shows its pairing code, which then finishes. */
+/**
+ * Has `approver` add the install that shows its pairing code, which then finishes.
+ * `beforeApproval` runs while the page asks for the approval.
+ */
 export async function approvePairing(
   install: Install,
   approver: Install,
+  beforeApproval?: () => Promise<void>,
 ): Promise<void> {
   const code = await screen.findByLabelText<HTMLInputElement>(
     "This device's pairing code",
@@ -208,6 +254,7 @@ export async function approvePairing(
     target: { value: code.value },
   });
   await clickOnScreen("Continue");
+  await beforeApproval?.();
   await clickOnScreen("Approve Device");
   await clickOnScreen("Pair with this account");
   await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
@@ -217,13 +264,14 @@ export async function approvePairing(
 export async function pairInstall(
   install: Install,
   approver: Install,
+  beforeApproval?: () => Promise<void>,
 ): Promise<void> {
   fireEvent.click(
     await within(install.pane).findByRole("button", {
       name: "Pair this device",
     }),
   );
-  await approvePairing(install, approver);
+  await approvePairing(install, approver, beforeApproval);
   await clickOnScreen("Done");
   await waitForLifecycleQuiet();
 }
