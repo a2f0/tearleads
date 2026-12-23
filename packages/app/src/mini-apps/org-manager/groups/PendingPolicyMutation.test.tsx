@@ -117,13 +117,14 @@ async function fixture() {
   const ui = (
     organizationId = "org-a",
     refreshSignal: string | null = null,
+    mutating = false,
   ) => (
     <OrgManagerContext.Provider value={value}>
       <PendingPolicyMutation
         organizationId={organizationId}
         groups={[]}
         refreshSignal={refreshSignal}
-        mutating={false}
+        mutating={mutating}
         onResolved={resolved}
       />
     </OrgManagerContext.Provider>
@@ -166,6 +167,18 @@ test("Org Manager exposes a saved change and retries it without abandoning it", 
   expect(f.abandon).not.toHaveBeenCalled();
   expect(f.resolved).toHaveBeenCalledTimes(1);
 }, 15_000);
+
+test("a change that is under way is not shown as a saved one", async () => {
+  const f = await fixture();
+  const view = render(f.ui("org-a", null, true));
+  await waitFor(() => expect(f.read).toHaveBeenCalled());
+  await act(async () => {});
+  const saved = { name: "Saved access change" };
+  expect(view.queryByRole("region", saved)).toBeNull();
+  // It ended without an answer.
+  view.rerender(f.ui("org-a", null, false));
+  expect(await view.findByRole("region", saved)).toBeTruthy();
+});
 
 test("an unreadable saved request offers an explicit discard action", async () => {
   const f = await fixture();

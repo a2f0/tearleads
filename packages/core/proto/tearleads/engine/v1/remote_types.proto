@@ -206,7 +206,7 @@ message RemoteOrgWorkflowRequest {
   bool clear_profile_document_id = 48;
   optional bool required = 49;
   // `loadPolicyHistory`, `loadPolicyHistoryPage`, `importVerifiedUser`,
-  // `verifyRosterRecipient`.
+  // `verifyRosterRecipient`; the signers also with `policyJournalRecover`.
   optional string principal_type = 50 [(tearleads.core.v1.require_well_formed) = true];
   optional string principal_id = 51 [(tearleads.core.v1.require_well_formed) = true];
   optional string pinned_state_hash = 52 [(tearleads.core.v1.require_well_formed) = true];

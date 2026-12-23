@@ -13,6 +13,7 @@ import { runEngineRemoteOrgWorkflow } from "../engineRemoteWorkflow";
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import { mapRematUserTargets } from "./engineOrgContainerRemat";
 import { submitEngineGroupCommit } from "./engineOrgGroupCommit";
+import { settleSavedGroupChange } from "./engineOrgMutationEnv";
 import { loadRemainingGroupPolicies } from "./engineOrgPolicyLoading";
 import { type EngineOrgSigner, policyJournalScopeOf } from "./engineOrgSigner";
 import {
@@ -49,8 +50,11 @@ interface CommitEngineGroupContainerGrantInput {
 async function loadAdminsBundle(
   input: CommitEngineGroupContainerGrantInput,
   descriptor: EngineOrgAuthorityDescriptor,
+  settledAnother: boolean,
 ): Promise<PrincipalPolicyBundleResponse> {
-  if (input.groupId === descriptor.adminGroupId) return input.groupBundle;
+  if (input.groupId === descriptor.adminGroupId && !settledAnother) {
+    return input.groupBundle;
+  }
   const adminsHeadRef = descriptor.groupHeads.find(
     (h) => h.principalId === descriptor.adminGroupId,
   );
@@ -127,6 +131,11 @@ async function submitGroupContainerGrant(
   input: CommitEngineGroupContainerGrantInput,
   scope: EnginePolicyJournalScope,
 ) {
+  const settledAnother = await settleSavedGroupChange(
+    input.client,
+    { scope, signingPublicKeyBase64: input.signer.publicKeyBase64 },
+    async () => input.signers,
+  );
   const orgBundle = await loadEnginePrincipalPolicyBundle({
     client: input.client,
     organizationId: input.organizationId,
@@ -137,12 +146,18 @@ async function submitGroupContainerGrant(
   const descriptor = parseEngineOrgAuthorityDescriptor(
     orgBundle.currentPayload.ciphertext,
   );
-  const adminsBundle = await loadAdminsBundle(input, descriptor);
+  const adminsBundle = await loadAdminsBundle(
+    input,
+    descriptor,
+    settledAnother,
+  );
   // These say who the people are whom a folder is shared with.
   await loadRemainingGroupPolicies(
     input,
     { descriptor, signers: input.signers },
-    [input.groupId, descriptor.adminGroupId],
+    settledAnother
+      ? [descriptor.adminGroupId]
+      : [input.groupId, descriptor.adminGroupId],
   );
   const targets = await resolveGrantCommitUserTargets(input, adminsBundle);
   const readModelCursor =

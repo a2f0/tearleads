@@ -74,26 +74,32 @@ compound policy requests.
 
 The [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts) runtime saves
 the complete JSON request before submitting a compound policy, group creation or
-group deletion mutation. A separate
-signature by the local actor authenticates the whole wire body, including
-ciphertext and envelopes outside individual state signatures. Its domain binds
-the API [identity trust domain](../client-sdk/trusted-user-identity.md),
-organization, actor and signing fingerprint. The local SQLite executor owns the
-journal; a captured database/session generation guards every write and dispatch.
-It requires the same signing identity after restart and does not rely on the
-ephemeral history-cache key. Sealing verifies the new journal signature against
-the actor's public key before claiming its lane, so a mismatched signing key
-pair cannot create unreadable work.
+group deletion mutation. The engine undoes what else a step has written when its
+request leaves, and [keeps this
+row](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_rotation_marker.rs),
+so it is there if the app closes before the answer arrives. If the row cannot be
+kept, the request is not sent. A separate signature by the local actor
+authenticates the whole wire body, including ciphertext and envelopes outside
+individual state signatures. Its domain binds the API [identity trust
+domain](../client-sdk/trusted-user-identity.md), organization, actor and signing
+fingerprint. The local SQLite executor owns the journal; a captured
+database/session generation guards every write and dispatch. It requires the
+same signing identity after restart and does not rely on the ephemeral
+history-cache key. Sealing verifies the new journal signature against the
+actor's public key before claiming its lane, so a mismatched signing key pair
+cannot create unreadable work.
 
 One unresolved request owns each actor/organization lane. A concurrent author
 cannot replace it. Cache resets retain authored work. The runtime resolves it
 before reading the policies for another group change, creation, deletion or
-group share. Read-only policy verification never triggers recovery or submits
-saved work. Recovery resends only the authenticated saved body and verifies the
-exact receipt artifacts. It neither reruns the original application callback
-nor invents a complete verified history from the receipt. Current
-[checkpoints](../../glossary/sync.md#checkpoint) are left to ordinary verified recovery,
-so an older receipt cannot roll them back.
+group share, and before a key rotation. It does not do so on its own when the
+app starts: the saved change waits for the next one, or for a retry in Org
+Manager. Read-only policy verification never triggers recovery or submits saved
+work. Recovery resends only the authenticated saved body and verifies the exact
+receipt artifacts. It neither reruns the original application callback nor
+invents a complete verified history from the receipt. Current
+[checkpoints](../../glossary/sync.md#checkpoint) are left to ordinary verified
+recovery, so an older receipt cannot roll them back.
 
 Calls sharing an executor and scope serialize submission, recovery and explicit
 abandonment. Recovery waits for an owned dispatch instead of sending it again.
@@ -108,39 +114,63 @@ abandonment and discard still wait for an owned dispatch.
 
 A known first-attempt refusal or cancellation before dispatch retires the
 journal. A disconnected request, an invalid acknowledgement or an expired
-lifetime leaves it pending. Once an outcome is uncertain, a later refusal,
-including 403, 409 or the coded rollback 503, cannot prove the first attempt
-rolled back and does not clear its record. Corrupt authored work is retained and
-rejected before network submission. A lifetime change also preserves a
-definitive refusal whose old scope can no longer clear the record; a fresh scope
-must recover it or explicitly abandon it.
+lifetime leaves it pending. Once an outcome is uncertain, a later refusal
+cannot prove that the first attempt rolled back: a requester who is no longer an
+administrator, for example, is refused before the server looks for the receipt.
+The [organization's signed
+history](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal_settlement.rs)
+does. Every saved change carries the organization's next signed state, which
+the server stores in the same transaction, one state for each version. After a
+refusal with 400, 402, 403, 404 or 409, or for a missing second factor or a
+suspended account, the engine reads and verifies that history:
+
+- The state of the saved change is there. The change was made, and its record
+  goes.
+- Another state has that version. The change was not made and cannot be made any
+  more. Its record goes, and a `group_change_not_made` notice tells the user.
+- No state has that version yet. The change was not made. Its record goes with
+  the same notice, and the next change takes that version.
+- The history cannot be read or verified. The record stays.
+
+Any other failure keeps the record, including 429 and the coded rollback 503. A
+rotation that nobody asked for starts again by itself, so it leaves no notice.
+One gap remains if no state has that version yet: a first request that is still
+on its way can arrive after the refusal and before the next change. The notice
+was wrong then, and Org Manager shows the change.
+
+Corrupt authored work is retained and rejected before network submission. A
+lifetime change also preserves a definitive refusal whose old scope can no
+longer clear the record; a fresh scope must recover it or explicitly abandon it.
 
 Hosts can inspect authenticated work with
 [`read_journaled_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs).
 After an explicit user or host decision, `abandon_journaled_principal_mutation`
 requires that exact inspected request and `acknowledgeUnknownOutcome: true`. It
 stops local retries without asserting rollback or undoing a remote change.
-Automatic recovery never abandons work. Changed requests, corrupt records and
-expired lifetimes cannot use this helper to erase the saved operation. The next
-mutation still reads and verifies current policies before authoring. Hosts
-should handle pending-mutation and unknown-outcome results from
+Automatic recovery never abandons work whose outcome is unknown. Changed
+requests, corrupt records and expired lifetimes cannot use this helper to erase
+the saved operation. The next mutation still reads and verifies current policies
+before authoring. Hosts should handle pending-mutation and unknown-outcome
+results from
 [`principal_policy_journal.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_journal.rs)
 and
 [`policy_journal.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs)
 across all runtime policy API variants.
 
-Org Manager inspects pending work through the organization facade. It offers a
-retry of the saved change and an explicit stop-retrying confirmation that explains
-that a remote change is not undone. Success refreshes the current organization
-view. A changed identity or organization invalidates delayed reads and actions.
-Runtime policy writes require an authenticated signing identity, a trusted API
-origin and ready local storage; missing journal custody refuses before HTTP.
-Inspection without that scope reports no inspectable work. Hosts using a relative
-API base without a browser origin must supply an absolute trusted API URL.
-Malformed or stalled preparation responses also retain the request conservatively;
-an invalid or incomplete 202 exchange is not a validated terminal rollback receipt.
-Unlisted failures, including HTTP 404 and 429, conservatively retain the request
-as uncertain; an intermediary's status alone does not prove server rollback.
+Org Manager inspects pending work through the organization facade, except while
+a change is under way, whose own record is there until the answer arrives. It
+offers a retry of the saved change and an explicit stop-retrying confirmation
+that explains that a remote change is not undone. Success refreshes the current
+organization view. A changed identity or organization invalidates delayed reads
+and actions. Runtime policy writes require an authenticated signing identity, a
+trusted API origin and ready local storage; missing journal custody refuses
+before HTTP. Inspection without that scope reports no inspectable work. Hosts
+using a relative API base without a browser origin must supply an absolute
+trusted API URL. Malformed or stalled preparation responses also retain the
+request conservatively; an invalid or incomplete 202 exchange is not a validated
+terminal rollback receipt. Unlisted failures of a first attempt, including HTTP
+404 and 429, conservatively retain the request as uncertain; an intermediary's
+status alone does not prove server rollback.
 
 Unreadable records remain blocked from submission. Inspection reports an
 [`UnreadablePrincipalMutationError`](../../../packages/client-sdk/src/data/principals/principalMutationJournalRecord.ts)
@@ -186,6 +216,8 @@ The API's tests replay [compound
 requests](../../../packages/api/src/routes/principals/policyCommitOutcome.test.ts)
 and [group creation and
 deletion](../../../packages/api/src/routes/organizations/groupOperationOutcome.test.ts)
-after later policies have committed. No test ends an SDK process in the middle of
-such a request, and none establishes that a browser's OPFS database has the row
-on disk by then.
+after later policies have committed. The engine's
+[tests](../../../packages/core/crates/tearleads-engine-wasm/src/tests_remote_org_group_unanswered.rs)
+start it again on the stored rows of a change without an answer, and send the
+change again. No test ends an SDK process in the middle of such a request, and
+none establishes that a browser's OPFS database has the row on disk by then.

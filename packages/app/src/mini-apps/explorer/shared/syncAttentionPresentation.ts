@@ -417,5 +417,11 @@ export function getLocalSyncNoticePresentation(
         title: "Deleted folders kept their old keys",
         tone: "warning",
       };
+    case "group_change_not_made":
+      return {
+        description: notice.message,
+        title: "A change of a group was not made",
+        tone: "warning",
+      };
   }
 }

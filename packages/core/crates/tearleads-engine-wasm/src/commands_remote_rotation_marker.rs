@@ -11,12 +11,20 @@
 //!   so an app that closes while `PUT /auth/device-state` is in flight reuses
 //!   the stored keys instead of enrolling a second device, while a clear `4xx`
 //!   server refusal erases those pending keys.
+//! - The signed request of a group change (`GroupCommit`), so an app that closes
+//!   before the answer arrives can send the same request again, while a clear `4xx`
+//!   server refusal takes it away.
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
+use tearleads_client::repos::principal_policy::{
+    PrincipalMutationJournalRow, claim_principal_mutation_journal,
+    clear_principal_mutation_journal, get_principal_mutation_journal,
+};
 use tearleads_client::repos::{device_enrollments as enroll_repo, org_ops};
 use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::admin::policy_journal::principal_mutation_journal_scope_id;
 use tearleads_engine::auth::unanswered_rotation::{UnansweredRotation, settle_unanswered_rotation};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
@@ -64,6 +72,12 @@ pub(crate) fn restore_org_attempt_for_replay<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// The saved group change that this tape run has kept, and the step that sends it.
+pub(crate) struct KeptGroupChange {
+    row: PrincipalMutationJournalRow,
+    step_index: usize,
+}
+
 /// Pre-workflow snapshots held on [`crate::remote_tape::TapeRun`] so tape
 /// replays observe the exact pre-workflow SQLite rows and refused pre-commits
 /// can be cleaned up cleanly.
@@ -71,6 +85,7 @@ pub(crate) fn restore_org_attempt_for_replay<S: StoragePort + ?Sized>(
 pub(crate) struct TapePrecommitReplay {
     pub(crate) org_attempt: Option<Box<OrgAttemptReplayState>>,
     pub(crate) device_enrollment: Option<Box<enroll_precommit::DeviceEnrollmentReplayState>>,
+    group_change: Option<Box<KeptGroupChange>>,
     /// Whether the run found that the device that was stored here is removed.
     pub(crate) found_removal: bool,
 }
@@ -96,17 +111,27 @@ pub(crate) fn restore_precommit_for_replay<S: StoragePort + ?Sized>(
     if let Some(enrollment) = replay.device_enrollment.as_deref() {
         enroll_precommit::restore_enrollment_for_replay(tx, enrollment, replay.found_removal)?;
     }
+    if let Some(kept) = replay.group_change.as_deref() {
+        let _ = clear_principal_mutation_journal(tx, &kept.row)?;
+    }
     Ok(())
 }
 
-/// Cleans up pre-committed candidate keys when a workflow ends without
-/// succeeding and every mutating commit step received a clear `4xx` refusal.
-/// A removal that the workflow found stays.
+/// Cleans up pre-committed candidate keys, or a kept group change, when a workflow
+/// ends without succeeding and every mutating commit step received a clear `4xx`
+/// refusal. A removal that the workflow found stays.
 pub(crate) fn cleanup_refused_precommit<S: StoragePort + ?Sized>(
     storage: &mut S,
     replay: &TapePrecommitReplay,
     completed: &[RecordedHttpStep],
 ) -> Result<bool, SyncError> {
+    if let Some(kept) = replay.group_change.as_deref() {
+        let is_refused = completed.len() > kept.step_index
+            && !completed
+                .iter()
+                .any(RecordedHttpStep::server_may_have_committed);
+        return Ok(is_refused && clear_principal_mutation_journal(storage, &kept.row)?);
+    }
     let Some(enrollment) = replay.device_enrollment.as_deref() else {
         return Ok(false);
     };
@@ -138,6 +163,7 @@ pub(crate) enum YieldPrecommit {
     },
     OrgProvisioningAttempt(Box<org_ops::OrganizationProvisioningAttempt>),
     PendingDeviceEnrollment(Box<enroll_precommit::PendingDeviceEnrollmentPrecommit>),
+    GroupChange(Box<PrincipalMutationJournalRow>),
 }
 
 fn is_org_create_request(request: &HttpRequest) -> bool {
@@ -229,12 +255,17 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
             .map(|pre| YieldPrecommit::PendingDeviceEnrollment(Box::new(pre)))),
             _ => Ok(None),
         },
-        RemoteTapeSpec::OrgWorkflow(org) => {
-            let OrgWorkflowSpec::ProvisionOrganization { user_id, .. } = &**org else {
-                return Ok(None);
-            };
-            read_org_provisioning_attempt(storage, user_id, request)
-        }
+        RemoteTapeSpec::OrgWorkflow(org) => match &**org {
+            OrgWorkflowSpec::ProvisionOrganization { user_id, .. } => {
+                read_org_provisioning_attempt(storage, user_id, request)
+            }
+            OrgWorkflowSpec::GroupCommit(change) if is_mutating_http_request(request) => {
+                let scope_id = principal_mutation_journal_scope_id(&change.scope)?;
+                let row = get_principal_mutation_journal(storage, &scope_id)?;
+                Ok(row.map(|row| YieldPrecommit::GroupChange(Box::new(row))))
+            }
+            _ => Ok(None),
+        },
         _ => Ok(None),
     }
 }
@@ -287,6 +318,20 @@ pub(crate) fn keep_yield_precommit<S: StoragePort + ?Sized>(
                 now_iso,
                 &mut replay.device_enrollment,
             )
+        }
+        YieldPrecommit::GroupChange(row) => {
+            run_in_commit_savepoint(storage, |tx| {
+                // An attempt that was refused may have been authored again.
+                if let Some(kept) = replay.group_change.as_deref() {
+                    let _ = clear_principal_mutation_journal(tx, &kept.row)?;
+                }
+                Ok(claim_principal_mutation_journal(tx, row)?)
+            })?;
+            replay.group_change = Some(Box::new(KeptGroupChange {
+                row: (**row).clone(),
+                step_index,
+            }));
+            Ok(())
         }
     }
 }

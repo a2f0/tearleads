@@ -16,7 +16,6 @@ use tearleads_engine::sync::mutations::{
 
 use super::super::names::{cached_group, metadata_folder};
 use super::super::*;
-use crate::commands_remote_org_groups::request_of;
 use crate::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::tests_query_ops::exec_sql;
 
@@ -155,7 +154,7 @@ impl Office {
                 signed_at: NOW_ISO,
             },
         );
-        let request = request_of(&commit.unwrap().mutation).clone();
+        let request = commit.unwrap().mutation.request().clone();
         let directory = compute_authored_policy_head(&request["organizationPolicy"]);
         self.directory_hash = directory.unwrap().state_hash;
         let devices = [Some(host), self.follows.then_some(&self.groups.host)];

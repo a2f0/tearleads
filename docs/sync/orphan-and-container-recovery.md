@@ -36,7 +36,9 @@ scoped to the active [organization](../glossary/principals.md#organization):
 - **Local sync notices**: device-local `local_sync_notices` rows record
   automatic actions that leave no queued write behind (such as reverting a
   queued container move that hit `path_too_deep` or
-  `carried_rekey_limit_reached`) until dismissed.
+  `carried_rekey_limit_reached`) until dismissed. A [saved group
+  change](../developer/principals/principal-policy-outcomes.md#durable-principal-requests)
+  that turned out not to have been made leaves one as well.
 - **Folders that a key change left out**: when a group gets a new key and the
   server says that a folder shared with it was deleted, `folders_left_out`
   remembers that folder. One notice per organization names them until it is

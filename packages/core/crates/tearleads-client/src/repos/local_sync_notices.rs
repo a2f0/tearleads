@@ -18,7 +18,8 @@ const MAX_NAME_CHARS_IN_NOTICE: usize = 60;
 pub struct LocalSyncNoticeRecord {
     /// Notice id.
     pub id: String,
-    /// Notice kind (`container_move_reverted` or `folders_left_out`).
+    /// Notice kind (`container_move_reverted`, `folders_left_out` or
+    /// `group_change_not_made`).
     pub kind: String,
     /// Optional organization id attribution.
     pub organization_id: Option<String>,

@@ -33,7 +33,9 @@ use crate::commands_remote_org_admission::{
 use crate::commands_remote_org_groups_parse::GroupCommitSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
 #[cfg(test)]
-use crate::commands_remote_org_parse::parse_extended_org_workflow_spec;
+use crate::commands_remote_org_parse::{
+    parse_extended_org_workflow_spec, parse_policy_signers_array,
+};
 #[cfg(test)]
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 #[cfg(test)]
@@ -53,6 +55,8 @@ pub(crate) enum OrgWorkflowSpec {
         scope: PrincipalMutationJournalScope,
         signing_public_key: Vec<u8>,
         read_model_cursor: Option<String>,
+        /// Who may have signed the organization's history, which settles a refused change.
+        signers: Vec<PrincipalPolicySignerKey>,
     },
     ProvisionOrganization {
         user_id: String,
@@ -196,6 +200,12 @@ pub(crate) fn parse_org_workflow_spec(
             scope: parse_journal_scope(params)?,
             signing_public_key: req_b64_bytes(params, "signingPublicKeyBase64")?,
             read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
+            signers: parse_policy_signers_array(
+                params
+                    .get("signers")
+                    .and_then(Value::as_array)
+                    .map_or(&[], Vec::as_slice),
+            )?,
         }),
         other => parse_extended_org_workflow_spec(other, params),
     }

@@ -12,7 +12,6 @@ import {
 
 function ConfirmStopRetrying(props: {
   busy: boolean;
-  mutating: boolean;
   onKeep: () => void;
   onStop: () => void;
 }) {
@@ -26,10 +25,7 @@ function ConfirmStopRetrying(props: {
         <MiniAppButton disabled={props.busy} onClick={props.onKeep}>
           Keep saved request
         </MiniAppButton>
-        <MiniAppButton
-          disabled={props.busy || props.mutating}
-          onClick={props.onStop}
-        >
+        <MiniAppButton disabled={props.busy} onClick={props.onStop}>
           Stop retrying this change
         </MiniAppButton>
       </MiniAppActions>
@@ -39,7 +35,6 @@ function ConfirmStopRetrying(props: {
 
 function PendingPolicyMutationActions(props: {
   busy: boolean;
-  mutating: boolean;
   onRetry: () => void;
   onStopRetrying: () => void;
   unreadable: boolean;
@@ -47,17 +42,11 @@ function PendingPolicyMutationActions(props: {
   return (
     <MiniAppActions>
       {!props.unreadable && (
-        <MiniAppButton
-          disabled={props.busy || props.mutating}
-          onClick={props.onRetry}
-        >
+        <MiniAppButton disabled={props.busy} onClick={props.onRetry}>
           {props.busy ? "Resolving…" : "Retry saved change"}
         </MiniAppButton>
       )}
-      <MiniAppButton
-        disabled={props.busy || props.mutating}
-        onClick={props.onStopRetrying}
-      >
+      <MiniAppButton disabled={props.busy} onClick={props.onStopRetrying}>
         Stop retrying…
       </MiniAppButton>
     </MiniAppActions>
@@ -82,6 +71,8 @@ export function PendingPolicyMutation(props: {
   const group = props.groups.find(
     (group) => group.groupId === pending?.groupId,
   );
+  // A change is saved before it is sent, so one that is under way is there as well.
+  if (props.mutating) return null;
   if (!selected)
     return snapshot.error ? (
       <MiniAppStatus tone="error">{snapshot.error}</MiniAppStatus>
@@ -106,7 +97,6 @@ export function PendingPolicyMutation(props: {
       {confirming ? (
         <ConfirmStopRetrying
           busy={action.busy}
-          mutating={props.mutating}
           onKeep={() => setConfirmedRequest(null)}
           onStop={() => {
             void action.run(true);
@@ -115,7 +105,6 @@ export function PendingPolicyMutation(props: {
       ) : (
         <PendingPolicyMutationActions
           busy={action.busy}
-          mutating={props.mutating}
           onRetry={() => {
             void action.run(false);
           }}

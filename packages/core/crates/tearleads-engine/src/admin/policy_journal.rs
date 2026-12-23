@@ -72,6 +72,16 @@ pub enum AuthoredPrincipalMutation {
 }
 
 impl AuthoredPrincipalMutation {
+    /// The signed request that this submits.
+    #[must_use]
+    pub const fn request(&self) -> &Value {
+        match self {
+            Self::Compound { request, .. }
+            | Self::GroupCreate { request, .. }
+            | Self::GroupDelete { request, .. } => request,
+        }
+    }
+
     /// Serializes to wire journal tuple `{ kind, groupId, request }`.
     #[must_use]
     pub fn to_json(&self) -> Value {
@@ -228,7 +238,9 @@ where
 
 /// Replays an existing pending mutation from `principal_mutation_journal` using
 /// ONLY the authenticated saved bytes. Never clears the journal on any refusal
-/// during recovery; clears ONLY on verified 200 receipt.
+/// during recovery; clears ONLY on verified 200 receipt. A refusal does not say
+/// whether an earlier request was committed, and
+/// [`settle_refused_change`](super::policy_journal_settlement::settle_refused_change) does.
 ///
 /// # Errors
 /// Returns [`SyncError`] if storage read or signature authentication fails.
@@ -433,7 +445,7 @@ fn dispatch_mutation_http<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     }
 }
 
-fn is_known_initial_refusal(err: &SyncError) -> bool {
+pub(super) fn is_known_initial_refusal(err: &SyncError) -> bool {
     match err {
         #[cfg(feature = "billing")]
         SyncError::PaymentRequired { .. } => true,
