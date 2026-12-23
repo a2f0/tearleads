@@ -2,10 +2,8 @@ import type { EngineClient } from "@tearleads/client-sdk";
 import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
 import type { EngineDeviceEnrollmentSummary } from "@tearleads/core/engine-wasm";
 import { useEffect, useState } from "react";
+import { startRetriedEngineRead } from "./retriedEngineRead";
 import { subscribeEngineSliceUpdates } from "./useEngineSlice";
-
-const FIRST_READ_RETRY_MS = 250;
-const MAX_READ_RETRY_MS = 8_000;
 
 export interface EngineDeviceEnrollmentState {
   readonly enrollment: EngineDeviceEnrollmentSummary | null;
@@ -64,56 +62,37 @@ export function useEngineDeviceEnrollment(input: {
     if (!active || !engineClient || !apiOrigin || !userId || !scopeKey) {
       return undefined;
     }
-    let cancelled = false;
-    let requestTag = 0;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let retryDelayMs = FIRST_READ_RETRY_MS;
-
-    const load = () => {
-      const tag = ++requestTag;
-      clearTimeout(retryTimer);
-      void engineClient
-        .dispatch({
+    // A read that fails says nothing about the device. Taken for an install
+    // without one, a removed device would sign with the root key of the page.
+    const { readAgain, stop } = startRetriedEngineRead({
+      engineClient,
+      onAnswer: (res) => {
+        const next = res.kind === "deviceEnrollment" ? res.enrollment : null;
+        setScoped((prev) =>
+          prev.scopeKey === scopeKey &&
+          prev.loaded &&
+          enrollmentEqual(prev.enrollment, next)
+            ? prev
+            : { enrollment: next, loaded: true, scopeKey },
+        );
+      },
+      read: () =>
+        engineClient.dispatch({
           identityTrustDomain: apiOrigin,
           method: "getDeviceEnrollment",
           userId,
-        })
-        .then((res) => {
-          if (cancelled || tag !== requestTag) return;
-          retryDelayMs = FIRST_READ_RETRY_MS;
-          const next = res.kind === "deviceEnrollment" ? res.enrollment : null;
-          setScoped((prev) =>
-            prev.scopeKey === scopeKey &&
-            prev.loaded &&
-            enrollmentEqual(prev.enrollment, next)
-              ? prev
-              : { enrollment: next, loaded: true, scopeKey },
-          );
-        })
-        .catch(() => {
-          if (cancelled || tag !== requestTag) return;
-          // This says nothing about the device. Taken for an install without
-          // one, a removed device would sign with the root key of the page.
-          retryTimer = setTimeout(load, retryDelayMs);
-          retryDelayMs = Math.min(retryDelayMs * 2, MAX_READ_RETRY_MS);
-        });
-    };
-
-    load();
+        }),
+    });
     const unsubscribe = subscribeEngineSliceUpdates(
       engineClient,
       "runtime",
-      load,
+      readAgain,
     );
-    const unsubscribeRestart = engineClient.onEngineRestart?.(() => {
-      retryDelayMs = FIRST_READ_RETRY_MS;
-      load();
-    });
     return () => {
-      cancelled = true;
-      clearTimeout(retryTimer);
+      stop();
       unsubscribe();
-      unsubscribeRestart?.();
+      // What changes from now on goes unread, so the next reads start anew.
+      setScoped(EMPTY_SCOPED_STATE);
     };
   }, [active, apiOrigin, engineClient, scopeKey, userId]);
 

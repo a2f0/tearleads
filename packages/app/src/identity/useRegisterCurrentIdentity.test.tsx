@@ -13,11 +13,30 @@ import * as engineAuthActions from "@tearleads/client-sdk/engine-workflows";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import { useIdentityManagerIdentityMutations } from "../mini-apps/identity-manager/actions/useIdentityManagerIdentityMutations";
 import { useIdentity } from "../providers/identity/IdentityProvider";
+import { DEVICE_UNKNOWN_MESSAGE } from "./autoAuthentication";
 import { useRegisterCurrentIdentity } from "./useRegisterCurrentIdentity";
 
 afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-test.each([
+interface RecoveryCase {
+  readonly bound: boolean;
+  readonly loginSucceeds: boolean;
+  /** Its login finds that this install has no device keys for the account. */
+  readonly lacksDeviceKeys?: boolean;
+  readonly offline: boolean;
+  readonly replaceDuringLogin: boolean;
+  readonly replaceIdentity: boolean;
+}
+
+test.each<RecoveryCase>([
+  {
+    bound: true,
+    lacksDeviceKeys: true,
+    replaceIdentity: false,
+    loginSucceeds: false,
+    replaceDuringLogin: false,
+    offline: false,
+  },
   {
     bound: false,
     replaceIdentity: false,
@@ -92,6 +111,7 @@ test.each([
   "registration recovery handles %j",
   async ({
     bound,
+    lacksDeviceKeys = false,
     replaceIdentity,
     loginSucceeds,
     replaceDuringLogin,
@@ -145,6 +165,9 @@ test.each([
         "loginViaEngine",
       ).mockImplementation(async () => {
         if (offline) sdk.network.setOnline(false);
+        if (lacksDeviceKeys) {
+          sdk.session.setContext({ signInRefusal: "device_unknown" });
+        }
         if (replaceDuringLogin) {
           await view.result.current.identity.generateKey();
         }
@@ -167,6 +190,7 @@ test.each([
             view.result.current.registration.registerCurrentIdentity();
           if (
             bound &&
+            !lacksDeviceKeys &&
             !replaceIdentity &&
             !replaceDuringLogin &&
             !loginSucceeds
@@ -192,9 +216,14 @@ test.each([
           expect(view.result.current.mutations.identityError).toContain(
             !bound
               ? "Could not register key."
-              : offline
-                ? "no network connection"
-                : "clear local app data",
+              : lacksDeviceKeys
+                ? DEVICE_UNKNOWN_MESSAGE
+                : offline
+                  ? "no network connection"
+                  : "clear local app data",
+          );
+          expect(view.result.current.mutations.addDeviceLabel).toBe(
+            lacksDeviceKeys ? "Add This Device" : null,
           );
           if (offline)
             expect(view.result.current.mutations.identityError).not.toContain(

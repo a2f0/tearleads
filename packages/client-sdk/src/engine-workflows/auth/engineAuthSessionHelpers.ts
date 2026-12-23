@@ -11,6 +11,7 @@ import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { SessionTwoFactorCode } from "../../client";
 import { sessionRootsContext } from "../../client/session/sessionRootAuthority";
+import type { SessionSignInRefusal } from "../../client/session/sessionTypes";
 import {
   createDocumentSignerDeviceId,
   DOCUMENTS_APP_KIND,
@@ -322,7 +323,7 @@ export function clearEngineSessionAuth(
   session: Tearleads["session"],
   options: {
     readonly preservePendingInitialSignIn?: boolean | undefined;
-    readonly signInRefusal?: "device_removed" | null | undefined;
+    readonly signInRefusal?: SessionSignInRefusal | undefined;
   } = {},
 ): void {
   const signInRefusal = options.signInRefusal ?? null;
