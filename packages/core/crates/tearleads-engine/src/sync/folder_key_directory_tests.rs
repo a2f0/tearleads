@@ -196,6 +196,22 @@ fn a_directory_without_news_costs_no_request() {
     }
 }
 
+/// The page has read Erin's devices since the lane has asked for them.
+#[test]
+fn a_key_that_this_device_has_verified_is_not_asked_for() {
+    let erin = Rc::new(erin());
+    for write in EVERY_WRITE {
+        let (mut shared, mut lane) = naming(&erin, 2);
+        let newest = read_on_the_page(&erin, true, &mut shared.case.world.db);
+        lane.register_synced_user_chain(&erin.root_sign_pk, &newest)
+            .unwrap();
+        let newer = |server: Server| server.introducing_with_a_newer_key(&erin);
+        let (sent, label) = write_to(&mut shared, lane, (write, 1), newer);
+        assert_asked(&sent, &label, (0, 1));
+        assert_eq!(opened_by(&erin, &sent), [0, 1], "{label}");
+    }
+}
+
 /// The server names a newer key and then says that there is no such user. Nobody has to wait
 /// for an answer to that, and it is recorded: this device has verified Erin's devices before.
 #[test]

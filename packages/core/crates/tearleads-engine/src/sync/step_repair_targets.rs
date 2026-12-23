@@ -176,10 +176,8 @@ impl RepairDocumentAncestorsStep {
     ) -> Result<(), SyncError> {
         let projection = self.result.as_ref().unwrap_or(&Value::Null);
         let paths = linked_paths(projection);
-        let people = self.people_to_ask(deps, paths)?;
-        if !people.is_empty() {
-            let then = RepairPhase::FindTargets { refetched };
-            self.read_next_person(deps, people.into_iter(), then);
+        if let Some(person) = self.person_to_ask(deps, paths)? {
+            self.ask(deps, person, RepairPhase::FindTargets { refetched });
             return Ok(());
         }
         let groups = deps.exec.group_policies();

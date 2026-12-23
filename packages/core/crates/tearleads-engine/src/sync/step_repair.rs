@@ -11,14 +11,14 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::ContainerRotationPlan;
-use super::people_with_newer_keys::{AskingTime, PersonToRead, Question};
+use super::people_with_newer_keys::{Question, SpentOnKeys};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_projection_checkpoints::document_projection_is_current;
 use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
-use super::step_repair_people::{Level, NeededBy, read_target};
+use super::step_repair_people::{Level, NeededBy, PeopleForAKey, read_target};
 use super::step_repair_targets::{RepairStepError, has_outdated_folders};
 use super::verified_read::RollbackCheck;
 
@@ -68,7 +68,7 @@ pub(super) enum CarriedReads {
     Signers(DeferredSignerRefreshStep),
     /// The people that they are shared with. The folders are verified by then, so they
     /// say which devices are whose.
-    People(RecipientRefreshStep),
+    People(PeopleForAKey),
 }
 
 pub(super) enum RepairPhase {
@@ -89,11 +89,10 @@ pub(super) enum RepairPhase {
         refresh: RecipientRefreshStep,
         then: Box<RepairPhase>,
     },
-    /// These people may have newer keys. Nothing depends on that.
-    ReadPeople {
+    /// Somebody may have a newer key. Nothing depends on that.
+    AskPerson {
         question: Question,
         refresh: RecipientRefreshStep,
-        others: std::vec::IntoIter<PersonToRead>,
         then: Box<RepairPhase>,
     },
     NextTarget,
@@ -117,7 +116,7 @@ pub(super) enum RepairPhase {
         target: Box<TargetRepairState>,
         level: Level,
         stale_proj: Value,
-        refresh: RecipientRefreshStep,
+        people: PeopleForAKey,
     },
     AwaitRekeyPost(Box<RekeyContext>),
     AwaitCarriedDescendantProjections {
@@ -168,9 +167,11 @@ pub(super) struct RepairDocumentAncestorsStep {
     /// Folders that got a key, or could not be given one for people who have a newer one.
     /// They get no further one for people.
     pub(super) tried: StringSet,
-    /// Whom this repair has asked for their devices, and since when it does.
-    pub(super) asked: StringSet,
-    pub(super) asking: AskingTime,
+    /// What the write has sent so far, in this repair and in others.
+    pub(super) spent: SpentOnKeys,
+    /// Whether this is a change of the page, which may only send so many requests. A key that it
+    /// does not depend on waits if that takes too many.
+    pub(super) keys_can_wait: bool,
     /// Why the last of these folders could not be given one, or what this device refused when
     /// it asked for somebody's devices.
     pub(super) refusal: Option<SyncError>,
@@ -222,8 +223,8 @@ impl RepairDocumentAncestorsStep {
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
             tried: StringSet::new(),
-            asked: StringSet::new(),
-            asking: AskingTime::default(),
+            spent: SpentOnKeys::default(),
+            keys_can_wait: false,
             refusal: None,
             phase,
         }
@@ -254,6 +255,9 @@ impl RepairDocumentAncestorsStep {
             self.rollback.settle();
         }
         self.rollback.pause(deps.exec.trust_commit_epoch());
+        if matches!(progress, Ok(SyncStepProgress::NeedHttp(_))) {
+            self.spent = self.spent.after_request();
+        }
         progress
     }
 
@@ -298,12 +302,11 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::RefreshGroups { refresh, then } => {
                 self.step_refresh_groups(deps, refresh, then, incoming)?
             }
-            RepairPhase::ReadPeople {
+            RepairPhase::AskPerson {
                 question,
                 refresh,
-                others,
                 then,
-            } => self.step_read_people(deps, question, refresh, others, *then, incoming)?,
+            } => self.step_ask_person(deps, question, refresh, *then, incoming)?,
             RepairPhase::NextTarget => return Ok(self.enter_next_target(deps)?),
             RepairPhase::FetchTargetContainer {
                 container_id,
@@ -332,10 +335,8 @@ impl RepairDocumentAncestorsStep {
                 target,
                 level,
                 stale_proj,
-                refresh,
-            } => {
-                self.step_refresh_recipients(deps, target, level, stale_proj, refresh, incoming)?
-            }
+                people,
+            } => self.step_refresh_recipients(deps, target, level, stale_proj, people, incoming)?,
             other => return self.step_post_rekey_phase(other, deps, incoming, warmed_users),
         };
         Ok(request.map(SyncStepProgress::NeedHttp))
@@ -402,7 +403,8 @@ impl RepairDocumentAncestorsStep {
                 .map(|result| Some(SyncStepProgress::Done(result)))
                 .ok_or_else(|| SyncError::protocol("repair ended without a projection"));
         };
-        if self.visited_targets.insert(cid.clone()) {
+        let has_requests = matches!(needed_by, NeededBy::TheWrite) || self.left_for_people(1) > 0;
+        if has_requests && self.visited_targets.insert(cid.clone()) {
             self.phase = read_target(cid, needed_by);
         }
         Ok(None)

@@ -10,7 +10,7 @@ use crate::sync_container_test_helpers::SplitMixRng;
 
 use super::fixture::{DOCUMENT, ROOT, SUB, served_in};
 use super::people_fixture::{
-    DOCUMENT_READ, EVERY_WRITE, FOLDER_READ, REKEY_ROOT, REKEY_SUB, Shared, Write,
+    DOCUMENT_READ, EVERY_WRITE, FOLDER_READ, REKEY_ROOT, REKEY_SUB, Shared, Write, strangers,
 };
 use super::repair_tests::{create_the_note, sync_the_note};
 use super::server_fixture::Server;

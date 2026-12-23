@@ -20,7 +20,7 @@ use super::super::fixture::last_kek;
 use super::super::new_device_tests::share_at;
 use super::super::server_fixture::{Lane, Sent};
 use super::race::ports_of;
-use super::{FOLDER_READ, NOW, REKEY_SUB, SUB, Server, Shared, create_the_note};
+use super::{FOLDER_READ, NOW, REKEY_SUB, SUB, Server, Shared, create_the_note, strangers};
 use crate::sync::step_recipient_refresh_user_tests::{
     newest_target_of, read_on_the_page, target_of,
 };
@@ -95,6 +95,27 @@ fn the_removed_device_opens_nothing_that_is_written_after_a_share() {
         let now = named_in_sub(&server, "carol");
         assert_eq!(now, [json!(after), newest], "{label}");
     }
+}
+
+/// Whoever shares a folder waits for its new key, and nobody can make that without knowing
+/// everybody in it, however many those are.
+#[test]
+fn a_share_reads_all_people_for_the_new_key() {
+    let mut shared = Shared::below();
+    let strangers = strangers(9);
+    for person in &strangers {
+        shared.share_sub(&target_of(person), "read");
+    }
+    let server = Server::of(&[&shared.root, &shared.sub], None);
+    let server = strangers.iter().fold(server, Server::introducing);
+    let exec = shared.lane_for(&shared.case.world.alice);
+    let (held, carol) = (shared.sub.clone(), shared.carol.target.clone());
+    let sent = shared
+        .case
+        .run(exec, &server, |l| share(l, &held, &carol, "write"));
+    assert!(sent.result.is_ok(), "{:?}: {:?}", sent.steps(), sent.result);
+    assert_eq!(sent.rekeys(), [REKEY_SUB], "{:?}", sent.steps());
+    assert_eq!(named_in_sub(&server, "carol")[0], "write");
 }
 
 /// Nothing is hidden if the folder names the key that is shared with, or none of the user.

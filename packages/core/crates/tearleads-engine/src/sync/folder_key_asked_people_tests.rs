@@ -18,7 +18,11 @@ use crate::sync_device_chain_tests::{
 
 use super::super::server_fixture::Sent;
 use super::directory::{assert_asked, erin, having_met, opened_by, read_the_directory};
-use super::{EVERY_WRITE, Server, Shared, Write};
+use super::race::ports_of;
+use super::{EVERY_WRITE, NOW, Server, Shared, Write};
+
+#[path = "folder_key_due_key_tests.rs"]
+mod due_key;
 
 const TEN_MINUTES: u64 = 10 * 60 * 1_000;
 
@@ -102,7 +106,7 @@ fn each_connection_asks_once() {
             };
             let removed_while_offline: Event<'_> = &|lane| {
                 server.devices_are_removed();
-                lane.follow_announcements(Some(connected("org-1", 2)).filter(|_| is_confirmed));
+                lane.follow_announcements(is_confirmed.then(|| connected("org-1", 2)));
             };
             let events = [connect, later, removed_while_offline];
             let (sent, label) = write_after((&mut shared, lane), &server, write, &events);
@@ -115,14 +119,24 @@ fn each_connection_asks_once() {
 fn questions_for_two_writes(
     erin: &Rc<DeviceChainFixture>,
     write: Write,
-    connections: [Option<AnnouncedOrganization>; 2],
+    connections: &[Option<AnnouncedOrganization>; 2],
     passed_ms: u64,
     ready: impl FnOnce(Server) -> Server,
 ) -> usize {
-    let (mut shared, lane) = shared_with(&[erin]);
+    questions_from(shared_with(&[erin]), write, connections, passed_ms, ready)
+}
+
+/// How often this lane asks somebody for two writes that are this far apart.
+fn questions_from(
+    (mut shared, lane): (Shared, DefaultSyncLaneExecutor),
+    write: Write,
+    connections: &[Option<AnnouncedOrganization>; 2],
+    passed_ms: u64,
+    ready: impl FnOnce(Server) -> Server,
+) -> usize {
     let server = ready(server_for(&mut shared));
     let start = server.now_ms.get();
-    let [first, second] = &connections;
+    let [first, second] = connections;
     let connect: Event<'_> = &|lane| lane.follow_announcements(first.clone());
     let later: Event<'_> = &|lane| {
         server.now_ms.set(start + passed_ms);
@@ -142,7 +156,7 @@ fn an_answer_counts_for_ten_minutes_where_nothing_is_announced() {
             for (passed_ms, questions) in [(TEN_MINUTES - 1, 1), (TEN_MINUTES, 2)] {
                 let connections = [connection.clone(), connection.clone()];
                 let same = |server: Server| server.introducing(&erin);
-                let asked = questions_for_two_writes(&erin, write, connections, passed_ms, same);
+                let asked = questions_for_two_writes(&erin, write, &connections, passed_ms, same);
                 let label = format!("{write:?}, {connection:?}, {passed_ms}");
                 assert_eq!(asked, questions, "{label}");
             }
@@ -162,7 +176,8 @@ fn a_failed_question_counts_for_ten_minutes_or_until_the_next_connection() {
             {
                 let connections = [Some(connected("org-1", 1)), Some(connected("org-1", next))];
                 let failing = |server: Server| server.failing_for_others(status);
-                let asked = questions_for_two_writes(&erin, write, connections, passed_ms, failing);
+                let asked =
+                    questions_for_two_writes(&erin, write, &connections, passed_ms, failing);
                 let label = format!("{write:?}, {status}, {next}, {passed_ms}");
                 assert_eq!(asked, questions, "{label}");
             }
@@ -302,4 +317,66 @@ fn a_private_folder_costs_no_question() {
         let (sent, label) = write_after((&mut shared, lane), &server, write, &[connect]);
         assert_asked(&sent, &label, (0, 0));
     }
+}
+
+/// `SUB` is shared with these people too, and nobody has read their devices.
+fn add_unread<'p>(shared: &mut Shared, people: impl IntoIterator<Item = &'p DeviceChainFixture>) {
+    for person in people {
+        shared.share_sub(&target_of(person), "read");
+    }
+}
+
+/// If the server says that there is no such user, nobody has verified any devices.
+#[test]
+fn a_stranger_whom_the_server_does_not_know_is_asked_for_again_after_ten_minutes() {
+    let erin = erin();
+    for write in EVERY_WRITE {
+        for (passed_ms, questions) in [(TEN_MINUTES - 1, 1), (TEN_MINUTES, 2)] {
+            let (mut shared, lane) = shared_with(&[]);
+            add_unread(&mut shared, [&erin]);
+            let connections = [1, 1].map(|number| Some(connected("org-1", number)));
+            let nobody = Server::knowing_nobody;
+            let asked = questions_from((shared, lane), write, &connections, passed_ms, nobody);
+            assert_eq!(asked, questions, "{write:?}, {passed_ms}");
+        }
+    }
+}
+
+/// `SUB` is shared with 20 people more. The server says nothing of them, and at once.
+fn shared_with_a_crowd() -> (Shared, DefaultSyncLaneExecutor, Server) {
+    let (mut shared, lane) = shared_with(&[]);
+    shared.sub = shared.shared_with_a_crowd(&shared.sub, 20);
+    let server = server_for(&mut shared).failing_for_others(422);
+    (shared, lane, server)
+}
+
+/// A change of the page may take 64 requests in all, and has to go through however many
+/// people the folder names.
+#[test]
+fn a_write_asks_sixteen_people_and_the_next_one_the_others() {
+    for write in EVERY_WRITE {
+        for (writes, questions) in [(1, 16), (2, 20), (3, 20)] {
+            let (mut shared, lane, server) = shared_with_a_crowd();
+            let connect: Event<'_> = &|lane| lane.follow_announcements(Some(connected("org-1", 1)));
+            let events = vec![connect; writes];
+            let (sent, label) = write_after((&mut shared, lane), &server, write, &events);
+            assert_asked(&sent, &format!("{writes}, {label}"), (questions, 0));
+        }
+    }
+}
+
+/// A move looks at the folder that the note is in, and at the one that it is put into.
+#[test]
+fn all_repairs_of_one_write_ask_sixteen_people() {
+    let (mut shared, lane, server) = shared_with_a_crowd();
+    let folder = shared.sub.clone();
+    let sent = shared.case.run(lane, &server, |l| {
+        (0..3).try_for_each(|_| {
+            let kept = ports_of(l).folder_for_wrapping(folder.clone(), NOW)?;
+            assert_eq!(kept, folder);
+            Ok(())
+        })
+    });
+    assert!(sent.result.is_ok(), "{:?}", sent.result);
+    assert_asked(&sent, &format!("{:?}", sent.steps()), (16, 0));
 }

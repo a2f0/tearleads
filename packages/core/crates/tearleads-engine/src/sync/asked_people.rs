@@ -16,6 +16,20 @@ const COUNTS_FOR_MS: u64 = LOOK_AFTER_CHANGE_EVERY_MS.unsigned_abs();
 /// How long one write asks before it goes on. The next write asks the others.
 const ASK_FOR_MS: u64 = 2_000;
 
+/// How many requests one write asks with.
+const MAX_QUESTIONS: usize = 16;
+
+/// How many requests a change of the page may send for keys that can wait. It may send 64 in
+/// all. A move needs six of the others, and as many again if the server has it start over.
+const MAX_REQUESTS_FOR_KEYS: usize = 50;
+
+/// How many requests a new key takes for its folder and for each one below it on the path:
+/// these are outdated by it, and are read, given a key, and read again.
+const REQUESTS_FOR_A_FOLDER: usize = 3;
+
+/// How many more it takes if the server wants keys for other folders too.
+const REQUESTS_FOR_CARRIED_FOLDERS: usize = 2;
+
 /// A question for somebody's devices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::sync) struct Question {
@@ -169,32 +183,71 @@ impl AskedPeople {
     }
 }
 
-/// Since when one write asks people.
+/// Since when one write asks people, and with how many requests.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(in crate::sync) enum AskingTime {
+enum Asking {
     #[default]
     NotStarted,
-    Since(u64),
+    Started {
+        first_ms: u64,
+        requests: usize,
+    },
 }
 
-impl AskingTime {
-    /// Whether it may ask one more person at `now_ms`.
-    pub(in crate::sync) fn is_left(self, now_ms: u64) -> bool {
-        match self {
-            Self::NotStarted => true,
-            Self::Since(first_ms) => {
+/// What one write has sent for the keys of its folders.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::sync) struct SpentOnKeys {
+    asking: Asking,
+    /// All of it, with the questions.
+    requests: usize,
+}
+
+impl SpentOnKeys {
+    /// Whether it may ask one more person at `now_ms` whom nobody knows to have a newer key.
+    pub(in crate::sync) fn may_ask(self, now_ms: u64) -> bool {
+        let may_go_on = match self.asking {
+            Asking::NotStarted => true,
+            Asking::Started { first_ms, requests } => {
                 let spent = now_ms.checked_sub(first_ms);
-                spent.is_some_and(|spent| spent < ASK_FOR_MS)
+                requests < MAX_QUESTIONS && spent.is_some_and(|spent| spent < ASK_FOR_MS)
             }
+        };
+        may_go_on && self.requests < MAX_REQUESTS_FOR_KEYS
+    }
+
+    /// How many requests a change of the page has left to read people for a key that can wait,
+    /// if that has to go to so many `folders`.
+    pub(in crate::sync) const fn left_for_people(self, folders: usize) -> usize {
+        let for_keys = REQUESTS_FOR_A_FOLDER
+            .saturating_mul(folders)
+            .saturating_add(REQUESTS_FOR_CARRIED_FOLDERS);
+        MAX_REQUESTS_FOR_KEYS
+            .saturating_sub(self.requests)
+            .saturating_sub(for_keys)
+    }
+
+    /// It asks somebody at `now_ms`, with a request that [`Self::after_request`] counts too.
+    #[must_use]
+    pub(in crate::sync) const fn after_question(self, now_ms: u64) -> Self {
+        let (first_ms, requests) = match self.asking {
+            Asking::NotStarted => (now_ms, 0),
+            Asking::Started { first_ms, requests } => (first_ms, requests),
+        };
+        Self {
+            asking: Asking::Started {
+                first_ms,
+                requests: requests + 1,
+            },
+            ..self
         }
     }
 
-    /// It asks somebody at `now_ms`.
+    /// It sends one more request.
     #[must_use]
-    pub(in crate::sync) const fn asking(self, now_ms: u64) -> Self {
-        match self {
-            Self::NotStarted => Self::Since(now_ms),
-            Self::Since(_) => self,
+    pub(in crate::sync) const fn after_request(self) -> Self {
+        Self {
+            requests: self.requests + 1,
+            ..self
         }
     }
 }

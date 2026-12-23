@@ -3,8 +3,8 @@
 use crate::sync::executor::DefaultSyncLaneExecutor;
 
 use super::{
-    ASK_FOR_MS, AnnouncedOrganization, AskedPeople, AskedPeopleEvent, AskingTime, COUNTS_FOR_MS,
-    Outcome,
+    ASK_FOR_MS, AnnouncedOrganization, AskedPeople, AskedPeopleEvent, COUNTS_FOR_MS, MAX_QUESTIONS,
+    MAX_REQUESTS_FOR_KEYS, Outcome, SpentOnKeys,
 };
 
 const T: u64 = 5_000_000;
@@ -188,16 +188,47 @@ fn a_clock_that_was_set_back_makes_an_answer_count_for_nothing() {
 
 #[test]
 fn a_write_asks_for_a_limited_time() {
-    let start = AskingTime::default();
-    assert!(start.is_left(T));
-    let asking = start.asking(T);
-    assert_eq!(asking.asking(T + 1), asking, "the first question counts");
-    for (now_ms, is_left) in [
-        (T, true),
-        (T + ASK_FOR_MS - 1, true),
-        (T + ASK_FOR_MS, false),
-        (T - 1, false),
-    ] {
-        assert_eq!(asking.is_left(now_ms), is_left, "{now_ms}");
+    let start = SpentOnKeys::default();
+    assert!(start.may_ask(T));
+    let once = start.after_question(T);
+    for spent in [once, once.after_question(T + 1)] {
+        for (now_ms, may_ask) in [
+            (T, true),
+            (T + ASK_FOR_MS - 1, true),
+            (T + ASK_FOR_MS, false),
+            (T - 1, false),
+        ] {
+            assert_eq!(spent.may_ask(now_ms), may_ask, "{spent:?}, {now_ms}");
+        }
     }
+}
+
+#[test]
+fn a_write_asks_with_a_limited_number_of_requests() {
+    let mut spent = SpentOnKeys::default();
+    for sent in 0..MAX_QUESTIONS {
+        assert!(spent.may_ask(T), "{sent}");
+        spent = spent.after_question(T);
+    }
+    // Reading somebody can take one more than there was left.
+    for spent in [spent, spent.after_question(T)] {
+        assert!(!spent.may_ask(T), "{spent:?}");
+    }
+}
+
+/// The other requests leave the questions their number, until too few are left for the write.
+#[test]
+fn what_a_write_sends_for_keys_is_limited() {
+    let mut spent = SpentOnKeys::default();
+    for sent in 0..MAX_REQUESTS_FOR_KEYS {
+        assert!(spent.may_ask(T), "{sent}");
+        for (folders, for_keys) in [(1, 5), (2, 8), (10, 32)] {
+            let left = MAX_REQUESTS_FOR_KEYS.saturating_sub(sent + for_keys);
+            assert_eq!(spent.left_for_people(folders), left, "{sent}, {folders}");
+        }
+        assert_eq!(spent.left_for_people(usize::MAX), 0);
+        spent = spent.after_request();
+    }
+    assert!(!spent.may_ask(T));
+    assert_eq!(spent.after_request().left_for_people(1), 0);
 }

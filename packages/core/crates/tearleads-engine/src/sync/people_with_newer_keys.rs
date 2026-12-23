@@ -32,7 +32,7 @@ use super::realtime::AnnouncedOrganization;
 
 #[path = "asked_people.rs"]
 mod asked_people;
-pub(super) use asked_people::{AskedPeople, AskedPeopleEvent, AskingTime, Outcome, Question};
+pub(super) use asked_people::{AskedPeople, AskedPeopleEvent, Outcome, Question, SpentOnKeys};
 
 /// The people of a folder who have a newer key than it is wrapped for, and that key's
 /// epoch.
@@ -225,6 +225,15 @@ impl DefaultSyncLaneExecutor {
 
     pub(super) fn change_asked_people(&mut self, event: AskedPeopleEvent) {
         self.asked_people = std::mem::take(&mut self.asked_people).after(event);
+    }
+
+    /// The server has answered `question`. It may have said that there is no such user.
+    pub(super) fn note_answer(&mut self, question: Question) {
+        let outcome = match self.verified_key_epoch(&question.user_id) {
+            Some(_) => Outcome::Answered,
+            None => Outcome::Failed,
+        };
+        self.change_asked_people(AskedPeopleEvent::Ended(question, outcome));
     }
 
     /// Whom to read before something is written in the folders of the verified `paths`: a

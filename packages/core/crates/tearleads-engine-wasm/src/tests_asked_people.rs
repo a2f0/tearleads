@@ -15,7 +15,9 @@ use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use crate::host_bridge::HostRng;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
-use crate::tests_child_projection_fixtures::{build_container_fixture_impl, projection_batch};
+use crate::tests_child_projection_fixtures::{
+    Reader, build_shared_container_fixture, projection_batch,
+};
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, empty_sync_ok_response, seed_synced_note,
@@ -26,6 +28,7 @@ use crate::tests_live_sync_fixtures::{
     find_http_effect,
 };
 use crate::tests_moved_note_place::nothing_listed;
+use crate::tests_remote_mutations_fixtures::build_doc_create_ack;
 use crate::tests_remote_org_removed_device::enroll_and_remove;
 use crate::tests_remote_pairing_fixtures::{MockAuthServer, RootKeys, TEST_USER_ID as BOB_ID};
 use crate::tests_session_root::pin_identity;
@@ -97,19 +100,36 @@ struct Device {
     notes_made: usize,
     /// Whether no new connection can be made.
     stays_disconnected: bool,
+    /// Whether the server takes new notes.
+    takes_new_notes: bool,
 }
 
 impl Device {
     fn new() -> Self {
+        Self::sharing_with_strangers(0)
+    }
+
+    /// The folder is shared with so many people more, of whom the server says nothing.
+    fn sharing_with_strangers(count: usize) -> Self {
         let (host, mut state, actor) = setup_authed_engine(true);
         upsert_synced_ctr(&host, &mut state, CTR_ID, None, "Shared", None);
         let bob = Bob::new();
         pin_identity(&host, &Bob::root(), IdentityPinProvenance::Observed);
+        let strangers = (0..count).map(|number| UserEncryptionTarget {
+            user_id: format!("stranger-{number}"),
+            ..bob.first.target.clone()
+        });
+        let strangers = Vec::from_iter(strangers);
+        let mut readers = vec![
+            Reader::Admin(&actor.target),
+            Reader::Admin(&bob.first.target),
+        ];
+        readers.extend(strangers.iter().map(Reader::Read));
         let (folder, note) = {
             let rng = &mut HostRng::new(&host);
-            let reader = Some(&bob.first);
+            let author = &actor.author;
             let folder =
-                build_container_fixture_impl(rng, ORG_ID, CTR_ID, None, None, &actor, reader);
+                build_shared_container_fixture(rng, ORG_ID, CTR_ID, None, None, author, &readers);
             let note = build_doc_projection_for_container(
                 rng, ORG_ID, CTR_ID, &folder, None, DOC_ID, &actor,
             );
@@ -125,6 +145,7 @@ impl Device {
             requests: Vec::new(),
             notes_made: 0,
             stays_disconnected: false,
+            takes_new_notes: false,
         };
         device.reconnect();
         seed_synced_note(&device.host, &mut device.state, NOTE, "first");
@@ -202,6 +223,7 @@ impl Device {
             "/containers/parent-lanes/query" | "/containers/documents/query" => {
                 (200, nothing_listed(&body))
             }
+            "/documents" if self.takes_new_notes => (200, build_doc_create_ack(&body)),
             path if path.starts_with("/auth/device-states/") => {
                 self.bob.server.handle("GET", path, &Value::Null)
             }
@@ -284,5 +306,26 @@ fn whatever_starts_a_write_asks_again_after_the_connection_was_lost() {
         assert_eq!(device.write(write), 0, "{write:?}: {:?}", device.requests);
         device.lose_connection();
         assert_eq!(device.write(write), 1, "{write:?}: {:?}", device.requests);
+    }
+}
+
+/// A change that the page or the queue makes may take 64 requests in all, and one that fails
+/// forgets whom it has asked. So it must not use them up for its questions.
+#[test]
+fn a_new_note_goes_out_however_many_people_are_in_the_folder() {
+    let mut device = Device::sharing_with_strangers(70);
+    device.takes_new_notes = true;
+    device.reconnect();
+    // Bob has a newer key, so each note asks for one more, whom the folder's new key needs, and
+    // goes on without that key.
+    for people in [17, 17, 17] {
+        let before = device.requests.len();
+        let _ = device.write(Write::NewNote);
+        let sent = &device.requests[before..];
+        let count = |route: &str| sent.iter().filter(|path| path.starts_with(route)).count();
+        let asked = count("/auth/device-states/") + count("/auth/user-identity/");
+        assert_eq!(asked, people, "{sent:?}");
+        let made = sent.iter().filter(|path| *path == "/documents");
+        assert_eq!(made.count(), 1, "{sent:?}");
     }
 }

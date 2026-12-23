@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_core::canonical::StringMap;
+use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
 use super::executor_peer_warmup::record_refusal;
@@ -44,6 +45,38 @@ pub(super) struct KeptKeys {
 pub(super) struct Level {
     pub(super) id: String,
     pub(super) needed_by: NeededBy,
+}
+
+/// The people whom a new key for a folder needs.
+pub(super) struct PeopleForAKey {
+    refresh: RecipientRefreshStep,
+    /// What this read answers, so that no write asks them again.
+    questions: Vec<Question>,
+    /// Whether the write may not read them all.
+    leaves_some: bool,
+}
+
+impl PeopleForAKey {
+    /// Reads them for the new key of `level`, which waits if some are left after that.
+    pub(super) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        level: &Level,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<()>, SyncError> {
+        let progress = self.refresh.step(deps, incoming)?;
+        if matches!(progress, SyncStepProgress::NeedHttp(_)) {
+            return Ok(progress);
+        }
+        for question in std::mem::take(&mut self.questions) {
+            deps.exec.note_answer(question);
+        }
+        if self.leaves_some {
+            let container_id = level.id.clone();
+            return Err(SyncError::ContainerKekRepairRequired { container_id });
+        }
+        Ok(progress)
+    }
 }
 
 impl NeededBy {
@@ -112,7 +145,7 @@ impl RepairPhase {
             | Self::RefetchDocument { .. }
             | Self::RefetchFolder { .. }
             | Self::RefreshGroups { .. }
-            | Self::ReadPeople { .. }
+            | Self::AskPerson { .. }
             | Self::NextTarget
             | Self::InspectTarget(_)
             | Self::RefreshTarget { .. }
@@ -140,75 +173,69 @@ fn read_person(user_id: &str, named_states: Vec<String>) -> RecipientRefreshStep
     RecipientRefreshStep::new(outdated)
 }
 
+impl TargetRepairState {
+    /// How many folders need a key after `container_id` on this path got one, with that.
+    fn folders_from(&self, folder_id: &str) -> usize {
+        let from =
+            path_states(&self.projection).skip_while(|it| container_id(it) != Some(folder_id));
+        from.count()
+    }
+}
+
 impl RepairDocumentAncestorsStep {
-    /// Whom to read before the folders of the verified `paths` are compared, without those
-    /// whom this repair has read. Nobody once it has asked for long enough.
-    pub(super) fn people_to_ask<'p, P: StepPorts>(
+    /// Whom to read next before the folders of the verified `paths` are compared. Nobody once
+    /// the write has asked enough.
+    pub(super) fn person_to_ask<'p, P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
         paths: impl IntoIterator<Item = &'p Value>,
-    ) -> Result<Vec<PersonToRead>, SyncError> {
+    ) -> Result<Option<PersonToRead>, SyncError> {
         let now_ms = deps.env.now_ms;
-        if !self.asking.is_left(now_ms) {
-            return Ok(Vec::new());
+        if !self.spent.may_ask(now_ms) {
+            return Ok(None);
         }
-        let mut people = deps.exec.people_to_read(deps.storage, paths, now_ms)?;
-        people.retain(|person| !self.asked.contains(&person.user_id));
-        Ok(people)
+        let people = deps.exec.people_to_read(deps.storage, paths, now_ms)?;
+        Ok(people.into_iter().next())
     }
 
-    /// Reads `people` and goes on with `then`. One at a time, so that nobody is left out
-    /// because of somebody else, and as long as [`AskingTime`] allows.
-    pub(super) fn read_next_person<P: StepPorts>(
+    /// Reads `person`, and goes on with `then`, which looks for the next one.
+    pub(super) fn ask<P: StepPorts>(
         &mut self,
         deps: &StepRuntimeDeps<'_, P>,
-        mut people: std::vec::IntoIter<PersonToRead>,
+        person: PersonToRead,
         then: RepairPhase,
     ) {
-        let now_ms = deps.env.now_ms;
-        let next = self.asking.is_left(now_ms).then(|| people.next());
-        let Some(person) = next.flatten() else {
-            self.phase = then;
-            return;
-        };
-        self.asking = self.asking.asking(now_ms);
-        let _ = self.asked.insert(person.user_id.clone());
         self.rollback.query_sent();
         let refresh = read_person(&person.user_id, person.named_states);
         let asked = &deps.exec.asked_people;
-        self.phase = RepairPhase::ReadPeople {
-            question: asked.question(person.user_id, person.named_epoch, now_ms),
+        self.phase = RepairPhase::AskPerson {
+            question: asked.question(person.user_id, person.named_epoch, deps.env.now_ms),
             refresh,
-            others: people,
             then: Box::new(then),
         };
     }
 
     /// Reads the devices that `question` asks for. If that fails, the folders keep their
     /// keys, and the write goes on.
-    pub(super) fn step_read_people<P: StepPorts>(
+    pub(super) fn step_ask_person<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         question: Question,
         mut refresh: RecipientRefreshStep,
-        others: std::vec::IntoIter<PersonToRead>,
         then: RepairPhase,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         match refresh.step(deps, incoming) {
             Ok(SyncStepProgress::NeedHttp(request)) => {
-                self.phase = RepairPhase::ReadPeople {
+                self.spent = self.spent.after_question(deps.env.now_ms);
+                self.phase = RepairPhase::AskPerson {
                     question,
                     refresh,
-                    others,
                     then: Box::new(then),
                 };
                 return Ok(Some(request));
             }
-            Ok(SyncStepProgress::Done(())) => {
-                let answered = AskedPeopleEvent::Ended(question, Outcome::Answered);
-                deps.exec.change_asked_people(answered);
-            }
+            Ok(SyncStepProgress::Done(())) => deps.exec.note_answer(question),
             Err(err @ SyncError::SessionActorChanged { .. }) => return Err(err),
             // Another operation has read them further meanwhile.
             Err(err) if self.rollback.excuses(&err) => {}
@@ -231,19 +258,32 @@ impl RepairDocumentAncestorsStep {
             }
         }
         self.rollback.settle();
-        self.read_next_person(deps, others, then);
+        self.phase = then;
         Ok(None)
     }
 
+    /// How many requests this write has left to read people for a key that nothing depends on,
+    /// if so many `folders` need one then.
+    pub(super) const fn left_for_people(&self, folders: usize) -> usize {
+        if self.keys_can_wait {
+            self.spent.left_for_people(folders)
+        } else {
+            usize::MAX
+        }
+    }
+
     /// The folders of `target` that can be given a key for people who replaced theirs, unless
-    /// that was tried.
+    /// that was tried or has to wait.
     fn owed_folders<P: StepPorts>(
         &self,
         deps: &StepRuntimeDeps<'_, P>,
         target: &TargetRepairState,
     ) -> Vec<OwedFolderKey> {
         let mut owed = deps.exec.folder_keys_owed_to_people(&target.projection);
-        owed.retain(|folder| !self.tried.contains(&folder.container_id));
+        owed.retain(|folder| {
+            let folders = target.folders_from(&folder.container_id);
+            !self.tried.contains(&folder.container_id) && self.left_for_people(folders) > 0
+        });
         owed
     }
 
@@ -311,6 +351,44 @@ impl RepairDocumentAncestorsStep {
             outdated.add_people(&folder, deps.exec, &checkpoints);
         }
         Ok(())
+    }
+
+    /// Whom to read for the new key of `level`: the `outdated` ones, or as many of them as a
+    /// change of the page may read. Whoever it reads stays known, and the next one goes on.
+    pub(super) fn people_for_key<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        (target, level): (&TargetRepairState, &Level),
+        mut outdated: OutdatedRecipients,
+    ) -> Result<PeopleForAKey, SyncError> {
+        let everybody = outdated.users.len();
+        if matches!(level.needed_by, NeededBy::People(_)) {
+            let left = self.left_for_people(target.folders_from(&level.id));
+            let others = outdated.groups.len() + outdated.folders.len();
+            let mut left = left.saturating_sub(others);
+            let mut fitting = StringSet::new();
+            for user_id in &outdated.users {
+                // One request says who they are, if this device has never met them.
+                let origin = deps.env.api_origin;
+                let pin = get_trusted_user_identity_pin(deps.storage, origin, user_id)?;
+                let takes = if pin.is_some() { 1 } else { 2 };
+                if takes > left {
+                    break;
+                }
+                // Several folders can name the same person.
+                if fitting.insert(user_id.clone()) {
+                    left -= takes;
+                }
+            }
+            outdated.users.retain(|user_id| fitting.contains(user_id));
+        }
+        let asked = &deps.exec.asked_people;
+        let question = |user_id: &String| asked.question(user_id.clone(), None, deps.env.now_ms);
+        Ok(PeopleForAKey {
+            questions: outdated.users.iter().map(question).collect(),
+            leaves_some: outdated.users.len() < everybody,
+            refresh: RecipientRefreshStep::new(outdated),
+        })
     }
 
     /// Refuses that key if somebody is missing whom [`Self::add_people_below`] added.

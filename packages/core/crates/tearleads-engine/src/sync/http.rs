@@ -15,6 +15,7 @@ use super::error::{classify_http_error, parse_json_response_body};
 use super::http_preparation::{is_prep_pending, prep_retry_delay_ms};
 pub use super::http_session::{LoginWsTicket, SessionContext};
 pub use super::origin::canonical_auth_origin;
+use super::people_with_newer_keys::SpentOnKeys;
 use json_body::parse_json_body;
 
 // sync/mod.rs has no line left.
@@ -54,6 +55,8 @@ pub struct SyncHttpClient<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> {
     session: Option<SessionContext>,
     last_api_version: Option<u64>,
     requests_sent: usize,
+    /// What the write that this client was made for has sent for the keys of its folders.
+    pub(super) spent_on_keys: SpentOnKeys,
     max_preparation_attempts: u32,
     preparation_wait: Option<Box<dyn FnMut(u64)>>,
 }
@@ -85,6 +88,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             session: None,
             last_api_version: None,
             requests_sent: 0,
+            spent_on_keys: SpentOnKeys::default(),
             max_preparation_attempts: DEFAULT_MAX_PREPARATION_ATTEMPTS,
             preparation_wait: None,
         })
@@ -241,10 +245,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         let trimmed_url = absolute_url.trim();
         let _ = canonical_auth_origin(trimmed_url)?;
         let mut headers = Vec::with_capacity(extra_headers.len() + 1);
-        headers.push(HttpHeader {
-            name: "Content-Type".to_owned(),
-            value: "application/octet-stream".to_owned(),
-        });
+        headers.push(header("Content-Type", "application/octet-stream"));
         headers.extend_from_slice(extra_headers);
         let resp = self.http.send(&HttpRequest {
             method: HttpMethod::Put,
@@ -309,14 +310,8 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             method: HttpMethod::Post,
             url: self.build_url("/auth/logout"),
             headers: vec![
-                HttpHeader {
-                    name: "Accept".to_owned(),
-                    value: "application/json".to_owned(),
-                },
-                HttpHeader {
-                    name: "Authorization".to_owned(),
-                    value: format!("Bearer {token}"),
-                },
+                header("Accept", "application/json"),
+                header("Authorization", format!("Bearer {token}")),
             ],
             body: Vec::new(),
         });
@@ -389,15 +384,9 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
 
         loop {
             let mut headers = Vec::with_capacity(3);
-            headers.push(HttpHeader {
-                name: "Accept".to_owned(),
-                value: "application/json".to_owned(),
-            });
+            headers.push(header("Accept", "application/json"));
             if body.is_some() {
-                headers.push(HttpHeader {
-                    name: "Content-Type".to_owned(),
-                    value: "application/json".to_owned(),
-                });
+                headers.push(header("Content-Type", "application/json"));
             }
             if authenticated {
                 headers.push(self.bearer_header()?);
@@ -474,10 +463,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         let session = self.session.as_ref().ok_or_else(|| {
             SyncError::protocol("authenticated request attempted without active session")
         })?;
-        Ok(HttpHeader {
-            name: "Authorization".to_owned(),
-            value: format!("Bearer {}", session.token),
-        })
+        Ok(header("Authorization", format!("Bearer {}", session.token)))
     }
 
     fn record_api_version(&mut self, resp: &HttpResponse) {
@@ -487,6 +473,13 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         {
             self.last_api_version = Some(ver);
         }
+    }
+}
+
+fn header(name: &str, value: impl Into<String>) -> HttpHeader {
+    HttpHeader {
+        name: name.to_owned(),
+        value: value.into(),
     }
 }
 

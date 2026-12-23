@@ -3,8 +3,8 @@
 
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::org_read_model::{
-    ApplyOrgReadModelInput, apply_org_read_model_response, load_directory_key_epochs,
-    load_org_directory_users,
+    ApplyOrgReadModelInput, OrgReadModelMode, apply_org_read_model_response,
+    load_directory_key_epochs, load_org_directory_users,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -25,8 +25,17 @@ fn the_directory_keeps_the_key_epoch_that_the_server_named_last() {
     ensure_full_database_schema(&mut db, 1_000).unwrap();
     let everybody = ["alice", "bob", "nobody"];
     let mut before = None;
-    for (cursor, named) in [("cur-1", Some(2)), ("cur-2", Some(3)), ("cur-3", None)] {
+    // The server sends the whole directory first, and only what has changed after that.
+    let (whole, changed) = (OrgReadModelMode::Snapshot, OrgReadModelMode::Delta);
+    for (cursor, mode, named) in [
+        ("cur-1", whole, Some(2)),
+        ("cur-2", changed, Some(3)),
+        ("cur-3", changed, None),
+        ("cur-4", whole, Some(4)),
+        ("cur-5", whole, None),
+    ] {
         let mut page = naming_a_key(cursor, named);
+        page.mode = mode;
         page.requested_cursor = before.replace(cursor.to_owned());
         apply_org_read_model_response(&mut db, &page).unwrap();
         let users = load_org_directory_users(&mut db, "org-1").unwrap();
