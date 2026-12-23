@@ -197,6 +197,9 @@ fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
     );
     assert_eq!(tampered_verify["ok"], false);
     assert_eq!(tampered_verify["code"], "seed_verification_failed");
+    // For what it says, and not for a folder that the save has lost.
+    let reason = tampered_verify["message"].as_str().unwrap();
+    assert!(reason.contains("Fixture content differs"), "{reason}");
 
     // Local sync refusals seeds all 17 fixtures (16 scenarios + notice) cleanly!
     let refusals = call_ok(
