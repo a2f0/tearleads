@@ -196,7 +196,7 @@ test(
 );
 
 test(
-  "a restarted identity this device already binds to an account signs back in without asking for the terms",
+  "a restarted identity this device already binds to an account signs back in without asking for the terms, also while its database cannot be read",
   async () => {
     useTestApiAppHandlers();
     const namespace = `test-legal-terms-${crypto.randomUUID()}`;
@@ -233,13 +233,27 @@ test(
     globalThis.localStorage.removeItem(keptAgreement);
 
     // After a restart nobody has agreed on this page, and none is needed.
-    using boundUserId = spyOn(engineWorkflows, "readEngineBoundUserId");
+    const read = engineWorkflows.readEngineBoundUserId;
+    let isReadable = false;
+    using boundUserId = spyOn(
+      engineWorkflows,
+      "readEngineBoundUserId",
+    ).mockImplementation(async (...question) => {
+      if (!isReadable) throw new Error("The database cannot be read.");
+      return read(...question);
+    });
     using register = spyOn(engineWorkflows, "registerViaEngine");
     const second = renderLifecyclePane(config, {
       legalTermsAgreement: createLegalTermsAgreementStore(),
     });
     await waitForPaneKey(second.view);
     const manager = await openIdentityManagerFromPane(second.view);
+    await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
+    expect(boundUserId).toHaveBeenCalled();
+    expect(
+      within(manager).queryByRole("heading", { name: "Review our terms" }),
+    ).toBeNull();
+    isReadable = true;
     await waitFor(
       () => {
         expect(second.sdk().session.isAuthenticated).toBe(true);
@@ -250,7 +264,6 @@ test(
     expect(
       within(manager).queryByRole("heading", { name: "Review our terms" }),
     ).toBeNull();
-    expect(boundUserId).toHaveBeenCalled();
     expect(register).not.toHaveBeenCalled();
     await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
     second.view.unmount();
