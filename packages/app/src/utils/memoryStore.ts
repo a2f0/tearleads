@@ -1,4 +1,7 @@
-/** State that outlives the Identity Manager window, but not a reload. */
+/**
+ * A snapshot that outlives the components that show it, but not a reload. It
+ * tells its listeners when another snapshot takes its place.
+ */
 export interface MemoryStore<TSnapshot> {
   readonly snapshot: TSnapshot;
   set(next: TSnapshot): void;
