@@ -109,6 +109,9 @@ pub(super) fn drop_unkept_tables<S: StoragePort + ?Sized>(
 /// A user who has founded two organizations has two of them, and shares one. A file
 /// without the personal one would leave the shared one alone. The next sign-in names
 /// the right one, and until then there is none.
+///
+/// A key counts as the user's own whichever server it was pinned for. That can only
+/// forget one root too many.
 pub(super) fn forget_doubtful_roots<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<(), EngineBackupError> {

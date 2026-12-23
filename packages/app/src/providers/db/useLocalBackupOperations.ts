@@ -144,14 +144,20 @@ export function useLocalBackupOperations() {
         source,
         trustDomain,
       });
-      // The backup is restored, whether or not the engine answers this.
+      // The backup is restored, whether or not the engine can answer this.
       const foldersAreHidden = await hidesRestoredFolders(
         engineClient,
         trustDomain,
-      ).catch(() => false);
+      ).catch((error: unknown) => {
+        tearleads.logError(
+          "Failed to look for the root folder after a restore",
+          error,
+        );
+        return false;
+      });
       return { foldersAreHidden, summary };
     },
-    [resolveRuntime],
+    [resolveRuntime, tearleads],
   );
 
   return { exportLocalBackup, restoreLocalBackup };
