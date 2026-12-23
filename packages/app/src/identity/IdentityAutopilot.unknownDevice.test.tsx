@@ -6,7 +6,6 @@ import {
 } from "../../test/helpers/dual-pane/dualPaneCore";
 import { restorePaneRecoveryKey } from "../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import { requestPath } from "../../test/helpers/dualPaneRequestSummary";
-import { withManualIdentity } from "../../test/helpers/manualIdentityProfile";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -123,10 +122,10 @@ async function addThisDevice(install: Install): Promise<void> {
 }
 
 async function clickAddThisDevice(install: Install, window: HTMLElement) {
+  const add = { name: "Add This Device" };
+  const button = await within(window).findByRole("button", add, TIMEOUT);
   await interact(() => {
-    fireEvent.click(
-      within(window).getByRole("button", { name: "Add This Device" }),
-    );
+    fireEvent.click(button);
   });
   await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
   await waitForLifecycleQuiet();
@@ -283,9 +282,7 @@ test(
     }
 
     connected = false;
-    install = renderLifecyclePane(
-      config.withOverrides({ profile: withManualIdentity(config.profile) }),
-    );
+    install = renderLifecyclePane(config);
     await waitForLifecycleQuiet();
     expect(install.sdk().session.snapshot.userId).toBeNull();
     await setLifecycleNetworkMode(install.pane, true);
