@@ -1,10 +1,11 @@
 //! Results for foreground workflows that end without their answer.
 
 use serde_json::Value;
+use tearleads_client::execution::HostEffect;
 use tearleads_engine::json_obj;
 
-use crate::commands_remote_rotation_marker::cleanup_refused_precommit;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::commands_remote_rotation_marker::clean_up_unfinished_run;
+use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_tape::RemoteWorkflowOpState;
 use crate::sync_effects::PendingHttpOp;
 
@@ -58,17 +59,16 @@ impl PendingHttpOp {
 /// Also cleans up any clearly refused pre-committed device enrollment state on
 /// a cancelled tape workflow; pre-commits whose `PUT` is still in flight or may
 /// have been committed are left intact.
-pub(crate) fn encode_cancelled_workflow<H: EngineHostCallbacks>(
+pub(crate) fn cancel_workflow<H: EngineHostCallbacks>(
     host: &H,
     op: PendingHttpOp,
     reason: CancelReason,
+    effects: &mut Vec<HostEffect>,
 ) -> Option<Value> {
     if let PendingHttpOp::RemoteWorkflow(ref wf) = op
         && let RemoteWorkflowOpState::Tape(st) = wf.as_ref()
     {
-        let mut storage = HostStoragePort::new(host);
-        let _ =
-            cleanup_refused_precommit(&mut storage, &st.run.precommit_replay, &st.run.completed);
+        clean_up_unfinished_run(host, &st.run, effects);
     }
     let error = reason.message();
     match op {

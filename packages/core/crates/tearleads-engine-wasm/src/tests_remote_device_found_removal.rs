@@ -18,6 +18,8 @@ impl Install {
         for _ in 0..8 {
             let request = pending(&status).expect("a request");
             if request.url.ends_with("/auth/device-state/keys") {
+                let told = status["effects"].to_string();
+                assert!(!told.contains("\"runtime\""), "it goes on: {told}");
                 return (status, request);
             }
             status = answer_request(host, state, server, &status, request.id);
@@ -30,17 +32,6 @@ impl Install {
         let body = json!({ "code": CONFLICT.1, "error": "conflict" });
         deliver_json(&self.host, &mut self.state, put.id, CONFLICT.0, &body)
     }
-}
-
-/// Lets the store fail for changes of the stored device that match `condition`.
-fn fail_changes(host: &NativeCallbackHost, condition: &str) {
-    run_sql(
-        host,
-        &format!(
-            r#"CREATE TRIGGER "full" BEFORE UPDATE ON "user_device_enrollments" WHEN {condition}
-               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"#
-        ),
-    );
 }
 
 /// By the second try, the keys of the next device have taken the place of the old ones.
@@ -108,6 +99,29 @@ fn an_app_that_closes_during_a_recovery_remembers_the_removal() {
     start_sync(host, state, TEST_USER_ID, &device_id, true);
     expect_removed(&install, &device_id);
     expect_no_live_sync(&mut install, &keys);
+}
+
+/// The answer comes for a user who is not signed in any more, so nothing is done with it.
+#[test]
+fn the_page_looks_again_after_a_removal_if_another_user_signs_in() {
+    let (mut server, _, mut install, device_id) = removed_live_install();
+    let (status, request) = install.find_removal(&mut server);
+    let Install { host, state, .. } = &mut install;
+    let engine = &mut state.sync.as_mut().unwrap().engine;
+    let mut other = engine.session().unwrap().clone();
+    other.user_id = "u-2".to_owned();
+    engine.replace_session_snapshot(Some(other));
+    let ended = answer_request(host, state, &mut server, &status, request.id);
+    let result = &ended["lastWorkflowResult"];
+    assert!(
+        result["error"].as_str().unwrap().contains("user changed"),
+        "{ended}"
+    );
+    assert!(
+        ended["effects"].to_string().contains("\"runtime\""),
+        "{ended}"
+    );
+    expect_removed(&install, &device_id);
 }
 
 /// The recovery stops, as it could not store the keys of the next device.

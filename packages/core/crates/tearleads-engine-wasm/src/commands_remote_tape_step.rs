@@ -14,8 +14,9 @@ use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_rotation_marker::{
-    TapePrecommitReplay, YieldPrecommit, cleanup_refused_precommit, keep_yield_precommit,
-    read_yield_precommit, refuse_unmarked_request, restore_precommit_for_replay,
+    TapePrecommitReplay, YieldPrecommit, clean_up_unfinished_run, cleanup_refused_precommit,
+    keep_yield_precommit, read_yield_precommit, refuse_unmarked_request,
+    restore_precommit_for_replay,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_secrets::{
@@ -55,12 +56,7 @@ impl WasmSyncRuntime {
             response,
         });
         if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
-            let mut storage = HostStoragePort::new(host);
-            let _ = cleanup_refused_precommit(
-                &mut storage,
-                &st.run.precommit_replay,
-                &st.run.completed,
-            );
+            clean_up_unfinished_run(host, &st.run, effects);
             let committed = st
                 .run
                 .completed
@@ -75,12 +71,7 @@ impl WasmSyncRuntime {
             ));
         }
         if st.run.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
-            let mut storage = HostStoragePort::new(host);
-            let _ = cleanup_refused_precommit(
-                &mut storage,
-                &st.run.precommit_replay,
-                &st.run.completed,
-            );
+            clean_up_unfinished_run(host, &st.run, effects);
             return Some(encode_step_limit_result(
                 kind,
                 operation,
@@ -88,15 +79,14 @@ impl WasmSyncRuntime {
                 &st.run.completed,
             ));
         }
-        match self.run_workflow_step(host, &mut st.run) {
+        let outcome = self.run_workflow_step(host, &mut st.run);
+        if !matches!(outcome, RemoteStepOutcome::Yield(_)) {
+            st.run.precommit_replay.tell_of_removal(effects);
+        }
+        match outcome {
             RemoteStepOutcome::Yield(next_request) => {
                 if st.run.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
-                    let mut storage = HostStoragePort::new(host);
-                    let _ = cleanup_refused_precommit(
-                        &mut storage,
-                        &st.run.precommit_replay,
-                        &st.run.completed,
-                    );
+                    clean_up_unfinished_run(host, &st.run, effects);
                     return Some(encode_step_limit_result(
                         kind,
                         operation,
@@ -246,7 +236,6 @@ impl WasmSyncRuntime {
             RemoteStepOutcome::Finished { ok: false, .. } | RemoteStepOutcome::Diverged { .. }
         ) {
             let _ = cleanup_refused_precommit(&mut storage, precommit_replay, completed);
-            precommit_replay.tell_of_removal(&mut step_result);
         }
         if let Some(SyncError::OwnDevice(OwnDeviceFault::Removed { user_id })) = &kept_err {
             self.remember_own_removal(host, user_id, input.now_iso);

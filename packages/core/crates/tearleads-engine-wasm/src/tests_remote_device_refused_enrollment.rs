@@ -97,6 +97,17 @@ fn expect_no_live_sync(install: &mut Install, keys: &RootKeys) {
     assert!(!is_live(&install.state), "live sync holds no keys");
 }
 
+/// Lets the store fail for changes of the stored device that match `condition`.
+fn fail_changes(host: &NativeCallbackHost, condition: &str) {
+    run_sql(
+        host,
+        &format!(
+            r#"CREATE TRIGGER "full" BEFORE UPDATE ON "user_device_enrollments" WHEN {condition}
+               BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"#
+        ),
+    );
+}
+
 #[test]
 fn a_refused_enrollment_leaves_a_removed_device_no_device_changes() {
     let (mut server, keys) = setup();
@@ -195,11 +206,7 @@ fn a_recovery_keeps_the_removal_that_it_found_before_it_failed() {
 #[test]
 fn live_sync_stops_after_a_removal_that_cannot_be_stored() {
     let (mut server, keys, mut install, _) = removed_live_install();
-    run_sql(
-        &install.host,
-        r#"CREATE TRIGGER "full" BEFORE UPDATE ON "user_device_enrollments"
-           BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"#,
-    );
+    fail_changes(&install.host, "TRUE");
     let phone_id = &active_chain_device_ids(&server)[0];
     let (_, refused) = install.ask(&mut server, &keys, no_root_key, "renameDevice", phone_id);
     assert_eq!(refused["errorCode"], "device_removed", "{refused}");
@@ -220,7 +227,9 @@ fn a_recovery_that_is_cancelled_keeps_the_removal_that_it_found() {
     let body = json!({ "code": FORBIDDEN.1, "error": "refused" });
     let refused = deliver_json(host, state, put.id, FORBIDDEN.0, &body);
     assert!(pending(&refused).is_some(), "it signs out: {refused}");
-    let _ = call_ok(host, state, "syncSetOnline", &json!({ "online": false }));
+    let offline = call_ok(host, state, "syncSetOnline", &json!({ "online": false }));
+    let told = offline["effects"].to_string();
+    assert!(told.contains("\"runtime\""), "the page looks again: {told}");
     let row = enrollment(host);
     assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
     assert_eq!(row.device_id, device_id);

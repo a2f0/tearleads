@@ -13,6 +13,7 @@
 //!   server refusal erases those pending keys.
 
 use serde_json::Value;
+use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
 use tearleads_client::repos::{device_enrollments as enroll_repo, org_ops};
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -30,8 +31,8 @@ use crate::commands_remote_org_admission::{
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::{
-    RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, encode_sync_error_payload,
-    is_mutating_http_request, run_in_commit_savepoint,
+    RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, TapeRun, encode_sync_error_payload,
+    is_mutating_http_request, push_invalidation_effect, run_in_commit_savepoint,
 };
 use crate::sync_effects::StepHttpPort;
 
@@ -75,14 +76,10 @@ pub(crate) struct TapePrecommitReplay {
 }
 
 impl TapePrecommitReplay {
-    /// Has the page look again after a failed `step` if the run found a removal.
-    pub(crate) fn tell_of_removal(&self, step: &mut RemoteStepOutcome) {
-        if let RemoteStepOutcome::Finished {
-            invalidate_slices, ..
-        } = step
-            && self.found_removal
-        {
-            invalidate_slices.push("runtime");
+    /// Has the page look again when a run ends that found a removal, whatever its result.
+    pub(crate) fn tell_of_removal(&self, effects: &mut Vec<HostEffect>) {
+        if self.found_removal {
+            push_invalidation_effect(effects, &["runtime"]);
         }
     }
 }
@@ -119,6 +116,17 @@ pub(crate) fn cleanup_refused_precommit<S: StoragePort + ?Sized>(
         replay.found_removal,
         completed,
     )
+}
+
+/// Cleans up after a run that ends without a result of its own.
+pub(crate) fn clean_up_unfinished_run<H: EngineHostCallbacks>(
+    host: &H,
+    run: &TapeRun,
+    effects: &mut Vec<HostEffect>,
+) {
+    let mut storage = HostStoragePort::new(host);
+    let _ = cleanup_refused_precommit(&mut storage, &run.precommit_replay, &run.completed);
+    run.precommit_replay.tell_of_removal(effects);
 }
 
 /// Durable row a step has written inside its savepoint, to be kept when its
