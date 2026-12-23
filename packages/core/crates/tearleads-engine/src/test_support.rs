@@ -35,7 +35,7 @@ use crate::sync::attachments::{
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::folder_key_currency::FolderPublicKey;
-use crate::sync::held_placements::settle_document_by_verified_head;
+use crate::sync::held_placements::{note_known_holds, settle_document_by_verified_head};
 use crate::sync::hex_lower;
 
 #[path = "test_support_attachments.rs"]
@@ -345,7 +345,8 @@ pub(crate) fn read_document_head(
     folders: &[&str],
 ) {
     let row = find_document_by_server_id(db, app_kind, document_id).unwrap();
-    let head = json!({
+    let mut head = json!({
+        "documentId": document_id,
         "contentKeyBundle": { "contentKeyEpoch": 1 },
         "documentManifest": {
             "manifestHash": format!("mh-{epoch}"),
@@ -359,8 +360,8 @@ pub(crate) fn read_document_head(
     });
     let (local_id, now) = (row.unwrap().local_id, "2026-06-01T00:00:00.000Z");
     let known = list_tombstone_holds_of_document(db, document_id).unwrap();
-    settle_document_by_verified_head(db, app_kind, &local_id, document_id, &head, &known, now)
-        .unwrap();
+    note_known_holds(&mut head, &known);
+    settle_document_by_verified_head(db, app_kind, &local_id, document_id, &head, now).unwrap();
 }
 
 /// Registration has just signed the root, so this device trusts it at once.

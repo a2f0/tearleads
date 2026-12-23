@@ -148,9 +148,7 @@ impl DefaultSyncLaneExecutor {
         if self.verified_doc_projections.len() >= MAX_VERIFIED_PROJECTIONS
             && !self.verified_doc_projections.contains_key(&document_id)
         {
-            for (id, _) in std::mem::take(&mut self.verified_doc_projections) {
-                self.forget_known_holds(&id);
-            }
+            self.verified_doc_projections.clear();
         }
         let _ = self
             .verified_doc_projections
@@ -160,7 +158,6 @@ impl DefaultSyncLaneExecutor {
     /// Removes any cached verified document projection for `document_id`.
     pub fn remove_verified_doc_projection(&mut self, document_id: &str) {
         let _ = self.verified_doc_projections.remove(document_id);
-        self.forget_known_holds(document_id);
     }
 
     /// Removes a cached head of `document_id` that a listing contradicts, also one
@@ -234,7 +231,6 @@ impl DefaultSyncLaneExecutor {
         self.prefetched_doc_projections.clear();
         self.verified_doc_projections.clear();
         self.prefetched_doc_pulls.clear();
-        self.projection_cache_state.known_holds.clear();
     }
 
     fn evict_containers_without_recording(&mut self, container_ids: &StringSet) {

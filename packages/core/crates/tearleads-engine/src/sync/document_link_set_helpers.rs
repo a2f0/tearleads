@@ -31,6 +31,7 @@ use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use super::executor_doc_purge::store_links_of_head;
 use super::folder_key_currency::FolderPublicKey;
+use super::held_placements::decide_places_by_head;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::wire_types::classify_parkable_move_error;
@@ -474,6 +475,7 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                         .map_or_else(String::new, |doc| doc.local_id),
                 };
                 store_links_of_head(tx, &local_id, &intent.subject_id, head, now_iso)?;
+                decide_places_by_head(tx, &local_id, &intent.subject_id, head, now_iso)?;
             } else if !already_refuted {
                 request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso)?;
             }

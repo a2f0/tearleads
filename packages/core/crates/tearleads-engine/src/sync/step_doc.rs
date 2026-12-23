@@ -24,6 +24,7 @@ use super::document_sync_wire::DocumentPullFrontier;
 use super::executor_doc_adopt_move::is_superseded_doc_row;
 use super::executor_workflows::DocumentSyncPassOutcome;
 use super::false_deletions::DoubtfulDeletionState;
+use super::held_placements::cached_head_for_sync;
 use super::peer_rebase::PeerRefusalKind;
 use super::signed_places::cached_doc_place_needs_refresh;
 use super::step_doc_pull::DrainPullPagesStep;
@@ -366,9 +367,7 @@ impl DocumentSyncStepMachine {
             .exec
             .take_prefetched_doc_projection(deps.storage, &self.document_id)?;
         if held.is_none() && has_queued_local {
-            held = deps
-                .exec
-                .cached_document_projection(deps.storage, &self.document_id)?;
+            held = cached_head_for_sync(deps.exec, deps.storage, &self.document_id)?;
         }
         if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
             held = super::containers::container_roles::accept_held_name(

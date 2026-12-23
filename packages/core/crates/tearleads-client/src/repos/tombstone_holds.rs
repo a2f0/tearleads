@@ -8,6 +8,7 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
+use super::intents::PLACEMENT_RECONCILED_HOLD_KIND;
 use super::{RepoError, exec_sql, req_bool, req_i64, req_text};
 
 /// Base retry delay (`15 min`) for held container-document tombstones.
@@ -228,8 +229,9 @@ pub fn delete_tombstone_holds_of_document<S: StoragePort + ?Sized>(
 
 /// Deletes the holds of placements that are gone, for example because the
 /// document was purged or its folder removed. A claim has no link to go with, so it
-/// goes with the document or the folder itself. So does a tombstone that hides
-/// nothing and that no head was asked about: one on the way may still name the folder.
+/// goes with the document or the folder itself. So does a tombstone that hides nothing
+/// while something waits for its answer: a head on the way may still name the folder, a
+/// refused move goes back to where a head says, and a first read shows the document.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -243,9 +245,15 @@ pub fn prune_unlinked_tombstone_holds<S: StoragePort + ?Sized>(
                  SELECT 1 FROM "document_container_projection" link
                  WHERE link.document_id = {TABLE}.document_id
                    AND link.container_id = {TABLE}.container_id)
-               AND NOT ((tombstoned_at = '' OR (hidden = 0 AND attempts = 0))
-                 AND EXISTS (SELECT 1 FROM "documents" doc
-                             WHERE doc.document_id = {TABLE}.document_id)
+               AND NOT (EXISTS (
+                   SELECT 1 FROM "documents" doc
+                   WHERE doc.document_id = {TABLE}.document_id
+                     AND ({TABLE}.tombstoned_at = '' OR ({TABLE}.hidden = 0
+                       AND ({TABLE}.attempts = 0 OR doc.snapshot_end_version = '' OR EXISTS (
+                         SELECT 1 FROM "local_intents" move
+                         WHERE move.lane = 'document.placement'
+                           AND move.subject_id = {TABLE}.document_id
+                           AND COALESCE(move.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}')))))
                  AND EXISTS (SELECT 1 FROM "containers" folder
                              WHERE folder.id = {TABLE}.container_id))"#
         ),

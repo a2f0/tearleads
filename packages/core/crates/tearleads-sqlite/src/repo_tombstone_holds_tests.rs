@@ -2,18 +2,26 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
-use tearleads_client::repos::containers::delete_containers_cascade;
+use tearleads_client::repos::containers::{delete_containers_cascade, upsert_container};
 use tearleads_client::repos::documents::{
-    ContactProjectionRecord, DocumentProjectionRecord, get_contact_projection,
+    ContactProjectionRecord, DocumentProjectionRecord, DocumentRecord, get_contact_projection,
     get_document_projection, replace_document_container_links,
-    update_document_projection_container, upsert_contact_projection, upsert_document_projection,
+    update_document_projection_container, upsert_contact_projection, upsert_document,
+    upsert_document_projection,
+};
+use tearleads_client::repos::intent_ops::new_container_move_intent;
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, PLACEMENT_RECONCILED_HOLD_KIND,
+    upsert_local_intent,
 };
 use tearleads_client::repos::tombstone_holds::{
-    ContainerDocumentTombstoneHold, list_shown_document_container_links, save_tombstone_hold,
+    ContainerDocumentTombstoneHold, list_shown_document_container_links,
+    prune_unlinked_tombstone_holds, save_tombstone_hold,
 };
 
 use crate::NativeSqliteConnection;
-use crate::repo_containers_tests::open_migrated_db;
+use crate::repo_containers_tests::{open_migrated_db, sample_container};
+use crate::repo_docs_tests::sample_document;
 
 const NOW: &str = "2026-01-02";
 const DOC: &str = "doc-1";
@@ -109,6 +117,54 @@ fn a_document_that_every_folder_hides_has_no_first_folder() {
     let mut conn = hidden_in_one(&[HIDDEN], NOW);
     show(&mut conn, DOC, HIDDEN);
     assert_eq!(first_folders(&mut conn, DOC), [None, None]);
+}
+
+/// The head could not be read once. The tombstone stays for as long as something waits
+/// for the next answer.
+#[test]
+fn a_tombstone_without_its_link_stays_while_something_waits_for_the_head() {
+    let settled = LocalIntentHold::Held {
+        kind: PLACEMENT_RECONCILED_HOLD_KIND.to_owned(),
+        since: NOW.to_owned(),
+    };
+    let cases = [
+        ("nothing", "v2", None, 1),
+        ("the first read", "", None, 0),
+        ("a refused move", "v2", Some(LocalIntentHold::None), 0),
+        ("a move that is settled", "v2", Some(settled), 1),
+    ];
+    for (what, version, own_move, pruned) in cases {
+        let mut conn = hidden_in_one(&["c-2"], NOW);
+        let folder = sample_container(HIDDEN, None, "admin", true);
+        upsert_container(&mut conn, &folder).unwrap();
+        let doc = DocumentRecord {
+            document_id: Some(DOC.to_owned()),
+            snapshot_end_version: version.to_owned(),
+            ..sample_document()
+        };
+        let _ = upsert_document(&mut conn, &doc).unwrap();
+        let hold = ContainerDocumentTombstoneHold {
+            document_id: DOC.to_owned(),
+            container_id: HIDDEN.to_owned(),
+            tombstoned_at: NOW.to_owned(),
+            attempts: 1,
+            hidden: false,
+            updated_at: NOW.to_owned(),
+        };
+        save_tombstone_hold(&mut conn, &hold).unwrap();
+        if let Some(hold) = own_move {
+            let id = "mv-1".to_owned();
+            let from = HIDDEN.to_owned();
+            let refused = LocalIntentRecord {
+                lane: LocalIntentLane::DocumentPlacement,
+                hold,
+                ..new_container_move_intent(id, DOC, "c-2", from, false, NOW.to_owned(), NOW)
+            };
+            upsert_local_intent(&mut conn, &refused).unwrap();
+        }
+        let left = prune_unlinked_tombstone_holds(&mut conn).unwrap();
+        assert_eq!(left, pruned, "{what}");
+    }
 }
 
 /// A claim is there for a document without a link, and waits for its head. Without it,

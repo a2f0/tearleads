@@ -20,8 +20,8 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use super::evidence::PlacementEvidence;
 use super::places::evidence_of;
-use super::settle::settle_document_by_verified_head;
 use super::step_held_placements::{HeldPlacementOutcome, HeldPlacementStep};
+use super::{note_known_holds, settle_document_by_verified_head};
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{RelinkDocumentInput, relink_document};
 use crate::sync::SyncError;
@@ -214,9 +214,11 @@ impl Device {
     /// Stores what `head` says, as if it had been verified a while ago.
     pub(super) fn settle(&mut self, note: &Note, head: &Value) {
         let (db, now) = (&mut self.world.db, after(0));
+        let mut head = head.clone();
         let known = list_tombstone_holds_of_document(db, &note.id).unwrap();
+        note_known_holds(&mut head, &known);
         let (local, id) = (&note.local_id, &note.id);
-        settle_document_by_verified_head(db, KIND, local, id, head, &known, &now).unwrap();
+        settle_document_by_verified_head(db, KIND, local, id, &head, &now).unwrap();
     }
 
     /// Alice's other device puts the note into `folder`, or takes it out.
@@ -333,7 +335,7 @@ impl Device {
         &mut self,
         note: &Note,
         answer: impl FnMut(&HttpRequest) -> HttpResponse,
-        mut beside: impl FnMut(&mut NativeSqliteConnection),
+        mut beside: impl FnMut(&mut NativeSqliteConnection, &mut DefaultSyncLaneExecutor),
     ) -> Vec<String> {
         let mut http = DynamicMockHttp::new(answer);
         let mut step = DocumentSyncStepMachine::new(KIND, &*note.local_id, &*note.id);
@@ -346,7 +348,7 @@ impl Device {
             &mut self.held,
             &after(0),
             |deps, incoming| {
-                beside(deps.storage);
+                beside(deps.storage, deps.exec);
                 step.step(deps, incoming)
             },
         )

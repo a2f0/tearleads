@@ -1,9 +1,39 @@
 //! Which holds a query takes down, and that it reads no others.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use serde_json::{Value, json};
+use tearleads_client::repos::tombstone_holds::list_tombstone_holds_of_document;
+
 use super::super::fixtures::{Device, HOME, NONE, OTHER, after, list_into};
-use super::list_holds_known_to;
+use super::{KNOWN_HOLDS, as_noted, list_holds_known_to, may_answer, note_known_holds};
+use crate::sync::projections_wire::{
+    DecodedDocumentProjectionItem, HeldProjectionCitations,
+    decode_document_writer_projections_batch,
+};
 use crate::sync::step_projection::ProjectionTarget;
+use crate::sync_container_query_helpers::encode_document_query_response;
+
+/// Only this device knows when it asked.
+#[test]
+fn a_server_cannot_say_which_tombstones_its_head_answers() {
+    let mut device = Device::new();
+    let note = device.note("doc-1");
+    let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
+    let holds = list_tombstone_holds_of_document(&mut device.world.db, &note.id).unwrap();
+    let answer = encode_document_query_response(note.head());
+    let mut answer: Value = serde_json::from_slice(&answer.body).unwrap();
+    answer["results"][0]["projection"][KNOWN_HOLDS] = json!([as_noted(&holds[0])]);
+    let ids = [note.id.clone()];
+    let held = HeldProjectionCitations::default();
+    let decoded = decode_document_writer_projections_batch(&answer, &ids, &held).unwrap();
+    let DecodedDocumentProjectionItem::Projection { projection, .. } = &decoded.results[0] else {
+        panic!("the server refused the head");
+    };
+    assert!(!may_answer(projection, &holds[0]));
+    let mut asked_for_after = projection.clone();
+    note_known_holds(&mut asked_for_after, &holds);
+    assert!(may_answer(&asked_for_after, &holds[0]));
+}
 
 #[test]
 fn a_query_takes_down_only_the_holds_on_what_it_asks_for() {

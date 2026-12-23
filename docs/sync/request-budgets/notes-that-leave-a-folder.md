@@ -16,6 +16,7 @@ that brought the news, and is not counted here.
 | The same listing comes again, or an older one | None |
 | The server refuses the head, or still names the folder | 1 after 15 minutes, then after 30 minutes, 1 hour and so on up to 16 hours, and none after the eighth |
 | The user opens a note that such a folder hides, also after the eighth | 1 |
+| The user moves a note that such a folder hides | 1 after the server has taken or refused the move, besides what the move itself asks for |
 | Somebody moves a note to a folder that this device lists too | 1, or none if the read that the other folder's listing owes comes first |
 | A note is removed that this device never read | None, or 1 if its first read was on its way already |
 | This device linked or unlinked a note, and lists its folders | The read of a changed note, once |
@@ -25,6 +26,7 @@ The read of a changed note is one head and one pull for that note alone. An
 unchanged listing and a listed edit cost what they did before.
 
 [`tests_held_placements.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/tests_held_placements.rs)
-pins the rows about 1 and 33 notes and the last row on the app's engine, and
+pins the rows about 1 and 33 notes, a refused move and the last row on the app's
+engine, and
 [`step_held_placements_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_held_placements_tests.rs)
 the waiting times.

@@ -73,6 +73,9 @@ fn only_a_verified_head_removes_a_placement() {
     let claim = Claimed { attempts: 0 };
     let listed = after(Event::ListedAgain);
     assert_eq!(listed, [Linked, Linked, Linked, claim, claim]);
+    let refuted = Disputed { attempts: 3 };
+    let moved = after(Event::MovedByUser);
+    assert_eq!(moved, [Linked, waits, refuted, Removed, Removed]);
 }
 
 #[test]

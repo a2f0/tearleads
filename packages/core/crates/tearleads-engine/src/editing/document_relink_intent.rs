@@ -16,9 +16,7 @@ use tearleads_client::repos::intents::{
     PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
-use tearleads_client::repos::tombstone_holds::{
-    delete_tombstone_holds_of_document, list_shown_document_container_links,
-};
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_client::repos::typed_places::{choose_folders, choose_shown_folders};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, DocumentLaneRevalidation, FULL_RESCAN_REVALIDATION_PREFIX,
@@ -27,6 +25,7 @@ use tearleads_client::repos::watermarks::{
 use tearleads_core::canonical::StringSet;
 
 use super::{DOCUMENTS_APP_KIND, EditingError};
+use crate::sync::held_placements::make_way_for_own_move;
 
 pub(crate) struct DocumentPlacementIntentWrite<'a> {
     pub intent_id: &'a str,
@@ -185,8 +184,8 @@ pub(crate) fn load_relink_doc_and_links<S: StoragePort + ?Sized>(
 
 /// Shows a document in `next_link_refs` until the server has taken the move over.
 ///
-/// What a listing said before says nothing about the folders that the user has
-/// chosen now, and the head is read again to send the move.
+/// What a listing said before does not hide it in the folders that the user has chosen
+/// now, but is still to be answered if the server refuses the move.
 pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
@@ -222,7 +221,7 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
     })?;
     if let Some(doc_id) = server_doc_id {
         replace_document_container_links(tx, doc_id, next_link_refs, now_iso)?;
-        delete_tombstone_holds_of_document(tx, doc_id)?;
+        make_way_for_own_move(tx, doc_id, now_iso)?;
     } else {
         // Clear any legacy local_id-keyed link row written by `saveDocument` so
         // the old container does not linger in `document_container_projection`.

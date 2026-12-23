@@ -18,7 +18,7 @@ use super::executor_trust::{
     used_citations_non_empty,
 };
 use super::held_people::HeldPeople;
-use super::held_placements::list_holds_known_to;
+use super::held_placements::{list_holds_known_to, note_known_holds};
 use super::projections::evict_cited_or_clear;
 use super::projections_citations::UsedHeldCitations;
 use super::step_http::{
@@ -274,7 +274,7 @@ impl FetchVerifiedProjectionStep {
                     }
                 },
                 ProjectionStepPhase::WarmGroupPolicies {
-                    projection,
+                    mut projection,
                     extras,
                     used_citations,
                     mut sub,
@@ -290,7 +290,7 @@ impl FetchVerifiedProjectionStep {
                     }
                     Ok(SyncStepProgress::Done(staged)) => {
                         let held = std::mem::take(&mut sub.held);
-                        match self.verify_and_commit(deps, &projection, extras, staged, held) {
+                        match self.verify_and_commit(deps, &mut projection, extras, staged, held) {
                             Ok(()) => return Ok(SyncStepProgress::Done(projection)),
                             Err(err)
                                 if self.attempt == 0
@@ -441,7 +441,7 @@ impl FetchVerifiedProjectionStep {
     fn verify_and_commit<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        projection: &Value,
+        projection: &mut Value,
         extras: Vec<(String, Value)>,
         mut staged: StagedGroupPolicyWarmup,
         held: HeldPeople,
@@ -458,11 +458,12 @@ impl FetchVerifiedProjectionStep {
             &held.signers(deps.exec.signer_public_keys()),
             &merged_groups,
         )?;
-        let verified_extras =
+        let mut verified_extras =
             accept_and_commit_projection(deps, &target, projection, verified, staged, held)?;
         self.verified_extra_ids = verified_extras.iter().map(|(eid, _)| eid.clone()).collect();
-        for head in std::iter::once(projection).chain(verified_extras.iter().map(|(_, one)| one)) {
-            deps.exec.keep_known_holds(&self.known_holds, head);
+        note_known_holds(projection, &self.known_holds);
+        for (_, extra) in &mut verified_extras {
+            note_known_holds(extra, &self.known_holds);
         }
         match &*target {
             ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {

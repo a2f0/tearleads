@@ -4,21 +4,17 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
-use tearleads_client::repos::documents::update_document_projection_container;
-use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::documents::{
+    replace_document_container_links, update_document_projection_container,
+};
 
 use super::evidence::PlacementEvidence::{Claimed, Disputed, Hidden};
-use super::fixtures::{
-    Device, HOME, NONE, Note, OTHER, after, heads_of, list_into, refuses, shown,
-};
+use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, list_into, shown};
 use super::store_own_link_set;
-use crate::blobs::PureRustBulkCrypto;
+
 use crate::sync::SyncError;
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
-use crate::sync::document_link_set_helpers::{
-    persist_link_set_local_ack, replay_document_placement_intent,
-};
+use crate::sync::document_link_set_helpers::persist_link_set_local_ack;
 use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::projections_citations::HeldProjectionCitations;
 use crate::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
@@ -291,37 +287,33 @@ fn a_claim_that_is_left_over_hides_no_link() {
     assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
 }
 
-/// A turn that replays its requests starts each time with the head from its start.
-/// Another device can have moved the note since, and a sync have read that.
+/// A listing can have something about two folders of a note. One head is enough.
 #[test]
-fn a_refused_move_does_not_take_a_newer_head_back() {
-    let mut device = Device::new();
-    let mut note = device.note("doc-1");
-    device.move_to_other(&note);
-    device.relinked(&mut note, Link, OTHER);
-    device.relinked(&mut note, Unlink, HOME);
-    device.read(&note, note.head());
-    let from_its_start = note.heads[0].clone();
-    device
-        .lane
-        .restore_verified_doc_projection_snapshot(note.id.clone(), from_its_start);
-    let (db, clock) = (&mut device.world.db, FixedClock(2_000));
-    let lane = LocalIntentLane::DocumentPlacement;
-    let waiting = get_local_intent(db, lane, &note.id).unwrap().unwrap();
-    let mut http = DynamicMockHttp::new(refuses(403));
-    let is_done = replay_document_placement_intent(
-        &mut device.lane,
-        db,
-        &mut authed_mock_client(&mut http, &clock),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(3),
-        &mut HeldProjectionCitations::default(),
-        &waiting,
-        &after(1),
-    );
-    assert!(!is_done.unwrap());
-    assert_eq!(device.links(&note), [OTHER]);
-    // The next listing asks for the head, which ends the refused move.
-    let _ = device.list(OTHER, &[note.row(note.head())], &[]);
-    assert!(device.owes_read(&note));
+fn one_head_decides_about_two_folders() {
+    for is_claim in [false, true] {
+        let mut device = Device::new();
+        let mut note = device.note_in_both("doc-1");
+        let _ = device.list(HOME, &[], &[note.tombstone(HOME, 0)]);
+        let second = if is_claim {
+            // The device had lost the other folder, and with it the link.
+            let db = &mut device.world.db;
+            replace_document_container_links(db, &note.id, &[HOME], &after(0)).unwrap();
+            let _ = device.list(OTHER, &[note.row(note.head())], &[]);
+            Claimed { attempts: 0 }
+        } else {
+            let _ = device.list(OTHER, &[], &[note.tombstone(OTHER, 0)]);
+            Hidden { attempts: 0 }
+        };
+        let hidden = Hidden { attempts: 0 };
+        let both = [(OTHER.to_owned(), second), (HOME.to_owned(), hidden)];
+        assert_eq!(device.evidence(&note), both, "{is_claim}");
+        device.relinked(&mut note, Unlink, HOME);
+        let run = device.run(0, heads_of(&[&note]));
+        assert_eq!(run.asked(), [["doc-1"]], "{is_claim}");
+        let place = shown(&[OTHER], Some(OTHER));
+        assert_eq!(device.shown(&note), place, "{is_claim}");
+        let left =
+            Vec::from_iter((!is_claim).then(|| (OTHER.to_owned(), Disputed { attempts: 1 })));
+        assert_eq!(device.evidence(&note), left, "{is_claim}");
+    }
 }

@@ -11,7 +11,7 @@ use crate::blobs::PureRustBulkCrypto;
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
-use super::held_placements::is_held_head_current;
+use super::held_placements::{is_held_head_current, is_hidden_since};
 use super::http::SyncHttpClient;
 use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
@@ -19,7 +19,9 @@ use super::projections_citations::{
 };
 use super::step_http::run_step_machine_blocking;
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_projection_checkpoints::container_projection_is_current;
+use super::step_projection_checkpoints::{
+    container_projection_is_current, document_projection_is_current,
+};
 
 pub(super) struct NoopRng;
 
@@ -376,16 +378,17 @@ impl DefaultSyncLaneExecutor {
     }
 
     /// The cached projection of a document, unless this device has verified a
-    /// newer state since of the document or of a container it is in, or a listing
-    /// has asked for one.
+    /// newer state since of the document or of a container it is in.
+    ///
+    /// That a listing has named a newer one does not count here. A move is run again
+    /// from its start after each answer, and must then go by the same projection.
     pub(super) fn cached_document_projection<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
         document_id: &str,
     ) -> Result<Option<Value>, SyncError> {
-        let app_kind = &self.default_app_kind;
         match self.verified_doc_projections.get(document_id) {
-            Some(cached) if is_held_head_current(storage, app_kind, document_id, cached)? => {
+            Some(cached) if document_projection_is_current(storage, cached)? => {
                 Ok(Some(cached.clone()))
             }
             _ => Ok(None),
@@ -393,8 +396,10 @@ impl DefaultSyncLaneExecutor {
     }
 
     /// Takes the projection prefetched for a document's next sync, on the same
-    /// condition as [`Self::cached_document_projection`], and unless a listing has
-    /// hidden the document since. An edit does not ask for that: it would each time.
+    /// condition as [`cached_head_for_sync`], and unless a listing has hidden the
+    /// document since. An edit does not ask for that: it would each time.
+    ///
+    /// [`cached_head_for_sync`]: super::held_placements::cached_head_for_sync
     pub(super) fn take_prefetched_doc_projection<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -404,7 +409,7 @@ impl DefaultSyncLaneExecutor {
             return Ok(None);
         };
         let app_kind = &self.default_app_kind;
-        let is_usable = !self.is_hidden_since_head(storage, document_id)?
+        let is_usable = !is_hidden_since(storage, document_id, &prefetched)?
             && is_held_head_current(storage, app_kind, document_id, &prefetched)?;
         Ok(is_usable.then_some(prefetched))
     }

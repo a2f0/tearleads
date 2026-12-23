@@ -12,7 +12,6 @@ use tearleads_core::canonical::StringSet;
 use serde_json::Value;
 
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
-use super::held_placements::KnownHolds;
 
 const MAX_RECENT_EVICTIONS: usize = 64;
 
@@ -38,7 +37,6 @@ pub(super) struct ProjectionCacheState {
     recent_evictions: VecDeque<(u64, CacheEvictionScope)>,
     pub(super) replay_eviction_since: Option<u64>,
     pub(super) trust_commit_epoch: u64,
-    pub(super) known_holds: KnownHolds,
 }
 
 impl ProjectionCacheState {

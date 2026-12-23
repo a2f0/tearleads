@@ -16,7 +16,7 @@ use tearleads_client::repos::tombstone_holds::{
 };
 
 use super::evidence::{PlacementEvent, PlacementEvidence, next_placement_evidence};
-use super::known::list_known_holds;
+use super::known::{list_known_holds, may_answer};
 use super::listing::has_refused_move;
 use super::places::{
     evidence_of, is_in_recovery, show_in_a_shown_folder, store_evidence, wait_for_next_read_ms,
@@ -27,6 +27,7 @@ use crate::editing::document_relink_intent::is_replayable_placement_intent;
 use crate::sync::SyncError;
 use crate::sync::document_link_set_helpers::persist_link_set_local_ack;
 use crate::sync::document_stale_heal_support::req_field;
+use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::executor_doc_purge::sync_document_access_metadata;
 use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::mutations::projection_signers::Signatures;
@@ -47,6 +48,24 @@ pub(super) fn waits_for_own_move<S: StoragePort + ?Sized>(
         .is_some_and(|intent| is_replayable_placement_intent(&intent) || is_cancelled(&intent)))
 }
 
+/// Hides the note nowhere, now that the user has chosen its folders. The tombstones
+/// stay: if the server refuses the move, only a head that was asked for after them says
+/// where the note is.
+pub(crate) fn make_way_for_own_move<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    for hold in list_tombstone_holds_of_document(storage, document_id)? {
+        if hold.hidden {
+            let evidence = evidence_of(Some(&hold));
+            let next = next_placement_evidence(evidence, PlacementEvent::MovedByUser);
+            store_evidence(storage, &hold, next, now_iso)?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether the user has deleted the document since its head was asked for. Its holds
 /// then go as well, and the head has nothing to say.
 pub(in crate::sync) fn forget_deleted_note<S: StoragePort + ?Sized>(
@@ -64,8 +83,8 @@ pub(in crate::sync) fn forget_deleted_note<S: StoragePort + ?Sized>(
 }
 
 /// Stores the epoch, hash, folders and access level that the verified head of a
-/// document gives, and decides the holds on its places that were `known` when that
-/// head was asked for.
+/// document gives, and decides the holds on its places that were there when that head
+/// was asked for.
 ///
 /// Another operation may have verified a newer head since this one was read. Then
 /// this one changes nothing, or it would undo what the newer one stored.
@@ -75,7 +94,6 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
     projection: &Value,
-    known: &[ContainerDocumentTombstoneHold],
     now_iso: &str,
 ) -> Result<(), SyncError> {
     run_sync_savepoint(storage, "settle_verified_head", |tx| {
@@ -93,7 +111,6 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
             local_id,
             document_id,
             projection,
-            known,
             now_iso,
         )?)
     })
@@ -103,13 +120,12 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
 /// of its verified `head`, and shows the note where that leaves it. A move made on
 /// this device decides instead.
 ///
-/// A tombstone that was not `known` when the head was asked for waits for another.
+/// A tombstone that was not there when the head was asked for waits for another.
 pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
     document_id: &str,
     head: &Value,
-    known: &[ContainerDocumentTombstoneHold],
     now_iso: &str,
 ) -> Result<(), RepoError> {
     if waits_for_own_move(tx, document_id)? {
@@ -121,7 +137,7 @@ pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
         .map_or(&[][..], Vec::as_slice);
     if !folders.is_empty() {
         for hold in list_tombstone_holds_of_document(tx, document_id)? {
-            if hold.is_claim() || known.contains(&hold) {
+            if may_answer(head, &hold) {
                 decide_hold(tx, &hold, folders, now_iso)?;
             }
         }
@@ -231,6 +247,20 @@ pub fn store_own_link_set<S: StoragePort + ?Sized>(
         }
         Ok(())
     })
+}
+
+/// The head in memory for the next sync of its document. That sync is also the read
+/// that a listing has asked for, which a head from before the listing is not.
+pub(in crate::sync) fn cached_head_for_sync<S: StoragePort + ?Sized>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    document_id: &str,
+) -> Result<Option<Value>, SyncError> {
+    let Some(head) = exec.verified_doc_projections.get(document_id) else {
+        return Ok(None);
+    };
+    let is_current = is_held_head_current(storage, exec.default_app_kind(), document_id, head)?;
+    Ok(is_current.then(|| head.clone()))
 }
 
 /// Whether `head`, a verified projection in memory, is still the newest that this

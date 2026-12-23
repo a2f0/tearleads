@@ -42,7 +42,7 @@ fn set_doc_access_hash(host: &NativeCallbackHost, doc_id: &str, hash: &str) {
 }
 
 /// Warms the verified doc projection cache for `MOVE_DOC_ID` at F1, then queues F1 -> F2.
-fn setup_warm_cache_move_f1_to_f2(
+pub(crate) fn setup_warm_cache_move_f1_to_f2(
     target_meta_doc_id: &str,
 ) -> (
     NativeCallbackHost,

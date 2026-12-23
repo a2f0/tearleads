@@ -305,7 +305,7 @@ fn a_head_that_is_overtaken_during_the_read_is_asked_for_once_more() {
 /// The copy that a listing made of a new note can leave a hold behind when the note's
 /// own create, which the user has moved since, turns out to have arrived.
 #[test]
-fn a_hold_from_before_an_own_move_is_dropped_unread() {
+fn a_hold_from_before_an_own_move_hides_nothing_and_waits_unread() {
     let mut device = Device::new();
     let note = device.note("doc-1");
     device.move_to_other(&note);
@@ -324,7 +324,8 @@ fn a_hold_from_before_an_own_move_is_dropped_unread() {
     assert_eq!(device.evidence(&note), left);
     let run = device.run(0, refuses(403));
     assert_eq!(run.asked(), [] as [Vec<String>; 0]);
-    assert_eq!(device.evidence(&note), []);
+    let waits = [(OTHER.to_owned(), Disputed { attempts: 0 })];
+    assert_eq!(device.evidence(&note), waits);
     assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
 }
 
@@ -334,7 +335,7 @@ fn a_note_that_the_user_moves_meanwhile_is_not_read() {
     device.move_to_other(&note);
     let run = device.run(0, refuses(403));
     assert_eq!(run.asked(), [] as [Vec<String>; 0]);
-    assert_eq!(run.outcome().next_due_in_ms, None);
+    assert_eq!(run.outcome().next_due_in_ms, Some(15 * MINUTE_MS));
     assert_eq!(device.shown(&note), shown(&[OTHER], Some(OTHER)));
     // The folder that the user has left still lists the note.
     let listed = device.list(HOME, &[note.row(note.head())], &[]);

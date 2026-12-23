@@ -104,9 +104,11 @@ A head that is in memory, or was already on its way, can be older than the listi
 - **A refused move is owed a read.** The same. That read settles the move even if
   the head has not changed.
 - **A tombstone.** Only a head that was asked for after it decides about it. Each
-  query notes which tombstones are known, and an older head leaves the others as
-  they are. A sync that sends an edit still goes on with the head in memory, and
-  the lane below reads the next one. Any other sync reads the head again first.
+  query notes in the heads that it brings which tombstones were there, so a sync
+  that has a head knows them until its end, whatever happens to the memory. A
+  head leaves the other tombstones as they are. A sync that sends an edit still
+  goes on with the head in memory, and the lane below reads the next one. Any
+  other sync reads the head again first.
 - **A row for a folder without a link.** It names the head that is verified and
   stored, so a current head in memory decides about it.
 
@@ -136,7 +138,14 @@ example the one before a permanent deletion that then does not go ahead:
 A tombstone for a document that was never read, or that has a refused move, waits
 in the same table without hiding the document (`hidden = 0`). The read that the
 document owes decides about it. If that read was on its way already, the lane reads
-the head once more.
+the head once more. A refused read does not end this: the tombstone stays for as
+long as the first read or the refused move waits, also without a link to its
+folder.
+
+When the user moves a document that a folder hides, no folder hides it any longer,
+but the tombstones stay in the same way. If the server refuses the move, the
+document goes back to the folders of the verified head, and the lane reads the
+next one right after that. If the server takes the move, the next head ends them.
 
 A document that is listed in a folder without a link waits in the same table and
 is read in the same way, with an empty `tombstoned_at`. Until the head names the
@@ -161,9 +170,9 @@ stores one page and then fails would otherwise put it back there. Every write
 goes through `first_folder_sql`
 ([`tombstone_holds.rs`](../../../packages/core/crates/tearleads-client/src/repos/tombstone_holds.rs)),
 which takes a folder that still shows the document instead, or none. Only the
-user's own move goes past it, and that deletes the holds. A save of a document
-that is already on the server never moves it, whichever folder the page still
-shows.
+user's own move goes past it, since its holds hide nothing any longer. A save of
+a document that is already on the server never moves it, whichever folder the
+page still shows.
 
 What this costs is in
 [notes that leave a folder](../../sync/request-budgets/notes-that-leave-a-folder.md).

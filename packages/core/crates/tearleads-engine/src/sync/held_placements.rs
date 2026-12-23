@@ -22,6 +22,9 @@ mod listing;
 #[cfg(test)]
 #[path = "held_placements_listing_tests.rs"]
 mod listing_tests;
+#[cfg(test)]
+#[path = "held_placements_own_move_tests.rs"]
+mod own_move_tests;
 #[path = "held_placements_places.rs"]
 mod places;
 #[path = "held_placements_settle.rs"]
@@ -35,13 +38,14 @@ mod step_held_placements;
 #[path = "step_held_placements_tests.rs"]
 mod step_held_placements_tests;
 
-pub(super) use known::KnownHolds;
-pub(super) use known::{list_holds_known_to, list_known_holds};
+pub(crate) use known::note_known_holds;
+pub(super) use known::{KNOWN_HOLDS, is_hidden_since, list_holds_known_to};
 pub(super) use listing::{hold_listed_tombstones, show_listed_placement, shows_listed_head};
 pub use places::asks_when_opened;
-pub(crate) use settle::settle_document_by_verified_head;
 pub use settle::store_own_link_set;
 pub(super) use settle::{
-    decide_places_by_head, forget_deleted_note, is_held_head_current, owes_newer_head,
+    cached_head_for_sync, decide_places_by_head, forget_deleted_note, is_held_head_current,
+    owes_newer_head,
 };
+pub(crate) use settle::{make_way_for_own_move, settle_document_by_verified_head};
 pub use step_held_placements::{HeldPlacementOutcome, HeldPlacementStep};

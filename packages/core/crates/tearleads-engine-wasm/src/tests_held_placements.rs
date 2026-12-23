@@ -337,6 +337,21 @@ fn a_refused_head_hides_the_note_and_is_not_asked_for_again_at_once() {
     assert!(lanes.contains("HeldPlacements"), "{lanes}");
 }
 
+/// The user moves a hidden note, and the server refuses that. Nothing else would ask for
+/// the head now, for the listing does not say it again.
+#[test]
+fn a_tombstone_is_asked_about_right_after_a_refused_move() {
+    let mut device = Device::with_notes(1);
+    device.status = 403;
+    device.take_away();
+    assert_eq!(device.head_queries, [1]);
+    let to_root = json!({ "localId": "note-00", "addContainerIds": [ROOT_ID] });
+    let _ = call_ok(&device.host, &mut device.state, "relinkDocument", &to_root);
+    device.serve();
+    // The move asks for it first, and then the tombstone does.
+    assert_eq!(device.head_queries, [1, 1, 1]);
+}
+
 /// The first listing that hides a note can come while the device has no answer. The
 /// folders of the new session can be listed before its credentials are there.
 #[test]

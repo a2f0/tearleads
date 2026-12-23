@@ -19,8 +19,11 @@ use tearleads_client::repos::tombstone_holds::{
 use tearleads_core::canonical::StringSet;
 
 use super::evidence::MAX_REFUSED_HEAD_READS;
+use super::known::note_known_holds;
 use super::places::wait_for_next_read_ms;
-use super::settle::{count_refused_read, settle_document_by_verified_head, waits_for_own_move};
+use super::settle::{
+    count_refused_read, make_way_for_own_move, settle_document_by_verified_head, waits_for_own_move,
+};
 use crate::sync::SyncError;
 use crate::sync::container_restorations::container_restore_answer::{
     Asked, Failure, FailureKind, Queried, SharedReads, answer_about, is_local_database_error,
@@ -187,7 +190,7 @@ impl HeldPlacementStep {
                 continue;
             };
             if waits_for_own_move(deps.storage, &hold.document_id)? {
-                delete_tombstone_holds_of_document(deps.storage, &hold.document_id)?;
+                make_way_for_own_move(deps.storage, &hold.document_id, deps.env.now_iso)?;
             } else if was_never_read(&doc) {
                 // That read is owed already, and decides the hold as well.
             } else if self.is_paused(deps.storage, &doc.local_id, &hold)? {
@@ -317,11 +320,10 @@ impl HeldPlacementStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         head: HeldHead,
-        projection: Value,
+        mut projection: Value,
     ) -> Result<(), SyncError> {
-        let mut known = deps.exec.take_known_holds(&head.document_id);
         // Whatever the clock says: it may have been set back since they were stored.
-        known.extend_from_slice(&head.holds);
+        note_known_holds(&mut projection, &head.holds);
         let app_kind = deps.exec.default_app_kind();
         settle_document_by_verified_head(
             deps.storage,
@@ -329,7 +331,6 @@ impl HeldPlacementStep {
             &head.local_id,
             &head.document_id,
             &projection,
-            &known,
             deps.env.now_iso,
         )?;
         // A hold that is still the same was not decided, for example because the head
@@ -373,8 +374,10 @@ impl HeldPlacementStep {
                 continue;
             }
             let doc = find_document_by_server_id(deps.storage, app_kind, &hold.document_id)?;
-            if doc.as_ref().is_some_and(was_never_read) {
-                // The read of the note may have been asked for before the tombstone.
+            if doc.as_ref().is_some_and(was_never_read)
+                || waits_for_own_move(deps.storage, &hold.document_id)?
+            {
+                // What comes first may have been asked for before the tombstone.
                 wait = wait.max(HELD_TOMBSTONE_RETRY_INTERVAL_MS.unsigned_abs());
             }
             let local_id = doc.map_or_else(String::new, |doc| doc.local_id);

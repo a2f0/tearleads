@@ -64,6 +64,9 @@ pub(super) enum PlacementEvent {
     /// A listing shows the note here again, not earlier than the tombstone. That
     /// takes the tombstone back. Without a link, it is only a claim.
     ListedAgain,
+    /// The user has chosen the folders of the note, which shows it there until the server
+    /// has answered. A tombstone that no head has answered asks for one after that.
+    MovedByUser,
 }
 
 /// The one place where the evidence about a placement changes.
@@ -77,17 +80,20 @@ pub(super) const fn next_placement_evidence(
     use PlacementEvidence as Is;
     match (state, event) {
         (_, Event::HeadOmitsFolder)
-        | (Is::Claimed { .. }, Event::TombstoneListed)
-        | (Is::Removed, Event::TombstoneListed | Event::HeadRefused) => Is::Removed,
+        | (Is::Claimed { .. }, Event::TombstoneListed | Event::MovedByUser)
+        | (Is::Removed, Event::TombstoneListed | Event::HeadRefused | Event::MovedByUser) => {
+            Is::Removed
+        }
         (Is::Claimed { .. } | Is::Removed, Event::ListedAgain) => Is::Claimed { attempts: 0 },
         (Is::Claimed { attempts }, Event::HeadRefused) => Is::Claimed {
             attempts: attempts.saturating_add(1),
         },
         (Is::Linked | Is::Hidden { .. }, Event::TombstoneListed)
         | (Is::Hidden { .. }, Event::TombstoneListedMeanwhile) => Is::Hidden { attempts: 0 },
-        (Is::Disputed { .. }, Event::TombstoneListed) | (_, Event::TombstoneListedMeanwhile) => {
-            Is::Disputed { attempts: 0 }
-        }
+        (Is::Disputed { .. }, Event::TombstoneListed)
+        | (Is::Hidden { .. }, Event::MovedByUser)
+        | (_, Event::TombstoneListedMeanwhile) => Is::Disputed { attempts: 0 },
+        (Is::Disputed { .. }, Event::MovedByUser) => state,
         (Is::Hidden { attempts } | Is::Disputed { attempts }, Event::HeadNamesFolder) => {
             Is::Disputed {
                 attempts: attempts.saturating_add(1),
@@ -100,7 +106,7 @@ pub(super) const fn next_placement_evidence(
             attempts: attempts.saturating_add(1),
         },
         (Is::Linked | Is::Claimed { .. } | Is::Removed, Event::HeadNamesFolder)
-        | (Is::Linked, Event::HeadRefused)
+        | (Is::Linked, Event::HeadRefused | Event::MovedByUser)
         | (_, Event::ListedAgain) => Is::Linked,
     }
 }
