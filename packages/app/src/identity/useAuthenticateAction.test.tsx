@@ -37,7 +37,7 @@ function signedOutSession(deviceSignInRemoved: boolean) {
 /** Lets the action run online with this sign-in, without any provider. */
 function mockSignIn(
   cryptoSession: Partial<CryptoSessionProvider.CryptoSessionContextValue>,
-  deviceSignInRemoved = false,
+  session = signedOutSession(false),
 ) {
   return [
     spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue(
@@ -49,7 +49,7 @@ function mockSignIn(
     } as unknown as ReturnType<typeof LogProvider.useLog>),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       network: { online: true },
-      session: signedOutSession(deviceSignInRemoved),
+      session,
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   ];
 }
@@ -124,7 +124,10 @@ test("a refused login names a removed device and a paired install's way out", as
 
 test("the reason for a sign-out makes room for an attempt", async () => {
   const answer = Promise.withResolvers<boolean>();
-  const spies = mockSignIn({ login: () => answer.promise }, true);
+  const spies = mockSignIn(
+    { login: () => answer.promise },
+    signedOutSession(true),
+  );
   try {
     const view = renderHook(() => useAuthenticateAction());
     let attempt: Promise<boolean> | undefined;
@@ -141,6 +144,37 @@ test("the reason for a sign-out makes room for an attempt", async () => {
     for (const spy of spies) spy.mockRestore();
   }
 });
+
+for (const [name, failure, shown] of [
+  [
+    "goes before an earlier failure",
+    new Error("no answer"),
+    DEVICE_REMOVED_MESSAGE,
+  ],
+  [
+    "leaves a question for a code alone",
+    new TwoFactorLoginError("two_factor_required"),
+    "Enter the code from your authenticator app.",
+  ],
+] as const) {
+  test(`the reason for a sign-out ${name}`, async () => {
+    const session = signedOutSession(false);
+    const spies = mockSignIn({ login: () => Promise.reject(failure) }, session);
+    try {
+      const view = renderHook(() => useAuthenticateAction());
+      await act(async () => {
+        expect(await view.result.current.authenticate()).toBe(false);
+      });
+      expect(view.result.current.error).not.toBeNull();
+      // Another place in the app finds out that the device was removed.
+      session.deviceSignInRemoved = true;
+      view.rerender();
+      expect(view.result.current.error).toBe(shown);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+}
 
 test("a login refused for a different acknowledged account is not reported as a network failure", async () => {
   const refusal = Object.assign(

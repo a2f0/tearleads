@@ -208,16 +208,21 @@ export function useAuthenticateAction(): AuthenticateAction {
     dispatch({ type: "dismissed" });
   }, []);
 
+  const twoFactorPrompt = state.status === "idle" ? null : state.prompt;
   // It belongs to the session and not to an attempt: a removed device's session
-  // ends by itself, and the next identity has another one.
+  // ends by itself, and the next identity has another one. An earlier failure
+  // makes way for it, and it makes way for an attempt and for a code.
   const signedOutReason =
-    state.status === "idle" && deviceRemoved ? DEVICE_REMOVED_MESSAGE : null;
+    deviceRemoved && state.status !== "authenticating" && !twoFactorPrompt
+      ? DEVICE_REMOVED_MESSAGE
+      : null;
+  const failure = state.status === "failed" ? state.message : null;
 
   return {
     authenticate,
     authenticating: state.status === "authenticating",
     clearError,
-    error: state.status === "failed" ? state.message : signedOutReason,
-    twoFactorPrompt: state.status === "idle" ? null : state.prompt,
+    error: signedOutReason ?? failure,
+    twoFactorPrompt,
   };
 }

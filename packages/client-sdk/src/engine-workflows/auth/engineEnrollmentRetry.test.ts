@@ -298,6 +298,26 @@ describe("bindEngineDeferredEnrollmentRetry", () => {
     expect(tearleads.session.snapshot.signInRefusal).toBe("device_removed");
   });
 
+  test("leaves the next sign-in alone while the removed device signs out", async () => {
+    let tab: Tearleads | null = null;
+    const { engine, tearleads } = await setupRemovedDevice({
+      async onLogout() {
+        tab?.session.logout();
+        tab?.session.setContext({
+          authToken: "tok-next",
+          isAuthenticated: true,
+          userId: USER_ID,
+        });
+        return null;
+      },
+    });
+    tab = tearleads;
+    await waitFor(() => engine.logoutCalls === 1, "the sign-out");
+    await pause(20);
+    expect(tearleads.session.authToken).toBe("tok-next");
+    expect(tearleads.session.snapshot.signInRefusal).toBeNull();
+  });
+
   test("settles cleanly if an unexpected error escapes a retry attempt", async () => {
     let failLog = true;
     const flakyLogger = {
