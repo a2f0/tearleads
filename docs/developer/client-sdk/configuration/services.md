@@ -55,10 +55,19 @@ rotations. The SDK verifies signed directories and decrypts group names for all
 members. Built-in labels follow signed roles; operator organization listings
 expose IDs, never names. Organization profile documents are optional.
 
+A host that shows an organization's groups asks for them with
+`showEngineDirectoryAndGroups`
+([`engineGroupNames.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineGroupNames.ts)).
+Sync then reads the names that the device lacks in the background, stores them,
+and reports the `org-manager` slice as changed for each batch
+([`sync_group_names.rs`](../../../../packages/core/crates/tearleads-engine-wasm/src/sync_group_names.rs)).
+Until then a custom group has an empty `name`. `nameUnreadable` marks one that
+nobody can read.
+
 Group membership add/remove inputs require `expectedGroupName`, captured from
 the label the user selected. The engine verifies the signed policy name before
 recipient resolution or key use
-([`engineGroupNameHydration.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts),
+([`engineOrgPolicyLoading.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineOrgPolicyLoading.ts),
 [`group_metadata.rs`](../../../../packages/core/crates/tearleads-engine/src/admin/group_metadata.rs)).
 A mismatch fails closed and is reported as a
 [security incident](../../../security-guarantees/identity-and-policy.md#local-security-incident-detection).
