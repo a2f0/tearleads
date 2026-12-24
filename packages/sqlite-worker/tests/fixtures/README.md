@@ -46,6 +46,23 @@ whose SHA256 is
 production loader created `/upgrade-2.6.1.db` with the same passphrase,
 statements, and page size.
 
+## Native engine
+
+The native engine's fixtures are beside
+[its test](../../../core/crates/tearleads-sqlite/src/wasm_compat_tests.rs), split
+into two 8192-byte pages. `wasm261-page{1,2}.b64` came from the 2.6.1 wasm.
+`native271-page{1,2}.b64` came from the native engine with `sqlite3mc-src` 207.1.0
+(SQLite3MC 2.7.1 / SQLite 3.54.1), through
+`NativeSqliteConnection::open_persistent` with 32 bytes of `0x2a` as the key:
+
+```sql
+CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+INSERT INTO notes (id, body) VALUES (1, 'written-by-native-sqlite3mc-2.7.1');
+```
+
+To add one, run those calls from a temporary test on the version being replaced,
+then encode each page as base64 in 96-character lines.
+
 ## Upgrading
 
 Keep these bytes when upgrading the runtime. Regenerating a fixture with a
