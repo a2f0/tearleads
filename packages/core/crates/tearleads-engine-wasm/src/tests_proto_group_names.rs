@@ -28,14 +28,14 @@ use crate::tests_proto_sync_unwrap::{
 use crate::tests_remote_org_groups::{ORG_ID, cache_policy};
 use crate::tests_remote_org_mutations::gen_keys;
 
-#[path = "tests_group_names_root.rs"]
-mod root;
-
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
 const ADMIN_ID: &str = "33333333-3333-4333-8333-333333333333";
 const MEMBER_ID: &str = "44444444-4444-4444-8444-444444444444";
 const CUSTOM_MEMBERS_ID: &str = "55555555-5555-4555-8555-555555555555";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
+
+#[path = "tests_group_names_root.rs"]
+mod root;
 
 impl KekFixture {
     fn by_user(&self) -> SyncCallerUnwrapKeys {
