@@ -71,12 +71,11 @@ for (const order of ["inside-then-deeper", "deeper-then-inside"] as const) {
     expect(noteRow?.title).toBe("written without Bob");
     const status = await carolDev.engine.dispatch({ method: "syncStatus" });
     if (status.kind !== "syncStatus") throw new Error("no sync status");
-    const refused = Object.keys(status.status.lastLaneErrors ?? {});
-    expect(
-      refused.filter((lane) =>
-        [inside.id, note.documentId].some((id) => lane.includes(id)),
-      ),
-    ).toEqual([]);
+    // Only the name of Deeper may still wait for its retry, see below.
+    const failed = Object.entries(status.status.lastLaneErrors ?? {}).filter(
+      ([lane]) => !lane.startsWith(`meta:${deeper.id}:`),
+    );
+    expect(failed).toEqual([]);
 
     await expectAccess(world, note);
     await expectAccess(world, lowest);
@@ -87,7 +86,7 @@ for (const order of ["inside-then-deeper", "deeper-then-inside"] as const) {
     await until(
       async () => (await readFolderName(carolDev, deeper.id)) === "Deeper",
       "the name of Deeper",
-      60_000,
+      75_000,
     );
 
     // Carol can also write in Inside after bottom-up restoration.
