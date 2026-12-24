@@ -346,7 +346,8 @@ bun run --cwd packages/core test:all
 Cargo profiles in [`Cargo.toml`](Cargo.toml): `release` (`opt-level = "z"`) keeps
 `tearleads-wasm` under the gzip size ceiling, `release-native` (`opt-level = 3`)
 optimizes `tearleads-native` and `tearleads-bench` (`bun run perf:rust-native`)
-for speed, `profiling` adds debug symbols on top of `release-native` for CPU
+for speed, `test` optimizes dependencies and `tearleads-core` so that the suites
+run faster, `profiling` adds debug symbols on top of `release-native` for CPU
 sampling (`profile:rust -- --filter <op> --duration-ms 5000` under `sample`,
 `xctrace`, `perf`, or `samply`), `wasm-profiling` preserves symbols for
 `profile:wasm-size -- --symbols` (`bun run perf:wasm-size`; default mode
