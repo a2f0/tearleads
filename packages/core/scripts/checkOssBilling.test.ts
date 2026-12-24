@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -8,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { findForbiddenOssTerms } from "./checkOssBilling";
+import { findForbiddenOssTerms, OSS_CRATES } from "./checkOssBilling";
 
 const scriptsDir = import.meta.dir;
 const pkgRoot = resolve(scriptsDir, "..");
@@ -51,6 +52,63 @@ describe("findForbiddenOssTerms", () => {
       "RevenueCatWebhook",
       "billing_paused",
     ]);
+  });
+});
+
+describe("the parts that CI runs side by side", () => {
+  function run(...parts: string[]): { calls: string[]; exitCode: number } {
+    const { binDir, logPath } = createCargoStub();
+    const { PATH = "" } = process.env;
+    const { exitCode } = Bun.spawnSync(
+      [process.execPath, join(scriptsDir, "checkOssBilling.ts"), ...parts],
+      {
+        env: {
+          ...process.env,
+          CARGO_TARGET_DIR: join(binDir, "target"),
+          PATH: `${binDir}:${PATH}`,
+          STUB_CARGO_LOG: logPath,
+        },
+        stderr: "pipe",
+      },
+    );
+    const log = existsSync(logPath) ? readFileSync(logPath, "utf8").trim() : "";
+    return { calls: log === "" ? [] : log.split("\n"), exitCode };
+  }
+
+  test("are together the whole check", () => {
+    const { calls: engine } = run("engine-tests");
+    const { calls: others } = run("other-tests");
+    const { calls: builds } = run("artifacts");
+    expect(engine).toEqual([
+      "test --locked --no-default-features -p tearleads-engine",
+    ]);
+    expect(others).toHaveLength(1);
+    expect(others[0]?.match(/-p \S+/g)).toHaveLength(9);
+    expect(others[0]).not.toMatch(/-p tearleads-engine( |$)/);
+    expect(builds.map((call) => call.split(" ")[0])).toEqual([
+      "build",
+      "build",
+      "build",
+      "build",
+    ]);
+    expect(run().calls).toEqual([...engine, ...others, ...builds]);
+  });
+
+  test("test every crate that has a billing feature", async () => {
+    const optional: string[] = [];
+    for (const path of new Bun.Glob("crates/*/Cargo.toml").scanSync(pkgRoot)) {
+      const manifest = Bun.TOML.parse(
+        await Bun.file(join(pkgRoot, path)).text(),
+      ) as { features?: { billing?: string[] }; package: { name: string } };
+      if (manifest.features?.billing) optional.push(manifest.package.name);
+    }
+    // The benchmarks are no product, and the page's WASM is built and scanned.
+    const untested = ["tearleads-bench", "tearleads-wasm"];
+    expect([...OSS_CRATES, ...untested].sort()).toEqual(optional.sort());
+  });
+
+  test("an unknown part runs nothing and fails", () => {
+    expect(run("artefacts")).toEqual({ calls: [], exitCode: 1 });
   });
 });
 

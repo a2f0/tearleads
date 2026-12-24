@@ -317,7 +317,7 @@ included. `--wfail` catches `sorry`, but the others build without a warning.
 
 CI runs `check:protocol-proofs` in the `Lean proofs` job whenever this
 directory, its tooling, or the pinned toolchain changes. The TypeScript replays
-run on every change, and the Rust replays in the `Rust and WASM core` job
+run on every change, and the Rust replays in the `Rust and WASM core` workflow
 whenever the core or a vector fixture changes.
 
 ## Charon and Aeneas Rust-to-Lean extraction evaluation

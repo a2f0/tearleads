@@ -13,9 +13,52 @@ concurrency:
 
 jobs:
   core:
-    name: Rust and WASM core
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      # Each part finds its own faults, so one failure does not stop the others.
+      fail-fast: false
+      matrix:
+        # Parts with the same `cache` build the same dependencies, with or without
+        # billing, and one of them saves it. The two that build artifacts pass
+        # other flags and profiles, so each has its own.
+        include:
+          - name: Lint Rust and Protobuf
+            cache: core-lint
+            run: |
+              bun run --cwd packages/core lint:rust
+              bun run --cwd packages/core lint:rust:deny
+              bun run --cwd packages/core lint:proto
+              bun run --cwd packages/core lint:proto:fresh
+              bun run --cwd packages/core check:oss-proto
+              bun run --cwd packages/core lint:native-abi:fresh
+          - name: Test Rust engine
+            cache: core-test-engine
+            run: bun run --cwd packages/core test:rust:engine
+          - name: Test other Rust crates
+            cache: core-test
+            run: bun run --cwd packages/core test:rust:others
+          # test:rust-live-api boots @tearleads/api (Hono, PGlite, WebSocket) and
+          # runs the Rust (tearleads-native, tearleads-host, tearleads-cli) and
+          # TypeScript Protobuf live suites on the WASM and native builds.
+          - name: Build WASM and native, test bindings and live API
+            cache: core-build
+            run: |
+              bun run --cwd packages/core build
+              bun run --cwd packages/core test:ts
+              bun run test:rust-live-api
+          - name: Test engine without billing
+            cache: core-test-engine
+            restore-only: true
+            run: bun run --cwd packages/core check:oss-billing engine-tests
+          - name: Test other crates without billing
+            cache: core-test
+            restore-only: true
+            run: bun run --cwd packages/core check:oss-billing other-tests
+          - name: Build and scan without billing
+            cache: core-build-oss
+            run: bun run --cwd packages/core check:oss-billing artifacts
 
     steps:
       - name: Checkout
@@ -37,56 +80,12 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "packages/core -> target"
-          shared-key: core-rust
+          shared-key: ${{ matrix.cache }}
+          save-if: ${{ !matrix.restore-only }}
           cache-bin: false
 
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
 
-      - name: Lint Rust, Cargo advisories, and Protobuf
-        run: |
-          bun run --cwd packages/core lint:rust
-          bun run --cwd packages/core lint:rust:deny
-          bun run --cwd packages/core lint:proto
-          bun run --cwd packages/core lint:proto:fresh
-          bun run --cwd packages/core check:oss-proto
-          bun run --cwd packages/core lint:native-abi:fresh
-
-      - name: Test Rust, build WASM, and run TypeScript bindings tests
-        run: bun run --cwd packages/core test:all
-
-      # @tearleads/core WASM/native was built in the step above; test:rust-live-api
-      # ensures native + @tearleads/sqlite-instance + @tearleads/client-sdk are
-      # fresh, boots @tearleads/api Hono + PGlite + WebSocket, and runs Rust
-      # (tearleads-native, tearleads-host, tearleads-cli) + TS Protobuf live suites.
-      - name: Run Rust and TS live-API conformance and parity suites
-        run: bun run test:rust-live-api
-
-  core-oss:
-    name: OSS billing isolation
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Bun and Rust tooling
-        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
-        with:
-          version: 2026.11.8
-          install_args: bun rust
-          cache: true
-
-      - name: Ensure Rust WASM targets
-        run: rustup target add wasm32-unknown-unknown wasm32-wasip1
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "packages/core -> target"
-          shared-key: core-oss-rust
-          cache-bin: false
-
-      - name: Verify OSS build without billing feature
-        run: bun run --cwd packages/core check:oss-billing
+      - name: ${{ matrix.name }}
+        run: ${{ matrix.run }}
