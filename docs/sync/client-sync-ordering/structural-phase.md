@@ -80,7 +80,7 @@ change stays "Queued", because nothing was refused.
 One thing does depend on the order. Somebody can take a folder out of another
 one and then have that one moved to where more people read. Sent the other way
 round, these people would get both. So a folder is not moved while the server
-still has something in it, or below it, that this device has moved out. This
+still has a folder in it, or below it, that this device has moved out. This
 follows from the stored moves, and from neither their order nor what failed
 before (`sync_move_order.rs`).
 
@@ -90,6 +90,10 @@ one that was. A move that is tried again after a pause does keep the folder
 back. The other is a circle: two folders that exchange what is in them, and are
 then both moved, wait for each other. The first of them that can go out opens
 it, and what it still has in it goes along.
+
+Notes are not covered. They are moved after all folders, so a note that was
+taken out of a folder is still in it when the folder is moved, and whoever
+reads the folder in its new place gets the note as well.
 
 Remote container hydration is read/discovery work, not a sync lane. It can prime
 local state and schedule the structural lane, but must not write document

@@ -2,7 +2,8 @@
 //!
 //! Somebody can take a folder out of another one and then have that one moved to where more
 //! people read. Sent the other way round, these people would get both. So a folder is kept
-//! back while the server still has something in it that this device has moved out of it.
+//! back while the server still has a folder in it that this device has moved out of it.
+//! This says nothing about notes: they are moved after all folders.
 //!
 //! This follows from what is stored, and from neither the order in which the moves were made
 //! nor what failed before. A failure lets other moves go first, an older move can wait for a
