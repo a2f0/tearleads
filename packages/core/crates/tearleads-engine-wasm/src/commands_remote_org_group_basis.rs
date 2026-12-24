@@ -38,7 +38,11 @@ type Answer = (Value, Vec<&'static str>);
 /// Where a run stands with what its change builds on.
 pub(crate) enum ChangeBasis {
     /// To be read. So many times, somebody else was faster.
-    Unread { conflicts: u8 },
+    Unread {
+        conflicts: u8,
+        /// What the change built on when the server refused it without saying why.
+        refused_on: Option<String>,
+    },
     /// The state of the organization, as it was read.
     Read { state_hash: String, conflicts: u8 },
 }
@@ -52,6 +56,8 @@ pub(crate) enum Settled {
     /// This run has read as much as it may. What it has read is kept, so another one gets
     /// further.
     Unfinished,
+    /// Nobody was faster, so the server would refuse the change again.
+    Refused,
 }
 
 /// Everyone whom the change wraps a new key for. Whoever leaves the group is not among them,
@@ -88,7 +94,10 @@ fn who_gets_a_key(
 }
 
 impl ChangeBasis {
-    pub(crate) const NOTHING_READ: Self = Self::Unread { conflicts: 0 };
+    pub(crate) const NOTHING_READ: Self = Self::Unread {
+        conflicts: 0,
+        refused_on: None,
+    };
 
     /// The state of the organization to build on.
     pub(crate) fn state_hash(&self) -> Result<&str, SyncError> {
@@ -101,23 +110,30 @@ impl ChangeBasis {
     /// Whether the change is to be planned again after `err`, with the organization as it is
     /// then. The server has made no change.
     pub(crate) fn start_over_after(&mut self, err: &SyncError) -> bool {
-        let Self::Read { conflicts, .. } = self else {
+        let Self::Read {
+            conflicts,
+            state_hash,
+        } = self
+        else {
             return false;
         };
         let conflicts = *conflicts + 1;
-        let is_conflict = is_overtaken(err)
-            || matches!(
-                err,
-                SyncError::HttpStatus {
-                    status: 409,
-                    code: None,
-                    ..
-                }
-            );
-        if !is_conflict || conflicts > MAX_CONFLICTS {
+        let is_unexplained = matches!(
+            err,
+            SyncError::HttpStatus {
+                status: 409,
+                code: None,
+                ..
+            }
+        );
+        if !(is_unexplained || is_overtaken(err)) || conflicts > MAX_CONFLICTS {
             return false;
         }
-        *self = Self::Unread { conflicts };
+        let refused_on = is_unexplained.then(|| std::mem::take(state_hash));
+        *self = Self::Unread {
+            conflicts,
+            refused_on,
+        };
         true
     }
 
@@ -134,15 +150,24 @@ impl ChangeBasis {
         spec: &GroupCommitSpec,
         now_iso: &str,
     ) -> Result<Settled, SyncError> {
-        let Self::Unread { conflicts } = *self else {
+        let Self::Unread {
+            conflicts,
+            refused_on,
+        } = self
+        else {
             return Ok(Settled::Ready);
         };
+        let conflicts = *conflicts;
         let organization_id = &spec.scope.organization_id;
         let group_id = &spec.group_id;
         let limit = REQUESTS_FOR_READS;
         let (organization, group) = match &spec.change {
             RequestedGroupChange::Edit(GroupCommitChange::Delete) => {
                 match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
+                    // A deletion builds on nothing else.
+                    Some(now) if refused_on.as_ref() == Some(&now.state_hash) => {
+                        return Ok(Settled::Refused);
+                    }
                     Some(organization) => (organization, None),
                     None => return Ok(Settled::Answered(already_so())),
                 }

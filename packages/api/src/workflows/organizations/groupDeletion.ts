@@ -13,6 +13,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
 import { OrganizationManagerError } from "./errors";
+import { wasOrganizationGroupDeleted } from "./groupTombstone";
 
 interface OrganizationGroupMutationInput {
   executor: DatabaseSession;
@@ -82,6 +83,10 @@ export async function requireDeletableOrganizationGroup(
     )
     .limit(1);
   if (!group) {
+    // A 404 does not prove to the client that nothing was changed, and this does.
+    if (await wasOrganizationGroupDeleted(input)) {
+      throw new OrganizationManagerError("Group was already deleted", 409);
+    }
     throw new OrganizationManagerError("Group not found", 404);
   }
 
