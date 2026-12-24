@@ -138,9 +138,28 @@ fn group_commit_decoder_preserves_every_field() {
         decode_commit(RemoteOrgWorkflowOperation::CreateGroup).change,
         RequestedGroupChange::Create {
             name: Zeroizing::new("Family".to_owned()),
-            metadata_projection: json!({ "containerKeks": [] }),
+            metadata_projection: Some(json!({ "containerKeks": [] })),
         }
     );
+}
+
+/// Then the engine asks the server for the container.
+#[test]
+fn a_new_group_needs_no_container_from_the_page() {
+    let plain = group_commit_req(RemoteOrgWorkflowOperation::CreateGroup, |c| {
+        c.metadata_projection_json = None;
+    });
+    let OrgWorkflowSpec::GroupCommit(commit) = decode_spec(&plain) else {
+        panic!("expected a group commit");
+    };
+    let RequestedGroupChange::Create {
+        metadata_projection,
+        ..
+    } = commit.change
+    else {
+        panic!("expected a new group");
+    };
+    assert_eq!(metadata_projection, None);
 }
 
 #[test]
@@ -212,7 +231,7 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
 #[test]
 fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
     type Edit = fn(&mut RemoteGroupCommit);
-    let edits: [(RemoteOrgWorkflowOperation, Edit); 17] = [
+    let edits: [(RemoteOrgWorkflowOperation, Edit); 15] = [
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.scope = None),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.author = None),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
@@ -230,9 +249,6 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
         }),
         (RemoteOrgWorkflowOperation::CreateGroup, |c| {
             c.name = None;
-        }),
-        (RemoteOrgWorkflowOperation::CreateGroup, |c| {
-            c.metadata_projection_json = None;
         }),
         (RemoteOrgWorkflowOperation::CreateGroup, |c| {
             c.metadata_projection_json = Some("[]".to_owned());
