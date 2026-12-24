@@ -141,8 +141,7 @@ interface PendingAttachmentDownload {
 }
 
 export type PendingDownloadQueueItem =
-  | PendingContentDownload
-  | PendingAttachmentDownload;
+  PendingContentDownload | PendingAttachmentDownload;
 
 export type SetLinkedContainerIdsForDocument = (
   documentId: string,

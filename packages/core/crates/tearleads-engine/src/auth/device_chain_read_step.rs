@@ -5,8 +5,8 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
-    get_user_device_chain_checkpoint,
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint, device_chain_scope,
+    get_user_device_chain_checkpoint, is_device_chain_scope,
 };
 use tearleads_core::hash::sha256_bytes;
 
@@ -62,7 +62,7 @@ pub(super) fn false_history_of(user_id: &str, err: &SyncError) -> Option<SyncErr
                 candidate_version: 0,
                 ..
             }),
-        ) if scope.starts_with("user_device_chain:") => {
+        ) if is_device_chain_scope(scope) => {
             let refusal = as_contradiction(shown.clone().into());
             Some(of_devices(user_id, refusal))
         }
@@ -137,7 +137,7 @@ impl DeviceChainReadStep {
     /// The error if the server shows no devices, although this device has verified some.
     fn withheld(&self, api_origin: &str, verified: &UserDeviceChainCheckpoint) -> SyncError {
         SyncError::Repo(RepoError::RollbackDetected {
-            scope: format!("user_device_chain:{api_origin}/{}", self.user_id),
+            scope: device_chain_scope(api_origin, &self.user_id),
             stored_version: verified.version,
             candidate_version: 0,
         })

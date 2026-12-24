@@ -20,8 +20,8 @@ import { SIGNED_IN_APP_URL } from "./signedInServer";
  * told the user "Folder details unavailable — Refresh Explorer when you're
  * online" while it was online and still syncing. Each step waits for the
  * screen or API response that proves it landed; a mobile-like round trip
- * stretches the gap, and an observer records whether the panel was ever
- * drawn, however briefly.
+ * stretches the gap, and an observer records whether the panel was ever in
+ * the page, however briefly.
  */
 
 const UNAVAILABLE = "Folder details unavailable";
@@ -60,7 +60,7 @@ test("a restored phone syncs its folders without calling them unavailable", asyn
     const record = { seen: false };
     Reflect.set(window, "folderUnavailableRecord", record);
     new MutationObserver(() => {
-      if (!record.seen && document.body?.innerText.includes(text)) {
+      if (!record.seen && document.body?.textContent.includes(text)) {
         record.seen = true;
       }
     }).observe(document, {

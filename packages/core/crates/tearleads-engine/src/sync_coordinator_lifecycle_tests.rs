@@ -409,7 +409,7 @@ fn lane_scheduler_backs_off_exponentially_caps_at_max_and_re_admits_after_expiry
     for attempt in 0..7_u32 {
         let admitted = sched.admit_next(now).unwrap();
         assert_eq!(admitted.key, "doc:doc-b");
-        sched.settle_failure(&admitted.key, admitted.token, now, true);
+        let _ = sched.settle_failure(&admitted.key, admitted.token, now, true);
         let expected_delay = (2_000_u64 << attempt.min(6)).min(MAX_LANE_BACKOFF_MS);
         // Strictly before deadline -> MUST NOT re-admit.
         assert!(sched.admit_next(now + expected_delay - 1).is_none());
@@ -433,7 +433,7 @@ fn reconnect_retries_failed_lanes_first_and_keeps_interrupted_failure_counts() {
     let mut sched = SyncLaneScheduler::new();
     sched.request_immediate(doc("failed"), None);
     let failed = sched.admit_next(1_000).unwrap();
-    sched.settle_failure(&failed.key, failed.token, 1_000, true);
+    let _ = sched.settle_failure(&failed.key, failed.token, 1_000, true);
     sched.request_immediate(doc("new"), None);
 
     // Reconnect one millisecond into the backoff: the failed lane is due now and
@@ -447,7 +447,7 @@ fn reconnect_retries_failed_lanes_first_and_keeps_interrupted_failure_counts() {
     sched.request_immediate(doc("failed"), None);
     assert_eq!(sched.admit_next(1_002).unwrap().key, "doc:new");
     let again = sched.admit_next(1_003).unwrap();
-    sched.settle_failure(&again.key, again.token, 1_003, true);
+    let _ = sched.settle_failure(&again.key, again.token, 1_003, true);
     assert!(sched.admit_next(1_003 + 3_999).is_none());
     assert_eq!(sched.admit_next(1_003 + 4_000).unwrap().key, "doc:failed");
 }

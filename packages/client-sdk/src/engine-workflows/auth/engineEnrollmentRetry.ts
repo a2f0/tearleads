@@ -36,11 +36,7 @@ export interface DeferredEnrollmentRetryOptions {
 }
 
 type EnrollmentRetryOutcome =
-  | "enrolled"
-  | "refused"
-  | "removed"
-  | "superseded"
-  | "unavailable";
+  "enrolled" | "refused" | "removed" | "superseded" | "unavailable";
 
 function targetScopeKey(target: DeferredEnrollmentTarget): string {
   return JSON.stringify([

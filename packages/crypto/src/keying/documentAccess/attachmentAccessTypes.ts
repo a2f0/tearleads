@@ -27,8 +27,7 @@ export interface AttachmentDetachAccessEventBody {
 }
 
 export type AttachmentAccessEventBody =
-  | AttachmentBindAccessEventBody
-  | AttachmentDetachAccessEventBody;
+  AttachmentBindAccessEventBody | AttachmentDetachAccessEventBody;
 
 const verifiedAttachmentBindingBrand: unique symbol = Symbol(
   "verifiedAttachmentBinding",

@@ -135,7 +135,7 @@
 
   <rect x="482" y="458" width="222" height="76" rx="4" class="kbox"/>
   <text x="492" y="478" class="name">Terraform lint</text>
-  <text x="492" y="496" class="mono">terraform</text>
+  <text x="492" y="496" class="mono">terraform.yml</text>
   <text x="492" y="512" class="meta">terraform fmt/validate</text>
   <text x="492" y="526" class="meta">&amp; tflint across stacks</text>
 

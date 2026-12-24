@@ -55,11 +55,6 @@ verification and Java/TLA toolchain checks stay in place. Run
 Revisit these constraints when updating their owning package or runtime, and
 remove them when the stated checks pass without the pin.
 
-- Biome stays on 2.5.15. Version 2.6.4 fixes the grid-area regression, but its
-  new Markdown formatter rewrites managed skill frontmatter and tables. Adopt
-  it only with an owning-tool formatting migration that preserves generated
-  skills and passes `bun run lint:biome` without disabling layout rules or
-  excluding existing check inputs.
 - `openapi-typescript` 7.13.0 needs the TypeScript 6 compiler API
   ([openapi-ts/openapi-typescript#2841](https://github.com/openapi-ts/openapi-typescript/issues/2841)),
   so [`packages/openapi-types`](../packages/openapi-types/README.md) holds
@@ -153,6 +148,10 @@ remove them when the stated checks pass without the pin.
   must stay constructive. 4.36.0 adds it to 18 sync theorems and to none of
   Gate F4. Rework the affected proofs rather than widen the pinned output, or
   use a release whose library lemmas no longer need the axiom.
+- Cloudflare stays on 5.24.x in the `storage` stacks and on 5.27.x in
+  `postgres`, and PlanetScale on 1.9.x. Newer versions make `soft-reset prod`
+  refuse until the owner applies both production stacks, so move them together
+  with those applies.
 - LocalStack 4.14.0 supports the local workflow without account credentials.
   Preserve that workflow when considering a newer release.
 - CI uses PostgreSQL 18.6; staging and production each use an independent
@@ -199,15 +198,23 @@ Terraform and Wrangler upgrades and record the reason in the PR. Bundle builds
 and mocked Terraform tests validate code only.
 
 Terraform provider updates require reviewed plans and lockfiles for Linux amd64
-and macOS arm64. SQLite archive updates require a verified checksum and a
-rebuilt wasm artifact. Preserve encrypted databases across SQLite runtime
+and macOS arm64. A provider that reads back new fields makes the [soft
+reset](developer/operations/soft-reset-drift.md) refuse until the owner applies
+the stack, even when the plan shows no changes.
+
+SQLite archive updates require a verified checksum and a rebuilt wasm
+artifact. Preserve encrypted databases across SQLite runtime
 updates:
 [`packages/sqlite-worker/tests/cipherUpgrade.test.ts`](../packages/sqlite-worker/tests/cipherUpgrade.test.ts)
 opens historical encrypted bytes through the production loader, checks the
-wrong-key boundary, and verifies reads and writes after reopening. Keep that
-fixture when upgrading. The pinned SQLite3MultipleCiphers 2.6.1 [ChaCha20
+wrong-key boundary, and verifies reads and writes after reopening, as
+[`wasm_compat_tests.rs`](../packages/core/crates/tearleads-sqlite/src/wasm_compat_tests.rs)
+does for the native engine. Keep every fixture when upgrading, and first add one
+written by the version being replaced, as the
+[fixture notes](../packages/sqlite-worker/tests/fixtures/README.md) describe. The
+pinned SQLite3MultipleCiphers 2.8.0 [ChaCha20
 parameter
-table](https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.6.1/src/cipher_chacha20.c#L14-L48)
+table](https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/src/cipher_chacha20.c#L14-L48)
 keeps legacy mode 0 and 64007 key-derivation iterations; check those defaults
 and persisted-file compatibility before changing the [cipher](cipher-suites.md)
 or its version. The memory OPFS shim exercises the real codec; browser OPFS

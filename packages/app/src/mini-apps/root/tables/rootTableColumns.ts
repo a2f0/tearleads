@@ -16,11 +16,7 @@ import {
 const DATE = MINI_APP_TABLE_DATE_COLUMN_WIDTH;
 
 export type RootIdentityColumnId =
-  | "signing-key"
-  | "user-id"
-  | "registered"
-  | "last-active"
-  | "root";
+  "signing-key" | "user-id" | "registered" | "last-active" | "root";
 
 export const ROOT_IDENTITY_COLUMNS: MiniAppColumnSet<RootIdentityColumnId> = {
   columns: [
@@ -51,12 +47,7 @@ export const ROOT_ORGANIZATION_COLUMNS: MiniAppColumnSet<RootOrganizationColumnI
   };
 
 export type RootAuditColumnId =
-  | "when"
-  | "operator"
-  | "action"
-  | "target"
-  | "filter"
-  | "ip";
+  "when" | "operator" | "action" | "target" | "filter" | "ip";
 
 export const ROOT_AUDIT_COLUMNS: MiniAppColumnSet<RootAuditColumnId> = {
   columns: [
@@ -72,13 +63,7 @@ export const ROOT_AUDIT_COLUMNS: MiniAppColumnSet<RootAuditColumnId> = {
 };
 
 export type RootRosterColumnId =
-  | "key"
-  | "user"
-  | "status"
-  | "seat"
-  | "sync"
-  | "joined"
-  | "disabled";
+  "key" | "user" | "status" | "seat" | "sync" | "joined" | "disabled";
 
 export const ROOT_ROSTER_COLUMNS: MiniAppColumnSet<RootRosterColumnId> = {
   columns: [
@@ -97,11 +82,7 @@ export const ROOT_ROSTER_COLUMNS: MiniAppColumnSet<RootRosterColumnId> = {
 };
 
 export type RootSessionColumnId =
-  | "last-active"
-  | "last-ip"
-  | "ips"
-  | "created"
-  | "signing-key";
+  "last-active" | "last-ip" | "ips" | "created" | "signing-key";
 
 // An operator reads where a session connected from, so the IP list stays; the
 // session's own creation time and key are hidden as Identity Manager hides them.

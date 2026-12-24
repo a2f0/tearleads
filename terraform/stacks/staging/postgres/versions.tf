@@ -22,15 +22,15 @@ terraform {
   required_providers {
     cloudflare = {
       source  = "cloudflare/cloudflare"
-      version = "~> 5.24"
+      version = "~> 5.27.0"
     }
     external = {
       source  = "hashicorp/external"
-      version = "~> 2.3.5"
+      version = "~> 2.4.2"
     }
     restapi = {
       source  = "Mastercard/restapi"
-      version = "~> 3.0.0"
+      version = "~> 3.0.1"
     }
     planetscale = {
       source  = "planetscale/planetscale"

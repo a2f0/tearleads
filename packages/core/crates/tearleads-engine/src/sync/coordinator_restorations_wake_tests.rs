@@ -185,6 +185,9 @@ fn a_lane_that_was_on_its_way_when_its_folder_came_back_asks_again_at_once() {
     replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
     let e403 = http_err(403);
     for kind in [
+        SyncLaneKind::ContainerParent {
+            parent_id: Some("ctr-inside".to_owned()),
+        },
         SyncLaneKind::ContainerDocuments {
             container_id: "ctr-inside".to_owned(),
         },
@@ -202,6 +205,11 @@ fn a_lane_that_was_on_its_way_when_its_folder_came_back_asks_again_at_once() {
         engine.wake_restored_container_lanes(&restored_outcome("ctr-inside", None));
         engine.enqueue_document_lane_followups(&mut db, "documents", "ctr-inside", &[], true);
         engine.settle_failed_lane(&first.key, first.token, NOW_MS + 100, &e403);
+        assert_eq!(
+            engine.lane_errors().count(),
+            0,
+            "{key}: it is no error of now"
+        );
 
         let second = engine.scheduler_mut().admit_next(NOW_MS + 100).unwrap();
         assert_eq!(second.key, key);

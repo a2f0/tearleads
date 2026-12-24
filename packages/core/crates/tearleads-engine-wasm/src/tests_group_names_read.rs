@@ -327,7 +327,12 @@ fn the_wait_begins_when_the_answer_has_come() {
     names.refusal = Some((503, json!({ "error": "no" })));
     names.answers_after_ms = 30_000;
     names.want();
-    assert_ne!(names.step(), NOTHING);
+    let mut asked = names.step();
+    asked.sort_unstable();
+    let requests = asked.len();
+    asked.dedup();
+    assert_ne!(asked, NOTHING);
+    assert_eq!(requests, asked.len(), "it asked again at once: {asked:?}");
     names.want();
     assert_eq!(names.step(), NOTHING);
     names.device.host.advance_ms(10_000);

@@ -38,8 +38,7 @@ export interface ExplorerMenuWidgetDefinition {
 }
 
 export type ExplorerActionDefinition<Capability extends string> =
-  | ExplorerCommandDefinition<Capability>
-  | ExplorerMenuWidgetDefinition;
+  ExplorerCommandDefinition<Capability> | ExplorerMenuWidgetDefinition;
 
 type ToolbarReadyActionId<Definitions> = {
   [Id in keyof Definitions]: Definitions[Id] extends {
@@ -143,8 +142,7 @@ export interface ResolvedExplorerMenuWidget {
 }
 
 export type ResolvedExplorerAction<Target> =
-  | ResolvedExplorerCommand<Target>
-  | ResolvedExplorerMenuWidget;
+  ResolvedExplorerCommand<Target> | ResolvedExplorerMenuWidget;
 
 /**
  * One layout's actions for one surface, in layout order, with the surface's

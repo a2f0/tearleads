@@ -84,9 +84,13 @@ async function runStartEffect(
   refs: LiveSyncRunnerRefs,
 ): Promise<void> {
   refs.syncStartedClientRef.current = client;
+  let online = false;
   try {
     const started = await runEngineSyncStart(client, async () => {
       if (!isRunnerActiveFor(refs, client, effect.generation)) return false;
+      // The network may have gone while this start waited for its turn.
+      const now = currentTarget(refs);
+      online = now?.online === true && !now.suspended;
       await client.dispatch({
         config: {
           apiOrigin: effect.target.apiOrigin,
@@ -96,8 +100,8 @@ async function runStartEffect(
         },
         initialCrawl: false,
         method: "syncStart",
-        // It starts only with a network, but may find a sync that began without.
-        online: true,
+        // Said also if it is online: a read may have started this sync without a network.
+        online,
         session: {
           issuedAtMs: Date.now(),
           token: effect.target.authToken,
@@ -109,6 +113,7 @@ async function runStartEffect(
     if (started && isRunnerActiveFor(refs, client)) {
       dispatchLiveSyncEvent(client, refs, {
         generation: effect.generation,
+        online,
         type: "start-succeeded",
       });
     }
