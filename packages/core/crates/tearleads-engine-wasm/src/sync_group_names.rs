@@ -29,9 +29,10 @@ use crate::sync_runtime::WasmSyncRuntime;
 const GIVE_UP_REST_MS: u64 = 60_000;
 
 /// What sync does about the names of one organization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum NamesStatus {
     /// Something may be there to read.
+    #[default]
     Due,
     /// The pass with this number runs. With `again`, something has changed since it
     /// started.
@@ -89,7 +90,7 @@ impl NamesStatus {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct OrganizationNames {
     status: NamesStatus,
     schedule: GroupNameSchedule,
@@ -110,11 +111,16 @@ impl WantedGroupNames {
             self.apply(organization_id, NamesEvent::Changed);
             return;
         }
-        let names = OrganizationNames {
-            status: NamesStatus::Due,
-            schedule: GroupNameSchedule::default(),
-        };
+        let names = OrganizationNames::default();
         let _ = self.organizations.insert(organization_id.to_owned(), names);
+    }
+
+    /// Has the names of `organization_id` read as if for the first time, since what this
+    /// device had of it is gone. A pass that still runs no longer counts.
+    pub(crate) fn start_over(&mut self, organization_id: &str) {
+        if let Some(names) = self.organizations.get_mut(organization_id) {
+            *names = OrganizationNames::default();
+        }
     }
 
     fn apply(&mut self, organization_id: &str, event: NamesEvent) {

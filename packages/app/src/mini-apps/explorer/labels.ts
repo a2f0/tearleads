@@ -88,6 +88,19 @@ export function getExplorerWriteQueueMetadataUpdateLabel(
   });
 }
 
+/** Why a folder is not moved yet: others could read there what is to leave it. */
+export function getExplorerWriteQueueLeaverReason(leaver: {
+  readonly isFolder: boolean;
+  readonly name: string | null;
+  readonly others: number;
+}): string {
+  const name = leaver.name?.trim();
+  const first = name ? `"${name}"` : leaver.isFolder ? "a folder" : "a note";
+  return leaver.others === 0
+    ? `Waiting until ${first} has left this folder, so that nobody at the new location can read it.`
+    : `Waiting until ${first} and ${leaver.others} more have left this folder, so that nobody at the new location can read them.`;
+}
+
 export function getExplorerWriteQueueUpdateLabel(count: number): string {
   return formatExplorerCountLabel(count, {
     one: EXPLORER_LABELS.writeQueueUpdateCountOne,
