@@ -86,8 +86,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly operation: "policyJournalRecover";
       readonly scope: EnginePolicyJournalScope;
       readonly signingPublicKeyBase64: string;
-      /** Who may have signed the organization's history, which settles a refused change. */
-      readonly signers?: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
       readonly readModelCursor?: string;
       readonly nowIso?: string;
     }

@@ -81,27 +81,21 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
   ).toThrow("403 Forbidden");
 });
 
-test("runEngineGroupChange maps Rust pending-journal conflict errors to PendingPrincipalMutationError", async () => {
+test("a change waits while nobody knows what became of an earlier one", async () => {
   const client = workflowClient({
-    error:
-      "conflict: pending principal mutation journal already exists for scope-1",
+    data: { error: "no answer", outcome: "earlier_change_open" },
     kind: "remoteOrgWorkflow",
-    ok: false,
+    ok: true,
     operation: "revokeGrant",
     requestId: null,
-    serverMayHaveCommitted: false,
   });
-
   const caught = await runEngineGroupChange(
     client,
     dummyCommitInput,
     "fallback",
   ).catch((error: unknown) => error);
   expect(caught).toBeInstanceOf(PendingPrincipalMutationError);
-  expect((caught as PendingPrincipalMutationError).cause).toBeInstanceOf(Error);
-  expect(
-    ((caught as PendingPrincipalMutationError).cause as Error).message,
-  ).toContain("pending principal mutation journal already exists");
+  expect((caught as Error).cause).toEqual(new Error("no answer"));
 });
 
 test("runEngineGroupChange maps Rust outcome_unknown payloads to PrincipalMutationOutcomeUnknownError", async () => {

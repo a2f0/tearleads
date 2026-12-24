@@ -1,6 +1,7 @@
-//! Finds out what became of a saved group change whose answer never came
-//! (`policyJournalRecover`).
+//! Finds out what became of a saved group change whose answer never came: when the page asks
+//! for it (`policyJournalRecover`), and before each other change.
 
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -12,40 +13,50 @@ use tearleads_engine::admin::policy_journal::{
 use tearleads_engine::admin::policy_journal_settlement::{
     is_resend_refusal, read_organization_history, settle_refused_change,
 };
-use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
 
-use crate::commands_remote_org_groups::CommitResult;
+use crate::commands_remote_org_groups::{CommitReport, CommitResult, ask_again};
+use crate::commands_remote_org_groups_parse::GroupCommitSpec;
 use crate::host_bridge::FixedClock;
 use crate::sync_effects::StepHttpPort;
 
 const CHANGED_VIEWS: [&str; 3] = ["org-manager", "explorer", "system-monitor"];
 
+/// What became of the change that is saved for a scope.
+enum SavedChange {
+    /// None is saved.
+    Nothing,
+    /// The server has it, as it says now.
+    Made {
+        mutation: AuthoredPrincipalMutation,
+        response: Value,
+    },
+    /// The organization's signed history says whether it was made.
+    Settled,
+    /// Nobody knows, so it stays saved.
+    Open(SyncError),
+}
+
 /// Sends the change again that is saved for `scope`. If the server refuses it, the
-/// organization's signed history, which `signers` may have signed, says whether it was made.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn recover_saved_change<S: StoragePort + ?Sized>(
+/// organization's signed history says whether it was made.
+fn send_saved_change<S: StoragePort + ?Sized>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     scope: &PrincipalMutationJournalScope,
     signing_public_key: &[u8],
     read_model_cursor: Option<&str>,
-    signers: &[PrincipalPolicySignerKey],
-    now_ms: u64,
     now_iso: &str,
-) -> CommitResult {
+) -> Result<SavedChange, SyncError> {
     let organization_id = &scope.organization_id;
-    let outcome = recover_journaled_principal_mutation(
+    let error = match recover_journaled_principal_mutation(
         storage,
         client,
         scope,
         signing_public_key,
         read_model_cursor,
-    )?;
-    match outcome {
-        JournalRecoveryOutcome::NothingPending => Ok((
-            tearleads_engine::json_obj! { "outcome": "nothing_pending" },
-            Vec::new(),
-        )),
+    )? {
+        JournalRecoveryOutcome::NothingPending => return Ok(SavedChange::Nothing),
         JournalRecoveryOutcome::Recovered { mutation, response } => {
             if let AuthoredPrincipalMutation::Compound { request, .. } = &mutation {
                 // The commit stands, with or without the notice.
@@ -62,39 +73,110 @@ pub(crate) fn recover_saved_change<S: StoragePort + ?Sized>(
                     now_iso,
                 )?;
             }
-            Ok((
-                tearleads_engine::json_obj! {
-                    "outcome": "recovered",
-                    "mutation": mutation.to_json(),
-                    "response": response,
-                },
-                CHANGED_VIEWS.to_vec(),
-            ))
+            return Ok(SavedChange::Made { mutation, response });
         }
-        JournalRecoveryOutcome::OutcomeUnknown { error } => {
-            let history = is_resend_refusal(&error).then(|| {
-                read_organization_history(
-                    storage,
-                    client,
-                    organization_id,
-                    signers,
-                    now_ms,
-                    now_iso,
-                )
-            });
-            // Neither the refusal nor a history that cannot be read says what became of it.
-            let Some(Ok(history)) = history else {
-                let error = error.to_string();
-                return Ok((
-                    tearleads_engine::json_obj! { "outcome": "outcome_unknown", "error": error },
-                    Vec::new(),
-                ));
-            };
-            settle_refused_change(storage, scope, signing_public_key, &history, now_iso)?;
-            Ok((
-                tearleads_engine::json_obj! { "outcome": "settled" },
-                CHANGED_VIEWS.to_vec(),
-            ))
-        }
+        JournalRecoveryOutcome::OutcomeUnknown { error } => error,
+    };
+    if !is_resend_refusal(&error) {
+        return Ok(SavedChange::Open(error));
     }
+    let Ok(history) = read_organization_history(storage, client, organization_id, now_iso) else {
+        // The refusal alone does not say what became of it.
+        return Ok(SavedChange::Open(error));
+    };
+    settle_refused_change(storage, scope, signing_public_key, &history, now_iso)?;
+    Ok(SavedChange::Settled)
+}
+
+/// Sends the saved change again because the page asks for it, and reports what became of it.
+pub(crate) fn recover_saved_change<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    scope: &PrincipalMutationJournalScope,
+    signing_public_key: &[u8],
+    read_model_cursor: Option<&str>,
+    now_iso: &str,
+) -> CommitResult {
+    let found = send_saved_change(
+        storage,
+        client,
+        scope,
+        signing_public_key,
+        read_model_cursor,
+        now_iso,
+    )?;
+    let (report, changed_views) = match found {
+        SavedChange::Nothing => (
+            tearleads_engine::json_obj! { "outcome": "nothing_pending" },
+            Vec::new(),
+        ),
+        SavedChange::Made { mutation, response } => (
+            tearleads_engine::json_obj! {
+                "outcome": "recovered",
+                "mutation": mutation.to_json(),
+                "response": response,
+            },
+            CHANGED_VIEWS.to_vec(),
+        ),
+        SavedChange::Settled => (
+            tearleads_engine::json_obj! { "outcome": "settled" },
+            CHANGED_VIEWS.to_vec(),
+        ),
+        SavedChange::Open(error) => (
+            tearleads_engine::json_obj! {
+                "outcome": "outcome_unknown",
+                "error": error.to_string(),
+            },
+            Vec::new(),
+        ),
+    };
+    Ok((report, changed_views))
+}
+
+/// Finds out what became of an earlier change, so that `spec` can be made. Returns `None` if
+/// none is saved, and otherwise what the page hears: that it asks again, now that the policies
+/// may be others, or that nobody knows yet.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if nobody is signed in, and the error of the storage.
+pub(crate) fn settle_earlier_change<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    spec: &GroupCommitSpec,
+    now_iso: &str,
+) -> Result<Option<CommitReport>, SyncError> {
+    let scope = &spec.scope;
+    let signer = &spec.author.loaded()?.signer_public_key;
+    // The page's cursor is older than the change, and the next run brings all since then.
+    let found = match send_saved_change(storage, client, scope, signer, None, now_iso) {
+        // What is saved is damaged or not signed by this device. Only the user can drop it.
+        Err(error @ SyncError::Keying(_)) => {
+            record_keying_security_incident(
+                storage,
+                Some(&scope.identity_trust_domain),
+                "policyJournalRecover",
+                "principal",
+                None,
+                None,
+                &error,
+                now_iso,
+            );
+            SavedChange::Open(error)
+        }
+        found => found?,
+    };
+    Ok(match found {
+        SavedChange::Nothing => None,
+        SavedChange::Made { .. } | SavedChange::Settled => {
+            let (again, _) = ask_again();
+            Some((again, CHANGED_VIEWS.to_vec()))
+        }
+        SavedChange::Open(error) => Some((
+            tearleads_engine::json_obj! {
+                "outcome": "earlier_change_open",
+                "error": error.to_string(),
+            },
+            vec!["system-monitor"],
+        )),
+    })
 }

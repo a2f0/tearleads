@@ -35,6 +35,7 @@ use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 
 use crate::commands_remote_containers::{current_user_targets, merge_caller_keys};
+use crate::commands_remote_org::unanswered::settle_earlier_change;
 use crate::commands_remote_org_group_keys::{
     adopt_committed_groups, keep_new_group_name, open_container_keys,
 };
@@ -54,7 +55,7 @@ use access::joining;
 use basis::{ChangeBasis, Settled};
 use folders::{Submission, submit_with_containers};
 
-type CommitReport = (Value, Vec<&'static str>);
+pub(crate) type CommitReport = (Value, Vec<&'static str>);
 pub(crate) type CommitResult = Result<CommitReport, SyncError>;
 
 /// What became of one attempt to commit a group change.
@@ -247,17 +248,18 @@ fn change_to_author<'a, H: EngineHostCallbacks>(
 }
 
 /// What the page hears if the change takes another run.
-fn ask_again() -> CommitReport {
+pub(crate) fn ask_again() -> CommitReport {
     (
         tearleads_engine::json_obj! { "outcome": "continue" },
         Vec::new(),
     )
 }
 
-/// Reads what one group commit builds on, authors, submits and stores it. If it fails because
-/// a user or another group is out of date, reads that one and authors it again: nothing of
-/// the failed attempt was committed. If the members have changed, it reads only who they are
-/// now, because another commit might not be what the admin wants.
+/// Finds out what became of an earlier group commit whose answer never came, and then reads
+/// what this one builds on, authors, submits and stores it. If it fails because a user or
+/// another group is out of date, reads that one and authors it again: nothing of the failed
+/// attempt was committed. If the members have changed, it reads only who they are now,
+/// because another commit might not be what the admin wants.
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if nobody is signed in, and the error of a read.
@@ -274,6 +276,9 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
 ) -> CommitResult {
     let exec =
         executor.ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
+    if let Some(answer) = settle_earlier_change(storage, client, spec, now_iso)? {
+        return Ok(answer);
+    }
     let mut reads = RecipientReads::default();
     let mut basis = ChangeBasis::NOTHING_READ;
     let mut failed = None;

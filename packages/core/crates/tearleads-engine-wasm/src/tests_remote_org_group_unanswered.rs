@@ -3,6 +3,7 @@
 
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
+use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::local_sync_notices::list_local_sync_notices;
 use tearleads_client::repos::principal_policy::{
     PrincipalMutationJournalRow, claim_principal_mutation_journal,
@@ -94,10 +95,7 @@ fn ask_for(groups: &mut Groups, operation: &str, change: &Value) -> (u64, String
 
 fn recovery(groups: &Groups) -> Value {
     let key = encode_canonical_base64(&groups.fx.alice.verify_key);
-    json!({
-        "signingPublicKeyBase64": key,
-        "signers": [{ "userId": USER_ID, "signingPublicKeyBase64": key }],
-    })
+    json!({ "signingPublicKeyBase64": key })
 }
 
 /// Opens the app again, which sends the saved change once more. The server answers with
@@ -105,14 +103,29 @@ fn recovery(groups: &Groups) -> Value {
 fn send_again(groups: &mut Groups, status: u16, history: Option<&[Value]>) -> (Value, Value) {
     groups.state = start_app(&groups.host, USER_ID, true);
     let recover = recovery(groups);
-    let (id, _, sent) = ask_for(groups, "policyJournalRecover", &recover);
+    let asked = groups.ask("policyJournalRecover", &recover);
+    answer_again(groups, &asked, status, history)
+}
+
+/// Answers `asked`, which sends the saved change again, as [`send_again`] does.
+fn answer_again(
+    groups: &mut Groups,
+    asked: &Value,
+    status: u16,
+    history: Option<&[Value]>,
+) -> (Value, Value) {
+    let (id, _, _, sent) = first_http(asked);
     let (server, _) = setup_sync(true);
     for policy in history.unwrap_or_default() {
         cache_policy(&server, policy);
     }
     let refusal = json!({ "error": "no" });
+    let answer = match status {
+        200 => receipts(&sent),
+        _ => refusal.clone(),
+    };
     let Groups { host, state, .. } = groups;
-    let mut next = deliver_json(host, state, id, status, &refusal);
+    let mut next = deliver_json(host, state, id, status, &answer);
     while next["activeHttpRequestIds"] != json!([]) {
         let (id, _, url, _) = first_http(&next);
         let of_organization = format!("/principals/organization/{ORG_ID}/policy");
@@ -211,6 +224,70 @@ fn a_change_stays_saved_while_nobody_knows() {
         assert_eq!(outcome, "outcome_unknown", "{status}");
         assert_eq!((saved(&groups), told(&groups)), (1, Vec::new()));
     }
+}
+
+/// Asks to add Bob, and the answer never comes. Returns what was sent.
+fn add_bob_without_an_answer(groups: &mut Groups) -> Value {
+    let (id, _, body) = ask_for(groups, "addUserToGroup", &add_bob());
+    let lost = json!({ "error": "unavailable" });
+    let done = deliver_json(&groups.host, &mut groups.state, id, 503, &lost);
+    let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
+    assert_eq!(outcome, "outcome_unknown", "{done}");
+    body
+}
+
+/// Nobody has to look after the saved change before the next one. The page asks for that
+/// again, as the policies may be others now.
+#[test]
+fn the_next_change_first_finds_out_what_became_of_the_saved_one() {
+    let refused = format!("Adding Bob to Family Care was not done, {REFUSED}");
+    for (status, has_history, outcome, left, notices) in [
+        (200, false, "continue", 0, vec![]),
+        (403, true, "continue", 0, vec![refused]),
+        (403, false, "earlier_change_open", 1, vec![]),
+        (503, true, "earlier_change_open", 1, vec![]),
+    ] {
+        let (mut groups, states) = after(1);
+        let body = add_bob_without_an_answer(&mut groups);
+        let saved_first = saved_rows(&groups);
+        let asked = groups.ask("deleteGroup", &json!({}));
+        assert_eq!(saved_rows(&groups), saved_first, "{status}");
+        let history = has_history.then_some(&states[..]);
+        let (sent, found) = answer_again(&mut groups, &asked, status, history);
+        assert_eq!(sent, body, "{status}");
+        assert_eq!(found, outcome, "{status}");
+        assert_eq!((saved(&groups), told(&groups)), (left, notices), "{status}");
+    }
+}
+
+#[test]
+fn the_next_change_is_made_once_the_saved_one_is_settled() {
+    let (mut groups, states) = after(1);
+    let _ = add_bob_without_an_answer(&mut groups);
+    let asked = groups.ask("deleteGroup", &json!({}));
+    let _ = answer_again(&mut groups, &asked, 403, Some(&states));
+    assert_eq!(groups.commit("deleteGroup", &json!({})).method, "DELETE");
+    assert_eq!(saved(&groups), 0);
+}
+
+/// Nobody can tell what a damaged entry was to change, so only the user can drop it.
+#[test]
+fn a_damaged_change_is_not_sent_and_the_next_one_waits() {
+    let (mut groups, _) = after(1);
+    let _ = add_bob_without_an_answer(&mut groups);
+    let damage = r#"UPDATE "principal_mutation_journal"
+        SET serialized_request = replace(serialized_request, 'compound', 'compounb');"#;
+    run_sql(&groups.host, damage);
+    let done = groups.ask("deleteGroup", &json!({}));
+    assert_eq!(done["activeHttpRequestIds"], json!([]), "{done}");
+    let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
+    assert_eq!(outcome, "earlier_change_open", "{done}");
+    assert_eq!((saved(&groups), told(&groups)), (1, Vec::new()));
+    let incidents = list_security_incidents(&mut HostStoragePort::new(&groups.host), 10);
+    let [incident] = &incidents.unwrap()[..] else {
+        panic!("one incident is kept");
+    };
+    assert_eq!(incident.operation, "policyJournalRecover");
 }
 
 /// The page may ask for the next change, or for the saved one again, while the first is

@@ -15,9 +15,7 @@ import {
   throwUnlessVouchedFor,
 } from "./engineContainerShareHelpers";
 import { runEngineGroupChange } from "./engineOrgGroupCommit";
-import { settleSavedGroupChange } from "./engineOrgMutationEnv";
 import { policyJournalScopeOf } from "./engineOrgSigner";
-import { collectEnginePolicySigners } from "./enginePolicyResolution";
 
 interface ShareContainerInput {
   readonly accessLevel: "admin" | "read" | "write";
@@ -88,20 +86,6 @@ export async function runEngineShareContainerWithGroup(
     organizationId,
     userId,
   });
-  await settleSavedGroupChange(
-    client,
-    { scope, signingPublicKeyBase64: signer.publicKeyBase64 },
-    () =>
-      collectEnginePolicySigners({
-        callerDeviceSigner: ctx.callerDeviceSigner,
-        callerRootSigner: {
-          signingKeyFingerprint: ctx.rootSigningKeyFingerprint,
-          signingPublicKeyBase64: ctx.rootSigningPublicKeyBase64,
-          userId,
-        },
-        client,
-      }),
-  );
   const shared = await runEngineGroupChange(
     client,
     {

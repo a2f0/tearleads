@@ -80,11 +80,13 @@ describe("runEngineShareContainerWithGroup", () => {
   });
 
   test("shares nothing while an earlier change cannot be settled", async () => {
-    const engine = createGroupShareEngine([COMMITTED], { savedChange: true });
+    const engine = createGroupShareEngine([
+      { data: { error: "offline", outcome: "earlier_change_open" } },
+    ]);
     await expect(share(engine.client)).rejects.toBeInstanceOf(
       PendingPrincipalMutationError,
     );
-    expect(engine.shares()).toEqual([]);
+    expect(engine.operations()).toEqual(["setGrant"]);
   });
 });
 

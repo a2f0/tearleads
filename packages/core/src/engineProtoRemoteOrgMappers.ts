@@ -222,7 +222,6 @@ function applyOrgLifecycleAndSync(
         payload.signingPublicKeyBase64,
         "signingPublicKeyBase64",
       );
-      req.policySigners = encodePolicySigners(payload.signers ?? []);
       copyOptStringFields(req, payload, ["readModelCursor"]);
       return null;
     case "createOrganization":

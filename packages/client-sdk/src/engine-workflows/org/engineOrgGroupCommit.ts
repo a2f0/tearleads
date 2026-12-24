@@ -12,6 +12,7 @@ import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
   isPlainRecord,
+  readNonEmptyString,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
@@ -30,28 +31,8 @@ interface CommittedGroupChange {
   readonly response: Readonly<Record<string, unknown>>;
 }
 
-const PENDING_JOURNAL_CONFLICT_MARKER =
-  "pending principal mutation journal already exists";
-
 type GroupCommitInput = EngineRemoteGroupCommitBaseInput &
   EngineRemoteGroupCommitChange;
-
-async function runGroupCommit(
-  client: EngineClient,
-  input: GroupCommitInput,
-): Promise<Readonly<Record<string, unknown>>> {
-  try {
-    return await runEngineRemoteOrgWorkflow(client, input);
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.toLowerCase().includes(PENDING_JOURNAL_CONFLICT_MARKER)
-    ) {
-      throw new PendingPrincipalMutationError({ cause: error });
-    }
-    throw error;
-  }
-}
 
 function parseGroupHead(entry: unknown): GroupHead {
   if (!isPlainRecord(entry)) throw new Error("Group policy head is invalid");
@@ -98,7 +79,10 @@ function readCommitted(
 const MAX_RUNS = 100;
 const MAX_DIVERGED_RUNS = 3;
 
-/** Throws if the engine sent nothing because the change is not what the user meant. */
+/**
+ * Throws if the engine did not make the change: it is not what the user meant, or nobody
+ * knows what became of an earlier one.
+ */
 function throwIfRefused(
   input: GroupCommitInput,
   outcome: Readonly<Record<string, unknown>>,
@@ -107,6 +91,12 @@ function throwIfRefused(
     throwUnlessVouchedFor(outcome, input.userId);
   }
   const answer = readRecordField(outcome, "outcome");
+  if (answer === "earlier_change_open") {
+    const reason = readNonEmptyString(readRecordField(outcome, "error"));
+    throw new PendingPrincipalMutationError({
+      cause: new Error(reason ?? "The server gave no answer"),
+    });
+  }
   if (answer === "other_group_name") {
     throw new GroupShareNameMismatchError(
       "The signed name of the group is not the one that was chosen",
@@ -120,10 +110,12 @@ function throwIfRefused(
 }
 
 /**
- * Makes one group change that the engine plans itself: it reads the policies and the
- * people, and starts over if somebody else was faster. It takes several runs if there are
- * many groups or people. Returns null if there was nothing left to change.
+ * Makes one group change that the engine plans itself: it finds out what became of an
+ * earlier one whose answer never came, reads the policies and the people, and starts over if
+ * somebody else was faster. It takes several runs if an earlier change was saved, or if there
+ * are many groups or people. Returns null if there was nothing left to change.
  *
+ * Throws `PendingPrincipalMutationError` while nobody knows what became of the earlier one.
  * Throws `GroupShareNameMismatchError` if the group is not called what the user chose it by,
  * and `UnverifiedUserIdentityError` if nobody vouches for whoever is to join it.
  */
@@ -136,7 +128,7 @@ export async function runEngineGroupChange(
   for (let run = 0; run < MAX_RUNS; run += 1) {
     let outcome: Readonly<Record<string, unknown>>;
     try {
-      outcome = await runGroupCommit(client, input);
+      outcome = await runEngineRemoteOrgWorkflow(client, input);
     } catch (error) {
       // Live sync has learned something in the middle of the run. Nothing was sent yet.
       const isDiverged =

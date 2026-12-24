@@ -24,10 +24,6 @@ import {
   resolveEngineOrgSigner,
   resolveRootOrgSigner,
 } from "./engineOrgSigner";
-import {
-  resolvePolicyReader,
-  resolvePolicyReaderSigners,
-} from "./enginePolicyReader";
 
 interface PolicyJournalContext {
   readonly scope: EnginePolicyJournalScope;
@@ -176,20 +172,10 @@ async function retryEnginePendingPolicyMutation(
   const readModelCursor =
     readModel?.state?.cursor ?? readModel?.appliedCursor ?? undefined;
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
-  const reader = await resolvePolicyReader({ apiBaseUrl, client, tearleads });
   const outcome = await runEngineRemoteOrgWorkflow(client, {
     operation: "policyJournalRecover",
     ...(readModelCursor ? { readModelCursor } : {}),
     scope: ctx.scope,
-    ...(reader
-      ? {
-          signers: await resolvePolicyReaderSigners({
-            ...reader,
-            apiBaseUrl,
-            client,
-          }),
-        }
-      : {}),
     signingPublicKeyBase64: ctx.signingPublicKeyBase64,
   });
   if (readRecordField(outcome, "outcome") === "outcome_unknown") {
