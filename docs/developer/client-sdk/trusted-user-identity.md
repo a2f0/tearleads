@@ -307,8 +307,8 @@ returns the retryable [`MembersChanged`](../../../packages/core/crates/tearleads
 no demand for another identity link, and reads the list again.
 
 Share admission is not head-bound: it authenticates the recipient against the
-Members head current when admission runs, and the share does not recheck that
-head before writing or on retry.
+Members head current when it runs, and no write or retry rechecks that head. For
+a share with a person, the engine itself runs it before it reads the folder.
 
 The v1 URL is `/app/contacts/import/<token>`. The token is unpadded canonical
 base64url of the UTF-8 JSON array `[1, identityTrustDomain, userId, fingerprint]`.
