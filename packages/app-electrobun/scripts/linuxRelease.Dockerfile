@@ -1,4 +1,4 @@
-FROM oven/bun:1.4.3-debian@sha256:923bedb355f7746666659f71e724998159a5c8c54bd1cb1030e1975a0698415b AS bun
+FROM oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS bun
 # Debian 12 (glibc 2.36) builds a linux/amd64 libtearleads_native.so compatible
 # with Ubuntu 24.04 (glibc 2.39) and Linux desktops on glibc 2.36 or newer
 # without needing a separate apt layer for gcc/libc6-dev.

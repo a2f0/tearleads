@@ -187,11 +187,29 @@ pub(super) struct ScheduledLane {
     registration_index: u64,
     consecutive_failures: u32,
     backoff_until_ms: Option<u64>,
+    /// The run that asked before the lane was woken. Its failure says nothing any more.
+    outdated_run: Option<u64>,
 }
 
 impl ScheduledLane {
     pub(super) const fn is_running(&self) -> bool {
         matches!(self.run, SyncLaneRun::Running { .. })
+    }
+
+    /// What the lane failed with is over, so it need not wait. If a run is still on its way
+    /// and fails, the lane asks again at once.
+    pub(super) const fn wake(&mut self) {
+        match self.run {
+            SyncLaneRun::Idle => {}
+            SyncLaneRun::Running { token } | SyncLaneRun::Abandoned { token } => {
+                self.outdated_run = Some(token);
+            }
+            SyncLaneRun::BackingOff { token } => {
+                self.run =
+                    transition_sync_lane_run(self.run, SyncLaneRunEvent::BackoffExpire { token });
+                self.backoff_until_ms = None;
+            }
+        }
     }
 }
 
@@ -270,6 +288,7 @@ impl SyncLaneScheduler {
                     registration_index: reg,
                     consecutive_failures: 0,
                     backoff_until_ms: None,
+                    outdated_run: None,
                 },
             );
         }
@@ -407,6 +426,11 @@ impl SyncLaneScheduler {
             return;
         };
         lane.run = transition_sync_lane_run(lane.run, SyncLaneRunEvent::Settle { token });
+        if lane.outdated_run.take_if(|run| *run == token).is_some() {
+            lane.request =
+                transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Request);
+            return;
+        }
         let shift = lane.consecutive_failures.min(6);
         lane.consecutive_failures = lane.consecutive_failures.saturating_add(1);
         let delay = DEFAULT_LANE_BACKOFF_MS

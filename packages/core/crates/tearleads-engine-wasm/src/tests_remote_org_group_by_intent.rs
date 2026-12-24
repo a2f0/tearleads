@@ -396,3 +396,22 @@ fn a_change_in_an_organization_with_many_groups_takes_several_runs() {
     let commit = shared.revoke_plainly(GROUP_ID);
     assert_eq!(rewritten_by(&commit.body["groupPolicy"]), 1);
 }
+
+/// Another run would count its conflicts from zero.
+#[test]
+fn a_change_that_met_a_conflict_asks_for_no_other_run() {
+    let mut elsewhere = signed_in();
+    elsewhere.add_unread_groups(58);
+    let theirs = policy_of(&elsewhere.groups.host, ORG_ID);
+
+    let mut shared = signed_in();
+    let change = shared.revoke_plainly(GROUP_ID);
+    shared.known_of_deleter = elsewhere.known_of_deleter;
+    let _ = shared
+        .known_of_deleter
+        .insert(format!("/{ORG_ID}/"), theirs);
+    let next = shared.refuse(&change, 409, None);
+    let done = shared.finish(next);
+    assert_eq!(done["data"]["outcome"], "initial_refusal", "{done}");
+    assert!(shared.known_of_deleter.len() < 58);
+}

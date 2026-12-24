@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
@@ -151,6 +152,20 @@ impl ResolvedRotationTrust {
     }
 }
 
+/// The failure of a read as a refusal of what the server said, unless it is about the root
+/// keys: those are the caller's, so the server has no part in it if this device has pinned
+/// others.
+fn unless_about_root_keys(err: SyncError) -> SyncError {
+    match err {
+        SyncError::Repo(RepoError::EquivocationDetected { ref scope, .. })
+            if !scope.starts_with("user_device_chain:") =>
+        {
+            SyncError::Protocol(err.to_string())
+        }
+        err => err,
+    }
+}
+
 /// Reads a user's device chain, and checks it against the root keys.
 pub(super) fn read_device_chain<S, H, K>(
     storage: &mut S,
@@ -177,6 +192,7 @@ where
                 now_iso,
             },
         )
+        .map_err(unless_about_root_keys)
     })
 }
 

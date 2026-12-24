@@ -50,7 +50,7 @@ beforeAll(async () => {
     [resolve(website, "node_modules/.bin/astro"), "build", "--outDir", output],
     {
       ASTRO_TELEMETRY_DISABLED: "1",
-      NODE_ENV: "test",
+      NODE_ENV: "production",
       PUBLIC_ENVIRONMENT: "",
       WEBSITE_PUBLIC_DIR: staged.publicDir,
     },
