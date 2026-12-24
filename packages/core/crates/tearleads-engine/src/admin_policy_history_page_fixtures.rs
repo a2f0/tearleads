@@ -35,13 +35,18 @@ pub(crate) struct World {
     directories: Vec<String>,
 }
 
+/// What only the newest state of a policy is served with.
+type NewestParts = [(&'static str, Value); 2];
+
 /// Everything the server would answer from.
 pub(crate) struct Server {
     /// Every principal's entries, oldest first.
     pub(crate) histories: BTreeMap<String, Vec<Value>>,
     pub(crate) directories: Vec<String>,
     /// The payload and the envelopes of the organization's newest state.
-    organization: [(&'static str, Value); 2],
+    organization: NewestParts,
+    /// The same of groups, by the hash of the state. It serves no others with them.
+    groups: BTreeMap<String, NewestParts>,
     /// Paths it was asked for.
     pub(crate) asked: Vec<String>,
     /// Requests it answers before it stops.
@@ -156,30 +161,41 @@ impl World {
             }));
             let _ = histories.insert(id.to_owned(), entries);
         }
-        let held = get_current_principal_policy_bundle(&mut self.org.storage, "organization", ORG);
-        let held = held.unwrap().unwrap();
-        let json = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
-        let state = json(&held.current_state_json);
-        let envelopes = json!({
-            "principalType": "organization",
-            "principalId": ORG,
-            "epoch": state["keyEpoch"],
-            "stateHash": state["stateHash"],
-            "envelopes": json(&held.current_member_envelopes_json),
-        });
         Server {
             histories,
             directories: self.directories.clone(),
-            organization: [
-                ("currentPayload", json(&held.current_payload_json)),
-                ("currentMemberEnvelopes", envelopes),
-            ],
+            organization: self.newest_parts("organization", ORG),
+            groups: BTreeMap::new(),
             asked: Vec::new(),
             answers: usize::MAX,
             denied: None,
             denied_status: 403,
             denied_code: None,
         }
+    }
+
+    fn newest_parts(&mut self, kind: &str, id: &str) -> NewestParts {
+        let held = get_current_principal_policy_bundle(&mut self.org.storage, kind, id);
+        let held = held.unwrap().unwrap();
+        let json = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
+        let state = json(&held.current_state_json);
+        let envelopes = json!({
+            "principalType": kind,
+            "principalId": id,
+            "epoch": state["keyEpoch"],
+            "stateHash": state["stateHash"],
+            "envelopes": json(&held.current_member_envelopes_json),
+        });
+        [
+            ("currentPayload", json(&held.current_payload_json)),
+            ("currentMemberEnvelopes", envelopes),
+        ]
+    }
+
+    /// Has `server` serve the group's newest state so that a device can store it.
+    pub(crate) fn serve_whole(&mut self, server: &mut Server, group_id: &str) {
+        let parts = self.newest_parts("group", group_id);
+        let _ = server.groups.insert(server.newest_hash(group_id), parts);
     }
 
     /// Stores a principal's newest policy on `device`, as sync does.
@@ -292,13 +308,17 @@ impl Server {
             });
         };
         let current = &entries[end];
-        Ok(json!({
+        let mut answer = json!({
             "currentState": current["state"],
             "currentProjection": current["projection"],
             "currentGrants": current["grants"],
             "previousStates": entries[..end],
             "historyPage": { "afterVersion": 0, "nextAfterVersion": null },
-        }))
+        });
+        for (name, part) in self.groups.get(state_hash).into_iter().flatten() {
+            answer[name] = part.clone();
+        }
+        Ok(answer)
     }
 
     fn directory_page(&self, path: &str) -> Value {
