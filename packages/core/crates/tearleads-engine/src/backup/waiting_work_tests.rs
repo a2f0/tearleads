@@ -1,6 +1,7 @@
 //! What a restore does with the work that waits in the file and stays.
 #![allow(clippy::unwrap_used)]
 
+use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::intents::{RESTORED_CREATE_TYPE, list_all_local_intents};
 use tearleads_client::repos::typed_places::would_wait_for_place;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -66,50 +67,118 @@ fn an_edit_in_a_folder_of_somebody_else_keeps_its_place() {
     }
 }
 
+const PENDING: &str = "document_pending_attachments";
+const HELD: &str = "document_attachment_blob_projection";
+
+fn put_pending(db: &mut NativeSqliteConnection, slot: &str, key: &str) {
+    let row = format!(
+        "INSERT INTO {PENDING}(local_id,slot_id,name,storage_key,byte_length,content_sha256,created_at) VALUES ('note','{slot}','a.txt','{key}',1,'sha','now')"
+    );
+    let _ = exec_plain(db, &row).unwrap();
+}
+
+fn put_held(db: &mut NativeSqliteConnection, slot: &str, key: &str, detached: &str) {
+    let row = format!(
+        "INSERT INTO {HELD}(local_id,slot_id,storage_key,byte_length,content_sha256,updated_at,detached_at) VALUES ('note','{slot}','{key}',1,'sha','now',{detached})"
+    );
+    let _ = exec_plain(db, &row).unwrap();
+}
+
+fn slots(db: &mut NativeSqliteConnection, table: &str) -> Vec<String> {
+    let sql = format!("SELECT slot_id FROM {table} ORDER BY slot_id");
+    rows(db, &sql, "slot_id")
+}
+
 /// A row in the file can name a file that only this device has.
 #[test]
 fn an_attachment_waits_only_with_its_file() {
     let dir = TempTestDir::new("backup-waiting-file");
     let mut device = open_device(&dir, "device.db");
     let mut elsewhere = open_device(&dir, "elsewhere.db");
-    let put = |db: &mut NativeSqliteConnection, slot: &str, key: &str, detached: &str| {
-        for row in [
-            format!(
-                "INSERT INTO document_pending_attachments(local_id,slot_id,name,storage_key,byte_length,content_sha256,created_at) VALUES ('note','{slot}','a.txt','{key}',1,'sha','now')"
-            ),
-            format!(
-                "INSERT INTO document_attachment_blob_projection(local_id,slot_id,storage_key,byte_length,content_sha256,updated_at,detached_at) VALUES ('note','{slot}','{key}',1,'sha','now',{detached})"
-            ),
-        ] {
-            let _ = exec_plain(db, &row).unwrap();
-        }
-    };
-    put(&mut device, "waits-here", "own-1", "NULL");
-    put(&mut device, "in-another-place", "own-2", "NULL");
+    for (slot, key) in [("waits-here", "own-1"), ("in-another-place", "own-2")] {
+        put_pending(&mut device, slot, key);
+        put_held(&mut device, slot, key, "NULL");
+    }
+    // This one has been uploaded.
+    put_held(&mut device, "sent", "own-3", "NULL");
     for (slot, key, detached) in [
         ("in-the-file", "brought", "NULL"),
         ("waits-here", "own-1", "NULL"),
         ("in-a-new-place", "own-2", "NULL"),
+        ("sent", "own-3", "NULL"),
         ("removed", "own-2", "'now'"),
     ] {
-        put(&mut elsewhere, slot, key, detached);
+        put_pending(&mut elsewhere, slot, key);
+        put_held(&mut elsewhere, slot, key, detached);
     }
     let file = PreparedFile::of(&mut elsewhere);
     let _ = file.restore_with_files(&mut device, &["brought"]).unwrap();
 
-    let slots = |table: &str| format!("SELECT slot_id FROM {table} ORDER BY slot_id");
-    let waiting = rows(
-        &mut device,
-        &slots("document_pending_attachments"),
-        "slot_id",
-    );
+    let waiting = slots(&mut device, PENDING);
     assert_eq!(waiting, ["in-the-file", "waits-here"]);
-    let held = rows(
-        &mut device,
-        &slots("document_attachment_blob_projection"),
-        "slot_id",
-    );
-    assert_eq!(held, ["in-the-file", "removed", "waits-here"]);
+    let held = slots(&mut device, HELD);
+    assert_eq!(held, ["in-the-file", "removed", "sent", "waits-here"]);
+}
+
+/// The file says which note a local ID stands for, and where a new note is.
+#[test]
+fn a_file_of_this_device_goes_only_to_the_note_that_it_was_in() {
+    let other_note = "UPDATE documents SET document_id='doc-shared' WHERE local_id='note'";
+    let new_note = "UPDATE documents SET document_id=NULL WHERE local_id='note'";
+    // The server gives a new note its ID, so its links have the one of this device.
+    let own_links = "UPDATE document_container_projection SET document_id='note'";
+    let links = "UPDATE document_container_projection SET container_id='shared'";
+    let note = "UPDATE document_projection SET container_id='shared'";
+    let folder = "UPDATE containers SET parent_id='shared' WHERE id='private'";
+    for (name, both, only_in_file, stays) in [
+        ("the same note", "", "", true),
+        ("another note", "", other_note, false),
+        ("no note of the server any more", "", new_note, false),
+        ("the same new note", new_note, "", true),
+        ("a new note, linked elsewhere", new_note, links, false),
+        ("a new note, shown elsewhere", new_note, note, false),
+        ("a new note, its folder elsewhere", new_note, folder, false),
+        // The server knows where it is.
+        ("the same note, shown elsewhere", "", note, true),
+    ] {
+        let dir = TempTestDir::new("backup-file-of-note");
+        let open = |file_name: &str, changes: &[&str]| {
+            let mut db = open_device(&dir, file_name);
+            put_pending(&mut db, "slot", "own");
+            put_held(&mut db, "slot", "own", "NULL");
+            let _ = exec_plain(&mut db, own_links).unwrap();
+            for sql in changes.iter().filter(|sql| !sql.is_empty()) {
+                let _ = exec_plain(&mut db, sql).unwrap();
+            }
+            db
+        };
+        let mut device = open("device.db", &[both]);
+        let mut elsewhere = open("elsewhere.db", &[both, only_in_file]);
+        let file = PreparedFile::of(&mut elsewhere);
+        file.restore_onto(&mut device).unwrap();
+        let kept: &[&str] = if stays { &["slot"] } else { &[] };
+        assert_eq!(slots(&mut device, PENDING), kept, "{name}");
+        assert_eq!(slots(&mut device, HELD), kept, "{name}");
+    }
+}
+
+/// Whoever made the file would know the key.
+#[test]
+fn a_file_does_not_choose_the_key_of_an_upload() {
+    let dir = TempTestDir::new("backup-upload-key");
+    let mut device = open_device(&dir, "device.db");
+    put_pending(&mut device, "slot", "brought");
+    let started = "UPDATE document_pending_attachments SET upload_blob_id='blob',upload_content_key='key',upload_iv='iv',upload_content_key_epoch=1,upload_plaintext_sha256='sha',upload_part_size=1,upload_stage_id='stage'";
+    let _ = exec_plain(&mut device, started).unwrap();
+    let upload = |db: &mut NativeSqliteConnection| {
+        let waiting = list_pending_attachments(db, "note").unwrap();
+        waiting[0].upload.clone()
+    };
+    assert!(upload(&mut device).is_some());
+
+    let file = PreparedFile::of(&mut device);
+    let _ = file.restore_with_files(&mut device, &["brought"]).unwrap();
+    assert_eq!(upload(&mut device), None);
 }
 
 /// Restores a file in which "private" waits to be created in `target`, and is shown in "root".

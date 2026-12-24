@@ -167,7 +167,11 @@ from the file.
 | A folder or note that was moved, or linked to another folder | Dropped. It is shown where it was before, and the app says how many moves and links it left out. The first sync then shows where the server has it |
 | A new folder or note | Kept and sent. If the server already has one with that ID, it stays where the server has it |
 | An edit of a note | Kept and sent. If the file shows the note in another place than the one where the edit was made, the edit waits until the user confirms the place |
-| An attachment | Kept and sent if its content is in the file, or if this device already had it waiting in the same note |
+| An attachment | Kept and sent if its content is in the file, or if this device already had it waiting in the same note. The upload starts anew, with a new key |
+
+A file can use the local ID of one note for another. So "the same note" is the one
+with the same ID on the server. For a note that the server does not have yet, it
+is the one in the same folders.
 
 The rules are in
 [`waiting_moves.rs`](../packages/core/crates/tearleads-engine/src/backup/waiting_moves.rs)

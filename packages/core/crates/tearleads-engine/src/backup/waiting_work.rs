@@ -1,46 +1,70 @@
 //! What waits in a backup to be sent, and stays after a restore: new folders and notes,
 //! edits and files. This device signs it. So nothing in the file may turn it into a move,
-//! send it to a place that the user does not see, or add a file that only this device has.
+//! send it to a place that the user does not see, add a file that only this device has, or
+//! choose the key that a file is encrypted with.
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::attachments::forget_started_uploads;
 use tearleads_client::repos::intents::RESTORED_CREATE_TYPE;
-use tearleads_client::repos::restored_places::hold_work_shown_elsewhere;
+use tearleads_client::repos::restored_places::{hold_work_shown_elsewhere, read_notes_with_files};
+use tearleads_core::canonical::StringMap;
 
 use super::EngineBackupError;
 use super::database::{UserTableDef, exec_plain, sql_text};
 
-const PENDING_FILES: &str = "document_pending_attachments";
-const HELD_FILES: &str = "document_attachment_blob_projection";
+/// The tables that name a file, and which of their rows a restore checks.
+const FILE_TABLES: [(&str, &str); 2] = [
+    ("document_pending_attachments", ""),
+    (
+        "document_attachment_blob_projection",
+        " AND detached_at IS NULL",
+    ),
+];
 
-/// The files in the notes of this device, as a JSON array for [`check_waiting_work`].
+/// The files that this device had in its notes before a restore.
+pub(super) struct OwnFiles {
+    /// Which note a local ID stood for.
+    notes: StringMap<String>,
+    /// The rows of each of [`FILE_TABLES`], as a JSON array.
+    rows: [String; 2],
+}
+
 pub(super) fn read_own_files<S: StoragePort + ?Sized>(
     storage: &mut S,
     tables: &[UserTableDef],
-) -> Result<String, EngineBackupError> {
-    if ![PENDING_FILES, HELD_FILES]
+) -> Result<OwnFiles, EngineBackupError> {
+    let mut own = OwnFiles {
+        notes: StringMap::new(),
+        rows: ["[]".to_owned(), "[]".to_owned()],
+    };
+    // A database that is still empty has no tables.
+    if !FILE_TABLES
         .iter()
-        .all(|name| tables.iter().any(|it| it.name == *name))
+        .all(|(name, _)| tables.iter().any(|it| it.name == *name))
     {
-        return Ok("[]".to_owned());
+        return Ok(own);
     }
-    let own = exec_plain(
-        storage,
-        &format!(
-            "SELECT json_group_array(json_array(local_id,slot_id,storage_key)) AS files FROM (SELECT local_id,slot_id,storage_key FROM {PENDING_FILES} UNION SELECT local_id,slot_id,storage_key FROM {HELD_FILES})"
-        ),
-    )?;
-    Ok(own
-        .rows
-        .first()
-        .map_or_else(|| "[]".to_owned(), |row| sql_text(row, "files")))
+    own.notes = read_notes_with_files(storage)?;
+    for ((table, _), own) in FILE_TABLES.iter().zip(&mut own.rows) {
+        let rows = exec_plain(
+            storage,
+            &format!(
+                "SELECT json_group_array(json_array(local_id,slot_id,storage_key)) AS files FROM {table}"
+            ),
+        )?;
+        if let Some(row) = rows.rows.first() {
+            *own = sql_text(row, "files");
+        }
+    }
+    Ok(own)
 }
 
 /// Checks what waits in the restored tables. `restored_files` are the storage keys of the
-/// files in the backup, and `own_files` those that this device had in its notes.
+/// files in the backup.
 pub(super) fn check_waiting_work<S: StoragePort + ?Sized>(
     storage: &mut S,
     restored_files: &[&str],
-    own_files: &str,
+    own_files: &OwnFiles,
 ) -> Result<(), EngineBackupError> {
     // A new folder is created where the user sees it, whatever its row names.
     let _ = exec_plain(
@@ -50,19 +74,26 @@ pub(super) fn check_waiting_work<S: StoragePort + ?Sized>(
         ),
     )?;
     hold_work_shown_elsewhere(storage)?;
-    // A row without its file would have this device upload one of its own.
+    forget_started_uploads(storage, "")?;
+    // A row without its file would have this device upload one of its own. It may do so only
+    // where the user had put that file: in the same row, of what is still the same note.
+    let notes = read_notes_with_files(storage)?;
+    let same_notes: Vec<&str> = notes
+        .iter()
+        .filter(|(local_id, note)| own_files.notes.get(local_id) == Some(*note))
+        .map(|(local_id, _)| local_id.as_str())
+        .collect();
+    let same_notes = serde_json::Value::from(same_notes).to_string();
     let restored_files = serde_json::Value::from(restored_files).to_string();
-    for (table, only) in [
-        (PENDING_FILES, ""),
-        (HELD_FILES, " AND detached_at IS NULL"),
-    ] {
+    for ((table, only), own) in FILE_TABLES.iter().zip(&own_files.rows) {
         let _ = storage.exec(&SqlQuery {
             sql: format!(
-                "DELETE FROM {table} WHERE storage_key NOT IN (SELECT value FROM json_each(?1)) AND json_array(local_id,slot_id,storage_key) NOT IN (SELECT value FROM json_each(?2)){only}"
+                "DELETE FROM {table} WHERE storage_key NOT IN (SELECT value FROM json_each(?1)) AND (local_id NOT IN (SELECT value FROM json_each(?2)) OR json_array(local_id,slot_id,storage_key) NOT IN (SELECT value FROM json_each(?3))){only}"
             ),
             bindings: vec![
                 SqlValue::Text(restored_files.clone()),
-                SqlValue::Text(own_files.to_owned()),
+                SqlValue::Text(same_notes.clone()),
+                SqlValue::Text(own.clone()),
             ],
         })?;
     }

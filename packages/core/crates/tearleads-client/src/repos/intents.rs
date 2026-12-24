@@ -276,23 +276,39 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn query_intent_rows<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    where_clause: &str,
+    limit: usize,
+) -> Result<Vec<SqlRow>, RepoError> {
+    let lim = i64::try_from(limit).unwrap_or(i64::MAX);
+    let sql = format!(
+        r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents" {where_clause} ORDER BY created_at ASC, id ASC LIMIT ?1"#
+    );
+    Ok(exec_sql(storage, &sql, vec![SqlValue::Integer(lim)])?.rows)
+}
+
 pub(super) fn query_local_intents_bounded<S: StoragePort + ?Sized>(
     storage: &mut S,
     where_clause: &str,
     limit: usize,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
-    if limit == 0 {
-        return Ok(Vec::new());
-    }
-    let lim = i64::try_from(limit).unwrap_or(i64::MAX);
-    let sql = format!(
-        r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents" {where_clause} ORDER BY created_at ASC, id ASC LIMIT ?1"#
-    );
-    exec_sql(storage, &sql, vec![SqlValue::Integer(lim)])?
-        .rows
+    query_intent_rows(storage, where_clause, limit)?
         .iter()
         .map(decode_local_intent)
         .collect()
+}
+
+/// Lists the rows in `local_intents` as [`list_all_local_intents`] does, without those that
+/// cannot be read.
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn list_readable_local_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<LocalIntentRecord>, RepoError> {
+    let rows = query_intent_rows(storage, "", usize::MAX)?;
+    let read = rows.iter().filter_map(|row| decode_local_intent(row).ok());
+    Ok(read.collect())
 }
 
 /// Lists all rows in `local_intents` in FIFO `created_at ASC, id ASC` order.

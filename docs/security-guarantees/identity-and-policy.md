@@ -79,8 +79,9 @@ current signed state contract:
   compares them with its checkpoints before it gives anybody a key.
 - **Waiting work in a backup:** This device signs what it sends, so a restore drops
   the moves and links that wait in the file. What it keeps is new, and never moves
-  a folder or note that the server already has: see [what waits in the
-  file](../backup-and-restore.md#what-waits-in-the-file).
+  a folder or note that the server already has. The file cannot choose the key of
+  an upload, or add an attachment that only this device has: see [what waits in
+  the file](../backup-and-restore.md#what-waits-in-the-file).
 
 > **Compromised-server residual:** A removed admin colluding with a compromised
 > server can append using historical authority until a current admin's

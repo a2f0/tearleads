@@ -2,6 +2,7 @@
 //! [`super::remote_reset::clear_remote_sync_state`].
 
 use tearleads_client::ports::{RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::attachments::forget_started_uploads;
 use tearleads_client::repos::typed_places::{forget_typed_places, keep_places_of_all_unsent_work};
 
 use super::remote_reset_plans::{build_reset_plans, queue_document_content};
@@ -263,15 +264,7 @@ where
     };
     let plans = build_reset_plans(tx, &[document])?;
     forget_sent_updates(tx, app_kind, local_id)?;
-    tx.exec(&SqlQuery {
-        sql: r#"UPDATE "document_pending_attachments"
-                SET "upload_blob_id" = NULL, "upload_content_key" = NULL, "upload_iv" = NULL,
-                    "upload_content_key_epoch" = NULL, "upload_part_size" = NULL,
-                    "upload_plaintext_sha256" = NULL, "upload_stage_id" = NULL
-                WHERE "local_id" = ?1"#
-            .to_owned(),
-        bindings: vec![SqlValue::Text(local_id.to_owned())],
-    })?;
+    forget_started_uploads(tx, local_id)?;
     queue_document_content(tx, rng, &plans, None, None, now_iso)?;
     Ok(keep_places_of_all_unsent_work(tx)?)
 }

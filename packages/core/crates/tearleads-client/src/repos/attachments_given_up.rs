@@ -1,9 +1,30 @@
-//! Giving up a file that waits for its upload.
+//! Giving up a file that waits for its upload, or only the upload that was started.
 
 use crate::ports::{SqlValue, StoragePort};
 use crate::repos::{RepoError, exec_sql, run_in_savepoint};
 
 use super::PendingAttachmentRecord;
+
+/// Has the next upload of each waiting file start anew, under a new ID and with a new key.
+/// `local_id` names the note, or every one if it is empty.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn forget_started_uploads<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"UPDATE "document_pending_attachments"
+           SET upload_blob_id = NULL, upload_content_key = NULL, upload_iv = NULL,
+               upload_content_key_epoch = NULL, upload_part_size = NULL,
+               upload_plaintext_sha256 = NULL, upload_stage_id = NULL
+           WHERE ?1 = '' OR local_id = ?1"#,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    Ok(())
+}
 
 /// Gives up the upload of `waiting`, and the slot's row for the same file, so
 /// that the slot can receive the file that its document names. The file itself

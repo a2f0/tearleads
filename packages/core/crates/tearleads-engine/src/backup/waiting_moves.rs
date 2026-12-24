@@ -12,7 +12,7 @@ use tearleads_client::repos::documents::{
     replace_document_container_links, update_document_projection_container,
 };
 use tearleads_client::repos::intents::{
-    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, list_all_local_intents,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, list_readable_local_intents,
 };
 use tearleads_core::canonical::StringMap;
 
@@ -62,7 +62,7 @@ pub(super) fn drop_waiting_moves<S: StoragePort + ?Sized>(
 ) -> Result<usize, EngineBackupError> {
     // A row that cannot be read is dropped as well, without its old place. The last move is
     // the first to be taken back: it can have made room for a folder that was below it.
-    let waiting = list_all_local_intents(storage, usize::MAX).unwrap_or_default();
+    let waiting = list_readable_local_intents(storage)?;
     for intent in waiting.into_iter().rev() {
         if intent.sync_status == LocalIntentSyncStatus::Synced || is_cancelled(&intent) {
             continue;

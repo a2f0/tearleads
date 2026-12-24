@@ -162,6 +162,26 @@ fn a_note_goes_back_to_its_folders() {
     }
 }
 
+/// Such a move is dropped too, and leaves the others their old places.
+#[test]
+fn a_move_that_cannot_be_read_does_not_hold_back_the_others() {
+    let dir = TempTestDir::new("backup-unreadable-move");
+    let mut device = open_device(&dir, "device.db");
+    for id in ["private", "other"] {
+        move_folder(&mut device, id, "shared");
+    }
+    let damage =
+        "UPDATE local_intents SET hold_kind='waiting', hold_since=NULL WHERE subject_id='other'";
+    let _ = exec_plain(&mut device, damage).unwrap();
+    assert!(list_all_local_intents(&mut device, usize::MAX).is_err());
+    let file = PreparedFile::of(&mut device);
+
+    assert_eq!(restore(&file, &mut device), 2);
+    assert_eq!(waiting(&mut device), []);
+    assert_eq!(parent_of(&mut device, "private").as_deref(), Some("root"));
+    assert_eq!(parent_of(&mut device, "other").as_deref(), Some("shared"));
+}
+
 /// The number is for the user, who has already taken back a cancelled move.
 #[test]
 fn a_restore_counts_only_the_moves_that_the_user_still_wanted() {
