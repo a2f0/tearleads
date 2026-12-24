@@ -14,7 +14,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{MutationPorts, SyncError};
 
-use super::access::answer_without_commit;
+use super::access::{answer_without_commit, refuse_unknown_newcomer};
 use crate::commands_remote_containers_rotate::already_so;
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
@@ -60,6 +60,13 @@ fn who_gets_a_key(
     };
     let mut members = StringSet::from_iter(group.summary.member_user_ids.iter().cloned());
     match change {
+        RequestedGroupChange::AddUser { user_id } => {
+            if !group.people.contains(user_id) {
+                // They join Members as well, whose key they get too.
+                members.extend(group.people.iter().cloned());
+            }
+            let _ = members.insert(user_id.clone());
+        }
         // The group keeps its key.
         RequestedGroupChange::Edit(GroupCommitChange::SetGrant(_)) => return admins,
         RequestedGroupChange::Edit(GroupCommitChange::RemoveUser { user_id }) => {
@@ -147,6 +154,11 @@ impl ChangeBasis {
                 (group.organization.clone(), Some(group))
             }
         };
+        if let Some(group) = &group
+            && let Some(answer) = refuse_unknown_newcomer(storage, client, spec, group, now_iso)?
+        {
+            return Ok(Settled::Answered(answer));
+        }
         let mut ports = MutationPorts {
             exec,
             storage,

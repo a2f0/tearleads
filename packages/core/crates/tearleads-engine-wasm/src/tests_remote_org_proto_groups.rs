@@ -55,7 +55,6 @@ fn sample_commit() -> RemoteGroupCommit {
             public_key: vec![4; 4],
         }],
         user_id: Some("u-2".to_owned()),
-        identity_bundle_fingerprint: Some(HEX64_B.to_owned()),
         container_id: Some("c-1".to_owned()),
         access_level: Some("write".to_owned()),
         name: Some("Family".to_owned()),
@@ -109,13 +108,6 @@ fn group_commit_decoder_preserves_every_field() {
     let container_id = || "c-1".to_owned();
     for (operation, change) in [
         (
-            RemoteOrgWorkflowOperation::AddUserToGroup,
-            GroupCommitChange::AddUser {
-                user_id: user_id(),
-                identity_bundle_fingerprint: HEX64_B.to_owned(),
-            },
-        ),
-        (
             RemoteOrgWorkflowOperation::RemoveUserFromGroup,
             GroupCommitChange::RemoveUser { user_id: user_id() },
         ),
@@ -138,6 +130,10 @@ fn group_commit_decoder_preserves_every_field() {
             RequestedGroupChange::Edit(change)
         );
     }
+    assert_eq!(
+        decode_commit(RemoteOrgWorkflowOperation::AddUserToGroup).change,
+        RequestedGroupChange::AddUser { user_id: user_id() }
+    );
     assert_eq!(
         decode_commit(RemoteOrgWorkflowOperation::CreateGroup).change,
         RequestedGroupChange::Create {
@@ -243,9 +239,6 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
         }),
         (RemoteOrgWorkflowOperation::AddUserToGroup, |c| {
             c.user_id = None;
-        }),
-        (RemoteOrgWorkflowOperation::AddUserToGroup, |c| {
-            c.identity_bundle_fingerprint = None;
         }),
         (RemoteOrgWorkflowOperation::RemoveUserFromGroup, |c| {
             c.user_id = Some(String::new());

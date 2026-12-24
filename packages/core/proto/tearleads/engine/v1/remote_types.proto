@@ -125,14 +125,14 @@ message RemotePolicyHistorySigner {
 // engine reads the current policies from its verified cache, then authors and
 // signs every policy and container mutation the change takes.
 message RemoteGroupCommit {
-  reserved 9;
-  reserved "payload_ciphertext";
+  reserved 9, 11;
+  reserved "payload_ciphertext", "identity_bundle_fingerprint";
   PolicyJournalScope scope = 1;
   string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   optional string read_model_cursor = 3 [(tearleads.core.v1.require_well_formed) = true];
   // The organization policy to build on, as `loadPolicyHistory` verified it. Without it
-  // the engine reads the policies and the keys of the people itself (`deleteGroup`,
-  // `removeUserFromGroup`, `setGrant`, `revokeGrant`).
+  // the engine reads the policies and the keys of the people itself (all but
+  // `createGroup`).
   optional string organization_state_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
   // Signs the policies, the container mutations and the journal entry.
   SyncAuthorCredentials author = 5;
@@ -141,8 +141,6 @@ message RemoteGroupCommit {
   repeated SyncTrustedSignerPublicKey signer_public_keys = 8;
   // `addUserToGroup` and `removeUserFromGroup`.
   optional string user_id = 10 [(tearleads.core.v1.require_well_formed) = true];
-  // `addUserToGroup`.
-  optional string identity_bundle_fingerprint = 11 [(tearleads.core.v1.require_well_formed) = true];
   // `setGrant` and `revokeGrant`.
   optional string container_id = 12 [(tearleads.core.v1.require_well_formed) = true];
   // `setGrant`.
@@ -159,8 +157,9 @@ message RemoteGroupCommit {
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  // `setGrant` and `removeUserFromGroup`, if the engine reads the policies: the name by
-  // which the user chose the group. Nothing is changed if the signed name is another one.
+  // `addUserToGroup`, `removeUserFromGroup` and `setGrant`, if the engine reads the
+  // policies: the name by which the user chose the group. Nothing is changed if the signed
+  // name is another one.
   optional string chosen_group_name = 16 [(tearleads.core.v1.require_well_formed) = true];
 }
 

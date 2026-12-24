@@ -32,6 +32,8 @@ pub struct GroupNow {
     pub role: GroupRole,
     /// The group's policy.
     pub summary: VerifiedPrincipalHistorySummary,
+    /// Everyone in Members. Whoever joins another group first has to be one of them.
+    pub people: StringSet,
     /// The access that the group's policy gives it, by folder.
     pub grants: StringMap<String>,
 }
@@ -83,9 +85,13 @@ where
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut in_group = None;
+    let mut people = StringSet::new();
     for head in &loaded.descriptor.group_heads {
         let id = &head.principal_id;
         let group = load_group(storage, client, &trust, &loaded, id, now_iso, now_ms)?;
+        if *id == loaded.descriptor.member_group_id {
+            people = StringSet::from_iter(group.member_user_ids.iter().cloned());
+        }
         if id == group_id {
             in_group = Some(group);
         }
@@ -103,6 +109,7 @@ where
             .map(|it| (it.container_id, it.access_level))
             .collect(),
         summary,
+        people,
     })
 }
 

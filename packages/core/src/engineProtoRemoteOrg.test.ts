@@ -35,7 +35,7 @@ const GROUP_CHANGES: ReadonlyArray<EngineRemoteGroupCommitChange> = [
   },
   { operation: "deleteGroup" },
   {
-    identityBundleFingerprint: HEX64_A,
+    chosenGroupName: "Family",
     operation: "addUserToGroup",
     userId: OTHER_USER_ID,
   },
@@ -128,7 +128,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     const { request, secrets } = buildRemoteOrgWorkflowRequest({
       ...GROUP_COMMIT,
       callerKeys: { userSecretKeysByFingerprint: { [HEX64_A]: KEK_B64 } },
-      identityBundleFingerprint: HEX64_B,
       operation: "addUserToGroup",
       signerPublicKeys: [
         {
@@ -155,7 +154,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     expect(request.groupCommit).toMatchObject({
       author: { organizationId: ORG_ID, signerUserId: USER_ID },
       groupId: GROUP_ID,
-      identityBundleFingerprint: HEX64_B,
       organizationStateHash: HEX64_B,
       readModelCursor: "cur-1",
       scope: { organizationId: ORG_ID, userId: USER_ID },
@@ -171,7 +169,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     const changeFields = [
       "accessLevel",
       "containerId",
-      "identityBundleFingerprint",
+      "chosenGroupName",
       "metadataProjectionJson",
       "name",
       "userId",

@@ -37,13 +37,11 @@ fn decode_change(
             });
         }
         RemoteOrgWorkflowOperation::DeleteGroup => GroupCommitChange::Delete,
-        RemoteOrgWorkflowOperation::AddUserToGroup => GroupCommitChange::AddUser {
-            user_id: text(&commit.user_id, "userId")?,
-            identity_bundle_fingerprint: text(
-                &commit.identity_bundle_fingerprint,
-                "identityBundleFingerprint",
-            )?,
-        },
+        RemoteOrgWorkflowOperation::AddUserToGroup => {
+            return Ok(RequestedGroupChange::AddUser {
+                user_id: text(&commit.user_id, "userId")?,
+            });
+        }
         RemoteOrgWorkflowOperation::RemoveUserFromGroup => GroupCommitChange::RemoveUser {
             user_id: text(&commit.user_id, "userId")?,
         },

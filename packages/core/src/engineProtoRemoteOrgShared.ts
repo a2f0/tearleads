@@ -109,10 +109,6 @@ function encodeGroupCommitChange(
     case "deleteGroup":
       return {};
     case "addUserToGroup":
-      return {
-        identityBundleFingerprint: change.identityBundleFingerprint,
-        userId: change.userId,
-      };
     case "removeUserFromGroup":
       return { ...encodeChosenGroupName(change), userId: change.userId };
     case "setGrant":
