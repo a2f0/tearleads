@@ -16,8 +16,9 @@ fixture](audits/test-optimization.md#balance-shards-by-measured-time) runs
 
 [CI's](ci-merge-gate.md) `Lint` job runs `check:fast`, the check list in
 [`scripts/checks/fastChecks.sh`](../../scripts/checks/fastChecks.sh); add checks
-there. The two TLC model passes run in CI's `Protocol models (...)` jobs
-instead, and `Lint` skips them.
+there. `Lint` skips two parts of it, which run in jobs of their own: the two TLC
+model passes in `Protocol models (...)`, and the soft-reset fixtures in `Build
+and test`.
 
 The pre-push hook is agent-tool's push gate. The tracked
 [`pre-push`](../../scripts/git/hooks/pre-push) is the exact output of

@@ -30,9 +30,11 @@ and opens a labeled desktop icon, checking that the window keeps its own title.
 Merging to `main` publishes. When [`packages/windowing`][windowing-source] changes
 there, [`.github/workflows/windowing-publish.yml`][windowing-publish] publishes
 the version in [`package.json`][workspace-manifest] if it is a stable `x.y.z`
-newer than npm's `latest`; a merge that
-leaves the version alone, a re-run, or a run that finishes after a newer release
-succeeds without publishing, as decided by `agent-tool release plan`.
+newer than npm's `latest`. A merge that leaves the version alone ends before it
+waits for CI
+([`findNewVersion.sh`](../../../scripts/release/findNewVersion.sh)). A re-run, or
+a run that finishes after a newer release, succeeds without publishing, as
+decided by `agent-tool release plan`.
 The workflow authenticates with
 [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): npm accepts
 the job's GitHub OIDC token instead of an npm token, and attaches provenance to

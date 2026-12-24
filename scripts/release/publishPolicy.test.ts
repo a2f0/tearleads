@@ -16,7 +16,7 @@ for (const name of ["client-sdk", "windowing"]) {
       jobs: {
         ci: {
           if: string;
-          outputs: Record<string, string>;
+          outputs: { release: string };
           permissions: Record<string, string>;
           steps: PublishStep[];
         };
