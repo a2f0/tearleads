@@ -5,8 +5,9 @@ encrypted [member envelopes](../../glossary/keys.md#member-envelope) with the
 policy. This page describes a lookup over all stored envelopes. The engine does
 not call it (see [functions that nothing
 calls](../audits/engine-uncalled-functions.md#not-settled)). A group change
-opens the current key only. If a projection cites an older state of a group with
-another key, sync asks the server for the member envelopes of that state.
+opens the current key only. If a projection cites an older state of a group, and
+sync holds no key for that state, it asks the server for the member envelopes of
+that state. It does so only if the user was a member then.
 
 [Container key](../../glossary/keys.md#container-kek) unwrapping can use those
 envelopes without materializing a full [policy

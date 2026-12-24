@@ -197,8 +197,9 @@ The compact source builder checks every
 [manifest](../glossary/access.md#access-manifest) citation against the signed
 directory head and verified chain before issuing any grant. It includes only the
 organization payloads needed for those bindings, with exact references for
-selective client verification. In the engine, only the group histories that Org
-Manager shows are read by such a source. For [production
+selective client verification. The engine reads by such a source only the groups
+that a page of an organization's history names and that this device does not
+hold. For [production
 projections](./projection-policy-evidence.md), sync takes the organization
 payloads from the evidence and reads the cited groups by [their
 policies](../developer/principals/current-principal-consumers.md#groups-that-sync-reads).
