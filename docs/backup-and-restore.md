@@ -213,7 +213,7 @@ and a restore empties it, because the history of a restored note can need such a
 file. Before committing the restore, the SDK reconciles restored remote-backed
 documents against retained `document_purge_checkpoints` (detaching
 already-purged documents read-only into Recovery as `remotely_purged`) and marks
-remaining remote-backed documents with `restored_from_backup = 1` so a first
+the remaining documents with `restored_from_backup = 1` so a first
 online sync preserves copies of documents purged since the backup was taken
 instead of silently wiping them, clearing the flag as soon as a living document
 syncs cleanly. The same transaction gives every restored record a new [peer id

@@ -3565,7 +3565,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The place that was shown. Empty for a folder that was added elsewhere since."
+          "description": "The place that was shown. Empty for a folder that was added elsewhere since, and\na single slash if a backup shows the work elsewhere, so that it goes only to the user."
         },
         {
           "name": "held_path",
@@ -3907,7 +3907,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "`1` for remote-backed documents just restored from a\n`.tbu` local backup until the first verified live discovery or document\nsync confirms the document still exists on the server (clearing it to `0`).\nWhile `1`, a verified remote purge detaches the restored copy read-only\ninto Recovery (`remotely_purged`) instead of wiping it."
+          "description": "`1` for remote-backed documents just restored from a\n`.tbu` local backup until the first verified live discovery or document\nsync confirms the document still exists on the server (clearing it to `0`).\nWhile `1`, a verified remote purge detaches the restored copy read-only\ninto Recovery (`remotely_purged`) instead of wiping it. A new note out of a\nbackup has it as well: if the server knows the note already, it stays there\nwhere the server has it."
         },
         {
           "name": "sync_failure_code",
@@ -4249,7 +4249,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "`container.create`, `container.move`, `document.move`, or\n`document.link`. A placement intent switches between the last two in place."
+          "description": "`container.create`, `container.create.restored` for one out of a\nbackup, `container.move`, `document.move`, or `document.link`. A placement intent\nswitches between the last two in place."
         },
         {
           "name": "subject_id",
