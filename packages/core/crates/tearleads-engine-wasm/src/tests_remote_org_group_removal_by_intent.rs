@@ -47,10 +47,14 @@ fn with_bob_in(group_id: &str) -> SharedFolder {
 /// The server would have no answer about Bob, so a request about him ends the test.
 #[test]
 fn a_person_leaves_a_group_without_being_read() {
-    for (group_id, chosen) in [(GROUP_ID, NAME), (MEMBER_GRP, "Members")] {
+    // Bob is the only one in the group. Alice is in Members as well.
+    for (group_id, chosen, left) in [
+        (GROUP_ID, NAME, &[][..]),
+        (MEMBER_GRP, "Members", &[USER_ID][..]),
+    ] {
         let mut shared = with_bob_in(group_id);
         let commit = shared.remove_plainly(group_id, BOB_ID, chosen);
-        assert_eq!(recipients(&commit), [USER_ID], "{chosen}");
+        assert_eq!(recipients(&commit), left, "{chosen}");
         let [folder, _] = shared.states();
         let _ = shared.accept(&commit, &[&folder]);
         assert_eq!(shared.incidents(), 0);
@@ -110,8 +114,8 @@ fn a_removal_without_the_chosen_name_is_refused() {
 
 #[test]
 fn a_removal_starts_over_when_somebody_else_was_faster() {
-    let mut shared = with_bob_in(GROUP_ID);
-    let first = shared.remove_plainly(GROUP_ID, BOB_ID, NAME);
+    let mut shared = with_bob_in(MEMBER_GRP);
+    let first = shared.remove_plainly(MEMBER_GRP, BOB_ID, "Members");
     let next = shared.refuse(&first, 409, None);
     let second = shared.next_change(next);
     assert_ne!(second.id, first.id);
