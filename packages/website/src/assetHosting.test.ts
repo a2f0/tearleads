@@ -144,12 +144,14 @@ for (const tier of ["staging", "prod"]) {
       // the configuration says otherwise, and answers a browser that kept the
       // 404 with "not modified" under the rule of its path.
       const missing = new URL("/_astro/gone.def456.js", base);
-      const etag = (await fetch(missing)).headers.get("ETag");
+      const first = await fetch(missing, { signal: AbortSignal.timeout(5000) });
+      const etag = first.headers.get("ETag");
       if (etag === null) throw new Error("The 404 page has no ETag");
-      for (const headers of [
+      const requests: Record<string, string>[] = [
         { Accept: "text/html", "Sec-Fetch-Mode": "navigate" },
         { "If-None-Match": etag },
-      ]) {
+      ];
+      for (const headers of requests) {
         const response = await fetch(missing, {
           headers,
           signal: AbortSignal.timeout(5000),
