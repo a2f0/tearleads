@@ -15,6 +15,7 @@ import { resolveBoundUserIdStrictly } from "./engineAuthLoginHelpers";
 import {
   ensureUnauthenticatedEngineSyncActive,
   mapDeviceDescriptorInput,
+  refuseIfKeptOffline,
 } from "./engineAuthSessionHelpers";
 
 export const DEVICE_STILL_REGISTERED_REASON =
@@ -81,6 +82,7 @@ export async function startEngineDevicePairing(
   try {
     let userId: string | null = null;
     if (account) {
+      refuseIfKeptOffline(account.tearleads, "startDevicePairing");
       // A sign-out stops the engine.
       await ensureUnauthenticatedEngineSyncActive(
         client,

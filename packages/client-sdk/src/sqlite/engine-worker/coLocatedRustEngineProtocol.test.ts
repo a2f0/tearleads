@@ -75,6 +75,7 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         id: 18,
         initialCrawl: true,
         method: "syncStart",
+        online: false,
         session: {
           issuedAtMs: 1_750_000_000_000,
           token: "tok",
@@ -240,6 +241,16 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         id: 18,
         method: "syncStart",
         session: { issuedAtMs: 1, token: 123, userId: "u1" },
+      },
+      {
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "u1",
+        },
+        id: 18,
+        method: "syncStart",
+        online: "no",
       },
       {
         config: {
