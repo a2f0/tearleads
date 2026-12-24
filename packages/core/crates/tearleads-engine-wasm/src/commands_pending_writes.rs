@@ -12,7 +12,7 @@ use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
-use tearleads_proto::engine::v1::PendingHeldPlace;
+use tearleads_proto::engine::v1::{PendingHeldPlace, PendingLeaver};
 
 use crate::commands_held_places::name_held_places;
 use crate::commands_queries::{sql_str, sql_u64};
@@ -73,6 +73,8 @@ pub(crate) struct PendingWritesCoreResult {
     pub(crate) intent_organization_ids: HashMap<String, String>,
     /// How the last try of an intent ended, if it is simply repeated.
     pub(crate) intent_last_tries: HashMap<String, FailedTry>,
+    /// What has to leave a folder before it is moved, by the ID of the folder's move.
+    pub(crate) intent_leavers: HashMap<String, PendingLeaver>,
 }
 
 fn count_sql_rows<H: EngineHostCallbacks>(
@@ -184,6 +186,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         held_places,
         intent_organization_ids,
         intent_last_tries: HashMap::new(),
+        intent_leavers: HashMap::new(),
     })
 }
 

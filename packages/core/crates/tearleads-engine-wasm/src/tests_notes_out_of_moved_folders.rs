@@ -8,6 +8,9 @@ use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, save_tombstone_hold,
 };
 
+#[path = "tests_names_of_leavers.rs"]
+mod names;
+
 const OTHER_NOTE: &str = "other-note";
 const OTHER_DOC: &str = "30000000-0000-4000-8000-000000000001";
 
@@ -301,6 +304,9 @@ fn many_notes_that_go_to_one_folder_are_read_as_one() {
     device.move_folder_to(CTR_ID, ARCHIVE);
     let mut storage = HostStoragePort::new(&device.host);
     let leavers = folders_with_leavers(&mut storage, "documents").unwrap();
-    let notes = Leaver::Notes(vec![INNER.to_owned()]);
-    assert_eq!(leavers, [(CTR_ID.to_owned(), notes)]);
+    let [leaving] = &leavers[..] else {
+        panic!("{leavers:?}");
+    };
+    assert_eq!(leaving.folder, CTR_ID);
+    assert_eq!(leaving.leaver, Leaver::Notes(vec![INNER.to_owned()]));
 }

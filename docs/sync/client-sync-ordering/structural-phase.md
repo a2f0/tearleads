@@ -86,6 +86,8 @@ failed before (`sync_move_order.rs`, and `move_leavers.rs` for what is stored).
 Notes are moved after all folders that can go, and so before a folder that is
 kept back for them. A note that a listing hides in a folder does not count as
 being in there, because the user does not see it when they move that folder.
+The write queue names one of the things that a folder waits for in this way, and
+how many more there are.
 
 Two things keep no folder back. One is a move that is not tried again until the
 user does something, or that waits for one like that: it was denied, needs
