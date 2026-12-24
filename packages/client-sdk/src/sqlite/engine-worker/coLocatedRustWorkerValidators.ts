@@ -125,7 +125,8 @@ function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
     !isOptionalNonEmptyString(prop(config, "appKind")) ||
     !isNonEmptyString(configUserId) ||
     !isNonEmptyString(prop(config, "deviceId")) ||
-    !isOptionalBoolean(prop(obj, "initialCrawl"))
+    !isOptionalBoolean(prop(obj, "initialCrawl")) ||
+    !isOptionalBoolean(prop(obj, "online"))
   ) {
     return false;
   }

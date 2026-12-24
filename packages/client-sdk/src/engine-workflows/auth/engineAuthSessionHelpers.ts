@@ -57,6 +57,21 @@ export function mapDeviceDescriptorInput(
   };
 }
 
+/**
+ * Refuses what always needs the server while the user keeps the app offline. The error
+ * reads like the one of a request that finds no network.
+ */
+export function refuseIfKeptOffline(
+  { network }: Pick<Tearleads, "network">,
+  operation: string,
+): void {
+  if (network.mode !== "offline") return;
+  throw new EngineRemoteWorkflowError(
+    "network request failed: the app is set to stay offline",
+    { operation },
+  );
+}
+
 export function rethrowKnownEngineLoginError(error: unknown): void {
   if (error instanceof EngineRemoteWorkflowError) {
     const twoFactorCode = error.errorCode
@@ -252,6 +267,8 @@ export async function ensureAuthenticatedEngineSyncSession(
         },
         initialCrawl: false,
         method: "syncStart",
+        // Live sync says so once the network is back.
+        ...(tearleads.network.online ? {} : { online: false }),
         session,
       });
     },

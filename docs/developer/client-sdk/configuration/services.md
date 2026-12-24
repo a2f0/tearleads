@@ -43,6 +43,14 @@ namespaces above; import internals only for
 results set `online`. Hosts can force diagnostics with `setMode("offline")` or
 `setMode("online")`, then resume detection with `setMode("automatic")`.
 
+In the mode `offline`, a sign-in, a registration and the start of a pairing fail
+at once, as they do without a network, and send nothing. (A host that calls
+`startEngineDevicePairing` without an account checks for a network itself.) A read
+that has to start sync itself starts it offline
+([`engineAuthSessionHelpers.ts`](../../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)),
+so sync asks for nothing on its own. The mode does not hold back that read, or
+anything else that the user asks for: a host checks `online` before it offers it.
+
 ### Organizations and groups
 
 [Organization](../../../glossary/principals.md#organization) and custom group names

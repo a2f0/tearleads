@@ -74,6 +74,19 @@ type SyncStartRequest = Extract<
   { readonly method: "syncStart" }
 >;
 
+function setRustSyncOnline(
+  engine: EngineWasmWorkerSyncMethods,
+  online: boolean,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): EngineWasmSyncStatus {
+  if (!online) {
+    syncRunner?.abortInFlightFetches();
+  }
+  const status = engine.syncSetOnline(online);
+  syncRunner?.applyStatus(status);
+  return status;
+}
+
 function tryReuseActiveRustSync(
   engine: EngineWasmWorkerSyncMethods,
   request: SyncStartRequest,
@@ -84,6 +97,8 @@ function tryReuseActiveRustSync(
     if (existing.lifecycle !== "active") {
       return false;
     }
+    // Sync asks as soon as it is online, so that comes after the new session.
+    if (request.online === false) setRustSyncOnline(engine, false, syncRunner);
     if (request.session !== undefined) {
       if (needsActiveSyncSessionUpdate(existing, syncRunner, request.session)) {
         engine.syncSetSession(request.session);
@@ -93,6 +108,7 @@ function tryReuseActiveRustSync(
         engine.syncRequestCrawl();
       }
     }
+    if (request.online) setRustSyncOnline(engine, true, syncRunner);
     return true;
   } catch {
     return false;
@@ -115,6 +131,8 @@ function handleRustSyncStart(
       normalizedConfig,
       request.session?.token ?? null,
     );
+    // Before the session is there, so that nothing is sent for it.
+    if (request.online === false) engine.syncSetOnline(false);
     if (request.session !== undefined) {
       engine.syncSetSession(request.session);
       if (request.initialCrawl !== false) {
@@ -186,14 +204,11 @@ export function dispatchRustSyncCommand(
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };
     }
-    case "syncSetOnline": {
-      if (!request.online) {
-        syncRunner?.abortInFlightFetches();
-      }
-      const status = engine.syncSetOnline(request.online);
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
+    case "syncSetOnline":
+      return {
+        kind: "syncStatus",
+        status: setRustSyncOnline(engine, request.online, syncRunner),
+      };
   }
 }
 
