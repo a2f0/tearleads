@@ -25,6 +25,7 @@ use crate::sync::device_chain::{
 use crate::sync::mutations::UserEncryptionTarget;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::verified_read::ask_again_if_older;
+use crate::sync::vouched_users::of_devices;
 use crate::sync::{
     SyncError, TrustedUserChainHistory, WriterKeyMap, f64_to_u64, hex_lower,
     register_synced_chain_signers,
@@ -199,7 +200,8 @@ where
         actor.root_signing_public_key,
         actor.root_recovery_public_key,
         now_iso,
-    )?;
+    )
+    .map_err(|err| of_devices(actor.user_id, err))?;
     require_own_device(
         storage,
         client.as_sync_client().api_origin(),
@@ -236,17 +238,8 @@ where
             .ok_or_else(|| SyncError::crypto("pinned signingPublicKey invalid base64"))?;
         let root_rec = decode_canonical_base64(&pin.encapsulation_public_key)
             .ok_or_else(|| SyncError::crypto("pinned encapsulationPublicKey invalid base64"))?;
-        let synced = sync_user_device_chain(
-            storage,
-            client.as_sync_client_mut(),
-            SyncUserDeviceChainParams {
-                user_id: uid,
-                root_signing_public_key: &root_sig,
-                root_recovery_public_key: &root_rec,
-                starting_chain: None,
-                now_iso,
-            },
-        )?;
+        let synced = read_device_chain(storage, client, uid, &root_sig, &root_rec, now_iso)
+            .map_err(|err| of_devices(uid, err))?;
         trust.register_verified_user_chain(uid, &root_sig, &synced)?;
     }
     Ok(())

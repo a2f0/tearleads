@@ -1,7 +1,7 @@
-import { cruise, format } from "dependency-cruiser";
 import type { ArchitectureCheckResult } from "./checkFactories";
 import { findStaleTestTierBaselineEntries } from "./clientSdkTestTierBaseline";
 import testTierBaseline from "./clientSdkTestTierBaseline.json";
+import { cruiseDependencies } from "./dependencyCruise";
 import { clientSdkTestTierRules } from "./dependencyCruiserClientSdkRules";
 import {
   createDependencyCruiserOptions,
@@ -10,37 +10,22 @@ import {
 import { findDependencyCruiserGraphHealthViolations } from "./dependencyCruiserGraphHealth";
 
 export async function runDependencyCruiserCheck(): Promise<ArchitectureCheckResult> {
-  const result = await cruise(
+  const { graph, report } = await cruiseDependencies(
     dependencyCruiserEntryPoints,
     createDependencyCruiserOptions(),
   );
-  if (typeof result.output === "string") {
-    const rawOutput = result.output.trim();
-    return {
-      failed: true,
-      output: [
-        "error dependency-cruiser: expected an analyzable graph result",
-        rawOutput,
-      ]
-        .filter((value) => value.length > 0)
-        .join("\n"),
-    };
-  }
 
   const graphHealthViolations = findDependencyCruiserGraphHealthViolations(
-    result.output,
+    graph,
     dependencyCruiserEntryPoints,
   );
   const staleTestTierEntries = findStaleTestTierBaselineEntries(
-    result.output,
+    graph,
     clientSdkTestTierRules,
     testTierBaseline,
   );
-  const formattedResult = await format(result.output, { outputType: "err" });
   const formattedOutput =
-    typeof formattedResult.output === "string"
-      ? formattedResult.output.trim()
-      : "";
+    typeof report.output === "string" ? report.output.trim() : "";
   const graphHealthOutput =
     graphHealthViolations.length === 0
       ? ""
@@ -61,7 +46,7 @@ export async function runDependencyCruiserCheck(): Promise<ArchitectureCheckResu
 
   return {
     failed:
-      formattedResult.exitCode !== 0 ||
+      report.exitCode !== 0 ||
       graphHealthViolations.length > 0 ||
       staleTestTierEntries.length > 0,
     output,

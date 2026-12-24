@@ -123,6 +123,12 @@ export const workspaceRegistry = [
     role: "deployment-target",
   },
   {
+    directory: "openapi-types",
+    key: "openapiTypes",
+    packageName: "@tearleads/openapi-types",
+    role: "shared-library",
+  },
+  {
     directory: "performance",
     key: "performance",
     packageName: "@tearleads/performance",

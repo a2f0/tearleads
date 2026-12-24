@@ -340,6 +340,7 @@ impl WasmSyncRuntime {
             Err(err) => {
                 let second_history = match &st.read {
                     VerifiedRead::DeviceState(read) => read.second_history(&err),
+                    VerifiedRead::DeviceList(read) => read.second_history(&err),
                     _ => None,
                 };
                 let refusal = second_history.as_ref().unwrap_or(&err);

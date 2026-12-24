@@ -114,6 +114,7 @@ function stubFixture(parent?: string) {
         ...repo.env,
         // Lint exports this for its own check:fast; fixtures choose their own.
         CI_DEFER_PROTOCOL_MODELS: "",
+        CI_DEFER_SOFT_RESET_TESTS: "",
         PATH: `${join(repo.cwd, "bin")}:${PATH}`,
         COMMAND_LOG: log,
         FAILING_COMMAND: failing,
@@ -126,29 +127,34 @@ function stubFixture(parent?: string) {
   return { ...repo, log, run };
 }
 
-test("check:fast runs the model passes unless CI defers them to their own job", () => {
+test("check:fast runs everything unless CI defers it to another job", () => {
   const repo = stubFixture();
-  try {
-    const local = repo.run({}, "", "sh", "scripts/checks/checkFast.sh");
-    expect(local.exitCode, local.stderr.toString()).toBe(0);
-    const commands = readFileSync(repo.log, "utf8");
-    for (const command of modelCommands) expect(commands).toContain(command);
-    expect(commands).toContain("run lint:openapi:compatibility\n");
-    expect(commands).toContain("run lint:infrastructure-parity\n");
-
+  const commandsWith = (env: Record<string, string>) => {
     repo.write("commands.log", "");
-    const deferred = repo.run(
-      { CI_DEFER_PROTOCOL_MODELS: "1" },
-      "",
-      "sh",
-      "scripts/checks/checkFast.sh",
-    );
-    expect(deferred.exitCode, deferred.stderr.toString()).toBe(0);
-    const ci = readFileSync(repo.log, "utf8");
-    for (const command of modelCommands) {
-      expect(ci).not.toContain(`${command}\n`);
+    const result = repo.run(env, "", "sh", "scripts/checks/checkFast.sh");
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return readFileSync(repo.log, "utf8").split("\n");
+  };
+  try {
+    const everything = commandsWith({});
+    const softReset = "run test:soft-reset";
+    for (const command of [
+      ...modelCommands,
+      softReset,
+      "run lint:openapi:compatibility",
+      "run lint:infrastructure-parity",
+      "run check:protocol-projection",
+    ]) {
+      expect(everything).toContain(command);
     }
-    expect(ci).toContain("run check:protocol-projection\n");
+    const without = (...deferred: string[]) =>
+      everything.filter((command) => !deferred.includes(command));
+    expect(commandsWith({ CI_DEFER_PROTOCOL_MODELS: "1" })).toEqual(
+      without(...modelCommands),
+    );
+    expect(commandsWith({ CI_DEFER_SOFT_RESET_TESTS: "1" })).toEqual(
+      without(softReset),
+    );
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
