@@ -47,7 +47,7 @@ semantics](https://bun.com/docs/pm/overrides#nested-overrides).
 
 ## Temporary overrides
 
-Owner: repository maintainers. Review by **2026-11-07**, or when upgrading the
+Owner: repository maintainers. Review by **2027-01-31**, or when upgrading the
 named parent, whichever comes first. Remove each override once the parent
 resolves a patched version itself and a fresh audit confirms it.
 `bun run test:static-analysis` fails if an exact parent version named by an
@@ -82,7 +82,7 @@ accepts them while handling ordinary objects as before. The CLI regression in
 fails without the patch; it also checks glob ignores and malformed
 configuration. Remove the patch when upstream preserves null-prototype rule
 options and that regression passes without it. Owner: repository maintainers;
-review by **2026-11-07**.
+review by **2027-01-31**.
 
 ## Stripe client and server compatibility
 
@@ -115,7 +115,7 @@ subscription validation before changing that contract.
 
 ## Remaining exceptions
 
-Owner: repository maintainers. Review by **2026-11-07**, or immediately if the
+Owner: repository maintainers. Review by **2027-01-31**, or immediately if the
 consumer/version or usage changes. These exceptions cover only the observed
 call paths and advisories. Do not accept external input through these paths
 without re-triage.
@@ -126,22 +126,41 @@ without re-triage.
   `@esbuild-kit/core-utils@3.3.2`. The installed loader calls `transform`, not
   the vulnerable HTTP `serve` API. Keep its `~0.18.20` constraint; remove this
   exception when Drizzle replaces the loader or resolves esbuild >=0.25.0.
-- **`glob@13.0.6`, moderate,
-  [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4).**
+- **`tar@7.5.24`, high and moderate.** Path: `@capacitor/cli@8.6.0`, whose
+  `^7.5.3` range excludes the fixed 8.0.2. The CLI extracts only the project
+  templates packed inside its own `@capacitor` packages, during `cap add`,
+  `cap init`, and the Swift Package Manager migration. Do not use it to unpack
+  any other archive. Remove with Capacitor 9, whose CLI requires tar 8.
+- **`glob@13.0.7`, moderate,
+  [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c).**
   Path: `@capacitor/cli@8.6.0` → `rimraf@6.1.3`. The CLI calls
-  `rimraf.sync` with repository-derived paths, without a glob option or an
-  AbortSignal timeout. It does not expose traversal to application input.
-  Keep the parent's glob 13 constraint rather than forcing a major upgrade;
-  remove when rimraf adopts glob >=14.0.2. Re-triage before adding glob options
-  or using cancellation to bound traversal.
+  `rimraf.sync` with repository-derived paths and without a glob option, so
+  rimraf never calls glob. Its range allows `rimraf@6.1.6`, which moves to
+  glob 15, but that release adds a dependency, so
+  `agent-tool bun update --resolved` refuses it; take it with the Capacitor
+  upgrade. Re-triage before adding glob options.
 - **`minimatch@5.1.9` and `10.2.6`, moderate,
-  [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).**
+  [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) and
+  [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4).**
   Paths: `openapi-typescript@7.13.0` → `@redocly/openapi-core@1.34.20`, and
   Capacitor's rimraf/glob chain above. Redocly's `matchUrl` receives
   repository-owned OpenAPI configuration patterns, not application requests;
-  Capacitor does not enable rimraf's glob branch. Do not accept untrusted
-  patterns through either path. Remove when the owners support minimatch
-  >=11.0.1; keep their current major API constraints until then.
+  Capacitor does not enable rimraf's glob branch. Neither calls
+  `minimatch.escape`. Do not accept untrusted patterns through either path.
+  Remove when the owners support minimatch >=11.0.8; keep their current major
+  API constraints until then.
+- **`ws@8.21.0`, high,
+  [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).**
+  Path: `wrangler@4.123.0` → `miniflare@5.20260811.1-alpha`, which pins it. Only
+  local development and tests run Miniflare; deployed Workers do not contain
+  it. A peer has to flood the socket with pings, and here the peers are this
+  machine's own browser, tests, and Workers runtime. Do not expose a
+  Miniflare port to another machine. Remove with the Wrangler upgrade.
+- **`domutils@3.2.2`, high and moderate, and `css-what@7.0.0`, moderate.**
+  Path: `astro@7.5.3` → `svgo@4.1.0` → `css-select@6.0.0`. Astro loads SVGO only
+  when `svgoOptimizer` is configured, and the
+  [website config](../../../packages/website/astro.config.ts) does not use it.
+  Re-triage before turning it on. Remove when SVGO adopts css-select 7.
 - **`katex@0.16.47`, low,
   [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7).**
   Path: `markdownlint@0.42.0` → `micromark-extension-math@3.1.0`. Lint reads
