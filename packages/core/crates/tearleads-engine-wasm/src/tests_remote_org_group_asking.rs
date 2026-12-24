@@ -102,7 +102,7 @@ impl Groups {
         let alice = &self.fx.alice;
         let mut params = json!({
             "operation": operation,
-            "identityTrustDomain": "https://api.tearleads.test",
+            "identityTrustDomain": API,
             "organizationId": ORG_ID,
             "userId": USER_ID,
             "signingFingerprint": alice.signing_fp,
