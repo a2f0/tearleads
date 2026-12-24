@@ -348,18 +348,7 @@ export {
   projectEngineGroupMembers,
   projectEngineUserDetail,
 } from "./org/engineOrgReadModelAdapter";
-export {
-  type EngineOrgAuthorityDescriptor,
-  type EngineOrgMetadataContainer,
-  loadEngineOrgMetadataContainer,
-  openEngineGroupName,
-  parseEngineOrgAuthorityDescriptor,
-} from "./org/enginePolicyMetadata";
-export {
-  collectEnginePolicySigners,
-  loadEnginePrincipalPolicyBundle,
-  loadEnginePrincipalPolicyHistory,
-} from "./org/enginePolicyResolution";
+export { collectEnginePolicySigners } from "./org/enginePolicyResolution";
 export {
   type RecoverEnginePurgedOrganizationInput,
   recoverEnginePurgedOrganization,

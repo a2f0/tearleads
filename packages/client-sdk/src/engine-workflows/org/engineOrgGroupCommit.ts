@@ -2,6 +2,7 @@ import type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
 } from "@tearleads/core/engine-wasm";
+import type { ReferencedPrincipalHead } from "@tearleads/crypto";
 import {
   GroupShareNameMismatchError,
   PendingPrincipalMutationError,
@@ -10,6 +11,7 @@ import type { EngineClient } from "../../engine";
 import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
+  isPlainRecord,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
@@ -18,14 +20,12 @@ import {
   assertJournalCommitted,
   type OrgMutationEnv,
 } from "./engineOrgMutationEnv";
-import {
-  type EngineGroupHead,
-  parseEngineGroupHead,
-} from "./enginePolicyMetadata";
+
+type GroupHead = ReferencedPrincipalHead & { readonly principalType: "group" };
 
 interface CommittedGroupChange {
   /** The group's new policy head, or `null` once the group is deleted. */
-  readonly groupHead: EngineGroupHead | null;
+  readonly groupHead: GroupHead | null;
   readonly readModelApplied: boolean;
   readonly response: Readonly<Record<string, unknown>>;
 }
@@ -53,6 +53,34 @@ async function runGroupCommit(
   }
 }
 
+function parseGroupHead(entry: unknown): GroupHead {
+  if (!isPlainRecord(entry)) throw new Error("Group policy head is invalid");
+  const principalType = readRecordField(entry, "principalType");
+  const principalId = readRecordField(entry, "principalId");
+  const version = readRecordField(entry, "version");
+  const keyEpoch = readRecordField(entry, "keyEpoch");
+  const stateHash = readRecordField(entry, "stateHash");
+  const keyFingerprint = readRecordField(entry, "keyFingerprint");
+  if (
+    principalType !== "group" ||
+    typeof principalId !== "string" ||
+    typeof version !== "number" ||
+    typeof keyEpoch !== "number" ||
+    typeof stateHash !== "string" ||
+    typeof keyFingerprint !== "string"
+  ) {
+    throw new Error("Group policy head is invalid");
+  }
+  return {
+    keyEpoch,
+    keyFingerprint,
+    principalId,
+    principalType,
+    stateHash,
+    version,
+  };
+}
+
 function readCommitted(
   outcome: Readonly<Record<string, unknown>>,
   failureMessage: string,
@@ -60,7 +88,7 @@ function readCommitted(
   const response = assertJournalCommitted(outcome, failureMessage);
   const groupHead = readRecordField(outcome, "groupHead");
   return {
-    groupHead: groupHead == null ? null : parseEngineGroupHead(groupHead),
+    groupHead: groupHead == null ? null : parseGroupHead(groupHead),
     readModelApplied: readRecordField(outcome, "readModelApplied") === true,
     response,
   };
