@@ -7,7 +7,7 @@ use tearleads_client::repos::org_ops::{
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::admin::org_replacement::{
     OrganizationReplacementAuthorization, sign_organization_replacement_authorization,
 };
@@ -48,6 +48,8 @@ pub(super) struct TestKeys {
     pub(super) sign_key: Vec<u8>,
     pub(super) encap_key: Vec<u8>,
     pub(super) decap_key: Vec<u8>,
+    /// Belongs to the identity, with `verify_key`. Nothing is sealed to it for a device.
+    pub(super) recovery_key: Vec<u8>,
     pub(super) signing_fp: String,
     pub(super) device_hash: String,
     /// What an enrolled device keeps to derive the key pair that opens what was
@@ -60,6 +62,7 @@ pub(super) fn gen_keys(seed: u8) -> TestKeys {
     let epoch_secret = [seed.wrapping_add(1); 32];
     let pair = derive_user_encryption_key_pair(&epoch_secret).unwrap();
     let (encap_key, decap_key) = (pair.public_key, pair.secret_key.to_vec());
+    let (recovery_key, _) = ml_kem1024_keygen(&[seed; 64]).unwrap();
     let signing_fp = hex_lower(&sha256_bytes(&verify_key));
     let device_hash = hex_lower(&sha256_bytes(&encap_key));
     TestKeys {
@@ -67,6 +70,7 @@ pub(super) fn gen_keys(seed: u8) -> TestKeys {
         sign_key,
         encap_key,
         decap_key,
+        recovery_key,
         signing_fp,
         device_hash,
         epoch_secret,
@@ -269,7 +273,8 @@ impl TestKeys {
         role: &str,
     ) -> (PrincipalProjectionEntry, MemberEncryptionTarget) {
         let entry =
-            build_projection_member(API, user_id, role, &self.verify_key, &self.encap_key).unwrap();
+            build_projection_member(API, user_id, role, &self.verify_key, &self.recovery_key)
+                .unwrap();
         let target = MemberEncryptionTarget {
             user_id: user_id.to_owned(),
             user_device_state_hash: self.device_hash.clone(),

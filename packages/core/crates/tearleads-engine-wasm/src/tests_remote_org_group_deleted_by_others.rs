@@ -10,17 +10,10 @@ const CAROL_ID: &str = "77777777-7777-4777-8777-777777777777";
 /// Carol was made an admin of the folder, and has deleted it.
 fn deleted_by_carol() -> SharedFolder {
     let mut shared = SharedFolder::new();
-    // She signs with one key, and what is sealed for her opens with that of her device.
-    let (root, device) = (gen_keys(0xC1), gen_keys(0xC9));
-    let (devices, device_hash) = root.first_device(CAROL_ID, device.epoch_secret[0]);
-    let identity = root.identity(CAROL_ID);
-    let keys = TestKeys {
-        verify_key: root.verify_key,
-        sign_key: root.sign_key,
-        signing_fp: root.signing_fp,
-        device_hash,
-        ..device
-    };
+    let mut keys = gen_keys(0xC1);
+    let (devices, device_hash) = keys.first_device(CAROL_ID, keys.epoch_secret[0]);
+    let identity = keys.identity(CAROL_ID);
+    keys.device_hash = device_hash;
     let mut carol = live_actor(&keys, ORG_ID);
     CAROL_ID.clone_into(&mut carol.author.signer_user_id);
     CAROL_ID.clone_into(&mut carol.target.user_id);

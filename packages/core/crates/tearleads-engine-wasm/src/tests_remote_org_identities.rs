@@ -35,7 +35,7 @@ impl TestKeys {
         user_id: &str,
         provenance: IdentityPinProvenance,
     ) {
-        let recovery_fp = hex_lower(&sha256_bytes(&self.encap_key));
+        let recovery_fp = hex_lower(&sha256_bytes(&self.recovery_key));
         let pin = TrustedUserIdentityPin {
             identity_trust_domain: API.to_owned(),
             user_id: user_id.to_owned(),
@@ -44,7 +44,7 @@ impl TestKeys {
             signing_public_key: encode_canonical_base64(&self.verify_key),
             signing_key_fingerprint: self.signing_fp.clone(),
             encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&self.encap_key),
+            encapsulation_public_key: encode_canonical_base64(&self.recovery_key),
             encapsulation_key_fingerprint: recovery_fp.clone(),
             first_seen_at: NOW_ISO.to_owned(),
             provenance,

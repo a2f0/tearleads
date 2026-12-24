@@ -56,7 +56,7 @@ fn read_by_the_page(server: &mut MockAuthServer, groups: &mut Groups, root: &Tes
         "operation": "deviceStateRead",
         "userId": CAROL_ID,
         "rootSigningPublicKeyBase64": encode_canonical_base64(&root.verify_key),
-        "rootRecoveryPublicKeyBase64": encode_canonical_base64(&root.encap_key),
+        "rootRecoveryPublicKeyBase64": encode_canonical_base64(&root.recovery_key),
     });
     let mut next = call_ok(host, state, "remoteAuthWorkflow", &read);
     while next["activeHttpRequestIds"] != json!([]) {

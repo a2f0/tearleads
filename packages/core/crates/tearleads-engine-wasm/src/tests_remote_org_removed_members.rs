@@ -117,7 +117,7 @@ impl Installs {
                 "isPersonalOrganizationOwner": id == USER_ID, "isSelf": id == USER_ID,
                 "twoFactorRequired": false,
                 "signingKeyFingerprint": keys.signing_fp,
-                "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&keys.encap_key)),
+                "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&keys.recovery_key)),
                 "createdAt": NOW_ISO, "joinedAt": NOW_ISO, "updatedAt": NOW_ISO,
             })
         };

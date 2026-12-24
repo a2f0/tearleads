@@ -50,7 +50,6 @@ struct Bob {
     /// What the server has of his devices.
     server: MockAuthServer,
     first: LiveActor,
-    newest: UserEncryptionTarget,
 }
 
 impl Bob {
@@ -58,25 +57,22 @@ impl Bob {
         let mut server = MockAuthServer::new(BOB_ID);
         let devices = enroll_and_remove(&mut server, &RootKeys::new());
         let secrets = decode_key_epoch_secrets(&devices[1].key_epoch_secrets).unwrap();
-        let target = |at: usize| {
-            let public_key = derive_user_encryption_key_pair(&secrets[at])
-                .unwrap()
-                .public_key;
-            UserEncryptionTarget {
-                user_id: BOB_ID.to_owned(),
-                user_device_state_hash: devices[at].chain_state_hash.clone(),
-                user_key_epoch: u32::try_from(at + 1).unwrap(),
-                key_fingerprint: hex_lower(&sha256_bytes(&public_key)),
-                public_key,
-            }
+        let public_key = derive_user_encryption_key_pair(&secrets[0])
+            .unwrap()
+            .public_key;
+        let target = UserEncryptionTarget {
+            user_id: BOB_ID.to_owned(),
+            user_device_state_hash: devices[0].chain_state_hash.clone(),
+            user_key_epoch: 1,
+            key_fingerprint: hex_lower(&sha256_bytes(&public_key)),
+            public_key,
         };
         Self {
             server,
             first: LiveActor {
-                target: target(0),
+                target,
                 ..Self::root()
             },
-            newest: target(1),
         }
     }
 

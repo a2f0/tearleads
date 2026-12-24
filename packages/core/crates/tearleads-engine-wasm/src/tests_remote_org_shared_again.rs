@@ -40,7 +40,7 @@ impl Carol {
             root: TestKeys {
                 signing_fp: hex_lower(&sha256_bytes(&root.signing_public_key)),
                 verify_key: root.signing_public_key,
-                encap_key: root.recovery_public_key,
+                recovery_key: root.recovery_public_key,
                 ..gen_keys(0x93)
             },
             first: UserEncryptionTarget {
