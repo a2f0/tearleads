@@ -96,7 +96,8 @@ test/build version from [`.nvmrc`](../../.nvmrc) before the SDK tests and keys
 `CI_TOOLCHAIN` on the actual Bun and Node versions, OS, and architecture. The
 nightly workflow calls that same CI workflow with cache reads disabled. The
 Node pin is a global Turbo input; the SDK test task also hashes its CI and
-nightly workflow wiring.
+nightly workflow wiring. CI's `Lint` job installs the same Node for the
+[dependency graph](#typescript-compiler).
 
 ## Multi-party scenarios
 
@@ -177,8 +178,9 @@ error.
 | --- | --- |
 | `check:package @tearleads/api` | Pinned Bun, `bun install --frozen-lockfile`, and the SQLite download tools below. No Electrobun devkit, protocol-model, OpenAPI-compatibility, or Ruby lint gate runs in this focused check. |
 | `check:package @tearleads/client-sdk` | The focused API prerequisites plus Node 24.22.2 from [`.nvmrc`](../../.nvmrc) on `PATH`, for the real V8/native SQLite regression. No desktop or static-gate toolchain is required. |
-| `check:fast` | Installed dependencies and pinned mise tools, including Java/TLA+, oasdiff, ShellCheck and Ruby; run `bundle install` in [`packages/app-capacitor`](../../packages/app-capacitor/) for Ruby lint dependencies. Prepares the Electrobun devkit and SDK declarations. |
+| `check:fast` | Installed dependencies, Node 24.22.2 or newer on `PATH`, and pinned mise tools, including Java/TLA+, oasdiff, ShellCheck and Ruby; run `bundle install` in [`packages/app-capacitor`](../../packages/app-capacitor/) for Ruby lint dependencies. Prepares the Electrobun devkit and SDK declarations. |
 | `check` or `check:affected` | The static-gate prerequisites plus package builds, TypeScript, and the selected test suites; browser E2E also requires the Playwright browsers. |
+| `lint:architecture`, `test:architecture`, or `report:dependencies` | Installed dependencies and Node 24.22.2 or newer on `PATH`, to [parse the dependency graph](#typescript-compiler). |
 | The push gate | Installed dependencies, a prepared Electrobun devkit for Knip, and the pinned oasdiff, ShellCheck, and Ruby (with `bundle install` in [`packages/app-capacitor`](../../packages/app-capacitor/)). It builds nothing and runs no tests. |
 
 `build:runtime` builds `@tearleads/core` — both its WASM bundles and native
@@ -210,7 +212,8 @@ Other workspaces can add their own test prerequisites; check their README and
 
 Select the Node version in [`.nvmrc`](../../.nvmrc) with your Node manager (or
 an explicit installed binary directory) and verify `node --version` before
-running SDK tests, including individual files. This is a reproducible
+running SDK tests, including individual files, or the architecture checks,
+which fail without it. This is a reproducible
 test/build prerequisite, not a change to the published SDK's supported
 consumer runtimes or its `engines` contract. The native regression must run;
 an older ambient Node is not a reason to skip it. Node uses this separate pin
@@ -258,20 +261,26 @@ do not depend on Turbo's task cache.
 Fetch `origin/main`, or set `OPENAPI_BASE_REF` to check OpenAPI against another
 base commit.
 
-### TypeScript compilers
+### TypeScript compiler
 
-The root `package.json` installs two TypeScript versions:
+TypeScript 7 provides the `tsc` command for every type check and package build,
+and the parser and type checker for the tools that read source:
 
-- `@typescript/native` is TypeScript 7. It provides the `tsc` command for every
-  type check and package build.
-- `typescript` is version 6, through Microsoft's `@typescript/typescript6`. It
-  provides the compiler API for `import "typescript"`, which version 7 replaced
-  and which dependency-cruiser and the source-parsing scripts in
-  [`scripts/`](../../scripts/) still need. Its command is `tsc6`.
+- The scripts in [`scripts/`](../../scripts/) use `typescript/async` through
+  [`typescriptApi.ts`](../../scripts/lib/typescriptApi.ts). Open one compiler
+  per script with `withTypeScript` and pass it on: each one is a process, and
+  one left open keeps the script from exiting.
+- dependency-cruiser uses `typescript/sync`, which does not run in Bun yet, so
+  [`dependencyCruise.ts`](../../scripts/architecture/dependencyCruise.ts) runs
+  it in Node. Without Node, or with one older than [`.nvmrc`](../../.nvmrc), the
+  architecture checks fail.
+- The OpenAPI type generator still needs version 6, which only
+  [`packages/openapi-types`](../../packages/openapi-types/README.md) can import.
 
-Drop the second once those tools work with version 7. In published packages,
-export names separately instead of with `export const { a, b } = value`:
-version 7 writes the whole destructured object into the declaration.
+[Current constraints](../dependency-upgrades.md#current-constraints) says when
+the last two can go. In published packages, export names separately instead of
+with `export const { a, b } = value`: version 7 writes the whole destructured
+object into the declaration.
 
 ## Fast local signatures
 

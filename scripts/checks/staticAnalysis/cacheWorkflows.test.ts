@@ -9,11 +9,13 @@ interface Workflow {
       with?: { force?: boolean | string };
       steps?: {
         uses?: string;
+        if?: string;
         run?: string;
         with?: { "server-port"?: number | string };
         env?: {
           CI_TURBO_PROTOCOL_CACHE?: string;
           CI_DEFER_PROTOCOL_MODELS?: string;
+          CI_DEFER_SOFT_RESET_TESTS?: string;
         };
       }[];
       strategy?: { matrix?: { include?: { check?: string }[] } };
@@ -84,6 +86,17 @@ test("CI opts into cached model checks and native release tests use the shared t
         "bun scripts/testing/runVerifiedTurbo.ts test --filter=app-capacitor",
     ),
   ).toBe(true);
+});
+
+test("the soft-reset tests that Lint leaves out run in the required build job", async () => {
+  const { lint, build } = (await workflow("ci")).jobs;
+  const fast = lint?.steps?.find(({ run }) => run === "bun run check:fast");
+  expect(fast?.env?.CI_DEFER_SOFT_RESET_TESTS).toBe("1");
+  const step = build?.steps?.find(
+    ({ run }) => run === "bun run test:soft-reset",
+  );
+  expect(step).toBeDefined();
+  expect(step?.if).toBeUndefined();
 });
 
 test("every Turbo cache server lets the OS assign its port", async () => {

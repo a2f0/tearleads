@@ -12,6 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { type TypeScriptApi, withTypeScript } from "../lib/typescriptApi";
 import { type DeclaredKey, unmatchedIndexItems } from "./indexDocs";
 import { loadRustSchema } from "./rustSchemaDescribe";
 import { schemaComments } from "./schemaComments";
@@ -165,13 +166,14 @@ function allSourcePatterns(
   return [...source.sources, ...(source.extraSchemaSources ?? [])];
 }
 
-function declaredTables(
+async function declaredTables(
+  api: TypeScriptApi,
   source: DrizzleDatabaseSource,
-): Map<string, DeclaredTable> {
+): Promise<Map<string, DeclaredTable>> {
   const declared = new Map<string, DeclaredTable>();
   for (const file of scanSourceFiles(allSourcePatterns(source))) {
     const text = readFileSync(resolve(repositoryRoot, file), "utf8");
-    for (const table of schemaComments(file, text)) {
+    for (const table of await schemaComments(api, file, text)) {
       if (declared.has(table.key)) {
         throw new Error(`${table.key} is declared twice (${file})`);
       }
@@ -362,12 +364,19 @@ export function buildReference(
   return `${JSON.stringify(reference, null, 2)}\n`;
 }
 
-function renderReference(source: DatabaseSource): string {
+async function renderReference(
+  api: TypeScriptApi,
+  source: DatabaseSource,
+): Promise<string> {
   if (source.kind === "rust") {
     const { description, declared } = loadRustSchema(repositoryRoot, source);
     return buildReference(source, description, declared);
   }
-  return buildReference(source, describe(source), declaredTables(source));
+  return buildReference(
+    source,
+    describe(source),
+    await declaredTables(api, source),
+  );
 }
 
 /**
@@ -375,10 +384,11 @@ function renderReference(source: DatabaseSource): string {
  * committed one is current. Returns the output path when it is stale.
  */
 async function syncReference(
+  api: TypeScriptApi,
   source: DatabaseSource,
   check: boolean,
 ): Promise<string | null> {
-  const expected = renderReference(source);
+  const expected = await renderReference(api, source);
   const file = Bun.file(resolve(repositoryRoot, source.output));
   if (!check) {
     await Bun.write(file, expected);
@@ -400,14 +410,16 @@ async function main(argumentsList: readonly string[]): Promise<void> {
   const failures: string[] = [];
   // Every source is rendered before failing, so one run reports the problems
   // of both databases.
-  for (const source of databaseSources) {
-    try {
-      const output = await syncReference(source, check);
-      if (output !== null) stale.push(output);
-    } catch (error) {
-      failures.push(error instanceof Error ? error.message : String(error));
+  await withTypeScript(async (api) => {
+    for (const source of databaseSources) {
+      try {
+        const output = await syncReference(api, source, check);
+        if (output !== null) stale.push(output);
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
     }
-  }
+  });
   if (failures.length > 0) throw new Error(failures.join("\n\n"));
   if (stale.length > 0) {
     console.error(

@@ -192,7 +192,10 @@ fn a_rotation_that_is_refused_announces_its_incident() {
     assert_eq!(done["lastWorkflowResult"]["ok"], false, "{done}");
     let incidents = list_security_incidents(&mut HostStoragePort::new(&host), 20).unwrap();
     assert_eq!(incidents.len(), 1, "{done}");
-    assert_eq!(incidents[0].operation, "principal.group.rotate");
+    // It is about the user whose devices were read, and is recorded once.
+    assert_eq!(incidents[0].operation, "container.recipient.verify");
+    assert_eq!(incidents[0].object_id.as_deref(), Some(TEST_USER_ID));
+    assert_eq!(incidents[0].occurrence_count, 1);
     let effects = done["effects"].as_array().unwrap();
     let is_announced = |effect: &serde_json::Value| {
         effect["type"] == "invalidateSlices" && effect.to_string().contains("\"system-monitor\"")

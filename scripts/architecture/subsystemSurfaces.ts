@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import type { TypeScriptApi } from "../lib/typescriptApi";
 import {
   allModuleSpecifiers,
   listSubsystemFiles,
@@ -99,7 +100,9 @@ async function listSurfaceCheckedFiles(): Promise<string[]> {
   );
 }
 
-export async function findSubsystemSurfaceViolations(): Promise<string[]> {
+export async function findSubsystemSurfaceViolations(
+  api: TypeScriptApi,
+): Promise<string[]> {
   const files = await listSurfaceCheckedFiles();
   const baseline = JSON.parse(
     await readFile(subsystemSurfaceBaselinePath, "utf8"),
@@ -107,7 +110,7 @@ export async function findSubsystemSurfaceViolations(): Promise<string[]> {
   return findSurfaceViolations({
     baseline,
     files,
-    imports: await readImports(files, allModuleSpecifiers),
+    imports: await readImports(api, files, allModuleSpecifiers),
     registry: subsystems,
   });
 }

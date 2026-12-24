@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import * as ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSourceFile, type TypeScriptApi } from "../lib/typescriptApi";
 
 export const apiClientPackageJsonPath = "packages/api-client/package.json";
 export const apiClientIndexPath = "packages/api-client/src/index.ts";
@@ -57,14 +58,13 @@ export interface ApiClientSurfaceViolation {
 function hasModifier(statement: ts.Statement, kind: ts.SyntaxKind): boolean {
   return (
     ts.canHaveModifiers(statement) &&
-    (ts.getModifiers(statement) ?? []).some(
-      (modifier) => modifier.kind === kind,
-    )
+    (statement.getModifiers() ?? []).some((modifier) => modifier.kind === kind)
   );
 }
 
 /** Every name a binding introduces, including each one a pattern destructures. */
-function boundNames(name: ts.BindingName): string[] {
+function boundNames(name: ts.BindingName | undefined): string[] {
+  if (name === undefined) return [];
   if (ts.isIdentifier(name)) return [name.text];
   return name.elements.flatMap((element) =>
     ts.isBindingElement(element) ? boundNames(element.name) : [],
@@ -83,14 +83,8 @@ function declaredNames(statement: ts.Statement): string[] {
 }
 
 /** Each name an entry module exports, or a violation for a wildcard re-export. */
-function readEntryExports(source: string) {
-  const file = ts.createSourceFile(
-    apiClientIndexPath,
-    source,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TS,
-  );
+async function readEntryExports(api: TypeScriptApi, source: string) {
+  const file = await parseSourceFile(api, apiClientIndexPath, source);
   const names: string[] = [];
   const wildcards: string[] = [];
   for (const statement of file.statements) {
@@ -110,11 +104,12 @@ function readEntryExports(source: string) {
  * Violations of an exact export list: a wildcard re-export, a name outside
  * `allowed`, or an allowed name the entry no longer exports.
  */
-export function findEntryExportViolations(
+export async function findEntryExportViolations(
+  api: TypeScriptApi,
   source: string,
   allowed: readonly string[],
-): ApiClientSurfaceViolation[] {
-  const { names, wildcards } = readEntryExports(source);
+): Promise<ApiClientSurfaceViolation[]> {
+  const { names, wildcards } = await readEntryExports(api, source);
   const exported = new Set(names);
   const permitted = new Set(allowed);
   return [
@@ -166,6 +161,7 @@ export function findPackageExportViolations(
 
 /** Surface violations in the checkout at `root`, the repository root. */
 export async function findApiClientSurfaceViolations(
+  api: TypeScriptApi,
   root = ".",
 ): Promise<ApiClientSurfaceViolation[]> {
   const [packageJson, index] = await Promise.all([
@@ -174,6 +170,6 @@ export async function findApiClientSurfaceViolations(
   ]);
   return [
     ...findPackageExportViolations(JSON.parse(packageJson)),
-    ...findEntryExportViolations(index, apiClientRootExports),
+    ...(await findEntryExportViolations(api, index, apiClientRootExports)),
   ];
 }

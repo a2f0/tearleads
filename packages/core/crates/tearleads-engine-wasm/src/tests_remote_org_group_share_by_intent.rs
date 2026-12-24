@@ -64,8 +64,12 @@ fn a_group_that_has_the_folder_already_needs_no_change() {
 fn a_folder_that_only_the_policy_lists_is_shared_alone() {
     let mut shared = signed_in();
     let commit = shared.share_plainly(GROUP_ID, NAME);
-    let [first, before] = shared.states();
-    let _ = shared.accept(&commit, &[&first, &before]);
+    // Another device commits it. This one has read the policies since, and not the folder.
+    let _ = shared.refuse(&commit, 403, Some("forbidden"));
+    for policy in ["groupPolicy", "organizationPolicy"] {
+        cache_policy(&shared.groups.host, &commit.body[policy]);
+    }
+    let [_, before] = shared.states();
 
     let change = shared.share_plainly(GROUP_ID, NAME);
     let url = format!("/containers/{OTHER_ID}/share");

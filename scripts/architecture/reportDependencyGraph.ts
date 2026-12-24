@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { cruise, type OutputType } from "dependency-cruiser";
+import type { OutputType } from "dependency-cruiser";
 import { checkRoot } from "../lib/checkRoot";
-
+import { cruiseDependencies } from "./dependencyCruise";
 import {
   createDependencyCruiserOptions,
   dependencyCruiserEntryPoints,
@@ -101,11 +101,11 @@ async function writeOutput(outputPath: string, content: string): Promise<void> {
 async function main() {
   const options = parseCliOptions(process.argv.slice(2));
   process.chdir(checkRoot());
-  const result = await cruise(
+  const { report } = await cruiseDependencies(
     dependencyCruiserEntryPoints,
     createDependencyCruiserOptions(options.format),
   );
-  const output = stringifyCruiseOutput(result.output);
+  const output = stringifyCruiseOutput(report.output);
 
   if (options.outputPath) {
     await writeOutput(options.outputPath, output);
@@ -113,7 +113,7 @@ async function main() {
     console.log(output);
   }
 
-  process.exitCode = result.exitCode;
+  process.exitCode = report.exitCode;
 }
 
 try {

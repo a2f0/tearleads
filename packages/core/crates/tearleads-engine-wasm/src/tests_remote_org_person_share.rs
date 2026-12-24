@@ -123,6 +123,20 @@ fn nothing_is_sent_for_a_person_who_has_the_access_already() {
     assert_eq!(done["activeHttpRequestIds"], json!([]), "{done}");
 }
 
+/// The app installs the credentials again whenever the user goes to another organization.
+/// The server then has nothing new to say about Bob's devices.
+#[test]
+fn a_person_whose_devices_are_known_gets_a_share_under_new_credentials() {
+    let mut shared = Shared::new();
+    let folder = shared.shared_with_bob();
+    let known = shared.groups.share_with_bob(&folder, &with_bob("read"));
+    assert_eq!(known["lastWorkflowResult"]["ok"], true, "{known}");
+    shared.groups.install_credentials();
+    let asked = shared.groups.share_with_bob(&folder, &with_bob("write"));
+    let (_, body) = share_in(&asked);
+    assert_eq!(body["body"]["grant"]["accessLevel"], "write");
+}
+
 /// Somebody else was faster, and gave Bob what he was to get.
 #[test]
 fn a_share_starts_over_from_the_folder_that_somebody_else_changed() {
