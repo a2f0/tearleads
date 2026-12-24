@@ -256,6 +256,107 @@ fn person(at: u8) -> String {
 }
 
 impl SharedFolder {
+    /// Asks for the deletion of a group by intent.
+    fn delete_plainly(&mut self, group_id: &str) -> Value {
+        let nothing_read = json!({
+            "groupId": group_id, "organizationStateHash": null,
+            "userTargets": [], "signerPublicKeys": [],
+        });
+        self.groups.ask("deleteGroup", &nothing_read)
+    }
+
+    /// The server does not say anything about the group, and this device has forgotten it.
+    fn forget_the_group(&self) {
+        let forget =
+            format!(r#"DELETE FROM "principal_policy_bundles" WHERE principal_id = '{GROUP_ID}';"#);
+        run_sql(&self.groups.host, &forget);
+    }
+}
+
+/// Only the directory changes, so the policy of the group is not needed.
+#[test]
+fn a_group_is_deleted_without_being_read() {
+    let mut shared = signed_in();
+    shared.forget_the_group();
+    let asked = shared.delete_plainly(GROUP_ID);
+    let change = shared.next_change(asked);
+    let url = format!("/groups/{GROUP_ID}");
+    assert!(change.url.ends_with(&url), "{}", change.url);
+    let directory = &change.body["organizationPolicy"];
+    let answer = json!({
+        "deleted": true, "groupId": GROUP_ID, "organizationId": ORG_ID,
+        "organizationPolicy": receipt(directory),
+    });
+    let Groups { host, state, .. } = &mut shared.groups;
+    let done = deliver_json(host, state, change.id, 200, &answer);
+    let data = &done["lastWorkflowResult"]["data"];
+    assert_eq!(data["outcome"], "committed", "{done}");
+
+    // Asked again, it finds no such group.
+    let asked = shared.delete_plainly(GROUP_ID);
+    let done = shared.finish(asked);
+    assert_eq!(done["data"]["outcome"], "already_so", "{done}");
+}
+
+#[test]
+fn a_group_that_somebody_else_deleted_first_is_gone() {
+    let mut shared = signed_in();
+    let asked = shared.delete_plainly(GROUP_ID);
+    let change = shared.next_change(asked);
+    // The other admin's deletion looks like this one, and so does their device.
+    let elsewhere = signed_in().groups.host;
+    cache_policy(&elsewhere, &change.body["organizationPolicy"]);
+    let newer = policy_of(&elsewhere, ORG_ID);
+    let _ = shared.known_of_deleter.insert(format!("/{ORG_ID}/"), newer);
+    let next = shared.refuse(&change, 409, None);
+    let done = shared.finish(next);
+    assert_eq!(done["data"]["outcome"], "already_so", "{done}");
+}
+
+/// Somebody else has created a group in the meantime.
+#[test]
+fn a_deletion_starts_over_with_the_newer_directory() {
+    let mut elsewhere = signed_in();
+    elsewhere.add_unread_groups(1);
+    let newer = policy_of(&elsewhere.groups.host, ORG_ID);
+    let theirs = newer["currentState"]["stateHash"].clone();
+
+    let mut shared = signed_in();
+    let asked = shared.delete_plainly(GROUP_ID);
+    let first = shared.next_change(asked);
+    let _ = shared.known_of_deleter.insert(format!("/{ORG_ID}/"), newer);
+    let next = shared.refuse(&first, 409, None);
+    let second = shared.next_change(next);
+    assert_ne!(second.id, first.id);
+    assert_eq!(second.url, first.url);
+    let mine = &second.body["organizationPolicy"]["state"];
+    assert_eq!(mine["prevStateHash"], theirs);
+}
+
+/// The server refuses it without a code, such as while a folder is still shared with the
+/// group. Nobody was faster, so it would refuse the next one as well.
+#[test]
+fn a_deletion_is_not_sent_again_if_nobody_was_faster() {
+    let mut shared = signed_in();
+    let asked = shared.delete_plainly(GROUP_ID);
+    let change = shared.next_change(asked);
+    let next = shared.refuse(&change, 409, None);
+    let done = shared.finish(next);
+    assert_eq!(done["data"]["outcome"], "initial_refusal", "{done}");
+}
+
+/// An organization cannot do without them.
+#[test]
+fn admins_and_members_are_not_deleted() {
+    for group_id in [ADMIN_GRP, MEMBER_GRP] {
+        let mut shared = signed_in();
+        let asked = shared.delete_plainly(group_id);
+        let done = shared.finish(asked);
+        assert_eq!(done["ok"], false, "{done}");
+    }
+}
+
+impl SharedFolder {
     /// There are `count` more groups, whose policies this device has not read. The server
     /// says once what they are.
     fn add_unread_groups(&mut self, count: u8) {

@@ -319,6 +319,7 @@ pub(crate) fn encode_pending_writes_proto(
             .into_iter()
             .map(|(id, failed)| (id, encode_failed_try_proto(failed)))
             .collect(),
+        intent_leavers: res.intent_leavers,
     }
 }
 
