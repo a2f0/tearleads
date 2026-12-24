@@ -109,6 +109,8 @@ as the default branch contains the new contract.
   `packages/loro`, `packages/sqlite-instance`, `packages/sqlite-worker`,
   `packages/validators`: lower-level support packages. Apps import these
   packages, never the reverse.
+- `packages/openapi-types`: the OpenAPI type generator and its TypeScript 6. Only
+  the generator script in `packages/validators` imports it.
 - `packages/test-utils`, `packages/bob-and-alice`, and
   `packages/chaos-monkey`: test support only. Production source must not
   depend on them.
