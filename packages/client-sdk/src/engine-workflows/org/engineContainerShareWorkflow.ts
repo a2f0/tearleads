@@ -19,7 +19,7 @@ import { settleSavedGroupChange } from "./engineOrgMutationEnv";
 import { policyJournalScopeOf } from "./engineOrgSigner";
 import { collectEnginePolicySigners } from "./enginePolicyResolution";
 
-interface ShareContainerInput {
+export interface ShareContainerInput {
   readonly accessLevel: "admin" | "read" | "write";
   readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;

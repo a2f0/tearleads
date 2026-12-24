@@ -58,11 +58,7 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   containerInfoSecurityParentKeyEpochRow: "Parent Key Epoch",
   containerInfoSecurityTab: "Security",
   containerInfoShareAction: "Share",
-  containerInfoShareFromOtherDevice:
-    "This device cannot sign for your account: it was removed, or is not enrolled yet. Nothing was shared; share from another device.",
   containerInfoShareGenericFailure: "Failed to share container.",
-  containerInfoShareNeedsPayment:
-    "This organization needs a subscription before it can share more. Nothing was shared; see Billing in Org Manager.",
   containerInfoShareSubjectField: "Share with",
   containerInfoShareSubjectGroupOption: "Group",
   containerInfoShareSubjectUserOption: "User",
@@ -75,10 +71,6 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   containerInfoShareToUserFailure: "Failed to share container with user.",
   containerInfoShareToUserNeedsIdentityLink:
     "This device could not authenticate the recipient. Verify their identity link and try sharing again.",
-  containerInfoShareUnanswered:
-    "No answer came back, so the folder may be shared already. Reload to check, or share it again.",
-  containerInfoShareWaitsForSavedChange:
-    "An earlier change to this organization has no answer yet. Nothing was shared; open Groups in Org Manager to repeat or drop that change.",
   containerInfoSharingAction: "Sharing...",
   containerInfoSharingProgressDescription:
     "Sealing this folder's keys for the recipient and recording the grant.",
