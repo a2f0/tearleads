@@ -37,10 +37,14 @@ identify leads, not elapsed time. The known expensive files are:
   (which replaced the retired TypeScript SDK suites
   `syncRepairLimits.test.ts`, `projectionAuthorityPageBudget.test.ts`, and
   `syncContainerRekeyPrefix.test.ts`).
-- **App**: the `DualPaneProvider.*.test.tsx` files under
-  [`src/shell/pane/tests`](../../../packages/app/src/shell/pane/tests/), led by
-  `sharing`, `groups`, `miniAppWrites`, `currentPrincipalRecovery`, and
-  `attribution`.
+- **App**: `IdentityAutopilot.unfinishedInstall` (90 s) and
+  `IdentityAutopilot.unknownDevice` (60 s) under
+  [`src/identity`](../../../packages/app/src/identity/),
+  `NotesApp.arrivedNote` (69 s) and `NotesApp.blankNote` (48 s) under
+  [`src/mini-apps/notes`](../../../packages/app/src/mini-apps/notes/), and the
+  `DualPaneProvider.*.test.tsx` files under
+  [`src/shell/pane/tests`](../../../packages/app/src/shell/pane/tests/), the
+  slowest of which takes 38 s.
 
 Some of that cost is deliberate:
 
@@ -257,21 +261,25 @@ sum. Refresh after adding or removing slow files, when the shards' times drift
 apart, or before changing a suite's shard count; restore a table you did not
 mean to change, since each refresh moves files between shards.
 
-The app, API, client SDK, and bob-and-alice tables come from three nightly runs
-(50247785758, 50000285547, and 49743067285). Costed by those tables, the
+The app, API, client SDK, and bob-and-alice tables come from three runs on
+`main` (51535272509, 51599222836, and 51588683646), the nightly one among them.
+Four bob-and-alice files changed or were added right after, so their times come
+from the runs of those pull requests: `sharedRotationManyFolders` and
+`trashPurgeLeftovers` from 51603735123, `restoredBackupKeepsReaders` and
+`restoredBackupSendsNoMoves` from 51599608381. Costed by those tables, the
 round-robin and timed cuts give these shard case sums:
 
 | Suite | Round-robin (s) | Timed (s) |
 | --- | --- | --- |
-| app | 355, 289, 276 | 293, 313, 315 |
-| API | 287, 300, 354 | 314, 316, 312 |
-| bob-and-alice | 1032, 842 | 964, 909 |
+| app | 389, 277, 430 | 356, 363, 378 |
+| API | 259, 325, 292 | 288, 295, 294 |
+| bob-and-alice | 1683, 1588 | 1632, 1640 |
 
-The app's middle shard holds only the 13 `DualPaneProvider` files (313 s, the
-slowest 134 s), which run together in two `--no-isolate` workers.
+The 32 `DualPaneProvider` files of the app take 290 s, the slowest 38 s. The cut
+puts 12 of them in the middle shard and 20 in the last one.
 
-The client SDK suite runs whole. Its 94 files sum to 9 s of cases, and in the
-two nightly runs since it shrank (50247785758 and 50000285547) each of its two
+The client SDK suite runs whole. Its 166 files sum to 23 s of cases. When it had
+94 files and 9 s, it was still cut in two, and in two nightly runs each of its two
 shards took 37 to 45 s on a runner, 13 to 22 s of it in the test step, beside
 `Lint` and Web E2E jobs that start with it and take five to eight minutes. A
 second runner only repeated the setup. Its table still starts the slowest files
