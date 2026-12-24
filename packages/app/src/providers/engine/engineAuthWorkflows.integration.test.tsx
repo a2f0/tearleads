@@ -7,6 +7,7 @@ import {
   approveEngineDevicePairing,
   beginEngineTwoFactorSetup,
   cancelEngineDevicePairing,
+  deriveSeedPhraseRootIdentity,
   disableEngineTwoFactor,
   enableEngineTwoFactor,
   finishEngineDevicePairing,
@@ -27,6 +28,7 @@ import {
   startEngineDevicePairing,
   updateEngineDeviceDescriptor,
 } from "@tearleads/client-sdk/engine-workflows";
+import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import {
   createTestTearleads,
   createWorkflowTransportHarness,
@@ -214,6 +216,8 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     organizationId: "org-1",
     userId: "user-1",
   });
+  const seedPhrase = createIdentitySeedPhrase();
+  const rootIdentity = await deriveSeedPhraseRootIdentity(seedPhrase);
   const harness = createWorkflowTransportHarness({
     onWorkflow: (_kind, operation) => {
       switch (operation) {
@@ -254,7 +258,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
             data: {
               deviceId: "dev-rec",
               removedDeviceCount: 2,
-              rootSigningKeyFingerprint: "fp-rec",
+              rootSigningKeyFingerprint: rootIdentity.signingFingerprint,
               status: "recovered",
               userId: "user-1",
             },
@@ -386,20 +390,6 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     });
     await cancelEngineDevicePairing(harness.client, "pair-1");
 
-    const recovered = await recoverEngineWithSeedPhrase(
-      harness.client,
-      tearleads,
-      "word1 word2",
-      { removeOtherDevices: true },
-    );
-    expect(recovered).toEqual({
-      deviceId: "dev-rec",
-      removedDeviceCount: 2,
-      signingFingerprint: "fp-rec",
-      status: "recovered",
-      userId: "user-1",
-    });
-
     const devices = await listEngineDevices(harness.client, tearleads);
     expect(devices).toHaveLength(1);
     expect(devices[0]?.isThisInstall).toBe(true);
@@ -451,6 +441,37 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     const sessions = await listEngineSessions(harness.client);
     expect(sessions.map((s) => s.id)).toEqual(["sess-1"]);
     expect(await revokeEngineSession(harness.client, "sess-1")).toBe(true);
+
+    // The engine recovered another account than the page asked for.
+    const other = await deriveSeedPhraseRootIdentity(
+      createIdentitySeedPhrase(),
+    );
+    const refused = await recoverEngineWithSeedPhrase(
+      harness.client,
+      tearleads,
+      { rootIdentity: other, seedPhrase },
+    );
+    expect(refused.status).toBe("unavailable");
+    expect(tearleads.identity.signingFingerprint).toBe(activeFingerprint);
+    expect(tearleads.session.authToken).toBe("paired-jwt");
+
+    expect(tearleads.identity.signingKeyPair).not.toBeNull();
+    const recovered = await recoverEngineWithSeedPhrase(
+      harness.client,
+      tearleads,
+      { rootIdentity, seedPhrase },
+      { removeOtherDevices: true },
+    );
+    expect(tearleads.identity.rootIdentity).toEqual(rootIdentity);
+    expect(tearleads.identity.signingKeyPair).toBeNull();
+    expect(tearleads.identity.encapsulationKeyPair).toBeNull();
+    expect(recovered).toEqual({
+      deviceId: "dev-rec",
+      removedDeviceCount: 2,
+      signingFingerprint: rootIdentity.signingFingerprint,
+      status: "recovered",
+      userId: "user-1",
+    });
   } finally {
     await harness.client.close();
     tearleads.dispose();
