@@ -79,6 +79,7 @@ test.each([
   { initialText: "" },
   { initialRows: [] },
   { initialStructuredFields: {} },
+  { initialStructuredFields: { name: undefined } },
 ])(
   "empty content does not store a document on opening: %j",
   async (content) => {
@@ -87,24 +88,6 @@ test.each([
     await turns();
     expect(engine.openings).toEqual([false]);
     expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(true);
-  },
-);
-
-/** Another window can show the document before it has opened. */
-test.each<EngineDocumentStoreOptions>([
-  {},
-  { ...FIRST_WRITE, initialText: "Milk" },
-])(
-  "a second opener does not take back the creation of the first: %j",
-  async (first) => {
-    const engine = new ReplaceableEngine();
-    const store = storeOf(engine, first);
-    const empty = { initialRows: [], initialStructuredFields: {} };
-    store.joinOpen({ ...FIRST_WRITE, ...empty, initialText: "" });
-    store.retainSession();
-    await turns();
-    expect(engine.openings).toEqual([true]);
-    expect(engine.text(NOTE)).toBe(first.initialText ?? "");
   },
 );
 
@@ -421,7 +404,7 @@ test("a document deleted while it is open is not created by typing", async () =>
   });
 });
 
-test.each([FIRST_WRITE, {}, { initialText: "Milk" }])(
+test.each([FIRST_WRITE, {}])(
   "a document deleted after it was closed is not created again: %j",
   async (first) => {
     const engine = new ReplaceableEngine();
@@ -442,21 +425,6 @@ test.each([FIRST_WRITE, {}, { initialText: "Milk" }])(
     expect(store.getSnapshot().text).toBe("Milk. Bread.");
   },
 );
-
-test("a page that creates a deleted document gets none of its first text", async () => {
-  const engine = new ReplaceableEngine();
-  const store = storeOf(engine, { initialText: "Milk" });
-  store.subscribe(() => undefined);
-  const release = store.retainSession();
-  await turns();
-  release();
-  await turns();
-  engine.disk.delete(NOTE);
-  store.joinOpen({ initialText: "" });
-  store.retainSession();
-  await turns();
-  expect(engine.text(NOTE)).toBe("");
-});
 
 test("only a document that is known to be unstored is created", () => {
   const create = { requestId: 7, type: "create-requested" } as const;

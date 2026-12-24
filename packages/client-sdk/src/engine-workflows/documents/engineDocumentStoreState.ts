@@ -124,41 +124,23 @@ export function unsavedInputOf(
   };
 }
 
-type InitialContent = Pick<
-  EngineDocumentStoreOptions,
-  "initialRows" | "initialStructuredFields" | "initialText"
->;
-
-/** What an opener brings along for a new document. Empty parts are left out. */
-export function initialContentOf(options: InitialContent): InitialContent {
-  const { initialRows, initialStructuredFields, initialText } = options;
-  return {
-    ...(initialRows?.length ? { initialRows } : {}),
-    ...(Object.keys(initialStructuredFields ?? {}).length > 0
-      ? { initialStructuredFields }
-      : {}),
-    ...(initialText ? { initialText } : {}),
-  };
-}
-
-/**
- * Drops what earlier openers brought along. That is done once the document was
- * open, and must not bring back one that was deleted since.
- */
-export function dropInitialContent(config: EngineDocumentSessionConfig): void {
-  config.creation = "on-first-write";
-  config.initialRows = undefined;
-  config.initialStructuredFields = undefined;
-  config.initialText = "";
-}
-
 export function creationOf(
-  options: InitialContent &
-    Pick<EngineDocumentStoreOptions, "createIfMissing" | "createOnFirstWrite">,
+  options: Pick<
+    EngineDocumentStoreOptions,
+    | "createIfMissing"
+    | "createOnFirstWrite"
+    | "initialRows"
+    | "initialStructuredFields"
+    | "initialText"
+  >,
 ): EngineDocumentSessionConfig["creation"] {
   if (options.createIfMissing === false) return "never";
-  const isBlank = Object.keys(initialContentOf(options)).length === 0;
-  return options.createOnFirstWrite && isBlank
+  const fields = Object.values(options.initialStructuredFields ?? {});
+  const hasContent =
+    Boolean(options.initialText) ||
+    (options.initialRows ?? []).length > 0 ||
+    fields.some((value) => value !== undefined);
+  return options.createOnFirstWrite && !hasContent
     ? "on-first-write"
     : "on-opening";
 }
