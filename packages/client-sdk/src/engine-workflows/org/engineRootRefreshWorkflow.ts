@@ -32,6 +32,7 @@ export async function runEngineRefreshRootLane(
     // the connection is open, the engine lists the roots by itself. If that comes
     // while this refresh runs, they are listed twice.
     await readEngineSyncStatus(client);
+    if (signal?.aborted) return false;
     const begun = await client.dispatch({
       method: "syncRefreshRootLane",
       options: refresh,
@@ -47,10 +48,12 @@ export async function runEngineRefreshRootLane(
       generationOf(status) > before || status.rootRefreshInProgress !== true;
     const watch = watchForStatus(client, hasEnded, timeoutMs, signal);
     try {
-      // It may have ended before the watch began.
-      const now = await readEngineSyncStatus(client);
-      if (now === null) return false;
-      watch.see(now);
+      // It may have ended before the watch began. An answer that takes too long
+      // must not hold up the caller.
+      void readEngineSyncStatus(client).then(
+        (now) => (now ? watch.see(now) : watch.giveUp()),
+        watch.giveUp,
+      );
       const ended = await watch.promise;
       return ended !== "gave-up" && generationOf(ended) > before;
     } finally {

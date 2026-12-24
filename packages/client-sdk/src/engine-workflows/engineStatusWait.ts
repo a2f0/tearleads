@@ -9,7 +9,8 @@ export async function readEngineSyncStatus(
 
 /**
  * Watches for the first status that `isWanted`, until `waitMs` has passed or
- * `signal` aborts. `see` adds a status that the caller read itself.
+ * `signal` aborts. `see` adds a status that the caller read itself, and `giveUp`
+ * ends the wait.
  */
 export function watchForStatus(
   client: EngineClient,
@@ -27,6 +28,7 @@ export function watchForStatus(
   if (signal?.aborted) giveUp();
   signal?.addEventListener("abort", giveUp, { once: true });
   return {
+    giveUp,
     promise: first.promise,
     see,
     stop: () => {

@@ -5,14 +5,21 @@ import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import { makeBaseSyncStatus } from "../../../test/helpers/engineIntegrationHarness";
 
 /** An engine that has confirmed the listing of the roots five times. */
-function fakeEngine(onRefresh: (engine: FakeEngine) => void) {
+function fakeEngine(
+  onRefresh: (engine: FakeEngine) => void,
+  onRead: (engine: FakeEngine) => Promise<void> | void = () => undefined,
+) {
   const listeners = new Set<(status: EngineWasmSyncStatus) => void>();
   let current = listed(5, false);
   const engine = {
     client: {
       dispatch: async ({ method }: EngineClientCommand) => {
-        if (method === "syncRefreshRootLane") onRefresh(engine);
-        else expect(method).toBe("syncStatus");
+        if (method === "syncRefreshRootLane") {
+          onRefresh(engine);
+        } else {
+          expect(method).toBe("syncStatus");
+          await onRead(engine);
+        }
         return { kind: "syncStatus", status: current };
       },
       onSyncStatus: (listener: (status: EngineWasmSyncStatus) => void) => {
@@ -102,6 +109,33 @@ test("a refresh that does not begin, or is given up, confirms nothing", async ()
   expect(await runEngineRefreshRootLane(client, { timeoutMs: 5 })).toBe(false);
   const signal = AbortSignal.timeout(5);
   expect(await runEngineRefreshRootLane(client, { signal })).toBe(false);
+  expect(listeners.size).toBe(0);
+});
+
+test("a caller who gives up before the refresh begins starts none", async () => {
+  const caller = new AbortController();
+  let hasBegun = false;
+  const { client } = fakeEngine(
+    () => {
+      hasBegun = true;
+    },
+    () => caller.abort(),
+  );
+  const { signal } = caller;
+  expect(await runEngineRefreshRootLane(client, { signal })).toBe(false);
+  expect(hasBegun).toBe(false);
+});
+
+test("a status that never arrives holds nobody up", async () => {
+  let hasBegun = false;
+  const { client, listeners } = fakeEngine(
+    ({ say }) => {
+      hasBegun = true;
+      say(5, true);
+    },
+    () => (hasBegun ? new Promise<void>(() => undefined) : undefined),
+  );
+  expect(await runEngineRefreshRootLane(client, { timeoutMs: 5 })).toBe(false);
   expect(listeners.size).toBe(0);
 });
 
