@@ -137,8 +137,8 @@ export function creationOf(
   if (options.createIfMissing === false) return "never";
   const hasContent =
     Boolean(options.initialText) ||
-    options.initialRows !== undefined ||
-    options.initialStructuredFields !== undefined;
+    (options.initialRows ?? []).length > 0 ||
+    Object.keys(options.initialStructuredFields ?? {}).length > 0;
   return options.createOnFirstWrite && !hasContent
     ? "on-first-write"
     : "on-opening";

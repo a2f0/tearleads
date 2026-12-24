@@ -45,7 +45,8 @@ export function applyJoiningOpenOptions(
   if (next.containerId !== undefined) config.containerId = next.containerId;
   if (next.documentId !== undefined) config.documentId = next.documentId;
   if (next.createIfMissing === false) return;
-  config.creation = creationOf(next);
+  // The first opener may want it created now, or have content for it.
+  if (config.creation !== "on-opening") config.creation = creationOf(next);
   if (next.initialDocumentKind !== undefined) {
     config.initialDocumentKind = next.initialDocumentKind;
   }

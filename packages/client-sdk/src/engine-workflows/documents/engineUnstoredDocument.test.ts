@@ -75,21 +75,63 @@ test.each([
   expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(false);
 });
 
-test("a file that cannot be read leaves a blank document unstored", async () => {
-  const { engine, store } = await openBlank();
-  const broken = new Blob(["x"]);
-  broken.arrayBuffer = () => Promise.reject(new Error("unreadable"));
-  broken.slice = () => broken;
-  broken.stream = () => {
-    throw new Error("unreadable");
-  };
-  const file = { bytes: broken, mimeType: "text/plain", name: "a.txt" };
-  await expect(store.attachFiles([file])).rejects.toThrow("unreadable");
-  await turns();
-  expect(engine.disk.size).toBe(0);
-  expect(engine.openings).toEqual([false]);
-  expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(true);
-});
+test.each([
+  { initialText: "" },
+  { initialRows: [] },
+  { initialStructuredFields: {} },
+])(
+  "empty content does not store a document on opening: %j",
+  async (content) => {
+    const engine = new ReplaceableEngine();
+    storeOf(engine, { ...FIRST_WRITE, ...content }).retainSession();
+    await turns();
+    expect(engine.openings).toEqual([false]);
+    expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(true);
+  },
+);
+
+/** Another window can show the document before it has opened. */
+test.each<EngineDocumentStoreOptions>([
+  {},
+  { ...FIRST_WRITE, initialText: "Milk" },
+])(
+  "a second opener does not take back the creation of the first: %j",
+  async (first) => {
+    const engine = new ReplaceableEngine();
+    storeOf(engine, first);
+    storeOf(engine).retainSession();
+    await turns();
+    expect(engine.openings).toEqual([true]);
+    expect(engine.text(NOTE)).toBe(first.initialText ?? "");
+  },
+);
+
+test.each(["attach", "replace"] as const)(
+  "a file that cannot be read leaves a blank document unstored: %s",
+  async (change) => {
+    const { engine, store } = await openBlank();
+    const broken = new Blob(["x"]);
+    broken.arrayBuffer = () => Promise.reject(new Error("unreadable"));
+    broken.slice = () => broken;
+    broken.stream = () => {
+      throw new Error("unreadable");
+    };
+    const file = { bytes: broken, mimeType: "text/plain", name: "a.txt" };
+    const reported = () => readEngineUnstoredDocuments(engine.client);
+    const write =
+      change === "attach"
+        ? store.attachFiles([file])
+        : store.replaceAttachment("slot-1", file);
+    // It is neither blank nor stored in the meantime.
+    expect(reported()).toMatchObject([{ localId: NOTE }]);
+    await expect(write).rejects.toThrow("unreadable");
+    await turns();
+    expect(reported()).toEqual([]);
+    expect(engine.disk.size).toBe(0);
+    expect(engine.openings).toEqual([false]);
+    expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(true);
+  },
+);
 
 test("the first key stores the document with its text in one request", async () => {
   const { engine, store } = await openBlank();

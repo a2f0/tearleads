@@ -163,8 +163,13 @@ function createWriteQueue(
   state: EngineDocumentStoreState,
   lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
 ): <T>(work: () => Promise<T>) => Promise<T> {
+  const count = (change: 1 | -1) => {
+    state.queuedWriteCount += change;
+    // One that is not stored is reported while something is written into it.
+    if (state.engineSession === null) refreshEngineUnsavedDocuments(client);
+  };
   return (work) => {
-    state.queuedWriteCount += 1;
+    count(1);
     let slow = 0;
     const slowTimer = setTimeout(() => {
       slow = 1;
@@ -177,7 +182,7 @@ function createWriteQueue(
       () => undefined,
     );
     return run.finally(() => {
-      state.queuedWriteCount = Math.max(0, state.queuedWriteCount - 1);
+      count(-1);
       clearTimeout(slowTimer);
       state.slowWriteCount -= slow;
       if (slow > 0) refreshEngineUnsavedDocuments(client);
