@@ -212,7 +212,7 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
 #[test]
 fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
     type Edit = fn(&mut RemoteGroupCommit);
-    let edits: [(RemoteOrgWorkflowOperation, Edit); 17] = [
+    let edits: [(RemoteOrgWorkflowOperation, Edit); 16] = [
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.scope = None),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.author = None),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
