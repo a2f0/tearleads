@@ -361,7 +361,7 @@
   border-bottom: var(--border);
 }
 
-.note-attachment-preview-panel--pdf {
+.note-attachment-preview-panel--fill {
   height: min(90dvh, 48rem);
 }
 
@@ -401,21 +401,20 @@
   background: color-mix(in srgb, currentColor 5%, transparent);
 }
 
-.note-attachment-preview-stage--pdf {
+.note-attachment-preview-stage--fill {
   align-items: stretch;
   min-height: 0;
   padding: 0;
   overflow: hidden;
 }
 
-.note-attachment-preview-stage--pdf .file-document-preview {
+.note-attachment-preview-stage--fill .file-document-preview {
   min-height: 0;
 }
 
-.note-attachment-preview-image {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+/* An audio player spans the stage, centered at the height of its controls. */
+.note-attachment-preview-stage > .file-document-preview--inline {
+  flex: 1 1 auto;
 }
 
 .note-attachment-preview-placeholder {

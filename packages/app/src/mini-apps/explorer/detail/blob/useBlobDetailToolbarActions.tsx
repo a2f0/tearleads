@@ -5,7 +5,7 @@ import {
   ArrowsOutIcon,
   DownloadSimpleIcon,
 } from "../../../../components/icons/themedIcons";
-import { getMediaPreviewKind } from "../../../../document-types/shared/MediaPreview";
+import { getFilePreviewKind } from "../../../../document-types/shared/filePreviewKind";
 import type { BlobPreviewState } from "../../../shared/blob-pick/blob-list/blobPreview";
 import { EXPLORER_LABELS } from "../../labels";
 
@@ -44,7 +44,7 @@ export function useBlobDetailToolbarActions(params: {
   }, [blob]);
   const previewUrl =
     params.preview.status === "ready" ? params.preview.url : null;
-  const isImage = getMediaPreviewKind(blob?.mimeType) === "image";
+  const isImage = getFilePreviewKind(blob?.mimeType) === "image";
   const [openedUrl, setOpenedUrl] = useState<string | null>(null);
   // The viewer is tied to the exact URL it was opened with. Selecting another
   // blob (or reloading this one's preview) revokes that object URL, and matching

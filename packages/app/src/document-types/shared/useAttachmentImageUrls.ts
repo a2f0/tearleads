@@ -7,6 +7,7 @@ import {
   requestPreviewRead,
   subscribePreviewReadHealth,
 } from "./attachmentPreviewReads";
+import { getFilePreviewKind } from "./filePreviewKind";
 
 type AttachmentStorageKeyBySlotId = Readonly<Record<string, string>>;
 type AttachmentImageUrlBySlotId = Readonly<Record<string, string>>;
@@ -21,16 +22,15 @@ function previewTargets(
 ): Map<string, { mimeType: string; storageKey: string }> {
   const targets = new Map<string, { mimeType: string; storageKey: string }>();
   for (const attachment of attachments) {
-    const storageKey = storageKeyBySlotId[attachment.slotId];
+    const { mimeType, slotId } = attachment;
+    const storageKey = storageKeyBySlotId[slotId];
     if (
       storageKey &&
-      attachment.mimeType?.startsWith("image/") &&
+      mimeType &&
+      getFilePreviewKind(mimeType) === "image" &&
       isAutomaticBlobPreviewAllowed(attachment)
     )
-      targets.set(attachment.slotId, {
-        mimeType: attachment.mimeType,
-        storageKey,
-      });
+      targets.set(slotId, { mimeType, storageKey });
   }
   return targets;
 }

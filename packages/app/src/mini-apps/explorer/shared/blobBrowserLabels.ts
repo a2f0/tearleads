@@ -37,7 +37,6 @@ export const EXPLORER_BLOB_BROWSER_LABELS = {
   blobBrowserStorageKeyRow: "Storage Key",
   blobBrowserSyncHeading: "Sync Status",
   blobBrowserSyncIdle: "No active sync work.",
-  blobBrowserTextTruncated: "Preview truncated.",
   blobBrowserUpdatedColumn: "Updated",
   blobBrowserUpdatedRow: "Updated",
   blobPickCancelAction: "Cancel",

@@ -12,10 +12,12 @@ import {
   MiniAppInfoRow,
   MiniAppInfoTable,
 } from "../../../../components/mini-app/MiniAppTable";
+import { getFilePreviewKind } from "../../../../document-types/shared/filePreviewKind";
 import {
-  getMediaPreviewKind,
   MediaPreview,
+  type MediaPreviewKind,
 } from "../../../../document-types/shared/MediaPreview";
+import { TextPreview } from "../../../../document-types/shared/TextPreview";
 import { formatByteLength } from "../../../../utils/formatByteLength";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import {
@@ -96,7 +98,7 @@ function BlobMetadataSection(params: {
 
 function BlobMediaPreview(params: {
   blob: BlobInfo;
-  kind: NonNullable<ReturnType<typeof getMediaPreviewKind>>;
+  kind: MediaPreviewKind;
   onOpenImage: (() => void) | null;
   url: string;
 }) {
@@ -130,6 +132,75 @@ function BlobMediaPreview(params: {
   );
 }
 
+function BlobPdfPreview(params: {
+  blob: BlobInfo;
+  bytes: Uint8Array<ArrayBuffer>;
+}) {
+  // The window toolbar's Open already hands the PDF to a full-size viewer, so
+  // the inline viewer carries no open-externally control of its own.
+  return (
+    <div className="explorer-blob-preview-pdf">
+      <Suspense
+        fallback={
+          <MiniAppStatus>{EXPLORER_LABELS.blobBrowserLoading}</MiniAppStatus>
+        }
+      >
+        <PdfInlineViewer
+          bytes={params.bytes}
+          fileName={getBlobDisplayName(params.blob)}
+          onOpenExternal={null}
+        />
+      </Suspense>
+    </div>
+  );
+}
+
+function BlobReadyPreview(params: {
+  blob: BlobInfo;
+  onOpenImage: (() => void) | null;
+  preview: Extract<BlobPreviewState, { status: "ready" }>;
+}) {
+  const { blob, onOpenImage, preview } = params;
+  const { pdfBytes, text, truncated, url } = preview;
+  // A type without a preview, or a blob too large to read for one.
+  const noPreview = (
+    <MiniAppStatus>{EXPLORER_LABELS.blobBrowserNoPreview}</MiniAppStatus>
+  );
+  const kind = getFilePreviewKind(blob.mimeType);
+
+  switch (kind) {
+    case "audio":
+    case "image":
+    case "video":
+      return url === null ? (
+        noPreview
+      ) : (
+        <BlobMediaPreview
+          blob={blob}
+          kind={kind}
+          onOpenImage={onOpenImage}
+          url={url}
+        />
+      );
+    case "pdf":
+      return pdfBytes === null ? (
+        noPreview
+      ) : (
+        <BlobPdfPreview blob={blob} bytes={pdfBytes} />
+      );
+    case "text":
+      return text === null ? (
+        noPreview
+      ) : (
+        <TextPreview content={{ text, truncated }} />
+      );
+    case null:
+      return noPreview;
+    default:
+      return assertNever(kind);
+  }
+}
+
 function BlobPreviewContent(params: {
   blob: BlobInfo;
   onOpenImage: (() => void) | null;
@@ -159,52 +230,13 @@ function BlobPreviewContent(params: {
     );
   }
 
-  if (preview.pdfBytes) {
-    // The window toolbar's Open already hands the PDF to a full-size viewer, so
-    // the inline viewer carries no open-externally control of its own.
-    return (
-      <div className="explorer-blob-preview-pdf">
-        <Suspense
-          fallback={
-            <MiniAppStatus>{EXPLORER_LABELS.blobBrowserLoading}</MiniAppStatus>
-          }
-        >
-          <PdfInlineViewer
-            bytes={preview.pdfBytes}
-            fileName={getBlobDisplayName(blob)}
-            onOpenExternal={null}
-          />
-        </Suspense>
-      </div>
-    );
-  }
+  return (
+    <BlobReadyPreview blob={blob} onOpenImage={onOpenImage} preview={preview} />
+  );
+}
 
-  const mediaKind = getMediaPreviewKind(blob.mimeType);
-  if (preview.url && mediaKind) {
-    return (
-      <BlobMediaPreview
-        blob={blob}
-        kind={mediaKind}
-        onOpenImage={onOpenImage}
-        url={preview.url}
-      />
-    );
-  }
-
-  if (preview.text !== null) {
-    return (
-      <>
-        <pre className="explorer-blob-preview-text">{preview.text}</pre>
-        {preview.truncated ? (
-          <MiniAppStatus>
-            {EXPLORER_LABELS.blobBrowserTextTruncated}
-          </MiniAppStatus>
-        ) : null}
-      </>
-    );
-  }
-
-  return <MiniAppStatus>{EXPLORER_LABELS.blobBrowserNoPreview}</MiniAppStatus>;
+function assertNever(value: never): never {
+  throw new Error(`Unhandled file preview kind: ${JSON.stringify(value)}`);
 }
 
 function BlobPreviewSection(params: {
