@@ -113,7 +113,9 @@ restate the table locally with `unsafe_code = "deny"`:
     live step-driven `DocumentSync` & `AttachmentSync` verification, and
     container/auth/org/root remote workflows) on `pkg/engine/` and
     `TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES` (default `2475000` bytes, adding
-    `dev-services`) on `pkg/engine-dev/` after `wasm-opt -Oz --converge`.
+    `dev-services`) on `pkg/engine-dev/` after `wasm-opt -Oz --converge` and two
+    rounds of `--flatten --rereloop`, which build the control flow of each
+    function again from its basic blocks.
     Both WASM builds pass `--low-memory-unused`, which is safe only while the
     linker puts the stack at the bottom of memory;
     [wasmMemoryLayout.ts](../../packages/core/scripts/wasmMemoryLayout.ts) stops
