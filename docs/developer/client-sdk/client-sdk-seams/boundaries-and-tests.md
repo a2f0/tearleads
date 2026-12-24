@@ -29,56 +29,6 @@ shrinks.
   baseline entry to land new code.
 - When you move a file the baseline names, rename its entries.
 
-### Table ownership
-
-Each SQLite table belongs to one subsystem, checked by
-[`scripts/architecture/subsystemTables.ts`](../../../../scripts/architecture/subsystemTables.ts)
-and
-[`scripts/architecture/subsystemTableCatalog.ts`](../../../../scripts/architecture/subsystemTableCatalog.ts).
-Only the owner writes a table. Others read only the tables the owner lists in
-`readableTables`, the way a surface exposes files; Document Store, for example,
-exposes the document tables Container Contents' read model joins on. Anything
-else goes through the owner's surface.
-
-`bun run lint:architecture` type-checks each package that declares tables and
-resolves every reference with the compiler's own symbols, so imports, re-exports
-(cycles included), aliases, scopes, destructuring, `import()`, and object
-properties resolve as they do at runtime. A re-export is not itself a use: each
-table is checked where it is read or written. A file reaches a table by:
-
-- naming it, directly or through any of those;
-- reading it off a schema module namespace or schema catalog (the canonical
-  87-table client SQLite catalog now lives in Rust under
-  [`tearleads-client/src/schema/mod.rs`](../../../../packages/core/crates/tearleads-client/src/schema/mod.rs)),
-  or Drizzle's `db.query`, including an alias or a destructured key of
-  `db.query`;
-- naming it in raw SQL in a string or template.
-
-`db.query` serves each table under its export name, as a schema module
-namespace keys it, and under every key of an exported schema object or of
-whatever reaches `drizzle`'s `schema` option. A key two schemas share reads
-every table either serves under it.
-
-A column reference, destructured columns, `.from(...)`, a join, `typeof`,
-`db.query`, and SQL `FROM`/`JOIN` read a table; `insert`, `update`, `delete`,
-and SQL `INSERT`, `UPDATE`, and `DELETE` write it. Any other use, such as
-passing the table to a helper or listing it for a loop, counts as a write, so an
-indirect write cannot pass as a read. A schema value used where its tables
-cannot be told apart, such as `Object.values(clientSQLiteSchema)`, a spread, or
-a computed index or destructuring key, counts as writing every table it holds;
-`db.query` passed along that way counts as reading every table it serves, or
-every table when its type is `any` or `unknown`. Schema modules are exempt, and
-so is the schema SQLite Runtime passes to `drizzle`, whose `db.query` reads are
-checked where they happen. Raw SQL in the
-[local schema step registry](../../../../packages/core/crates/tearleads-client/src/schema/migrations_registry.rs)
-names no table use: a step is written against a table's shape before it, not
-the current definition, and may backfill any table. Its Drizzle references are
-still checked. The surface check sees none of this: schema imports
-land in SQLite Runtime, which declares no surface, and raw SQL imports nothing.
-Tolerated uses are listed by table in
-[`scripts/architecture/subsystemTableBaseline.json`](../../../../scripts/architecture/subsystemTableBaseline.json),
-which only shrinks like the surface baseline.
-
 ## Subsystem layers
 
 [`scripts/architecture/clientSdkLayers.ts`](../../../../scripts/architecture/clientSdkLayers.ts)

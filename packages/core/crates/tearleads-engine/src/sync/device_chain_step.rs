@@ -170,11 +170,7 @@ impl DeviceChainSyncStep {
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<ChainSyncProgress, SyncError> {
         let incoming = incoming.map(decode_step_json_response);
-        if let Some(Err(SyncError::HttpStatus { status: 404, .. })) = incoming
-            && let Some((prep, pager)) = &self.pages
-            && pager.is_at_first_page()
-        {
-            refuse_no_chain(prep)?;
+        if self.has_no_chain(incoming.as_ref())? {
             return Ok(ChainSyncProgress::NoChain);
         }
         let (prep, pages) = match self.fetch(deps.storage, deps.env.api_origin, incoming)? {
@@ -202,6 +198,19 @@ impl DeviceChainSyncStep {
         deps.exec
             .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?;
         Ok(ChainSyncProgress::Synced(Box::new(synced)))
+    }
+
+    /// Whether the server says that it has no chain for the user. That is refused if this
+    /// device has verified one.
+    fn has_no_chain(&self, incoming: Option<&Result<Value, SyncError>>) -> Result<bool, SyncError> {
+        if let Some(Err(SyncError::HttpStatus { status: 404, .. })) = incoming
+            && let Some((prep, pager)) = &self.pages
+            && pager.is_at_first_page()
+        {
+            refuse_no_chain(prep)?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Reads the pages, again if the checkpoint they must extend moved meanwhile.
@@ -266,6 +275,7 @@ impl VerifiedReadStep for DeviceChainSyncStep {
         now_iso: &str,
         incoming: Option<Result<Value, SyncError>>,
     ) -> Result<VerifiedReadProgress<Self::Output>, SyncError> {
+        let _ = self.has_no_chain(incoming.as_ref())?;
         match self.fetch(storage, api_origin, incoming)? {
             VerifiedReadProgress::Get(path) => Ok(VerifiedReadProgress::Get(path)),
             VerifiedReadProgress::Done((prep, pages)) => self
