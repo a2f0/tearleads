@@ -11,7 +11,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
-use crate::commands_remote_containers::merge_group_policies;
+use crate::commands_remote_containers::{merge_group_policies, merge_signer_public_keys};
 use crate::commands_remote_org_groups_parse::GroupCommitSpec;
 use crate::commands_remote_org_remat::{
     RewritePlan, persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
@@ -47,7 +47,8 @@ pub(super) fn submit_with_containers<H: EngineHostCallbacks>(
 ) -> Result<Submission, SyncError> {
     let group_policies =
         merge_group_policies(&containers.group_policies, Some(exec.group_policies()));
-    let mut signers = exec.signer_public_keys().clone();
+    let mut signers =
+        merge_signer_public_keys(&spec.signer_public_keys, Some(exec.signer_public_keys()));
     let mut warmed_chains = Vec::new();
     let inputs = RematMutationInputs {
         author: spec.author.loaded()?,

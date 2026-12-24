@@ -3,6 +3,7 @@
 
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
+use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_proto::engine::v1::{
     RemoteGroupCommit, RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest,
@@ -77,5 +78,6 @@ pub(crate) fn decode_group_commit(
         chosen_group_name: opt_string(commit.chosen_group_name.as_deref(), "chosenGroupName")?,
         author,
         caller_keys: CallerUnwrapKeys::default(),
+        signer_public_keys: WriterKeyMap::default(),
     })))
 }

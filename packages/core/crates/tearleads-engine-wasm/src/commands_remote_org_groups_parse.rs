@@ -8,6 +8,7 @@ use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
 #[cfg(test)]
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::admin::policy_mutations::PrincipalSigner;
+use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
@@ -60,8 +61,10 @@ pub(crate) struct GroupCommitSpec {
     /// The name by which the user chose the group, if the change is about one that they saw.
     pub(crate) chosen_group_name: Option<String>,
     pub(crate) author: SyncAuthorInputCore,
-    /// The keys of the enrolled device that signs, beside those of the session.
+    /// The user's keys that the enrolled device holds which signs, and its own key. The
+    /// session has the others.
     pub(crate) caller_keys: CallerUnwrapKeys,
+    pub(crate) signer_public_keys: WriterKeyMap,
 }
 
 #[cfg(test)]
@@ -138,5 +141,6 @@ pub(crate) fn parse_group_commit_spec(
         chosen_group_name: opt_str(params, "chosenGroupName")?.map(str::to_owned),
         author: crate::commands_sync_creds::parse_author_input_json(params)?,
         caller_keys: CallerUnwrapKeys::default(),
+        signer_public_keys: WriterKeyMap::default(),
     })))
 }

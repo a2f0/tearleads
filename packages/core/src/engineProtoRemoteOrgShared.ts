@@ -128,7 +128,5 @@ export function encodeGroupCommit(
       ? { readModelCursor: input.readModelCursor }
       : {}),
     scope: encodePolicyJournalScope(input.scope),
-    signerPublicKeys,
-    userTargets,
   };
 }

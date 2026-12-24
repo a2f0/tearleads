@@ -121,10 +121,9 @@ message RemotePolicyHistorySigner {
   optional string signing_key_fingerprint = 3 [(tearleads.core.v1.require_well_formed) = true];
 }
 
-// One change to an organization group, named by what the user asked for. The
-// engine reads the current policies from its verified cache, then authors and
-// signs every policy and container mutation the change takes.
-// One change to a group. The engine reads the policies and the keys of the people itself.
+// One change to an organization group, named by what the user asked for. The engine reads
+// the policies and the keys of the people itself, then authors and signs every policy and
+// container mutation the change takes.
 message RemoteGroupCommit {
   reserved 4, 6 to 9, 11, 15;
   reserved "organization_state_hash", "caller_keys", "user_targets", "signer_public_keys";
