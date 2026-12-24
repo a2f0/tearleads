@@ -12,18 +12,23 @@ import { ORG_MANAGER_LABELS } from "../labels";
  */
 export function UnmadeGroupChanges(props: { readonly organizationId: string }) {
   const { changes, dismiss } = useUnmadeGroupChanges(props.organizationId);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{
+    readonly noticeId: string;
+    readonly reason: string;
+  } | null>(null);
   if (changes.length === 0) return null;
+  // The notice may be gone since, or belong to an organization that is no longer open.
+  const isFailureShown = changes.some(({ id }) => id === failure?.noticeId);
   const dismissChange = async (noticeId: string) => {
-    setError(null);
+    setFailure(null);
     try {
       await dismiss(noticeId);
     } catch (cause) {
-      setError(
+      const reason =
         cause instanceof Error
           ? cause.message
-          : ORG_MANAGER_LABELS.unmadeGroupChangeKept,
-      );
+          : ORG_MANAGER_LABELS.unmadeGroupChangeKept;
+      setFailure({ noticeId, reason });
     }
   };
   return (
@@ -31,14 +36,18 @@ export function UnmadeGroupChanges(props: { readonly organizationId: string }) {
       {changes.map((change) => (
         <MiniAppNoticeBanner
           description={change.message}
-          dismissLabel={`Dismiss: ${change.message}`}
+          dismissLabel={ORG_MANAGER_LABELS.unmadeGroupChangeDismiss(
+            change.message,
+          )}
           key={change.id}
           onDismiss={() => void dismissChange(change.id)}
           title={ORG_MANAGER_LABELS.unmadeGroupChange}
           tone="warning"
         />
       ))}
-      {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
+      {isFailureShown && (
+        <MiniAppStatus tone="error">{failure?.reason}</MiniAppStatus>
+      )}
     </section>
   );
 }

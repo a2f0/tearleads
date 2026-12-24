@@ -76,7 +76,19 @@ function open(
   };
   const view = render(<OrgManagerFeedback model={MODEL} />);
   act(show);
-  return view;
+  return {
+    ...view,
+    /** The engine has these notices from now on. */
+    replace(next: ReadonlyArray<ReturnType<typeof notice>>) {
+      held = next;
+      act(show);
+    },
+    openOrganization(organizationId: string) {
+      view.rerender(
+        <OrgManagerFeedback model={{ ...MODEL, organizationId }} />,
+      );
+    },
+  };
 }
 
 test("a change of a group that was not made is shown until it is dismissed", async () => {
@@ -100,6 +112,30 @@ test("a notice that cannot be dismissed stays, and Org Manager says why", async 
   works = true;
   fireEvent.click(dismiss);
   await waitFor(() => expect(view.container.textContent).toBe(""));
+});
+
+test("why a notice was not dismissed is not said of another one", async () => {
+  const removal = notice({ id: "removal", message: NOT_REMOVED });
+  const adding = "Adding Carol to Editors was not done.";
+  const elsewhere = notice({
+    id: "adding",
+    message: adding,
+    organizationId: "org-2",
+  });
+  const view = open([removal, elsewhere], () => false);
+  const why = "The database is locked.";
+  fireEvent.click(await view.findByLabelText(`Dismiss: ${NOT_REMOVED}`));
+  await view.findByText(why);
+
+  view.openOrganization("org-2");
+  await view.findByText(adding);
+  expect(view.queryByText(why)).toBeNull();
+
+  // Explorer has dismissed the notice, and another change was not made.
+  view.openOrganization("org-1");
+  view.replace([notice({ id: "later", message: adding })]);
+  await view.findByText(adding);
+  expect(view.queryByText(why)).toBeNull();
 });
 
 test("notices of another organization or about folders are not shown", async () => {
