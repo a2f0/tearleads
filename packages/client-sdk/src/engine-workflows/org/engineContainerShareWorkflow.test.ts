@@ -82,8 +82,23 @@ describe("runEngineShareContainerWithGroup", () => {
     expect(engine.operations()).toEqual(["setGrant", "syncReadModel"]);
   });
 
+  test("reads the organization again if the same share had landed without an answer", async () => {
+    const engine = createGroupShareEngine(
+      [{ data: { outcome: "already_so" } }],
+      { savedChange: "recovered" },
+    );
+    expect(await share(engine.client)).toBe(true);
+    expect(engine.operations()).toEqual([
+      "policyJournalRecover",
+      "setGrant",
+      "syncReadModel",
+    ]);
+  });
+
   test("shares nothing while an earlier change cannot be settled", async () => {
-    const engine = createGroupShareEngine([COMMITTED], { savedChange: true });
+    const engine = createGroupShareEngine([COMMITTED], {
+      savedChange: "unanswered",
+    });
     await expect(share(engine.client)).rejects.toBeInstanceOf(
       PendingPrincipalMutationError,
     );

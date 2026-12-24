@@ -75,7 +75,7 @@ export async function findOrSyncOrgReadModel(
 /**
  * Finds out what became of the change that is saved under `scope`, so that the next one
  * can be made: the same request goes out again, and the organization's signed history
- * settles it if the server refuses it.
+ * settles it if the server refuses it. Returns whether there was one.
  */
 export async function settleSavedGroupChange(
   client: EngineClient,
@@ -86,13 +86,13 @@ export async function settleSavedGroupChange(
   readSigners: () => Promise<
     ReadonlyArray<EngineRemotePolicyHistorySignerInput>
   >,
-): Promise<void> {
+): Promise<boolean> {
   const saved = await client.dispatch({
     method: "getPolicyJournalStatus",
     ...journal,
   });
   if (saved.kind !== "policyJournalStatus" || saved.status.status === "empty") {
-    return;
+    return false;
   }
   try {
     const outcome = await runEngineRemoteOrgWorkflow(client, {
@@ -100,7 +100,7 @@ export async function settleSavedGroupChange(
       ...journal,
       signers: await readSigners(),
     });
-    if (readRecordField(outcome, "outcome") !== "outcome_unknown") return;
+    if (readRecordField(outcome, "outcome") !== "outcome_unknown") return true;
     throw new Error(
       readNonEmptyString(readRecordField(outcome, "error")) ??
         "The server gave no answer",
@@ -133,7 +133,7 @@ export async function prepareOrgMutationEnv(
     organizationId,
     userId,
   });
-  await settleSavedGroupChange(
+  const settled = await settleSavedGroupChange(
     client,
     {
       scope: journalScope,
@@ -141,6 +141,12 @@ export async function prepareOrgMutationEnv(
     },
     () => resolvePolicyReaderSigners({ ...reader, apiBaseUrl, client }),
   );
+  if (settled && tearleads.network.online) {
+    // The user sees what became of it, even if the next change is refused.
+    await syncEngineOrgReadModelOnce(client, organizationId, userId).catch(
+      () => undefined,
+    );
+  }
   const readModel = await findOrSyncOrgReadModel(
     client,
     organizationId,

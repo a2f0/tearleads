@@ -87,7 +87,7 @@ export async function runEngineShareContainerWithGroup(
     organizationId,
     userId,
   });
-  await settleSavedGroupChange(
+  const settled = await settleSavedGroupChange(
     client,
     { scope, signingPublicKeyBase64: signer.publicKeyBase64 },
     () =>
@@ -114,7 +114,7 @@ export async function runEngineShareContainerWithGroup(
     },
     "The folder could not be shared with the group",
   );
-  if (shared && !shared.readModelApplied) {
+  if (settled || (shared && !shared.readModelApplied)) {
     await runEngineRemoteOrgWorkflow(client, {
       operation: "syncReadModel",
       organizationId,

@@ -47,12 +47,12 @@ async function settle(status: string, outcome: Record<string, unknown>) {
 test("a saved change goes out again before the next one", async () => {
   for (const outcome of ["recovered", "settled"]) {
     const { recovery, sent, settled } = await settle("pending", { outcome });
-    await settled;
+    expect(await settled).toBe(true);
     expect(sent).toEqual([recovery]);
     mock.restore();
   }
   const { sent, settled } = await settle("empty", {});
-  await settled;
+  expect(await settled).toBe(false);
   expect(sent).toEqual([]);
 });
 
@@ -105,7 +105,7 @@ test("the next change and a retry both name who may have signed the history", as
   } as unknown as OrgMutationEnv["client"];
   const tearleads = {
     identity: { signingFingerprint: "fp-alice" },
-    network: { online: false },
+    network: { online: true },
     runtime: { input: () => ({ auth: { userId: "user-alice" }, crypto: {} }) },
     session: {},
   } as unknown as Tearleads;
@@ -116,6 +116,8 @@ test("the next change and a retry both name who may have signed the history", as
     "getPolicyJournalStatus",
     "policyJournalRecover",
     signers,
+    "syncReadModel",
+    false,
     "getOrgReadModel",
   ]);
   const actions = createEnginePolicyJournalActions(client, tearleads, api);
