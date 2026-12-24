@@ -27,16 +27,21 @@ type SyncStartCommand = Extract<
   { readonly method: "syncStart" }
 >;
 
+type SetOnline = (online: boolean) => Promise<unknown>;
+
 async function tryReuseActiveAsyncSync(
   engine: AsyncEngineHost,
   command: SyncStartCommand,
   syncRunner: CoLocatedRustSyncEffectRunner,
+  setOnline: SetOnline,
 ): Promise<boolean> {
   try {
     const cur = await engine.syncStatus();
     if (cur.lifecycle !== "active") {
       return false;
     }
+    // Sync asks as soon as it is online, so that comes after the new session.
+    if (command.online === false) await setOnline(false);
     if (command.session !== undefined) {
       if (needsActiveSyncSessionUpdate(cur, syncRunner, command.session)) {
         await engine.syncSetSession(command.session);
@@ -46,6 +51,7 @@ async function tryReuseActiveAsyncSync(
         await engine.syncRequestCrawl();
       }
     }
+    if (command.online) await setOnline(true);
     return true;
   } catch {
     return false;
@@ -55,16 +61,19 @@ async function tryReuseActiveAsyncSync(
 async function handleAsyncSyncStart(
   engine: AsyncEngineHost,
   command: SyncStartCommand,
+  setOnline: SetOnline,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): Promise<Awaited<ReturnType<AsyncEngineHost["syncStep"]>>> {
   const cfg = normalizeActiveSyncConfig(command.config);
   const reused = syncRunner?.matchesActiveSyncConfig(cfg)
-    ? await tryReuseActiveAsyncSync(engine, command, syncRunner)
+    ? await tryReuseActiveAsyncSync(engine, command, syncRunner, setOnline)
     : false;
   if (!reused) {
     syncRunner?.stop();
     await engine.syncInit(command.config);
     syncRunner?.setActiveSyncConfig(cfg, command.session?.token ?? null);
+    // Before the session is there, so that nothing is sent for it.
+    if (command.online === false) await engine.syncSetOnline(false);
     if (command.session !== undefined) {
       await engine.syncSetSession(command.session);
       if (command.initialCrawl !== false) {
@@ -88,9 +97,22 @@ export async function dispatchAsyncSyncCommand(
       syncRunner?.applyStatus(status);
     }
   };
+  const setOnline = async (online: boolean) => {
+    if (!online) {
+      syncRunner?.abortInFlightFetches();
+    }
+    const status = await engine.syncSetOnline(online);
+    applyIfOpen(status);
+    return status;
+  };
   switch (command.method) {
     case "syncStart": {
-      const status = await handleAsyncSyncStart(engine, command, syncRunner);
+      const status = await handleAsyncSyncStart(
+        engine,
+        command,
+        setOnline,
+        syncRunner,
+      );
       applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
@@ -131,13 +153,7 @@ export async function dispatchAsyncSyncCommand(
       applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
-    case "syncSetOnline": {
-      if (!command.online) {
-        syncRunner?.abortInFlightFetches();
-      }
-      const status = await engine.syncSetOnline(command.online);
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
+    case "syncSetOnline":
+      return { kind: "syncStatus", status: await setOnline(command.online) };
   }
 }

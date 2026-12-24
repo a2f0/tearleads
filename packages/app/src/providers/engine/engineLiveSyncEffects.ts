@@ -96,6 +96,8 @@ async function runStartEffect(
         },
         initialCrawl: false,
         method: "syncStart",
+        // It starts only with a network, but may find a sync that began without.
+        online: true,
         session: {
           issuedAtMs: Date.now(),
           token: effect.target.authToken,
