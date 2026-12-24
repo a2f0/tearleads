@@ -1,11 +1,11 @@
-import { expect } from "bun:test";
+import { expect, jest } from "bun:test";
 import type {
   ContainerInfo,
   ContainerShareAccessLevel,
   OrganizationDirectoryAndGroups,
   OrganizationDirectoryUser,
 } from "@tearleads/client-sdk";
-import { fireEvent, type render, waitFor } from "@testing-library/react";
+import { act, fireEvent, type render, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { ExplorerContainerInfoPanel } from "../../src/mini-apps/explorer/detail/container/ExplorerContainerInfoPanel";
 import type { ExplorerContainerInfoGrant } from "../../src/mini-apps/explorer/detail/container/explorerContainerInfoStateHelpers";
@@ -196,4 +196,12 @@ export async function openUserShare(view: ReturnType<typeof render>) {
   });
   fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
   pickOption(view, "Share with", "User");
+}
+
+/** Lets fake time pass, and a load that has ended be shown. */
+export async function pass(ms: number) {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  });
 }

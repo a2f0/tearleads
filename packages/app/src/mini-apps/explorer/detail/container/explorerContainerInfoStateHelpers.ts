@@ -16,6 +16,8 @@ export type ExplorerContainerInfoGrant = NonNullable<
 >["grants"][number];
 
 export interface ReloadExplorerContainerInfoOptions {
+  /** Nobody waits for it, so what is on screen stays until it has loaded. */
+  automatic?: boolean;
   optimisticGrant?: ExplorerContainerInfoGrant | null;
   preserveDrafts?: boolean;
   resetDrafts?: boolean;
@@ -368,6 +370,17 @@ function showOptimisticGrant(
   });
 }
 
+function reloadModeOf(
+  runtime: ContainerInfoReloadRuntime,
+  options: ReloadExplorerContainerInfoOptions,
+): ContainerInfoReloadMode {
+  if (options.automatic) return "quiet";
+  const isRefresh = options.preserveDrafts && !options.resetDrafts;
+  return isRefresh && runtime.containerInfoRef.current !== null
+    ? "quiet"
+    : "blocking";
+}
+
 /** A load that a newer one has replaced counts as loaded, as nothing is due for it. */
 export async function reloadExplorerContainerInfo(
   runtime: ContainerInfoReloadRuntime,
@@ -375,19 +388,14 @@ export async function reloadExplorerContainerInfo(
 ): Promise<ContainerInfoLoadOutcome> {
   const requestId = runtime.requestIdRef.current + 1;
   runtime.requestIdRef.current = requestId;
-  const reloadMode: ContainerInfoReloadMode =
-    options.preserveDrafts &&
-    !options.resetDrafts &&
-    runtime.containerInfoRef.current !== null
-      ? "quiet"
-      : "blocking";
-  runtime.dispatchReload({ mode: reloadMode, requestId, type: "start" });
+  const mode = reloadModeOf(runtime, options);
+  runtime.dispatchReload({ mode, requestId, type: "start" });
   if (options.resetDrafts) {
     resetContainerInfoState(runtime);
   }
   const shown = runtime.containerInfoRef.current;
   // An error beside info on screen stays until what failed has loaded.
-  if (!shown) {
+  if (!shown && !options.automatic) {
     runtime.organizationGroupsRef.setLoadError(null);
     runtime.setContainerInfoError(null);
   }

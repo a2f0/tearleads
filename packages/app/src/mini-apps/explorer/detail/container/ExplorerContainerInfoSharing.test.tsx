@@ -28,6 +28,7 @@ import {
   openMenuOptions,
   openUserShare,
   panelElement,
+  pass,
   picked,
   pickOption,
   READ_MODEL,
@@ -284,11 +285,9 @@ describe("the Sharing tab, while it stays open", () => {
     answer = async () => containerInfo(grants);
   }
 
-  async function pass(ms: number) {
-    await act(async () => {
-      jest.advanceTimersByTime(ms);
-      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
-    });
+  const failure = "Info could not be loaded.";
+  function serverFails() {
+    answer = () => Promise.reject(new Error(failure));
   }
 
   /** The panel, which has the group names already, as its revision says. */
@@ -300,19 +299,22 @@ describe("the Sharing tab, while it stays open", () => {
       return answer();
     },
   );
-  function panel(online: boolean) {
-    const props = { ...element.props, online, readModelRevision: 1 };
+  function panel(change: { containerId?: string; online?: boolean } = {}) {
+    const props = { ...element.props, readModelRevision: 1, ...change };
     return { ...element, props };
   }
 
-  async function setOnline(view: ReturnType<typeof render>, online: boolean) {
-    view.rerender(panel(online));
+  async function show(
+    view: ReturnType<typeof render>,
+    change: Parameters<typeof panel>[0],
+  ) {
+    view.rerender(panel(change));
     await pass(0);
   }
 
   /** The panel's Sharing tab, open for so long that a change is loaded soon. */
   async function openSharing() {
-    const view = render(panel(true));
+    const view = render(panel());
     await pass(0);
     fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
     await pass(CONTAINER_INFO_REST_MS);
@@ -441,45 +443,58 @@ describe("the Sharing tab, while it stays open", () => {
   test("a reload that fails keeps the rows, and is tried again", async () => {
     serverHas(grant("user-carol"));
     const view = await openSharing();
-    answer = async () => {
-      throw new Error("Container info could not be loaded.");
-    };
+    serverFails();
     await reportChange();
     expect(rows(view)).toEqual(["Carol user write"]);
-    expect(view.container.textContent).toContain("could not be loaded");
-
-    const later = Promise.withResolvers<ContainerInfo>();
-    answer = () => later.promise;
+    expect(view.queryByText(failure)).not.toBeNull();
+    serverHas();
     await pass(CONTAINER_INFO_REST_MS);
-    expect(loads).toBe(3);
-    expect(view.container.textContent).toContain("could not be loaded");
-    await act(async () => later.resolve(containerInfo([])));
     expect(rows(view)).toEqual([]);
-    expect(view.container.textContent).not.toContain("could not be loaded");
+    expect(view.queryByText(failure)).toBeNull();
     await pass(CONTAINER_INFO_REST_MS * 10);
     expect(loads).toBe(3);
+  });
+
+  test("the error stays during a retry, and another folder starts anew", async () => {
+    serverFails();
+    const view = render(panel());
+    for (const seconds of [0, 5, 10]) await pass(seconds * 1_000);
+    answer = () => Promise.withResolvers<ContainerInfo>().promise;
+    await pass(20_000);
+    expect(loads).toBe(4);
+    expect(view.queryByText(failure)).not.toBeNull();
+
+    serverFails();
+    await show(view, { containerId: "container-2" });
+    serverHas();
+    await pass(CONTAINER_INFO_REST_MS);
+    expect(loads).toBe(6);
+    expect(view.queryByText(failure)).toBeNull();
   });
 
   test("offline the panel keeps the rows and says so, until it is back", async () => {
     serverHas(grant("user-carol"));
     const view = await openSharing();
+    serverFails();
+    await reportChange();
     const note = EXPLORER_LABELS.containerInfoOffline;
     expect(view.queryByText(note)).toBeNull();
-
     answer = async () => ({ ...containerInfo(), remoteInfo: null });
-    await setOnline(view, false);
+    await show(view, { online: false });
     expect(rows(view)).toEqual(["Carol user write"]);
     expect(view.queryByText(note)).not.toBeNull();
+    // The rows are no newer for a load without access data.
+    expect(view.queryByText(failure)).not.toBeNull();
     fireEvent.click(view.getByRole("tab", { name: "General" }));
     expect(view.queryByText(note)).toBeNull();
     fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
     await pass(CONTAINER_INFO_REST_MS * 10);
-    expect(loads).toBe(2);
-
+    expect(loads).toBe(3);
     serverHas();
-    await setOnline(view, true);
+    await show(view, { online: true });
     expect(rows(view)).toEqual([]);
     expect(view.queryByText(note)).toBeNull();
-    expect(loads).toBe(3);
+    expect(view.queryByText(failure)).toBeNull();
+    expect(loads).toBe(4);
   });
 });

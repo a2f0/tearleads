@@ -158,11 +158,16 @@ function useContainerInfoReloads(params: {
     createContainerInfoRefresh(() => refreshRef.current()),
   );
   const reload = useCallback<ReloadExplorerContainerInfo>(
-    (options) => refresh.track(() => load(options)),
+    (options) => {
+      // What failed for another folder says nothing about this one.
+      if (options?.resetDrafts) refresh.stop();
+      return refresh.track(() => load(options));
+    },
     [load, refresh],
   );
   refreshRef.current = () => {
-    if (presentationScope !== null) void reload({ preserveDrafts: true });
+    if (presentationScope === null) return;
+    void reload({ automatic: true, preserveDrafts: true });
   };
   useContainerAccessChanges(refresh.changed);
   useEffect(() => refresh.stop, [refresh]);
