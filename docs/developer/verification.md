@@ -264,7 +264,7 @@ base commit.
 ### TypeScript compiler
 
 TypeScript 7 provides the `tsc` command for every type check and package build,
-and the parser and type checker for the tools that read source:
+and the parser for the tools that read source:
 
 - The scripts in [`scripts/`](../../scripts/) use `typescript/async` through
   [`typescriptApi.ts`](../../scripts/lib/typescriptApi.ts). Open one compiler

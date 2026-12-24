@@ -32,7 +32,7 @@ unrelated lock entries, and require the matching CI platform's locked install.
 A passing macOS model check does not prove Linux's lock is complete.
 
 Astro's CLI uses Node even when Bun starts the website tests. Keep a supported
-Node on `PATH` for local website builds; Astro 7.4.5 requires at least 22.23.4.
+Node on `PATH` for local website builds; Astro 7.5.3 requires at least 22.23.4.
 The CI build lane selects Node 24.22.2 LTS explicitly and includes its version
 in `CI_TOOLCHAIN`, so a runner's ambient Node cannot determine or cache those
 build results. The nightly `Uncached tests` workflow reuses that lane.
@@ -78,7 +78,7 @@ remove them when the stated checks pass without the pin.
   [`dependencyCruise.test.ts`](../scripts/architecture/dependencyCruise.test.ts)
   passes that way. Do not use its `swc` parser instead: it misses type-only
   edges that the rules check.
-- MSW stays on 2.15.0: 3.0.3 bypasses request handlers under pinned Bun 1.4.3.
+- MSW stays on 2.15.0: 3.0.13 bypasses request handlers under pinned Bun 1.5.0.
   Revisit when MSW/Bun changes, proving interception and strict unhandled-request
   rejection under the pinned Bun runtime, not only Node.
 - Loro is pinned to the exact version 1.19.1. History identity, the void

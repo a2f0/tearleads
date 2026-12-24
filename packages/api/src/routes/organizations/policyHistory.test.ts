@@ -1,5 +1,9 @@
-import { expect, spyOn, test } from "bun:test";
-import { type ApiDatabase, db } from "@tearleads/api-shared/postgres";
+import { expect, test } from "bun:test";
+import {
+  type ApiDatabase,
+  db,
+  withDatabaseStatementCounter,
+} from "@tearleads/api-shared/postgres";
 import { principalStatePayloads } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import {
@@ -119,26 +123,20 @@ test("history returns exact existing evidence without plaintext names, including
     .from(principalStatePayloads)
     .where(eq(principalStatePayloads.principalId, organizationId));
   expect(after).toEqual(before);
-  let historySelects = 0;
+  const access = { statements: 0 };
+  const workflow = { statements: 0 };
   const countedDb: ApiDatabase = {
     ...db,
     transaction: (operation) =>
       db.transaction(async (tx) => {
-        const select = spyOn(tx, "select");
-        try {
-          await requireDirectOrganizationAccess({
+        await withDatabaseStatementCounter(access, () =>
+          requireDirectOrganizationAccess({
             executor: tx,
             organizationId,
             userId: owner.userId,
-          });
-          const accessSelects = select.mock.calls.length;
-          select.mockClear();
-          const result = await operation(tx);
-          historySelects = select.mock.calls.length - accessSelects;
-          return result;
-        } finally {
-          select.mockRestore();
-        }
+          }),
+        );
+        return withDatabaseStatementCounter(workflow, () => operation(tx));
       }),
   };
   await runGetOrganizationPolicyHistoryWorkflow(countedDb, {
@@ -146,7 +144,10 @@ test("history returns exact existing evidence without plaintext names, including
     requesterUserId: owner.userId,
     stateHash: target.stateHash,
   });
-  expect(historySelects).toBeLessThanOrEqual(5);
+  // The workflow checks access again; the rest is what reading history costs.
+  // It grows by two or three statements for each group the page cites.
+  expect(access.statements).toBeGreaterThan(0);
+  expect(workflow.statements - access.statements).toBeLessThanOrEqual(7);
 });
 
 test("organization members may read history while outsiders and unauthenticated requests are refused", async () => {
