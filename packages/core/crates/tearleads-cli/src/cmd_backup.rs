@@ -34,6 +34,7 @@ use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_refusals::{
     RefusedSyncItem, format_refused_summary, has_any_documents, report_refused_items,
 };
+use crate::sync_transfer::plural;
 use crate::trace::Tracer;
 
 /// Whether `tearleads backup` syncs online first or exports the local store only.
@@ -402,6 +403,16 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         result.restored_blob_count,
         result.rebuilt_fts_tables,
     )))?;
+    if result.dropped_move_count > 0 {
+        io.write_stdout_line(&format!(
+            "Left out {} not sent before the backup.",
+            plural(
+                result.dropped_move_count,
+                "move or link",
+                Some("moves or links")
+            )
+        ))?;
+    }
     Ok(())
 }
 

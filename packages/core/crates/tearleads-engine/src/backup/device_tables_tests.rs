@@ -41,8 +41,8 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "documents",
     "dormant_container_metadata",
     // Work that waits to be sent. Nothing in it is signed: this device signs it when it
-    // goes out.
-    "document_intent_link_targets",
+    // goes out. So a restore drops the moves and links, and checks the rest: see
+    // `waiting_moves.rs` and `waiting_work.rs`.
     "document_pending_attachments",
     "document_typed_places",
     "local_intents",
@@ -74,10 +74,18 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "local_schema_migrations",
 ];
 
+/// The tables that a restore reads from the file, and then empties.
+const READ_AND_EMPTIED: &[&str] = &[
+    // The folders of the moves that it drops, to show the notes where they were.
+    "document_intent_link_targets",
+];
+
 /// A value for `column` that a restore can read.
 fn value_for(column: &str, kind: &str, whose: &str) -> SqlValue {
     let text = match column {
         "sync_failure_code" => return SqlValue::Null,
+        // Of the work in `local_intents`, only what is new stays.
+        "lane" => "container.create".to_owned(),
         json if json.ends_with("_json") => "[]".to_owned(),
         _ => whose.to_owned(),
     };
@@ -143,7 +151,8 @@ fn a_restore_takes_from_the_file_only_what_no_reader_takes_as_checked() {
     }
 
     let file = PreparedFile::of(&mut elsewhere);
-    file.restore_onto(&mut device).unwrap();
+    // The backup holds the file of the attachment as well.
+    let _ = file.restore_with_files(&mut device, &["file"]).unwrap();
     for name in &tables {
         let expected: &[&str] = if *name == "local_schema_migrations" {
             &[]
@@ -152,6 +161,9 @@ fn a_restore_takes_from_the_file_only_what_no_reader_takes_as_checked() {
         } else if KEPT_BY_A_RESTORE.contains(name) {
             &["device"]
         } else {
+            // A new table without a place in the lists is not device-local.
+            let is_named = is_device_local_table_name(name) || READ_AND_EMPTIED.contains(name);
+            assert!(is_named, "{name} is in no list");
             &[]
         };
         assert_eq!(owners(&mut device, name), expected, "{name}");

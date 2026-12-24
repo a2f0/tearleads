@@ -179,7 +179,7 @@ function useRestoreBackupAction({
 
     setBusy("restore");
     try {
-      const { foldersAreHidden, summary } = await restoreLocalBackup({
+      const { summary, ...notes } = await restoreLocalBackup({
         onProgress: setProgress,
         password: restoreRequiresPassword ? restorePassword : undefined,
         source: selectedRestoreSource,
@@ -189,7 +189,7 @@ function useRestoreBackupAction({
       setRestoreRequiresPassword(true);
       setSelectedRestoreFileName(null);
       setSelectedRestoreSource(null);
-      setRestored({ foldersAreHidden });
+      setRestored(notes);
       setStatus(`Backup restored: ${formatSummary(summary)}.`);
       log("Local backup restored");
     } catch (operationError: unknown) {
@@ -306,6 +306,7 @@ function useBackupRestoreState() {
   const [lastSummary, setLastSummary] = useState<BackupSummary | null>(null);
   // Set by a successful restore, until the next operation or file.
   const [restored, setRestored] = useState<{
+    readonly droppedMoveCount: number;
     readonly foldersAreHidden: boolean;
   } | null>(null);
 

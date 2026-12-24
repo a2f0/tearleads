@@ -340,6 +340,14 @@ fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob()
                VALUES ('doc-queued', 's1', 'p.bin', 'blob-pending-only', 12, 'bbbb', '2026-04-01T00:00:00Z')"#,
             Vec::new(),
         );
+        // A removed attachment without a file on this device is no file to delete.
+        let _ = exec_raw(
+            &mut storage,
+            r#"INSERT INTO "document_attachment_blob_projection"
+               (local_id, slot_id, storage_key, byte_length, content_sha256, updated_at, detached_at)
+               VALUES ('doc-queued', 's2', '', 12, 'cccc', '2026-04-01T00:00:00Z', '2026-04-01T00:00:00Z')"#,
+            Vec::new(),
+        );
     }
     init_sync_session(&host, &mut state);
 
@@ -357,6 +365,7 @@ fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob()
         &json!({ "localId": "doc-queued", "force": true, "purgeBlobs": true }),
     );
     assert_eq!(del["result"]["purgedBlobCount"], 1);
+    assert_eq!(del["result"]["failedBlobKeys"], json!([]));
     assert!(
         call_ok(
             &host,
