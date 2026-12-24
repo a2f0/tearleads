@@ -199,8 +199,14 @@ Terraform and Wrangler upgrades and record the reason in the PR. Bundle builds
 and mocked Terraform tests validate code only.
 
 Terraform provider updates require reviewed plans and lockfiles for Linux amd64
-and macOS arm64. SQLite archive updates require a verified checksum and a
-rebuilt wasm artifact. Preserve encrypted databases across SQLite runtime
+and macOS arm64. A provider that reads back new fields makes the [soft
+reset](developer/operations/soft-reset-drift.md) refuse until the owner applies
+the stack, even when the plan shows no changes. Until the owner applies newer
+ones, `storage` therefore stays locked to Cloudflare 5.24.0, and `postgres` to
+Cloudflare 5.27.0 and PlanetScale 1.9.0.
+
+SQLite archive updates require a verified checksum and a rebuilt wasm
+artifact. Preserve encrypted databases across SQLite runtime
 updates:
 [`packages/sqlite-worker/tests/cipherUpgrade.test.ts`](../packages/sqlite-worker/tests/cipherUpgrade.test.ts)
 opens historical encrypted bytes through the production loader, checks the
