@@ -148,12 +148,12 @@ fn nothing_is_shared_with_a_history_that_was_taken_back() {
             let ended = deliver_json(&groups.host, &mut groups.state, id, status, &answer);
             assert_eq!(ended["activeHttpRequestIds"], json!([]), "{ended}");
             let (why, code) = refusal(&ended);
-            assert!(code.is_null(), "{ended}");
+            assert_eq!(code.is_null(), status == 404, "{ended}");
             let rolled_back = "rollback detected for user_device_chain";
             assert_eq!(why.contains(rolled_back), status == 404, "{why}");
-            let found = incidents(&groups);
-            assert_eq!(found.len(), recorded, "{status}: {found:?}");
-            assert!(found.iter().all(|it| it.0 == "rollback"), "{found:?}");
+            let rollback = ("rollback".to_owned(), Some(CAROL_ID.to_owned()), 1);
+            let expected = vec![rollback; recorded];
+            assert_eq!(incidents(&groups), expected, "{status}");
         }
     }
 }

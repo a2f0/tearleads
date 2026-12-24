@@ -109,7 +109,7 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
           {
             kind: "http",
             method: "GET",
-            path: "/organizations",
+            path: `/auth/user-identity/${USER_ID}`,
           },
         ],
         [

@@ -11,6 +11,8 @@ use super::mutations::{
     CODE_CONTAINER_MUTATION_STATE_STALE, UserEncryptionTarget,
 };
 use super::step_recipient_refresh::MutationPorts;
+use super::verified_read::as_contradiction;
+use super::vouched_users::of_devices;
 
 /// How often a folder is read again because somebody else changed it in the meantime.
 const MAX_CONFLICTS: u8 = 3;
@@ -83,7 +85,7 @@ where
     }
 
     /// The key of a person as the server has it now, checked against what this device knows of
-    /// their devices.
+    /// their devices. A refusal says whose devices it is about.
     ///
     /// # Errors
     /// Returns the error of the read, or [`SyncError::Protocol`] if they have no key.
@@ -92,7 +94,8 @@ where
         user_id: &str,
         now_iso: &str,
     ) -> Result<UserEncryptionTarget, SyncError> {
-        self.read_person(user_id, now_iso)?;
+        self.read_person(user_id, now_iso)
+            .map_err(|err| of_devices(user_id, as_contradiction(err)))?;
         let held = self.exec.user_targets().get(user_id).cloned();
         held.ok_or_else(|| SyncError::Protocol(format!("no key of user '{user_id}' is known")))
     }

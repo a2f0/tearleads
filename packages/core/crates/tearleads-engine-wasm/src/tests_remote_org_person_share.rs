@@ -24,23 +24,52 @@ impl Groups {
     }
 
     /// Asks for the container to be shared with Bob as `change` says, and answers what the
-    /// engine reads first: his devices and the container, which is `folder`.
+    /// engine reads first.
     pub(super) fn share_with_bob(&mut self, folder: &Value, change: &Value) -> Value {
-        let bob = &self.fx.bob;
-        let devices = bob.first_device(BOB_ID, bob.epoch_secret[0]).0;
-        let mut next = self.ask_share(&change["recipient"], change.get("author"));
-        for (read, mut answer) in [
-            (format!("/auth/device-states/{BOB_ID}"), devices),
-            ("/writer-projections/query".to_owned(), served(folder)),
-        ] {
-            if next["activeHttpRequestIds"] == json!([]) {
-                break;
-            }
+        let asked = self.ask_share(&change["recipient"], change.get("author"));
+        self.serve_bob_and(folder, asked)
+    }
+
+    /// Answers what the engine reads about groups and the organization from `next` on, as
+    /// `server` has them. Returns its next other request, and whose policies it read.
+    pub(super) fn serve_policies(
+        &mut self,
+        server: &NativeCallbackHost,
+        mut next: Value,
+    ) -> (Value, Vec<String>) {
+        let mut read = Vec::new();
+        while next["activeHttpRequestIds"] != json!([]) {
             let (id, _, url, _) = first_http(&next);
-            assert!(url.contains(&read), "{url}");
-            if url.contains("?afterVersion=1") {
-                answer["links"] = json!([]);
-            }
+            let Some(path) = url.strip_suffix("/policy") else {
+                break;
+            };
+            let principal_id = path.rsplit('/').next().unwrap();
+            let answer = served_policy(server, principal_id);
+            read.push(principal_id.to_owned());
+            next = deliver_json(&self.host, &mut self.state, id, 200, &answer);
+        }
+        (next, read)
+    }
+
+    /// Answers what the engine reads about Bob and the container, which is `folder`, from
+    /// `next` on. Returns its next other request.
+    pub(super) fn serve_bob_and(&mut self, folder: &Value, mut next: Value) -> Value {
+        while next["activeHttpRequestIds"] != json!([]) {
+            let bob = &self.fx.bob;
+            let (id, _, url, _) = first_http(&next);
+            let answer = if url.ends_with(&format!("/auth/user-identity/{BOB_ID}")) {
+                bob.identity(BOB_ID)
+            } else if url.contains(&format!("/auth/device-states/{BOB_ID}")) {
+                let mut devices = bob.first_device(BOB_ID, bob.epoch_secret[0]).0;
+                if url.contains("?afterVersion=1") {
+                    devices["links"] = json!([]);
+                }
+                devices
+            } else if url.ends_with("/writer-projections/query") {
+                served(folder)
+            } else {
+                break;
+            };
             next = deliver_json(&self.host, &mut self.state, id, 200, &answer);
         }
         next
@@ -63,12 +92,12 @@ fn share_in(step: &Value) -> (u64, Value) {
 
 #[test]
 fn a_share_is_for_the_person_and_the_folder_as_the_server_has_them() {
-    let mut shared = Shared::new();
-    for (folder, before, after) in [
-        (shared.projection.clone(), None, "read"),
-        (shared.shared_with_bob(), Some("read"), "write"),
-    ] {
-        shared.groups.sign_in();
+    for (before, after) in [(None, "read"), (Some("read"), "write")] {
+        let mut shared = Shared::new();
+        let folder = match before {
+            None => shared.projection.clone(),
+            Some(_) => shared.shared_with_bob(),
+        };
         let asked = shared.groups.share_with_bob(&folder, &with_bob(after));
         let (_, body) = share_in(&asked);
         let last = folder["path"].as_array().unwrap().last().unwrap();

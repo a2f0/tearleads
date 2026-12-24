@@ -253,6 +253,7 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
     });
 
     let mut other = downloaded(&groups);
+    let server = downloaded(&groups).host;
     for device in [&mut groups, &mut other] {
         for folder in &folders {
             for mut share in [with_bob.clone(), with_team.clone()] {
@@ -260,6 +261,7 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
                 device.state = start_app(&device.host, USER_ID, true);
                 device.install_credentials();
                 let asked = device.ask_container("share", folder, &share);
+                let (asked, _) = device.serve_policies(&server, asked);
                 let (_, method, url, _) = first_http(&asked);
                 assert_eq!(method, "POST", "{url}");
                 assert!(url.ends_with("/share"), "{url}");
