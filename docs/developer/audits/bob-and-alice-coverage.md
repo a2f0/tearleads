@@ -103,7 +103,8 @@ check them before adding a simulator test for the same thing.
 ## Simulator features that would help
 
 Only the first is needed by a `needs sim feature` row. The others would move
-device behavior of other rows to the simulator.
+device behavior of other rows to the simulator. The files are examples: more of
+them lose an answer, move a folder, or have a request refused, as their rows say.
 
 | Feature | Files |
 | --- | --- |
