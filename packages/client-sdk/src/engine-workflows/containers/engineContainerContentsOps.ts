@@ -1,8 +1,6 @@
 import type { ContainerContentsStore, ContainerNode } from "../../client";
-import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
-import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
-import { isFolderKeyNotRenewedError } from "../engineErrorCode";
 import { waitForHttpSlotFree } from "../engineRemoteWorkflowMatch";
+import { shareFailureReason } from "../engineShareFailure";
 import {
   runEngineContainerDeletePurge,
   runEngineRefreshRootLane,
@@ -327,12 +325,7 @@ function createEngineContainerDeleteAndShareOps(
           userId,
         });
       } catch (error) {
-        if (
-          error instanceof UnverifiedUserIdentityError ||
-          isFolderKeyNotRenewedError(error)
-        ) {
-          throw error;
-        }
+        if (shareFailureReason(error)) throw error;
         ctx.logError("Failed to share container with user in engine", error);
         return false;
       }
@@ -353,7 +346,7 @@ function createEngineContainerDeleteAndShareOps(
           runtime: ctx.getRuntime(),
         });
       } catch (error) {
-        if (error instanceof GroupShareNameMismatchError) throw error;
+        if (shareFailureReason(error)) throw error;
         ctx.logError("Failed to share container with group in engine", error);
         return false;
       }
