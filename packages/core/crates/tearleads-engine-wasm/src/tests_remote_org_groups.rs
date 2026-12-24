@@ -30,7 +30,7 @@ use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_mutations_fixtures::build_share_ack;
 use crate::tests_remote_org_identities::live_actor;
-use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
+use crate::tests_remote_org_mutations::{API, TestKeys, gen_keys};
 
 #[path = "tests_remote_org_group_checkpoints.rs"]
 mod checkpoints;
@@ -275,7 +275,7 @@ impl Groups {
         let encryption_key = hex_lower(&sha256_bytes(&alice.encap_key));
         let mut params = json!({
             "operation": operation,
-            "identityTrustDomain": "https://api.tearleads.test",
+            "identityTrustDomain": API,
             "organizationId": ORG_ID,
             "userId": USER_ID,
             "signingFingerprint": alice.signing_fp,
