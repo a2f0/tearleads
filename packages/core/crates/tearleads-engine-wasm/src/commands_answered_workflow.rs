@@ -19,6 +19,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{DEFAULT_MAX_PREPARATION_ATTEMPTS, SessionContext};
 use tearleads_engine::sync::http_preparation::is_preparation_pending;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::step_projection_checkpoints::keying_incident_code;
 use tearleads_engine::sync::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
 use zeroize::Zeroizing;
 
@@ -341,7 +342,7 @@ impl WasmSyncRuntime {
         });
         match &failure {
             Some(AnsweredFailure::Overtaken) => return None,
-            Some(AnsweredFailure::Keying(err)) => record_workflow_keying_incident(
+            Some(AnsweredFailure::Incident(err)) => record_workflow_keying_incident(
                 &mut storage,
                 &api_origin,
                 &st.spec,
@@ -382,10 +383,23 @@ struct AnswerInput<'a> {
 }
 
 /// A failure that needs more than a failed result.
-enum AnsweredFailure {
+#[derive(Debug)]
+pub(crate) enum AnsweredFailure {
     /// An answer is older than the checkpoint that another operation moved.
     Overtaken,
-    Keying(SyncError),
+    /// A security incident. It is written once everything that the run wrote is taken back.
+    Incident(SyncError),
+}
+
+impl AnsweredFailure {
+    /// What the run that ended with `err` leaves behind besides its result.
+    pub(crate) fn of(err: SyncError, is_overtaken: bool) -> Option<Self> {
+        if is_overtaken {
+            return Some(Self::Overtaken);
+        }
+        let is_incident = keying_incident_code(&err).is_some();
+        is_incident.then_some(Self::Incident(err))
+    }
 }
 
 fn evaluate<H: EngineHostCallbacks>(
@@ -439,11 +453,8 @@ fn evaluate<H: EngineHostCallbacks>(
         },
         Err(err) => {
             let payload = encode_sync_error_payload(&err, st.server_may_have_committed());
-            if overtaken(&err) {
-                *failure = Some(AnsweredFailure::Overtaken);
-            } else if matches!(err, SyncError::Keying(_)) {
-                *failure = Some(AnsweredFailure::Keying(err));
-            }
+            let is_overtaken = overtaken(&err);
+            *failure = AnsweredFailure::of(err, is_overtaken);
             RemoteStepOutcome::Finished {
                 ok: false,
                 payload,
