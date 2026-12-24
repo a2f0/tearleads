@@ -21,7 +21,7 @@ const workDir = mkdtempSync(join(tmpdir(), "windowing-smoke-"));
 // pins, with React runtime and types at the published peer floor.
 interface RootManifest {
   catalogs: Record<string, Record<string, string>>;
-  devDependencies: { typescript: string };
+  devDependencies: { "@typescript/native": string };
 }
 const { catalogs, devDependencies }: RootManifest = JSON.parse(
   readFileSync(join(import.meta.dir, "..", "..", "..", "package.json"), "utf8"),
@@ -247,7 +247,7 @@ function writeConsumer(projectDir: string, tarball: string, distDir: string) {
         "@types/react-dom": peerFloor(distDir, "react-dom"),
         "css-loader": "7.1.5",
         "mini-css-extract-plugin": "2.10.2",
-        typescript: devDependencies.typescript,
+        typescript: devDependencies["@typescript/native"],
         webpack: "5.111.1",
       },
       name: "windowing-smoke-consumer",

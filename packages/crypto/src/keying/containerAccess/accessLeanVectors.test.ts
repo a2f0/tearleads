@@ -35,9 +35,9 @@ import { resolveContainerStatePathUserAccessLevel } from "./containerPathAccess"
 
 test("the Lean access vectors cover every modeled outcome", async () => {
   const { pathAccess, checkpoint, lineage } = await accessFixture();
-  expect(new Set(pathAccess.map((vector) => vector.expect ?? "null"))).toEqual(
-    new Set(["null", "read", "write", "admin"]),
-  );
+  expect(
+    new Set<string>(pathAccess.map((vector) => vector.expect ?? "null")),
+  ).toEqual(new Set(["null", "read", "write", "admin"]));
   expect(new Set(checkpoint.map((vector) => vector.expect))).toEqual(
     new Set([
       "ok",
