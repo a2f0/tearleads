@@ -435,8 +435,8 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
     Ok(())
 }
 
-/// Returns the canonical `snake_case` `KeyingVerificationCode` if `err` is a
-/// keying verification refusal (`SyncError::Keying`).
+/// Returns the canonical `snake_case` `KeyingVerificationCode` if `err` is a security
+/// incident: a keying refusal, or a false group policy.
 #[must_use]
 pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
     match err {
@@ -451,8 +451,8 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
     }
 }
 
-/// Best-effort durable persistence of a `security_incidents` row whenever a
-/// keying verification refusal (`SyncError::Keying`) occurs.
+/// Best-effort durable persistence of a `security_incidents` row if `err` has a
+/// [`keying_incident_code`]. Callers need not look at the kind of the error.
 #[allow(clippy::too_many_arguments)]
 pub fn record_keying_security_incident<S: StoragePort + ?Sized>(
     storage: &mut S,

@@ -331,7 +331,7 @@ impl RemoteWorkflowOpState {
         match self {
             Self::Tape(st) => st.run.spec.operation_name(),
             Self::OrgReadModel(_) => "syncReadModel",
-            Self::OrganizationCheck(_) => "checkLeaveRequests",
+            Self::OrganizationCheck(st) => st.operation_name(),
             Self::VerifyDocumentHistory(_) => "verifyDocumentHistory",
             Self::RecoverDetachedAttachments(_) => "recoverDetachedAttachments",
             Self::VerifiedRead(st) => st.workflow.names.operation,

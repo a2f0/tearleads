@@ -155,6 +155,7 @@ where
         SyncError::Keying(KeyingRefusal {
             kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
             message,
+            ..
         }) if is_shared && step.unpinned_signers_only => SyncError::Protocol(format!(
             "cannot verify {} {}: {message}",
             req.principal_type, req.principal_id

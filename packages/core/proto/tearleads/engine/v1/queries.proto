@@ -384,6 +384,8 @@ message ListPendingWritesResponse {
   map<string, string> intent_organization_ids = 10;
   // How the last try of a local intent ended, by intent id.
   map<string, FailedTry> intent_last_tries = 11;
+  // What has to leave a folder before it is moved, by the ID of the folder's move.
+  map<string, PendingLeaver> intent_leavers = 12;
 }
 
 message ListPendingDownloadsRequest {}

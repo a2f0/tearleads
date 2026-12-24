@@ -307,16 +307,14 @@ impl WasmSyncRuntime {
                 _ => err,
             },
         };
-        if matches!(refusal, SyncError::Keying(_)) {
-            let api_origin = self.engine.config().api_origin.clone();
-            record_workflow_keying_incident(
-                &mut storage,
-                &api_origin,
-                &run.spec,
-                &refusal,
-                &run.now_iso,
-            );
-        }
+        let api_origin = self.engine.config().api_origin.clone();
+        record_workflow_keying_incident(
+            &mut storage,
+            &api_origin,
+            &run.spec,
+            &refusal,
+            &run.now_iso,
+        );
         Some(RemoteStepOutcome::Finished {
             ok: false,
             payload: encode_sync_error_payload(

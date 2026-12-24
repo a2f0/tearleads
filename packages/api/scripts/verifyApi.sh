@@ -45,9 +45,10 @@ if [[ -z "$NAMESERVERS" ]]; then
 fi
 
 authoritative_address() {
-  local nameserver address
+  local nameserver answer address
   for nameserver in $NAMESERVERS; do
-    address="$(dig +short A "$API_HOSTNAME" "@$nameserver" +time=2 +tries=1 | grep -m1 -E '^[0-9]+(\.[0-9]+){3}$' || true)"
+    answer="$(dig +short A "$API_HOSTNAME" "@$nameserver" +time=2 +tries=1 || true)"
+    address="$(grep -m1 -E '^[0-9]+(\.[0-9]+){3}$' <<<"$answer" || true)"
     if [[ -n "$address" ]]; then
       printf '%s\n' "$address"
       return 0
