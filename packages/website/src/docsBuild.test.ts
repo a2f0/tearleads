@@ -54,7 +54,7 @@ beforeAll(async () => {
       cwd: website,
       env: {
         ...process.env,
-        NODE_ENV: "test",
+        NODE_ENV: "production",
         PUBLIC_ENVIRONMENT: "production",
         PUBLIC_STRIPE_CUSTOMER_PORTAL_URL:
           "https://billing.stripe.com/p/login/test",

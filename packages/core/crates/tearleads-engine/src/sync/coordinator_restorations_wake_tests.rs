@@ -177,6 +177,46 @@ fn restoration_wake_is_one_shot_and_preserves_exponential_backoff_if_still_faili
     assert_eq!(retry.key, "doc:doc-note");
 }
 
+/// The answer is from before the folder came back. Only the next one counts.
+#[test]
+fn a_lane_that_was_on_its_way_when_its_folder_came_back_asks_again_at_once() {
+    let mut db = open_db();
+    seed_document_stub(&mut db, "documents", "local-note", "doc-note");
+    replace_document_container_links(&mut db, "doc-note", &["ctr-inside"], NOW).unwrap();
+    let e403 = http_err(403);
+    for kind in [
+        SyncLaneKind::ContainerDocuments {
+            container_id: "ctr-inside".to_owned(),
+        },
+        SyncLaneKind::MetadataDocumentSync {
+            container_id: "ctr-inside".to_owned(),
+            document_id: "meta-inside".to_owned(),
+        },
+        doc_lane("local-note", "doc-note"),
+        blob_lane("local-note", "doc-note"),
+    ] {
+        let key = kind.key();
+        let mut engine = engine();
+        engine.scheduler_mut().request_immediate(kind, None);
+        let first = engine.scheduler_mut().admit_next(NOW_MS).unwrap();
+        engine.wake_restored_container_lanes(&restored_outcome("ctr-inside", None));
+        engine.enqueue_document_lane_followups(&mut db, "documents", "ctr-inside", &[], true);
+        engine.settle_failed_lane(&first.key, first.token, NOW_MS + 100, &e403);
+
+        let second = engine.scheduler_mut().admit_next(NOW_MS + 100).unwrap();
+        assert_eq!(second.key, key);
+        engine.settle_failed_lane(&second.key, second.token, NOW_MS + 200, &e403);
+        assert_eq!(engine.scheduler_mut().admit_next(NOW_MS + 300), None);
+        assert_eq!(engine.lane_errors().count(), 1);
+
+        // The failure from before the folder came back does not make this pause longer.
+        let third = engine.scheduler_mut().admit_next(NOW_MS + 2_200).unwrap();
+        assert_eq!(third.key, key);
+        engine.settle_lane(&third.key, third.token);
+        assert_eq!(engine.lane_errors().count(), 0);
+    }
+}
+
 #[test]
 fn failed_document_lane_crawl_preserves_restoration_marker_until_completion() {
     let mut db = open_db();
