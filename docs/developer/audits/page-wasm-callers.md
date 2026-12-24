@@ -71,8 +71,8 @@ skips the WASM.
 | `parseIdentityKeyPackage`, `createIdentityKeyPackage`, version 1: check an imported package, or build one from a typed seed phrase and derive its key pairs again | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts), `localIdentitySeedPhraseRestore.ts:7` | no | none |
 | `exportKeyPackage`, version 1: checks the seed phrase, if there is one, against the key pairs. During a switch the previous identity's database can be open | `localIdentityPersistence.ts:232`, `localIdentityTransition.ts:64`, `identityPairingRollback.ts:38` | no | none |
 | New seed phrase and its key pairs | [`localIdentityGeneration.ts:39`](../../../packages/app/src/providers/identity/localIdentityGeneration.ts) | no | none |
-| Key pairs from a typed seed phrase | [`localIdentitySeedPhraseRestore.ts:6`](../../../packages/app/src/providers/identity/localIdentitySeedPhraseRestore.ts), [`useDevicePairingAndRecoveryActions.ts:276`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
-| Seed phrase check | `useDevicePairingAndRecoveryActions.ts:372`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
+| Key pairs from a typed seed phrase | [`localIdentitySeedPhraseRestore.ts:6`](../../../packages/app/src/providers/identity/localIdentitySeedPhraseRestore.ts), [`deriveSeedPhraseRootIdentity`](../../../packages/client-sdk/src/engine-workflows/auth/engineSeedRecoveryOrchestrator.ts) | no | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
+| Seed phrase check | `useDevicePairingAndRecoveryActions.ts:350`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
 | Seed account key pairs (manual seeding) | [`engineSeedAccounts.ts:57`](../../../packages/app/src/providers/seed/engineSeedAccounts.ts) | no | none |
 
 The worker cannot take these over yet, for two reasons:
@@ -128,7 +128,7 @@ proposes no change to them.
 | File | Reaches the WASM for |
 | --- | --- |
 | `auth/engineIdentityLinks.ts:99`, `:215` | identity bundle fingerprint |
-| `auth/enginePairingAndDevices.ts:414` | key pairs from a seed phrase, for recovery |
+| `auth/engineSeedRecoveryOrchestrator.ts` | key pairs from a seed phrase, for recovery |
 | `documents/engineDocumentStoreHelpers.ts:140` | SHA-256 of an attachment |
 | `documents/engineDocumentQueries.ts:187`, `:202`, `documents/engineDocumentQueryMappers.ts:226`, `:364`, `documents/engineContainerItemWindow.ts:104`, `:141` | sync refusal class |
 | `org/engineLocalOrganizations.ts:133`, `org/enginePolicyMetadata.ts:122` | metadata slot |

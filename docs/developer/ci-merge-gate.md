@@ -19,6 +19,16 @@ checks when their paths change.
 
 ![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native builds; Detect required checks gates conditional Rust and WASM core, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
 
+The Rust/WASM core checks are seven jobs from one matrix in
+[`core.yml`](../../.github/workflows/core.yml), because one job for all of them
+took 36 minutes: lint, the engine's tests, the other crates' tests, and the builds
+with the binding and live-API suites, then the tests in two parts and the builds
+once more without the billing feature.
+[`ciCoreParts.test.ts`](../../scripts/checks/staticAnalysis/ciCoreParts.test.ts)
+checks that no crate and no check is left out, and
+[`checkOssBilling.test.ts`](../../packages/core/scripts/checkOssBilling.test.ts)
+does so for the crates with a billing feature. A new part belongs in that matrix.
+
 The platform workflows are reusable and keep their standalone manual dispatch
 entry points. `Lint` passes pull-request names to
 `agent-tool branch check --pre-push` as stdin ref tuples, so the policy also

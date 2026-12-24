@@ -12,6 +12,8 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
 };
 
+use crate::admin::policy_history_bundle::whole_history_of;
+
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_policy_warmup::{BundleTargetKind, GroupPolicyWarmupStep, PolicyWarmupSubPhase};
@@ -149,27 +151,16 @@ fn head_of(page: &Value) -> Option<(String, u64)> {
     is_sha256_hex(hash).then(|| (hash.to_owned(), version))
 }
 
-/// The states of the policy that this device has stored, from the first.
+/// The states of the policy that this device has stored, from the first. A damaged policy
+/// counts as none.
 fn stored_states<S: StoragePort + ?Sized>(
     storage: &mut S,
     of: &PrincipalPolicyCheckpoint,
 ) -> Result<Vec<Value>, SyncError> {
     let stored =
         get_current_principal_policy_bundle(storage, &of.principal_type, &of.principal_id)?;
-    let Some(stored) = stored else {
-        return Ok(Vec::new());
-    };
-    let parse = |raw: &str| serde_json::from_str::<Value>(raw);
-    let (Ok(Value::Array(mut states)), Ok(state), Ok(projection), Ok(grants)) = (
-        parse(&stored.previous_states_json),
-        parse(&stored.current_state_json),
-        parse(&stored.current_projection_json),
-        parse(&stored.current_grants_json),
-    ) else {
-        return Ok(Vec::new());
-    };
-    states.push(crate::json_obj! { "state": state, "projection": projection, "grants": grants });
-    Ok(states)
+    let whole = stored.and_then(|stored| whole_history_of(&stored));
+    Ok(whole.map_or_else(Vec::new, |policy| policy.entries))
 }
 
 /// `policy`, which is verified, as a row to store.

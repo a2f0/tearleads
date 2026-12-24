@@ -9,6 +9,7 @@ import {
   bootstrapEngineLocalRootContainer,
   cancelEngineDevicePairing,
   createOrganizationViaEngine,
+  deriveSeedPhraseRootIdentity,
   EngineRemoteWorkflowError,
   ensureAuthenticatedEngineSyncSession,
   ensureUnauthenticatedEngineSyncActive,
@@ -363,7 +364,10 @@ export function createEngineDevicesFacade(
       const outcome = await recoverEngineWithSeedPhrase(
         engine,
         shell,
-        seedPhrase,
+        {
+          rootIdentity: await deriveSeedPhraseRootIdentity(seedPhrase),
+          seedPhrase,
+        },
         options,
       );
       if (outcome.status === "recovered") {

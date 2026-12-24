@@ -1,5 +1,3 @@
-import { generateIdentityKeyPairsFromSeedPhrase } from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
 import type {
   ApproveDevicePairingOptions,
   ApproveDevicePairingOutcome,
@@ -40,7 +38,10 @@ import {
   isDeviceStillRegistered,
 } from "./engineDevicePairingStart";
 import { updateEngineDeviceDescriptor } from "./engineDevicesAndTwoFactor";
-import { runRustEngineSeedPhraseRecoveryWith } from "./engineSeedRecoveryOrchestrator";
+import {
+  runRustEngineSeedPhraseRecoveryWith,
+  type SeedPhraseAccount,
+} from "./engineSeedRecoveryOrchestrator";
 
 interface EngineInspectedCandidateBinding {
   readonly client: EngineClient;
@@ -184,24 +185,15 @@ export async function finishEngineDevicePairing(
     };
   }
   if (tearleads.identity.signingFingerprint !== signingFingerprint) {
-    const signingPublicKeyBase64 = readNonEmptyString(
-      readRecordField(data, "rootSigningPublicKeyBase64"),
-    );
-    const encapsulationPublicKeyBase64 = readNonEmptyString(
-      readRecordField(data, "rootEncapsulationPublicKeyBase64"),
-    );
-    if (!signingPublicKeyBase64 || !encapsulationPublicKeyBase64) {
+    const rootIdentity = extractApprovedRootIdentity(data, signingFingerprint);
+    if (!rootIdentity) {
       return {
         reason:
           "Paired device root identity keys are not loaded on this device.",
         status: "unavailable",
       };
     }
-    await tearleads.identity.setDeviceBackedIdentity({
-      encapsulationPublicKey: base64ToBytes(encapsulationPublicKeyBase64),
-      signingFingerprint,
-      signingPublicKey: base64ToBytes(signingPublicKeyBase64),
-    });
+    await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
   }
   if (!applyAuthenticatedEngineSession(tearleads, data)) {
     return {
@@ -361,12 +353,18 @@ export async function approveEngineDevicePairing(
   }
 }
 
+/**
+ * Has the engine recover `account`, and makes it the account of this page. The page
+ * gets its public keys alone: the private ones stay in the engine.
+ */
 export async function recoverEngineWithSeedPhrase(
   client: EngineClient,
   tearleads: Tearleads,
-  seedPhrase: string,
+  account: SeedPhraseAccount,
   options?: RecoverWithSeedPhraseOptions | undefined,
 ): Promise<RecoverWithSeedPhraseOutcome> {
+  const { rootIdentity, seedPhrase } = account;
+  const { signingFingerprint } = rootIdentity;
   const identitySnapshot = tearleads.identity.snapshot;
   const sameSignIn = tearleads.session.captureSignIn();
   const claimToken = generateEngineClaimToken();
@@ -377,6 +375,7 @@ export async function recoverEngineWithSeedPhrase(
     data = await runEngineRemoteAuthWorkflow(client, {
       claimToken,
       ...(mappedDescriptor ? { descriptor: mappedDescriptor } : {}),
+      expectedRootFingerprint: signingFingerprint,
       installSession: true,
       ...(options?.label ? { label: options.label } : {}),
       operation: "recoverWithSeedPhrase",
@@ -400,14 +399,11 @@ export async function recoverEngineWithSeedPhrase(
   }
   const deviceId = readNonEmptyString(readRecordField(data, "deviceId"));
   const userId = readNonEmptyString(readRecordField(data, "userId"));
-  const signingFingerprint = readNonEmptyString(
-    readRecordField(data, "rootSigningKeyFingerprint"),
-  );
   if (
     readRecordField(data, "status") !== "recovered" ||
+    readRecordField(data, "rootSigningKeyFingerprint") !== signingFingerprint ||
     !deviceId ||
-    !userId ||
-    !signingFingerprint
+    !userId
   ) {
     return {
       reason: "Could not recover account with seed phrase.",
@@ -415,21 +411,10 @@ export async function recoverEngineWithSeedPhrase(
     };
   }
   if (
-    (tearleads.identity.signingFingerprint !== signingFingerprint ||
-      tearleads.identity.signingKeyPair !== null) &&
-    seedPhrase.trim().split(/\s+/u).length === 24
+    tearleads.identity.signingFingerprint !== signingFingerprint ||
+    tearleads.identity.signingKeyPair !== null
   ) {
-    const derived = generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
-    const signingPublicKey = derived.signingKeyPair.signingPublicKey.slice();
-    const encapsulationPublicKey =
-      derived.encapsulationKeyPair.publicKey.slice();
-    derived.signingKeyPair.signingPrivateKey.fill(0);
-    derived.encapsulationKeyPair.secretKey.fill(0);
-    await tearleads.identity.setDeviceBackedIdentity({
-      encapsulationPublicKey,
-      signingFingerprint,
-      signingPublicKey,
-    });
+    await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
   }
   if (!applyAuthenticatedEngineSession(tearleads, data)) {
     return {
