@@ -97,13 +97,15 @@ fn a_folder_goes_back_to_where_this_device_has_verified_it() {
     rewrite_moves(&mut elsewhere, "source_container_id='other'");
     let file = PreparedFile::of(&mut elsewhere);
 
-    let mut device = open_device(&dir, "device.db");
-    save_signed_place(&mut device, "private", Some("root"), "[]").unwrap();
-    assert_eq!(restore(&file, &mut device), 1);
-    assert_eq!(waiting(&mut device), []);
-    assert_eq!(parent_of(&mut device, "private").as_deref(), Some("root"));
-
-    // Without a place of its own, a device can only show the one that the file names.
+    // A file can be older than the folder that this device knows. Then, and without a place
+    // of its own, a device can only show the one that the file names.
+    for (signed, shown) in [("root", "root"), ("made-since", "other")] {
+        let mut device = open_device(&dir, &format!("{signed}.db"));
+        save_signed_place(&mut device, "private", Some(signed), "[]").unwrap();
+        assert_eq!(restore(&file, &mut device), 1);
+        assert_eq!(waiting(&mut device), []);
+        assert_eq!(parent_of(&mut device, "private").as_deref(), Some(shown));
+    }
     let mut new_device = open_chacha_db(&dir, "new.db", 0x72);
     assert_eq!(restore(&file, &mut new_device), 1);
     assert_eq!(

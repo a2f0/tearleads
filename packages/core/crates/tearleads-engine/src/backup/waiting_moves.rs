@@ -28,9 +28,10 @@ const SIGNED_PLACES: &str = "container_signed_places";
 /// The parents of the folders whose signed place this device knows.
 type SignedParents = StringMap<String>;
 
-/// Reads the signed places, which a restore empties. A database that is still empty has no
-/// table for them.
-pub(super) fn read_signed_parents<S: StoragePort + ?Sized>(
+/// Takes the signed places out of the database, as a restore keeps none. What is read of the
+/// old database after this can be compared with the restored one. A database that is still
+/// empty has no table for them.
+pub(super) fn take_signed_parents<S: StoragePort + ?Sized>(
     storage: &mut S,
     tables: &[UserTableDef],
 ) -> Result<SignedParents, EngineBackupError> {
@@ -42,6 +43,7 @@ pub(super) fn read_signed_parents<S: StoragePort + ?Sized>(
         &format!("SELECT id, parent_id FROM {SIGNED_PLACES} WHERE parent_id IS NOT NULL"),
     )?
     .rows;
+    let _ = exec_plain(storage, &format!("DELETE FROM {SIGNED_PLACES}"))?;
     let text = |row: &SqlRow, column: &str| match row.columns.get(column) {
         Some(SqlValue::Text(text)) => Some(text.clone()),
         _ => None,
@@ -54,7 +56,8 @@ pub(super) fn read_signed_parents<S: StoragePort + ?Sized>(
 
 /// Drops the moves and links that wait, and returns how many there were. Until the first
 /// sync has read where the server has them, the folders and notes are shown in their old
-/// places: the signed one if this device knew it, or else the one that the file names.
+/// places: the signed one if this device knew it and the file has that folder, or else the
+/// one that the file names.
 pub(super) fn drop_waiting_moves<S: StoragePort + ?Sized>(
     storage: &mut S,
     signed: &SignedParents,
@@ -96,13 +99,13 @@ fn show_folder_in_old_place<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), EngineBackupError> {
     let folder = &intent.subject_id;
-    let Some(old_parent) = signed.get(folder).or(intent.source_container_id.as_ref()) else {
-        return Ok(());
-    };
     let folders = list_all_containers(storage)?;
     let by_id = StringMap::from_pairs(folders.into_iter().map(|it| (it.id.clone(), it)));
-    // The file can have the old parent below the folder by now.
-    if by_id.get(old_parent).is_some() && !is_ancestor_or_self(&by_id, folder, old_parent) {
+    // The file can have an old parent below the folder by now.
+    let can_hold =
+        |it: &&String| by_id.get(it).is_some() && !is_ancestor_or_self(&by_id, folder, it);
+    let named = [signed.get(folder), intent.source_container_id.as_ref()];
+    if let Some(old_parent) = named.into_iter().flatten().find(can_hold) {
         set_container_parent(storage, folder, old_parent, now_iso)?;
     }
     Ok(())

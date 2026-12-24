@@ -16,7 +16,7 @@ pub use super::device_tables::{DEVICE_LOCAL_TABLE_NAMES, is_device_local_table_n
 use super::device_tables::{drop_unkept_tables, forget_doubtful_roots};
 use super::own_definitions::migrate_into_own_tables;
 pub use super::validation::validate_backup_schema;
-use super::waiting_moves::{drop_waiting_moves, read_signed_parents};
+use super::waiting_moves::{drop_waiting_moves, take_signed_parents};
 use super::waiting_work::{check_waiting_work, read_own_files};
 
 const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize", "_config"];
@@ -395,7 +395,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
     let _ = exec_plain(storage, "BEGIN IMMEDIATE")?;
     let outcome = (|| -> Result<RestoredDatabase, EngineBackupError> {
         let all_current = list_user_tables(storage)?;
-        let signed_parents = read_signed_parents(storage, &all_current)?;
+        let signed_parents = take_signed_parents(storage, &all_current)?;
         let own_files = read_own_files(storage, &all_current)?;
         let virtual_tables: Vec<UserTableDef> = all_current
             .iter()

@@ -3,7 +3,7 @@
 
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::intents::{RESTORED_CREATE_TYPE, list_all_local_intents};
-use tearleads_client::repos::typed_places::would_wait_for_place;
+use tearleads_client::repos::typed_places::{save_signed_place, would_wait_for_place};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::super::database::{exec_plain, sql_text};
@@ -162,6 +162,25 @@ fn a_file_of_this_device_goes_only_to_the_note_that_it_was_in() {
         assert_eq!(slots(&mut device, PENDING), kept, "{name}");
         assert_eq!(slots(&mut device, HELD), kept, "{name}");
     }
+}
+
+/// This device knows where a folder of somebody else belongs, and a file never says it.
+#[test]
+fn a_file_stays_in_a_new_note_in_a_folder_of_somebody_else() {
+    let dir = TempTestDir::new("backup-file-below");
+    let mut device = open_device(&dir, "device.db");
+    seed_container(&mut device, "private", "org-1", Some("unseen"), true);
+    save_signed_place(&mut device, "unseen", Some("top"), "[]").unwrap();
+    for sql in [
+        "UPDATE documents SET document_id=NULL WHERE local_id='note'",
+        "UPDATE document_container_projection SET document_id='note'",
+    ] {
+        let _ = exec_plain(&mut device, sql).unwrap();
+    }
+    put_pending(&mut device, "slot", "own");
+    let file = PreparedFile::of(&mut device);
+    file.restore_onto(&mut device).unwrap();
+    assert_eq!(slots(&mut device, PENDING), ["slot"]);
 }
 
 /// Whoever made the file would know the key.
