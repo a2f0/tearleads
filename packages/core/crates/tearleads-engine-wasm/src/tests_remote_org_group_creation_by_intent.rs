@@ -58,7 +58,7 @@ impl SharedFolder {
 }
 
 /// A signed-in device that knows where the organization keeps its group names.
-fn with_the_names_folder() -> SharedFolder {
+pub(super) fn with_the_names_folder() -> SharedFolder {
     let shared = signed_in();
     shared.holds(FOLDER_ID, Some(&metadata_slot(ORG_ID)), None);
     shared
@@ -73,7 +73,7 @@ fn requested(step: &Value) -> Change {
 }
 
 /// Another admin creates a group, and the server has it before this device's next change.
-fn made_by_another_admin(shared: &mut SharedFolder, name: &str) -> Change {
+pub(super) fn made_by_another_admin(shared: &mut SharedFolder, name: &str) -> Change {
     let (_, step) = shared.create_plainly(THEIR_ID, name);
     let theirs = requested(&step);
     let _ = shared.refuse(&theirs, 403, Some("forbidden"));
@@ -179,9 +179,7 @@ fn a_creation_starts_over_with_the_newer_directory() {
         let made = made_by_another_admin(&mut shared, theirs);
         let (_, step) = shared.create_plainly(NEW_ID, "Book Club");
         let first = requested(&step);
-        for policy in ["initialGroupPolicy", "organizationPolicy"] {
-            cache_policy(&shared.groups.host, &made.body[policy]);
-        }
+        shared.server_accepts(&made);
         let next = shared.refuse(&first, 409, None);
         let (_, end) = shared.answer_reads(next);
         if taken {
