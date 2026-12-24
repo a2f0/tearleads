@@ -1,8 +1,8 @@
 {
   "version": 1,
   "files": {
-    "src/scenarios/sharedRotationManyFolders.test.ts": 298994,
-    "src/scenarios/trashPurgeLeftovers.test.ts": 171387,
+    "src/scenarios/sharedRotationManyFolders.test.ts": 69494,
+    "src/scenarios/trashPurgeLeftovers.test.ts": 142022,
     "src/scenarios/failedFolderChange.test.ts": 147179,
     "src/scenarios/hiddenFolderSharing.test.ts": 142735,
     "src/scenarios/moveSharedElsewhere.test.ts": 114531,
@@ -110,6 +110,8 @@
     "src/bobAndAlice.test.ts": 87,
     "src/harness/apiServer.test.ts": 2,
     "src/harness/accessModel.test.ts": 1,
-    "src/harness/versionVectors.test.ts": 1
+    "src/harness/versionVectors.test.ts": 1,
+    "src/scenarios/restoredBackupKeepsReaders.test.ts": 29036,
+    "src/scenarios/restoredBackupSendsNoMoves.test.ts": 11108
   }
 }
