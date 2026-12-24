@@ -7,7 +7,10 @@ import type { AppHostConfig } from "../../src/host/AppHostConfig";
 import { useIdentityEngineClient } from "../../src/providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../src/providers/sdk/TearleadsProvider";
 import { useDeviceFirstContainerContents } from "../../src/stores/device-first/DeviceFirstProvider";
-import { waitForAppTestRuntimeToSettle } from "./appRuntimeIdle";
+import {
+  waitForAppTestRuntimeQuiet,
+  waitForAppTestRuntimeToSettle,
+} from "./appRuntimeIdle";
 import {
   interact,
   selectContainerAndWaitForItemTable,
@@ -331,8 +334,8 @@ export function expectLifecycleReads(
   ).toEqual([]);
 }
 
-/** How many settle passes `waitForLifecycleQuiet` allows before it fails. */
-const LIFECYCLE_QUIET_PASSES = 20;
+/** How long `waitForLifecycleQuiet` waits before it fails. */
+const LIFECYCLE_QUIET_TIMEOUT_MS = 60_000;
 
 /**
  * Waits until the runtime is settled and no request has completed for the
@@ -341,24 +344,16 @@ const LIFECYCLE_QUIET_PASSES = 20;
  */
 export async function waitForLifecycleQuiet() {
   const start = listProxiedApiRequests().length;
-  for (let pass = 0; pass < LIFECYCLE_QUIET_PASSES; pass += 1) {
-    const count = listProxiedApiRequests().length;
-    await act(async () => {
-      expect(
-        await waitForAppTestRuntimeToSettle({
-          apiQuietMs: 500,
-          timeoutMs: 20_000,
-        }),
-      ).toBe(true);
-    });
-    if (listProxiedApiRequests().length === count) return;
-  }
+  const isQuiet = await waitForAppTestRuntimeQuiet({
+    quietMs: 500,
+    timeoutMs: LIFECYCLE_QUIET_TIMEOUT_MS,
+  });
+  if (isQuiet) return;
   // Name what kept arriving, so a failure is not a bare test timeout.
-  expect(
-    listProxiedApiRequests()
-      .slice(start)
-      .map((request) => `${request.method} ${requestPath(request.url)}`),
-  ).toEqual([]);
+  const sent = listProxiedApiRequests()
+    .slice(start)
+    .map((request) => `${request.method} ${requestPath(request.url)}`);
+  throw new Error(`The runtime did not become quiet. Sent: ${sent.join(", ")}`);
 }
 
 /** Detect a measurement that stopped before delayed follow-up work began. */
