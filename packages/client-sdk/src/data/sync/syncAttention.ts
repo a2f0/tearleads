@@ -121,8 +121,8 @@ function readCategoryPriority(category: SyncAttentionCategory): number {
 
 /**
  * - `container_move_reverted`: a queued folder move was undone.
- * - `folders_left_out`: folders that the server says were deleted kept their old
- *   keys when a group got a new one. One notice names all of an organization's.
+ * - `folders_left_out`: folders that were deleted kept their old keys when a
+ *   group got a new one. One notice names all of an organization's.
  * - `group_change_not_made`: a change of a group had no answer, and turned out later
  *   not to have been made.
  */

@@ -1,11 +1,13 @@
 # Signed container deletion
 
 [`SignedContainerDeletion.tla`](./SignedContainerDeletion.tla) models a design
-that is **implemented except for dropped grants**: the
+that is **implemented in part**: the
 [signed folder deletion](../../../docs/keying-design/signed-container-deletion.md)
-of [#4202](https://github.com/a2f0/tearleads/issues/4202). It decided which rules
-a device may apply to a deletion proof before that code was written. The seams
-below are the code that each part describes.
+of [#4202](https://github.com/a2f0/tearleads/issues/4202). Two parts are missing.
+The client drops no grant yet, and it does not read how a folder above the deleted
+one came from the state in the proof to a later one that it has verified. The
+model decided which rules a device may apply to a deletion proof before that code
+was written. The seams below are the code that each part describes.
 
 A group is granted one leaf folder below one other folder. A device gives the
 group a new key, for which it has to rewrite the leaf or leave it out as
@@ -52,8 +54,8 @@ has a dishonest one, checks safety only, and explores 74,614 generated and
 Each control flips one constant in
 [`protocolSignedContainerDeletionNegativeControls.ts`](../../../scripts/protocol/protocolSignedContainerDeletionNegativeControls.ts):
 
-- `RequireProof = FALSE` violates `LeftOutOnlyByAnAdmin`. This is the state of
-  `main`.
+- `RequireProof = FALSE` violates `LeftOutOnlyByAnAdmin`. This was the rule
+  before the client demanded a proof.
 - `ServeProofToLaterAdmin = FALSE` violates `HonestServerNeverRefused`: serving
   the proof only to those who could read the folder when it was deleted strands
   an admin of the group who came later.

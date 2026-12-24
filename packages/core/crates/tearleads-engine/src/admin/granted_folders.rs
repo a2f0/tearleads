@@ -28,15 +28,7 @@ use crate::sync::mutations::{
 };
 use crate::sync::projections::deletion::{FolderDeletions, missing_deletion_proof};
 use crate::sync::projections::{query_container_writer_projections, query_containers_or_deletions};
-use crate::sync::projections_wire::{
-    DecodedContainerProjectionItem, HeldProjectionCitations, ProjectionBatchFailure,
-};
-
-/// The API answers this for a folder that does not exist. It refuses one that the
-/// caller has no access to with another status.
-pub(super) fn says_deleted(failure: &ProjectionBatchFailure) -> bool {
-    failure.status == 404 && failure.code.as_deref() == Some("container_not_found")
-}
+use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 
 /// What the server has of the folders that a change rewrites. Nothing has verified it.
 #[derive(Debug, Default)]
@@ -86,7 +78,7 @@ where
                 failure,
                 deletion,
             } => {
-                if !says_deleted(&failure) || !may_be_deleted.contains(&container_id) {
+                if !failure.says_deleted() || !may_be_deleted.contains(&container_id) {
                     return Err(failure.into());
                 }
                 let proof = deletion.ok_or_else(|| missing_deletion_proof(&container_id))?;

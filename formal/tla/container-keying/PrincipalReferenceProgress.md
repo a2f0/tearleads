@@ -40,9 +40,9 @@ and re-grant or freshness of a first-seen policy on a dishonest server.
 
 ## Folders left out by the client
 
-A coded container-not-found response is not signed. The client leaves the folder
-out of the group's key change, keeps the signed grant, and records the folder in
-`folders_left_out` once the change is committed
+If the server says that a granted folder was deleted, the client leaves it out of
+the group's key change only with a valid signed proof. It keeps the signed grant,
+and records the folder in `folders_left_out` once the change is committed
 ([`record_folders_without_new_key`](../../../packages/core/crates/tearleads-engine/src/admin/granted_folders.rs)).
 A failed or unacknowledged commit records nothing. If the server serves the
 folder again,
@@ -51,8 +51,8 @@ records a security incident, and the folder gets a new key before this device
 writes there.
 [`deletedContainerGrants.test.ts`](../../../packages/api/src/routes/principals/deletedContainerGrants.test.ts)
 covers rotating past a deleted container on the API. What the client keeps is
-outside this model's honest-API progress abstraction. A [signed
-deletion](./SignedContainerDeletion.md) is proposed to replace the server's word.
+outside this model's honest-API progress abstraction. The proof has [a model of
+its own](./SignedContainerDeletion.md).
 
 The table `principal_grant_retirements` records the grants that a group gave up
 explicitly

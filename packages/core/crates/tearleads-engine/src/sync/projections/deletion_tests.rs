@@ -2,14 +2,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpPort, HttpRequest};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
+use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
 use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode as Code};
 
 use super::FolderDeletions;
-use crate::admin_roster_vouching_fixtures::{ALICE, CAROL, EVE, ORG_ID as ORG};
+use crate::admin_roster_vouching_fixtures::{ALICE, CAROL, EVE, MEMBER_GRP as TEAM, ORG_ID as ORG};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::projections_citations::UsedHeldCitations;
@@ -17,6 +18,8 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::purge_world::{
     ALICE_, CAROL_, DAVE_, EVE_, OLD, Person, ROOT, SUB, TRASH, World, forge_signature,
 };
+use crate::sync::purge_world_people::remove_carol;
+use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
@@ -50,20 +53,25 @@ fn check(
     again: Option<&Value>,
 ) -> (Result<(), SyncError>, Vec<String>) {
     let mut proven = StringSet::new();
-    let (checked, asked) = check_unless_proven(world, proof, used, again, &mut proven);
+    let again = again.map(|proof| encode_deletions(&[proof]));
+    let (checked, asked) = check_unless_proven(world, &[proof], used, again.as_ref(), &mut proven);
     let id = proof["containerId"].as_str().unwrap();
     assert_eq!(proven.contains(id), checked.is_ok());
     (checked, asked)
 }
 
+/// The same for the `proofs` of one change, in turn. The server answers `again` if it is
+/// asked for the last one once more.
 fn check_unless_proven(
     world: &mut World,
-    proof: &Value,
+    proofs: &[&Value],
     used: UsedHeldCitations,
-    again: Option<&Value>,
+    again: Option<&HttpResponse>,
     proven: &mut StringSet,
 ) -> (Result<(), SyncError>, Vec<String>) {
-    let id = proof["containerId"].as_str().unwrap();
+    let id_of = |proof: &Value| proof["containerId"].as_str().unwrap().to_owned();
+    let last = id_of(proofs.last().unwrap());
+    let proofs = proofs.iter().map(|&proof| (id_of(proof), proof.clone()));
     let (keys, targets) = (ALICE_.actor.caller_keys(), StringMap::new());
     let (groups, signers) = (StringMap::new(), signer_keys_for(&[&ALICE_.actor]));
     let ctx = make_ctx(&ALICE_.actor, &keys, &targets, &groups, &signers);
@@ -74,10 +82,10 @@ fn check_unless_proven(
         }
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         assert_eq!(body["includeDeletionProofs"], true, "{body}");
-        assert_eq!(body["containerIds"], json!([id]), "{body}");
-        encode_deletions(&[again.expect("a proof that nobody asked for")])
+        assert_eq!(body["containerIds"], json!([last]), "{body}");
+        again.expect("a proof that nobody asked for").clone()
     });
-    let checked = FolderDeletions::new(vec![(id.to_owned(), proof.clone())], used).prove(
+    let checked = FolderDeletions::new(proofs.collect(), used).prove(
         &mut world.db,
         &mut authed_mock_client(&mut http, &FixedClock(1_775_200_000_000)),
         &PureRustBulkCrypto,
@@ -316,10 +324,113 @@ fn a_folder_is_proven_gone_once_in_a_change() {
     let mut world = World::new();
     let mut proof = deleted_by(&world, &ALICE_, &world.folder(SUB));
     let (mut proven, unused) = (StringSet::new(), UsedHeldCitations::default);
-    let (checked, _) = check_unless_proven(&mut world, &proof, unused(), None, &mut proven);
+    let (checked, _) = check_unless_proven(&mut world, &[&proof], unused(), None, &mut proven);
     checked.unwrap();
     forge_signature(&mut proof["deletion"]["event"]["event"]);
-    let (checked, asked) = check_unless_proven(&mut world, &proof, unused(), None, &mut proven);
+    let (checked, asked) = check_unless_proven(&mut world, &[&proof], unused(), None, &mut proven);
     checked.unwrap();
     assert_eq!(asked, [""; 0]);
+}
+
+/// This device asks for the proof of [`SUB`] once more, and the server sends what `answer`
+/// makes of a genuine one. That does not prove the folder gone.
+fn refuses_again(answer: impl FnOnce(&World, &Value) -> HttpResponse) -> SyncError {
+    let mut world = World::new();
+    let genuine = deleted_by(&world, &ALICE_, &world.folder(SUB));
+    let mut damaged = genuine.clone();
+    forge_signature(&mut damaged["path"][0]["event"]["event"]);
+    let held = used(genuine["path"][0]["manifestHash"].as_str().unwrap());
+    let again = answer(&world, &genuine);
+    let mut proven = StringSet::new();
+    let (checked, _) =
+        check_unless_proven(&mut world, &[&damaged], held, Some(&again), &mut proven);
+    assert!(!proven.contains(SUB));
+    checked.unwrap_err()
+}
+
+#[test]
+fn a_folder_that_is_served_when_its_proof_is_asked_for_again_was_not_deleted() {
+    let err = refuses_again(|world, _| encode_container_query_response(&[&world.folder(SUB)]));
+    let SyncError::Protocol(message) = &err else {
+        panic!("{err:?}");
+    };
+    assert!(message.contains("now serves it"), "{message}");
+}
+
+/// Nor was one that is refused for another reason. The server may not prove the opposite in
+/// the same answer.
+#[test]
+fn a_proof_that_is_asked_for_again_comes_only_with_the_answer_that_the_folder_is_gone() {
+    for (status, code) in [(403, "forbidden"), (404, "not_found"), (409, "conflict")] {
+        let err = refuses_again(|_, genuine| {
+            let mut again = encode_deletions(&[genuine]);
+            let mut body: Value = serde_json::from_slice(&again.body).unwrap();
+            body["results"][0]["failure"]["status"] = json!(status);
+            body["results"][0]["failure"]["code"] = json!(code);
+            again.body = serde_json::to_vec(&body).unwrap();
+            again
+        });
+        let SyncError::HttpStatus {
+            status: refused, ..
+        } = err
+        else {
+            panic!("{code}: {err:?}");
+        };
+        assert_eq!(refused, status);
+    }
+}
+
+#[test]
+fn two_folders_of_one_change_may_have_been_deleted_by_different_people() {
+    let mut world = World::new();
+    let by_carol = deleted_by(&world, &CAROL_, &world.folder(SUB));
+    let by_alice = deleted_by(&world, &ALICE_, &world.folder(OLD));
+    let (mut proven, unused) = (StringSet::new(), UsedHeldCitations::default());
+    let proofs = [&by_carol, &by_alice];
+    let (checked, _) = check_unless_proven(&mut world, &proofs, unused, None, &mut proven);
+    checked.unwrap();
+    assert!(proven.contains(SUB) && proven.contains(OLD));
+    assert_eq!(incidents(&mut world), [""; 0]);
+}
+
+/// What this device has just stored for the first folder says nothing about the second. A
+/// server that is asked again could answer better, and nobody would hear of the first answer.
+#[test]
+fn a_proof_for_an_older_state_is_reported_also_after_a_valid_one() {
+    let mut world = World::new();
+    let older = deleted_by(&world, &ALICE_, &world.folder(SUB));
+    world.rekey(SUB);
+    world.read_folder(SUB).unwrap();
+    let newer = encode_deletions(&[&deleted_by(&world, &ALICE_, &world.folder(SUB))]);
+    let valid = deleted_by(&world, &CAROL_, &world.folder(OLD));
+    let (mut proven, unused) = (StringSet::new(), UsedHeldCitations::default());
+    let proofs = [&valid, &older];
+    let (checked, asked) =
+        check_unless_proven(&mut world, &proofs, unused, Some(&newer), &mut proven);
+    let _ = checked.unwrap_err();
+    assert!(!asked.iter().any(|url| url.ends_with(QUERY)), "{asked:?}");
+    assert!(proven.contains(OLD) && !proven.contains(SUB));
+    assert_eq!(
+        incidents(&mut world),
+        ["rollback container.deletion.verify"]
+    );
+}
+
+/// Carol could delete the folder only as an admin of the team, which she has left since. As
+/// with a folder above, no other proof will ever exist.
+#[test]
+fn the_signer_may_have_left_the_group_that_made_them_an_admin() {
+    let mut world = World::new();
+    let proof = deleted_by(&world, &CAROL_, &world.folder(SUB));
+    remove_carol(&mut world.people);
+    accepts(&mut world, &proof);
+
+    // The same once this device knows that she has left.
+    let known = get_principal_policy_checkpoint(&mut world.db, "group", TEAM).unwrap();
+    let known = known.unwrap().pin;
+    assert!(matches!(
+        known,
+        PrincipalPolicyPin::Pinned { version: 3, .. }
+    ));
+    accepts(&mut world, &proof);
 }

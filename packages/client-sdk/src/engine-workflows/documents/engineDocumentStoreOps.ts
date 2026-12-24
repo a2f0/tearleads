@@ -184,17 +184,19 @@ export async function runEngineAttachFiles(
   ctx: EngineDocumentOpsContext,
   files: ReadonlyArray<DocumentAttachmentUpload>,
 ): Promise<void> {
+  // Opening it stores a document that is still blank, so a file that cannot be
+  // read has to fail before that.
+  const prepared = await Promise.all(
+    files.map((file) =>
+      prepareAttachmentUploadPayload(file, crypto.randomUUID()),
+    ),
+  );
   const canWrite = await ctx.openForWriting(() => true);
   if (files.length === 0) {
     if (canWrite) await ctx.settleDeferredInitialUpdate();
     return;
   }
   if (!canWrite) throw new Error(FILES_NOT_TAKEN);
-  const prepared = await Promise.all(
-    files.map((file) =>
-      prepareAttachmentUploadPayload(file, crypto.randomUUID()),
-    ),
-  );
   await storeFilesAndApplyEdit(ctx, prepared, {
     attachments: prepared.map((item) => item.attachment),
     kind: "addAttachments",

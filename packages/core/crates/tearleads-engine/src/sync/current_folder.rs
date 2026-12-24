@@ -2,7 +2,6 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::executor_trust::fetch_and_verify_container_projection;
@@ -63,7 +62,15 @@ where
         let mut conflicts = 0;
         loop {
             let done = self.retry_with_current(now_iso, |ports| {
-                let folder = ports.read_anew(container_id, now_iso)?;
+                // This asks the server each time.
+                let folder = fetch_and_verify_container_projection(
+                    ports.exec,
+                    ports.storage,
+                    ports.client,
+                    ports.held,
+                    container_id,
+                    now_iso,
+                )?;
                 change(ports, &folder)
             });
             match done {
@@ -86,18 +93,5 @@ where
         self.read_person(user_id, now_iso)?;
         let held = self.exec.user_targets().get(user_id).cloned();
         held.ok_or_else(|| SyncError::protocol(format!("no key of user '{user_id}' is known")))
-    }
-
-    fn read_anew(&mut self, container_id: &str, now_iso: &str) -> Result<Value, SyncError> {
-        let held = StringSet::from_iter([container_id.to_owned()]);
-        self.exec.evict_container_projections(&held);
-        fetch_and_verify_container_projection(
-            self.exec,
-            self.storage,
-            self.client,
-            self.held,
-            container_id,
-            now_iso,
-        )
     }
 }

@@ -15,7 +15,6 @@ use tearleads_client::repos::org_read_model::{
 };
 use tearleads_core::canonical::StringSet;
 
-use super::granted_folders::says_deleted;
 use super::member_key_look::UnfinishedKeyLook;
 use super::personal_org_rotation_trust::ResolvedRotationTrust;
 use super::shared_org_rotation::KeyRenewal;
@@ -219,7 +218,7 @@ where
                     container_id,
                     failure,
                     ..
-                } if says_deleted(&failure) => (container_id, Ok(())),
+                } if failure.says_deleted() => (container_id, Ok(())),
                 DecodedContainerProjectionItem::Failure {
                     container_id,
                     failure,

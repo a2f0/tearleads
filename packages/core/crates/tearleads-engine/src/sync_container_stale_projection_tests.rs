@@ -8,6 +8,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::sync::SyncError;
+use crate::sync::recipient_checkpoints::Recipient;
 use crate::sync::step_projection_checkpoints::accept_container_projection;
 use crate::sync_container_query_helpers::share_container_at;
 use crate::sync_container_stale_projection_helpers::{
@@ -211,8 +212,12 @@ fn a_held_copy_behind_the_verified_state_is_not_revoked_from() {
     accept_container_projection(&mut world.db, &current, author, &signers, &none, NOW).unwrap();
     let sent = run(&mut world, Op::Revoke(&with_bob), &[&current], None);
     assert_eq!((sent.queries, sent.writes.len()), (1, 0));
-    let refusal = sent.result.unwrap_err().to_string();
-    assert!(refusal.contains("is stale"), "{refusal}");
+    // Whoever asked reads the folder again then.
+    assert!(
+        matches!(&sent.result, Err(SyncError::RecipientBehind(Recipient::Folder(id))) if id == "ctr-other"),
+        "{:?}",
+        sent.result
+    );
 }
 
 /// The folder itself did not change, but the one above it did.

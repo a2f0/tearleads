@@ -201,6 +201,14 @@ function useDeleteNote(input: {
   );
 }
 
+/** The engine moves only what it holds, so an unstored note has to stay. */
+function useCanDeleteNote(unstoredNotes: ReadonlyArray<DocumentSummary>) {
+  return useCallback(
+    (noteId: string) => !unstoredNotes.some((note) => note.id === noteId),
+    [unstoredNotes],
+  );
+}
+
 /** Whether the note was listed since it is shown. If not now, it was deleted. */
 function useWasListed(noteId: string | null, isListed: boolean): boolean {
   const [seen, setSeen] = useState({ noteId, wasListed: isListed });
@@ -324,6 +332,7 @@ export function useNotesDirectory({
     [selectNoteRoute, setSelectedNoteId],
   );
 
+  const canDeleteNote = useCanDeleteNote(unstoredNotes);
   const deleteNote = useDeleteNote({
     isBlankNote,
     mergeNoteSummary,
@@ -336,6 +345,7 @@ export function useNotesDirectory({
   });
 
   return {
+    canDeleteNote,
     createNote,
     deleteNote,
     isContainerTrashed,

@@ -317,6 +317,14 @@ pub struct ProjectionBatchFailure {
     pub error: String,
 }
 
+impl ProjectionBatchFailure {
+    /// The API answers this for a folder that does not exist. It refuses one that the
+    /// caller has no access to with another status.
+    pub(crate) fn says_deleted(&self) -> bool {
+        self.status == 404 && self.code.as_deref() == Some("container_not_found")
+    }
+}
+
 impl From<ProjectionBatchFailure> for SyncError {
     fn from(failure: ProjectionBatchFailure) -> Self {
         Self::HttpStatus {

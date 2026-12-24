@@ -84,7 +84,7 @@ share, a move, a revoke and a rekey (`child/mutationSubmit.ts:208` in
 
 | Change | Signs the folders below again | Where |
 | --- | --- | --- |
-| Share with a user or a group | Yes | [`commands_remote_containers.rs:395`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers.rs) |
+| Share with a user or a group | Yes | [`commands_remote_containers.rs:384`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers.rs) |
 | Group change | Yes | [`commands_remote_org_remat.rs:208`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat.rs) |
 | Key change of a personal organization | Yes | [`personal_org_rotation_remat.rs:409`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_remat.rs) |
 | Move | No. The app queues a move and sync sends it | [`move_intent_replay.rs:171`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs), then `:213` settles it |

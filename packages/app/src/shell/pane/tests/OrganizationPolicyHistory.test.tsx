@@ -21,6 +21,11 @@ import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import {
+  getPolicyVersionDialog,
+  getPolicyVersionRow,
+  listPolicyVersions,
+} from "../../../../test/helpers/org-manager/policyHistoryTable";
 import { cleanupPaneTestEnvironment } from "../../../../test/helpers/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 
@@ -63,11 +68,20 @@ async function readHistory(pane: HTMLElement, newestVersion: number) {
   await click(await within(pane).findByRole("tab", { name: "Policy history" }));
   await waitFor(
     () => {
-      expect(within(pane).getByText(`Version ${newestVersion}`)).toBeTruthy();
+      expect(listPolicyVersions(pane)[0]).toBe(newestVersion);
     },
     { timeout: 20_000 },
   );
   expect(within(pane).queryByText(UNAVAILABLE)).toBeNull();
+}
+
+/** Opens a version's detail from its row. */
+async function openVersion(
+  pane: HTMLElement,
+  version: number,
+): Promise<HTMLElement> {
+  await click(getPolicyVersionRow(pane, version));
+  return getPolicyVersionDialog(pane, version);
 }
 
 test(
@@ -81,8 +95,11 @@ test(
 
     await openSection(pane, "Organization");
     await readHistory(pane, 1);
-    expect(within(pane).getByText("Group created: Admins")).toBeTruthy();
-    expect(within(pane).getAllByText(/^Group created: /u)).toHaveLength(2);
+    const founding = await openVersion(pane, 1);
+    expect(within(founding).getByText("Group created: Admins")).toBeTruthy();
+    expect(within(founding).getByText("Group created: Members")).toBeTruthy();
+    expect(within(founding).getAllByText(/^Group created: /u)).toHaveLength(2);
+    await click(within(founding).getByRole("button", { name: "Close" }));
 
     await openGroup(pane, "Admins");
     await readHistory(pane, 1);
@@ -112,9 +129,16 @@ test(
     await openOrgManager(recovered);
     await openSection(recovered, "Organization");
     await readHistory(recovered, 2);
-    // Team, and the two groups the organization was founded with.
-    expect(within(recovered).getAllByText(/^Group created: /u)).toHaveLength(3);
-    expect(within(recovered).getByText("Version 1")).toBeTruthy();
+    expect(listPolicyVersions(recovered)).toEqual([2, 1]);
+    // The new device reads the group name after the history, and the row that
+    // showed its id until then takes it up.
+    await within(recovered).findByText("Group created: Team", undefined, {
+      timeout: 20_000,
+    });
+    // The two groups the organization was founded with.
+    const founding = await openVersion(recovered, 1);
+    expect(within(founding).getAllByText(/^Group created: /u)).toHaveLength(2);
+    await click(within(founding).getByRole("button", { name: "Close" }));
 
     // Team's states cite Admins.
     await openGroup(recovered, "Team");

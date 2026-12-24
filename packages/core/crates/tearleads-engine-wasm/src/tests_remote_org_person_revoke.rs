@@ -130,5 +130,8 @@ fn a_revoke_is_not_signed_for_an_older_folder() {
     while !step["activeHttpRequestIds"].as_array().unwrap().is_empty() {
         step = shared.serve(&served(&folder), &step);
     }
-    assert!(refused(&step).contains("rollback"), "{step}");
+    assert!(
+        refused(&step).contains("older than the local checkpoint"),
+        "{step}"
+    );
 }
