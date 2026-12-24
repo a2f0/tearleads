@@ -4,13 +4,13 @@ import type {
   ReferencedPrincipalHead,
   VerifiedPrincipalPolicyHistory,
 } from "@tearleads/crypto";
-import type { PrincipalPolicyArtifactRead } from "../../access/read/principalPolicyArtifacts";
 import { beginPrincipalHistoryVerification } from "../../utils/principalHistoryWork";
 import { preparePrincipalHistory } from "./preparePrincipalHistory";
 import {
   principalHistoryExecutionBudget,
   requirePrincipalHistoryContinuation,
 } from "./principalHistoryExecution";
+import type { PrincipalHistoryReads } from "./principalHistoryRecords";
 
 /** Reuse a verified prefix or yield to preparation outside the transaction. */
 export async function getVerifiedPrincipalHistory(
@@ -18,7 +18,7 @@ export async function getVerifiedPrincipalHistory(
   head: ReferencedPrincipalHead,
   retainedReferences: readonly ReferencedPrincipalHead[],
   kind: PrincipalHistoryVerificationKind = "policy",
-  artifactRead?: PrincipalPolicyArtifactRead,
+  reads: PrincipalHistoryReads = {},
 ): Promise<VerifiedPrincipalPolicyHistory> {
   beginPrincipalHistoryVerification();
   let prepared = await preparePrincipalHistory(executor, {
@@ -26,7 +26,7 @@ export async function getVerifiedPrincipalHistory(
     kind,
     retainedReferences,
     budget: principalHistoryExecutionBudget(head),
-    ...(artifactRead ? { artifactRead } : {}),
+    ...reads,
   });
   while (!prepared.complete) {
     requirePrincipalHistoryContinuation(prepared.request);
@@ -35,7 +35,7 @@ export async function getVerifiedPrincipalHistory(
       kind,
       retainedReferences,
       budget: principalHistoryExecutionBudget(head),
-      ...(artifactRead ? { artifactRead } : {}),
+      ...reads,
     });
   }
   return prepared.history;

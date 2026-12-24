@@ -36,6 +36,38 @@ function getHistory(
   );
 }
 
+/** Statements that reading a page costs beyond its access check. */
+async function historyStatements(
+  actor: TestUser,
+  organizationId: string,
+  stateHash: string,
+) {
+  const access = { statements: 0 };
+  const workflow = { statements: 0 };
+  const countedDb: ApiDatabase = {
+    ...db,
+    transaction: (operation) =>
+      db.transaction(async (tx) => {
+        await withDatabaseStatementCounter(access, () =>
+          requireDirectOrganizationAccess({
+            executor: tx,
+            organizationId,
+            userId: actor.userId,
+          }),
+        );
+        return withDatabaseStatementCounter(workflow, () => operation(tx));
+      }),
+  };
+  await runGetOrganizationPolicyHistoryWorkflow(countedDb, {
+    organizationId,
+    requesterUserId: actor.userId,
+    stateHash,
+  });
+  // The workflow checks access again; the rest is what reading history costs.
+  expect(access.statements).toBeGreaterThan(0);
+  return workflow.statements - access.statements;
+}
+
 async function membersFromSources(
   actor: TestUser,
   history: OrganizationPolicyHistoryResponse,
@@ -123,31 +155,52 @@ test("history returns exact existing evidence without plaintext names, including
     .from(principalStatePayloads)
     .where(eq(principalStatePayloads.principalId, organizationId));
   expect(after).toEqual(before);
-  const access = { statements: 0 };
-  const workflow = { statements: 0 };
-  const countedDb: ApiDatabase = {
-    ...db,
-    transaction: (operation) =>
-      db.transaction(async (tx) => {
-        await withDatabaseStatementCounter(access, () =>
-          requireDirectOrganizationAccess({
-            executor: tx,
-            organizationId,
-            userId: owner.userId,
+  expect(
+    await historyStatements(owner, organizationId, target.stateHash),
+  ).toBeLessThanOrEqual(5);
+});
+
+test("a history page's statements do not grow with the groups it cites", async () => {
+  const owner = createTestUser();
+  await registerAndAuthenticateUsers(owner);
+  const organizationId = await getDefaultOrganizationId(owner.userId);
+  for (let created = 0; created < 8; created++) {
+    const response = await requestAfterPrincipalPreparation(
+      `/organizations/${organizationId}/groups`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(
+          await createGroupRequest({
+            actor: owner,
+            groupId: crypto.randomUUID(),
+            name: `Team ${created}`,
           }),
-        );
-        return withDatabaseStatementCounter(workflow, () => operation(tx));
-      }),
-  };
-  await runGetOrganizationPolicyHistoryWorkflow(countedDb, {
+        ),
+      },
+    );
+    expect(response.status, await response.clone().text()).toBe(200);
+  }
+  const head = await getCurrentPrincipalState(
+    "organization",
     organizationId,
-    requesterUserId: owner.userId,
-    stateHash: target.stateHash,
-  });
-  // The workflow checks access again; the rest is what reading history costs.
-  // It grows by two or three statements for each group the page cites.
-  expect(access.statements).toBeGreaterThan(0);
-  expect(workflow.statements - access.statements).toBeLessThanOrEqual(7);
+    db,
+  );
+  if (!head) throw new Error("Expected organization policy");
+  const page = await getHistory(owner, organizationId, head.stateHash);
+  expect(page.status, await page.clone().text()).toBe(200);
+  const { evidence } = OrganizationPolicyHistoryResponseSchema.parse(
+    await page.json(),
+  );
+  expect(evidence.groups.length).toBeGreaterThanOrEqual(8);
+  // Four statements, and one for each level of the organization's own proof
+  // tree, which its number of versions sets.
+  expect(
+    await historyStatements(owner, organizationId, head.stateHash),
+  ).toBeLessThanOrEqual(4 + Math.ceil(Math.log2(head.version)));
 });
 
 test("organization members may read history while outsiders and unauthenticated requests are refused", async () => {

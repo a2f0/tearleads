@@ -9,7 +9,6 @@ import type {
   ReferencedPrincipalHead,
   VerifiedPrincipalPolicyHistory,
 } from "@tearleads/crypto";
-import type { PrincipalPolicyArtifactRead } from "../../access/read/principalPolicyArtifacts";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import type { SignerCache } from "../signerPublicKey";
 import {
@@ -22,6 +21,7 @@ import type {
 } from "./principalHistoryPreparationRequest";
 import { principalHistoryProtection } from "./principalHistoryProtection";
 import {
+  type PrincipalHistoryReads,
   principalHistoryError,
   principalHistoryHead,
   principalHistorySigner,
@@ -183,8 +183,7 @@ export async function preparePrincipalHistory(
     readonly kind?: PrincipalHistoryVerificationKind;
     readonly retainedReferences?: readonly ReferencedPrincipalHead[];
     readonly budget: PrincipalHistoryPreparationBudget;
-    readonly artifactRead?: PrincipalPolicyArtifactRead;
-  },
+  } & PrincipalHistoryReads,
 ): Promise<PrincipalHistoryPreparation> {
   const head = principalHistoryHead(request.head);
   const { budget } = request;
@@ -212,7 +211,7 @@ export async function preparePrincipalHistory(
       head.version,
       local,
       budget.signers,
-      request.artifactRead,
+      request,
     );
     // Removing one unusable hint is bounded progress; the next request can
     // resume an earlier hint without repeatedly selecting this invalid row.
@@ -256,6 +255,7 @@ export async function preparePrincipalHistory(
       finished.value,
       references,
       kind,
+      request.entries,
     );
     if (!selected) {
       await resetBufferedPrincipalHistoryProgress(executor, {

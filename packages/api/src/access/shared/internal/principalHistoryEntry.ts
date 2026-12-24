@@ -10,7 +10,7 @@ import {
   type ManagedRecipientPrincipalType,
   type PrincipalProjectionRole,
 } from "@tearleads/crypto";
-import { and, eq, type GetColumnData, type SQL, sql } from "drizzle-orm";
+import { and, eq, type GetColumnData, or, type SQL, sql } from "drizzle-orm";
 import {
   getPrincipalPolicyArtifactsForState,
   type PrincipalPolicyArtifactRead,
@@ -26,6 +26,7 @@ import {
   resolveCachedArtifactCheckResult,
 } from "./principalPolicyArtifactsCache";
 import {
+  principalStateReferenceKey,
   principalStateSelect,
   readStoredPrincipalContainerGrants,
   type StoredPrincipalStateChainEntry,
@@ -76,18 +77,24 @@ const emptyArtifacts = {
 };
 type RowKind = "state" | "member" | "payload" | "envelope" | "envelopes_digest";
 
-interface EntryScope {
+// Bound SQL parameter counts.
+const ENTRY_BATCH_SIZE = 100;
+
+export interface EntryScope {
   readonly principalType: ManagedRecipientPrincipalType;
   readonly principalId: string;
   readonly version: number;
 }
 
-function buildEntryRead(executor: DatabaseSession, input: EntryScope) {
-  const scope = and(
+function entryFilter(input: EntryScope) {
+  return and(
     eq(principalStates.principalType, input.principalType),
     eq(principalStates.principalId, input.principalId),
     eq(principalStates.version, input.version),
   );
+}
+
+function buildEntryRead(executor: DatabaseSession, scope: SQL | undefined) {
   return executor
     .select({
       kind: sql<RowKind>`'state'`,
@@ -281,6 +288,24 @@ function resolveCachedEntryArtifacts(
   );
 }
 
+function entriesFromRows(
+  rows: Awaited<ReturnType<typeof buildEntryRead>>,
+): StoredPrincipalStateChainEntry[] {
+  const members = Map.groupBy(
+    rows.filter((row) => row.kind === "member"),
+    principalStateReferenceKey,
+  );
+  return rows
+    .filter((row) => row.kind === "state")
+    .map((state) => ({
+      state: toStoredPrincipalState(state),
+      grants: readStoredPrincipalContainerGrants(state.containerGrants),
+      projection: (members.get(principalStateReferenceKey(state)) ?? [])
+        .map(toStoredProjectionMember)
+        .sort((a, b) => compareCanonicalStrings(a.userId, b.userId)),
+    }));
+}
+
 /** Single-version only: large pages keep the cheaper two-query join plan. */
 export async function readPrincipalHistoryEntryRows(
   executor: DatabaseSession,
@@ -294,7 +319,7 @@ export async function readPrincipalHistoryEntryRows(
         artifactRead.stateHash,
       )
     : undefined;
-  const query = buildEntryRead(executor, input);
+  const query = buildEntryRead(executor, entryFilter(input));
   if (artifactRead) {
     if (cached) {
       appendCachedArtifactCheckReads(
@@ -352,16 +377,25 @@ export async function readPrincipalHistoryEntryRows(
       artifactRead.artifacts = resolved;
     }
   }
-  const state = rows.find((row) => row.kind === "state");
-  if (!state) return [];
-  return [
-    {
-      state: toStoredPrincipalState(state),
-      grants: readStoredPrincipalContainerGrants(state.containerGrants),
-      projection: rows
-        .filter((row) => row.kind === "member")
-        .map(toStoredProjectionMember)
-        .sort((a, b) => compareCanonicalStrings(a.userId, b.userId)),
-    },
-  ];
+  return entriesFromRows(rows);
+}
+
+/**
+ * Read these exact entries, of any principals, in one statement for each 100
+ * keys. Rows are unverified, and a missing entry is absent from the result.
+ */
+export async function readPrincipalHistoryEntryBatch(
+  executor: DatabaseSession,
+  keys: readonly EntryScope[],
+): Promise<StoredPrincipalStateChainEntry[]> {
+  const entries: StoredPrincipalStateChainEntry[] = [];
+  for (let start = 0; start < keys.length; start += ENTRY_BATCH_SIZE) {
+    const batch = keys.slice(start, start + ENTRY_BATCH_SIZE);
+    entries.push(
+      ...entriesFromRows(
+        await buildEntryRead(executor, or(...batch.map(entryFilter))),
+      ),
+    );
+  }
+  return entries;
 }

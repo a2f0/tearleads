@@ -11,7 +11,9 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import {
+  type PrincipalHistoryEntryKey,
   readPrincipalHistoryEntriesAtVersions,
+  readPrincipalHistoryEntryBatch,
   readPrincipalHistoryPage,
 } from "../../access/read/principalHistoryProgress";
 import type { PrincipalPolicyArtifactRead } from "../../access/read/principalPolicyArtifacts";
@@ -69,6 +71,44 @@ function toPrincipalHistoryEntry(
   };
 }
 
+/**
+ * Stored entries one call read up front for several principals. They are as
+ * unverified as any other read, and never kept beyond that call.
+ */
+export type PrefetchedPrincipalHistoryEntries = ReadonlyMap<
+  string,
+  PrincipalPolicyStateChainEntry
+>;
+
+/**
+ * What one verification call hands to, or takes from, its entry reads. Never
+ * both: a prefetched entry carries no payload or envelopes for `artifactRead`.
+ */
+export interface PrincipalHistoryReads {
+  readonly artifactRead?: PrincipalPolicyArtifactRead;
+  readonly entries?: PrefetchedPrincipalHistoryEntries;
+}
+
+function entryKey(key: PrincipalHistoryEntryKey): string {
+  return JSON.stringify([key.principalType, key.principalId, key.version]);
+}
+
+export async function prefetchPrincipalHistoryEntries(
+  executor: DatabaseSession,
+  keys: readonly PrincipalHistoryEntryKey[],
+): Promise<PrefetchedPrincipalHistoryEntries> {
+  const distinct = new Map(keys.map((key) => [entryKey(key), key]));
+  const entries = await readPrincipalHistoryEntryBatch(executor, [
+    ...distinct.values(),
+  ]);
+  return new Map(
+    entries.map((entry) => [
+      entryKey(entry.state),
+      toPrincipalHistoryEntry(entry),
+    ]),
+  );
+}
+
 export async function readPrincipalHistoryEntry(
   executor: DatabaseSession,
   scope: Pick<ReferencedPrincipalHead, "principalType" | "principalId">,
@@ -98,18 +138,26 @@ export async function readPrincipalHistoryEntries(
   executor: DatabaseSession,
   scope: Pick<ReferencedPrincipalHead, "principalType" | "principalId">,
   versions: readonly number[],
+  prefetched?: PrefetchedPrincipalHistoryEntries,
 ): Promise<Map<number, PrincipalPolicyStateChainEntry>> {
+  const { principalType, principalId } = scope;
+  const found = new Map<number, PrincipalPolicyStateChainEntry>();
+  const missing: number[] = [];
+  for (const version of versions) {
+    const entry = prefetched?.get(
+      entryKey({ principalType, principalId, version }),
+    );
+    if (entry) found.set(version, entry);
+    else missing.push(version);
+  }
   const entries = await readPrincipalHistoryEntriesAtVersions(executor, {
-    principalType: scope.principalType,
-    principalId: scope.principalId,
-    versions,
+    principalType,
+    principalId,
+    versions: missing,
   });
-  return new Map(
-    entries.map((entry) => [
-      entry.state.version,
-      toPrincipalHistoryEntry(entry),
-    ]),
-  );
+  for (const entry of entries)
+    found.set(entry.state.version, toPrincipalHistoryEntry(entry));
+  return found;
 }
 
 export async function principalHistorySigner(
@@ -153,15 +201,18 @@ export async function assertPrincipalHistoryEntryUnchanged(
   expected: PrincipalPolicyStateChainEntry,
   kind: PrincipalHistoryVerificationKind,
   signers: SignerCache,
-  artifactRead?: PrincipalPolicyArtifactRead,
+  reads: PrincipalHistoryReads,
 ): Promise<void> {
-  const stored = await readPrincipalHistoryEntry(
-    executor,
-    expected.state,
-    expected.state.version,
-    kind,
-    artifactRead,
-  );
+  const { principalType, principalId, version } = expected.state;
+  const stored =
+    reads.entries?.get(entryKey({ principalType, principalId, version })) ??
+    (await readPrincipalHistoryEntry(
+      executor,
+      expected.state,
+      version,
+      kind,
+      reads.artifactRead,
+    ));
   if (
     (await computePrincipalProjectionRoot(stored.projection)) !==
     expected.state.projectionRoot
