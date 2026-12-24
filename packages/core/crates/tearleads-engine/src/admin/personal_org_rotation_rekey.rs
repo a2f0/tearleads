@@ -324,14 +324,15 @@ where
 
     let target_member_targets = collect_member_targets(trust, &target_snap.projection)?;
     let admin_targets = collect_member_targets(trust, &admins_snap.projection)?;
-    let signer = PrincipalSigner {
-        user_id: actor.user_id,
-        device_id: actor.signer_device_id,
-        signing_public_key: actor.signer_signing_public_key,
-        signing_secret_key: actor.signer_signing_secret_key,
-        checkpoints: RecipientCheckpoints::load_with_identities(storage)?,
-    };
     loop {
+        // The pass before may have verified newer devices of a member.
+        let signer = PrincipalSigner {
+            user_id: actor.user_id,
+            device_id: actor.signer_device_id,
+            signing_public_key: actor.signer_signing_public_key,
+            signing_secret_key: actor.signer_signing_secret_key,
+            checkpoints: RecipientCheckpoints::load_with_identities(storage)?,
+        };
         let rotated = build_rotate_group_key_policy(
             rng,
             &signer,
