@@ -155,7 +155,7 @@ remove them when the stated checks pass without the pin.
 - The Capacitor Swift-manifest patch retains its rationale and removal checks
   in [dependency patches](../patches/README.md). Keep the Knip production-entry
   regression when updating Knip; the upstream implementation now passes it.
-  Security overrides and the Markdownlint patch are maintained with the
+  Security overrides are maintained with the
   [current advisory exceptions](developer/audits/dependency-audit.md).
 
 ## Behavior to preserve
