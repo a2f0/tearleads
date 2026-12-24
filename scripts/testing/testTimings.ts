@@ -120,7 +120,7 @@ export function formatTimings(files: TimingsTable): string {
 export type TimedShard = { readonly files: string[]; readonly cost: number };
 
 /**
- * Each `--shard=<i>/<count>` under Bun 1.4.3's `--timings` partition:
+ * Each `--shard=<i>/<count>` under Bun 1.5.0's `--timings` partition:
  * path-sorted files cut into contiguous runs of about equal cost, where a
  * file the table lacks costs the table's median. Every shard computes the
  * same cut from the same files and table, so each file runs in exactly one

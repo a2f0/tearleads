@@ -7,7 +7,7 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, SqlQuery, SqlValue, Stora
 use tearleads_client::repos::containers::{
     TombstoneReason, get_container, get_container_tombstone,
 };
-use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
+use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::documents::record_document_create_target;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
@@ -206,6 +206,15 @@ fn select_placement_intent<S: StoragePort + ?Sized>(
     Ok(None)
 }
 
+/// Whether a note cannot be put into the folder yet.
+fn takes_no_note_yet<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    folder: &str,
+) -> Result<bool, SyncError> {
+    Ok(container_takes_nothing_yet(storage, folder)?
+        || get_container(storage, folder)?.is_some_and(|c| c.server_created_at.is_none()))
+}
+
 fn is_placement_intent_blocked<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -234,14 +243,7 @@ fn is_placement_intent_blocked<S: StoragePort + ?Sized>(
     }
     for t in &targets {
         // `Keep` can be a taken-back `Unlink` that may still re-link into the folder.
-        let folder = &t.container_id;
-        let waits = match t.operation {
-            IntentLinkOperation::Link | IntentLinkOperation::Keep => {
-                container_takes_nothing_yet(storage, folder)?
-            }
-            IntentLinkOperation::Unlink | IntentLinkOperation::Undo => continue,
-        };
-        if waits || get_container(storage, folder)?.is_some_and(|c| c.server_created_at.is_none()) {
+        if t.operation.is_wanted() && takes_no_note_yet(storage, &t.container_id)? {
             return Ok(true);
         }
     }
