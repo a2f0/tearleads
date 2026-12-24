@@ -136,7 +136,7 @@ fn finish_commit<H: EngineHostCallbacks>(
         response,
         now_iso,
     );
-    keep_new_group_name(storage, spec, group_head)?;
+    keep_new_group_name(storage, spec, group_head);
     Ok((
         tearleads_engine::json_obj! {
             "outcome": "committed",

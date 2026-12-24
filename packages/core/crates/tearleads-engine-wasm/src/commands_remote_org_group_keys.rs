@@ -68,21 +68,21 @@ pub(crate) fn adopt_committed_groups<S: StoragePort + ?Sized>(
     }
 }
 
-/// Stores the name of the group that `spec` made, so that nobody has to read it back.
+/// Stores the name of the group that `spec` made, so that nobody has to read it back. If it
+/// is not stored, the group is still made, and sync reads its name.
 pub(crate) fn keep_new_group_name<S: StoragePort + ?Sized>(
     storage: &mut S,
     spec: &GroupCommitSpec,
     group_head: Option<&PrincipalHeadRef>,
-) -> Result<(), SyncError> {
+) {
     if let (RequestedGroupChange::Create { name, .. }, Some(head)) = (&spec.change, group_head) {
         let group = UnreadGroupName {
             group_id: spec.group_id.clone(),
             state_hash: head.state_hash.clone(),
         };
         let name = trimmed_group_name(name);
-        save_group_name(storage, &spec.scope.organization_id, &group, Some(name))?;
+        let _ = save_group_name(storage, &spec.scope.organization_id, &group, Some(name));
     }
-    Ok(())
 }
 
 /// Opens the container that `projection` ends at with `keys`, those of this install's
