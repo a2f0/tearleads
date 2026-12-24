@@ -31,8 +31,9 @@ describe("engineContainerShareWorkflow", () => {
     expect(await shareWithBob(harness.client, alice.runtime, "write")).toBe(
       true,
     );
+    const reads = ["getDeviceEnrollment", "syncStatus"];
     const asked = harness.commands.filter(
-      (command) => command.method !== "getDeviceEnrollment",
+      (command) => !reads.includes(command.method),
     );
     // The page names the device. Its key stays in the engine.
     expect(asked).toEqual([
@@ -55,6 +56,26 @@ describe("engineContainerShareWorkflow", () => {
         method: "remoteContainerMutation",
       },
     ]);
+  });
+
+  test("shareWithUser gives the engine its keys if live sync has not done so", async () => {
+    const alice = await createAuthorRuntime("user-alice");
+    for (const credentialsInstalled of [false, true]) {
+      const harness = createShareWorkflowHarness({
+        containerId: "folder-1",
+        credentialsInstalled,
+        onWorkflow: () => ({ data: { ack: {} }, ok: true }),
+      });
+      await shareWithBob(harness.client, alice.runtime);
+      const changes = harness.commands
+        .map((command) => command.method)
+        .filter((it) => it !== "getDeviceEnrollment" && it !== "syncStatus");
+      expect(changes).toEqual(
+        credentialsInstalled
+          ? ["remoteContainerMutation"]
+          : ["syncInstallCredentials", "remoteContainerMutation"],
+      );
+    }
   });
 
   test("shareWithUser says whom nobody vouches for, and why somebody was refused", async () => {

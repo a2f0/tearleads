@@ -6,7 +6,10 @@ import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/respon
 import type { ContainerContentsStoreRuntime } from "../../client";
 import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
-import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
+import {
+  installMissingSyncCredentials,
+  resolveCanonicalApiOrigin,
+} from "../engineLiveSyncCredentials";
 import {
   readNonEmptyString,
   readRecordField,
@@ -166,6 +169,7 @@ export async function runEngineShareContainerWithUser(input: {
   const { accessLevel, client, containerId, userId } = input;
   const ctx = await resolveShareAuthorContext(input);
   if (!ctx) return false;
+  await installMissingSyncCredentials(client, ctx.credentials);
   const answer = await runEngineRemoteContainerMutation(client, {
     author: ctx.credentials.author,
     containerId,

@@ -285,3 +285,18 @@ export function resolveLiveSyncSigner(
   const explicit = resolveSignerMaterial(crypto, signingFingerprint);
   return explicit ? { ...explicit, mode: "explicit" } : null;
 }
+
+/**
+ * Gives the engine the keys that it signs a change of the user with, if it has none yet.
+ * Live sync does that itself, but only shortly after it has started.
+ */
+export async function installMissingSyncCredentials(
+  client: EngineClient,
+  credentials: SyncInstallCredentialsPayload,
+): Promise<void> {
+  const answer = await client.dispatch({ method: "syncStatus" });
+  if (answer.kind === "syncStatus" && answer.status.credentialsInstalled) {
+    return;
+  }
+  await client.dispatch({ credentials, method: "syncInstallCredentials" });
+}

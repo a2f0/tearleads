@@ -7,6 +7,7 @@ import {
 import type { EngineClient } from "../../engine";
 import { EngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import type { Tearleads } from "../../Tearleads";
+import * as syncCredentials from "../engineLiveSyncCredentials";
 import { EngineRemoteWorkflowError } from "../engineRemoteWorkflowError";
 import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import * as containerWorkflow from "./engineContainerRemoteWorkflow";
@@ -90,6 +91,7 @@ function setupEnv() {
     ReturnType<typeof policyLoading.loadGroupPolicyBundle>
   >;
 
+  spyOn(syncCredentials, "installMissingSyncCredentials").mockResolvedValue();
   spyOn(mutationEnv, "prepareOrgMutationEnv").mockResolvedValue(env);
   spyOn(mutationEnv, "resolveTargetsForUsers").mockResolvedValue([]);
   spyOn(policyLoading, "loadOrgAndAdminsBundles").mockResolvedValue(orgContext);
@@ -115,7 +117,13 @@ test("a user's revoke names only the folder and the user", async () => {
   const mutate = spyOn(
     containerWorkflow,
     "runEngineRemoteContainerMutation",
-  ).mockResolvedValue({ primaryAck: VALID_CONTAINER_ACK });
+  ).mockImplementation(async () => {
+    // The engine signs it, so it needs the keys before.
+    expect(syncCredentials.installMissingSyncCredentials).toHaveBeenCalledTimes(
+      1,
+    );
+    return { primaryAck: VALID_CONTAINER_ACK };
+  });
   spyOn(mutationEnv, "reconcileAfterOrgMutation").mockResolvedValue(null);
 
   expect(await revoke("user")).toEqual(VALID_CONTAINER_ACK);

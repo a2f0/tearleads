@@ -126,6 +126,8 @@ export function makeOrgReadModelResult(input: {
 
 export function createShareWorkflowHarness(input: {
   readonly containerId: string;
+  /** Whether live sync has given the engine its keys already. */
+  readonly credentialsInstalled?: boolean;
   readonly directoryUsers?: ReadonlyArray<{
     readonly signingKeyFingerprint: string | null;
     readonly userId: string;
@@ -173,6 +175,16 @@ export function createShareWorkflowHarness(input: {
         return {
           enrollment: input.enrollment ?? null,
           kind: "deviceEnrollment",
+        };
+      }
+      if (
+        cmd.method === "syncStatus" ||
+        cmd.method === "syncInstallCredentials"
+      ) {
+        const credentialsInstalled = input.credentialsInstalled ?? true;
+        return {
+          kind: "syncStatus",
+          status: makeBaseSyncStatus({ credentialsInstalled }),
         };
       }
       if (input.onExtraCommand) return input.onExtraCommand(cmd);

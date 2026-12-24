@@ -10,6 +10,7 @@ import {
 } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
   isPlainRecord,
@@ -102,6 +103,7 @@ async function revokeEngineUserContainerGrant(input: {
   readonly subjectId: string;
 }): ReturnType<Organizations["revokeGrant"]> {
   const { containerId, env, subjectId } = input;
+  await installMissingSyncCredentials(env.client, env.credentials);
   const revoked = await runEngineRemoteContainerMutation(env.client, {
     author: env.credentials.author,
     containerId,
