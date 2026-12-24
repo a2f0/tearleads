@@ -104,7 +104,7 @@ test("initDatabase hard-fails when persistence is requested without OPFS", async
   // Bun's test runtime has no navigator.storage / OPFS, so the SAHPool VFS
   // cannot be installed. Persistence is opt-in and must throw rather than
   // silently falling back to an in-memory database.
-  expect(
+  await expect(
     initDatabase({
       dbName: `/${crypto.randomUUID()}.db`,
       cipher: "chacha20",

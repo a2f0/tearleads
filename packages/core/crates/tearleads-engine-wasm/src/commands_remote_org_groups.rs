@@ -35,9 +35,7 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 
-use crate::commands_remote_containers::{
-    current_user_targets, merge_caller_keys, merge_signer_public_keys,
-};
+use crate::commands_remote_containers::{current_user_targets, merge_caller_keys};
 use crate::commands_remote_org_group_keys::{adopt_committed_groups, open_container_keys};
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
@@ -179,8 +177,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         organization_state_hash,
         caller_keys,
     )?;
-    let mut signers =
-        merge_signer_public_keys(&spec.signer_public_keys, Some(exec.signer_public_keys()));
+    let mut signers = exec.signer_public_keys().clone();
     let client = client.as_sync_client_mut();
     let found = find_metadata_container(storage, client, held, &directory)?;
     let container = current_metadata_container(
@@ -293,7 +290,9 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             Settled::Answered(answer) => return Ok(answer),
             // The page asks again only if nothing was tried yet. Each run counts its conflicts
             // from zero, so the change could start over without end.
-            Settled::Unfinished => return failed.unwrap_or_else(|| Ok(ask_again())),
+            Settled::Unfinished | Settled::Refused => {
+                return failed.unwrap_or_else(|| Ok(ask_again()));
+            }
         }
         let on = basis.state_hash()?;
         let (err, report) =
@@ -368,7 +367,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
     organization_state_hash: &str,
     now_iso: &str,
 ) -> Result<CommitAttempt, SyncError> {
-    let user_targets = current_user_targets(storage, &StringMap::new(), Some(exec))?;
+    let user_targets = current_user_targets(storage, exec)?;
     let author = spec.author.loaded()?;
     let mut caller_keys = merge_caller_keys(&spec.caller_keys, Some(exec.caller_keys()));
     let Some(change) = change_to_author(

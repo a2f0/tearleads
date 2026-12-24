@@ -34,19 +34,6 @@ enum RemoteContainerMutationOperation {
   REMOTE_CONTAINER_MUTATION_OPERATION_RECOVER_DETACHED_ATTACHMENTS = 7;
 }
 
-enum RemoteShareRecipientKind {
-  REMOTE_SHARE_RECIPIENT_KIND_UNSPECIFIED = 0;
-  REMOTE_SHARE_RECIPIENT_KIND_USER = 1;
-  REMOTE_SHARE_RECIPIENT_KIND_GROUP = 2;
-}
-
-message RemoteShareRecipient {
-  RemoteShareRecipientKind kind = 1;
-  // User ID when kind is USER; principal group ID when kind is GROUP.
-  string subject_id = 2 [(tearleads.core.v1.require_well_formed) = true];
-  string access_level = 3 [(tearleads.core.v1.require_well_formed) = true];
-}
-
 message RemoteDetachedAttachmentTarget {
   string slot_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   string name = 2 [(tearleads.core.v1.require_well_formed) = true];
@@ -56,38 +43,27 @@ message RemoteDetachedAttachmentTarget {
 }
 
 message RemoteContainerMutationRequest {
-  reserved 1, 11, 13, 14, 16 to 18, 21 to 25;
+  reserved 1, 6 to 14, 16 to 25;
   reserved "params_json", "parent_projection_json", "source_projection_json";
   reserved "subject_type";
   reserved "dest_projection_json", "metadata_document_id", "system_slot";
   reserved "initial_group_grants", "destination_parent_id", "adopt_applied_move";
   reserved "keyring_entries_override", "has_keyring_entries_override";
+  reserved "caller_keys", "user_targets", "group_policies", "signer_public_keys";
+  reserved "known_keks", "projection_json", "recipient", "read_model_cursor";
   RemoteContainerMutationOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  // Who signs a share or revoke. Whom else a share with a group wraps keys for is in the
-  // fields after it.
+  // Who signs a share or revoke.
   optional SyncAuthorCredentials author = 5;
-  optional SyncCallerUnwrapKeys caller_keys = 6;
-  repeated SyncUserEncryptionTarget user_targets = 7;
-  repeated SyncGroupPrincipalPolicy group_policies = 8;
-  repeated SyncTrustedSignerPublicKey signer_public_keys = 9;
-  map<string, bytes> known_keks = 10 [(tearleads.core.v1.zeroize) = true];
-  // Opaque server-signed ContainerWriterProjectionResponse JSON object of the folder that is
-  // shared with a group, for cryptographic verification (zeroized on drop). A revoke and a
-  // share with a user read the folder themselves.
-  optional string projection_json = 12 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
   optional string container_id = 15 [(tearleads.core.v1.require_well_formed) = true];
-  optional RemoteShareRecipient recipient = 19;
-  optional string read_model_cursor = 20 [(tearleads.core.v1.require_well_formed) = true];
-  // The user whose access a revoke takes away.
+  // The user whom a share gives access, or whose access a revoke takes away. Both read
+  // the folder and everybody in it themselves.
   optional string subject_id = 26 [(tearleads.core.v1.require_well_formed) = true];
+  optional string access_level = 31 [(tearleads.core.v1.require_well_formed) = true];
   // `verifyDocumentHistory` and `recoverDetachedAttachments` fields.
   optional string local_id = 27 [(tearleads.core.v1.require_well_formed) = true];
   optional string document_id = 28 [(tearleads.core.v1.require_well_formed) = true];

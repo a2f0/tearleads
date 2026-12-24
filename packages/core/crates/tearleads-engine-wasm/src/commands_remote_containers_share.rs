@@ -106,16 +106,8 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
                         None
                     }
                 };
-            attempt_container_mutation(
-                ports.storage,
-                ports.client,
-                ports.rng,
-                ports.held,
-                Some(&mut *ports.exec),
-                spec,
-                renewed.as_ref().unwrap_or(folder),
-                now_iso,
-            )
+            let folder = renewed.as_ref().unwrap_or(folder);
+            attempt_container_mutation(ports, spec, folder, now_iso)
         })?;
     // The device may have stored who the person is on the way.
     slices.push("contacts");
@@ -143,16 +135,7 @@ pub(crate) fn share_with_group<H: EngineHostCallbacks>(
         if access_by_name(folder, "group", group_id) == Some(access_level) {
             return Ok(already_so());
         }
-        attempt_container_mutation(
-            ports.storage,
-            ports.client,
-            ports.rng,
-            ports.held,
-            Some(&mut *ports.exec),
-            spec,
-            folder,
-            now_iso,
-        )
+        attempt_container_mutation(ports, spec, folder, now_iso)
     })
 }
 
@@ -182,7 +165,6 @@ fn recipient_of<'a>(
             group_id,
             access_level,
             read_model_cursor,
-            ..
         } => {
             let policy = ctx.group_policies.get(group_id);
             let policy = policy.ok_or_else(|| missing("groupPolicy", group_id))?;

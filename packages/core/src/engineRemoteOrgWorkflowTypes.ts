@@ -1,12 +1,13 @@
 import type {
-  EngineRemoteContainerMutationBaseInput,
+  EngineRemoteAuthorInput,
   EngineRemoteDeviceActorInput,
 } from "./engineRemoteWorkflowTypes";
 import type { EnginePolicyJournalScope } from "./engineWorkflowTypes";
 
 /** Who changes which group. The engine reads the policies and the people's keys itself. */
-export interface EngineRemoteGroupCommitBaseInput
-  extends Pick<EngineRemoteContainerMutationBaseInput, "author" | "nowIso"> {
+export interface EngineRemoteGroupCommitBaseInput {
+  readonly author: EngineRemoteAuthorInput;
+  readonly nowIso?: string;
   readonly scope: EnginePolicyJournalScope;
   readonly groupId: string;
   readonly readModelCursor?: string;
@@ -43,15 +44,6 @@ export interface EngineRemotePrincipalSignerInput {
   readonly deviceId: string;
   readonly signingPublicKeyBase64: string;
   readonly signingSecretKeyBase64: string;
-}
-
-export interface EngineRemotePrincipalHeadRefInput {
-  readonly principalType?: string;
-  readonly principalId: string;
-  readonly version: number;
-  readonly keyEpoch: number;
-  readonly stateHash: string;
-  readonly keyFingerprint: string;
 }
 
 export interface EngineRemotePolicyHistorySignerInput {
@@ -136,14 +128,12 @@ export type EngineRemoteOrgWorkflowInput = {
   | {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
-      readonly membersHead: EngineRemotePrincipalHeadRefInput;
       readonly signer: EngineRemotePrincipalSignerInput;
       readonly nowIso?: string;
     }
   | {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
-      readonly membersHead: EngineRemotePrincipalHeadRefInput;
       /** The engine signs with the key of the user's enrolled device. */
       readonly actor: { readonly kind: "enrolledDevice" };
       readonly userId: string;

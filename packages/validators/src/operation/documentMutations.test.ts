@@ -15,6 +15,7 @@ import {
   PaymentRequiredErrorResponseSchema,
   SessionFailureResponseSchema,
 } from "../response";
+import { PrincipalHistoryPreparationFailureResponseSchema } from "../response/principalHistoryPreparation";
 import {
   createDocumentOperation,
   DocumentMutationPathParamsSchema,
@@ -53,6 +54,10 @@ const failureResponses = {
   500: ErrorResponseSchema,
   503: ErrorResponseSchema,
 };
+const purgeFailureResponses = {
+  ...failureResponses,
+  503: PrincipalHistoryPreparationFailureResponseSchema,
+};
 
 test("document mutation operations own their complete wire metadata", () => {
   expect(createDocumentOperation).toMatchObject({
@@ -74,7 +79,7 @@ test("document mutation operations own their complete wire metadata", () => {
   }
   expect(purgeDocumentOperation).toMatchObject({
     auth: "session",
-    failureResponses,
+    failureResponses: purgeFailureResponses,
     failureStatuses,
     id: "documents.purge",
     method: "POST",
@@ -82,7 +87,7 @@ test("document mutation operations own their complete wire metadata", () => {
   });
   expect(getDocumentPurgeProofOperation).toMatchObject({
     auth: "session",
-    failureResponses,
+    failureResponses: purgeFailureResponses,
     failureStatuses,
     id: "documents.purgeProof",
     method: "GET",

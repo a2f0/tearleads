@@ -320,10 +320,6 @@ export {
   type EngineOrgManagerActionsInput,
 } from "./org/engineOrgManagerActions";
 export {
-  type EngineLeaveMembersHead,
-  resolveEngineOrganizationMembersHead,
-} from "./org/engineOrgMembersHead";
-export {
   assertJournalCommitted,
   type OrgMutationEnv,
   prepareOrgMutationEnv,

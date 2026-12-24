@@ -44,7 +44,11 @@ let teeDepth = 0;
 function ensureConsoleTee(): void {
   for (const level of LEVELS) {
     const current: unknown = Reflect.get(console, level);
-    if (typeof current !== "function" || Reflect.get(current, TEE) === true) {
+    // The mark names the tee itself: a spy placed over one copies its mark.
+    if (
+      typeof current !== "function" ||
+      Reflect.get(current, TEE) === current
+    ) {
       continue;
     }
     const tee = (...args: unknown[]): void => {
@@ -65,7 +69,7 @@ function ensureConsoleTee(): void {
         teeDepth -= 1;
       }
     };
-    Reflect.set(tee, TEE, true);
+    Reflect.set(tee, TEE, tee);
     Reflect.set(console, level, tee);
   }
 }

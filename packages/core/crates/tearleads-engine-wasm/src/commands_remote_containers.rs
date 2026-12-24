@@ -95,25 +95,15 @@ pub(crate) fn merge_group_policies(
     merged
 }
 
-/// The caller's user targets, with the live-sync executor's target for each user whom the
-/// caller left out or whose device chain this device has followed further.
+/// Those of the people in `executor` whom this device has not followed further since.
 pub(crate) fn current_user_targets(
     storage: &mut impl StoragePort,
-    given: &StringMap<UserEncryptionTarget>,
-    executor: Option<&DefaultSyncLaneExecutor>,
+    executor: &DefaultSyncLaneExecutor,
 ) -> Result<StringMap<UserEncryptionTarget>, SyncError> {
-    let mut targets = given.clone();
-    let Some(executor) = executor else {
-        return Ok(targets);
-    };
     let checkpoints = RecipientCheckpoints::load(storage)?;
-    for (id, held) in executor.user_targets() {
-        let is_outdated = |given| checkpoints.check_target(given).is_err();
-        if targets.get(id).is_none_or(is_outdated) && !is_outdated(held) {
-            let _ = targets.insert(id.clone(), held.clone());
-        }
-    }
-    Ok(targets)
+    let held = executor.user_targets().iter();
+    let current = held.filter(|(_, target)| checkpoints.check_target(target).is_ok());
+    Ok(current.map(|(id, it)| (id.clone(), it.clone())).collect())
 }
 
 /// Merges fallback trusted signer public keys without overwriting explicit ones.
@@ -151,9 +141,9 @@ pub(crate) type HostMutationPorts<'a, 'c, 's, 'r, H> = MutationPorts<
     HostRng<'r, H>,
 >;
 
-/// Executes a tape-driven container mutation against concrete ports. If it fails
-/// because a user or a group is out of date, reads that one and plans it again. Leaves in
-/// `refused` what this device refused if the mutation goes on all the same.
+/// Shares a folder with a person, or takes their access away, as the folder and everybody in
+/// it are now. Leaves in `refused` what this device refused if the change goes on all the
+/// same.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -165,17 +155,9 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     refused: &Cell<Option<SyncError>>,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let Some(exec) = executor else {
-        let ContainerMutationOp::ShareWithGroup {
-            folder: Some(folder),
-            ..
-        } = &spec.op
-        else {
-            let why = "a folder can be read only with installed sync credentials";
-            return Err(SyncError::protocol(why));
-        };
-        return attempt_container_mutation(storage, client, rng, held, None, spec, folder, now_iso);
-    };
+    let exec = executor.ok_or_else(|| {
+        SyncError::protocol("a folder can be read only with installed sync credentials")
+    })?;
     let mut ports = MutationPorts {
         exec,
         storage,
@@ -188,97 +170,56 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
         ContainerMutationOp::ShareWithPerson { .. } => {
             share_with_person(&mut ports, spec, refused, now_iso)
         }
+        ContainerMutationOp::ShareWithGroup { .. } => share_with_group(&mut ports, spec, now_iso),
         ContainerMutationOp::Revoke { .. } => revoke_person(&mut ports, spec, now_iso),
-        ContainerMutationOp::ShareWithGroup { folder: None, .. } => {
-            share_with_group(&mut ports, spec, now_iso)
-        }
-        ContainerMutationOp::ShareWithGroup {
-            folder: Some(folder),
-            ..
-        } => ports.retry_with_current(now_iso, |ports| {
-            attempt_container_mutation(
-                ports.storage,
-                ports.client,
-                ports.rng,
-                ports.held,
-                Some(&mut *ports.exec),
-                spec,
-                folder,
-                now_iso,
-            )
-        }),
     }
 }
 
-/// Plans and sends the mutation of `folder` once.
-#[allow(clippy::too_many_arguments)]
+/// Plans and sends the mutation of `folder` once, with the keys of this session.
 pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    mut executor: Option<&mut DefaultSyncLaneExecutor>,
+    ports: &mut HostMutationPorts<'_, '_, '_, '_, H>,
     spec: &ContainerMutationSpec,
     folder: &Value,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let mut merged_keys = merge_caller_keys(
-        &spec.caller_keys,
-        executor
-            .as_deref()
-            .map(DefaultSyncLaneExecutor::caller_keys),
-    );
-    let mut merged_policies = merge_group_policies(
-        &spec.group_policies,
-        executor
-            .as_deref()
-            .map(DefaultSyncLaneExecutor::group_policies),
-    );
-    let organization_id = &spec.author.loaded()?.organization_id;
-    let stored = open_missing_group_keys(storage, organization_id, folder, &mut merged_keys);
-    merged_policies = merge_group_policies(&merged_policies, Some(&stored));
-    let mut merged_signers = merge_signer_public_keys(
-        &spec.signer_public_keys,
-        executor
-            .as_deref()
-            .map(DefaultSyncLaneExecutor::signer_public_keys),
-    );
+    let MutationPorts {
+        exec,
+        storage,
+        client,
+        rng,
+        held,
+        ..
+    } = ports;
+    let author = spec.author.loaded()?;
+    let mut keys = exec.caller_keys().clone();
+    let stored = open_missing_group_keys(*storage, &author.organization_id, folder, &mut keys);
+    let policies = merge_group_policies(exec.group_policies(), Some(&stored));
+    let mut signers = exec.signer_public_keys().clone();
     let mut warmed_chains = Vec::new();
     warm_missing_projection_device_signers(
-        storage,
+        *storage,
         client,
         &[folder],
         None,
-        &mut merged_signers,
+        &mut signers,
         &mut warmed_chains,
         now_iso,
     )?;
-    if let Some(exec) = executor.as_deref_mut() {
-        for (root_sig, synced) in &warmed_chains {
-            let _ = exec.register_synced_user_chain(root_sig, synced);
-        }
+    for (root_sig, synced) in &warmed_chains {
+        let _ = exec.register_synced_user_chain(root_sig, synced);
     }
-    let user_targets = current_user_targets(storage, &spec.user_targets, executor.as_deref())?;
+    let user_targets = current_user_targets(*storage, exec)?;
+    let mut known_keks = exec.known_container_keks().clone();
     let ctx = ContainerMutationContext {
-        author: spec.author.loaded()?,
-        caller_keys: &merged_keys,
+        author,
+        caller_keys: &keys,
         user_targets: &user_targets,
-        user_chain_histories: executor
-            .as_deref()
-            .map(DefaultSyncLaneExecutor::trusted_chain_histories),
-        group_policies: &merged_policies,
+        user_chain_histories: Some(exec.trusted_chain_histories()),
+        group_policies: &policies,
         unread_groups: None,
-        signer_public_keys: &merged_signers,
+        signer_public_keys: &signers,
         now_iso,
     };
-    let mut known_keks = spec.known_keks.clone();
-    if let Some(exec) = executor.as_deref() {
-        for (ep, kek) in exec.known_container_keks() {
-            if !known_keks.contains_key(ep) {
-                let _ = known_keks.insert(ep.clone(), kek.clone());
-            }
-        }
-    }
     let initial_kek_count = known_keks.len();
     let mut env = ContainerExecEnv {
         storage,
@@ -297,18 +238,16 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
             execute_revoke(&mut env, user_id, folder, initial_kek_count)?
         }
     };
-    if let Some(exec) = executor {
-        for (ep, kek) in &known_keks {
-            let _ = exec
-                .known_container_keks_mut()
-                .insert(ep.clone(), kek.clone());
-        }
-        if !cache_update.evict_container_ids.is_empty() {
-            exec.evict_container_projections(&cache_update.evict_container_ids);
-        }
-        if let Some((cid, proj)) = cache_update.prime_projection {
-            exec.prime_verified_container_projection(cid, proj);
-        }
+    for (ep, kek) in &known_keks {
+        let _ = exec
+            .known_container_keks_mut()
+            .insert(ep.clone(), kek.clone());
+    }
+    if !cache_update.evict_container_ids.is_empty() {
+        exec.evict_container_projections(&cache_update.evict_container_ids);
+    }
+    if let Some((cid, proj)) = cache_update.prime_projection {
+        exec.prime_verified_container_projection(cid, proj);
     }
     Ok((result, slices))
 }

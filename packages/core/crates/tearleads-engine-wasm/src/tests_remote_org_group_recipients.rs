@@ -239,41 +239,18 @@ impl Groups {
         speculative_share_projection(projection, &plan.head).unwrap()
     }
 
-    /// Asks for a change of the container that `projection` describes. The engine reads it
-    /// itself, except for a share with a group.
+    /// Asks for a person to get or lose the container, and answers what the engine reads
+    /// first, with the container as `projection` describes it.
     pub(super) fn ask_container(
         &mut self,
         operation: &str,
         projection: &Value,
         change: &Value,
     ) -> Value {
-        if change["recipient"]["kind"] == "user" {
+        if operation == "share" {
             return self.share_with_bob(projection, change);
         }
-        let alice = &self.fx.alice;
-        let actor = live_actor(alice, ORG_ID);
-        let mut params = actor.credentials_json("seed");
-        params["operation"] = json!(operation);
-        params["containerId"] = json!(CONTAINER_ID);
-        params["projection"] = projection.clone();
-        params["userTargets"] = json!([
-            target_json(USER_ID, alice),
-            target_json(BOB_ID, &self.fx.bob)
-        ]);
-        params["signerPublicKeys"] = json!([{
-            "userId": USER_ID,
-            "deviceId": actor.author.signer_device_id,
-            "keyFingerprint": alice.signing_fp,
-            "publicKeyBase64": encode_canonical_base64(&alice.verify_key),
-        }]);
-        for (field, value) in change.as_object().unwrap() {
-            params[field] = value.clone();
-        }
-        let method = "remoteContainerMutation";
-        let asked = call_ok(&self.host, &mut self.state, method, &params);
-        if operation != "revoke" {
-            return asked;
-        }
+        let asked = self.ask_access(operation, change);
         let read = first_http(&asked).0;
         deliver_json(&self.host, &mut self.state, read, 200, &served(projection))
     }
@@ -351,8 +328,7 @@ pub(super) fn cited(request: &Value) -> &Value {
 
 #[test]
 fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
-    let with_bob =
-        json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
+    let with_bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
     let of_bob = json!({ "subjectId": BOB_ID });
     for (operation, change, enrolled) in [
         ("share", &with_bob, false),

@@ -12,10 +12,9 @@ use tearleads_engine::admin::org_create::{
     CreateOrganizationResponse, finalize_organization_replacement,
 };
 use tearleads_engine::admin::org_grants::{
-    OrganizationMembership, file_organization_leave_request, list_organization_memberships,
-    set_organization_roster_two_factor, sign_organization_leave_request,
+    OrganizationMembership, list_organization_memberships, set_organization_roster_two_factor,
     update_organization_membership, update_organization_profile,
-    update_organization_roster_profile, withdraw_organization_leave_request,
+    update_organization_roster_profile,
 };
 use tearleads_engine::auth::register::{ProvisionOrganizationInput, provision_organization};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -23,16 +22,19 @@ use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use crate::commands_leave_request_check::encode_verified_roster_user;
 use crate::commands_remote_org_groups::execute_group_commit;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
-use crate::commands_remote_org_parse::LeaveOrgPayload;
 use crate::commands_remote_org_stored_key::{keep_verified_key_state, stored_key};
 use crate::commands_remote_rotation_marker::exec_settled_personal_org_rotation;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
+
+#[path = "commands_remote_org_leave.rs"]
+mod leave;
+
+use leave::exec_leave_org;
 
 #[inline(never)]
 fn encode_create_org_response(resp: &CreateOrganizationResponse) -> Value {
@@ -280,7 +282,16 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         OrgWorkflowSpec::LeaveOrganization {
             organization_id,
             payload,
-        } => exec_leave_org(storage, client, rng, organization_id, payload, now_iso),
+        } => exec_leave_org(
+            storage,
+            client,
+            rng,
+            held,
+            executor,
+            organization_id,
+            payload,
+            now_iso,
+        ),
         OrgWorkflowSpec::ListUserOrganizations
         | OrgWorkflowSpec::UpdateOrganizationMembership { .. }
         | OrgWorkflowSpec::UpdateOrgProfile { .. }
@@ -346,49 +357,4 @@ fn exec_complete_native_restore<H: EngineHostCallbacks>(
         },
         Vec::new(),
     ))
-}
-
-#[inline(never)]
-fn exec_leave_org<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    organization_id: &str,
-    payload: &LeaveOrgPayload,
-    now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    match payload {
-        LeaveOrgPayload::Withdraw => {
-            let membership = withdraw_organization_leave_request(client, organization_id)?;
-            Ok((
-                json_obj! { "outcome": "withdrawn", "membership": encode_membership(&membership) },
-                vec!["org-manager", "system-monitor"],
-            ))
-        }
-        LeaveOrgPayload::SignWithEnrolledDevice { .. } => Err(SyncError::protocol(
-            "the enrolled device's signing key was not loaded",
-        )),
-        LeaveOrgPayload::Sign {
-            members_head,
-            signer,
-        } => {
-            let borrowed = signer.borrow(RecipientCheckpoints::load(storage)?);
-            let signed = sign_organization_leave_request(
-                rng,
-                &borrowed,
-                organization_id,
-                now_iso,
-                members_head,
-            )?;
-            let membership = file_organization_leave_request(client, &signed)?;
-            Ok((
-                json_obj! {
-                    "outcome": "filed",
-                    "membership": encode_membership(&membership),
-                    "leaveRequest": signed.to_json(),
-                },
-                vec!["org-manager", "system-monitor"],
-            ))
-        }
-    }
 }

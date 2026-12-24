@@ -11,8 +11,8 @@ impl Installs {
     /// Asks for Alice's folder to be shared with Bob.
     fn ask_to_share(&mut self) -> Value {
         self.device.sign_in();
-        let bob = json!({ "kind": "user", "userId": BOB_ID, "accessLevel": "read" });
-        self.device.ask_share(&bob, None)
+        let bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
+        self.device.ask_access("share", &bob)
     }
 
     /// The answer to a change that the engine does not send, as nobody has said who Bob is,
@@ -50,7 +50,8 @@ fn a_member_whom_the_others_vouch_for_gets_a_folder() {
     let wraps = share["wraps"].as_array().unwrap();
     let to_bob = wraps.iter().find(|wrap| wrap["recipientId"] == BOB_ID);
     let key = &to_bob.unwrap()["recipientKeyFingerprint"];
-    assert_eq!(*key, installs.bobs_key["keyFingerprint"]);
+    let of_bob = hex_lower(&sha256_bytes(&installs.bobs_keys.encap_key));
+    assert_eq!(*key, of_bob);
 }
 
 #[test]

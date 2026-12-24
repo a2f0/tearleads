@@ -22,9 +22,7 @@ use crate::proto_remote_auth_shared::{
     require_bytes,
 };
 use crate::proto_remote_org_groups::decode_group_commit;
-use crate::proto_remote_org_shared::{
-    decode_leave_members_head_proto, decode_policy_signers_proto, decode_principal_signer_proto,
-};
+use crate::proto_remote_org_shared::{decode_policy_signers_proto, decode_principal_signer_proto};
 
 /// Decoded `RemoteOrgWorkflowRequest` payload routed by `commands_remote`.
 pub(crate) enum DecodedRemoteOrgWorkflow {
@@ -160,10 +158,9 @@ fn decode_provision_org(
 fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, EngineProtoError> {
     let organization_id =
         require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?.to_owned();
-    let has_sign_fields = req.members_head.is_some() || req.signer.is_some() || req.actor.is_some();
-    if req.withdraw == has_sign_fields {
+    if req.withdraw == (req.signer.is_some() || req.actor.is_some()) {
         return Err(EngineProtoError::invalid_argument(
-            "leaveOrganization requires exactly one mode: withdraw, or membersHead with signer or actor",
+            "leaveOrganization requires exactly one mode: withdraw, or signer or actor",
         ));
     }
     let payload = if req.withdraw {
@@ -176,12 +173,10 @@ fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, E
             ));
         }
         LeaveOrgPayload::SignWithEnrolledDevice {
-            members_head: decode_leave_members_head_proto(req.members_head.as_ref())?,
             user_id: require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned(),
         }
     } else {
         LeaveOrgPayload::Sign {
-            members_head: decode_leave_members_head_proto(req.members_head.as_ref())?,
             signer: decode_principal_signer_proto(req.signer.as_ref())?,
         }
     };
