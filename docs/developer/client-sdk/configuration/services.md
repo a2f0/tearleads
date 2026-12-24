@@ -211,6 +211,11 @@ invoked from `@tearleads/client-sdk` through
 [`engineContainerRemoteWorkflow.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineContainerRemoteWorkflow.ts)
 and
 [`engineOrgGrantRevocation.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts).
+To take away a user's access, the app names only the folder and the user. The
+engine reads the folder as it is now, signs, and starts over at most three times
+if somebody else changed the folder in the meantime. If the user has no access by
+name any more, nothing is sent and `revokeGrant` resolves to `null`
+([`current_folder.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/current_folder.rs)).
 Container creation atomically creates the container and its encrypted metadata
 document via `POST /containers/with-metadata-document` and pins both manifest
 checkpoints, so callers never create the metadata document a second time.
