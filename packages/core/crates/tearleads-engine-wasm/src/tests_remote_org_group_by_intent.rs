@@ -207,6 +207,11 @@ fn a_member_gets_no_key_under_another_identity_than_the_group_names() {
         .ask("revokeGrant", &revoke_from(MEMBER_GRP, CONTAINER_ID));
     let done = shared.finish(asked);
     assert_eq!(done["ok"], false, "{done}");
+    let why = done["error"].as_str().unwrap();
+    assert!(
+        why.contains("not the ones that the signed policy names"),
+        "{why}"
+    );
 }
 
 /// Reading somebody takes two requests, and a run may send only so many.
@@ -278,7 +283,10 @@ fn a_group_is_deleted_without_being_read() {
     let url = format!("/groups/{GROUP_ID}");
     assert!(change.url.ends_with(&url), "{}", change.url);
     let directory = &change.body["organizationPolicy"];
-    let answer = json!({ "organizationPolicy": receipt(directory) });
+    let answer = json!({
+        "deleted": true, "groupId": GROUP_ID, "organizationId": ORG_ID,
+        "organizationPolicy": receipt(directory),
+    });
     let Groups { host, state, .. } = &mut shared.groups;
     let done = deliver_json(host, state, change.id, 200, &answer);
     let data = &done["lastWorkflowResult"]["data"];
@@ -295,8 +303,11 @@ fn a_group_that_somebody_else_deleted_first_is_gone() {
     let mut shared = signed_in();
     let asked = shared.delete_plainly(GROUP_ID);
     let change = shared.next_change(asked);
-    // The other admin's deletion looks like this one.
-    cache_policy(&shared.groups.host, &change.body["organizationPolicy"]);
+    // The other admin's deletion looks like this one, and so does their device.
+    let elsewhere = signed_in().groups.host;
+    cache_policy(&elsewhere, &change.body["organizationPolicy"]);
+    let newer = policy_of(&elsewhere, ORG_ID);
+    let _ = shared.known_of_deleter.insert(format!("/{ORG_ID}/"), newer);
     let next = shared.refuse(&change, 409, None);
     let done = shared.finish(next);
     assert_eq!(done["data"]["outcome"], "already_so", "{done}");
