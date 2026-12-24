@@ -163,13 +163,15 @@ fn devices_that_the_folder_does_not_name_are_one_incident() {
     }
 }
 
-/// What the page gets when `operation` reads Carol's devices, whom it knows by `root`. After
-/// each answer it looks for incidents again.
+/// What the page gets when `operation` reads Carol's devices, whom it knows by `root`. The
+/// server answers with `withheld` instead of her devices, if that is given. After each answer
+/// the page looks for incidents again.
 fn read_by_the_page(
     server: &mut MockAuthServer,
     groups: &mut Groups,
     root: &TestKeys,
     operation: &str,
+    withheld: Option<&(u16, Value)>,
 ) -> Value {
     let Groups { host, state, .. } = groups;
     let read = json!({
@@ -183,9 +185,12 @@ fn read_by_the_page(
     let mut next = call_ok(host, state, "remoteAuthWorkflow", &read);
     while next["activeHttpRequestIds"] != json!([]) {
         let (id, _, url, _) = first_http(&next);
-        let (_, answer) = server.handle("GET", &url, &Value::Null);
+        let (status, answer) = withheld.cloned().unwrap_or_else(|| {
+            let (_, answer) = server.handle("GET", &url, &Value::Null);
+            (200, answer)
+        });
         let looked_at = slice_rev(host, state, "system-monitor");
-        next = deliver_json(host, state, id, 200, &answer);
+        next = deliver_json(host, state, id, status, &answer);
         assert!(slice_rev(host, state, "system-monitor") > looked_at);
     }
     next["lastWorkflowResult"].clone()
@@ -217,7 +222,7 @@ fn a_second_history_that_the_page_reads_is_an_incident() {
     ] {
         let mut groups = Groups::live();
         groups.follow_devices_to(version, CAROL_ID, &root, known);
-        let result = read_by_the_page(&mut server, &mut groups, keys, operation);
+        let result = read_by_the_page(&mut server, &mut groups, keys, operation, None);
         assert_eq!(result["ok"], fault.is_none(), "{result}");
         if let Some(fault) = fault {
             let why = result["error"].as_str().unwrap();
@@ -229,5 +234,30 @@ fn a_second_history_that_the_page_reads_is_an_incident() {
         }
         let found = incidents_of_people(&groups);
         assert_eq!(found, recorded, "{operation}: {fault:?}");
+    }
+}
+
+/// The server never drops a list of devices, so it hides one that this device has verified.
+#[test]
+fn a_withheld_history_that_the_page_reads_is_an_incident() {
+    let nothing = (200, json!({ "head": null, "links": [] }));
+    let unknown = (404, json!({ "error": "not found" }));
+    for operation in ["deviceStateRead", "listDevices"] {
+        for withheld in [&nothing, &unknown] {
+            let mut carol = Carol::new();
+            let mut groups = Groups::live();
+            let newest = &carol.newest.device_hash;
+            groups.follow_devices_to(carol.version, CAROL_ID, &carol.root, newest);
+            let server = &mut carol.server;
+            let result =
+                read_by_the_page(server, &mut groups, &carol.root, operation, Some(withheld));
+            assert_eq!(result["ok"], false, "{result}");
+            assert_eq!(
+                incidents_of_people(&groups),
+                [("rollback".to_owned(), Some(CAROL_ID.to_owned()), 1)],
+                "{operation}: {}",
+                withheld.0
+            );
+        }
     }
 }
