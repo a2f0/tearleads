@@ -14,7 +14,7 @@ use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
 use super::policy_history_walk::parse_head_from_state;
-use super::policy_snapshot::snapshot_covered_by_state;
+use super::policy_snapshot::check_covered_by_state;
 use super::wire::{req_non_empty_str, req_obj, req_str};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
@@ -62,7 +62,7 @@ pub(super) fn try_load_cached_principal_history<S: StoragePort + ?Sized>(
 ///
 /// The earlier states are not checked. Whoever stored them had walked their chain.
 #[inline(never)]
-pub(super) fn whole_history_of(
+pub(crate) fn whole_history_of(
     stored: &PrincipalPolicyBundle,
 ) -> Option<VerifiedPrincipalHistorySummary> {
     let parse = |raw: &str| serde_json::from_str::<Value>(raw).ok();
@@ -132,11 +132,12 @@ pub(super) fn whole_history_of(
         tree_size,
         pages_fetched: 0,
     };
-    let _covered = snapshot_covered_by_state(&summary).ok()?;
+    check_covered_by_state(&summary).ok()?;
     Some(summary)
 }
 
-pub(super) fn verify_and_build_current_bundle(
+/// The current policy of these parts, if its state covers the payload and the envelopes.
+pub(crate) fn verify_and_build_current_bundle(
     current_state: &Value,
     current_projection: &Value,
     current_grants: &Value,

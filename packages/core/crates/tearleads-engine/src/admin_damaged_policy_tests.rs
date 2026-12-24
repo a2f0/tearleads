@@ -1,13 +1,17 @@
 //! A policy that this device has stored does not match what its state signs.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::admin::policy_history::VerifiedPrincipalHistorySummary;
+use crate::admin::policy_history_bundle::{verify_and_build_current_bundle, whole_history_of};
 use crate::admin::policy_history_persist::store_verified_policy;
+use crate::admin::policy_snapshot::check_covered_by_state;
 use crate::admin_group_commit_fixtures::{ORG, TEAM};
 use crate::admin_policy_history_page_fixtures::{World, new_device};
 use crate::test_support::TempTestDir;
@@ -59,9 +63,69 @@ fn a_damaged_policy_is_read_from_the_server_again() {
 
         let dir = TempTestDir::new("damaged-policy");
         let mut device = damaged_device(&dir, &mut world, column, text);
-        let read = world.group_read(&server, TEAM);
-        assert_eq!(server.read(&mut device, read).unwrap(), shown, "{column}");
-        assert!(of_team(&server.asked), "{column}: {:?}", server.asked);
+        world.serve_whole(&mut server, TEAM);
+        for is_damaged in [true, false] {
+            server.asked.clear();
+            let read = world.group_read(&server, TEAM);
+            assert_eq!(server.read(&mut device, read).unwrap(), shown, "{column}");
+            // The first read has stored it again.
+            let asked = &server.asked;
+            assert_eq!(of_team(asked), is_damaged, "{column}: {asked:?}");
+        }
+    }
+}
+
+/// A caller is told only that the policy is stale, whatever does not match.
+#[test]
+fn every_part_of_a_stored_policy_is_checked() {
+    let mut world = World::with_team();
+    let whole = whole_history_of(&stored(&mut world.org.storage)).unwrap();
+    let bundle = whole.current_bundle.clone().unwrap();
+    for (part, value, reason) in [
+        (
+            "/currentState/keyEpoch",
+            json!(9),
+            "does not match its hash",
+        ),
+        (
+            "/currentProjection/0/userId",
+            json!("somebody-else"),
+            "membershipRoot",
+        ),
+        (
+            "/currentProjection/0/identityBundleFingerprint",
+            json!("f".repeat(64)),
+            "projectionRoot",
+        ),
+        ("/currentGrants/0/accessLevel", json!("admin"), "grantRoot"),
+        (
+            "/currentPayload/ciphertext",
+            json!("another"),
+            "payloadCiphertextHash",
+        ),
+        (
+            "/currentMemberEnvelopes/envelopes/0/userKeyEpoch",
+            json!(9),
+            "memberEnvelopesRoot",
+        ),
+    ] {
+        let mut edited = bundle.clone();
+        *edited.pointer_mut(part).unwrap() = value;
+        let rebuilt = verify_and_build_current_bundle(
+            &edited["currentState"],
+            &edited["currentProjection"],
+            &edited["currentGrants"],
+            edited.get("currentPayload"),
+            edited.get("currentMemberEnvelopes"),
+        );
+        let checked = rebuilt.and_then(|current_bundle| {
+            check_covered_by_state(&VerifiedPrincipalHistorySummary {
+                current_bundle,
+                ..whole.clone()
+            })
+        });
+        let error = checked.unwrap_err().to_string();
+        assert!(error.contains(reason), "{part}: {error}");
     }
 }
 

@@ -52,11 +52,12 @@ pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
     Ok(CachedPolicy { summary, snapshot })
 }
 
-/// The current policy in `summary`, if its state has the hash that the summary names and
-/// covers the members, the grants, the envelopes and the payload.
-pub(super) fn snapshot_covered_by_state(
+/// Checks that the current state in `summary` has the hash that the summary names, and
+/// covers the members and the grants. The payload and the envelopes were checked when the
+/// current bundle was built.
+pub(crate) fn check_covered_by_state(
     summary: &VerifiedPrincipalHistorySummary,
-) -> Result<CurrentPrincipalPolicySnapshot, SyncError> {
+) -> Result<(), SyncError> {
     let snapshot = parse_snapshot_from_summary(summary)?;
     let state = summary
         .current_bundle
@@ -86,7 +87,7 @@ pub(super) fn snapshot_covered_by_state(
             )));
         }
     }
-    Ok(snapshot)
+    Ok(())
 }
 
 /// The policy a commit is about to make current for a group.
