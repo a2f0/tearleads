@@ -8,7 +8,6 @@ import type { SecurityIncidentListener } from "./client/securityIncidents";
 import type { BlobStore } from "./data/blobs/blobContracts";
 import type { BlobThumbnailRenderer } from "./data/blobs/blobThumbnails";
 import type { DocumentProjectorRegistryInput } from "./data/documents/documentKindTypes";
-import type { ProvisionedSystemContainerSpec } from "./engine-workflows/org/defaultProvisionedSystemContainers";
 
 export type TearleadsDatabaseOptions = Omit<DatabaseOptions, "status">;
 
@@ -49,7 +48,6 @@ export interface TearleadsOptions {
    * Required only when apiBaseUrl is relative and no browser origin exists.
    */
   identityTrustDomain?: string | undefined;
-  identityProvisioning?: "auto" | "manual" | undefined;
   logger?: Logger | undefined;
   online?: boolean | undefined;
   /** Called after a trust-boundary verification failure is durably recorded. */
@@ -65,15 +63,6 @@ export interface TearleadsOptions {
    * blocked call. Browser shells enable it; tests and servers leave it off.
    */
   probeApiNetworkFailures?: boolean | undefined;
-  /**
-   * App-owned system containers born with every new organization (both
-   * registration and additional-org creation provision them atomically in the
-   * same server call), e.g. a trash bin. The app owns these because their slot
-   * namespaces are app concepts the SDK stays agnostic to.
-   */
-  provisionedSystemContainers?:
-    | ReadonlyArray<ProvisionedSystemContainerSpec>
-    | undefined;
   /**
    * Draws thumbnails for image and PDF attachments as they are written or
    * downloaded. Hosts without one (the CLI) draw none, though thumbnails

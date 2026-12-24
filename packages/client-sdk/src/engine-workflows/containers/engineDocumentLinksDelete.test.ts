@@ -48,7 +48,6 @@ function linksOver(isAsShown: boolean) {
   };
   const tearleads = createEngineRuntimeShell({
     apiBaseUrl: "http://localhost:3001",
-    identityProvisioning: "manual",
   });
   return { commands, links: createEngineDocumentLinks(client, tearleads) };
 }
