@@ -226,6 +226,12 @@ times if somebody else changed the folder in the meantime. If the user has this
 access already, or none by name any more, nothing is sent and `revokeGrant`
 resolves to `null`
 ([`current_folder.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/current_folder.rs)).
+The same goes for taking a folder away from a group. That changes the group's
+signed policy and gives the group a new key, so the engine first reads the
+organization's policies and whoever in the group it does not know
+([`commands_remote_org_group_basis.rs`](../../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_group_basis.rs)).
+For many groups or people it does so in several runs, and the SDK asks again
+until it is done.
 The engine signs with the keys of live sync. If that has not started yet, the SDK
 gives them to the engine first
 ([`engineLiveSyncCredentials.ts`](../../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)).

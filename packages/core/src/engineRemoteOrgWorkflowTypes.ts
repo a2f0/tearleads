@@ -13,8 +13,12 @@ export interface EngineRemoteGroupCommitBaseInput
   readonly scope: EnginePolicyJournalScope;
   readonly groupId: string;
   readonly readModelCursor?: string;
-  /** The organization policy to build on, as `loadPolicyHistory` verified it. */
-  readonly organizationStateHash: string;
+  /**
+   * The organization policy to build on, as `loadPolicyHistory` verified it. Without it
+   * the engine reads the policies and the people's keys itself, which it can do for
+   * `revokeGrant`.
+   */
+  readonly organizationStateHash?: string;
 }
 
 /** The one thing a group commit changes. */

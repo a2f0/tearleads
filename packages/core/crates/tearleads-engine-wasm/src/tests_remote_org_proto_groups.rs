@@ -38,7 +38,7 @@ fn sample_commit() -> RemoteGroupCommit {
         scope: Some(sample_scope()),
         group_id: "grp-1".to_owned(),
         read_model_cursor: Some("cur-1".to_owned()),
-        organization_state_hash: HEX64_A.to_owned(),
+        organization_state_hash: Some(HEX64_A.to_owned()),
         author: Some(sample_author()),
         caller_keys: Some(caller_keys),
         user_targets: vec![SyncUserEncryptionTarget {
@@ -92,7 +92,7 @@ fn group_commit_decoder_preserves_every_field() {
     assert_eq!(commit.scope.user_id, "u-1");
     assert_eq!(commit.group_id, "grp-1");
     assert_eq!(commit.read_model_cursor.as_deref(), Some("cur-1"));
-    assert_eq!(commit.organization_state_hash, HEX64_A);
+    assert_eq!(commit.organization_state_hash.as_deref(), Some(HEX64_A));
     assert_eq!(commit.author.identity().1, "u-1");
     let keys = &commit.caller_keys.user_secret_keys_by_fingerprint;
     assert_eq!(keys.get(HEX64_B).map(|k| k.to_vec()), Some(vec![7; 4]));
@@ -221,7 +221,7 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
             c.group_id = String::new();
         }),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
-            c.organization_state_hash = String::new();
+            c.organization_state_hash = Some(String::new());
         }),
         // Another organization's or another user's author for this scope.
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| {

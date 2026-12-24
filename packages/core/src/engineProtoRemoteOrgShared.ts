@@ -130,7 +130,9 @@ export function encodeGroupCommit(
     ...(callerKeys !== undefined ? { callerKeys } : {}),
     ...encodeGroupCommitChange(input),
     groupId: input.groupId,
-    organizationStateHash: input.organizationStateHash,
+    ...(input.organizationStateHash !== undefined
+      ? { organizationStateHash: input.organizationStateHash }
+      : {}),
     ...(input.readModelCursor != null
       ? { readModelCursor: input.readModelCursor }
       : {}),
