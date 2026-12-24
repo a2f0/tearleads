@@ -3,8 +3,9 @@ import { create } from "@bufbuild/protobuf";
 import { mapPendingWritesResponse } from "./engineProtoQueryListMappers";
 import { ListPendingWritesResponseSchema } from "./generated/tearleads/engine/v1/queries_pb";
 
+const intent = { lane: "document.placement", syncStatus: "pending" };
+
 test("waiting writes keep their organization and their last attempt", () => {
-  const intent = { lane: "document.placement", syncStatus: "pending" };
   const { localIntents, pendingAttachments, queuedUpdates } =
     mapPendingWritesResponse(
       create(ListPendingWritesResponseSchema, {
@@ -32,4 +33,23 @@ test("waiting writes keep their organization and their last attempt", () => {
     { organizationId: "org-1", syncFailureAttemptedAt: "failed-at" },
     { organizationId: null, syncFailureAttemptedAt: null },
   ]);
+});
+
+test("a waiting write says how its last try ended, if one failed", () => {
+  const lastTry = { error: "HTTP 500", failedAt: "failed-at" };
+  const mapped = mapPendingWritesResponse(
+    create(ListPendingWritesResponseSchema, {
+      intentLastTries: { failed: lastTry },
+      localIntents: [
+        { ...intent, id: "failed" },
+        { ...intent, id: "new" },
+      ],
+      pendingAttachments: [{ lastTry }, {}],
+      queuedUpdates: [{ lastTry }, {}],
+    }),
+  );
+  const expected = [{ lastTry }, { lastTry: null }];
+  expect(mapped.localIntents).toMatchObject(expected);
+  expect(mapped.pendingAttachments).toMatchObject(expected);
+  expect(mapped.queuedUpdates).toMatchObject(expected);
 });

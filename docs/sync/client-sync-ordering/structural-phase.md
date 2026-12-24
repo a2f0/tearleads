@@ -49,9 +49,10 @@ per document). A lane holds at most one intent per subject, so a container can
 carry a create and a move at once. Every lane shares one replay contract: the
 row id is a revision token rewritten on each enqueue or repair, settlement
 compares the revision and `updated_at` before acting, and replay runs in
-`created_at` order. A placement's extra link targets live in
-`document_intent_link_targets`, keyed by that revision. Remote reset deletes the
-scoped intents of every lane and re-queues creates for surviving containers.
+`created_at` order, with those that failed before last. A placement's extra link
+targets live in `document_intent_link_targets`, keyed by that revision. Remote
+reset deletes the scoped intents of every lane and re-queues creates for
+surviving containers.
 The principal mutation journal and organization provisioning attempts are not
 lanes: they hold signed or serialized requests that must survive a reset, so
 they keep their own tables.
@@ -65,6 +66,16 @@ advancing `contentKeyEpoch` with a writer-signed `predecessorBridge` and
 `sealedKeyring` over prior DEKs
 ([document rekey and write history](../document-rekey-and-audit-history.md)),
 requiring no rotation baseline or full-history rebuild.
+
+A failure that every change could meet, such as a `5xx`, backs off the whole
+lane, so a server in trouble gets no more requests however much waits. The
+failure can still belong to one folder, move, or new note. So the next try goes
+to a change that has not failed yet, and those that have take turns
+([`sync_failed_tries.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_failed_tries.rs)).
+What depends on the failed change still waits, because that is read from the
+stored state and not from the order. The device keeps this in memory only. The
+write queue shows the error and the time of the last try, and the change stays
+"Queued", because nothing was refused.
 
 Remote container hydration is read/discovery work, not a sync lane. It can prime
 local state and schedule the structural lane, but must not write document

@@ -71,6 +71,31 @@ test("explains why an errored entry is stuck in its detail view", () => {
   expect(view.getAllByText("Offline note").length).toBeGreaterThan(0);
 });
 
+test("a write that is simply tried again says how the last try ended", () => {
+  const lastTry = { lastAttemptedAt: CREATED_AT, lastTryError: "HTTP 500" };
+  const view = renderEntry({
+    items: [
+      item({
+        operations: [
+          operation({ kind: "create", ...lastTry }),
+          operation({ kind: "attachment", ...lastTry }),
+        ],
+      }),
+    ],
+  });
+  expect(
+    view.getByText(
+      `${EXPLORER_LABELS.writeQueueEntryReasonErrorPrefix} HTTP 500`,
+    ),
+  ).toBeTruthy();
+  expect(view.getAllByText("HTTP 500")).toHaveLength(2);
+  expect(
+    view.getAllByText(EXPLORER_LABELS.writeQueueEntryLastAttemptRow),
+  ).toHaveLength(2);
+  // Nothing was refused.
+  expect(view.queryByText(EXPLORER_LABELS.writeQueueErrorStatus)).toBeNull();
+});
+
 function countRows(label: string, write: Parameters<typeof operation>[0]) {
   const view = renderEntry({
     items: [item({ operations: [operation(write)] })],

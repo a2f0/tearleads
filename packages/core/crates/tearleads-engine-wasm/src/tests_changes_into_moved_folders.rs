@@ -38,7 +38,7 @@ impl Device {
     fn next_change(&self) -> Option<(LocalIntentLane, String, String)> {
         let sync = self.state.sync.as_ref().unwrap();
         match select_next_eligible_intent(sync, &self.host).unwrap() {
-            SelectedIntent::Run(work) => match *work {
+            SelectedIntent::Run(work) | SelectedIntent::RunAgain { work, .. } => match *work {
                 ReplayWorkItem::Intent(intent) => {
                     Some((intent.lane, intent.subject_id, intent.target_container_id))
                 }
@@ -265,11 +265,11 @@ fn a_waiting_move_holds_nothing_that_leaves_its_folder() {
     device.move_folder_to(OUTER, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
 
-    // Out of the folder that is being moved.
+    // Out of the folder that is being moved. Its move failed, so they go first.
     device.move_folder_to(CTR_ID, ROOT_ID);
     device.move_note(CTR_ID, INNER);
     let order = device.changes_in_order();
-    let expected = [(OUTER, ARCHIVE), (CTR_ID, ROOT_ID), (DOC_ID, INNER)];
+    let expected = [(CTR_ID, ROOT_ID), (DOC_ID, INNER), (OUTER, ARCHIVE)];
     assert_eq!(order, pairs(&expected));
 }
 

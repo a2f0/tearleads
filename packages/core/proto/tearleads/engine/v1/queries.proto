@@ -382,6 +382,8 @@ message ListPendingWritesResponse {
   repeated PendingHeldPlace held_places = 9;
   // The organization of each local intent's target folder, by intent id.
   map<string, string> intent_organization_ids = 10;
+  // How the last try of a local intent ended, by intent id.
+  map<string, FailedTry> intent_last_tries = 11;
 }
 
 message ListPendingDownloadsRequest {}

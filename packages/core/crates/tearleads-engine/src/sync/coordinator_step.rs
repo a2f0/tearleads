@@ -67,6 +67,7 @@ impl SyncEngine {
                 message: err.to_string(),
                 refusal,
                 latest_is_http_access_loss: is_http_access_loss(err),
+                failed_at_ms: None,
             },
         );
     }
@@ -83,6 +84,13 @@ impl SyncEngine {
             .map(|(key, failure)| (key.as_str(), failure.message.as_str()))
     }
 
+    /// Error text and time of the last run of the lane `key`, if that run failed.
+    #[must_use]
+    pub fn failed_run(&self, key: &str) -> Option<(&str, u64)> {
+        let failure = self.lane_failures.get(key)?;
+        Some((failure.message.as_str(), failure.failed_at_ms?))
+    }
+
     /// Settles a lane whose run ended without an error: it completed, was parked
     /// behind a pause, or had nothing left to do.
     pub fn settle_lane(&mut self, key: &str, token: u64) {
@@ -93,6 +101,9 @@ impl SyncEngine {
     /// Settles a lane whose run failed with `err`, backing it off for a retry.
     pub fn settle_failed_lane(&mut self, key: &str, token: u64, now_ms: u64, err: &SyncError) {
         self.record_lane_failure(key, err);
+        if let Some(failure) = self.lane_failures.get_mut(key) {
+            failure.failed_at_ms = Some(now_ms);
+        }
         self.scheduler.settle_failure(key, token, now_ms, true);
     }
 

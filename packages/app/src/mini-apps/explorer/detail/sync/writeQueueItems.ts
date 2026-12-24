@@ -140,11 +140,16 @@ export function getBlockedReasonLabel(code: SyncRefusalCode): string | null {
   return getSyncRefusalReasonLabel(code);
 }
 
+/** What the operation's last try ended with, whether or not it was refused. */
+export function getOperationError(
+  operation: PendingWriteQueueOperation,
+): string | null {
+  return operation.lastError ?? operation.lastTryError ?? null;
+}
+
 /** The first error any of the entry's operations recorded, if one did. */
 function getWriteQueueItemError(item: PendingWriteQueueItem): string | null {
-  return (
-    item.operations.find((operation) => operation.lastError)?.lastError ?? null
-  );
+  return item.operations.map(getOperationError).find(Boolean) ?? null;
 }
 
 /** The highest-priority typed refusal reason or error explaining why an entry is waiting. */

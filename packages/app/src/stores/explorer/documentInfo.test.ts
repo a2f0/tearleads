@@ -215,6 +215,7 @@ test("a document's info says when its text was last refused", async () => {
     ...refusal,
     appKind: "documents",
     documentId: "srv-doc-1",
+    lastTry: null,
     newestCreatedAt: "2026-12-21T00:00:00.000Z",
     oldestCreatedAt: "2026-12-21T00:00:00.000Z",
     updateCount: 1,

@@ -11,7 +11,32 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/engine/v1/queries_types.proto.
  */
 export const file_tearleads_engine_v1_queries_types: GenFile = /*@__PURE__*/
-  fileDesc("Cid0ZWFybGVhZHMvZW5naW5lL3YxL3F1ZXJpZXNfdHlwZXMucHJvdG8SE3RlYXJsZWFkcy5lbmdpbmUudjEi0QQKF1BlbmRpbmdRdWV1ZWRVcGRhdGVJdGVtEhAKCGFwcF9raW5kGAEgASgJEhAKCGxvY2FsX2lkGAIgASgJEhgKC2RvY3VtZW50X2lkGAMgASgJSACIAQESGQoMY29udGFpbmVyX2lkGAQgASgJSAGIAQESGgoNZG9jdW1lbnRfa2luZBgFIAEoCUgCiAEBEhgKBXRpdGxlGAYgASgJQgSQtRgBSAOIAQESFAoMdXBkYXRlX2NvdW50GAcgASgEEh4KEW9sZGVzdF9jcmVhdGVkX2F0GAggASgJSASIAQESHgoRbmV3ZXN0X2NyZWF0ZWRfYXQYCSABKAlIBYgBARIeChFzeW5jX2ZhaWx1cmVfY29kZRgKIAEoCUgGiAEBEiEKFHN5bmNfZmFpbHVyZV9tZXNzYWdlGAsgASgJSAeIAQESJgoZc3luY19mYWlsdXJlX2F0dGVtcHRlZF9hdBgMIAEoCUgIiAEBEhwKD29yZ2FuaXphdGlvbl9pZBgNIAEoCUgJiAEBQg4KDF9kb2N1bWVudF9pZEIPCg1fY29udGFpbmVyX2lkQhAKDl9kb2N1bWVudF9raW5kQggKBl90aXRsZUIUChJfb2xkZXN0X2NyZWF0ZWRfYXRCFAoSX25ld2VzdF9jcmVhdGVkX2F0QhQKEl9zeW5jX2ZhaWx1cmVfY29kZUIXChVfc3luY19mYWlsdXJlX21lc3NhZ2VCHAoaX3N5bmNfZmFpbHVyZV9hdHRlbXB0ZWRfYXRCEgoQX29yZ2FuaXphdGlvbl9pZCKXAwobUGVuZGluZ0F0dGFjaG1lbnRVcGxvYWRJdGVtEhAKCGxvY2FsX2lkGAEgASgJEg8KB3Nsb3RfaWQYAiABKAkSEgoEbmFtZRgDIAEoCUIEkLUYARIWCgltaW1lX3R5cGUYBCABKAlIAIgBARITCgtieXRlX2xlbmd0aBgFIAEoBBISCgpjcmVhdGVkX2F0GAYgASgJEhAKCHJlcXVldWVkGAcgASgIEhgKC2RvY3VtZW50X2lkGAggASgJSAGIAQESGQoMY29udGFpbmVyX2lkGAkgASgJSAKIAQESGAoFdGl0bGUYCiABKAlCBJC1GAFIA4gBARIeChFzeW5jX2ZhaWx1cmVfY29kZRgLIAEoCUgEiAEBEhwKD29yZ2FuaXphdGlvbl9pZBgMIAEoCUgFiAEBQgwKCl9taW1lX3R5cGVCDgoMX2RvY3VtZW50X2lkQg8KDV9jb250YWluZXJfaWRCCAoGX3RpdGxlQhQKEl9zeW5jX2ZhaWx1cmVfY29kZUISChBfb3JnYW5pemF0aW9uX2lkIn8KEFBlbmRpbmdIZWxkUGxhY2USEAoIYXBwX2tpbmQYASABKAkSEAoIbG9jYWxfaWQYAiABKAkSEQoJaGVsZF9wYXRoGAMgASgJEhUKDWNvbnRhaW5lcl9pZHMYBCADKAkSHQoPY29udGFpbmVyX25hbWVzGAUgAygJQgSQtRgBYgZwcm90bzM", [file_tearleads_core_v1_rpc]);
+  fileDesc("Cid0ZWFybGVhZHMvZW5naW5lL3YxL3F1ZXJpZXNfdHlwZXMucHJvdG8SE3RlYXJsZWFkcy5lbmdpbmUudjEiLQoJRmFpbGVkVHJ5Eg0KBWVycm9yGAEgASgJEhEKCWZhaWxlZF9hdBgCIAEoCSKVBQoXUGVuZGluZ1F1ZXVlZFVwZGF0ZUl0ZW0SEAoIYXBwX2tpbmQYASABKAkSEAoIbG9jYWxfaWQYAiABKAkSGAoLZG9jdW1lbnRfaWQYAyABKAlIAIgBARIZCgxjb250YWluZXJfaWQYBCABKAlIAYgBARIaCg1kb2N1bWVudF9raW5kGAUgASgJSAKIAQESGAoFdGl0bGUYBiABKAlCBJC1GAFIA4gBARIUCgx1cGRhdGVfY291bnQYByABKAQSHgoRb2xkZXN0X2NyZWF0ZWRfYXQYCCABKAlIBIgBARIeChFuZXdlc3RfY3JlYXRlZF9hdBgJIAEoCUgFiAEBEh4KEXN5bmNfZmFpbHVyZV9jb2RlGAogASgJSAaIAQESIQoUc3luY19mYWlsdXJlX21lc3NhZ2UYCyABKAlIB4gBARImChlzeW5jX2ZhaWx1cmVfYXR0ZW1wdGVkX2F0GAwgASgJSAiIAQESHAoPb3JnYW5pemF0aW9uX2lkGA0gASgJSAmIAQESNQoIbGFzdF90cnkYDiABKAsyHi50ZWFybGVhZHMuZW5naW5lLnYxLkZhaWxlZFRyeUgKiAEBQg4KDF9kb2N1bWVudF9pZEIPCg1fY29udGFpbmVyX2lkQhAKDl9kb2N1bWVudF9raW5kQggKBl90aXRsZUIUChJfb2xkZXN0X2NyZWF0ZWRfYXRCFAoSX25ld2VzdF9jcmVhdGVkX2F0QhQKEl9zeW5jX2ZhaWx1cmVfY29kZUIXChVfc3luY19mYWlsdXJlX21lc3NhZ2VCHAoaX3N5bmNfZmFpbHVyZV9hdHRlbXB0ZWRfYXRCEgoQX29yZ2FuaXphdGlvbl9pZEILCglfbGFzdF90cnki2wMKG1BlbmRpbmdBdHRhY2htZW50VXBsb2FkSXRlbRIQCghsb2NhbF9pZBgBIAEoCRIPCgdzbG90X2lkGAIgASgJEhIKBG5hbWUYAyABKAlCBJC1GAESFgoJbWltZV90eXBlGAQgASgJSACIAQESEwoLYnl0ZV9sZW5ndGgYBSABKAQSEgoKY3JlYXRlZF9hdBgGIAEoCRIQCghyZXF1ZXVlZBgHIAEoCBIYCgtkb2N1bWVudF9pZBgIIAEoCUgBiAEBEhkKDGNvbnRhaW5lcl9pZBgJIAEoCUgCiAEBEhgKBXRpdGxlGAogASgJQgSQtRgBSAOIAQESHgoRc3luY19mYWlsdXJlX2NvZGUYCyABKAlIBIgBARIcCg9vcmdhbml6YXRpb25faWQYDCABKAlIBYgBARI1CghsYXN0X3RyeRgNIAEoCzIeLnRlYXJsZWFkcy5lbmdpbmUudjEuRmFpbGVkVHJ5SAaIAQFCDAoKX21pbWVfdHlwZUIOCgxfZG9jdW1lbnRfaWRCDwoNX2NvbnRhaW5lcl9pZEIICgZfdGl0bGVCFAoSX3N5bmNfZmFpbHVyZV9jb2RlQhIKEF9vcmdhbml6YXRpb25faWRCCwoJX2xhc3RfdHJ5In8KEFBlbmRpbmdIZWxkUGxhY2USEAoIYXBwX2tpbmQYASABKAkSEAoIbG9jYWxfaWQYAiABKAkSEQoJaGVsZF9wYXRoGAMgASgJEhUKDWNvbnRhaW5lcl9pZHMYBCADKAkSHQoPY29udGFpbmVyX25hbWVzGAUgAygJQgSQtRgBYgZwcm90bzM", [file_tearleads_core_v1_rpc]);
+
+/**
+ * How the last try of a change ended that is simply repeated, as after a 5xx. Nothing of it
+ * is stored, and it is no refusal.
+ *
+ * @generated from message tearleads.engine.v1.FailedTry
+ */
+export type FailedTry = Message<"tearleads.engine.v1.FailedTry"> & {
+  /**
+   * @generated from field: string error = 1;
+   */
+  error: string;
+
+  /**
+   * @generated from field: string failed_at = 2;
+   */
+  failedAt: string;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.FailedTry.
+ * Use `create(FailedTrySchema)` to create a new message.
+ */
+export const FailedTrySchema: GenMessage<FailedTry> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_queries_types, 0);
 
 /**
  * @generated from message tearleads.engine.v1.PendingQueuedUpdateItem
@@ -83,6 +108,11 @@ export type PendingQueuedUpdateItem = Message<"tearleads.engine.v1.PendingQueued
    * @generated from field: optional string organization_id = 13;
    */
   organizationId?: string | undefined;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.FailedTry last_try = 14;
+   */
+  lastTry?: FailedTry | undefined;
 };
 
 /**
@@ -90,7 +120,7 @@ export type PendingQueuedUpdateItem = Message<"tearleads.engine.v1.PendingQueued
  * Use `create(PendingQueuedUpdateItemSchema)` to create a new message.
  */
 export const PendingQueuedUpdateItemSchema: GenMessage<PendingQueuedUpdateItem> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_queries_types, 0);
+  messageDesc(file_tearleads_engine_v1_queries_types, 1);
 
 /**
  * @generated from message tearleads.engine.v1.PendingAttachmentUploadItem
@@ -155,6 +185,11 @@ export type PendingAttachmentUploadItem = Message<"tearleads.engine.v1.PendingAt
    * @generated from field: optional string organization_id = 12;
    */
   organizationId?: string | undefined;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.FailedTry last_try = 13;
+   */
+  lastTry?: FailedTry | undefined;
 };
 
 /**
@@ -162,7 +197,7 @@ export type PendingAttachmentUploadItem = Message<"tearleads.engine.v1.PendingAt
  * Use `create(PendingAttachmentUploadItemSchema)` to create a new message.
  */
 export const PendingAttachmentUploadItemSchema: GenMessage<PendingAttachmentUploadItem> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_queries_types, 1);
+  messageDesc(file_tearleads_engine_v1_queries_types, 2);
 
 /**
  * Unsent work waiting for confirmation of a changed verified signed folder path.
@@ -201,5 +236,5 @@ export type PendingHeldPlace = Message<"tearleads.engine.v1.PendingHeldPlace"> &
  * Use `create(PendingHeldPlaceSchema)` to create a new message.
  */
 export const PendingHeldPlaceSchema: GenMessage<PendingHeldPlace> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_queries_types, 2);
+  messageDesc(file_tearleads_engine_v1_queries_types, 3);
 

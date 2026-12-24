@@ -386,7 +386,9 @@ impl WasmSyncRuntime {
         self.engine
             .request_held_placements(&mut crate::host_bridge::HostStoragePort::new(host));
         match select_next_eligible_intent(self, host) {
-            Ok(SelectedIntent::Run(next)) if followup != ReplayFollowup::AwaitDocCrawl => {
+            Ok(SelectedIntent::Run(next) | SelectedIntent::RunAgain { work: next, .. })
+                if followup != ReplayFollowup::AwaitDocCrawl =>
+            {
                 if !(followup == ReplayFollowup::AdoptionRefused
                     && self.defer_or_schedule_refused_adoption(Some(&next), now_ms))
                 {

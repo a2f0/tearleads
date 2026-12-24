@@ -25,6 +25,7 @@ import type {
   PendingDownloadQueueItem,
   RecoveryFolder,
 } from "../../workflows/container-contents/documentQueries/types";
+import { lastTryFields } from "./engineLastTry";
 
 export function parseSyncRefusalCode(
   value: string | null | undefined,
@@ -325,7 +326,7 @@ function addQueuedUpdateToPendingWrites(
     byteLength: 0,
     category,
     createdAt: update.oldestCreatedAt,
-    lastAttemptedAt: update.syncFailureAttemptedAt,
+    ...lastTryFields(update.syncFailureAttemptedAt, update.lastTry),
     lastError: update.syncFailureMessage,
     refusalCode,
     status: opStatus,
@@ -368,7 +369,7 @@ function addAttachmentToPendingWrites(
   } else {
     entry.primaryRefusalCode ??= refusalCode;
   }
-  // For a file, the device stores no later change, attempt or error.
+  // For a file, the device stores no later change or error.
   entry.operations.push({
     byteLength: att.byteLength,
     category:
@@ -376,7 +377,7 @@ function addAttachmentToPendingWrites(
     count: 1,
     createdAt: att.createdAt,
     kind: "attachment",
-    lastAttemptedAt: null,
+    ...lastTryFields(null, att.lastTry),
     lastError: null,
     refusalCode,
     status: isHeldByPlace ? "blocked" : "pending",
@@ -427,7 +428,7 @@ function addLocalIntentToPendingWrites(
     count: 1,
     createdAt: intent.createdAt,
     kind,
-    lastAttemptedAt: intent.lastAttemptedAt,
+    ...lastTryFields(intent.lastAttemptedAt, intent.lastTry),
     lastError: intent.lastError,
     refusalCode,
     ...(kind === "move"

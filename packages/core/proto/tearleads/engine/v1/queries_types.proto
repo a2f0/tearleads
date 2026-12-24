@@ -6,6 +6,13 @@ import "tearleads/core/v1/rpc.proto";
 
 // What waits to be sent, as `EngineQueryService.ListPendingWrites` lists it.
 
+// How the last try of a change ended that is simply repeated, as after a 5xx. Nothing of it
+// is stored, and it is no refusal.
+message FailedTry {
+  string error = 1;
+  string failed_at = 2;
+}
+
 message PendingQueuedUpdateItem {
   string app_kind = 1;
   string local_id = 2;
@@ -21,6 +28,7 @@ message PendingQueuedUpdateItem {
   // When the last attempt failed.
   optional string sync_failure_attempted_at = 12;
   optional string organization_id = 13;
+  optional FailedTry last_try = 14;
 }
 
 message PendingAttachmentUploadItem {
@@ -36,6 +44,7 @@ message PendingAttachmentUploadItem {
   optional string title = 10 [(tearleads.core.v1.zeroize) = true];
   optional string sync_failure_code = 11;
   optional string organization_id = 12;
+  optional FailedTry last_try = 13;
 }
 
 // Unsent work waiting for confirmation of a changed verified signed folder path.

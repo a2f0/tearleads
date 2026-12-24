@@ -3,6 +3,7 @@ import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { mapLocalIntent } from "./engineProtoOrgMappers";
 import type {
   EngineContactIdentityCandidate,
+  EngineFailedTry,
   EngineListContactIdentityCandidatesOptions,
   EnginePendingWritesResult,
 } from "./engineQueryTypes";
@@ -20,6 +21,11 @@ import {
   PendingDownloadObjectKind,
   PendingDownloadReason,
 } from "./generated/tearleads/engine/v1/queries_pb";
+import type { FailedTry } from "./generated/tearleads/engine/v1/queries_types_pb";
+
+function mapFailedTry(failed: FailedTry | undefined): EngineFailedTry | null {
+  return failed ? { error: failed.error, failedAt: failed.failedAt } : null;
+}
 
 export function encodeStringListFilter(values?: ReadonlyArray<string>) {
   return values !== undefined ? { values: [...values] } : undefined;
@@ -90,6 +96,7 @@ export function mapPendingWritesResponse(
     })),
     localIntents: res.localIntents.map((intent) => ({
       ...mapLocalIntent(intent),
+      lastTry: mapFailedTry(res.intentLastTries[intent.id]),
       organizationId: res.intentOrganizationIds[intent.id] ?? null,
     })),
     orphanedDocumentCount: Number(res.orphanedDocumentCount),
@@ -99,6 +106,7 @@ export function mapPendingWritesResponse(
       containerId: a.containerId ?? null,
       createdAt: a.createdAt,
       documentId: a.documentId ?? null,
+      lastTry: mapFailedTry(a.lastTry),
       localId: a.localId,
       mimeType: a.mimeType ?? null,
       name: a.name,
@@ -113,6 +121,7 @@ export function mapPendingWritesResponse(
       containerId: u.containerId ?? null,
       documentId: u.documentId ?? null,
       documentKind: u.documentKind ?? null,
+      lastTry: mapFailedTry(u.lastTry),
       localId: u.localId,
       newestCreatedAt: u.newestCreatedAt ?? null,
       oldestCreatedAt: u.oldestCreatedAt ?? null,

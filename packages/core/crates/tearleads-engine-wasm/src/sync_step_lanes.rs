@@ -29,6 +29,7 @@ use crate::sync_effects::{
     AttachmentSyncOpState, DocumentSyncOpState, MAX_SYNC_HTTP_BLOB_BODY_BYTES, PendingHttpOp,
     StepHttpPort,
 };
+use crate::sync_failed_tries::show_failed_try;
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_requeue::HeldWrites;
 use crate::sync_runtime::WasmSyncRuntime;
@@ -323,6 +324,7 @@ impl WasmSyncRuntime {
                 push_refusal_effect(&err, effects);
                 let (key, token) = op.admitted();
                 self.fail_live_lane(key, token, now_ms, &err);
+                show_failed_try(effects);
                 LaneStartOutcome::Settled
             }
         };

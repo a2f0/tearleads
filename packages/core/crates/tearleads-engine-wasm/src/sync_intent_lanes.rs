@@ -14,6 +14,7 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
 
+use crate::cmd_errors::repo_err;
 use crate::commands_documents::has_durable_attachment_work;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
@@ -72,11 +73,16 @@ impl WasmSyncRuntime {
 
         let now_iso = format_epoch_ms_iso(now_ms);
         self.release_abandoned_births(host, now_ms, effects)
-            .map_err(crate::cmd_errors::repo_err)?;
-        let selected =
-            select_next_eligible_intent(self, host).map_err(crate::cmd_errors::repo_err)?;
+            .map_err(repo_err)?;
+        let selected = select_next_eligible_intent(self, host).map_err(repo_err)?;
         let work = match selected {
             SelectedIntent::Run(work) => *work,
+            SelectedIntent::RunAgain { work, parent_id } => {
+                if parent_id.is_some() {
+                    self.engine.request_container_crawl(parent_id);
+                }
+                *work
+            }
             SelectedIntent::WaitParentListing {
                 parent_id,
                 cooldown_retry_at,
@@ -95,6 +101,7 @@ impl WasmSyncRuntime {
                 return Ok(LaneStartOutcome::Settled);
             }
             SelectedIntent::None => {
+                self.failed_tries.clear();
                 self.engine.settle_lane(&admitted.key, admitted.token);
                 return Ok(LaneStartOutcome::Settled);
             }
@@ -105,7 +112,7 @@ impl WasmSyncRuntime {
         let initial_create_adopt_hydrated = match &work {
             ReplayWorkItem::Intent(intent) if intent.lane == LocalIntentLane::ContainerCreate => {
                 get_container(&mut storage, &intent.subject_id)
-                    .map_err(crate::cmd_errors::repo_err)?
+                    .map_err(repo_err)?
                     .is_some_and(|ctr| ctr.server_created_at.is_some())
             }
             _ => false,
@@ -151,7 +158,7 @@ impl WasmSyncRuntime {
         if op.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
             let err =
                 SyncError::Protocol("local intent replay exceeded HTTP step limit".to_owned());
-            self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
+            self.fail_intent_replay(&op, host.now_ms(), &err, effects);
             return;
         }
         let _ = self.advance_intent_replay(host, op, effects);
@@ -187,7 +194,7 @@ impl WasmSyncRuntime {
                     &request,
                 ) {
                     let err = SyncError::from(repo_err);
-                    self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
+                    self.fail_intent_replay(&op, host.now_ms(), &err, effects);
                     return LaneStartOutcome::Settled;
                 }
                 let request_id = self.driver.alloc_request_id();
@@ -206,7 +213,7 @@ impl WasmSyncRuntime {
             }
             RemoteStepOutcome::Diverged { message, .. } => {
                 let err = SyncError::Protocol(message);
-                self.fail_live_lane(&op.admitted_key, op.admitted_token, host.now_ms(), &err);
+                self.fail_intent_replay(&op, host.now_ms(), &err, effects);
                 LaneStartOutcome::Settled
             }
             RemoteStepOutcome::Finished {
@@ -238,7 +245,7 @@ impl WasmSyncRuntime {
                     if self.put_off_listed_root(&op.work, &err, now_ms) {
                         self.finish_intent_replay_lane(host, &op, ReplayFollowup::Normal, effects);
                     } else {
-                        self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, &err);
+                        self.fail_intent_replay(&op, now_ms, &err, effects);
                     }
                 }
                 LaneStartOutcome::Settled
@@ -258,6 +265,7 @@ impl WasmSyncRuntime {
             self.engine
                 .record_lane_failure("local_intents:refused_root", &err);
         }
+        self.failed_tries.forget(&op.work);
         if let ReplayWorkItem::VerifyOrganizationRoot { ref root_id, .. } = op.work {
             self.clear_adoption_retry_for(root_id);
         }

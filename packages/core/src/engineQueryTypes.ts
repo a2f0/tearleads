@@ -218,6 +218,12 @@ export interface EngineQueryCalendarDetailedResult {
   readonly unhydratedDocumentCount: number;
 }
 
+/** A try that failed and is simply repeated, as after a 5xx. It is no refusal. */
+export interface EngineFailedTry {
+  readonly error: string;
+  readonly failedAt: string;
+}
+
 export interface EnginePendingQueuedUpdateItem {
   readonly appKind: string;
   readonly localId: string;
@@ -232,6 +238,7 @@ export interface EnginePendingQueuedUpdateItem {
   readonly syncFailureMessage: string | null;
   /** When the last attempt failed. */
   readonly syncFailureAttemptedAt: string | null;
+  readonly lastTry: EngineFailedTry | null;
   readonly organizationId: string | null;
 }
 
@@ -247,11 +254,13 @@ export interface EnginePendingAttachmentUploadItem {
   readonly containerId: string | null;
   readonly title: string | null;
   readonly syncFailureCode: string | null;
+  readonly lastTry: EngineFailedTry | null;
   readonly organizationId: string | null;
 }
 
 export interface EnginePendingLocalIntentItem extends EngineLocalIntentSummary {
   /** The organization of the target folder. */
+  readonly lastTry: EngineFailedTry | null;
   readonly organizationId: string | null;
 }
 

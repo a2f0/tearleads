@@ -18,6 +18,7 @@ import {
   formatHeldPlacePath,
   getBlockedReasonLabel,
   getObjectTypeLabel,
+  getOperationError,
   getOperationLabel,
   getStatusLabel,
   getWriteQueueItemName,
@@ -105,9 +106,8 @@ function getWriteQueueEntryBlockedReasons(
 function getWriteQueueEntryErrorReasons(item: PendingWriteQueueItem): string[] {
   const errors = new Set<string>();
   for (const operation of item.operations) {
-    if (operation.lastError) {
-      errors.add(operation.lastError);
-    }
+    const error = getOperationError(operation);
+    if (error) errors.add(error);
   }
   return Array.from(
     errors,
@@ -276,6 +276,7 @@ function ExplorerWriteQueueEntryOperationsSection(params: {
       heading={EXPLORER_LABELS.writeQueueEntryOperationsHeading}
     >
       {item.operations.map((operation) => {
+        const error = getOperationError(operation);
         const blockedReasonLabel =
           operation.refusalCode !== null
             ? getBlockedReasonLabel(operation.refusalCode)
@@ -298,12 +299,12 @@ function ExplorerWriteQueueEntryOperationsSection(params: {
                 {blockedReasonLabel}
               </MiniAppKeyValueRow>
             ) : null}
-            {operation.kind !== "attachment" ? (
+            {operation.kind !== "attachment" || error !== null ? (
               <MiniAppKeyValueRow
                 label={EXPLORER_LABELS.writeQueueEntryLastErrorRow}
-                title={operation.lastError}
+                title={error}
               >
-                {operation.lastError ?? EXPLORER_LABELS.writeQueueEntryNoError}
+                {error ?? EXPLORER_LABELS.writeQueueEntryNoError}
               </MiniAppKeyValueRow>
             ) : null}
             {operation.lastAttemptedAt !== null ? (

@@ -21,6 +21,7 @@ use crate::sync_background::UnusedFilesSchedule;
 use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
+use crate::sync_failed_tries::FailedTries;
 use crate::sync_memberships::OrganizationMembershipsState;
 use crate::sync_requeue::HeldWrites;
 use crate::sync_state::{
@@ -80,6 +81,7 @@ pub(crate) struct WasmSyncRuntime {
     /// Explicit completion-time backoff by folder id, for recoverable adoption
     /// read refusals and for checks of listed roots that got no verdict.
     pub(crate) adoption_retry_state: StringMap<AdoptionRetry>,
+    pub(crate) failed_tries: FailedTries,
     /// Per-(lane, subject) backoff for refused moves, tagged with active intent id.
     pub(crate) refused_move_retry_state: StringMap<(String, AdoptionRetry)>,
     /// Unused login WebSocket ticket carried across pre-auth -> authenticated `syncInit`.
@@ -93,19 +95,18 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_leave_request_checks: StringSet,
     /// Last `trust_epoch()` at which unchecked leave requests were planned.
     pub(crate) leave_check_trust_epoch: Option<u64>,
-    /// Whether network connectivity is enabled for background sync & WebSocket connections.
+    /// Whether network connectivity is enabled for background sync and WebSockets.
     pub(crate) online: bool,
     /// Deferred durable discovery recovery waiting for initial WS `known_containers_ack`
     /// (`RestartProbeConvergence.tla`).
     pub(crate) pending_ack_discovery_recovery: bool,
     /// Background `GET /organization-memberships` refresh state and last applied list.
     pub(crate) memberships: OrganizationMembershipsState,
-    /// Session-scoped bounded history of completed content and attachment downloads.
+    /// Bounded session history of finished content and attachment downloads.
     pub(crate) download_history: CompletedDownloadHistory,
     /// Verified reads finished so far, which may have moved trust checkpoints.
     pub(crate) verified_read_commits: u64,
-    /// Results of the foreground workflows that the current engine command
-    /// cancelled. Every command starts with none.
+    /// Results of the foreground workflows that the current command cancelled.
     pub(crate) cancelled_workflow_results: Vec<Value>,
     /// Standing of the installed session and its automatic replacement.
     pub(crate) session_renewal: SessionRenewal,
@@ -138,6 +139,7 @@ impl WasmSyncRuntime {
             pending_deleted_create_widening: StringSet::new(),
             claimed_role_ids: StringSet::new(),
             adoption_retry_state: StringMap::new(),
+            failed_tries: FailedTries::default(),
             refused_move_retry_state: StringMap::new(),
             pending_login_ws_ticket: None,
             primed_bootstrap: None,

@@ -288,6 +288,8 @@ pub(super) struct LaneFailure {
     /// refusal across a later transient error) was an HTTP `403`/`404`
     /// access-loss response.
     pub(super) latest_is_http_access_loss: bool,
+    /// When the run failed. `None` for a step that is no lane of its own.
+    pub(super) failed_at_ms: Option<u64>,
 }
 
 #[derive(Debug)]

@@ -32,6 +32,12 @@ use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) enum SelectedIntent {
     Run(Box<ReplayWorkItem>),
+    /// Nothing is left that has not failed yet. The folder whose listing something waits
+    /// for is read as well, or a change that always fails would keep that waiting.
+    RunAgain {
+        work: Box<ReplayWorkItem>,
+        parent_id: Option<String>,
+    },
     WaitParentListing {
         parent_id: String,
         cooldown_retry_at: Option<u64>,
@@ -277,7 +283,9 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     if let Some(intent) = select_placement_intent(runtime, &mut storage, &mut later)? {
         return Ok(SelectedIntent::run(intent));
     }
-    if let Some(work) = select_local_document_create(engine, &mut storage)? {
+    if let Some(work) =
+        select_local_document_create(engine, &mut storage, &runtime.failed_tries, &mut later)?
+    {
         return Ok(run(work));
     }
     if let Some(intent) = later.due_again {
@@ -288,6 +296,12 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         select_listed_root(runtime, &mut storage, now_ms, &mut later.next_retry_at)?
     {
         return Ok(run(root_work));
+    }
+    if let Some((_, work)) = later.failed_first {
+        return Ok(SelectedIntent::RunAgain {
+            work: Box::new(work),
+            parent_id: waiting_parent,
+        });
     }
     if let Some(parent_id) = waiting_parent {
         return Ok(SelectedIntent::WaitParentListing {
