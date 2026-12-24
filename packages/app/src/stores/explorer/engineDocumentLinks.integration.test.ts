@@ -14,7 +14,6 @@ describe("createEngineDocumentLinks (real engine)", () => {
     const client = await openEngineClientForTest();
     const tearleads = createEngineRuntimeShell({
       apiBaseUrl: "http://localhost:3001",
-      identityProvisioning: "manual",
     });
     try {
       const rootId = "root-links-1";
@@ -171,7 +170,6 @@ describe("createEngineDocumentLinks (real engine)", () => {
     const client = await openEngineClientForTest();
     const tearleads = createEngineRuntimeShell({
       apiBaseUrl: "http://localhost:3001",
-      identityProvisioning: "manual",
     });
     try {
       const rootId = "root-cancel-1";

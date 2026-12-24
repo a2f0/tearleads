@@ -93,7 +93,6 @@ export async function createNoteVault(): Promise<NoteVault> {
   let client = await open();
   const tearleads = createEngineRuntimeShell({
     apiBaseUrl: "http://localhost:3001",
-    identityProvisioning: "manual",
   });
   await client.dispatch({
     method: "upsertContainer",
