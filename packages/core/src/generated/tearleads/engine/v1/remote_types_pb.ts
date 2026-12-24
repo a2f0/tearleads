@@ -298,7 +298,8 @@ export type RemoteGroupCommit = Message<"tearleads.engine.v1.RemoteGroupCommit">
 
   /**
    * The organization policy to build on, as `loadPolicyHistory` verified it. Without it
-   * the engine reads the policies and the keys of the people itself (`revokeGrant`).
+   * the engine reads the policies and the keys of the people itself (`revokeGrant` and
+   * `deleteGroup`).
    *
    * @generated from field: optional string organization_state_hash = 4;
    */

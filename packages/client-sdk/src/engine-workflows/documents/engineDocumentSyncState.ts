@@ -15,8 +15,8 @@ import {
   mapEngineHeldPlace,
   parseSyncRefusalCode,
   type RefusedDocumentMove,
-  returnContainerIdOfMove,
 } from "./engineDocumentQueryMappers";
+import { returnContainerIdOfMove } from "./engineMoveFields";
 
 type LoadDocumentSummary = (
   client: EngineClient,

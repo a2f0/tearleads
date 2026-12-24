@@ -23,6 +23,9 @@ function formatOperation(
   if (operation.refusalCode !== null) {
     lines.push(`  Refusal Code: ${operation.refusalCode}`);
   }
+  if (operation.leaver) {
+    lines.push(`  Items to Leave First: ${operation.leaver.others + 1}`);
+  }
   const error = getOperationError(operation);
   if (error !== null) {
     lines.push(`  Last Error: ${error}`);

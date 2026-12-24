@@ -105,7 +105,8 @@ export interface OrganizationGroupDeleteResult {
   readonly deleted: true;
   readonly groupId: string;
   readonly organizationId: string;
-  readonly organizationPolicy: PrincipalPolicyMutationResponse;
+  /** What the server has stored, or `null` if the group was gone already. */
+  readonly organizationPolicy: PrincipalPolicyMutationResponse | null;
 }
 
 export interface Organizations {
