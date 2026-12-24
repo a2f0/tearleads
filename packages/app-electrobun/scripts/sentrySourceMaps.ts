@@ -175,8 +175,12 @@ export async function stageRendererSourceMap(options: {
     !rendererScriptPattern.test(`/${name}`)
   )
     throw new Error(`Renderer chunk ${name} is not the reported script`);
-  // BuildArtifact.sourcemap is not trusted; the emitted file set is.
-  const maps = outputs.filter((output) => output.kind === "sourcemap");
+  // BuildArtifact.sourcemap is not trusted; the emitted file set is. Bun maps
+  // stylesheets too, which Sentry does not need: sweepSourceMaps removes them.
+  const maps = outputs.filter(
+    (output) =>
+      output.kind === "sourcemap" && !output.path.endsWith(".css.map"),
+  );
   if (maps.length !== 1 || maps[0]?.path !== `${script.path}.map`)
     throw new Error(`Expected ${name}.map beside the renderer chunk`);
   const map = await rewriteMapSources(

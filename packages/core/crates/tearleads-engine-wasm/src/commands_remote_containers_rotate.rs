@@ -36,19 +36,10 @@ pub(crate) fn revoke_person<H: EngineHostCallbacks>(
         return Err(SyncError::protocol("expected revoke container op"));
     };
     ports.change_current_folder(container_id, now_iso, |ports, folder| {
-        if access_by_name(folder, user_id).is_none() {
+        if access_by_name(folder, "user", user_id).is_none() {
             return Ok(already_so());
         }
-        attempt_container_mutation(
-            ports.storage,
-            ports.client,
-            ports.rng,
-            ports.held,
-            Some(&mut *ports.exec),
-            spec,
-            folder,
-            now_iso,
-        )
+        attempt_container_mutation(ports, spec, folder, now_iso)
     })
 }
 

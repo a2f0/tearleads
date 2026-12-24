@@ -185,13 +185,8 @@ impl RemoteTapeSpec {
                     );
                 }
                 OrgWorkflowSpec::LeaveOrganization { payload, .. } => {
-                    if let LeaveOrgPayload::SignWithEnrolledDevice {
-                        members_head,
-                        user_id,
-                    } = payload
-                    {
+                    if let LeaveOrgPayload::SignWithEnrolledDevice { user_id } = payload {
                         *payload = LeaveOrgPayload::Sign {
-                            members_head: members_head.clone(),
                             signer: OwnedPrincipalSigner {
                                 user_id: std::mem::take(user_id),
                                 device_id: signer.signer_name,

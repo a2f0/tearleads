@@ -185,8 +185,13 @@ test.each(["creation", "deletion"] as const)(
         body: JSON.stringify(substituted),
       });
       // A changed deletion request has no receipt and its target is gone.
-      expect(altered.status).toBe(operation === "creation" ? 409 : 404);
-      await altered.arrayBuffer();
+      expect(altered.status).toBe(409);
+      expect(await altered.json()).toMatchObject({
+        error:
+          operation === "creation"
+            ? expect.any(String)
+            : "Group was already deleted",
+      });
       const outsider = createTestUser();
       await registerAndAuthenticateUsers(outsider);
       const foreign = await fetch(new URL(target, server.url), {

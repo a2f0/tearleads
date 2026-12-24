@@ -1,0 +1,136 @@
+//! A person leaves a group by a request that names the two, and the name by which the user
+//! chose the group. The engine reads whoever stays.
+
+use super::super::by_others::with_carol_and;
+use super::super::names::metadata_folder;
+use super::*;
+
+/// The signed name of the group.
+const NAME: &str = "Family Care";
+
+/// What the page asks for. It has read nothing.
+fn remove_from(group_id: &str, user_id: &str, chosen: &str) -> Value {
+    json!({
+        "groupId": group_id, "userId": user_id, "chosenGroupName": chosen,
+    })
+}
+
+impl SharedFolder {
+    /// Asks for a removal by intent, up to the change that the engine sends.
+    fn remove_plainly(&mut self, group_id: &str, user_id: &str, chosen: &str) -> Change {
+        let removal = remove_from(group_id, user_id, chosen);
+        let asked = self.groups.ask_plainly("removeUserFromGroup", &removal);
+        self.next_change(asked)
+    }
+
+    /// Asks for a removal by intent for which the engine sends nothing.
+    fn remove_without_a_change(&mut self, removal: &Value) -> Value {
+        let asked = self.groups.ask_plainly("removeUserFromGroup", removal);
+        self.finish(asked)
+    }
+}
+
+/// A group with Bob in it, on a device that has not read his keys.
+fn with_bob_in(group_id: &str) -> SharedFolder {
+    let mut shared = signed_in();
+    let mut joining = add_bob();
+    joining["groupId"] = json!(group_id);
+    let asked = shared.groups.ask("addUserToGroup", &joining);
+    let commit = shared.next_change(asked);
+    let [folder, _] = shared.states();
+    let _ = shared.accept(&commit, &[&folder]);
+    if rewritten_by(&commit.body["groupPolicy"]) > 0 {
+        let _ = shared.change_folder(change_of(CONTAINER_ID, &commit, "groupPolicy"));
+    }
+    shared
+}
+
+/// Bob was made an admin on the phone, and this device has not read his keys.
+fn with_bob_in_admins() -> SharedFolder {
+    let mut joining = add_bob();
+    joining["groupId"] = json!(ADMIN_GRP);
+    let mut phone = signed_in();
+    let asked = phone.groups.ask("addUserToGroup", &joining);
+    let commit = phone.next_change(asked).body;
+    let mut shared = signed_in();
+    let host = &shared.groups.host;
+    for name in ["memberPolicy", "groupPolicy", "organizationPolicy"] {
+        cache_policy(host, &commit[name]);
+    }
+    let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    shared.groups.folder = metadata_folder(host, &alice, &[]);
+    shared
+}
+
+/// The server would have no answer about Bob, so a request about him ends the test.
+#[test]
+fn a_person_leaves_a_group_without_being_read() {
+    // Bob is the only one in the group. Alice is in Members as well.
+    for (group_id, chosen, left) in [
+        (GROUP_ID, NAME, &[][..]),
+        (MEMBER_GRP, "Members", &[USER_ID][..]),
+    ] {
+        let mut shared = with_bob_in(group_id);
+        let commit = shared.remove_plainly(group_id, BOB_ID, chosen);
+        assert_eq!(recipients(&commit), left, "{chosen}");
+        let [folder, _] = shared.states();
+        let _ = shared.accept(&commit, &[&folder]);
+        assert_eq!(shared.incidents(), 0);
+
+        // Asked again, it finds that he has left.
+        let done = shared.remove_without_a_change(&remove_from(group_id, BOB_ID, chosen));
+        assert_eq!(done["data"]["outcome"], "already_so", "{done}");
+    }
+}
+
+/// Bob is no admin any more once he has left Admins, so nothing is wrapped for him there.
+#[test]
+fn an_admin_leaves_admins_without_being_read() {
+    let mut shared = with_bob_in_admins();
+    let commit = shared.remove_plainly(ADMIN_GRP, BOB_ID, "Admins");
+    assert_eq!(recipients(&commit), [USER_ID]);
+    assert_eq!(shared.incidents(), 0);
+}
+
+#[test]
+fn whoever_stays_and_is_new_to_this_device_gets_the_new_key() {
+    let bob = bobs_keys().group_member(BOB_ID, "member");
+    let (mut shared, _) = with_carol_and(&[bob]);
+    shared.groups.sign_in();
+    let commit = shared.remove_plainly(MEMBER_GRP, BOB_ID, "Members");
+    let given = recipients(&commit);
+    assert!(given.contains(&CAROL_ID.to_owned()), "{given:?}");
+    assert!(!given.contains(&BOB_ID.to_owned()), "{given:?}");
+    assert_eq!(shared.known_of_deleter.len(), 0);
+}
+
+#[test]
+fn nobody_leaves_a_group_of_another_name() {
+    for (group_id, chosen) in [(GROUP_ID, "Executives"), (MEMBER_GRP, "Admins")] {
+        let mut shared = with_bob_in(group_id);
+        let removal = remove_from(group_id, BOB_ID, chosen);
+        let done = shared.remove_without_a_change(&removal);
+        assert_eq!(done["data"]["outcome"], "other_group_name", "{done}");
+        assert_eq!(shared.incidents(), 1, "{chosen}");
+    }
+}
+
+#[test]
+fn a_removal_without_the_chosen_name_is_refused() {
+    let mut shared = with_bob_in(GROUP_ID);
+    let mut removal = remove_from(GROUP_ID, BOB_ID, NAME);
+    removal["chosenGroupName"] = Value::Null;
+    let done = shared.remove_without_a_change(&removal);
+    assert_eq!(done["ok"], false, "{done}");
+    assert_eq!(shared.incidents(), 0);
+}
+
+#[test]
+fn a_removal_starts_over_when_somebody_else_was_faster() {
+    let mut shared = with_bob_in(MEMBER_GRP);
+    let first = shared.remove_plainly(MEMBER_GRP, BOB_ID, "Members");
+    let next = shared.refuse(&first, 409, None);
+    let second = shared.next_change(next);
+    assert_ne!(second.id, first.id);
+    assert_eq!(recipients(&second), [USER_ID]);
+}

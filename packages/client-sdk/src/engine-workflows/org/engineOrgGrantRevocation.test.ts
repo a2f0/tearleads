@@ -14,7 +14,6 @@ import * as containerWorkflow from "./engineContainerRemoteWorkflow";
 import { revokeEngineOrganizationGrant } from "./engineOrgGrantRevocation";
 import * as groupCommit from "./engineOrgGroupCommit";
 import * as mutationEnv from "./engineOrgMutationEnv";
-import * as policyLoading from "./engineOrgPolicyLoading";
 
 afterEach(() => {
   mock.restore();
@@ -63,39 +62,17 @@ function setupEnv() {
   } as unknown as Tearleads;
   const env = {
     apiBaseUrl: "https://api.example.test",
-    callerKeys: {},
     client: {} as EngineClient,
     credentials: { author: AUTHOR },
     journalScope: {},
     organizationId: "org-1",
-    readModel: { directoryUsers: [] },
     readModelCursor: "cursor-1",
-    rootSigningFingerprint: "sig-alice",
-    rootSigningPublicKeyBase64: null,
-    signer: {},
-    targetCache: new Map(),
     tearleads,
     userId: "user-alice",
   } as unknown as mutationEnv.OrgMutationEnv;
-  const orgContext = {
-    adminsBundle: { currentProjection: [{ userId: "user-alice" }] },
-    descriptor: {
-      adminGroupId: "group-admins",
-      memberGroupId: "group-members",
-    },
-    signers: new Map(),
-  } as unknown as policyLoading.LoadedOrgAndAdminsBundles;
-  const groupBundle = {
-    currentProjection: [{ userId: "user-bob" }],
-  } as unknown as Awaited<
-    ReturnType<typeof policyLoading.loadGroupPolicyBundle>
-  >;
 
   spyOn(syncCredentials, "installMissingSyncCredentials").mockResolvedValue();
   spyOn(mutationEnv, "prepareOrgMutationEnv").mockResolvedValue(env);
-  spyOn(mutationEnv, "resolveTargetsForUsers").mockResolvedValue([]);
-  spyOn(policyLoading, "loadOrgAndAdminsBundles").mockResolvedValue(orgContext);
-  spyOn(policyLoading, "loadGroupPolicyBundle").mockResolvedValue(groupBundle);
   return {
     logged,
     revoke: (subjectType: "group" | "user") =>
@@ -135,9 +112,6 @@ test("a user's revoke names only the folder and the user", async () => {
       subjectId: "user-bob",
     },
   ] as never);
-  expect(policyLoading.loadOrgAndAdminsBundles).not.toHaveBeenCalled();
-  expect(policyLoading.loadGroupPolicyBundle).not.toHaveBeenCalled();
-  expect(mutationEnv.resolveTargetsForUsers).not.toHaveBeenCalled();
 });
 
 test("a user who has lost the folder already leaves nothing to report", async () => {
@@ -227,11 +201,45 @@ test("user grant revoke reconciles, does not retry, and marks outcome ambiguous 
   expect(reconcile).toHaveBeenCalledTimes(1);
 });
 
-test("group grant revoke suppresses retries on ambiguous and journal errors and resolves when post-commit reconcile fails", async () => {
-  const { logged, revoke } = setupEnv();
-  const commit = spyOn(groupCommit, "commitEngineGroupChange");
+test("a group's revoke names only the folder and the group", async () => {
+  const { revoke } = setupEnv();
+  const change = spyOn(groupCommit, "runEngineGroupChange").mockImplementation(
+    async () => {
+      // The engine signs it, so it needs the keys before.
+      expect(
+        syncCredentials.installMissingSyncCredentials,
+      ).toHaveBeenCalledTimes(1);
+      return null;
+    },
+  );
+  const reconcile = spyOn(
+    mutationEnv,
+    "reconcileAfterOrgMutation",
+  ).mockResolvedValue(null);
 
-  for (const nonRetryable of [
+  // The group has lost the folder already.
+  expect(await revoke("group")).toBeNull();
+  expect(change.mock.calls.map(([, input]) => input)).toEqual([
+    {
+      author: AUTHOR,
+      containerId: "container-1",
+      groupId: "group-1",
+      operation: "revokeGrant",
+      readModelCursor: "cursor-1",
+      scope: {},
+    },
+  ] as never);
+  // The list that the page shows is older than that.
+  expect(reconcile.mock.calls.map(([, isApplied]) => isApplied)).toEqual([
+    false,
+  ]);
+});
+
+test("a group's revoke leaves another try to the engine, and resolves even if post-commit reconcile fails", async () => {
+  const { logged, revoke } = setupEnv();
+  const commit = spyOn(groupCommit, "runEngineGroupChange");
+
+  for (const failure of [
     new EngineRemoteWorkflowError("409 conflict stale", {
       operation: "revokeGrant",
       serverMayHaveCommitted: true,
@@ -242,8 +250,8 @@ test("group grant revoke suppresses retries on ambiguous and journal errors and 
     new UnreadablePrincipalMutationError("rec-1", "format"),
   ]) {
     commit.mockReset();
-    commit.mockRejectedValue(nonRetryable);
-    await expect(revoke("group")).rejects.toBe(nonRetryable);
+    commit.mockRejectedValue(failure);
+    await expect(revoke("group")).rejects.toBe(failure);
     expect(commit).toHaveBeenCalledTimes(1);
   }
 

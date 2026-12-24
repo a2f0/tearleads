@@ -238,6 +238,15 @@ pub(crate) fn encode_current_status(
     Ok(Some(encode_sync_status_proto(rt, effects, workflow)))
 }
 
+/// The state of the sync after a call that has changed it, so the views read it again.
+pub(crate) fn status_after_change(
+    state: &mut WasmEngineState,
+) -> Result<Option<SyncStatus>, EngineProtoError> {
+    let status = encode_current_status(state, &[], None)?;
+    state.bump_slices(SYNC_LIFECYCLE_SLICES);
+    Ok(status)
+}
+
 pub(crate) fn handle_clear_remote_sync_state<H: EngineHostCallbacks>(
     ctx: &mut EngineDispatchCtx<'_, H>,
     request: &ClearRemoteSyncStateRequest,

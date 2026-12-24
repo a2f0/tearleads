@@ -20,6 +20,7 @@ use tearleads_engine::sync::mutations::{
 use super::names::cached_group;
 use super::*;
 use crate::commands_remote_org_remat_plan::speculative_share_projection;
+use crate::tests_remote_auth_ops::start_app;
 pub(super) use crate::tests_remote_mutations_fixtures::served;
 use crate::tests_remote_org_mutations::API;
 
@@ -95,7 +96,7 @@ struct Shared {
 
 impl Shared {
     fn new() -> Self {
-        let mut groups = Groups::live();
+        let mut groups = Groups::new();
         pin_identity(&groups.host, USER_ID, &groups.fx.alice);
         let actor = live_actor(&groups.fx.alice, ORG_ID);
         let created = groups.create().body;
@@ -125,6 +126,7 @@ impl Shared {
         let older = group_policy_ref(&older);
         let projection = groups.shared_with(&older, &actor);
         let with_bob = cached_group(&server, GROUP_ID);
+        groups.install_credentials();
         Self {
             renewed: groups.rekeyed(&projection, with_bob, &actor),
             groups,
@@ -188,6 +190,13 @@ impl Groups {
         groups
     }
 
+    /// The organization on a device where nobody has signed in.
+    pub(super) fn signed_out() -> Self {
+        let mut groups = Self::new();
+        groups.state = start_app(&groups.host, USER_ID, true);
+        groups
+    }
+
     /// Starts the live executor, which has read nothing yet.
     pub(super) fn sign_in(&mut self) {
         self.install_credentials();
@@ -230,41 +239,18 @@ impl Groups {
         speculative_share_projection(projection, &plan.head).unwrap()
     }
 
-    /// Asks for a change of the container that `projection` describes. The engine reads it
-    /// itself, except for a share with a group.
+    /// Asks for a person to get or lose the container, and answers what the engine reads
+    /// first, with the container as `projection` describes it.
     pub(super) fn ask_container(
         &mut self,
         operation: &str,
         projection: &Value,
         change: &Value,
     ) -> Value {
-        if change["recipient"]["kind"] == "user" {
+        if operation == "share" {
             return self.share_with_bob(projection, change);
         }
-        let alice = &self.fx.alice;
-        let actor = live_actor(alice, ORG_ID);
-        let mut params = actor.credentials_json("seed");
-        params["operation"] = json!(operation);
-        params["containerId"] = json!(CONTAINER_ID);
-        params["projection"] = projection.clone();
-        params["userTargets"] = json!([
-            target_json(USER_ID, alice),
-            target_json(BOB_ID, &self.fx.bob)
-        ]);
-        params["signerPublicKeys"] = json!([{
-            "userId": USER_ID,
-            "deviceId": actor.author.signer_device_id,
-            "keyFingerprint": alice.signing_fp,
-            "publicKeyBase64": encode_canonical_base64(&alice.verify_key),
-        }]);
-        for (field, value) in change.as_object().unwrap() {
-            params[field] = value.clone();
-        }
-        let method = "remoteContainerMutation";
-        let asked = call_ok(&self.host, &mut self.state, method, &params);
-        if operation != "revoke" {
-            return asked;
-        }
+        let asked = self.ask_access(operation, change);
         let read = first_http(&asked).0;
         deliver_json(&self.host, &mut self.state, read, 200, &served(projection))
     }
@@ -342,8 +328,7 @@ pub(super) fn cited(request: &Value) -> &Value {
 
 #[test]
 fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
-    let with_bob =
-        json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
+    let with_bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
     let of_bob = json!({ "subjectId": BOB_ID });
     for (operation, change, enrolled) in [
         ("share", &with_bob, false),
@@ -387,7 +372,7 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
 
 type Ask = fn(&mut Groups) -> Value;
 
-/// The ways to wrap a key for Bob, whose devices the page names in all of them.
+/// The ways to wrap a key for Bob, whose key the session has.
 const FOR_BOB: [(&str, Ask); 2] = [
     ("enrol", |groups| groups.ask("addUserToGroup", &add_bob())),
     ("enrol from a phone", |groups| {
@@ -401,7 +386,7 @@ const FOR_BOB: [(&str, Ask); 2] = [
 #[test]
 fn a_key_goes_to_the_devices_that_the_executor_has_of_a_user() {
     for (name, ask) in FOR_BOB {
-        let mut groups = Groups::live();
+        let mut groups = Groups::new();
         let _ = groups.create();
         groups.follow_bobs_devices();
         let now = LiveActor::new(0x21, ORG_ID, BOB_ID, "dev-b").target;
@@ -424,7 +409,7 @@ fn a_key_goes_to_the_devices_that_the_executor_has_of_a_user() {
 /// Alice is an admin already, so adding Bob wraps no key for her unless hers changed.
 #[test]
 fn a_key_is_replaced_once_a_member_who_holds_it_has_removed_a_device() {
-    let mut groups = Groups::live();
+    let mut groups = Groups::new();
     let _ = groups.create();
     groups.follow_devices(USER_ID, &groups.fx.alice, &"a".repeat(64));
     let (id, method, url, _) = first_http(&groups.ask("addUserToGroup", &add_bob()));
@@ -453,9 +438,9 @@ fn a_key_is_replaced_once_a_member_who_holds_it_has_removed_a_device() {
 }
 
 #[test]
-fn no_key_goes_to_the_devices_that_the_page_still_has_of_a_user() {
+fn no_key_goes_to_the_devices_that_the_session_still_has_of_a_user() {
     for (name, ask) in FOR_BOB {
-        let mut groups = Groups::live();
+        let mut groups = Groups::new();
         let _ = groups.create();
         groups.follow_bobs_devices();
         let (id, method, url, _) = first_http(&ask(&mut groups));

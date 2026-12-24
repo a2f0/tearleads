@@ -49,7 +49,8 @@ impl CurrentGroups {
                 continue;
             }
             let id = &head.principal_id;
-            let summary = load_group(storage, client, trust, run, organization, id)?;
+            let (now, now_ms) = (run.now_iso, run.now_epoch_ms);
+            let summary = load_group(storage, client, trust, organization, id, now, now_ms)?;
             let policy = build_group_policy_ref(&summary, None);
             let snapshot = parse_snapshot_from_summary(&summary)?;
             file_group_keys(&snapshot, &policy, &mut caller_keys);

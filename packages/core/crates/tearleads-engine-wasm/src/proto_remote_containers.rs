@@ -4,17 +4,14 @@ use serde_json::Value;
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::sync::step_attach_recover::RecoverDetachedTargetSlot;
 use tearleads_proto::engine::v1::{
-    RemoteContainerMutationOperation, RemoteContainerMutationRequest, RemoteShareRecipientKind,
+    RemoteContainerMutationOperation, RemoteContainerMutationRequest,
 };
 
 use crate::commands_remote_containers_parse::{ContainerMutationOp, ContainerMutationSpec};
 use crate::commands_remote_recover_attachments::MAX_RECOVER_TARGETS_PER_CALL;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, require_opt_non_empty};
 use crate::proto_remote_auth_shared::{decode_operation_enum, opt_string};
-use crate::proto_sync_creds::{
-    decode_author_proto, decode_caller_keys_proto, decode_group_policies_proto,
-    decode_known_keks_proto, decode_signer_public_keys_proto, decode_user_targets_proto,
-};
+use crate::proto_sync_creds::decode_author_proto;
 
 /// Decoded `RemoteContainerMutationRequest` payload routed by `commands_remote`.
 pub(crate) enum DecodedRemoteContainerMutation {
@@ -42,14 +39,6 @@ pub(crate) fn decode_json_object_str(raw: &str, field: &str) -> Result<Value, En
     Ok(parsed)
 }
 
-pub(crate) fn decode_req_json_object(
-    raw: Option<&str>,
-    field: &str,
-) -> Result<Value, EngineProtoError> {
-    let text = require_opt_non_empty(raw, field)?;
-    decode_json_object_str(text, field)
-}
-
 pub(crate) fn decode_opt_json_object(
     raw: Option<&str>,
     field: &str,
@@ -58,47 +47,29 @@ pub(crate) fn decode_opt_json_object(
         .transpose()
 }
 
-fn decode_share(
-    req: &RemoteContainerMutationRequest,
-) -> Result<ContainerMutationOp, EngineProtoError> {
-    let container_id =
-        require_opt_non_empty(req.container_id.as_deref(), "containerId")?.to_owned();
-    let recipient = req.recipient.as_ref();
-    let recipient = recipient
-        .ok_or_else(|| EngineProtoError::invalid_argument("missing 'recipient' object"))?;
-    let access_level =
-        require_non_empty(&recipient.access_level, "recipient.accessLevel")?.to_owned();
-    match RemoteShareRecipientKind::try_from(recipient.kind) {
-        Ok(RemoteShareRecipientKind::User) => Ok(ContainerMutationOp::ShareWithPerson {
-            container_id,
-            user_id: require_non_empty(&recipient.subject_id, "recipient.userId")?.to_owned(),
-            access_level,
-            read_model_cursor: None,
-        }),
-        Ok(RemoteShareRecipientKind::Group) => Ok(ContainerMutationOp::ShareWithGroup {
-            container_id,
-            folder: decode_req_json_object(req.projection_json.as_deref(), "projection")?,
-            group_id: require_non_empty(&recipient.subject_id, "recipient.principalId")?.to_owned(),
-            access_level,
-            read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,
-        }),
-        _ => Err(EngineProtoError::invalid_argument(format!(
-            "unknown recipient kind '{}'",
-            recipient.kind
-        ))),
-    }
-}
-
 fn decode_mutation_op(
     op: RemoteContainerMutationOperation,
     req: &RemoteContainerMutationRequest,
 ) -> Result<ContainerMutationOp, EngineProtoError> {
+    let container_id = || {
+        let id = require_opt_non_empty(req.container_id.as_deref(), "containerId");
+        id.map(str::to_owned)
+    };
+    let user_id = || {
+        let id = require_opt_non_empty(req.subject_id.as_deref(), "subjectId");
+        id.map(str::to_owned)
+    };
     match op {
-        RemoteContainerMutationOperation::Share => decode_share(req),
-        RemoteContainerMutationOperation::Revoke => Ok(ContainerMutationOp::Revoke {
-            container_id: require_opt_non_empty(req.container_id.as_deref(), "containerId")?
+        RemoteContainerMutationOperation::Share => Ok(ContainerMutationOp::ShareWithPerson {
+            container_id: container_id()?,
+            user_id: user_id()?,
+            access_level: require_opt_non_empty(req.access_level.as_deref(), "accessLevel")?
                 .to_owned(),
-            user_id: require_opt_non_empty(req.subject_id.as_deref(), "subjectId")?.to_owned(),
+            read_model_cursor: None,
+        }),
+        RemoteContainerMutationOperation::Revoke => Ok(ContainerMutationOp::Revoke {
+            container_id: container_id()?,
+            user_id: user_id()?,
         }),
         RemoteContainerMutationOperation::Unspecified
         | RemoteContainerMutationOperation::VerifyDocumentHistory
@@ -161,11 +132,6 @@ pub(crate) fn decode_remote_container_mutation_request(
             Ok(DecodedRemoteContainerMutation::Mutation(Box::new(
                 ContainerMutationSpec {
                     author: decode_author_proto(req.author.as_ref())?,
-                    caller_keys: decode_caller_keys_proto(req.caller_keys.as_ref()),
-                    user_targets: decode_user_targets_proto(&req.user_targets)?,
-                    group_policies: decode_group_policies_proto(&req.group_policies)?,
-                    signer_public_keys: decode_signer_public_keys_proto(&req.signer_public_keys)?,
-                    known_keks: decode_known_keks_proto(&req.known_keks)?,
                     op: parsed_op,
                 },
             )))

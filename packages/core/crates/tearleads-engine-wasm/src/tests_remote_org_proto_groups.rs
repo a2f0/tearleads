@@ -3,7 +3,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use serde_json::json;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -11,8 +10,7 @@ use tearleads_engine::auth::enrolled_signer::EnrolledSigner;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     RemoteDeviceActor, RemoteDeviceActorKind, RemoteGroupCommit, RemoteOrgWorkflowOperation,
-    RemoteOrgWorkflowRequest, RemotePolicyHistorySigner, SyncCallerUnwrapKeys,
-    SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
+    RemoteOrgWorkflowRequest, RemotePolicyHistorySigner,
 };
 use tearleads_proto::v1::ErrorCode;
 use zeroize::Zeroizing;
@@ -24,42 +22,20 @@ use crate::proto_remote_org::decode_remote_org_workflow_request;
 use crate::remote_tape::RemoteTapeSpec;
 use crate::tests_remote_auth_parse::{actor_with, sample_root_keys};
 use crate::tests_remote_container_proto::{HEX64_A, HEX64_B, sample_author};
-use crate::tests_remote_org_proto::{
-    decode_spec, org_req, sample_head, sample_scope, sample_signer,
-};
+use crate::tests_remote_org_proto::{decode_spec, org_req, sample_scope, sample_signer};
 
 /// Every field set, whichever operation reads it.
 fn sample_commit() -> RemoteGroupCommit {
-    let mut caller_keys = SyncCallerUnwrapKeys::default();
-    caller_keys
-        .user_secret_keys_by_fingerprint
-        .insert(HEX64_B.to_owned(), vec![7; 4]);
     RemoteGroupCommit {
         scope: Some(sample_scope()),
         group_id: "grp-1".to_owned(),
         read_model_cursor: Some("cur-1".to_owned()),
-        organization_state_hash: HEX64_A.to_owned(),
         author: Some(sample_author()),
-        caller_keys: Some(caller_keys),
-        user_targets: vec![SyncUserEncryptionTarget {
-            user_id: "u-2".to_owned(),
-            user_device_state_hash: HEX64_A.to_owned(),
-            user_key_epoch: 3,
-            public_key: vec![3; 4],
-            key_fingerprint: HEX64_B.to_owned(),
-        }],
-        signer_public_keys: vec![SyncTrustedSignerPublicKey {
-            user_id: "u-3".to_owned(),
-            device_id: "d-3".to_owned(),
-            key_fingerprint: HEX64_A.to_owned(),
-            public_key: vec![4; 4],
-        }],
         user_id: Some("u-2".to_owned()),
-        identity_bundle_fingerprint: Some(HEX64_B.to_owned()),
         container_id: Some("c-1".to_owned()),
         access_level: Some("write".to_owned()),
         name: Some("Family".to_owned()),
-        metadata_projection_json: Some(r#"{"containerKeks":[]}"#.to_owned()),
+        chosen_group_name: Some("Friends".to_owned()),
     }
 }
 
@@ -92,27 +68,12 @@ fn group_commit_decoder_preserves_every_field() {
     assert_eq!(commit.scope.user_id, "u-1");
     assert_eq!(commit.group_id, "grp-1");
     assert_eq!(commit.read_model_cursor.as_deref(), Some("cur-1"));
-    assert_eq!(commit.organization_state_hash, HEX64_A);
+    assert_eq!(commit.chosen_group_name.as_deref(), Some("Friends"));
     assert_eq!(commit.author.identity().1, "u-1");
-    let keys = &commit.caller_keys.user_secret_keys_by_fingerprint;
-    assert_eq!(keys.get(HEX64_B).map(|k| k.to_vec()), Some(vec![7; 4]));
-    let target = commit.user_targets.get("u-2").unwrap();
-    assert_eq!(
-        (target.user_key_epoch, &target.public_key),
-        (3, &vec![3; 4])
-    );
-    assert_eq!(commit.signer_public_keys.len(), 1);
 
     let user_id = || "u-2".to_owned();
     let container_id = || "c-1".to_owned();
     for (operation, change) in [
-        (
-            RemoteOrgWorkflowOperation::AddUserToGroup,
-            GroupCommitChange::AddUser {
-                user_id: user_id(),
-                identity_bundle_fingerprint: HEX64_B.to_owned(),
-            },
-        ),
         (
             RemoteOrgWorkflowOperation::RemoveUserFromGroup,
             GroupCommitChange::RemoveUser { user_id: user_id() },
@@ -137,10 +98,13 @@ fn group_commit_decoder_preserves_every_field() {
         );
     }
     assert_eq!(
+        decode_commit(RemoteOrgWorkflowOperation::AddUserToGroup).change,
+        RequestedGroupChange::AddUser { user_id: user_id() }
+    );
+    assert_eq!(
         decode_commit(RemoteOrgWorkflowOperation::CreateGroup).change,
         RequestedGroupChange::Create {
             name: Zeroizing::new("Family".to_owned()),
-            metadata_projection: json!({ "containerKeks": [] }),
         }
     );
 }
@@ -186,12 +150,11 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
         fingerprint
     );
     let keys = &commit.caller_keys.user_secret_keys_by_fingerprint;
-    assert!(keys.contains_key(HEX64_A) && keys.contains_key(HEX64_B));
+    assert!(keys.contains_key(HEX64_A));
 
     let leave = |edit: fn(&mut RemoteOrgWorkflowRequest)| {
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
             r.organization_id = Some("org-1".to_owned());
-            r.members_head = Some(sample_head(None));
             r.user_id = Some("u-1".to_owned());
             r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
             edit(r);
@@ -201,7 +164,6 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
     assert_eq!(spec.awaited_signer().unwrap().user_id, "u-1");
     for bad in [
         leave(|r| r.user_id = None),
-        leave(|r| r.members_head = None),
         leave(|r| r.signer = Some(sample_signer())),
         leave(|r| r.withdraw = true),
         leave(|r| r.actor = Some(RemoteDeviceActor::default())),
@@ -214,14 +176,11 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
 #[test]
 fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
     type Edit = fn(&mut RemoteGroupCommit);
-    let edits: [(RemoteOrgWorkflowOperation, Edit); 17] = [
+    let edits: [(RemoteOrgWorkflowOperation, Edit); 12] = [
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.scope = None),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| c.author = None),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
             c.group_id = String::new();
-        }),
-        (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
-            c.organization_state_hash = String::new();
         }),
         // Another organization's or another user's author for this scope.
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
@@ -233,17 +192,8 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
         (RemoteOrgWorkflowOperation::CreateGroup, |c| {
             c.name = None;
         }),
-        (RemoteOrgWorkflowOperation::CreateGroup, |c| {
-            c.metadata_projection_json = None;
-        }),
-        (RemoteOrgWorkflowOperation::CreateGroup, |c| {
-            c.metadata_projection_json = Some("[]".to_owned());
-        }),
         (RemoteOrgWorkflowOperation::AddUserToGroup, |c| {
             c.user_id = None;
-        }),
-        (RemoteOrgWorkflowOperation::AddUserToGroup, |c| {
-            c.identity_bundle_fingerprint = None;
         }),
         (RemoteOrgWorkflowOperation::RemoveUserFromGroup, |c| {
             c.user_id = Some(String::new());
@@ -256,9 +206,6 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
         }),
         (RemoteOrgWorkflowOperation::RevokeGrant, |c| {
             c.container_id = None;
-        }),
-        (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
-            c.user_targets[0].public_key = Vec::new();
         }),
         (RemoteOrgWorkflowOperation::DeleteGroup, |c| {
             c.read_model_cursor = Some(String::new());
@@ -352,7 +299,6 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
             r.organization_id = Some("org-1".to_owned());
             r.withdraw = true;
-            r.members_head = Some(sample_head(None));
             r.signer = Some(sample_signer());
         }),
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
@@ -400,39 +346,13 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
 }
 
 #[test]
-fn org_decoder_rejects_invalid_head_refs_and_empty_optional_bytes() {
-    let bad_head = |f: fn(&mut tearleads_proto::engine::v1::RemotePrincipalHeadRef)| {
-        let mut h = sample_head(Some("group"));
-        f(&mut h);
-        h
-    };
-    let mut cases: Vec<_> = [
-        bad_head(|h| h.version = 0),
-        bad_head(|h| h.key_epoch = 0),
-        bad_head(|h| h.state_hash = "not-64-hex".to_owned()),
-        bad_head(|h| h.key_fingerprint = "ZZZZ".to_owned()),
-    ]
-    .into_iter()
-    .map(|bad| {
-        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.members_head = Some(bad);
-            r.signer = Some(sample_signer());
-        })
-    })
-    .collect();
-    cases.push(org_req(
-        RemoteOrgWorkflowOperation::CreateOrganization,
-        |r| {
-            r.finalize_replacement = true;
-            r.user_id = Some("u-1".to_owned());
-            r.replaces_organization_id = Some("org-old".to_owned());
-            r.replacement_signer_public_key = Some(Vec::new());
-        },
-    ));
-    for bad_req in cases {
-        assert!(
-            matches!(decode_remote_org_workflow_request(&bad_req), Err(e) if e.code == ErrorCode::InvalidArgument)
-        );
-    }
+fn org_decoder_rejects_empty_optional_bytes() {
+    let bad = org_req(RemoteOrgWorkflowOperation::CreateOrganization, |r| {
+        r.finalize_replacement = true;
+        r.user_id = Some("u-1".to_owned());
+        r.replaces_organization_id = Some("org-old".to_owned());
+        r.replacement_signer_public_key = Some(Vec::new());
+    });
+    let refused = decode_remote_org_workflow_request(&bad);
+    assert!(matches!(refused, Err(err) if err.code == ErrorCode::InvalidArgument));
 }

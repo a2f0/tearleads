@@ -5,6 +5,9 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use super::*;
 use crate::tests_live_sync_fixtures::find_http_effect;
 
+#[path = "tests_remote_org_leave.rs"]
+mod leave;
+
 const OTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
 
 /// The first policy of [`OTHER_ORG`], which `founder` signed on another device, as
@@ -70,7 +73,7 @@ struct Colleague {
 
 impl Colleague {
     fn new(bob_founded_it: bool) -> Self {
-        let mut groups = Groups::new();
+        let mut groups = Groups::signed_out();
         pin_identity(&groups.host, USER_ID, &groups.fx.alice);
         pin_identity(&groups.host, BOB_ID, &groups.fx.bob);
         let alice = live_actor(&groups.fx.alice, OTHER_ORG);
@@ -90,19 +93,10 @@ impl Colleague {
         };
         let folder = create(&[&groups.container])["metadataProjection"].clone();
         let folder = groups.share(&folder, &for_alice, &StringMap::new(), &bob);
-        let signers = [(&alice, &groups.fx.alice), (&bob, &groups.fx.bob)].map(|(actor, keys)| {
-            json!({
-                "userId": actor.author.signer_user_id,
-                "deviceId": actor.author.signer_device_id,
-                "keyFingerprint": keys.signing_fp,
-                "publicKeyBase64": encode_canonical_base64(&keys.verify_key),
-            })
-        });
         let change = json!({
             "author": alice.credentials_json("seed")["author"],
-            "signerPublicKeys": signers,
             "claimToken": "0123456789abcdef",
-            "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "write" },
+            "subjectId": BOB_ID, "accessLevel": "write",
         });
         Self {
             groups,

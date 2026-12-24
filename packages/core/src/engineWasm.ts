@@ -141,13 +141,11 @@ export type {
   EngineRemoteGroupCommitChange,
   EngineRemoteOrgWorkflowInput,
   EngineRemotePolicyHistorySignerInput,
-  EngineRemotePrincipalHeadRefInput,
   EngineRemotePrincipalSignerInput,
 } from "./engineRemoteOrgWorkflowTypes";
 export type {
   EngineRemoteAuthWorkflowInput,
   EngineRemoteContainerMutationAuthorInput,
-  EngineRemoteContainerMutationBaseInput,
   EngineRemoteContainerMutationInput,
   EngineRemoteDeviceActorInput,
   EngineRemoteDeviceDescriptorInput,

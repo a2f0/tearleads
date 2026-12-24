@@ -81,7 +81,10 @@ impl Office {
             cache_policy(&elsewhere, policy);
         }
         let mut office = Self {
-            directory_hash: groups.directory_hash.clone(),
+            directory_hash: head_json(&groups.fx.directory)["stateHash"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
             follows: true,
             groups,
             elsewhere,
@@ -166,10 +169,6 @@ impl Office {
                 }
             }
         }
-        if self.follows {
-            self.directory_hash
-                .clone_into(&mut self.groups.directory_hash);
-        }
         self.hand_out_keys();
     }
 
@@ -249,7 +248,7 @@ impl Office {
         speculative_share_projection(folder, &plan.unwrap().head).unwrap()
     }
 
-    /// Asks for a new group, with `folder` as the page's copy of the container.
+    /// Asks for a new group, while the server shows `folder` as the container.
     pub(super) fn create(&mut self, folder: &Value) -> Value {
         let signers = self.people.iter().map(|Person { actor, .. }| {
             json!({
@@ -270,15 +269,16 @@ impl Office {
             })
         });
         let targets: Value = targets.collect();
-        let change = json!({
-            "name": "Family Care", "metadataProjection": folder, "signerPublicKeys": signers,
-            "userTargets": targets,
-        });
-        self.groups.ask("createGroup", &change)
+        let Self {
+            groups, elsewhere, ..
+        } = self;
+        groups.install_keys(&targets, &signers);
+        let names = groups.know_names_folder(folder);
+        let asked = groups.ask_plainly("createGroup", &json!({ "name": "Family Care" }));
+        groups.answer_first_reads(Some(elsewhere), &names, asked)
     }
 
-    /// Why the engine refuses `folder` without asking the server anything, and the
-    /// incidents that it has recorded.
+    /// Why the engine refuses `folder`, and the incidents that it has recorded.
     pub(super) fn refusal(&mut self, folder: &Value) -> (String, usize) {
         let done = self.create(folder);
         assert_eq!(done["activeHttpRequestIds"], json!([]), "{done}");

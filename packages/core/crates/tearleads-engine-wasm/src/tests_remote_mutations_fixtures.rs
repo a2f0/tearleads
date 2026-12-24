@@ -1,5 +1,4 @@
-//! Cryptographic projection, ack, and command-param fixtures for
-//! [`super::tests_remote_mutations`].
+//! Folders with real keys and signatures, and the server's answers to changes of them.
 
 use serde_json::{Value, json};
 use tearleads_core::canonical::{
@@ -305,40 +304,6 @@ pub(crate) fn build_share_ack(req: &Value, prev_state: &Value) -> Value {
     })
 }
 
-/// `ctr-sub`, which `alice` made in `ctr-root`. A group can write to the root. If
-/// `outdated`, the root has a new key since, which the folder does not follow yet.
-pub(crate) fn folder_below_a_group(
-    host: &NativeCallbackHost,
-    alice: &ActorFixture,
-    outdated: bool,
-) -> Value {
-    let mut rng = HostRng::new(host);
-    let (group_key, _) = ml_kem1024_keygen(&[0x71; 64]).unwrap();
-    let group = GroupPrincipalPolicyRef {
-        principal_id: "group-1".to_owned(),
-        version: 1,
-        key_epoch: 1,
-        state_hash: "a".repeat(64),
-        key_fingerprint: hex_lower(&sha256_bytes(&group_key)),
-        encapsulation_public_key_b64: encode_canonical_base64(&group_key),
-        member_user_ids: vec!["alice".to_owned()],
-        member_identities: tearleads_core::canonical::StringMap::new(),
-        historical_heads: Vec::new(),
-    };
-    let readers = [Reader::Admin(&alice.target), Reader::Group(&group, "write")];
-    let mut made = |id: &str, parent, readers: &[Reader<'_>]| {
-        build_shared_container_fixture(&mut rng, "org-1", id, parent, None, &alice.author, readers)
-    };
-    let root = made("ctr-root", None, &readers);
-    let sub = made("ctr-sub", Some(("ctr-root", &root)), &[]);
-    if !outdated {
-        return full_projection(&sub, &[&root, &sub]);
-    }
-    let owner = (&alice.author, &alice.target, &alice.kem_sk);
-    let groups = StringMap::from([("group-1".to_owned(), group)]);
-    behind_its_parent(host, &root, &sub, owner, &groups)
-}
-
 /// `folder` as a device holds it, at the end of `path`.
 pub(crate) fn full_projection(folder: &ContainerFixture, path: &[&ContainerFixture]) -> Value {
     let mut projection = folder.proj_wire.clone();
@@ -423,53 +388,5 @@ pub(crate) fn served(proj: &Value) -> Value {
         "omittedBundles": [],
         "policyEvidenceByOrganization": { org_id: { "organizationPayloads": [] } },
         "results": [{ "containerId": proj["containerId"], "projection": Value::Object(wire) }],
-    })
-}
-
-/// A share with a group that has Bob's key.
-pub(crate) fn build_share_command_params(
-    alice: &ActorFixture,
-    bob: &ActorFixture,
-    proj: &Value,
-) -> Value {
-    json!({
-        "operation": "share",
-        "containerId": "ctr-root",
-        "projection": proj,
-        "recipient": { "kind": "group", "principalId": "team", "accessLevel": "write" },
-        "author": {
-            "organizationId": "org-1",
-            "signerUserId": alice.target.user_id,
-            "signerDeviceId": "dev-a",
-            "signerPublicKeyBase64": encode_canonical_base64(&alice.author.signer_public_key),
-            "signerSecretKeyBase64": encode_canonical_base64(&alice.author.signer_secret_key),
-        },
-        "callerKeys": {
-            "userSecretKeysByFingerprint": {
-                alice.target.key_fingerprint.clone(): encode_canonical_base64(&alice.kem_sk),
-            },
-        },
-        "userTargets": [{
-            "userId": alice.target.user_id,
-            "userDeviceStateHash": alice.target.user_device_state_hash,
-            "userKeyEpoch": 1,
-            "publicKeyBase64": encode_canonical_base64(&alice.target.public_key),
-            "keyFingerprint": alice.target.key_fingerprint,
-        }],
-        "groupPolicies": [{
-            "principalId": "team",
-            "version": 1,
-            "keyEpoch": 1,
-            "stateHash": "7".repeat(64),
-            "keyFingerprint": bob.target.key_fingerprint,
-            "encapsulationPublicKeyBase64": encode_canonical_base64(&bob.target.public_key),
-            "memberUserIds": ["bob"],
-        }],
-        "signerPublicKeys": [{
-            "userId": alice.target.user_id,
-            "deviceId": "dev-a",
-            "keyFingerprint": alice.signer_fp,
-            "publicKeyBase64": encode_canonical_base64(&alice.author.signer_public_key),
-        }],
     })
 }

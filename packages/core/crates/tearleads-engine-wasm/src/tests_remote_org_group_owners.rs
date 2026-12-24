@@ -305,8 +305,7 @@ fn a_new_device_shares_a_folder_of_a_group_that_it_has_not_read() {
     let folder = &found["lastWorkflowResult"]["results"][0]["projection"];
     assert_eq!(folder["containerId"], CONTAINER_ID, "{found}");
 
-    let with_bob =
-        json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
+    let with_bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
     let asked = groups.ask_container("share", folder, &with_bob);
     let (next, read) = groups.serve_policies(&elsewhere.server, asked);
     assert!(read.contains(&GROUP_ID.to_owned()), "{read:?}");
@@ -328,7 +327,11 @@ fn a_group_change_gives_no_key_to_a_group_of_another_organization() {
             "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
         });
         let asked = shared.groups.ask("setGrant", &grant);
-        let next = shared.serve(&container, &asked);
+        let next = if is_sent {
+            shared.serve(&container, &asked)
+        } else {
+            asked
+        };
         if is_sent {
             let (_, _, url, _) = first_http(&next);
             assert!(url.ends_with("/policy-commit"), "{url}");
@@ -355,8 +358,6 @@ impl Groups {
         for policy in ["groupPolicy", "organizationPolicy"] {
             cache_policy(&self.host, &body[policy]);
         }
-        let directory = compute_authored_policy_head(&body["organizationPolicy"]);
-        self.directory_hash = directory.unwrap().state_hash;
         let actor = live_actor(&self.fx.alice, ORG_ID);
         served(&self.shared_with(&cached_group(&self.host, GROUP_ID), &actor))
     }
@@ -414,7 +415,7 @@ fn a_removal_checks_the_members_and_the_owner_of_the_group() {
 
 /// A group is given a container that another group may open already. Whoever changed
 /// that one changed the organization's policy as well, which this commit follows. So
-/// the engine reads both, and the page asks once more.
+/// the engine reads both, and starts over.
 #[test]
 fn a_group_change_refused_over_another_group_is_sent_again_with_its_newer_state() {
     for enrolled in [false, true] {
@@ -450,21 +451,10 @@ fn grant_refused_over_another_group(enrolled: bool) {
         let state = &commit["groupPolicy"]["state"];
         assert_eq!(state["signerDeviceId"], signer, "{state}");
         if version == 1 {
-            let refused = shared.refuse(id);
-            let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
-            assert!(error.ends_with(&format!("{ORG_ID} is stale")), "{error}");
+            let next = shared.refuse(id);
             let Shared { groups, server, .. } = &mut shared;
-            let nobody = gen_keys(0xa1);
-            for group in [GROUP_ID, MEMBER_GRP] {
-                let read = load_history(groups, server, &nobody, group, &Value::Null);
-                assert_eq!(read["ok"], true, "{read}");
-            }
-            let newer = &served_policy(server, ORG_ID)["currentState"]["stateHash"];
-            newer
-                .as_str()
-                .unwrap()
-                .clone_into(&mut groups.directory_hash);
-            step = groups.ask("setGrant", &grant);
+            let names = projection_batch(ORG_ID, &[&groups.folder]);
+            step = groups.answer_first_reads(Some(server), &names, next);
         }
     }
 }

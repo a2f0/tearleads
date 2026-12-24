@@ -218,7 +218,10 @@ impl GroupRole {
     }
 
     #[must_use]
-    fn in_directory(directory: &OrganizationAuthorityDescriptor, group_id: &str) -> Self {
+    pub(super) fn in_directory(
+        directory: &OrganizationAuthorityDescriptor,
+        group_id: &str,
+    ) -> Self {
         if group_id == directory.admin_group_id {
             Self::Admins
         } else if group_id == directory.member_group_id {

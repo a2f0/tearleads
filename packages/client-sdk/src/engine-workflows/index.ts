@@ -280,21 +280,11 @@ export {
   runEngineRemoteContainerMutation,
   runEngineSyncQueryContainerProjections,
 } from "./org/engineContainerRemoteWorkflow";
-export {
-  buildGroupShareSigners,
-  loadContainerProjection,
-  type ParsedGroupPolicyHead,
-  parseGroupPolicyHead,
-  parsePolicyHistoryCurrentBundle,
-  resolveShareAuthorContext,
-  type ShareAuthorContext,
-  verifyEngineRosterRecipient,
-} from "./org/engineContainerShareHelpers";
+export { resolveShareAuthorContext } from "./org/engineContainerShareHelpers";
 export {
   runEngineShareContainerWithGroup,
   runEngineShareContainerWithUser,
 } from "./org/engineContainerShareWorkflow";
-export { commitEngineGroupContainerGrant } from "./org/engineGroupGrantCommit";
 export {
   cacheEngineCustomGroupName,
   engineGroupNameRetryDelay,
@@ -315,11 +305,6 @@ export {
   loadEngineStripeCheckoutOptions,
   startEngineTrial,
 } from "./org/engineOrgBilling";
-export {
-  buildRematGroupPolicyRef,
-  buildSignerPublicKeysForRemat,
-  mapRematUserTargets,
-} from "./org/engineOrgContainerRemat";
 export { revokeEngineOrganizationGrant } from "./org/engineOrgGrantRevocation";
 export {
   createEngineOrganizationGroup,
@@ -335,24 +320,11 @@ export {
   type EngineOrgManagerActionsInput,
 } from "./org/engineOrgManagerActions";
 export {
-  type EngineLeaveMembersHead,
-  resolveEngineOrganizationMembersHead,
-} from "./org/engineOrgMembersHead";
-export {
   assertJournalCommitted,
   type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,
-  resolveTargetsForUsers,
 } from "./org/engineOrgMutationEnv";
-export {
-  cacheCustomGroupNameIfCustom,
-  type LoadedOrgAndAdminsBundles,
-  loadDescriptorGroupBundle,
-  loadGroupPolicyBundle,
-  loadOrgAndAdminsBundles,
-  verifyExpectedGroupName,
-} from "./org/engineOrgPolicyLoading";
 export { createEnginePolicyJournalActions } from "./org/engineOrgPolicyWorkflows";
 export {
   completeStoreRestoreOrganization,
@@ -381,7 +353,6 @@ export {
   projectEngineUserDetail,
 } from "./org/engineOrgReadModelAdapter";
 export {
-  canonicalGroupNameKey,
   type EngineOrgAuthorityDescriptor,
   type EngineOrgMetadataContainer,
   loadEngineOrgMetadataContainer,
@@ -390,14 +361,8 @@ export {
 } from "./org/enginePolicyMetadata";
 export {
   collectEnginePolicySigners,
-  type EngineResolvedUserTarget,
-  type EngineVerifiedDeviceSigner,
-  type EngineVerifiedGroupHistoricalHead,
-  extractEngineExternalAuthorityHistoricalHeads,
-  getEngineBundleHistoricalHeads,
   loadEnginePrincipalPolicyBundle,
   loadEnginePrincipalPolicyHistory,
-  resolveEngineUserEncryptionTarget,
 } from "./org/enginePolicyResolution";
 export {
   type RecoverEnginePurgedOrganizationInput,

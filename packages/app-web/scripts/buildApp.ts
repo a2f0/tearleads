@@ -39,6 +39,9 @@ const result = await Bun.build({
   sourcemap: "linked",
   target: "browser",
   minify: true,
+  // Bun defaults to browsers from 2023. Keep in step with bunfig.toml and the
+  // desktop renderer.
+  cssTarget: ["chrome80", "firefox78", "safari14"],
   env: "BUN_PUBLIC_*",
   define: {
     "process.env.BUN_PUBLIC_ENGINE_WORKER_URL": JSON.stringify(
