@@ -284,6 +284,16 @@ export async function openSocket(url: string): Promise<OpenSocket> {
       resolve({ code: event.code, reason: event.reason }),
     );
   });
+  // Bun reports a close only once the server drops the connection, which the
+  // local Workers runtime does ten seconds after its close message. The socket
+  // is closing as soon as that message arrives, so drop the connection then;
+  // the close event still carries the server's code and reason.
+  const closing = setInterval(() => {
+    if (socket.readyState < WebSocket.CLOSING) return;
+    clearInterval(closing);
+    socket.terminate();
+  }, 20);
+  closing.unref();
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error("WebSocket open timed out")),
