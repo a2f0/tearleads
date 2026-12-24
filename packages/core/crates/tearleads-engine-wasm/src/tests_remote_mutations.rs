@@ -245,7 +245,7 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
         .as_array()
         .unwrap()
         .iter()
-        .find(|w| w["recipientId"] == "bob")
+        .find(|w| w["recipientId"] == "team")
         .unwrap();
     let unwrapped = unwrap_container_kek_from_wrap(
         &bob.kem_sk,

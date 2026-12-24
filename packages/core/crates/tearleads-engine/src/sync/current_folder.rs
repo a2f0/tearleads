@@ -5,30 +5,42 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 use super::SyncError;
 use super::executor_trust::fetch_and_verify_container_projection;
+use super::mutations::stale_levels::path_states;
 use super::mutations::{
-    CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_MUTATION_STATE_STALE,
+    CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
+    CODE_CONTAINER_MUTATION_STATE_STALE, UserEncryptionTarget,
 };
-use super::step_recipient_refresh::{MutationPorts, direct_grants};
+use super::step_recipient_refresh::MutationPorts;
+use super::verified_read::as_contradiction;
+use super::vouched_users::of_devices;
 
 /// How often a folder is read again because somebody else changed it in the meantime.
 const MAX_CONFLICTS: u8 = 3;
 
 /// Whether the server refused a change, and made none, because the folder is another one by
-/// now than the change was signed for.
+/// now than the change was signed for. A revoke brings the keys for the folders below that the
+/// server asks for. If it asks again, those have changed in between.
 fn is_overtaken(err: &SyncError) -> bool {
     [
         CODE_CONTAINER_MUTATION_STATE_STALE,
         CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
+        CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
     ]
     .iter()
     .any(|code| err.is_conflict_with_code(code))
 }
 
-/// Whether the verified folder of `projection` is shared with `user_id` by name. They may
-/// have access through a group or a folder above as well, which does not count here.
+/// The access that `user_id` has to the verified folder of `projection` by name. They may
+/// have some through a group or a folder above as well, which does not count here.
 #[must_use]
-pub fn is_shared_by_name(projection: &Value, user_id: &str) -> bool {
-    direct_grants(projection, "user").any(|id| id == user_id)
+pub fn access_by_name<'p>(projection: &'p Value, user_id: &str) -> Option<&'p str> {
+    let folder = path_states(projection).last()?;
+    let mut grants = folder.get("directGrants")?.as_array()?.iter();
+    grants.find_map(|grant| {
+        let field = |name| grant.get(name).and_then(Value::as_str);
+        let is_theirs = field("subjectType") == Some("user") && field("subjectId") == Some(user_id);
+        is_theirs.then(|| field("accessLevel"))?
+    })
 }
 
 impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
@@ -69,6 +81,48 @@ where
                 Err(err) if conflicts < MAX_CONFLICTS && is_overtaken(&err) => conflicts += 1,
                 done => return done,
             }
+        }
+    }
+
+    /// The key of a person as the server has it now, checked against what this device knows of
+    /// their devices. A refusal says whose devices it is about.
+    ///
+    /// # Errors
+    /// Returns the error of the read, or [`SyncError::Protocol`] if they have no key.
+    pub fn newest_key_of(
+        &mut self,
+        user_id: &str,
+        now_iso: &str,
+    ) -> Result<UserEncryptionTarget, SyncError> {
+        self.read_person(user_id, now_iso)
+            .map_err(|err| of_devices(user_id, as_contradiction(err)))?;
+        let held = self.exec.user_targets().get(user_id).cloned();
+        held.ok_or_else(|| SyncError::Protocol(format!("no key of user '{user_id}' is known")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The server has made no change in these cases, and makes it for the folder as it is now.
+    #[test]
+    fn a_change_starts_over_once_its_folder_is_another_one() {
+        for (status, code, starts_over) in [
+            (409, "container_mutation_state_stale", true),
+            (409, "container_manifest_already_exists", true),
+            (409, "container_descendant_rekeys_required", true),
+            (409, "container_path_too_deep", false),
+            (403, "container_mutation_state_stale", false),
+        ] {
+            let refusal = SyncError::HttpStatus {
+                status,
+                code: Some(code.to_owned()),
+                message: String::new(),
+                retry_after_ms: None,
+                body: None,
+            };
+            assert_eq!(is_overtaken(&refusal), starts_over, "{status} {code}");
         }
     }
 }

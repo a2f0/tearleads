@@ -27,6 +27,8 @@ use crate::tests_remote_org_mutations::API;
 mod founders;
 #[path = "tests_remote_org_group_owners.rs"]
 mod owners;
+#[path = "tests_remote_org_person_share.rs"]
+mod person_share;
 #[path = "tests_remote_org_unread_people.rs"]
 mod unread_people;
 
@@ -68,8 +70,8 @@ pub(super) fn pin_identity(host: &NativeCallbackHost, user_id: &str, keys: &Test
         signing_public_key: encode_canonical_base64(&keys.verify_key),
         signing_key_fingerprint: keys.signing_fp.clone(),
         encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(&keys.encap_key),
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&keys.encap_key)),
+        encapsulation_public_key: encode_canonical_base64(&keys.recovery_key),
+        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&keys.recovery_key)),
         first_seen_at: NOW_ISO.to_owned(),
         provenance: IdentityPinProvenance::Link,
     };
@@ -229,13 +231,16 @@ impl Groups {
     }
 
     /// Asks for a change of the container that `projection` describes. The engine reads it
-    /// itself before a revoke.
+    /// itself, except for a share with a group.
     pub(super) fn ask_container(
         &mut self,
         operation: &str,
         projection: &Value,
         change: &Value,
     ) -> Value {
+        if change["recipient"]["kind"] == "user" {
+            return self.share_with_bob(projection, change);
+        }
         let alice = &self.fx.alice;
         let actor = live_actor(alice, ORG_ID);
         let mut params = actor.credentials_json("seed");
@@ -275,7 +280,7 @@ impl Groups {
             identity_trust_domain: API.to_owned(),
             user_id: user_id.to_owned(),
             root_signing_key_fingerprint: keys.signing_fp.clone(),
-            root_recovery_key_fingerprint: hex_lower(&sha256_bytes(&keys.encap_key)),
+            root_recovery_key_fingerprint: hex_lower(&sha256_bytes(&keys.recovery_key)),
             version,
             state_hash: state_hash.to_owned(),
             updated_at: NOW_ISO.to_owned(),
@@ -383,12 +388,7 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
 type Ask = fn(&mut Groups) -> Value;
 
 /// The ways to wrap a key for Bob, whose devices the page names in all of them.
-const FOR_BOB: [(&str, Ask); 4] = [
-    ("share", |groups| share_with_bob(groups, json!({}))),
-    ("share from a phone", |groups| {
-        let (author, _) = groups.enrol_phone();
-        share_with_bob(groups, json!({ "author": author }))
-    }),
+const FOR_BOB: [(&str, Ask); 2] = [
     ("enrol", |groups| groups.ask("addUserToGroup", &add_bob())),
     ("enrol from a phone", |groups| {
         let mut change = add_bob();
@@ -396,12 +396,6 @@ const FOR_BOB: [(&str, Ask); 4] = [
         groups.ask("addUserToGroup", &change)
     }),
 ];
-
-fn share_with_bob(groups: &mut Groups, mut change: Value) -> Value {
-    let projection = create(&[&groups.container])["metadataProjection"].clone();
-    change["recipient"] = json!({ "kind": "user", "userId": BOB_ID, "accessLevel": "read" });
-    groups.ask_container("share", &projection, &change)
-}
 
 /// The live executor has read them too.
 #[test]

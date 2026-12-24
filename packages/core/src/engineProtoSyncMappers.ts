@@ -258,6 +258,7 @@ export function buildSyncInstallCredentialsRequest(
     return {
       request: {
         ...encodeCredentialBundleFields(credentials, secrets),
+        onlyIfMissing: credentials.onlyIfMissing === true,
         runtimePeerSeed: credentials.runtimePeerSeed ?? runtimePeerSeed,
       },
       secrets,
