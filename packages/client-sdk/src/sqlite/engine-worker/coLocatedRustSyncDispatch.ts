@@ -97,9 +97,8 @@ function tryReuseActiveRustSync(
     if (existing.lifecycle !== "active") {
       return false;
     }
-    if (request.online !== undefined) {
-      setRustSyncOnline(engine, request.online, syncRunner);
-    }
+    // Sync asks as soon as it is online, so that comes after the new session.
+    if (request.online === false) setRustSyncOnline(engine, false, syncRunner);
     if (request.session !== undefined) {
       if (needsActiveSyncSessionUpdate(existing, syncRunner, request.session)) {
         engine.syncSetSession(request.session);
@@ -109,6 +108,7 @@ function tryReuseActiveRustSync(
         engine.syncRequestCrawl();
       }
     }
+    if (request.online) setRustSyncOnline(engine, true, syncRunner);
     return true;
   } catch {
     return false;

@@ -10,7 +10,7 @@ import {
 const USER_ID = "user-start-offline";
 
 /** Sync with a session, which has a lot to ask as soon as it may. */
-function start(online: boolean | undefined) {
+function start(online: boolean | undefined, token = "token") {
   return {
     config: {
       apiOrigin: "https://api.example.test",
@@ -20,7 +20,7 @@ function start(online: boolean | undefined) {
     initialCrawl: true,
     method: "syncStart",
     ...(online === undefined ? {} : { online }),
-    session: { issuedAtMs: Date.now(), token: "token", userId: USER_ID },
+    session: { issuedAtMs: Date.now(), token, userId: USER_ID },
   } as const;
 }
 
@@ -75,6 +75,29 @@ for (const [place, open] of Object.entries(TRANSPORTS)) {
       await client.dispatch(start(false));
       await client.dispatch({ method: "syncNow" });
       expect(asked).toHaveLength(before);
+    } finally {
+      await client.close();
+    }
+  });
+  test(`sync that goes online with a new session, ${place}, asks with that one`, async () => {
+    const tokens: Array<string | null> = [];
+    const client = createEngineClient(
+      open({
+        createWebSocket: () => {
+          throw new Error("no socket in this test");
+        },
+        fetchImpl: (_url, init) => {
+          tokens.push(new Headers(init?.headers).get("authorization"));
+          return new Promise<Response>(() => undefined);
+        },
+      }),
+    );
+    try {
+      await client.dispatch({ method: "migrateSchema" });
+      await client.dispatch(start(false, "old"));
+      await client.dispatch(start(true, "new"));
+      expect(tokens).not.toEqual([]);
+      expect(new Set(tokens)).toEqual(new Set(["Bearer new"]));
     } finally {
       await client.close();
     }

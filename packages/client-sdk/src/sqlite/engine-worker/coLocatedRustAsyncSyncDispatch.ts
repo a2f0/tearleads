@@ -40,7 +40,8 @@ async function tryReuseActiveAsyncSync(
     if (cur.lifecycle !== "active") {
       return false;
     }
-    if (command.online !== undefined) await setOnline(command.online);
+    // Sync asks as soon as it is online, so that comes after the new session.
+    if (command.online === false) await setOnline(false);
     if (command.session !== undefined) {
       if (needsActiveSyncSessionUpdate(cur, syncRunner, command.session)) {
         await engine.syncSetSession(command.session);
@@ -50,6 +51,7 @@ async function tryReuseActiveAsyncSync(
         await engine.syncRequestCrawl();
       }
     }
+    if (command.online) await setOnline(true);
     return true;
   } catch {
     return false;
