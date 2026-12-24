@@ -185,7 +185,11 @@ test("the real Contacts is found if a listing was on its way as the false one wa
   );
   install.setOnline(true);
   contact.updateRuntime(install.sdk.documents.workflowRuntime(shared.id));
-  await Promise.all([signer.wait(), listing.wait()]);
+  await signer.wait();
+  // A live connection asks for this too, but if it fails at first, the next one waits
+  // for the answer that is held here.
+  await install.engine.dispatch({ method: "syncNow", parentId: root.id });
+  await listing.wait();
   expect(hasStoredRole(install, slot, shared.id)).toBe(true);
   signer.release();
   await until(
