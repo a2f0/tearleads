@@ -14,7 +14,7 @@ use crate::commands_container_delete_purge::execute_container_delete_purge;
 use crate::commands_remote_auth::execute_auth_workflow;
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_containers::execute_container_mutation;
-use crate::commands_remote_containers_share::refuse_unknown_person;
+use crate::commands_remote_containers::share::refuse_unknown_person;
 use crate::commands_remote_org::execute_org_workflow;
 #[cfg(feature = "billing")]
 use crate::commands_remote_org_billing::{execute_org_billing, execute_root_billing_admin};

@@ -1,4 +1,5 @@
-import * as ts from "typescript";
+import * as ts from "typescript/ast";
+import type { Program } from "typescript/async";
 import {
   elementKey,
   isDrizzleSchemaOption,
@@ -94,7 +95,7 @@ export function rawSqlTableAccess(
         }
       }
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(source);
   return access;
@@ -111,7 +112,7 @@ function isDeclaredName(node: ts.Identifier): boolean {
     ts.isNamespaceExport(parent) ||
     (ts.isBindingElement(parent) && parent.propertyName === node) ||
     ((ts.isVariableDeclaration(parent) ||
-      ts.isParameter(parent) ||
+      ts.isParameterDeclaration(parent) ||
       ts.isBindingElement(parent) ||
       ts.isFunctionDeclaration(parent) ||
       ts.isClassDeclaration(parent) ||
@@ -119,7 +120,7 @@ function isDeclaredName(node: ts.Identifier): boolean {
       ts.isInterfaceDeclaration(parent) ||
       ts.isPropertyAssignment(parent) ||
       ts.isPropertyDeclaration(parent) ||
-      ts.isPropertySignature(parent) ||
+      ts.isPropertySignatureDeclaration(parent) ||
       ts.isMethodDeclaration(parent) ||
       ts.isEnumMember(parent)) &&
       parent.name === node) ||
@@ -135,7 +136,7 @@ function outermost(node: ts.Expression): ts.Expression {
     ts.isAsExpression(parent) ||
     ts.isSatisfiesExpression(parent) ||
     ts.isNonNullExpression(parent) ||
-    ts.isTypeAssertionExpression(parent)) &&
+    ts.isTypeAssertion(parent)) &&
     parent.expression === node
     ? outermost(parent)
     : node;
@@ -149,7 +150,7 @@ function isAliasInitializer(value: ts.Expression): boolean {
   const node = outermost(value);
   const parent = node.parent;
   return (
-    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+    (ts.isVariableDeclaration(parent) || ts.isParameterDeclaration(parent)) &&
     parent.initializer === node &&
     ts.isIdentifier(parent.name)
   );
@@ -160,10 +161,14 @@ function isDestructuredSource(value: ts.Expression): boolean {
   const node = outermost(value);
   const parent = node.parent;
   return (
-    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+    (ts.isVariableDeclaration(parent) || ts.isParameterDeclaration(parent)) &&
     parent.initializer === node &&
     !ts.isIdentifier(parent.name)
   );
+}
+
+function writesOf(tables: readonly string[]): [string, TableAccess][] {
+  return tables.map((table) => [table, "write"]);
 }
 
 /**
@@ -171,14 +176,14 @@ function isDestructuredSource(value: ts.Expression): boolean {
  * computed or the query object is passed along, every table its type serves,
  * or every table at all when its type is unknown.
  */
-function relationalUses(
+async function relationalUses(
   catalog: TableCatalog,
   owner: ts.Expression | ts.BindingPattern,
   key: string | undefined,
-): [string, TableAccess][] {
-  const served = catalog.resolver
-    .propertyNames(owner)
-    .filter((name) => catalog.tablesByQueryKey.has(name));
+): Promise<[string, TableAccess][]> {
+  const served = (await catalog.resolver.propertyNames(owner)).filter((name) =>
+    catalog.tablesByQueryKey.has(name),
+  );
   const keys =
     key !== undefined
       ? [key]
@@ -192,11 +197,11 @@ function relationalUses(
   ].map((table) => [table, "read"] as [string, TableAccess]);
 }
 
-function accessUses(
+async function accessUses(
   catalog: TableCatalog,
   node: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-): [string, TableAccess][] {
-  if (catalog.resolver.isRelational(node.expression)) {
+): Promise<[string, TableAccess][]> {
+  if (await catalog.resolver.isRelational(node.expression)) {
     return relationalUses(
       catalog,
       node.expression,
@@ -210,9 +215,7 @@ function accessUses(
     elementKey(node.argumentExpression) === undefined
   ) {
     // `schema[name]`: any table the indexed value holds, possibly written.
-    return catalog.resolver
-      .typeTables(node.expression)
-      .map((table) => [table, "write"] as [string, TableAccess]);
+    return writesOf(await catalog.resolver.typeTables(node.expression));
   }
   return isAliasInitializer(node) ? [] : valueUses(catalog, node);
 }
@@ -243,11 +246,11 @@ function escapes(value: ts.Expression): boolean {
  * destructured table has its columns read; a destructured schema value's
  * bindings are checked where they are used.
  */
-function valueUses(
+async function valueUses(
   catalog: TableCatalog,
   node: ts.Expression,
-): [string, TableAccess][] {
-  const table = catalog.resolver.expression(node);
+): Promise<[string, TableAccess][]> {
+  const table = await catalog.resolver.expression(node);
   if (isDestructuredSource(node)) {
     return table === undefined ? [] : [[table, "read"]];
   }
@@ -257,17 +260,15 @@ function valueUses(
   // all when untyped; a typed `.query` serving no table, such as a search
   // string, is not one.
   if (
-    catalog.resolver.isRelational(node) &&
-    (catalog.resolver.isUntyped(node) ||
-      catalog.resolver
-        .propertyNames(node)
-        .some((key) => catalog.tablesByQueryKey.has(key)))
+    (await catalog.resolver.isRelational(node)) &&
+    ((await catalog.resolver.isUntyped(node)) ||
+      (await catalog.resolver.propertyNames(node)).some((key) =>
+        catalog.tablesByQueryKey.has(key),
+      ))
   ) {
     return relationalUses(catalog, node, undefined);
   }
-  return catalog.resolver
-    .typeTables(node)
-    .map((held) => [held, "write"] as [string, TableAccess]);
+  return writesOf(await catalog.resolver.typeTables(node));
 }
 
 /**
@@ -275,31 +276,30 @@ function valueUses(
  * computed key may be any table of its source. A nested pattern reads the
  * columns of the table it destructures; a bound name is checked where used.
  */
-function bindingUses(
+async function bindingUses(
   catalog: TableCatalog,
   node: ts.BindingElement,
-): [string, TableAccess][] {
+): Promise<[string, TableAccess][]> {
   const pattern = node.parent;
   if (node.dotDotDotToken || !ts.isObjectBindingPattern(pattern)) return [];
   const key = literalKey(node.propertyName ?? node.name);
-  if (catalog.resolver.isRelationalPattern(pattern)) {
+  if (await catalog.resolver.isRelationalPattern(pattern)) {
     return relationalUses(catalog, pattern, key);
   }
   if (key === undefined) {
-    return catalog.resolver
-      .typeTables(pattern)
-      .map((held) => [held, "write"] as [string, TableAccess]);
+    return writesOf(await catalog.resolver.typeTables(pattern));
   }
-  const table = ts.isObjectBindingPattern(node.name)
-    ? catalog.resolver.property(pattern, key)
-    : undefined;
+  const table =
+    node.name !== undefined && ts.isObjectBindingPattern(node.name)
+      ? await catalog.resolver.property(pattern, key)
+      : undefined;
   return table === undefined ? [] : [[table, "read"]];
 }
 
-function nodeUses(
+async function nodeUses(
   catalog: TableCatalog,
   node: ts.Node,
-): [string, TableAccess][] {
+): Promise<[string, TableAccess][]> {
   if (
     ts.isIdentifier(node) &&
     !isDeclaredName(node) &&
@@ -315,7 +315,7 @@ function nodeUses(
   }
   // `typeof schema.documents.$inferSelect` reads the table it names.
   if (ts.isQualifiedName(node)) {
-    const table = catalog.resolver.qualifiedName(node);
+    const table = await catalog.resolver.qualifiedName(node);
     return table === undefined ? [] : [[table, "read"]];
   }
   return ts.isBindingElement(node) ? bindingUses(catalog, node) : [];
@@ -331,38 +331,70 @@ function nodeUses(
 const localSchemaStepRegistryPattern =
   /(?:^|\/)data\/sqlite\/migrations\/localSchemaMigrations\.ts$/;
 
+async function readSourceFiles(
+  program: Program,
+  files: readonly string[],
+): Promise<(readonly [string, ts.SourceFile])[]> {
+  const sources = await Promise.all(
+    files.map(async (filePath) => {
+      const source = await program.getSourceFile(filePath);
+      return source === undefined ? [] : [[filePath, source] as const];
+    }),
+  );
+  return sources.flat();
+}
+
+/** A tree's nodes in source order, for visitors that await the checker. */
+function descendants(root: ts.Node): ts.Node[] {
+  const nodes: ts.Node[] = [];
+  const visit = (node: ts.Node): void => {
+    nodes.push(node);
+    node.forEachChild(visit);
+  };
+  visit(root);
+  return nodes;
+}
+
+async function fileTableUses(
+  catalog: TableCatalog,
+  from: string,
+  source: ts.SourceFile,
+): Promise<SubsystemTableUse[]> {
+  const access = new Map<string, TableAccess>();
+  const add = (table: string, kind: TableAccess) =>
+    access.set(table, strongerAccess(access.get(table), kind));
+  for (const node of descendants(source)) {
+    for (const [table, kind] of await nodeUses(catalog, node)) {
+      add(table, kind);
+    }
+  }
+  const rawSql = localSchemaStepRegistryPattern.test(from)
+    ? new Map<string, TableAccess>()
+    : rawSqlTableAccess(source);
+  for (const [sqlName, kind] of rawSql) {
+    const table = catalog.tablesBySqlName.get(sqlName);
+    if (table !== undefined) add(table, kind);
+  }
+  return [...access].map(([table, kind]) => ({ access: kind, from, table }));
+}
+
 /**
  * Table uses in production files outside schema modules. The type checker
  * resolves each reference to the table it stands for, through imports,
  * re-exports, aliases, destructuring, and dynamic imports, so a re-export is
  * not itself a use: each table is checked where it is read or written.
  */
-export function findTableUsesInProgram(
-  program: ts.Program,
+export async function findTableUsesInProgram(
+  program: Program,
   files: readonly string[],
-): { declaredTables: string[]; uses: SubsystemTableUse[] } {
-  const catalog = readTableCatalog(program, files);
+): Promise<{ declaredTables: string[]; uses: SubsystemTableUse[] }> {
+  const sources = await readSourceFiles(program, files);
+  const catalog = await readTableCatalog(program, sources);
   const uses: SubsystemTableUse[] = [];
-  for (const from of files) {
-    const source = program.getSourceFile(from);
-    if (source === undefined || catalog.isSchemaModule(from)) continue;
-    const access = new Map<string, TableAccess>();
-    const add = (table: string, kind: TableAccess) =>
-      access.set(table, strongerAccess(access.get(table), kind));
-    const visit = (node: ts.Node): void => {
-      for (const [table, kind] of nodeUses(catalog, node)) add(table, kind);
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-    const rawSql = localSchemaStepRegistryPattern.test(from)
-      ? new Map<string, TableAccess>()
-      : rawSqlTableAccess(source);
-    for (const [sqlName, kind] of rawSql) {
-      const table = catalog.tablesBySqlName.get(sqlName);
-      if (table !== undefined) add(table, kind);
+  for (const [from, source] of sources) {
+    if (!catalog.isSchemaModule(from)) {
+      uses.push(...(await fileTableUses(catalog, from, source)));
     }
-    for (const [table, kind] of access)
-      uses.push({ access: kind, from, table });
   }
   return { declaredTables: [...catalog.declaredTables], uses };
 }

@@ -21,8 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         # Parts with the same `cache` build the same dependencies, with or without
-        # billing, and one of them saves it. The two that build artifacts pass
-        # other flags and profiles, so each has its own.
+        # billing, and one of them saves it. The part that builds artifacts passes
+        # other flags and profiles, so it has its own. The build with billing is in
+        # core-wasm.yml, and core-bindings.yml tests what it built.
         include:
           - name: Lint Rust and Protobuf
             cache: core-lint
@@ -39,15 +40,6 @@ jobs:
           - name: Test other Rust crates
             cache: core-test
             run: bun run --cwd packages/core test:rust:others
-          # test:rust-live-api boots @tearleads/api (Hono, PGlite, WebSocket) and
-          # runs the Rust (tearleads-native, tearleads-host, tearleads-cli) and
-          # TypeScript Protobuf live suites on the WASM and native builds.
-          - name: Build WASM and native, test bindings and live API
-            cache: core-build
-            run: |
-              bun run --cwd packages/core build
-              bun run --cwd packages/core test:ts
-              bun run test:rust-live-api
           - name: Test engine without billing
             cache: core-test-engine
             restore-only: true

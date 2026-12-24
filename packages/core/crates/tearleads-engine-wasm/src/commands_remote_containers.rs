@@ -23,10 +23,14 @@ pub(crate) use crate::commands_remote_containers_parse::{
     ContainerMutationOp, ContainerMutationSpec,
 };
 use crate::commands_remote_containers_rotate::{execute_revoke, revoke_person};
-use crate::commands_remote_containers_share::{execute_share, share_with_person};
 use crate::commands_remote_org_group_keys::open_missing_group_keys;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
+
+#[path = "commands_remote_containers_share.rs"]
+pub(crate) mod share;
+
+use share::{execute_share, share_with_person};
 
 pub(crate) const MUTATION_SLICES: &[&str] = &[
     "explorer",

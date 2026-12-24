@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import * as ts from "typescript";
+import { resolve } from "node:path";
+import type { TypeScriptApi } from "../lib/typescriptApi";
 import { listProductionSourceFiles } from "./checkFactories";
 import { registeredSubsystemSourcePaths, subsystems } from "./subsystems";
 import {
@@ -124,7 +125,7 @@ export function findTableViolations(params: {
  * The table uses in each package whose subsystems own tables, read with a
  * type-checked program over the package's production files and tsconfig.
  */
-async function readTableUses(): Promise<{
+async function readTableUses(api: TypeScriptApi): Promise<{
   declaredTables: string[];
   uses: SubsystemTableUse[];
 }> {
@@ -140,34 +141,35 @@ async function readTableUses(): Promise<{
   )
     .flat()
     .filter((filePath) => !testSupportFilePattern.test(filePath));
-  const results = [...tablePackages].map((tablePackage) => {
+  const results = [];
+  for (const tablePackage of tablePackages) {
     const packageFiles = files.filter(
       (filePath) => ownerOfFile(subsystems, filePath)?.package === tablePackage,
     );
-    const config = ts.getParsedCommandLineOfConfigFile(
-      `packages/${tablePackage}/tsconfig.json`,
-      {},
-      { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
+    const { options } = await api.parseConfigFile(
+      resolve(`packages/${tablePackage}/tsconfig.json`),
     );
-    const program = ts.createProgram(packageFiles, {
-      ...config?.options,
+    await using program = await api.createProgram(packageFiles, {
+      ...options,
       noEmit: true,
     });
-    return findTableUsesInProgram(program, packageFiles);
-  });
+    results.push(await findTableUsesInProgram(program, packageFiles));
+  }
   return {
     declaredTables: results.flatMap((result) => result.declaredTables),
     uses: results.flatMap((result) => result.uses),
   };
 }
 
-export async function findSubsystemTableViolations(): Promise<string[]> {
+export async function findSubsystemTableViolations(
+  api: TypeScriptApi,
+): Promise<string[]> {
   const baseline = JSON.parse(
     await readFile(subsystemTableBaselinePath, "utf8"),
   ) as SubsystemTableBaseline;
   return findTableViolations({
     baseline,
-    ...(await readTableUses()),
+    ...(await readTableUses(api)),
     registry: subsystems,
   });
 }

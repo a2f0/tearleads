@@ -18,11 +18,13 @@ import { buildPackage } from "./buildPackage";
 const workDir = mkdtempSync(join(tmpdir(), "client-sdk-smoke-"));
 
 // The consumer typechecks with the compiler the workspace pins.
-const {
-  devDependencies,
-}: { devDependencies: { "@typescript/native": string } } = JSON.parse(
-  readFileSync(join(import.meta.dir, "..", "..", "..", "package.json"), "utf8"),
-);
+const { devDependencies }: { devDependencies: { typescript: string } } =
+  JSON.parse(
+    readFileSync(
+      join(import.meta.dir, "..", "..", "..", "package.json"),
+      "utf8",
+    ),
+  );
 
 function run(command: string[], cwd: string) {
   const [executable, ...args] = command;
@@ -193,7 +195,7 @@ function writeConsumer(projectDir: string, tarball: string) {
   const files: Record<string, string> = {
     "package.json": JSON.stringify({
       dependencies: { "@tearleads/client-sdk": `file:${tarball}` },
-      devDependencies: { typescript: devDependencies["@typescript/native"] },
+      devDependencies: { typescript: devDependencies.typescript },
       name: "client-sdk-smoke-consumer",
       private: true,
       type: "module",
