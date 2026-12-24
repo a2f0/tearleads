@@ -43,12 +43,11 @@ a hook that differs from the canonical one. Tests, the workspace TypeScript
 build (which needs a fresh SDK build), the SDK-backed promise lint, protocol
 models and projections, browser tests, and Terraform run in CI only. So does
 `lint:architecture`, which parses and resolves every workspace module with
-dependency-cruiser and type-checks the subsystem table uses, which took about
-35 s, half the gate's time. Its graph rules (cycles, orphans, reachability,
-subsystem coverage) depend on files a push leaves unchanged, and a cache keyed
-on its inputs would miss on almost every push, since each one carries new
-source or manifests. CI's required `Lint` job runs it through `check:fast`; run
-it yourself after import changes, with
+dependency-cruiser and took about 35 s, half the gate's time. Its graph rules
+(cycles, orphans, reachability, subsystem coverage) depend on files a push
+leaves unchanged, and a cache keyed on its inputs would miss on almost every
+push, since each one carries new source or manifests. CI's required `Lint` job
+runs it through `check:fast`; run it yourself after import changes, with
 [Node on `PATH`](verification.md#typescript-compiler). Every check the gate runs
 also runs in `check:fast`, which
 [`pushGate.test.ts`](../../scripts/checks/staticAnalysis/pushGate.test.ts)
