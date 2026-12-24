@@ -39,7 +39,7 @@ cryptographic verification, database constraints, or integration tests.
   [`lean/vectors/`](./lean/vectors/) replay `transparency.json` and
   `access.json` through both `cargo test` in `@tearleads/core` and
   `test:protocol-conformance` in `@tearleads/crypto`, and replay
-  `backup_anchors.json` (24 cases), `sync_adoption.json` (61 cases), and
+  `backup_anchors.json` (26 cases), `sync_adoption.json` (61 cases), and
   `sync_http_slots.json` (988 cases) directly through Rust in
   [`lean_backup_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs),
   [`lean_sync_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_sync_vectors.rs),

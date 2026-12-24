@@ -7,22 +7,19 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
-use tearleads_engine::crdt::document_shape::{initialize_document_kind, set_document_text};
-use tearleads_engine::crdt::{
-    create_document_with_peer_id, export_updates_since, get_import_blob_metadata,
-};
-use tearleads_engine::sync::crypto_records::{
-    DocumentUpdateRecordMeta, encrypt_document_loro_update,
-};
-use tearleads_engine::sync::document_write::{WriteHeaderSignInput, sign_write_header};
 
-use crate::host_bridge::{EngineHostCallbacks as _, HostRng, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::{
     DocProjectionFixture, LiveActor, build_doc_projection_fixture, call_cmd, call_ok,
     deliver_http_json, find_http_effect,
 };
+
+#[path = "tests_signed_updates.rs"]
+pub(crate) mod signed_updates;
+
+use signed_updates::{note_written_by_peer, sign_remote_update};
 
 pub(crate) const ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
 pub(crate) const CTR_ID: &str = "22222222-3333-4444-8555-666666666666";
@@ -94,63 +91,16 @@ pub(crate) fn build_remote_signed_update(
     actor: &LiveActor,
     fixture: &DocProjectionFixture,
 ) -> Value {
-    let mut rng = HostRng::new(host);
-    let doc = create_document_with_peer_id(99_991).unwrap();
-    initialize_document_kind(&doc, "note").unwrap();
-    set_document_text(&doc, text).unwrap();
-    let plaintext = export_updates_since(&doc, None).unwrap();
-    let vv = get_import_blob_metadata(&plaintext).unwrap();
-    let env = encrypt_document_loro_update(
-        &tearleads_engine::blobs::PureRustBulkCrypto,
-        &mut rng,
-        &fixture.document_dek,
-        &DocumentUpdateRecordMeta {
-            organization_id: org_id,
-            document_id,
-            content_key_epoch: 1,
-            update_id,
-            partial_start_vv: &vv.partial_start_version_vector,
-            partial_end_vv: &vv.partial_end_version_vector,
-            dependency_vv: &vv.dependency_version_vector,
-        },
+    let plaintext = note_written_by_peer(99_991, text);
+    sign_remote_update(
+        host,
+        org_id,
+        document_id,
+        update_id,
         &plaintext,
+        actor,
+        fixture,
     )
-    .unwrap();
-    let signed = sign_write_header(
-        &mut rng,
-        &WriteHeaderSignInput {
-            organization_id: org_id,
-            object_kind: "document",
-            object_id: document_id,
-            access_manifest_hash: &fixture.doc_manifest_hash,
-            content_key_epoch: 1,
-            target_hash: &fixture.target_hash,
-            content_record_id: update_id,
-            nonce_domain_hash: &env.nonce_domain_hash,
-            metadata_hash: &env.metadata_hash,
-            ciphertext_hash: &env.ciphertext_hash,
-            dependency_manifest_hashes: &fixture.authorizing_hashes,
-            writer_user_id: &actor.author.signer_user_id,
-            writer_device_id: &actor.author.signer_device_id,
-            writer_public_key: &actor.author.signer_public_key,
-            signed_at: "2026-04-07T00:00:05.000Z",
-        },
-        &actor.author.signer_secret_key,
-    )
-    .unwrap();
-    json!({
-        "id": update_id,
-        "documentId": document_id,
-        "accessEpoch": 1,
-        "authorFingerprint": actor.signer_fp,
-        "createdAt": "2026-04-07T00:00:05.000Z",
-        "dependencyVersionVector": vv.dependency_version_vector,
-        "partialStartVersionVector": vv.partial_start_version_vector,
-        "partialEndVersionVector": vv.partial_end_version_vector,
-        "plaintextHash": env.plaintext_hash,
-        "encryptedData": env.encrypted_data,
-        "writeHeader": signed.header_json,
-    })
 }
 
 pub(crate) fn seed_synced_note(

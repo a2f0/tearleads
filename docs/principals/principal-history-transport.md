@@ -19,19 +19,11 @@ authenticated prefix and inclusion index; see
 
 The engine's
 [`fetch_and_verify_principal_policy_history`](../../packages/core/crates/tearleads-engine/src/admin/policy_history.rs)
-verifies paged responses with the streaming crypto verifier and durable
-`principal_history_stages` rows. Page entries and index nodes are saved
-atomically with checked progress and its transport position. A caller-owned
-local key authenticates the row's head, current artifacts, cursor, completion
-state, organization, trust context, and reference selection. The transaction
-compares prior progress before replacing it and gates commit on the caller's
-current operation. A shared authenticated completed prefix can serve new heads
-and selections; proof lookups select historical entries and the current local
-[checkpoint](../glossary/sync.md#checkpoint) against its private verified root.
-Cache loss permits one bounded genesis rebuild. The returned sparse
-current-policy capability does not advance a trusted application checkpoint. See
-the [recovery contract](../developer/principals/principal-history-recovery.md)
-for key custody, lifetime guards and cache recovery.
+reads the pages from the first one, checks each before it asks for the next, and
+saves the history with its [checkpoint](../glossary/sync.md#checkpoint) after
+the last one. See [the recovery
+guide](../developer/principals/principal-history-recovery.md) for what is saved,
+when it is used again and what protects it.
 
 ## Preparation continuations
 
@@ -189,74 +181,53 @@ authorize these reads. A grant has no expiry because every read reauthorizes; it
 never establishes a client checkpoint or permits access after revocation.
 
 `ApiClient.getProjectionPolicyHistoryPages` accepts a source containing `head`
-and `grant`, plus an optional caller-authenticated prefix offset and an optional
-held head state. It shares the 15-second per-request deadline and preparation
-handling, validates exact head, public artifacts and cursor continuity, and
-checks identity changes after each consumer yield.
+and `grant`, plus an optional offset and an optional held head state. It shares
+the 15-second per-request deadline and preparation handling, validates exact
+head, public artifacts and cursor continuity, and checks identity changes after
+each consumer yield.
 
 A held head state must match the source head's exact reference. The client then
 sends its hash as `knownStateHash`, and the server answers each page with
 `currentState: null`, which the client accepts only for a request that named
-one. It places its own copy in every page, so the final page appends and
-checks that copy exactly as a served one: signature, predecessor link, and head
-equality. Public recovery looks the state up by exact reference in its stored
-history evidence (states it verified or acknowledged, including one it signed)
-and in cached policy bundle chains; it never seeds public progress from them. If
-the verifier rejects a held copy, recovery reads the served state once instead,
-so a device without a usable copy recovers as before.
+one. It places its own copy in every page, so the final page appends and checks
+that copy exactly as a served one: signature, predecessor link, and head
+equality. The engine names no held state and reads every head from the server.
 
 The compact source builder checks every
-[manifest](../glossary/access.md#access-manifest) citation against the signed directory
-head and verified chain before issuing any grant. It includes only the
+[manifest](../glossary/access.md#access-manifest) citation against the signed
+directory head and verified chain before issuing any grant. It includes only the
 organization payloads needed for those bindings, with exact references for
-selective client verification.
-[Production projections](./projection-policy-evidence.md) carry these sources
-and the SDK resolves them through private history recovery.
+selective client verification. [Production
+projections](./projection-policy-evidence.md) carry these sources and the engine
+reads the history of each source from its first page.
 
 ## Warm projection request cost
 
-A completed local stage or prefix already authenticates every signed entry
-through the exact head its caller pins, so recovery reads nothing for that head.
-A read pinned to the head could only return the stored head bundle, whose
-current artifacts are fixed by the signed state, or refuse. Public projection
-sources skip their pinned read once their progress is complete, and private
-exact-head recovery takes the same local path while online. An incomplete stage,
-a new head, or lost proof material still reads the bounded pages it needs; each
-returned head artifact is checked against the private root.
+A device that has saved the history of the exact head its caller pins reads
+nothing for that head. A read pinned to the head could only return the same
+state, or refuse. A new head is read from the first page.
 
-Server currency comes from the organization discovery read, a
-`GET /principals/organization/:organizationId/policy` without `stateHash`. Every
-reconciliation pass or user workflow operation that needs private policy
-authority issues it once. It selects the server-current directory head and
-applies live read authorization and verification to the organization policy.
-When the device holds a completed verified prefix of the directory, discovery
-names that head (`ifVersion`, `ifStateHash`). An `unchanged` reply naming
-exactly the held head lets recovery reuse the held prefix, whose current
-artifacts are verified against the authenticated history and whose checkpoint is
-reloaded as for any completed stage; a reply naming any other head, or a held
-prefix that cannot be loaded, falls back to the unconditional read. The reply is
-about 300 bytes, against 17–34 KB for the first page. A group revocation
-[rotates](../glossary/keys.md#rotate) the group and commits a directory
-successor with it, so the next operation recovers that successor. Within one
-operation, later projection collections reuse its recovered directory until an
-organization hint, a durable pin past a memoized head, or the end of the
-producing lease evicts it; see [current-policy
-consumers](../developer/principals/current-principal-consumers.md) for the batch
-rules.
+Whether a state is still the current one only the server can say: `GET
+/principals/organization/:organizationId/policy` without `stateHash` selects the
+current directory head and applies live read authorization and verification to
+the organization policy. A caller that holds a verified policy may name its head
+(`ifVersion`, `ifStateHash`). An `unchanged` reply counts only if it names
+exactly that head. The reply is about 300 bytes, against 17–34 KB for the first
+page. A group revocation [rotates](../glossary/keys.md#rotate) the group and
+commits a directory successor with it, so the next read of the directory names
+that successor.
 
-Skipping the confirmation read removes only refusals of evidence the device
-already verified: a 403 or 409 for a completed head, or served head bytes that
-differ from the stored ones. It cannot admit an unverified head, bypass the
-[rollback, fork](../security-guarantees/boundaries.md#rollback-and-split-view) or
+Skipping the read of a saved head cannot bypass the [rollback,
+fork](../security-guarantees/boundaries.md#rollback-and-split-view) or
 checkpoint checks, or extend write authority, which the API still decides
-against live state. Stored current artifacts that fail their signed-history
-check discard the stage and replay signed history online once rather than
-refusing (no-brick). The remaining policy reads are one discovery read per pass
-or operation, usually answered with the bare head, and reads of heads that are
-new to the device. Provisioning primes the founding heads the device signed, so
-a new organization's Admins and [Members](../glossary/principals.md#organization-members-group)
-heads are not new to it. Per-workflow budgets are listed under
-[current-policy request costs](../developer/principals/current-principal-consumers.md#request-costs).
+against live state. The saved state itself is [used again without a new check of
+its
+signatures](../developer/principals/principal-history-recovery.md#using-a-saved-history-again).
+Registration saves the founding heads that the device signed, so a new
+organization's Admins and
+[Members](../glossary/principals.md#organization-members-group) heads are not
+new to it. Per-workflow budgets are listed under [current-policy request
+costs](../developer/principals/current-principal-consumers.md#request-costs).
 
 ## Measuring HTTP work
 

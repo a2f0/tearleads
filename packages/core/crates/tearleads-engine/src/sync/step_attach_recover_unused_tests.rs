@@ -14,7 +14,7 @@ use super::super::unused_files_tests::{clean_up, queued, settled};
 use super::replaced_tests::recovery_of_label;
 use super::*;
 
-const BLOB: &str = "55555555-5555-4555-8555-555555555555";
+pub(super) const BLOB: &str = "55555555-5555-4555-8555-555555555555";
 
 fn local_key(bytes: &[u8]) -> String {
     format!("blob-local-{}", hex_lower(&sha256_bytes(bytes)))
@@ -34,7 +34,12 @@ fn row_of(
 }
 
 /// Restores `bytes` in the slot of the note. The server offers the files in `served`.
-fn restore(h: &mut RecoveryHarness, bytes: &[u8], served: &Value, file: &[u8]) -> String {
+pub(super) fn restore(
+    h: &mut RecoveryHarness,
+    bytes: &[u8],
+    served: &Value,
+    file: &[u8],
+) -> String {
     let mut machine = recovery_of_label(bytes);
     let answer = |req: &HttpRequest| {
         if req.url.contains("/kek-log") {

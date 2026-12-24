@@ -10,66 +10,35 @@ other group [checkpoints](../../glossary/sync.md#checkpoint) unchanged. Metadata
 roots select their exact older
 [Admins](../../glossary/principals.md#organization-admins-group) and
 [Members](../../glossary/principals.md#organization-members-group) citations, so
-an honest stale root remains distinguishable from a forged reference. These
-paths retain offline recovery and operation-lifetime checks. A caller that
-selected an exact current head can first recover matching authenticated local
-artifacts, rechecking their history proofs, dependencies, lease and durable
-pins. Missing evidence or a different cached current head uses the bounded
-online reader; other verification failures remain failures. This does not
-discover newer server state or replace live object authorization. Metadata
-verification uses the [organization](../../glossary/principals.md#organization)
-head supplied by its live [writer
-projection](../../glossary/sync.md#writer-projection).
+an honest stale root remains distinguishable from a forged reference. A caller
+that names the exact head which is saved as current gets the [saved
+history](principal-history-recovery.md#using-a-saved-history-again); any other
+is read from the server, and a history that fails a check stays a failure. This
+does not discover newer server state or replace live object authorization.
+Metadata verification uses the
+[organization](../../glossary/principals.md#organization) head supplied by its
+live [writer projection](../../glossary/sync.md#writer-projection).
 
-## Operation recovery batch
+## Groups that sync reads
 
-Directory discovery and cited recovery share one caller's batch. Batches belong
-to the database's principal-policy coordinator, keyed by an operation token. A
-reconciliation pass (remote [container](../../glossary/access.md#container) hydration,
-[document](../../glossary/content.md#document) discovery), a sync coordinator drain
-(the pump hands every lane run it starts one pass token, which document,
-attachment and container-metadata syncs use as their operation), or a user
-workflow (a document move's link and unlink legs) mints one token at its root,
-and every warmer it
-creates with `runtime.principalPolicies.createWarmer({ operation })`
-shares one batch, so the pass discovers the directory once. A warmer created
-without a token is its own operation. A batch entry is reused only while its
-producing lease is live, no
-[organization read-model](../../sync/organization-read-model-sync.md) hint has been
-applied since its reads began (a citation derived from a reused entry keeps that
-entry's epoch), and no durable pin has moved past or forked from a head it
-names; otherwise it is evicted and the later caller recovers again under its own
-lease. The batch dies with its token at the end of the pass or workflow. It is
-the only reuse of scoped evidence: a caller's policy cache keeps bare verified
-policies and resolves every scoped citation through the batch, so a cache shared
-across operations cannot skip a later operation's discovery or bypass the
-batch's hint and pin rules. Evidence handed out from the batch keeps its
-producer's lifetime alongside the consumer's until it is used: projection
-admission rechecks that composite and cancels a use whose producer has expired.
-Local attempts use a separate offline key in that batch. The
-[recovery reuse model](../../../formal/tla/container-keying/PrincipalRecoveryReuse.md)
-checks these reuse bindings.
+While sync verifies a [writer
+projection](../../glossary/sync.md#writer-projection), it reads each group state
+that the projection names at most once
+([`step_policy_warmup.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup.rs)).
+It uses a policy that the running sync has verified already. A saved one it uses
+only after a [new check of its
+signatures](principal-history-recovery.md#using-a-saved-history-again). Any
+other it reads from the server, with the organization's policy and
+[Admins](../../glossary/principals.md#organization-admins-group). The policies
+and their checkpoints are stored once the projection that names them has
+verified. The [recovery reuse
+model](../../../formal/tla/container-keying/PrincipalRecoveryReuse.md) covers
+which reuse is safe.
 
-Discovery names the head of the device's completed verified directory prefix. An
-`unchanged` reply naming exactly that head reuses the prefix, which recovery
-authenticates and checks against the reloaded checkpoint like any completed
-stage; any other reply, or a prefix that cannot be loaded, reads the first page
-unconditionally. The model's `ConditionalDiscovery` action checks that rule:
-trusting any `unchanged` reply breaks per-operation freshness. The discovery
-page passes through ordinary signature verification; continuation reads remain
-bound to its exact current artifacts.
-Additional historical directory or Admins citations use local proofs for the
-selected head, retaining the source lifetime even when another batch advances
-the private prefix. An unrelated server directory advance does not replace that
-batch's selected view; every group dependency must still match it exactly. The
-next operation discovers the advance, and mutations remain subject to the
-server's exact predecessor CAS.
-
-Group-name hydration supplies this same selected authority to metadata-root
-verification, preserving its directory binding and lifetime instead of starting
-an independent authority recovery for the name reader. Metadata-key unwrapping
-also tries exact authenticated local citations before online recovery,
-preserving checkpoint, dependency and caller-lifetime checks.
+A caller that holds a verified policy can ask whether it is still the current
+one. An `unchanged` reply counts only if it names exactly the head of the local
+checkpoint
+([`principal_sync_fetch.rs`](../../../packages/core/crates/tearleads-engine/src/sync/principal_sync_fetch.rs)).
 
 ## Group mutations and history views
 
@@ -84,27 +53,24 @@ serializes each organization; the name walk keeps only one group current in
 flight, so its latency grows with group count. Creation/deletion outcomes share
 the durable operation journal.
 
-Group-history views select at most 32 rows from privately verified index proofs;
-Org Manager offers older pages without fetching a complete group bundle. The
-immediate predecessor remains verified for the boundary row's membership diff.
-Rows end at the requested reference even when recovery reuses a newer local
-head. The internal recovery result keeps that head's current artifacts and
-policy. Missing or corrupted disposable page evidence can replay signed pages
-once online; offline reads fail without changing durable pins. A pin change
-while a page is being read invalidates the display result as a recovery race. An
+Group-history views select at most 32 rows of the verified history; Org Manager
+offers older pages without fetching a complete group bundle. The immediate
+predecessor remains verified for the boundary row's membership diff. Rows end at
+the requested reference even when the history had to be read up to a newer head.
+Entries that the saved index cannot prove are read from the server again. An
 unavailable first history page preserves the independent local member list and
 shows the history-unavailable view. Older-page failures remain explicit for
 retry; integrity and storage failures still reject the details load.
 
-Organization history selects the same 32-entry windows and authenticates
-directory payloads against those exact private proofs. Roster-scoped public
-sources recover only the required group citations, including deleted groups.
-Each API page rechecks live roster access. One verified display page per
-organization is cached in memory; the UI retains older rows only as requested.
-Organization history requires the host's private paged resolver. The 32-entry
-bound limits directory versions, not the number of groups cited by each
-directory. Evidence bytes and public recovery work also grow with distinct cited
-groups; the HTTP fixture exercises both one and eight ordinary groups.
+Organization history selects the same 32-entry windows and compares each
+directory payload with the hash in the signed entry of its version.
+Roster-scoped public sources recover only the required group citations,
+including deleted groups. Each API page rechecks live roster access. One
+verified display page per organization is cached in memory; the UI retains older
+rows only as requested. The 32-entry bound limits directory versions, not the
+number of groups cited by each directory. Evidence bytes and public recovery
+work also grow with distinct cited groups; the HTTP fixture exercises both one
+and eight ordinary groups.
 
 ## Stale heads and document purge
 
@@ -113,13 +79,12 @@ Stale container and inline
 at most 16 compact principal heads. The API verifies current state with bounded
 history preparation and discloses heads only for
 [principals](../../glossary/principals.md#principal) the requester may read.
-Built-in create and sync workflows recover the signed evidence with the private
-paged resolver, then refresh the parent projection before rebuilding a container
-create under its original lifetime. This keeps public evidence sources current
-when the retry admits newer policies. The hints themselves do not advance trust
-checkpoints. Hosts without a paged resolver cannot consume these hints through a
-full-history fallback. The wire field is `principalHeads`; API-client failures
-expose `stalePrincipalHeads`.
+Built-in create and sync workflows read the signed evidence in pages, then
+refresh the parent projection before rebuilding a container create under its
+original lifetime. This keeps public evidence sources current when the retry
+admits newer policies. The hints themselves do not advance trust checkpoints.
+The wire field is `principalHeads`; API-client failures expose
+`stalePrincipalHeads`.
 
 Terminal [document purge](../../sync/document-purge-verification.md) responses
 also use `policyEvidence`. Each source ends at the cited group head or the first
@@ -141,35 +106,25 @@ hints at 64 and 128 versions, require preparation responses for both endpoints,
 and check that each POST continuation leaves the document and purge event
 unmodified.
 
-The SDK authenticates paged public history and all terminal artifacts before
-checking their currency. Baseline verification and page recovery do not advance
-pins. The final purge commit admits the authenticated observations atomically
-with document teardown, rechecks forks and local currency, and keeps its private
-lease guard active through the outer SQLite commit. Unavailable proof
-connections to newer durable pins trigger bounded private ancestry recovery:
-reuse authenticated local history first, then use the ordinary authorized page
-endpoint when needed. This cannot extend a terminal grant or admit the recovered
-newer heads. If neither source is available, deletion is deferred. The
-64/128-version HTTP fixtures enforce responses below 90 KB, with no inline
+The engine takes a purge only if it follows from what the device has verified
+itself; see [document purge
+verification](../../sync/document-purge-verification.md#what-a-proof-has-to-follow-from).
+The 64/128-version HTTP fixtures enforce responses below 90 KB, with no inline
 policy chains and no full-history reads; response size can still grow with
-distinct cited groups and container or document evidence. Standalone purge/sync
-hosts must provide the private paged resolver; there is no full-history wire
-fallback.
+distinct cited groups and container or document evidence.
 
-See [durable recovery](principal-history-recovery.md) for the underlying paging,
-private custody, and checkpoint contracts.
+See [durable recovery](principal-history-recovery.md) for paging, checkpoints
+and what is saved.
 
 ## Request costs
 
-The private paged runtime adds directory and group reads for metadata authority
-and [scoped projection recovery](principal-history-recovery.md#scoped-recovery).
-Signed entries in a bare policy cache do not carry organization, dependency and
-operation-lifetime bindings; they cannot replace that recovery. A completed
-local stage of an exact pinned head needs no confirmation read, and one pass or
-workflow operation discovers the directory once, so the remaining policy reads
-are one discovery read per operation, answered with a bare head when the device
-already holds it, and first reads of heads new to the device. See the
-[acceptance evidence](../../principals/principal-history-acceptance.md#ordinary-workflow-cost)
+Reading a group takes the organization's policy and Admins as well, unless the
+device holds them (see [organizations and
+groups](principal-history-recovery.md#organizations-and-groups)). A head that is
+saved as current needs no request, and a policy that sync asks for conditionally
+is answered with a bare head when the device already holds it. See the
+[acceptance
+evidence](../../principals/principal-history-acceptance.md#ordinary-workflow-cost)
 for the security tradeoff.
 
 The app's request-volume tests enforce the [budgets](../../sync/request-budgets.md)

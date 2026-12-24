@@ -192,18 +192,18 @@ the member never made.
 The client also shows a request only while it belongs to the member's current
 membership, judged against the Members head in the client's own verified
 organization policy. Removing anyone from Members rotates its key
-[epoch](../glossary/keys.md#epoch) and key, so a request citing that head's epoch
-and key has seen no removal since; one citing the same epoch with another key can
-only come from a
+[epoch](../glossary/keys.md#epoch) and key, so a request citing that head's
+epoch and key has seen no removal since; one citing the same epoch with another
+key can only come from a
 [fork](../security-guarantees/boundaries.md#rollback-and-split-view) and is
 refused. A request citing an earlier epoch is shown only if verified Members
 history, read through the
-[private paged verifier](./principal-history-pages.md), lists the member in
-every state from the cited one on, with the cited state matching exactly. A
-server that serves a request again from a membership the member left, after the
-member rejoins, therefore cannot make it look current: the member's removal is
-in that history. Org Manager shows the member as having asked to leave and
-offers to approve the request.
+[engine](../developer/principals/principal-history-recovery.md), lists the
+member in every state from the cited one on, with the cited state matching
+exactly. A server that serves a request again from a membership the member left,
+after the member rejoins, therefore cannot make it look current: the member's
+removal is in that history. Org Manager shows the member as having asked to
+leave and offers to approve the request.
 
 The check runs in the background after a directory arrived, with a read or with
 the answer to a change, so a request appears a moment after the member does.

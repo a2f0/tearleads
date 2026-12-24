@@ -79,11 +79,13 @@ test("transitions through inspect -> confirm -> approve and ignores stale reques
   ).toBe(state);
 
   state = transitionApproveDevicePairing(state, {
+    descriptorError: "Network offline",
     deviceId: candidate.deviceId,
     request: approveReq,
     type: "approved",
   });
   expect(state).toEqual({
+    descriptorError: "Network offline",
     deviceId: candidate.deviceId,
     status: "approved",
   });

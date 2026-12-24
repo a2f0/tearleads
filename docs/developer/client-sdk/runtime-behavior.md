@@ -144,13 +144,10 @@ has read until the look is finished, but drops it when the session ends or the
   come later, for example from a busy server. Any other reason is returned as it
   is, and the app shows its general message, as it does before live sync has
   started, when the engine cannot give a new key at all. Only less access than
-  before is granted all the same, under the old key. If the engine got no new key
-  because what the server said of the folder or its people is older than what it
-  has verified, or fails a signature or another check of the signed records, it
-  records a security incident before it asks for that. It does not do so yet for
-  a history of devices that forks from the verified one, or for a false group
-  policy. Such a folder, and one that was shared again before the engine did
-  this, keeps the old key until something else replaces it.
+  before is granted all the same, under the old key; if the engine refused what
+  the server said of the folder or its people, it records a security incident
+  before it asks for that. Such a folder, and one that was shared again before
+  the engine did this, keeps the old key until something else replaces it.
 - **A failed read is an error**, not a look that found nothing. It is tried again
   with the pauses above and counts for no day. An answer that breaks off counts
   as a failed read.
@@ -322,43 +319,13 @@ reads a page of an organization's history together with the groups that its sign
 directories name. See [recovery](../principals/principal-history-recovery.md) for
 what is saved and how it is used again.
 
-In a terminal [purge verification](../../sync/document-purge-verification.md),
-only the complete purge commit admits its public observations together with
-local document teardown, under the original lifetime guard. Requests to
-`RemoteDocumentService.purgeRemoteDocument` and deletion handlers accept
-`warmReferencedPrincipalPolicies` and `stillCurrent` for that purpose. For a
-newer local policy pin, purge also calls `resolveReference` with
-`preferLocalHistory: true`: reuse authenticated local ancestry, then recover
-through ordinary authorized pages if needed. This connection never advances the
-recovered newer head or extends the purge grant. Standalone hosts should honor
-that preference so retained evidence works after current access is lost.
-Attachment detach, hydration, retained-wrap checks and relinking accept the same
-private policy warmer and operation-lifetime guard; the document store supplies
-both.
+The engine takes a [purge](../../sync/document-purge-verification.md) only if it
+follows from what the device has verified, and removes the local document in the
+same transaction.
 
-[`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)
-retains exact acknowledged current policies and recovery progress atomically
-with their checkpoints. `initialGroup: true` permits an actual version-one group
-genesis with a null predecessor, only when the same transaction includes its
-exactly binding directory acknowledgement. The runtime verifies the signature,
-artifacts and strict Admins authority before publishing either policy; existing
-pins and prefix conflicts are preserved. Its predecessor, custody and receipt
-requirements are documented in [current
+When the server has acknowledged a change of a group, the engine saves the
+policies that the device signed together with their checkpoints. See [current
 mutations](../principals/principal-current-mutations.md).
-
-Before sending a mutation, the engine captures sealed predecessor evidence from
-[`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)
-and
-[`principal_policy_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs)
-(null only for a newly created group). A newer authenticated prefix must prove
-the exact receipt belongs to its history; its progress and checkpoint remain
-monotonic. Concurrent local publication retries retention without resubmitting
-the request.
-
-Batch acknowledgement inputs and signed-grant retirements persist through
-[`principal_policy_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs)
-and
-[`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs).
 
 `client.organizations.loadGroupPresentationDetails(groupId, beforeVersion?)`
 returns the group's local members and at most 32 rows of its history, read the

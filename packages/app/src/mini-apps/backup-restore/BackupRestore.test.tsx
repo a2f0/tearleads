@@ -228,6 +228,8 @@ test("exports without a password despite stale mismatched fields and restores wi
     expect(view.queryByText(/Backup restored:/)).toBeTruthy(),
   );
   expect(view.queryByRole("button", { name: "Reload App" })).toBeTruthy();
+  // This backup has the root that the install made itself.
+  expect(view.queryByText(/opens on a new, empty folder/)).toBeNull();
   expect(view.queryByLabelText("Password")).toBeTruthy();
   expect(view.queryByText(/This backup is not encrypted/)).toBeNull();
 });

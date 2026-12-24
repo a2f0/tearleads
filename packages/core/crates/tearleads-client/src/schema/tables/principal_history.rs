@@ -12,8 +12,7 @@ use super::super::{TableCategory, TableDefinition, TableKind};
 /// - `leaf_hash`: Hex SHA-256 history-index leaf of the entry's signed state, covering
 ///   its principal, version, key epoch and fingerprint, state hash, and
 ///   signature.
-/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`;
-///   restoring a backup row with any other value is refused.
+/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`.
 /// - `entry_json`: JSON of the signed state chain entry as served: `state`, `projection`,
 ///   and `grants`. The state-hash index reads `$.state.stateHash`.
 const PRINCIPAL_HISTORY_ENTRIES: TableDefinition = TableDefinition {
@@ -81,8 +80,7 @@ const PRINCIPAL_HISTORY_NODES: TableDefinition = TableDefinition {
 ///   and id, and the history context. One prefix per scope.
 /// - `organization_id`: Organization the principal history belongs to.
 /// - `version`: Policy version of the verified head the prefix reaches.
-/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`;
-///   restoring a backup row with any other value is refused.
+/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`.
 /// - `head_json`: Canonical JSON of the verified head: `principalType`, `principalId`,
 ///   `version`, `keyEpoch`, `stateHash`, and `keyFingerprint`.
 /// - `current_json`: JSON of the head's current artifacts: `currentState`, `currentPayload`,
@@ -128,8 +126,7 @@ const PRINCIPAL_HISTORY_PREFIXES: TableDefinition = TableDefinition {
 /// - `organization_id`: Organization the principal history belongs to.
 /// - `scope_id`: Evidence scope of the principal history the stage belongs to, as in
 ///   `principal_history_prefixes`; an eviction hint.
-/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`;
-///   restoring a backup row with any other value is refused.
+/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`.
 /// - `current_json`: JSON of the head's current artifacts: `currentState`, `currentPayload`,
 ///   `currentProjection`, `currentGrants`, and `currentMemberEnvelopes`. A
 ///   public history stores the canonical JSON of the newest cited authority

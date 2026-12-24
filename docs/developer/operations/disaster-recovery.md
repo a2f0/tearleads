@@ -35,12 +35,13 @@ database. If it was not, the user reports possible tampering and keeps the
 device, whose checkpoints detected it. An incident with the operation
 `group.accepted` is about a false group policy that an earlier version stored. It
 asks the user to copy their notes and to start over from the recovery key, and
-not from a backup of that device, which contains the same policy. Other codes ask
-the user to report the incident, and say what to do if the device
-[remembers wrong keys](#a-device-that-remembers-wrong-keys). The System Monitor
-support report includes the ledger's codes and object references but no evidence
-hashes. A restore can also strand a device without recording an incident; its
-user only sees edits that do not sync.
+not from a backup of that device. A backup no longer contains the policy, but it
+contains its checkpoint, with which the device would refuse the true policy.
+Other codes ask the user to report the incident, and say what to do if the
+device [remembers wrong keys](#a-device-that-remembers-wrong-keys). The System
+Monitor support report includes the ledger's codes and object references but no
+evidence hashes. A restore can also strand a device without recording an
+incident; its user only sees edits that do not sync.
 
 Where the Seed tab is shown (the demo profile, or developer mode), its
 Disaster Recovery Fixtures section seeds a folder and notes and records the

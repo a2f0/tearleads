@@ -227,6 +227,9 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       );
       expect((await asyncHost.runIndexBackfillBatch()).done).toBe(true);
       expect(
+        (await asyncHost.loadDocumentSummary("async-doc-1"))?.security,
+      ).toMatchObject({ peerPreemptionCount: 0 });
+      expect(
         (await asyncHost.deleteDocument("async-doc-1", { force: true }))
           .deleted,
       ).toBe(true);

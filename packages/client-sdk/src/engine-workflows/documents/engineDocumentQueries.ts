@@ -1,6 +1,9 @@
 import type { EngineFindDocumentSummaryOptions } from "@tearleads/core/engine-wasm";
 import type { ContainerDocumentQueries } from "../../client";
-import type { DocumentSummary } from "../../data/documents/documentSummary";
+import type {
+  DocumentSummary,
+  LoadedDocumentSummary,
+} from "../../data/documents/documentSummary";
 import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
 import type { LocalSyncNotice } from "../../data/sync/syncAttention";
 import type { EngineClient } from "../../engine";
@@ -41,7 +44,7 @@ export async function loadEngineDocumentSummary(
   client: EngineClient,
   localId: string,
   options?: { readonly requireHydrated?: boolean },
-): Promise<DocumentSummary | null> {
+): Promise<LoadedDocumentSummary | null> {
   const response = await client.dispatch({
     localId,
     method: "loadDocumentSummary",
@@ -52,7 +55,11 @@ export async function loadEngineDocumentSummary(
   if (response.kind !== "documentSummary" || !response.document) {
     return null;
   }
-  return mapEngineDocumentSummary(response.document);
+  const { document } = response;
+  return {
+    ...mapEngineDocumentSummary(document),
+    security: document.security,
+  };
 }
 
 /** The local row of one remote document, of any kind. */

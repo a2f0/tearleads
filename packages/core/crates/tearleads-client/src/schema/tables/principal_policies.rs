@@ -34,8 +34,7 @@ const PRINCIPAL_GRANT_RETIREMENTS: TableDefinition = TableDefinition {
 ///   domain, organization, user, signing key fingerprint, and the device
 ///   signer when present. At most one unresolved mutation per scope.
 /// - `organization_id`: Organization the mutation targets; must match the opening scope.
-/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`;
-///   restoring a backup row with any other value is refused.
+/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`.
 /// - `serialized_request`: Canonical JSON of the authored mutation: its complete wire body.
 /// - `signature`: Base64 ML-DSA-87 signature by the user's identity signing key over the
 ///   scope and `serializedRequest`, checked before the request is parsed.
@@ -96,8 +95,7 @@ const PRINCIPAL_POLICY_BUNDLE_REFERENCES: TableDefinition = TableDefinition {
 /// - `state_hash`: Hex SHA-256 state hash of the bundle's head state.
 /// - `is_current`: Whether the bundle is the principal's current head; at most one row
 ///   per principal is current, and older bundles stay as retained rows.
-/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`;
-///   restoring a backup row with any other value is refused.
+/// - `identity_bundle_format`: Format of the principal identity data in this row. Always `1`.
 /// - `current_state_json`: JSON of the head's signed policy state, including `version`,
 ///   `keyEpoch`, `keyFingerprint`, `stateHash`, and `signature`. The
 ///   key-fingerprint index reads `$.keyFingerprint`.

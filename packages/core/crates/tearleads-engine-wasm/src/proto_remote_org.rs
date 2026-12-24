@@ -369,6 +369,7 @@ pub(crate) fn decode_remote_org_workflow_request(
             scope: decode_journal_scope_proto(req.scope.as_ref())?,
             signing_public_key: require_bytes(req.signing_public_key.as_ref(), "signingPublicKey")?,
             read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,
+            signers: decode_policy_signers_proto(&req.policy_signers)?,
         },
         RemoteOrgWorkflowOperation::CreateOrganization => decode_create_org(req)?,
         RemoteOrgWorkflowOperation::ProvisionOrganization => decode_provision_org(req)?,

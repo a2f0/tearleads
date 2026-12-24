@@ -8,6 +8,7 @@ import {
   readEnrollmentOutcome,
 } from "./engineAuthLoginHelpers";
 import {
+  buildEnrollDeviceInput,
   buildRootKeysFromIdentity,
   clearEngineSessionAuth,
   ensureAuthenticatedEngineSyncSession,
@@ -132,12 +133,15 @@ async function executeEnrollmentRetryAttempt(
         tearleads,
         signal,
       );
-      if (!isCurrent()) return "superseded";
-      const data = await runEngineRemoteAuthWorkflow(
-        client,
-        { operation: "enrollDevice", rootKeys, userId: target.userId },
-        { signal },
+      const enrollDevice = await buildEnrollDeviceInput(
+        tearleads,
+        rootKeys,
+        target.userId,
       );
+      if (!isCurrent()) return "superseded";
+      const data = await runEngineRemoteAuthWorkflow(client, enrollDevice, {
+        signal,
+      });
       if (!isCurrent()) {
         clearDeferredEnrollmentNeeded(client, target.userId);
         return "superseded";

@@ -1,13 +1,11 @@
 # Authoring from current principal policies
 
 The mutation primitives accept current artifacts with their verified policy,
-without manufactured predecessors. Built-in member addition/removal and group
-[grant](../../glossary/access.md#grant) revocation require
-[paged current-policy recovery](./current-principal-consumers.md) and
-[private history custody](./principal-history-recovery.md#key-custody). They
-retain the exact [compound receipt](./principal-policy-outcomes.md) before
-acknowledging container plans. Missing custody refuses the operation before
-dispatch.
+without manufactured predecessors. Before built-in member addition/removal and
+group [grant](../../glossary/access.md#grant) revocation, the engine [verifies
+the histories](./principal-history-recovery.md) of the [current
+policies](./current-principal-consumers.md) that they build on. The exact
+[compound receipt](./principal-policy-outcomes.md) settles the change.
 
 [`verifyPrincipalPolicyCurrentSuccessor`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrentSuccessor.ts)
 verifies exactly one signed successor of a
@@ -60,67 +58,22 @@ Mutable request and response inputs are copied before verification yields, and a
 expired operation cannot return accepted evidence. A supplied durable pin must
 be covered by this pair; an older pin requires additional verified history.
 
-These preparation helpers do not advance checkpoints. The built-in mutation
-context recovers pending journal work first, verifies the exact directory, strict
-Admins and group heads, and admits their checkpoints together. A private lease
-and generation guard enclose planning, dispatch and acknowledgement; escaped
-reference-selection or retention callbacks expire when the operation returns.
-Best-effort
-[descendant recitations](../../security-guarantees/access-and-content.md#held-descendant-re-citation)
-run only after exact durable acknowledgement and follow the session lifetime, so
-releasing private-key custody does not cancel that post-commit work. A session
-change still stops it.
+These preparation helpers do not advance checkpoints. Before a change, the SDK
+asks the engine for the organization's policy, then for Admins and the changed
+group as the signed directory names them
+([`engineOrgPolicyLoading.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgPolicyLoading.ts)).
+A history that cannot be read, or that fails a check, ends the operation before
+anything is sent. The engine saves each history that it has verified, together
+with its checkpoint.
 
-[`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)
-and
-[`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)
-provide atomic retention of acknowledged principal-policy currents, pairing the
-authored receipt
-([`assert_principal_policy_mutation_receipt`](../../../packages/core/crates/tearleads-engine/src/admin/policy_mutations.rs))
-with its verified predecessor checkpoint
-([`principal_policy_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs)).
-The predecessor must have a durable checkpoint and an authenticated completed
-[prefix](../../principals/principal-history-pages.md#saved-progress) at capture
-time. Built-in mutation leases capture this evidence before calling the
-authoring and dispatch callback. This path does not fetch policy history or
-send a mutation; trusted signing identity or authority resolution may perform
-their own reads.
-
-It restores the authenticated verifier, checks the complete receipt and signed
-successor, then stores a single evidence entry and its index nodes. All
-supplied policies' artifacts, progress and checkpoints are published in one
-guarded SQLite transaction. The transaction rechecks the latest pins and
-compares the saved prefix with the authenticated snapshot used for
-reconciliation. If a reader has already recovered the receipt or a descendant,
-retention proves the exact receipt and durable checkpoint against the newer
-private history root. It preserves the newer prefix and pin while atomically
-retaining the receipt and retirements. Overlapping identical acknowledgements
-succeed without resubmitting HTTP. Local CAS losses allow up to eight
-publication attempts (seven retries), then return an ordinary retryable error.
-A newer pin admitted by other verified evidence, such as a
-[document purge proof](../../sync/document-purge-verification.md), without a newer
-prefix in this scope is also an ordinary retryable error rather than an
-integrity failure for a receipt that extends an existing head. A later scoped
-read supplies the missing ancestry, after which the host can retry retaining the
-same receipt. A pin alone cannot distinguish an honest successor from a fork;
-both defer until scoped history proves receipt membership. A genesis receipt
-still refuses any pin. Missing pins, equal-version conflicts, forks proven by
-scoped history and tampered evidence still fail; no exception handler treats
-verification failures as successful races. Optional grant retirements must refer
-to an included policy's signed current or predecessor grants, persisted beside
-the checkpoint advance in
-[`principal_policy_checkpoints.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_checkpoints.rs).
-When a batch contains groups, it must also contain
-their directory receipt, whose signed descriptor binds each group's exact
-acknowledged head.
-
-Completed exact-head stages retain earlier encrypted envelopes when the reusable
-prefix advances. If only a completed prefix survives for the predecessor, its
-authenticated artifacts are saved as a completed stage in the same transaction.
-Publication retains the current completed stage and its newest completed
-predecessor; see [cache retention](principal-history-cache.md) for stage
-pruning, the encrypted key-candidate archive and offline availability. Current
-wire artifacts never contain manufactured `previousStates`.
+When the server has acknowledged a change,
+[`commands_remote_org_policy_persist.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_policy_persist.rs)
+saves the policies that this device has signed, with their checkpoints, in one
+step: those of the groups, and the organization's, which names them. It saves
+nothing if the server acknowledged another state than the signed one, and not
+the organization's policy without those of all groups in the change. A policy
+whose previous state the device does not hold is left out, and the next read
+asks the server for it.
 
 [`selectPrincipalPolicyCurrentPredecessorReferences`](../../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrentPredecessorReferences.ts)
 combines a privately verified successor with selected citations from its exact
@@ -151,12 +104,12 @@ key buffers remain unchanged.
 
 Built-in group deletion recovers the current directory and strict Admins
 evidence, checks the signing administrator, and signs the directory successor
-without loading the deleted group's history. It refuses deletion of either reserved
-group, checks the exact response target and artifacts, and retains the directory
-successor under the original identity/database lease. Unresolved earlier compound
-policy work blocks discovery. Private custody is required. Creation and deletion
-share the durable organization mutation lane with membership changes; a lost
-acknowledgement is recovered using the exact authenticated authored request.
+without loading the deleted group's history. It refuses deletion of either
+reserved group, checks the exact response target and artifacts, and retains the
+directory successor. Unresolved earlier compound policy work blocks discovery.
+Creation and deletion share the durable organization mutation lane with
+membership changes; a lost acknowledgement is recovered using the exact
+authenticated authored request.
 
 ## Group creation
 
@@ -166,19 +119,12 @@ in that directory. Name encryption reuses the selected authority's metadata-root
 verification. It authors a genuine version-one group and one directory successor,
 then checks the returned target, key fingerprint and exact acknowledgement.
 
-An `initialGroup: true` retention entry verifies the genesis signature and its
-Admins authority rather than inventing a predecessor. Its authenticated history
-index, private progress, current artifacts and first checkpoint publish in the
-same guarded transaction as the exactly binding directory receipt. An existing
-prefix or conflicting checkpoint is refused. Failure on either side rolls back
-both publications. Expiry during planning prevents dispatch; expiry after the
-response prevents local publication. Unknown creation outcomes retain their
-authenticated journal entry until an exact acknowledgement is verified or the
-host explicitly stops retrying.
+The new group's first state is saved in one step with the directory successor
+that names it. Unknown creation outcomes stay in the journal until an exact
+acknowledgement is verified or the host explicitly stops retrying.
 
-Membership and directory mutations share the private lease lifetime and the
-pending-work, directory and Admins authorization checks. Verified observed heads
-can advance local [rollback
+Membership and directory mutations share the pending-work, directory and Admins
+authorization checks. Verified observed heads can advance local [rollback
 checkpoints](../../security-guarantees/boundaries.md#rollback-and-split-view)
 even when a requested deletion is refused. Deleting a group preserves its
 rollback checkpoints and historical encrypted artifacts; it does not erase local

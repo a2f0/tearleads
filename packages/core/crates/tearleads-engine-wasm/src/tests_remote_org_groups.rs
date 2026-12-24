@@ -42,7 +42,7 @@ mod names;
 mod names_readers;
 #[path = "tests_remote_org_group_recipients.rs"]
 mod recipients;
-use names::{FOLDER_ID, create};
+use names::{FOLDER_ID, create, head_json};
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -267,6 +267,11 @@ impl Groups {
     }
 
     fn ask(&mut self, operation: &str, change: &Value) -> Value {
+        let params = self.request(operation, change);
+        call_ok(&self.host, &mut self.state, "remoteOrgWorkflow", &params)
+    }
+
+    fn request(&self, operation: &str, change: &Value) -> Value {
         let alice = &self.fx.alice;
         let encryption_key = hex_lower(&sha256_bytes(&alice.encap_key));
         let mut params = json!({
@@ -300,20 +305,18 @@ impl Groups {
         for (field, value) in change.as_object().unwrap() {
             params[field] = value.clone();
         }
-        call_ok(&self.host, &mut self.state, "remoteOrgWorkflow", &params)
+        params
     }
 
     /// Asks for a change, and answers the engine when it reads the container.
     fn ask_for_grant(&mut self) -> Value {
-        let asked = self.ask("setGrant", &write_grant());
+        let (id, ..) = first_http(&self.ask("setGrant", &write_grant()));
         let answer = projection_batch(ORG_ID, &self.path());
-        let (id, ..) = first_http(&asked);
         deliver_json(&self.host, &mut self.state, id, 200, &answer)
     }
 
     fn create(&mut self) -> Committed {
-        let change = create(&[&self.folder]);
-        self.commit("createGroup", &change)
+        self.commit("createGroup", &create(&[&self.folder]))
     }
 
     /// Commits a change that the server accepts.
@@ -400,10 +403,6 @@ fn group_changes_are_authored_from_the_cached_policies() {
     assert_eq!(deleted.data["groupHead"], Value::Null);
 }
 
-fn head_json(policy: &Value) -> Value {
-    compute_authored_policy_head(policy).unwrap().to_json()
-}
-
 #[test]
 fn a_refused_group_change_leaves_the_cached_policies_alone() {
     let cached = |groups: &Groups| {
@@ -431,8 +430,7 @@ fn a_refused_group_change_leaves_the_cached_policies_alone() {
 /// the engine sends: its request id, its body, and the container before it.
 fn ask_for_grant(groups: &mut Groups) -> (u64, Value, Value) {
     let _ = groups.create();
-    let asked = groups.ask_for_grant();
-    let (id, _, url, body) = first_http(&asked);
+    let (id, _, url, body) = first_http(&groups.ask_for_grant());
     assert!(url.ends_with("/policy-commit"), "{url}");
     (id, body, groups.container.bundle["state"].clone())
 }

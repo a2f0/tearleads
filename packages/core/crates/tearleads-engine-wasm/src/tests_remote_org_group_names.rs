@@ -25,6 +25,10 @@ pub(super) const FOLDER_ID: &str = "66666666-6666-4666-8666-666666666666";
 const OTHER_ORG: &str = "other-org";
 const NOT_METADATA: &str = "only for the organization's metadata container";
 
+pub(super) fn head_json(policy: &Value) -> Value {
+    compute_authored_policy_head(policy).unwrap().to_json()
+}
+
 /// The newest policy of a group that this device has verified.
 pub(super) fn cached_group(host: &NativeCallbackHost, group_id: &str) -> GroupPrincipalPolicyRef {
     let mut storage = HostStoragePort::new(host);

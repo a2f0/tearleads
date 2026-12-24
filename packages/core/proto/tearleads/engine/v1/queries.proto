@@ -170,6 +170,20 @@ message LoadDocumentSummaryRequest {
 
 message LoadDocumentSummaryResponse {
   optional DocumentSummary document = 1;
+  // Set with `document`.
+  optional DocumentSecurity security = 2;
+}
+
+// What this device knows of a document's signed state and of its sync. The hash
+// of the state is in the summary.
+message DocumentSecurity {
+  // Only set with the hash, because a new row holds the first epoch until the
+  // signed state is known.
+  optional uint64 access_epoch = 1;
+  // Only set if the server keeps track of commits.
+  optional string last_commit_lsn = 2;
+  // How many updates have reused operation IDs of this device.
+  uint64 peer_preemption_count = 3;
 }
 
 // Finds the local row of one remote document, of any kind. A row that does not

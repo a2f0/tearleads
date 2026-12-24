@@ -68,12 +68,11 @@ requiring no rotation baseline or full-history rebuild.
 
 Remote container hydration is read/discovery work, not a sync lane. It can prime
 local state and schedule the structural lane, but must not write document
-content or blob attachment state. One hydration pass, one document discovery
-pass, and one document move (its link and unlink legs) each discover the
-[organization](../../glossary/principals.md#organization) directory once and share
-that view; see
-[operation recovery batch](../../developer/principals/current-principal-consumers.md#operation-recovery-batch).
-Document syncs scheduled through document stores remain separate operations.
+content or blob attachment state. See [groups that sync
+reads](../../developer/principals/current-principal-consumers.md#groups-that-sync-reads)
+for what a pass reads of an
+[organization](../../glossary/principals.md#organization). Document syncs
+scheduled through document stores remain separate operations.
 
 ### Discovery watermark order
 
