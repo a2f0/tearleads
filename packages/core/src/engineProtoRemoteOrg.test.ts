@@ -166,6 +166,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
   test("each group commit sends only the fields its change names", () => {
     const changeFields = [
       "accessLevel",
+      "chosenGroupName",
       "containerId",
       "identityBundleFingerprint",
       "metadataProjectionJson",
