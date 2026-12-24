@@ -74,6 +74,19 @@ type SyncStartRequest = Extract<
   { readonly method: "syncStart" }
 >;
 
+function setRustSyncOnline(
+  engine: EngineWasmWorkerSyncMethods,
+  online: boolean,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): EngineWasmSyncStatus {
+  if (!online) {
+    syncRunner?.abortInFlightFetches();
+  }
+  const status = engine.syncSetOnline(online);
+  syncRunner?.applyStatus(status);
+  return status;
+}
+
 function tryReuseActiveRustSync(
   engine: EngineWasmWorkerSyncMethods,
   request: SyncStartRequest,
@@ -83,6 +96,9 @@ function tryReuseActiveRustSync(
     const existing = engine.syncStatus();
     if (existing.lifecycle !== "active") {
       return false;
+    }
+    if (request.online !== undefined) {
+      setRustSyncOnline(engine, request.online, syncRunner);
     }
     if (request.session !== undefined) {
       if (needsActiveSyncSessionUpdate(existing, syncRunner, request.session)) {
@@ -115,6 +131,8 @@ function handleRustSyncStart(
       normalizedConfig,
       request.session?.token ?? null,
     );
+    // Before the session is there, so that nothing is sent for it.
+    if (request.online === false) engine.syncSetOnline(false);
     if (request.session !== undefined) {
       engine.syncSetSession(request.session);
       if (request.initialCrawl !== false) {
@@ -186,14 +204,11 @@ export function dispatchRustSyncCommand(
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };
     }
-    case "syncSetOnline": {
-      if (!request.online) {
-        syncRunner?.abortInFlightFetches();
-      }
-      const status = engine.syncSetOnline(request.online);
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
+    case "syncSetOnline":
+      return {
+        kind: "syncStatus",
+        status: setRustSyncOnline(engine, request.online, syncRunner),
+      };
   }
 }
 
