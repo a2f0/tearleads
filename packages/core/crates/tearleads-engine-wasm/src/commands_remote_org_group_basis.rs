@@ -3,7 +3,7 @@
 //! somebody else was faster.
 
 use serde_json::Value;
-use tearleads_engine::admin::group_change_reads::read_organization_now;
+use tearleads_engine::admin::group_change_reads::{read_directory_of, read_group_now};
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -34,7 +34,11 @@ type Answer = (Value, Vec<&'static str>);
 /// Where a run stands with what its change builds on.
 pub(crate) enum ChangeBasis {
     /// To be read by the engine. So many times, somebody else was faster.
-    Unread { conflicts: u8 },
+    Unread {
+        conflicts: u8,
+        /// What the change built on when the server refused it without saying why.
+        refused_on: Option<String>,
+    },
     /// The state of the organization, as the engine has read it.
     Read { state_hash: String, conflicts: u8 },
     /// The state of the organization that the page named.
@@ -47,6 +51,8 @@ pub(crate) enum Settled {
     Ready,
     /// There is nothing to author in this run, and this is what the page hears.
     Answered(Answer),
+    /// Nobody was faster, so the server would refuse the change again.
+    Refused,
 }
 
 /// The page asks again. What this run has read is kept, so the next one gets further.
@@ -61,7 +67,10 @@ impl ChangeBasis {
             Some(state_hash) => Self::Given {
                 state_hash: state_hash.clone(),
             },
-            None => Self::Unread { conflicts: 0 },
+            None => Self::Unread {
+                conflicts: 0,
+                refused_on: None,
+            },
         }
     }
 
@@ -76,23 +85,30 @@ impl ChangeBasis {
     /// Whether the change is to be planned again after `err`, with the organization as it is
     /// then. The server has made no change.
     pub(crate) fn start_over_after(&mut self, err: &SyncError) -> bool {
-        let Self::Read { conflicts, .. } = self else {
+        let Self::Read {
+            conflicts,
+            state_hash,
+        } = self
+        else {
             return false;
         };
         let conflicts = *conflicts + 1;
-        let is_conflict = is_overtaken(err)
-            || matches!(
-                err,
-                SyncError::HttpStatus {
-                    status: 409,
-                    code: None,
-                    ..
-                }
-            );
-        if !is_conflict || conflicts > MAX_CONFLICTS {
+        let is_unexplained = matches!(
+            err,
+            SyncError::HttpStatus {
+                status: 409,
+                code: None,
+                ..
+            }
+        );
+        if !(is_unexplained || is_overtaken(err)) || conflicts > MAX_CONFLICTS {
             return false;
         }
-        *self = Self::Unread { conflicts };
+        let refused_on = is_unexplained.then(|| std::mem::take(state_hash));
+        *self = Self::Unread {
+            conflicts,
+            refused_on,
+        };
         true
     }
 
@@ -109,22 +125,38 @@ impl ChangeBasis {
         spec: &GroupCommitSpec,
         now_iso: &str,
     ) -> Result<Settled, SyncError> {
-        let Self::Unread { conflicts } = *self else {
+        let Self::Unread {
+            conflicts,
+            refused_on,
+        } = self
+        else {
             return Ok(Settled::Ready);
         };
+        let conflicts = *conflicts;
         let exec = executor
             .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
         let organization_id = &spec.scope.organization_id;
-        let Some(now) = read_organization_now(
-            storage,
-            client,
-            organization_id,
-            &spec.group_id,
-            REQUESTS_FOR_READS,
-            now_iso,
-        )?
-        else {
-            return Ok(in_another_run());
+        let group_id = &spec.group_id;
+        let is_deletion = matches!(
+            &spec.change,
+            RequestedGroupChange::Edit(GroupCommitChange::Delete)
+        );
+        let (organization, folders) = if is_deletion {
+            match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
+                // A deletion builds on nothing else.
+                Some(now) if refused_on.as_ref() == Some(&now.state_hash) => {
+                    return Ok(Settled::Refused);
+                }
+                Some(organization) => (organization, None),
+                None => return Ok(Settled::Answered(already_so())),
+            }
+        } else {
+            let limit = REQUESTS_FOR_READS;
+            let read = read_group_now(storage, client, organization_id, group_id, limit, now_iso)?;
+            let Some(now) = read else {
+                return Ok(in_another_run());
+            };
+            (now.organization, Some(now.folders))
         };
         let mut ports = MutationPorts {
             exec,
@@ -136,15 +168,15 @@ impl ChangeBasis {
         };
         if let RequestedGroupChange::Edit(GroupCommitChange::RevokeGrant { container_id }) =
             &spec.change
-            && !now.folders.contains(container_id)
+            && folders.is_some_and(|folders| !folders.contains(container_id))
         {
             // A folder can name a group whose policy does not list it any more.
             let folder = ports.current_folder(container_id, now_iso)?;
-            if access_by_name(&folder, "group", &spec.group_id).is_none() {
+            if access_by_name(&folder, "group", group_id).is_none() {
                 return Ok(Settled::Answered(already_so()));
             }
         }
-        let people = ports.people_without_key(&now.people)?;
+        let people = ports.people_without_key(&organization.people)?;
         for user_id in &people {
             if ports.client.requests_sent() >= REQUESTS_FOR_READS {
                 return Ok(in_another_run());
@@ -154,9 +186,8 @@ impl ChangeBasis {
         if people.len() > FEW_PEOPLE {
             return Ok(in_another_run());
         }
-        let state_hash = now.state_hash;
         *self = Self::Read {
-            state_hash,
+            state_hash: organization.state_hash,
             conflicts,
         };
         Ok(Settled::Ready)

@@ -273,12 +273,15 @@ export function postJson(
 
 export interface OpenSocket {
   readonly socket: WebSocket;
+  /** Closes the socket from this side, with a full closing handshake. */
+  readonly close: (code: number, reason: string) => void;
   /** Settles when the server closes the socket. */
   readonly closed: Promise<{ readonly code: number; readonly reason: string }>;
 }
 
 export async function openSocket(url: string): Promise<OpenSocket> {
-  const socket = new WebSocket(url);
+  const socket = new WebSocket(url) as WebSocket &
+    Pick<Bun.WebSocket, "terminate">;
   const closed = new Promise<{ code: number; reason: string }>((resolve) => {
     socket.addEventListener("close", (event) =>
       resolve({ code: event.code, reason: event.reason }),
@@ -298,7 +301,24 @@ export async function openSocket(url: string): Promise<OpenSocket> {
       reject(new Error("WebSocket failed to open"));
     });
   });
-  return { socket, closed };
+  // Bun reports a close only once the server drops the connection, which the
+  // local Workers runtime does ten seconds after its close message. The socket
+  // is closing as soon as that message arrives, so drop the connection then;
+  // the close event still carries the server's code and reason.
+  const serverClose = setInterval(() => {
+    if (socket.readyState < WebSocket.CLOSING) return;
+    clearInterval(serverClose);
+    socket.terminate();
+  }, 20);
+  serverClose.unref();
+  return {
+    socket,
+    closed,
+    close(code, reason) {
+      clearInterval(serverClose);
+      socket.close(code, reason);
+    },
+  };
 }
 
 /** Logs a registered user in through the Worker and returns its bearer token. */

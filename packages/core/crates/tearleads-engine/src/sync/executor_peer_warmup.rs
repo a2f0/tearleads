@@ -273,7 +273,7 @@ impl PeerChainWarmupStep {
                 .map_err(|err| record_refusal(deps, user_id, err))?;
             return HeldPeople::of(person).store_vouched(deps, &vouched);
         }
-        added?;
+        added.map_err(|err| of_devices(user_id, err))?;
         let _ = attempted_users.remove(user_id);
         self.held.get_or_insert_default().add(person);
         Ok(())

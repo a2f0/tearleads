@@ -171,7 +171,7 @@ describe.skipIf(databaseKind !== "postgres")(
         // can wake the object, with no intervening request or resident timer.
         await worker.command({ kind: "hibernate" });
         if (Date.now() >= checkAt) {
-          socket.socket.close(1000, "retry");
+          socket.close(1000, "retry");
           continue;
         }
         expect(socket.socket.readyState).toBe(WebSocket.OPEN);
@@ -234,7 +234,7 @@ describe.skipIf(databaseKind !== "postgres")(
           .some((frame) => JSON.stringify(frame).includes("must-not-leak")),
       ).toBe(false);
       expect(socket.socket.readyState).toBe(WebSocket.OPEN);
-      socket.socket.close(1000, "done");
+      socket.close(1000, "done");
     }, 30_000);
 
     test("hibernation retains the per-session socket limit", async () => {
@@ -260,7 +260,7 @@ describe.skipIf(databaseKind !== "postgres")(
         expect(rejected.status).toBe(429);
         expect(await rejected.text()).toBe("Too many sockets for this session");
       } finally {
-        for (const socket of sockets) socket.socket.close(1000, "done");
+        for (const socket of sockets) socket.close(1000, "done");
       }
     }, 30_000);
   },

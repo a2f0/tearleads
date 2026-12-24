@@ -72,7 +72,7 @@ extract_archive "$WORK_DIR/$ARCHIVE_NAME" "$WORK_DIR"
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
 
-cp -r "$WORK_DIR/$EXTRACTED_DIR/jswasm" "$DIST_DIR/jswasm"
+cp -R "$WORK_DIR/$EXTRACTED_DIR/jswasm" "$DIST_DIR/jswasm"
 printf '%s\n' "$ARCHIVE_NAME" > "$VERSION_STAMP"
 
 echo "Build complete: $DIST_DIR/jswasm"
