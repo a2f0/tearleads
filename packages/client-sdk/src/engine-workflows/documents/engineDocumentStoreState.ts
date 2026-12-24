@@ -124,22 +124,30 @@ export function unsavedInputOf(
   };
 }
 
+type InitialContent = Pick<
+  EngineDocumentStoreOptions,
+  "initialRows" | "initialStructuredFields" | "initialText"
+>;
+
+/** What an opener brings along for a new document. Empty parts are left out. */
+export function initialContentOf(options: InitialContent): InitialContent {
+  const { initialRows, initialStructuredFields, initialText } = options;
+  return {
+    ...(initialRows?.length ? { initialRows } : {}),
+    ...(Object.keys(initialStructuredFields ?? {}).length > 0
+      ? { initialStructuredFields }
+      : {}),
+    ...(initialText ? { initialText } : {}),
+  };
+}
+
 export function creationOf(
-  options: Pick<
-    EngineDocumentStoreOptions,
-    | "createIfMissing"
-    | "createOnFirstWrite"
-    | "initialRows"
-    | "initialStructuredFields"
-    | "initialText"
-  >,
+  options: InitialContent &
+    Pick<EngineDocumentStoreOptions, "createIfMissing" | "createOnFirstWrite">,
 ): EngineDocumentSessionConfig["creation"] {
   if (options.createIfMissing === false) return "never";
-  const hasContent =
-    Boolean(options.initialText) ||
-    (options.initialRows ?? []).length > 0 ||
-    Object.keys(options.initialStructuredFields ?? {}).length > 0;
-  return options.createOnFirstWrite && !hasContent
+  const isBlank = Object.keys(initialContentOf(options)).length === 0;
+  return options.createOnFirstWrite && isBlank
     ? "on-first-write"
     : "on-opening";
 }

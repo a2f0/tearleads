@@ -98,8 +98,10 @@ test.each<EngineDocumentStoreOptions>([
   "a second opener does not take back the creation of the first: %j",
   async (first) => {
     const engine = new ReplaceableEngine();
-    storeOf(engine, first);
-    storeOf(engine).retainSession();
+    const store = storeOf(engine, first);
+    const empty = { initialRows: [], initialStructuredFields: {} };
+    store.joinOpen({ ...FIRST_WRITE, ...empty, initialText: "" });
+    store.retainSession();
     await turns();
     expect(engine.openings).toEqual([true]);
     expect(engine.text(NOTE)).toBe(first.initialText ?? "");

@@ -23,6 +23,7 @@ import {
 import {
   creationOf,
   type EngineDocumentSessionConfig,
+  initialContentOf,
 } from "./engineDocumentStoreState";
 import type { EngineDocumentFieldPatch } from "./engineDocumentTypedFields";
 
@@ -45,16 +46,12 @@ export function applyJoiningOpenOptions(
   if (next.containerId !== undefined) config.containerId = next.containerId;
   if (next.documentId !== undefined) config.documentId = next.documentId;
   if (next.createIfMissing === false) return;
-  // The first opener may want it created now, or have content for it.
+  // An earlier opener may want it created now, or have content for it.
   if (config.creation !== "on-opening") config.creation = creationOf(next);
   if (next.initialDocumentKind !== undefined) {
     config.initialDocumentKind = next.initialDocumentKind;
   }
-  if (next.initialText !== undefined) config.initialText = next.initialText;
-  if (next.initialStructuredFields !== undefined) {
-    config.initialStructuredFields = next.initialStructuredFields;
-  }
-  if (next.initialRows !== undefined) config.initialRows = next.initialRows;
+  Object.assign(config, initialContentOf(next));
   if (next.deferInitialUpdate !== undefined) {
     config.deferInitialUpdate = next.deferInitialUpdate;
   }
