@@ -13,6 +13,7 @@ use tearleads_client::repos::principal_policy::{
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::group_commit::GroupCommitChange;
+use crate::admin::policy_mutations::compute_authored_policy_head;
 use crate::admin_group_commit_fixtures::{ADMINS, BOB, ORG, SIGNED_AT, TEAM};
 use crate::admin_policy_history_page_fixtures::{World, grant, head_of, new_device, query};
 use crate::test_support::TempTestDir;
@@ -152,10 +153,11 @@ fn a_stored_state_of_admins_that_cites_admins_vouches_for_no_group() {
         "projection": parse(&held.current_projection_json),
         "grants": parse(&held.current_grants_json),
     }));
-    held.state_hash = "f".repeat(64);
     state["version"] = json!(4);
-    state["stateHash"] = json!(held.state_hash);
     state["externalAuthority"] = as_an_admin;
+    let signed = compute_authored_policy_head(&json!({ "state": state })).unwrap();
+    held.state_hash = signed.state_hash;
+    state["stateHash"] = json!(held.state_hash);
     held.current_state_json = state.to_string();
     held.previous_states_json = before.to_string();
 

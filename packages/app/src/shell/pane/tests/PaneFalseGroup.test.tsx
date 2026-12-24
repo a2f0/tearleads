@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { computePrincipalStateHash } from "@tearleads/crypto";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import {
@@ -68,7 +69,7 @@ function adminsGroupId(storage: Storage): string {
  * Leaves what an earlier version could store: a state of the group that an admin
  * of another one signed, as the newest state that this device has verified.
  */
-function storeFalseState(storage: Storage, groupId: string) {
+async function storeFalseState(storage: Storage, groupId: string) {
   const [row] = storage.execEngineSql(
     'SELECT * FROM "principal_policy_bundles" WHERE "principal_id" = ? AND "is_current" = 1',
     [groupId],
@@ -76,8 +77,7 @@ function storeFalseState(storage: Storage, groupId: string) {
   invariant(row, "The app has not stored the group's policy.");
   const state = parseColumn(row, "current_state_json");
   const version = state.version + 1;
-  const stateHash = "f".repeat(64);
-  const falseState = {
+  const unsigned = {
     ...state,
     externalAuthority: {
       keyEpoch: 1,
@@ -87,9 +87,11 @@ function storeFalseState(storage: Storage, groupId: string) {
       stateHash: "e".repeat(64),
       version: 1,
     },
-    stateHash,
     version,
   };
+  // A state that is not what its hash names counts as damaged, and is read again.
+  const stateHash = await computePrincipalStateHash(unsigned);
+  const falseState = { ...unsigned, stateHash };
   const previous = [
     ...parseColumn(row, "previous_states_json"),
     {
@@ -122,7 +124,7 @@ test("a note in a folder of a refused group opens, and its text can be copied", 
   await openAdmins(first.pane);
   await waitForLifecycleQuiet();
   const groupId = adminsGroupId(storage);
-  storeFalseState(storage, groupId);
+  await storeFalseState(storage, groupId);
   await unmountLifecyclePane(first);
   await waitFor(() => expect(storage.closedEngineClients.size).toBe(1));
 
