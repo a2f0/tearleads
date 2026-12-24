@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { findForbiddenOssTerms } from "./checkOssBilling";
+import { findForbiddenOssTerms, OSS_CRATES } from "./checkOssBilling";
 
 const scriptsDir = import.meta.dir;
 const pkgRoot = resolve(scriptsDir, "..");
@@ -92,6 +92,19 @@ describe("the parts that CI runs side by side", () => {
       "build",
     ]);
     expect(run().calls).toEqual([...engine, ...others, ...builds]);
+  });
+
+  test("test every crate that has a billing feature", async () => {
+    const optional: string[] = [];
+    for (const path of new Bun.Glob("crates/*/Cargo.toml").scanSync(pkgRoot)) {
+      const manifest = Bun.TOML.parse(
+        await Bun.file(join(pkgRoot, path)).text(),
+      ) as { features?: { billing?: string[] }; package: { name: string } };
+      if (manifest.features?.billing) optional.push(manifest.package.name);
+    }
+    // The benchmarks are no product, and the page's WASM is built and scanned.
+    const untested = ["tearleads-bench", "tearleads-wasm"];
+    expect([...OSS_CRATES, ...untested].sort()).toEqual(optional.sort());
   });
 
   test("an unknown part runs nothing and fails", () => {

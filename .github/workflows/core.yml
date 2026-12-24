@@ -21,7 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         # Parts with the same `cache` build the same dependencies, with or without
-        # billing. One of them saves it.
+        # billing, and one of them saves it. The two that build artifacts pass
+        # other flags and profiles, so each has its own.
         include:
           - name: Lint Rust and Protobuf
             cache: core-lint
@@ -56,8 +57,7 @@ jobs:
             restore-only: true
             run: bun run --cwd packages/core check:oss-billing other-tests
           - name: Build and scan without billing
-            cache: core-build
-            restore-only: true
+            cache: core-build-oss
             run: bun run --cwd packages/core check:oss-billing artifacts
 
     steps:

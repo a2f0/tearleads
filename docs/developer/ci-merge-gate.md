@@ -25,7 +25,9 @@ took 36 minutes: lint, the engine's tests, the other crates' tests, and the buil
 with the binding and live-API suites, then the tests in two parts and the builds
 once more without the billing feature.
 [`ciCoreParts.test.ts`](../../scripts/checks/staticAnalysis/ciCoreParts.test.ts)
-checks that no crate and no check is left out. A new part belongs in that matrix.
+checks that no crate and no check is left out, and
+[`checkOssBilling.test.ts`](../../packages/core/scripts/checkOssBilling.test.ts)
+does so for the crates with a billing feature. A new part belongs in that matrix.
 
 The platform workflows are reusable and keep their standalone manual dispatch
 entry points. `Lint` passes pull-request names to

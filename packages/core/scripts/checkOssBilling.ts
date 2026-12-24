@@ -4,8 +4,8 @@ import { resolve } from "node:path";
 const FORBIDDEN_OSS_PATTERN = /stripe|revenuecat|billing/i;
 const MIN_ASCII_RUN = 4;
 const MAX_REPORTED_MATCHES = 20;
-/** The crates that open-source builds contain. */
-const OSS_CRATES = [
+/** The crates whose tests also run without billing. */
+export const OSS_CRATES = [
   "tearleads-proto",
   "tearleads-client",
   "tearleads-ffi",
