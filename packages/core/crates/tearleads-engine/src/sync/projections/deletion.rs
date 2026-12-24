@@ -87,22 +87,21 @@ pub(in crate::sync) fn extract_deletion(
     results: Vec<DecodedContainerProjectionItem>,
     container_id: &str,
 ) -> Result<Value, SyncError> {
-    for item in results {
-        match item {
-            DecodedContainerProjectionItem::Projection { .. } => {
-                return Err(SyncError::Protocol(format!(
-                    "the server said that folder {container_id} was deleted, and now serves it"
-                )));
-            }
-            DecodedContainerProjectionItem::Failure { failure, .. } if !failure.says_deleted() => {
-                return Err(failure.into());
-            }
-            DecodedContainerProjectionItem::Failure { deletion, .. } => {
-                return deletion.ok_or_else(|| missing_deletion_proof(container_id));
-            }
+    match results.into_iter().next() {
+        Some(DecodedContainerProjectionItem::Projection { .. }) => Err(SyncError::Protocol(
+            format!("the server said that folder {container_id} was deleted, and now serves it"),
+        )),
+        Some(DecodedContainerProjectionItem::Failure { failure, .. })
+            if !failure.says_deleted() =>
+        {
+            Err(failure.into())
         }
+        Some(DecodedContainerProjectionItem::Failure {
+            deletion: Some(proof),
+            ..
+        }) => Ok(proof),
+        _ => Err(missing_deletion_proof(container_id)),
     }
-    Err(missing_deletion_proof(container_id))
 }
 
 /// The proofs that came with an answer. Nothing has verified them.

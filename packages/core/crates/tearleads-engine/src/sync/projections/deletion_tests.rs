@@ -54,7 +54,7 @@ fn check(
 ) -> (Result<(), SyncError>, Vec<String>) {
     let mut proven = StringSet::new();
     let again = again.map(|proof| encode_deletions(&[proof]));
-    let (checked, asked) = check_unless_proven(world, &[proof], used, again, &mut proven);
+    let (checked, asked) = check_unless_proven(world, &[proof], used, again.as_ref(), &mut proven);
     let id = proof["containerId"].as_str().unwrap();
     assert_eq!(proven.contains(id), checked.is_ok());
     (checked, asked)
@@ -66,7 +66,7 @@ fn check_unless_proven(
     world: &mut World,
     proofs: &[&Value],
     used: UsedHeldCitations,
-    again: Option<HttpResponse>,
+    again: Option<&HttpResponse>,
     proven: &mut StringSet,
 ) -> (Result<(), SyncError>, Vec<String>) {
     let id_of = |proof: &Value| proof["containerId"].as_str().unwrap().to_owned();
@@ -83,7 +83,7 @@ fn check_unless_proven(
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         assert_eq!(body["includeDeletionProofs"], true, "{body}");
         assert_eq!(body["containerIds"], json!([last]), "{body}");
-        again.clone().expect("a proof that nobody asked for")
+        again.expect("a proof that nobody asked for").clone()
     });
     let checked = FolderDeletions::new(proofs.collect(), used).prove(
         &mut world.db,
@@ -340,9 +340,10 @@ fn refuses_again(answer: impl FnOnce(&World, &Value) -> HttpResponse) -> SyncErr
     let mut damaged = genuine.clone();
     forge_signature(&mut damaged["path"][0]["event"]["event"]);
     let held = used(genuine["path"][0]["manifestHash"].as_str().unwrap());
-    let again = Some(answer(&world, &genuine));
+    let again = answer(&world, &genuine);
     let mut proven = StringSet::new();
-    let (checked, _) = check_unless_proven(&mut world, &[&damaged], held, again, &mut proven);
+    let (checked, _) =
+        check_unless_proven(&mut world, &[&damaged], held, Some(&again), &mut proven);
     assert!(!proven.contains(SUB));
     checked.unwrap_err()
 }
@@ -405,7 +406,7 @@ fn a_proof_for_an_older_state_is_reported_also_after_a_valid_one() {
     let (mut proven, unused) = (StringSet::new(), UsedHeldCitations::default());
     let proofs = [&valid, &older];
     let (checked, asked) =
-        check_unless_proven(&mut world, &proofs, unused, Some(newer), &mut proven);
+        check_unless_proven(&mut world, &proofs, unused, Some(&newer), &mut proven);
     let _ = checked.unwrap_err();
     assert!(!asked.iter().any(|url| url.ends_with(QUERY)), "{asked:?}");
     assert!(proven.contains(OLD) && !proven.contains(SUB));
