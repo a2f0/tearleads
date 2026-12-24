@@ -11,6 +11,8 @@ export interface WasmProfileTarget {
   readonly budgetEnv: string;
   readonly triple: string;
   readonly artifact: string;
+  /** How often the build of this module builds its control flow again. */
+  readonly reloopRounds: number;
 }
 
 export interface ProfileWasmCliOptions {
@@ -37,6 +39,7 @@ export const WASM_PROFILE_TARGETS: Readonly<
     budgetEnv: "TEARLEADS_WASM_MAX_GZIP_BYTES",
     triple: "wasm32-unknown-unknown",
     artifact: "tearleads_wasm.wasm",
+    reloopRounds: 0,
   },
   engine: {
     crate: "tearleads-engine-wasm",
@@ -45,6 +48,7 @@ export const WASM_PROFILE_TARGETS: Readonly<
     budgetEnv: "TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES",
     triple: "wasm32-wasip1",
     artifact: "tearleads_engine_wasm.wasm",
+    reloopRounds: 2,
   },
 };
 
