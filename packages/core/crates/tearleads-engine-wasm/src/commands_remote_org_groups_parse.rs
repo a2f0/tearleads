@@ -63,7 +63,9 @@ pub(crate) struct GroupCommitSpec {
     pub(crate) scope: PrincipalMutationJournalScope,
     pub(crate) group_id: String,
     pub(crate) read_model_cursor: Option<String>,
-    pub(crate) organization_state_hash: String,
+    /// The state of the organization to build on. Without one, the engine reads it, and the
+    /// keys of the people as well.
+    pub(crate) organization_state_hash: Option<String>,
     pub(crate) change: RequestedGroupChange,
     pub(crate) author: SyncAuthorInputCore,
     pub(crate) caller_keys: CallerUnwrapKeys,
@@ -143,7 +145,7 @@ pub(crate) fn parse_group_commit_spec(
         scope: parse_journal_scope(params)?,
         group_id: text("groupId")?,
         read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
-        organization_state_hash: text("organizationStateHash")?,
+        organization_state_hash: opt_str(params, "organizationStateHash")?.map(str::to_owned),
         change,
         author: crate::commands_sync_creds::parse_author_input_json(params)?,
         caller_keys: parse_caller_keys(params)?,

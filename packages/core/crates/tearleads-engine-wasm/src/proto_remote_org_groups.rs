@@ -82,11 +82,10 @@ pub(crate) fn decode_group_commit(
         scope,
         group_id: require_non_empty(&commit.group_id, "groupId")?.to_owned(),
         read_model_cursor: opt_string(commit.read_model_cursor.as_deref(), "readModelCursor")?,
-        organization_state_hash: require_non_empty(
-            &commit.organization_state_hash,
+        organization_state_hash: opt_string(
+            commit.organization_state_hash.as_deref(),
             "organizationStateHash",
-        )?
-        .to_owned(),
+        )?,
         change,
         author,
         caller_keys: decode_caller_keys_proto(commit.caller_keys.as_ref()),

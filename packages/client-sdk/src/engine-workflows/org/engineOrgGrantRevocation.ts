@@ -3,11 +3,6 @@ import {
   PrincipalPolicyMutationResponseSchema,
 } from "@tearleads/validators/response";
 import type { OrganizationContainerGrant, Organizations } from "../../client";
-import {
-  PendingPrincipalMutationError,
-  PrincipalMutationOutcomeUnknownError,
-  UnreadablePrincipalMutationError,
-} from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
@@ -16,43 +11,13 @@ import {
   isPlainRecord,
   readRecordField,
 } from "../engineRemoteWorkflow";
-import { isRemoteWorkflowOutcomeAmbiguous } from "../engineRemoteWorkflowError";
 import { runEngineRemoteContainerMutation } from "./engineContainerRemoteWorkflow";
-import { commitEngineGroupChange } from "./engineOrgGroupCommit";
+import { runEngineGroupChange } from "./engineOrgGroupCommit";
 import {
   type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,
-  resolveTargetsForUsers,
 } from "./engineOrgMutationEnv";
-import {
-  loadGroupPolicyBundle,
-  loadOrgAndAdminsBundles,
-} from "./engineOrgPolicyLoading";
-
-function isStaleContainerMutationError(error: unknown): boolean {
-  if (
-    isRemoteWorkflowOutcomeAmbiguous(error) ||
-    error instanceof PendingPrincipalMutationError ||
-    error instanceof PrincipalMutationOutcomeUnknownError ||
-    error instanceof UnreadablePrincipalMutationError
-  ) {
-    return false;
-  }
-  const message =
-    error instanceof Error
-      ? error.message.toLowerCase()
-      : String(error).toLowerCase();
-  return (
-    message.includes("manifest head is stale") ||
-    message.includes("container_mutation_state_stale") ||
-    message.includes("container_manifest_already_exists") ||
-    message.includes("container_ancestor_rekeys_required") ||
-    message.includes("conflict") ||
-    message.includes("409") ||
-    message.includes("stale")
-  );
-}
 
 function parseCommittedReceipt<T>(operation: string, parse: () => T): T {
   try {
@@ -119,52 +84,36 @@ async function revokeEngineUserContainerGrant(input: {
   );
 }
 
+/** The engine reads the group, its people and folders, and signs. */
 async function revokeEngineGroupContainerGrant(input: {
   readonly containerId: string;
   readonly env: OrgMutationEnv;
   readonly groupId: string;
 }): ReturnType<Organizations["revokeGrant"]> {
   const { containerId, env, groupId } = input;
-  const maxAttempts = 4;
-  let orgContext = await loadOrgAndAdminsBundles(env);
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    if (attempt > 0) {
-      env.targetCache.clear();
-      orgContext = await loadOrgAndAdminsBundles(env);
-    }
-    const groupBundle = await loadGroupPolicyBundle(env, orgContext, groupId);
-    await resolveTargetsForUsers(
-      env,
-      [
-        ...groupBundle.currentProjection,
-        ...orgContext.adminsBundle.currentProjection,
-      ].map((m) => m.userId),
-    );
-    let committed: Awaited<ReturnType<typeof commitEngineGroupChange>>;
-    try {
-      committed = await commitEngineGroupChange({
-        change: { containerId, operation: "revokeGrant" },
-        env,
-        failureMessage: "Container grant revocation failed",
-        groupId,
-        loadedGroupIds: [groupId, orgContext.descriptor.adminGroupId],
-        orgContext,
-        rewritesContainers: true,
-      });
-    } catch (error) {
-      if (attempt + 1 < maxAttempts && isStaleContainerMutationError(error)) {
-        continue;
-      }
-      throw error;
-    }
-    await reconcileAfterGrantRevocation(env, committed.readModelApplied);
-    return parseCommittedReceipt("revokeGrant", () =>
-      PrincipalPolicyMutationResponseSchema.parse(
-        readRecordField(committed.response, "groupPolicy"),
-      ),
-    );
-  }
-  throw new Error("Group container grant revocation exceeded retry attempts");
+  await installMissingSyncCredentials(env.client, env.credentials);
+  const committed = await runEngineGroupChange(
+    env.client,
+    {
+      author: env.credentials.author,
+      containerId,
+      groupId,
+      operation: "revokeGrant",
+      ...(env.readModelCursor ? { readModelCursor: env.readModelCursor } : {}),
+      scope: env.journalScope,
+    },
+    "Container grant revocation failed",
+  );
+  await reconcileAfterGrantRevocation(
+    env,
+    committed?.readModelApplied === true,
+  );
+  if (!committed) return null;
+  return parseCommittedReceipt("revokeGrant", () =>
+    PrincipalPolicyMutationResponseSchema.parse(
+      readRecordField(committed.response, "groupPolicy"),
+    ),
+  );
 }
 
 export async function revokeEngineOrganizationGrant(input: {

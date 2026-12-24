@@ -105,7 +105,7 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
     let person = ports.newest_key_of(user_id, now_iso)?;
     let (answer, mut slices) =
         ports.change_current_folder(container_id, now_iso, |ports, folder| {
-            if access_by_name(folder, user_id) == Some(access_level) {
+            if access_by_name(folder, "user", user_id) == Some(access_level) {
                 return Ok(already_so());
             }
             let user = ports.exec.user_targets().get(user_id).cloned();
