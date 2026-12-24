@@ -34,75 +34,73 @@ fn waiting_create(id: &str, kind: &str, folder: &str) -> String {
     )
 }
 
-/// With a rule for conflicts, a row can keep what a restore changes, and nothing fails.
+/// Restores a file that has these `rows`, and defines `column` of `table` with `rule` as well.
+/// Returns what `read` finds as "it" afterwards.
+fn restored(
+    rows: &[&str],
+    (table, column, rule): (&str, &str, &str),
+    files: &[&str],
+    read: &str,
+) -> Vec<String> {
+    let dir = TempTestDir::new(&format!("backup-own-{table}"));
+    let mut elsewhere = open_device(&dir, "elsewhere.db");
+    run(&mut elsewhere, rows);
+    let mut file = PreparedFile::of(&mut elsewhere);
+    file.redefine(table, column, &format!("{column} {rule}"));
+    let mut device = open_device(&dir, "device.db");
+    let _ = file.restore_with_files(&mut device, files).unwrap();
+    texts(&mut device, read)
+}
+
+/// With this rule a row can keep what a restore changes, and nothing fails.
+const KEEP_THE_ROW: &str = "UNIQUE ON CONFLICT IGNORE";
+
 #[test]
 fn a_file_cannot_keep_a_waiting_folder_from_being_marked() {
-    let dir = TempTestDir::new("backup-own-intents");
-    let mut elsewhere = open_device(&dir, "elsewhere.db");
-    run(
-        &mut elsewhere,
-        &[
-            &waiting_create("decoy", RESTORED_CREATE_TYPE, "other"),
-            &waiting_create("claimed", "container.create", "private"),
-        ],
+    let waiting = [
+        waiting_create("decoy", RESTORED_CREATE_TYPE, "other"),
+        waiting_create("claimed", "container.create", "private"),
+    ];
+    let kinds = restored(
+        &waiting.each_ref().map(String::as_str),
+        (
+            "local_intents",
+            r#""intent_type" TEXT NOT NULL"#,
+            KEEP_THE_ROW,
+        ),
+        &[],
+        "SELECT intent_type AS it FROM local_intents ORDER BY id",
     );
-    let mut file = PreparedFile::of(&mut elsewhere);
-    file.redefine(
-        "local_intents",
-        r#""intent_type" TEXT NOT NULL"#,
-        r#""intent_type" TEXT NOT NULL UNIQUE ON CONFLICT IGNORE"#,
-    );
-    let mut device = open_device(&dir, "device.db");
-    file.restore_onto(&mut device).unwrap();
-    let kinds = "SELECT intent_type AS it FROM local_intents ORDER BY id";
-    let marked = [RESTORED_CREATE_TYPE, RESTORED_CREATE_TYPE];
-    assert_eq!(texts(&mut device, kinds), marked);
+    assert_eq!(kinds, [RESTORED_CREATE_TYPE, RESTORED_CREATE_TYPE]);
 }
 
 #[test]
 fn a_file_cannot_keep_a_new_note_from_being_marked() {
-    let dir = TempTestDir::new("backup-own-documents");
-    let mut elsewhere = open_device(&dir, "elsewhere.db");
-    run(
-        &mut elsewhere,
+    let marked = r#""restored_from_backup" INTEGER NOT NULL DEFAULT 0"#;
+    let marks = restored(
         &[
             "UPDATE documents SET document_id=NULL,restored_from_backup=0",
             "INSERT INTO documents(app_kind,local_id,restored_from_backup,updated_at) VALUES ('container-metadata','decoy',1,'now')",
         ],
+        ("documents", marked, KEEP_THE_ROW),
+        &[],
+        "SELECT ''||restored_from_backup AS it FROM documents WHERE local_id='note'",
     );
-    let mut file = PreparedFile::of(&mut elsewhere);
-    file.redefine(
-        "documents",
-        r#""restored_from_backup" INTEGER NOT NULL DEFAULT 0"#,
-        r#""restored_from_backup" INTEGER NOT NULL DEFAULT 0 UNIQUE ON CONFLICT IGNORE"#,
-    );
-    let mut device = open_device(&dir, "device.db");
-    file.restore_onto(&mut device).unwrap();
-    let marks = "SELECT ''||restored_from_backup AS it FROM documents WHERE local_id='note'";
-    assert_eq!(texts(&mut device, marks), ["1"]);
+    assert_eq!(marks, ["1"]);
 }
 
 /// A key that differs only in its case would vouch for a file that is not in the backup.
 #[test]
 fn a_file_cannot_have_two_keys_count_as_one() {
-    let dir = TempTestDir::new("backup-own-keys");
-    let mut elsewhere = open_device(&dir, "elsewhere.db");
-    run(
-        &mut elsewhere,
-        &[
-            "INSERT INTO document_pending_attachments(local_id,slot_id,name,storage_key,byte_length,content_sha256,created_at) VALUES ('note','slot','a.txt','own',1,'sha','now')",
-        ],
+    let slot = "INSERT INTO document_pending_attachments(local_id,slot_id,name,storage_key,byte_length,content_sha256,created_at) VALUES ('note','slot','a.txt','own',1,'sha','now')";
+    let key = r#""storage_key" TEXT NOT NULL"#;
+    let waiting = restored(
+        &[slot],
+        ("document_pending_attachments", key, "COLLATE NOCASE"),
+        &["OWN"],
+        "SELECT slot_id AS it FROM document_pending_attachments",
     );
-    let mut file = PreparedFile::of(&mut elsewhere);
-    file.redefine(
-        "document_pending_attachments",
-        r#""storage_key" TEXT NOT NULL"#,
-        r#""storage_key" TEXT NOT NULL COLLATE NOCASE"#,
-    );
-    let mut device = open_device(&dir, "device.db");
-    let _ = file.restore_with_files(&mut device, &["OWN"]).unwrap();
-    let waiting = "SELECT slot_id AS it FROM document_pending_attachments";
-    assert!(texts(&mut device, waiting).is_empty());
+    assert!(waiting.is_empty(), "{waiting:?}");
 }
 
 #[test]
