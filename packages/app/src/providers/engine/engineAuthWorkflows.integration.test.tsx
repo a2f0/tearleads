@@ -255,7 +255,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
             sensitiveData: { token: "paired-jwt" },
           };
         case "recoverWithSeedPhrase":
-          expectedRoots.push(input.expectedRootFingerprint);
+          expectedRoots.push(readRecordField(input, "expectedRootFingerprint"));
           return {
             data: {
               deviceId: "dev-rec",
