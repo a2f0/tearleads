@@ -2,6 +2,10 @@
 //! where others can read it. That must hold as well when the first of the two moves fails.
 
 use super::*;
+use crate::sync_failed_tries::FailedTries;
+
+#[path = "tests_any_moves.rs"]
+mod any_moves;
 
 #[test]
 fn a_folder_is_not_moved_on_before_what_was_taken_out_of_it_has_left() {
@@ -59,6 +63,12 @@ fn nor_while_the_new_folder_for_what_leaves_it_cannot_be_created() {
 /// The oldest move waits for the last one, and what fails lies between them.
 #[test]
 fn nor_by_an_older_move_that_waited_for_a_later_one() {
+    for is_forgotten in [false, true] {
+        an_older_move_waits_for_what_failed(is_forgotten);
+    }
+}
+
+fn an_older_move_waits_for_what_failed(is_forgotten: bool) {
     let mut device = Device::new();
     device.put_folder_into_outer();
     let (host, state) = (&device.host, &mut device.state);
@@ -68,9 +78,51 @@ fn nor_by_an_older_move_that_waited_for_a_later_one() {
     device.move_folder_to(CTR_ID, ARCHIVE);
     device.move_folder_to(INNER, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
+    let mut storage = HostStoragePort::new(&device.host);
+    let next = device.next_change().unwrap();
+    assert_eq!((next.1.as_str(), next.2.as_str()), (INNER, ARCHIVE));
+    assert!(delete_local_intent_by_lane_subject(&mut storage, next.0, INNER).unwrap());
+    if is_forgotten {
+        // As after a restart.
+        device.state.sync.as_mut().unwrap().failed_tries = FailedTries::default();
+    }
     let order = device.changes_in_order();
-    let expected = [(INNER, ARCHIVE), (CTR_ID, ARCHIVE), (OUTER, INNER)];
-    assert_eq!(order, pairs(&expected));
+    assert_eq!(order, pairs(&[(CTR_ID, ARCHIVE), (OUTER, INNER)]));
+}
+
+/// It ends only when the user takes it back, which may never happen.
+#[test]
+fn a_refused_move_and_what_waits_for_it_keep_no_folder_back() {
+    for waits_for_refused in [false, true] {
+        let mut device = Device::new();
+        device.put_folder_into_outer();
+        let (host, state) = (&device.host, &mut device.state);
+        upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
+        let _ = device.sync();
+        device.refusal = 409;
+        let refused = if waits_for_refused { INNER } else { CTR_ID };
+        device.move_folder_to(refused, ARCHIVE);
+        assert_eq!(device.sync(), ["move"]);
+        if waits_for_refused {
+            device.move_folder_to(CTR_ID, INNER);
+        }
+        device.move_folder_to(OUTER, ARCHIVE);
+        assert_eq!(device.next_change().unwrap().1, OUTER);
+    }
+}
+
+/// It may have gone through already, and then more people read the folder until it is back.
+#[test]
+fn a_move_that_the_user_takes_back_is_not_kept_back() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let _ = device.sync();
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_eq!(device.sync(), ["move"]);
+    device.move_folder_to(OUTER, ARCHIVE);
+    assert_eq!(device.next_change().unwrap().1, CTR_ID);
+    device.cancel_move_of(OUTER);
+    assert_eq!(device.next_change().unwrap().1, OUTER);
 }
 
 const IN_OUTER: &str = "20000000-0000-4000-8000-00000000007a";

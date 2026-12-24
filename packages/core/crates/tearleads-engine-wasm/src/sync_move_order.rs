@@ -1,17 +1,19 @@
 //! Which folder move goes out next.
 //!
 //! Somebody can take a folder out of another one and then have that one moved to where more
-//! people read. Sent the other way round, these people would get both. The order in which
-//! the moves were made prevents it, but a change that failed lets others go first. So a
-//! folder is kept back while something that has to leave it is stuck: its own move failed,
-//! or it waits for another change that did, directly or through others.
+//! people read. Sent the other way round, these people would get both. So a folder is kept
+//! back while the server still has something in it that this device has moved out of it.
 //!
-//! That is worked out from all moves before one is chosen. Where they are in the queue says
-//! nothing about it: an older move can wait for a later one, and go once that went.
+//! This follows from what is stored, and from neither the order in which the moves were made
+//! nor what failed before. A failure lets other moves go first, an older move can wait for a
+//! later one, and a restart forgets what failed.
 //!
-//! What waits for another reason keeps nothing back. Two folders that exchange what is in
-//! them, and are then both moved, would wait for each other for good. A move that failed is
-//! never kept back itself, so that there is always one to try.
+//! Two things keep nothing back:
+//! - A move that does not go out by itself, because it was refused, or waits for one that was,
+//!   or for a payment. It could keep the folder back for good.
+//! - Moves that wait for each other in a circle, such as those of two folders that exchange
+//!   what is in them and are then both moved. The first that can go out opens the circle, and
+//!   is the same one after a failure.
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::get_container;
@@ -21,10 +23,10 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::{
-    folder_and_above, folder_and_above_on_server, move_waits_for_target,
+    folder_and_above, folders_with_leavers, move_waits_for_target,
 };
 use tearleads_core::canonical::StringSet;
-use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, is_cancelled};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngine;
 
@@ -67,75 +69,109 @@ fn has_to_wait<S: StoragePort + ?Sized>(
     {
         return Ok(true);
     }
-    Ok(!tearleads_engine::editing::is_cancelled(intent)
+    Ok(!is_cancelled(intent)
         && (has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id, "")?
             || move_waits_for_target(storage, &intent.subject_id, &intent.target_container_id)?
             || get_container(storage, &intent.target_container_id)?
                 .is_some_and(|dst| dst.server_created_at.is_none())))
 }
 
-/// Folders whose creation or move is stuck.
-struct StuckFolders {
-    ids: StringSet,
-    /// What the server may still have the moved ones among them in.
-    left: StringSet,
+/// A move, as far as the order needs it. The others are named by the folder that they move.
+struct QueuedMove<'a> {
+    folder: &'a str,
+    /// It cannot go out now.
+    waits: bool,
+    /// It goes out by itself, if what it needs does.
+    goes_by_itself: bool,
+    /// The moves that its new place waits for.
+    needs: Vec<&'a str>,
+    /// The moves that take something out of its folder.
+    leavers: Vec<&'a str>,
 }
 
-impl StuckFolders {
-    fn add_moved<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        folder: &str,
-    ) -> Result<(), SyncError> {
-        self.left
-            .extend(folder_and_above_on_server(storage, folder)?);
-        let _ = self.ids.insert(folder.to_owned());
-        Ok(())
+/// The folders whose move is kept back.
+fn keep_back(queue: &[QueuedMove<'_>]) -> StringSet {
+    let mut never = StringSet::new();
+    while let Some(queued) = queue.iter().find(|queued| {
+        let mut needs = queued.needs.iter();
+        !never.contains(queued.folder)
+            && (!queued.goes_by_itself || needs.any(|other| never.contains(other)))
+    }) {
+        let _ = never.insert(queued.folder.to_owned());
+    }
+    let mut kept_back = StringSet::new();
+    for queued in queue {
+        if queued.leavers.iter().any(|other| !never.contains(other)) {
+            let _ = kept_back.insert(queued.folder.to_owned());
+        }
     }
 
-    /// Whether a move of `folder` that needs `above` to be settled is stuck as well.
-    fn hold(&self, folder: &str, above: &StringSet) -> bool {
-        self.left.contains(folder) || above.iter().any(|id| self.ids.contains(id))
+    // Nothing waits for what never goes.
+    let mut gone = never.clone();
+    loop {
+        while let Some(queued) = queue.iter().find(|queued| {
+            let mut before = queued.needs.iter().chain(&queued.leavers);
+            !gone.contains(queued.folder) && before.all(|other| gone.contains(other))
+        }) {
+            let _ = gone.insert(queued.folder.to_owned());
+        }
+        // The rest waits in a circle, or for one.
+        let mut rest = queue.iter().filter(|queued| !gone.contains(queued.folder));
+        let Some(first) = rest.find(|queued| !queued.waits) else {
+            return kept_back;
+        };
+        let mut leavers = first.leavers.iter();
+        if !leavers.any(|other| gone.contains(other) && !never.contains(other)) {
+            let _ = kept_back.remove(first.folder);
+        }
+        let _ = gone.insert(first.folder.to_owned());
     }
 }
 
-/// The folders among `moves` that are kept back.
 fn find_kept_back<S: StoragePort + ?Sized>(
     runtime: &WasmSyncRuntime,
     storage: &mut S,
     moves: &[LocalIntentRecord],
     later: &RefusedBefore,
 ) -> Result<StringSet, SyncError> {
-    let mut kept_back = StringSet::new();
-    let failed = |intent: &LocalIntentRecord| runtime.is_tried_again(intent, later.now_ms);
-    if later.failed_subjects.is_empty() && !moves.iter().any(failed) {
-        return Ok(kept_back);
+    if moves.len() < 2 {
+        return Ok(StringSet::new());
     }
-    let mut stuck = StuckFolders {
-        ids: later.failed_subjects.clone(),
-        left: StringSet::new(),
-    };
-    let mut others = Vec::new();
+    let with_leavers = folders_with_leavers(storage)?;
+    if with_leavers.is_empty() {
+        return Ok(StringSet::new());
+    }
+    let mut queue = Vec::with_capacity(moves.len());
     for intent in moves {
         let folder = intent.subject_id.as_str();
-        if has_to_wait(&runtime.engine, storage, intent)? {
+        let others = moves.iter().map(|other| other.subject_id.as_str());
+        let others = others.filter(|other| *other != folder);
+        let waits = has_to_wait(&runtime.engine, storage, intent)?;
+        let mut needs = Vec::new();
+        let mut waits_for_creation = false;
+        if waits {
             let above = folder_and_above(storage, &intent.target_container_id)?;
-            others.push((folder, above));
-        } else if failed(intent) {
-            stuck.add_moved(storage, folder)?;
-        } else {
-            others.push((folder, StringSet::new()));
+            needs.extend(others.clone().filter(|other| above.contains(other)));
+            waits_for_creation = above.iter().any(|id| later.failed_subjects.contains(id));
         }
+        let mut leavers = Vec::new();
+        // What is taken back goes to where it was.
+        if !is_cancelled(intent) {
+            leavers.extend(others.filter(|other| {
+                let mut pairs = with_leavers.iter();
+                pairs.any(|(left, leaver)| left == folder && leaver == other)
+            }));
+        }
+        queue.push(QueuedMove {
+            folder,
+            waits,
+            goes_by_itself: !runtime.was_refused(intent)
+                && (!waits || waits_for_creation || !needs.is_empty()),
+            needs,
+            leavers,
+        });
     }
-    while let Some(at) = {
-        let mut rest = others.iter();
-        rest.position(|(folder, above)| stuck.hold(folder, above))
-    } {
-        let (folder, _) = others.swap_remove(at);
-        stuck.add_moved(storage, folder)?;
-        let _ = kept_back.insert(folder.to_owned());
-    }
-    Ok(kept_back)
+    Ok(keep_back(&queue))
 }
 
 pub(crate) fn select_move_intent<S: StoragePort + ?Sized>(

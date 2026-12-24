@@ -290,47 +290,63 @@ pub fn folder_and_above<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<StringSet, RepoError> {
-    walk_up(storage, container_id, "c.parent_id")
+    let sql = r#"WITH RECURSIVE above(id) AS (
+                   SELECT ?1
+                   UNION
+                   SELECT c.parent_id FROM "containers" c JOIN above a ON c.id = a.id
+                 )
+                 SELECT id FROM above WHERE id IS NOT NULL"#;
+    let found = exec_sql(storage, sql, vec![SqlValue::Text(container_id.to_owned())])?;
+    let rows = found.rows.iter();
+    rows.map(|row| req_text(row, "containers", "id")).collect()
 }
 
-/// The folder and every one that the server may have it in. A folder whose move is not
-/// settled counts where it was taken from.
+/// Folders with a move that is not settled, each with one that has to leave it: the server
+/// still has that one in it, or below it, and this device does not.
+///
+/// A folder that leaves inside another one that is moved is not named. It is gone from the
+/// outer folder as soon as the other one is. A cancelled move may have gone through, so that
+/// its target counts as well.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
-pub fn folder_and_above_on_server<S: StoragePort + ?Sized>(
+pub fn folders_with_leavers<S: StoragePort + ?Sized>(
     storage: &mut S,
-    container_id: &str,
-) -> Result<StringSet, RepoError> {
-    let taken_from = "COALESCE(NULLIF(m.source_container_id, ''), c.parent_id)";
-    walk_up(storage, container_id, taken_from)
-}
-
-/// `parent` says where the folder `c` is, whose unsettled move is `m`. A cancelled move may
-/// have gone through, so that its target counts as well.
-fn walk_up<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-    parent: &str,
-) -> Result<StringSet, RepoError> {
+) -> Result<Vec<(String, String)>, RepoError> {
     let sql = format!(
-        r#"WITH RECURSIVE above(id) AS (
-             SELECT ?1
+        r#"WITH RECURSIVE moves AS (
+             SELECT subject_id AS id, NULLIF(source_container_id, '') AS source,
+                    CASE WHEN hold_kind = '{CANCELLED_HOLD_KIND}'
+                         THEN target_container_id END AS cancelled
+             FROM "local_intents" WHERE lane = 'container.move' AND sync_status <> 'synced'
+           ), here(moved, id) AS (
+             SELECT id, id FROM moves
              UNION
-             SELECT {parent} FROM "containers" c JOIN above a ON c.id = a.id
-             LEFT JOIN "local_intents" m ON m.subject_id = c.id
-               AND m.lane = 'container.move' AND m.sync_status <> 'synced'
+             SELECT h.moved, c.parent_id FROM here h JOIN "containers" c ON c.id = h.id
+           ), there(moved, id) AS (
+             SELECT id, id FROM moves
              UNION
-             SELECT m.target_container_id FROM "local_intents" m
-             JOIN above a ON m.subject_id = a.id
-             WHERE m.lane = 'container.move' AND m.sync_status <> 'synced'
-               AND m.hold_kind = '{CANCELLED_HOLD_KIND}'
+             SELECT t.moved, p.parent FROM there t
+             JOIN (
+               SELECT c.id, COALESCE(m.source, c.parent_id) AS parent
+               FROM "containers" c LEFT JOIN moves m ON m.id = c.id
+               UNION ALL
+               SELECT id, cancelled FROM moves WHERE cancelled IS NOT NULL
+             ) p ON p.id = t.id
+             WHERE t.id = t.moved OR t.id NOT IN (SELECT id FROM moves)
+                OR NOT EXISTS (SELECT 1 FROM here h WHERE h.moved = t.moved AND h.id = t.id)
            )
-           SELECT id FROM above WHERE id IS NOT NULL"#
+           SELECT id, moved FROM there t
+           WHERE id <> moved AND id IN (SELECT id FROM moves)
+             AND NOT EXISTS (SELECT 1 FROM here h WHERE h.moved = t.moved AND h.id = t.id)"#
     );
-    let found = exec_sql(storage, &sql, vec![SqlValue::Text(container_id.to_owned())])?;
+    let found = exec_sql(storage, &sql, Vec::new())?;
     let rows = found.rows.iter();
-    rows.map(|row| req_text(row, "containers", "id")).collect()
+    rows.map(|row| {
+        let text = |column| req_text(row, "local_intents", column);
+        Ok((text("id")?, text("moved")?))
+    })
+    .collect()
 }
 
 /// An active `document.link` holds nothing, whether it waits or was refused. It only gives

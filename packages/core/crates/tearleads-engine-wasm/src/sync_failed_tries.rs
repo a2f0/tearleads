@@ -57,7 +57,7 @@ impl FailedTries {
         self.0.get(&note_key(local_id))
     }
 
-    fn note(&mut self, work: &ReplayWorkItem, failed_at_ms: u64, err: &SyncError) {
+    pub(crate) fn note(&mut self, work: &ReplayWorkItem, failed_at_ms: u64, err: &SyncError) {
         if let Some(key) = key_of(work) {
             let message = err.to_string();
             let _ = self.0.insert(

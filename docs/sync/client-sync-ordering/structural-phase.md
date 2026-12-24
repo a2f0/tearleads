@@ -78,15 +78,17 @@ only. The write queue shows the error and the time of the last try, and the
 change stays "Queued", because nothing was refused.
 
 One thing does depend on the order. Somebody can take a folder out of another
-one and then move that one to where more people read. Sent the other way round,
-these people would get both. So a folder is not moved while something still has
-to leave it, or a folder below it, on the server, and is stuck: its own move
-failed, or waits for a folder whose creation or move is stuck. Where the moves
-are in the queue does not matter for this, since an older one can wait for a
-later one. A move that waits for another reason holds nothing back. Two folders
-that exchange what is in them, and are then both moved, would wait for each
-other for good. A refused move holds nothing back either, since every change
-that was not refused goes before it ([row 38](../edge-cases/scenarios.md)).
+one and then have that one moved to where more people read. Sent the other way
+round, these people would get both. So a folder is not moved while the server
+still has something in it, or below it, that this device has moved out. This
+follows from the stored moves, and from neither their order nor what failed
+before (`sync_move_order.rs`).
+
+Two things keep no folder back. One is a move that does not go out by itself:
+it was refused ([row 38](../edge-cases/scenarios.md)), or it waits for one that
+was, or for a payment. The other is a circle: two folders that exchange what is
+in them, and are then both moved, wait for each other. The first of them that
+can go out opens it, and what it still has in it goes along.
 
 Remote container hydration is read/discovery work, not a sync lane. It can prime
 local state and schedule the structural lane, but must not write document
