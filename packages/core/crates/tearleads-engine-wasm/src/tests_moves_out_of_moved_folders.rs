@@ -8,6 +8,8 @@ use tearleads_client::repos::intents::LocalIntentRecord;
 
 #[path = "tests_any_moves.rs"]
 mod any_moves;
+#[path = "tests_notes_out_of_moved_folders.rs"]
+mod notes;
 
 #[test]
 fn a_folder_is_not_moved_on_before_what_was_taken_out_of_it_has_left() {
@@ -126,6 +128,46 @@ fn nor_does_a_move_that_waits_for_one_among_others() {
     }
 }
 
+/// A folder that only the user can move on has the same effect if it is the new place itself,
+/// or if it lies above it, and whatever else is waited for.
+#[test]
+fn nor_does_one_whose_new_place_the_user_has_to_confirm() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let (host, state) = (&device.host, &mut device.state);
+    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
+    let _ = device.sync();
+    let new = device.create_folder_in(ROOT_ID);
+    assert_eq!(device.sync(), ["create folder"]);
+    device.move_folder_to(CTR_ID, &new);
+    device.move_folder_to(OUTER, ARCHIVE);
+    assert_eq!(device.next_change().unwrap().1, new);
+    device.hold_place_of(CTR_ID);
+    assert_eq!(device.next_change().unwrap().1, OUTER);
+
+    device.move_folder_to(INNER, &new);
+    device.hold_place_of(INNER);
+    device.move_folder_to(CTR_ID, INNER);
+    assert_eq!(device.next_change().unwrap().1, OUTER);
+}
+
+#[test]
+fn nor_does_one_into_a_new_folder_that_was_refused() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let (host, state) = (&device.host, &mut device.state);
+    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
+    let _ = device.sync();
+    device.move_folder_to(INNER, ARCHIVE);
+    assert_eq!(device.sync(), ["move"]);
+    let new = device.create_folder_in(INNER);
+    let refuse = r#"UPDATE "local_intents" SET sync_status = 'denied' WHERE subject_id = ?1"#;
+    exec_sql(&device.host, refuse, vec![SqlValue::Text(new.clone())]);
+    device.move_folder_to(CTR_ID, &new);
+    device.move_folder_to(OUTER, ARCHIVE);
+    assert_eq!(device.next_change().unwrap().1, OUTER);
+}
+
 #[test]
 fn a_move_that_is_tried_again_after_a_pause_keeps_its_old_folder_back() {
     let mut device = Device::new();
@@ -193,6 +235,14 @@ impl Device {
             next,
             SelectedIntent::RetryCooldown { .. } | SelectedIntent::WaitParentListing { .. }
         )
+    }
+
+    /// The user has to confirm the new place of the folder.
+    fn hold_place_of(&self, folder: &str) {
+        let sql = r#"INSERT OR REPLACE INTO "document_typed_places"
+                       (app_kind, local_id, container_id, path, held_path)
+                     VALUES ('container-metadata', ?1, ?1, 'here', 'elsewhere')"#;
+        exec_sql(&self.host, sql, vec![SqlValue::Text(folder.to_owned())]);
     }
 
     /// The server refuses the change for now, so that it is tried again after a while.
