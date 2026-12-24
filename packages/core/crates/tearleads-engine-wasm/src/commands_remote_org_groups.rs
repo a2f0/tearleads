@@ -293,7 +293,9 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             Settled::Answered(answer) => return Ok(answer),
             // The page asks again only if nothing was tried yet. Each run counts its conflicts
             // from zero, so the change could start over without end.
-            Settled::Unfinished => return failed.unwrap_or_else(|| Ok(ask_again())),
+            Settled::Unfinished | Settled::Refused => {
+                return failed.unwrap_or_else(|| Ok(ask_again()));
+            }
         }
         let on = basis.state_hash()?;
         let (err, report) =
