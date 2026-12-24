@@ -12,6 +12,8 @@ use tearleads_proto::engine::v1::{
 use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::tests_remote_org_identities::live_actor;
+use crate::tests_remote_org_mutations::gen_keys;
 use crate::tests_root_membership::step_until_parent_lanes_request;
 use crate::tests_sync_credentials_device::run_sql;
 use crate::tests_wave8b_runtime::seed_doc_row;
@@ -153,6 +155,8 @@ fn sends_files_of(app: &ProtoHarness, document_id: &str) -> bool {
 #[test]
 fn a_file_that_waits_in_the_backup_is_sent_after_a_restore() {
     let mut app = signed_in();
+    let keys = live_actor(&gen_keys(0x81), ORG_ID).credentials_json("seed");
+    let _ = call_ok(&app.host, &mut app.state, "syncInstallCredentials", &keys);
     let _ = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
     seed_doc_row(&app.host, "note-1", "doc-1", "vv-1");
     let waiting = r#"INSERT INTO "document_pending_attachments"
