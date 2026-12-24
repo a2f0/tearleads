@@ -17,10 +17,6 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
-use tearleads_engine::sync::projections_wire::{
-    DecodedDocumentProjectionItem, HeldProjectionCitations,
-    decode_document_writer_projections_batch,
-};
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::{PrimaryDocCacheLookup, WasmEngineState};
@@ -32,9 +28,12 @@ use crate::tests_mutations::ROOT_ID;
 use crate::tests_remote_purge_fixtures::build_trash_purge_projections;
 use crate::tests_remote_purge_placement::serving;
 
+#[path = "tests_remote_purge_accepted.rs"]
+mod accepted;
 #[path = "tests_remote_purge_folders.rs"]
 pub(crate) mod folders;
 
+use accepted::{read_served, served_after_unlink};
 use folders::SignedFolders;
 
 fn decode_send_http_body(status: &Value) -> Value {
@@ -87,18 +86,7 @@ fn other_in<'a>(mock: &PurgeMock<'a>, text: &str) -> Option<(&'a str, &'a Value)
 /// The API's proof that it has purged `document_id`, whose signed state `proj` answers
 /// for, as `request` asked.
 pub(crate) fn purge_proof(proj: &Value, document_id: &str, request: &Value) -> Value {
-    let batch = decode_document_writer_projections_batch(
-        proj,
-        &[document_id.to_owned()],
-        &HeldProjectionCitations::default(),
-    )
-    .unwrap();
-    let DecodedDocumentProjectionItem::Projection {
-        projection: dec, ..
-    } = &batch.results[0]
-    else {
-        panic!("missing decoded projection");
-    };
+    let dec = read_served(proj, document_id);
     let folder = &request["body"]["containerId"];
     let paths = dec["authorizingContainerPaths"].as_array().unwrap();
     let leads_there = |path: &&Value| {
@@ -121,6 +109,8 @@ pub(crate) fn drive_purge_tape(
     mock: &PurgeMock<'_>,
 ) -> (Value, Vec<String>) {
     let mut mutating_order = Vec::new();
+    // An unlink that the server accepts changes what it answers from then on.
+    let mut shared_proj = mock.shared_proj.clone();
     for _ in 0..80 {
         if !cur["lastWorkflowResult"].is_null() {
             break;
@@ -136,7 +126,7 @@ pub(crate) fn drive_purge_tape(
             let proj = if let Some((_, other)) = other_in(mock, &body.to_string()) {
                 other
             } else if body.to_string().contains(mock.doc_shared) {
-                mock.shared_proj
+                &shared_proj
             } else {
                 mock.only_proj
             };
@@ -154,6 +144,10 @@ pub(crate) fn drive_purge_tape(
         } else if method == "POST" && url.contains("/unlink") {
             mutating_order.push(format!("UNLINK:{url}"));
             let refused = mock.forbidden_contains.is_some_and(|s| url.contains(s));
+            if !refused && url.contains(mock.doc_shared) {
+                let request = decode_send_http_body(&cur);
+                shared_proj = served_after_unlink(&shared_proj, mock.doc_shared, &request);
+            }
             let status = if refused { 403 } else { 200 };
             cur = deliver_http_json(host, state, req_id, status, &json!({ "ok": !refused }));
         } else if method == "POST" && url.contains("/purge") {

@@ -49,7 +49,7 @@ pub(crate) fn nothing_listed(body: &Value) -> Value {
 
 /// `own`, a note as the device keeps it, in the form in which a server answers for it:
 /// each signed state is listed once, and named by its hash everywhere else.
-fn served_note(own: &Value) -> Value {
+pub(crate) fn served_note(own: &Value) -> Value {
     fn cite(part: &Value, bundles: &mut serde_json::Map<String, Value>) -> Value {
         if let (Some(hash), Some(_)) = (part["manifestHash"].as_str(), part.get("state")) {
             let served = to_served_access_manifest_bundle(part).unwrap();
@@ -72,7 +72,7 @@ fn served_note(own: &Value) -> Value {
     json!({
         "bundles": bundles, "omittedBundles": [],
         "policyEvidenceByOrganization": { ORG_ID: { "organizationPayloads": [] } },
-        "results": [{ "documentId": DOC_ID, "projection": projection }],
+        "results": [{ "documentId": own["documentId"], "projection": projection }],
     })
 }
 
