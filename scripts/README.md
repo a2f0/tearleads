@@ -46,7 +46,8 @@ mobile or desktop releases run. Read the
 for prerequisites, private timing records, the retained failure lock, and manual
 recovery. Its code and fixture tests live together in
 [`deploy/softReset/`](deploy/softReset/); `bun run test:soft-reset` runs those
-isolated provider fixtures and is also part of `check:fast`.
+isolated provider fixtures and is also part of `check:fast`. In CI, `Build and
+test` runs them instead of `Lint`.
 
 For website-only deployments, run
 [`./scripts/deploy/deployStagingWebsite.sh`](deploy/deployStagingWebsite.sh) or

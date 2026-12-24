@@ -29,8 +29,8 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@tearleads/openapi-types": "workspace:*",
     "@types/bun": "catalog:",
-    "ajv": "catalog:",
-    "openapi-typescript": "catalog:"
+    "ajv": "catalog:"
   }
 }

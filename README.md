@@ -47,7 +47,7 @@ instead of a fresh hook install. The API keeps its data in memory by default;
 | [`packages/api`](packages/api/README.md), [`packages/api-shared`](packages/api-shared/README.md), [`packages/api-client`](packages/api-client/README.md) | HTTP API, its persistence layer, and the typed API client |
 | [`packages/api-cli`](packages/api-cli/README.md) | API migration and operations CLI |
 | [`packages/ui`](packages/ui/README.md) | Product-neutral UI shared by the website and app |
-| [`packages/crypto`](packages/crypto/README.md), [`packages/encoding`](packages/encoding/README.md), [`packages/validators`](packages/validators/README.md) | Cryptography, encoding, and validation support |
+| [`packages/crypto`](packages/crypto/README.md), [`packages/encoding`](packages/encoding/README.md), [`packages/validators`](packages/validators/README.md), [`packages/openapi-types`](packages/openapi-types/README.md) | Cryptography, encoding, validation support, and its OpenAPI type generator |
 | [`packages/sqlite-instance`](packages/sqlite-instance/README.md), [`packages/sqlite-worker`](packages/sqlite-worker/README.md) | SQLite WASM build and worker runtime |
 | [`packages/diagnostics`](packages/diagnostics/README.md), [`packages/loro`](packages/loro/README.md) | Error diagnostics and Loro build support |
 | [`packages/bob-and-alice`](packages/bob-and-alice/README.md), [`packages/chaos-monkey`](packages/chaos-monkey/README.md), [`packages/test-utils`](packages/test-utils/README.md) | Multi-party keying scenarios, fault and restore scenarios, and shared test helpers |
