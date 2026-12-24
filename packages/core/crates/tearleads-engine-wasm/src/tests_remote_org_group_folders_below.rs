@@ -124,6 +124,19 @@ impl SharedFolder {
     }
 }
 
+/// It was signed for the folder above as that was before.
+#[test]
+fn a_folder_below_is_signed_again_after_a_change_of_the_group() {
+    let mut shared = SharedFolder::new();
+    let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    shared.below = Some(shared.make_folder_below(&alice));
+    shared.share_the_folder_below();
+    store_folder(&shared.groups.host, BELOW_ID, Some(CONTAINER_ID), None);
+    assert_eq!(shared.signed_again, 0);
+    shared.commit_with_the_folder("addUserToGroup", &add_bob());
+    assert_eq!(shared.signed_again, 1);
+}
+
 /// The folder below keeps its key in the commit, so both get a new one before it.
 #[test]
 fn a_folder_below_gets_no_key_that_hangs_on_one_bob_has() {

@@ -4,7 +4,10 @@ import {
   getOrganizationProfileDocumentLocalId,
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
 } from "@tearleads/client-sdk";
-import { findEngineDocumentOwner } from "@tearleads/client-sdk/engine-workflows";
+import {
+  findEngineDocumentOwner,
+  listEngineLocalOrganizations,
+} from "@tearleads/client-sdk/engine-workflows";
 import type { Device } from "../harness/device";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
@@ -99,5 +102,18 @@ test("every device of an organization opens the one profile", async () => {
       ({ method, path }) => method === "POST" && path === "/documents",
     ),
   ).toEqual([]);
+
+  // Nobody tells the phone to look for it.
+  const second = await laptop.sdk.session.createOrganization({
+    organizationProfileName: "Second",
+  });
+  if (!second) throw laptop.failure("could not found the organization");
+  await until(async () => {
+    const known = await listEngineLocalOrganizations(phone.engine);
+    return known.some(
+      ({ name, organizationId }) =>
+        organizationId === second.organizationId && name === "Second",
+    );
+  }, "the second organization on the phone");
   expectNoSecurityIncidents(world);
-}, 60_000);
+}, 90_000);

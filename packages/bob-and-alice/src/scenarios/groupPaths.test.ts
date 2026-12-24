@@ -4,6 +4,10 @@ import {
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { World } from "../harness/world";
+import {
+  createTrash,
+  moveDocument,
+} from "./createRetryAfterPeerChange.testUtils";
 
 let world: World | null = null;
 afterEach(() => {
@@ -38,6 +42,23 @@ test("a member keeps access while any of its groups still grants it", async () =
   await world.newDevice(alice);
   await expectAccess(world, document);
 
+  // Editors get the Trash as well, and nothing of what both folders are in.
+  const [laptop] = alice.devices;
+  const [phone] = bob.devices;
+  if (!laptop || !phone) throw new Error("expected their first devices");
+  const trash = await createTrash(world, alice, laptop);
+  await world.shareWithGroup(alice, trash, editors, "write");
+  const old = await world.createDocument(alice, folder, "no longer needed");
+  await moveDocument(world, phone, old, folder, trash);
+  await expectAccess(world, old);
+  const { nodes } = (await phone.tree()).getSnapshot();
+  const ofAlice = nodes.filter(
+    ({ organizationId }) => organizationId === laptop.organizationId,
+  );
+  expect(ofAlice.map(({ id }) => id).sort()).toEqual(
+    [folder.id, trash.id].sort(),
+  );
+
   const epochs = [await world.keyEpoch(alice, folder)];
   await world.removeFromGroup(alice, readers, bob);
   epochs.push(await world.keyEpoch(alice, folder));
@@ -51,6 +72,19 @@ test("a member keeps access while any of its groups still grants it", async () =
   await world.editDocument(bob, document, "bob after leaving both groups");
   await world.newDevice(bob);
   await world.newDevice(carol);
+  await expectAccess(world, document);
+
+  // The names of groups hang on the key of the root folder. A device that comes after
+  // that key was renewed names a new group.
+  const root = world.root(alice);
+  await world.shareWithGroup(alice, root, readers, "read");
+  await expectAccess(world, document);
+  const before = await world.keyEpoch(alice, root);
+  await world.removeFromGroup(alice, readers, carol);
+  const fresh = await world.newDevice(alice);
+  const later = await fresh.sdk.organizations.createGroup("Later");
+  expect(later.name).toBe("Later");
+  expect(await world.keyEpoch(alice, root)).toBeGreaterThan(before);
   await expectAccess(world, document);
 
   for (let index = 1; index < epochs.length; index += 1) {

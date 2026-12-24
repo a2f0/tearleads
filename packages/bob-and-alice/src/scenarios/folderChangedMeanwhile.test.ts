@@ -114,6 +114,11 @@ test("a move that is refused for good holds up no later move", async () => {
 test("a new folder whose parent changes meanwhile is made in the changed parent", async () => {
   const { alice, bob, document, laptop, phone, plans, team } = await start();
   if (!world) throw new Error("expected a world");
+  // The share has changed the folder itself. The first try is made for that.
+  const shared = answers(laptop, isCreate).length;
+  await world.createFolder(alice, plans, "After the share");
+  expect(answers(laptop, isCreate).slice(shared)).toEqual([200]);
+
   const before = answers(laptop, isCreate).length;
   const gate = laptop.transport.hold("before-request", isCreate);
   const making = world.createFolder(alice, plans, "Inside");

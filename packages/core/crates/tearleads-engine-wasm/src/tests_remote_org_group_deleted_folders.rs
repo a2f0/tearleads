@@ -51,6 +51,8 @@ struct SharedFolder {
     deleter: LiveActor,
     /// The server's answers about the deleter, by the path that they are read at.
     known_of_deleter: BTreeMap<String, Value>,
+    /// How often the device has signed the folder [`BELOW_ID`] again.
+    signed_again: usize,
 }
 
 /// A change that the engine asks the server for.
@@ -110,6 +112,7 @@ impl SharedFolder {
             refusal: None,
             deleter: actor,
             known_of_deleter: BTreeMap::new(),
+            signed_again: 0,
         };
         shared.follow(&commit);
         shared
@@ -297,6 +300,7 @@ impl SharedFolder {
             // The device signs a folder below again. The server keeps it as it was.
             let (id, _, url, _) = first_http(&done);
             assert!(url.ends_with(&format!("/{BELOW_ID}/recite")), "{url}");
+            self.signed_again += 1;
             let refusal = json!({ "error": "kept as it was", "code": "forbidden" });
             done = deliver_json(host, state, id, 403, &refusal);
         }
