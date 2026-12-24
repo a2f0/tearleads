@@ -8,9 +8,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
+import { listPolicyVersions } from "../../../../test/helpers/org-manager/policyHistoryTable";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import { useOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";
-import { getOrgManagerPolicyVersionLabel } from "../labels";
 import { useOrgManagerOrganizationHistoryRefresher } from "../refreshers/useOrgManagerOrganizationHistoryRefresher";
 import { PolicyHistorySection } from "./PolicyHistory";
 
@@ -100,7 +100,7 @@ test("organization pagination retries failures and carries the exclusive cursor"
       "temporarily unavailable",
     ),
   );
-  expect(view.getByText(getOrgManagerPolicyVersionLabel(3))).toBeTruthy();
+  expect(listPolicyVersions(view.container)).toEqual([3]);
   fireEvent.click(view.getByRole("button", { name: "Load older changes" }));
   expect(
     view
@@ -109,11 +109,8 @@ test("organization pagination retries failures and carries the exclusive cursor"
   ).toBe(true);
   await act(async () => waiting.resolve());
   await waitFor(() =>
-    expect(view.getByText(getOrgManagerPolicyVersionLabel(1))).toBeTruthy(),
+    expect(listPolicyVersions(view.container)).toEqual([3, 2, 1]),
   );
-  expect(
-    view.container.querySelectorAll(".org-manager-policy-history-row"),
-  ).toHaveLength(3);
   expect(view.queryByRole("alert")).toBeNull();
 });
 
@@ -130,11 +127,7 @@ test("a full organization refresh invalidates a late older page even with the sa
   fireEvent.click(view.getByRole("button", { name: "Load older changes" }));
   fireEvent.click(view.getByRole("button", { name: "Refresh history" }));
   await act(async () => waiting.resolve());
-  expect(view.getByText(getOrgManagerPolicyVersionLabel(4))).toBeTruthy();
-  expect(view.queryByText(getOrgManagerPolicyVersionLabel(1))).toBeNull();
-  expect(
-    view.container.querySelectorAll(".org-manager-policy-history-row"),
-  ).toHaveLength(2);
+  expect(listPolicyVersions(view.container)).toEqual([4, 3]);
 });
 
 test.each([
@@ -148,8 +141,6 @@ test.each([
     const view = render(<Probe load={async () => invalid} />);
     fireEvent.click(view.getByRole("button", { name: "Load older changes" }));
     await waitFor(() => expect(view.getByRole("alert")).toBeTruthy());
-    expect(
-      view.container.querySelectorAll(".org-manager-policy-history-row"),
-    ).toHaveLength(1);
+    expect(listPolicyVersions(view.container)).toEqual([3]);
   },
 );

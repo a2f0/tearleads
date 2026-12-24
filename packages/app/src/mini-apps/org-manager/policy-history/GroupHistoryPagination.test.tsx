@@ -8,10 +8,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
+import { listPolicyVersions } from "../../../../test/helpers/org-manager/policyHistoryTable";
 import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
 import { useOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";
-import { getOrgManagerPolicyVersionLabel, ORG_MANAGER_LABELS } from "../labels";
+import { ORG_MANAGER_LABELS } from "../labels";
 import { useOrgManagerGroupDetailsRefresher } from "../refreshers/useOrgManagerGroupDetailsRefresher";
 import {
   appendGroupPolicyHistoryPage,
@@ -104,14 +105,11 @@ test("history pagination carries its exclusive cursor and preserves the visible 
       .getByRole("button", { name: "Loading older changes…" })
       .hasAttribute("disabled"),
   ).toBe(true);
-  expect(view.getByText(getOrgManagerPolicyVersionLabel(3))).toBeTruthy();
+  expect(listPolicyVersions(view.container)).toEqual([3]);
   await act(async () => waiting.resolve());
   await waitFor(() =>
-    expect(view.getByText(getOrgManagerPolicyVersionLabel(1))).toBeTruthy(),
+    expect(listPolicyVersions(view.container)).toEqual([3, 2, 1]),
   );
-  expect(
-    view.container.querySelectorAll(".org-manager-policy-history-row"),
-  ).toHaveLength(3);
   expect(view.queryByRole("button", { name: "Load older changes" })).toBeNull();
 });
 
@@ -130,7 +128,7 @@ test("a failed older-page read keeps the verified rows and permits retry", async
   await waitFor(() =>
     expect(view.getByRole("alert").textContent).toContain("History is offline"),
   );
-  expect(view.getByText(getOrgManagerPolicyVersionLabel(3))).toBeTruthy();
+  expect(listPolicyVersions(view.container)).toEqual([3]);
   await waitFor(() =>
     expect(
       view
@@ -140,7 +138,7 @@ test("a failed older-page read keeps the verified rows and permits retry", async
   );
   fireEvent.click(view.getByRole("button", { name: "Load older changes" }));
   await waitFor(() =>
-    expect(view.getByText(getOrgManagerPolicyVersionLabel(1))).toBeTruthy(),
+    expect(listPolicyVersions(view.container)).toEqual([3, 2, 1]),
   );
   expect(attempts).toBe(2);
   expect(view.queryByRole("alert")).toBeNull();
@@ -184,8 +182,7 @@ test.each([
         ORG_MANAGER_LABELS.failedLoadOlderPolicyHistory,
       ),
     );
-    expect(view.getByText(getOrgManagerPolicyVersionLabel(3))).toBeTruthy();
-    expect(view.queryByText(getOrgManagerPolicyVersionLabel(1))).toBeNull();
+    expect(listPolicyVersions(view.container)).toEqual([3]);
   },
 );
 
@@ -198,7 +195,7 @@ test("successful history pagination preserves an unrelated mutation error", asyn
   );
   fireEvent.click(view.getByRole("button", { name: "Load older changes" }));
   await waitFor(() =>
-    expect(view.getByText(getOrgManagerPolicyVersionLabel(1))).toBeTruthy(),
+    expect(listPolicyVersions(view.container)).toEqual([3, 2, 1]),
   );
   expect(view.getByRole("alert").textContent).toBe("The group mutation failed");
 });
