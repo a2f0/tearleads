@@ -75,7 +75,9 @@ async function openSweeps(
   }
 
   let generation = 1;
-  const status = (): EngineClientCommandResult => ({
+  const status = (
+    rootRefreshInProgress = false,
+  ): EngineClientCommandResult => ({
     kind: "syncStatus",
     status: {
       authenticated: true,
@@ -90,7 +92,7 @@ async function openSweeps(
       realtimeState: "acknowledged",
       rootListingConfirmed: listingConfirmed,
       rootListingConfirmedGeneration: generation,
-      rootRefreshInProgress: false,
+      rootRefreshInProgress,
       treeReady: true,
     },
   });
@@ -129,10 +131,10 @@ async function openSweeps(
     if (!command.method.startsWith("sync")) return local(command);
     if (command.method === "syncStatus") return status();
     commands.push(command);
-    if (command.method === "syncRefreshRootLane" && listingConfirmed) {
-      generation += 1;
-    }
-    return status();
+    if (command.method !== "syncRefreshRootLane") return status();
+    const begun = status(true);
+    if (listingConfirmed) generation += 1;
+    return begun;
   });
 
   const sdk = await createTestTearleads({ authenticated: true });
