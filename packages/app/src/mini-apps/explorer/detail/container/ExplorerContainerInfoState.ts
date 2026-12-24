@@ -17,7 +17,10 @@ import {
 import { runAfterBusyPaint } from "../../../../components/mini-app/MiniAppLayout";
 import { useContainerAccessChanges } from "../../../../stores/explorer/containerAccessChanges";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
-import { createContainerInfoRefresh } from "../../../../stores/explorer/containerInfoRefreshMachine";
+import {
+  type ContainerInfoLoadOutcome,
+  createContainerInfoRefresh,
+} from "../../../../stores/explorer/containerInfoRefreshMachine";
 import { EXPLORER_LABELS } from "../../labels";
 import { useContainerInfoOrganizationGroups } from "./explorerContainerInfoGroups";
 import {
@@ -83,6 +86,7 @@ export interface ExplorerContainerInfoUserShareRequest {
 interface ExplorerContainerInfoParams {
   containerId: string;
   loadContainerInfo: LoadContainerInfo;
+  online?: boolean | undefined;
   organizationReadModelProjection?:
     | OrganizationDirectoryAndGroups
     | null
@@ -135,12 +139,16 @@ function useContainerInfoReloadState() {
 
 /**
  * Runs `load` when the panel shows another folder or scope, and again, quietly,
- * when the folder's sync status changes or the access to a folder may have
- * changed elsewhere. Returns the panel's way to run it.
+ * when the folder's sync status changes, the app goes offline or online, a load
+ * has failed, or the access to a folder may have changed elsewhere. Returns the
+ * panel's way to run it.
  */
 function useContainerInfoReloads(params: {
   containerId: string;
-  load: ReloadExplorerContainerInfo;
+  load: (
+    options?: ReloadExplorerContainerInfoOptions,
+  ) => Promise<ContainerInfoLoadOutcome>;
+  online: boolean;
   presentationScope: object | null | undefined;
   reloadToken: string | null | undefined;
 }): ReloadExplorerContainerInfo {
@@ -150,16 +158,22 @@ function useContainerInfoReloads(params: {
     createContainerInfoRefresh(() => refreshRef.current()),
   );
   const reload = useCallback<ReloadExplorerContainerInfo>(
-    (options) => refresh.track(() => load(options)),
+    (options) => {
+      // What failed for another folder says nothing about this one.
+      if (options?.resetDrafts) refresh.stop();
+      return refresh.track(() => load(options));
+    },
     [load, refresh],
   );
   refreshRef.current = () => {
-    if (presentationScope !== null) void reload({ preserveDrafts: true });
+    if (presentationScope === null) return;
+    void reload({ automatic: true, preserveDrafts: true });
   };
   useContainerAccessChanges(refresh.changed);
   useEffect(() => refresh.stop, [refresh]);
   useContainerInfoAutoReload({
     containerId: params.containerId,
+    online: params.online,
     presentationScope,
     reloadContainerInfo: reload,
     reloadToken: params.reloadToken,
@@ -171,6 +185,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const {
     containerId,
     loadContainerInfo,
+    online = true,
     organizationReadModelProjection,
     organizationReadModelRevision = 0,
     organizationReadModelScope,
@@ -228,6 +243,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const reloadContainerInfo = useContainerInfoReloads({
     containerId,
     load,
+    online,
     presentationScope: organizationReadModelScope,
     reloadToken,
   });

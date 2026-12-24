@@ -116,16 +116,15 @@ and initial runtime state; its `database` field is `TearleadsDatabaseOptions`:
 const tearleads = new Tearleads({
   apiBaseUrl, apiRequestMetrics, automaticSessionRenewal,
   blobStore, blobStoreFactory, database, documentProjectors, events,
-  identity, identityProvisioning, identityTrustDomain, logger,
-  onSecurityIncident, online, peerScope, probeApiNetworkFailures,
-  provisionedSystemContainers, requestSignal, streamingDownloads,
+  identity, identityTrustDomain, logger, onSecurityIncident, online,
+  peerScope, probeApiNetworkFailures, requestSignal, streamingDownloads,
   thumbnailRenderer, thumbnailsEnabled, verificationDeadline,
 });
 ```
 
 All options are optional: defaults are same-origin API paths, anonymous memory
-blob storage (OPFS after identity setup), manual identity provisioning, ignored
-`log` messages, `console.error` errors, and an idle database.
+blob storage (OPFS after identity setup), no identity, ignored `log` messages,
+`console.error` errors, and an idle database.
 
 `documentProjectors` takes a prebuilt
 [`DocumentProjectorRegistry`](../../../../packages/client-sdk/src/data/documents/documentKindTypes.ts)
@@ -134,8 +133,7 @@ array of `DocumentProjectorDefinition` values; prefer definitions for an
 app-owned document type list, and the SDK normalizes and caches the registry.
 `peerScope` gives each pane distinct Loro peer ids (within a pane, each document
 and container uses its own peer id for the signed-in user).
-`provisionedSystemContainers` names app-owned system containers, such as Trash,
-created for every new organization. `probeApiNetworkFailures` is covered in
+`probeApiNetworkFailures` is covered in
 [API network failures](../../api/api-network-failures.md), `thumbnailRenderer` and
 `thumbnailsEnabled` in [thumbnails](../thumbnails.md). `requestSignal` stops
 command work while allowing authenticated remote logout to finish.

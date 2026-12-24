@@ -112,8 +112,7 @@ fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
         RemoteContainerMutationOperation::Revoke,
         |r| {
             attach_base_container_creds(r);
-            r.projection_json = Some("{}".to_owned());
-            r.subject_type = Some("user".to_owned());
+            r.container_id = Some("c-1".to_owned());
             r.subject_id = Some("u-2".to_owned());
         },
     ))
@@ -123,8 +122,8 @@ fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
         DecodedRemoteContainerMutation::Mutation(ref s)
             if matches!(
                 s.op,
-                ContainerMutationOp::Revoke { ref subject_type, ref subject_id, .. }
-                    if subject_type == "user" && subject_id == "u-2"
+                ContainerMutationOp::Revoke { ref container_id, ref user_id }
+                    if container_id == "c-1" && user_id == "u-2"
             )
     ));
 
@@ -172,10 +171,14 @@ fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
 fn container_mutation_decoder_rejects_invalid_inputs() {
     for bad_cm in [
         RemoteContainerMutationRequest::default(),
-        cm_req(
-            RemoteContainerMutationOperation::Revoke,
-            attach_base_container_creds,
-        ),
+        cm_req(RemoteContainerMutationOperation::Revoke, |r| {
+            attach_base_container_creds(r);
+            r.subject_id = Some("u-2".to_owned());
+        }),
+        cm_req(RemoteContainerMutationOperation::Revoke, |r| {
+            attach_base_container_creds(r);
+            r.container_id = Some("c-1".to_owned());
+        }),
         cm_req(RemoteContainerMutationOperation::Share, |r| {
             attach_base_container_creds(r);
             r.container_id = Some("c-1".to_owned());
@@ -188,8 +191,7 @@ fn container_mutation_decoder_rejects_invalid_inputs() {
         }),
         cm_req(RemoteContainerMutationOperation::Revoke, |r| {
             attach_base_container_creds(r);
-            r.projection_json = Some("{}".to_owned());
-            r.subject_type = Some("user".to_owned());
+            r.container_id = Some("c-1".to_owned());
             r.subject_id = Some("u-2".to_owned());
             r.known_keks = HashMap::from([("ep-1".to_owned(), vec![1, 2, 3])]);
         }),

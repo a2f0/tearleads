@@ -258,6 +258,21 @@ do not depend on Turbo's task cache.
 Fetch `origin/main`, or set `OPENAPI_BASE_REF` to check OpenAPI against another
 base commit.
 
+### TypeScript compilers
+
+The root `package.json` installs two TypeScript versions:
+
+- `@typescript/native` is TypeScript 7. It provides the `tsc` command for every
+  type check and package build.
+- `typescript` is version 6, through Microsoft's `@typescript/typescript6`. It
+  provides the compiler API for `import "typescript"`, which version 7 replaced
+  and which dependency-cruiser and the source-parsing scripts in
+  [`scripts/`](../../scripts/) still need. Its command is `tsc6`.
+
+Drop the second once those tools work with version 7. In published packages,
+export names separately instead of with `export const { a, b } = value`:
+version 7 writes the whole destructured object into the declaration.
+
 ## Fast local signatures
 
 `TEARLEADS_TEST_FAST_SIGNATURES=1` swaps ML-DSA-87 for a test-only stand-in in

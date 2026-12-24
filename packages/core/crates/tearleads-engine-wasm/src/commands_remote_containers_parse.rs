@@ -41,10 +41,11 @@ pub(crate) enum ContainerMutationOp {
         recipient: OwnedShareRecipient,
         read_model_cursor: Option<String>,
     },
+    /// Takes away the access that a person has to the folder by name. The engine reads the
+    /// folder itself. A group loses its access with a change of the group.
     Revoke {
-        projection: Value,
-        subject_type: String,
-        subject_id: String,
+        container_id: String,
+        user_id: String,
     },
 }
 
@@ -352,9 +353,8 @@ pub(crate) fn parse_container_mutation_spec(
             }
         }
         "revoke" => ContainerMutationOp::Revoke {
-            projection: req_obj_clone(params, "projection")?,
-            subject_type: req_str(params, "subjectType")?.to_owned(),
-            subject_id: req_str(params, "subjectId")?.to_owned(),
+            container_id: req_str(params, "containerId")?.to_owned(),
+            user_id: req_str(params, "subjectId")?.to_owned(),
         },
         other => {
             return Err((

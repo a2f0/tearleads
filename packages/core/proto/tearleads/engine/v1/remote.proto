@@ -56,8 +56,9 @@ message RemoteDetachedAttachmentTarget {
 }
 
 message RemoteContainerMutationRequest {
-  reserved 1, 11, 13, 14, 16 to 18, 21 to 24;
+  reserved 1, 11, 13, 14, 16 to 18, 21 to 25;
   reserved "params_json", "parent_projection_json", "source_projection_json";
+  reserved "subject_type";
   reserved "dest_projection_json", "metadata_document_id", "system_slot";
   reserved "initial_group_grants", "destination_parent_id", "adopt_applied_move";
   reserved "keyring_entries_override", "has_keyring_entries_override";
@@ -67,15 +68,15 @@ message RemoteContainerMutationRequest {
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  // Shared author & unwrap context for share/revoke.
+  // Who signs a share or revoke. Whom else a share wraps keys for is in the fields after it.
   optional SyncAuthorCredentials author = 5;
   optional SyncCallerUnwrapKeys caller_keys = 6;
   repeated SyncUserEncryptionTarget user_targets = 7;
   repeated SyncGroupPrincipalPolicy group_policies = 8;
   repeated SyncTrustedSignerPublicKey signer_public_keys = 9;
   map<string, bytes> known_keks = 10 [(tearleads.core.v1.zeroize) = true];
-  // Opaque server-signed ContainerWriterProjectionResponse JSON objects
-  // forwarded across the ABI for cryptographic verification (zeroized on drop).
+  // Opaque server-signed ContainerWriterProjectionResponse JSON object of the folder that is
+  // shared, for cryptographic verification (zeroized on drop). A revoke reads the folder itself.
   optional string projection_json = 12 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
@@ -83,7 +84,7 @@ message RemoteContainerMutationRequest {
   optional string container_id = 15 [(tearleads.core.v1.require_well_formed) = true];
   optional RemoteShareRecipient recipient = 19;
   optional string read_model_cursor = 20 [(tearleads.core.v1.require_well_formed) = true];
-  optional string subject_type = 25 [(tearleads.core.v1.require_well_formed) = true];
+  // The user whose access a revoke takes away.
   optional string subject_id = 26 [(tearleads.core.v1.require_well_formed) = true];
   // `verifyDocumentHistory` and `recoverDetachedAttachments` fields.
   optional string local_id = 27 [(tearleads.core.v1.require_well_formed) = true];

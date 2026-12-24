@@ -286,6 +286,7 @@ function renderExplorerRouteDetail(
         loadContainerInfo={params.loadContainerInfo}
         logError={params.logError}
         onOpenGrant={params.onOpenGrant}
+        online={params.online}
         readModelProjection={params.readModelProjection}
         readModelRevision={params.readModelRevision}
         readModelScope={params.readModelScope}

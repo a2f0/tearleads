@@ -193,7 +193,8 @@ export const USER_SYSTEM_CONTAINER_DEFINITIONS: readonly UserSystemContainerDefi
     },
   ];
 
-// Used for personal registration and additional organization creation.
+// What seeded accounts are created with. Real registrations and new organizations
+// use `DEFAULT_PROVISIONED_SYSTEM_CONTAINERS` of the client SDK, not this list.
 export const PROVISIONED_SYSTEM_CONTAINER_SPECS: ReadonlyArray<ProvisionedSystemContainerSpec> =
   [
     {

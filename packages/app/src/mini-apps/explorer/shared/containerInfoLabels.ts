@@ -33,6 +33,7 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   containerInfoNoLocalCursor: "No local cursor",
   containerInfoNoRemoteInfo: "Remote container info is unavailable.",
   containerInfoNoUsersOption: "No users",
+  containerInfoOffline: "You are offline. This may be out of date.",
   containerInfoPathColumn: "Path",
   containerInfoPathHeading: "Container Path",
   containerInfoPathRow: "Path",

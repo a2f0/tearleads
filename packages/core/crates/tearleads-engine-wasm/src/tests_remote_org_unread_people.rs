@@ -20,6 +20,8 @@ use crate::sync_effects::StepHttpPort;
 
 use super::*;
 
+#[path = "tests_remote_org_person_revoke.rs"]
+mod person_revoke;
 #[path = "tests_remote_org_shared_again.rs"]
 mod shared_again;
 #[path = "tests_remote_org_group_unanswered.rs"]
@@ -31,7 +33,6 @@ fn people_whom_the_page_left_out_come_from_the_lane() {
     let mut shared = Shared::new();
     let projection = shared.shared_with_bob();
     let change = json!({
-        "subjectType": "user",
         "subjectId": BOB_ID,
         "userTargets": [],
     });
@@ -46,7 +47,7 @@ fn a_revoke_does_not_hand_the_page_the_new_folder_key() {
     for token in [json!({ "claimToken": "0123456789abcdef" }), json!({})] {
         let mut shared = Shared::new();
         let projection = shared.shared_with_bob();
-        let mut change = json!({ "subjectType": "user", "subjectId": BOB_ID });
+        let mut change = json!({ "subjectId": BOB_ID });
         for (field, value) in token.as_object().unwrap() {
             change[field] = value.clone();
         }

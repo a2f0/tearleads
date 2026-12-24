@@ -7,95 +7,128 @@ import {
   type DocumentAttachment,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
-import { useEffect, useMemo, useState } from "react";
-import { MiniAppImageViewer } from "../../components/mini-app/MiniAppLayout";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  getMediaPreviewKind,
-  isPreviewableMediaMimeType,
-  MediaPreview,
-  type MediaPreviewKind,
-} from "./MediaPreview";
+  MiniAppImageViewer,
+  MiniAppStatus,
+} from "../../components/mini-app/MiniAppLayout";
+import { classNames } from "../../components/shared/classNames";
+import {
+  type FilePreviewKind,
+  filePreviewFillsPane,
+  getFilePreviewKind,
+} from "./filePreviewKind";
+import { MediaPreview, type MediaPreviewKind } from "./MediaPreview";
+import {
+  decodeTextPreview,
+  TextPreview,
+  type TextPreviewContent,
+} from "./TextPreview";
+import "./FileDocument.css";
 
-export interface FileDocumentMediaPreview {
-  attachment: DocumentAttachment;
-  mediaKind: MediaPreviewKind;
-  mediaUrl: string | null;
+/** Every kind but a PDF, which has a viewer and a panel of its own. */
+type InlinePreviewKind = Exclude<FilePreviewKind, "pdf">;
+
+type ReadyPreviewContent =
+  | {
+      readonly kind: MediaPreviewKind;
+      readonly status: "ready";
+      readonly url: string;
+    }
+  | (TextPreviewContent & { readonly kind: "text"; readonly status: "ready" });
+
+type FileDocumentPreviewContent =
+  | { readonly status: "loading" }
+  /** The bytes are missing, too large for a preview, or could not be read. */
+  | { readonly status: "unavailable" }
+  | ReadyPreviewContent;
+
+interface PreviewCandidate {
+  readonly attachment: DocumentAttachment;
+  readonly kind: InlinePreviewKind;
+  readonly storageKey: string;
+}
+
+export interface FileDocumentPreview {
+  readonly attachment: DocumentAttachment;
+  readonly content: FileDocumentPreviewContent;
+  readonly kind: InlinePreviewKind;
 }
 
 type AttachmentStorageKeyBySlotId = Readonly<Record<string, string>>;
 type LogError = (message: string | Error, cause?: unknown) => void;
 
-export function isRenderableFileDocumentMediaMimeType(
-  mimeType: string | null | undefined,
-): boolean {
-  return isPreviewableMediaMimeType(mimeType);
-}
+const LOADING_CONTENT: FileDocumentPreviewContent = { status: "loading" };
+const UNAVAILABLE_CONTENT: FileDocumentPreviewContent = {
+  status: "unavailable",
+};
 
-function resolveLocalFileDocumentMediaAttachment(
+/** The latest attachment held on this device that previews inline. */
+export function resolveFileDocumentPreviewCandidate(
   attachments: ReadonlyArray<DocumentAttachment>,
   attachmentStorageKeyBySlotId: AttachmentStorageKeyBySlotId,
-): DocumentAttachment | null {
+): PreviewCandidate | null {
   for (let index = attachments.length - 1; index >= 0; index -= 1) {
     const attachment = attachments[index];
+    const storageKey = attachment
+      ? attachmentStorageKeyBySlotId[attachment.slotId]
+      : undefined;
+    const kind = getFilePreviewKind(attachment?.mimeType);
     if (
       attachment &&
-      attachmentStorageKeyBySlotId[attachment.slotId] &&
-      isAutomaticBlobPreviewAllowed(attachment) &&
-      isRenderableFileDocumentMediaMimeType(attachment.mimeType)
+      storageKey &&
+      kind !== null &&
+      kind !== "pdf" &&
+      isAutomaticBlobPreviewAllowed(attachment)
     ) {
-      return attachment;
+      return { attachment, kind, storageKey };
     }
   }
 
   return null;
 }
 
-export function resolveFileDocumentMediaPreview(input: {
-  attachmentStorageKeyBySlotId: AttachmentStorageKeyBySlotId;
-  attachments: ReadonlyArray<DocumentAttachment>;
-  mediaUrlBySlotId: Readonly<Record<string, string | undefined>>;
-}): FileDocumentMediaPreview | null {
-  const attachment = resolveLocalFileDocumentMediaAttachment(
-    input.attachments,
-    input.attachmentStorageKeyBySlotId,
-  );
-  const mediaKind = getMediaPreviewKind(attachment?.mimeType);
-
-  if (!attachment || !mediaKind) {
-    return null;
-  }
-
-  return {
-    attachment,
-    mediaKind,
-    mediaUrl: input.mediaUrlBySlotId[attachment.slotId] ?? null,
-  };
-}
-
-function useAttachmentMediaUrl(params: {
+function usePreviewContent(params: {
   blobStore: BlobStore;
+  candidate: PreviewCandidate | null;
   logError: LogError;
-  mimeType: string | null | undefined;
-  storageKey: string | null;
-}): string | null {
-  const { blobStore, logError, mimeType, storageKey } = params;
-  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+}): FileDocumentPreviewContent {
+  const { blobStore, candidate, logError } = params;
+  const kind = candidate?.kind ?? null;
+  const mimeType = candidate?.attachment.mimeType;
+  const storageKey = candidate?.storageKey ?? null;
+  const [loaded, setLoaded] = useState<{
+    readonly content: FileDocumentPreviewContent;
+    readonly storageKey: string;
+  } | null>(null);
+  // Read when a load fails: a new callback must not restart the load.
+  const logErrorRef = useRef(logError);
+  logErrorRef.current = logError;
 
   useEffect(() => {
-    if (!storageKey) {
-      setMediaUrl(null);
+    setLoaded(null);
+    if (kind === null || storageKey === null) {
       return;
     }
 
     let cancelled = false;
     let objectUrl: string | null = null;
+    const finish = (content: FileDocumentPreviewContent) =>
+      setLoaded({ content, storageKey });
 
-    setMediaUrl(null);
     // The held byte source's own size gates the read; the intent's
     // `byteLength` above is only a pre-filter (see readAutomaticPreviewBlobBytes).
     void readAutomaticPreviewBlobBytes(blobStore, storageKey)
       .then((bytes) => {
-        if (!bytes || cancelled) {
+        if (cancelled) {
+          return;
+        }
+        if (!bytes) {
+          finish(UNAVAILABLE_CONTENT);
+          return;
+        }
+        if (kind === "text") {
+          finish({ ...decodeTextPreview(bytes), kind, status: "ready" });
           return;
         }
 
@@ -104,7 +137,7 @@ function useAttachmentMediaUrl(params: {
             type: mimeType ?? "application/octet-stream",
           }),
         );
-        setMediaUrl(objectUrl);
+        finish({ kind, status: "ready", url: objectUrl });
       })
       .catch((error: unknown) => {
         if (cancelled) {
@@ -113,9 +146,9 @@ function useAttachmentMediaUrl(params: {
         // The database going away mid-read (identity switch, Explorer retry)
         // is a benign outcome, not a defect worth a diagnostics event.
         if (!isDatabaseUnavailableError(error)) {
-          logError("Failed to load file preview", error);
+          logErrorRef.current("Failed to load file preview", error);
         }
-        setMediaUrl(null);
+        finish(UNAVAILABLE_CONTENT);
       });
 
     return () => {
@@ -124,109 +157,119 @@ function useAttachmentMediaUrl(params: {
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [blobStore, logError, mimeType, storageKey]);
+  }, [blobStore, kind, mimeType, storageKey]);
 
-  return mediaUrl;
+  // Until the effect runs for a new file, the previous one's content stays out.
+  return loaded !== null && loaded.storageKey === storageKey
+    ? loaded.content
+    : LOADING_CONTENT;
 }
 
-export function useFileDocumentMediaPreview(params: {
+export function useFileDocumentPreview(params: {
   attachmentStorageKeyBySlotId: AttachmentStorageKeyBySlotId;
   attachments: ReadonlyArray<DocumentAttachment>;
   blobStore: BlobStore;
   logError: LogError;
-}): FileDocumentMediaPreview | null {
+}): FileDocumentPreview | null {
   const { attachmentStorageKeyBySlotId, attachments, blobStore, logError } =
     params;
-  const mediaPreviewCandidate = useMemo(
+  const candidate = useMemo(
     () =>
-      resolveFileDocumentMediaPreview({
+      resolveFileDocumentPreviewCandidate(
         attachments,
         attachmentStorageKeyBySlotId,
-        mediaUrlBySlotId: {},
-      }),
+      ),
     [attachments, attachmentStorageKeyBySlotId],
   );
-  const storageKey = mediaPreviewCandidate
-    ? (attachmentStorageKeyBySlotId[mediaPreviewCandidate.attachment.slotId] ??
-      null)
-    : null;
-  const mediaUrl = useAttachmentMediaUrl({
-    blobStore,
-    logError,
-    mimeType: mediaPreviewCandidate?.attachment.mimeType,
-    storageKey,
-  });
+  const content = usePreviewContent({ blobStore, candidate, logError });
 
   return useMemo(
     () =>
-      mediaPreviewCandidate
-        ? {
-            attachment: mediaPreviewCandidate.attachment,
-            mediaKind: mediaPreviewCandidate.mediaKind,
-            mediaUrl,
-          }
+      candidate
+        ? { attachment: candidate.attachment, content, kind: candidate.kind }
         : null,
-    [mediaPreviewCandidate, mediaUrl],
+    [candidate, content],
   );
 }
 
-export function FileDocumentMediaPreviewPanel(params: {
-  onDownload?: (() => void) | undefined;
-  preview: FileDocumentMediaPreview;
+function ReadyPreview(params: {
+  content: ReadyPreviewContent;
+  label: string;
+  onOpenImage: () => void;
 }) {
-  const { attachment, mediaKind, mediaUrl } = params.preview;
+  const { content, label, onOpenImage } = params;
+  if (content.kind === "text") {
+    return (
+      <TextPreview className="file-document-text-preview" content={content} />
+    );
+  }
+
+  const media = (
+    <MediaPreview
+      className="file-document-media-preview"
+      kind={content.kind}
+      label={label}
+      url={content.url}
+    />
+  );
+  return content.kind === "image" ? (
+    <button
+      aria-label="Open full screen"
+      className="file-document-preview-open"
+      onClick={onOpenImage}
+      title="Open full screen"
+      type="button"
+    >
+      {media}
+    </button>
+  ) : (
+    media
+  );
+}
+
+export function FileDocumentPreviewPanel(params: {
+  onDownload?: (() => void) | undefined;
+  preview: FileDocumentPreview;
+}) {
+  const { attachment, content, kind } = params.preview;
   const [viewerOpen, setViewerOpen] = useState(false);
-  const imageCanOpen = mediaKind === "image" && mediaUrl !== null;
-  // Audio has no picture to grow into the pane, so its panel stays inline.
-  const inline = mediaKind === "audio";
+  const imageUrl =
+    content.status === "ready" && content.kind === "image" ? content.url : null;
 
   return (
     <>
       <section
-        className={`file-document-preview${inline ? " file-document-preview--inline" : ""}`}
+        className={classNames(
+          "file-document-preview",
+          !filePreviewFillsPane(kind) && "file-document-preview--inline",
+        )}
         aria-label="File preview"
       >
         <div
-          aria-busy={!mediaUrl || undefined}
+          aria-busy={content.status === "loading" || undefined}
           className="file-document-preview-frame"
         >
-          {mediaUrl ? (
-            imageCanOpen ? (
-              <button
-                aria-label="Open full screen"
-                className="file-document-preview-open"
-                onClick={() => setViewerOpen(true)}
-                title="Open full screen"
-                type="button"
-              >
-                <MediaPreview
-                  className="file-document-media-preview"
-                  kind={mediaKind}
-                  label={attachment.name}
-                  url={mediaUrl}
-                />
-              </button>
-            ) : (
-              <MediaPreview
-                className="file-document-media-preview"
-                kind={mediaKind}
-                label={attachment.name}
-                url={mediaUrl}
-              />
-            )
+          {content.status === "ready" ? (
+            <ReadyPreview
+              content={content}
+              label={attachment.name}
+              onOpenImage={() => setViewerOpen(true)}
+            />
           ) : (
-            <span className="structured-document-slot-description">
-              Loading preview...
-            </span>
+            <MiniAppStatus as="span" tone="muted">
+              {content.status === "loading"
+                ? "Loading preview..."
+                : "Couldn't load this preview. You can still download the file."}
+            </MiniAppStatus>
           )}
         </div>
       </section>
-      {viewerOpen && imageCanOpen ? (
+      {viewerOpen && imageUrl !== null ? (
         <MiniAppImageViewer
           label={attachment.name}
           onClose={() => setViewerOpen(false)}
           onDownload={params.onDownload}
-          url={mediaUrl}
+          url={imageUrl}
         />
       ) : null}
     </>

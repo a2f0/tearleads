@@ -24,8 +24,8 @@ tearleads.database.configure({
 const { rootContainerId } = await tearleads.identity.generate();
 ```
 
-Single-identity clients can pass `identityProvisioning: "auto"` instead of
-calling `generate()`; see [Constructor Options](./configuration/options-and-runtime.md#constructor-options).
+The constructor takes the adapters of the host; see
+[Constructor Options](./configuration/options-and-runtime.md#constructor-options).
 For local editing versus custom remote creation workflows, see
 [Choosing a document creation API](document-creation.md).
 

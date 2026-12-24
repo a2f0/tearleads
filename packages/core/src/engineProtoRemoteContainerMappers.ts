@@ -69,9 +69,8 @@ function applyContainerCredOps(
   switch (input.operation) {
     case "revoke":
       req.operation = RemoteContainerMutationOperation.REVOKE;
-      req.projectionJson = JSON.stringify(input.projection);
+      req.containerId = input.containerId;
       req.subjectId = input.subjectId;
-      req.subjectType = input.subjectType;
       return;
     case "share":
       req.operation = RemoteContainerMutationOperation.SHARE;

@@ -48,8 +48,5 @@
     "@sentry/cli": "3.8.2",
     "@types/bun": "catalog:",
     "@types/react-dom": "catalog:react"
-  },
-  "peerDependencies": {
-    "typescript": "^6.0.3"
   }
 }
