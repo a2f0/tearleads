@@ -154,8 +154,7 @@ reads and verifies the organization's current policy. If it has not read that
 policy before, it first reads the folder with the names of the groups, whose
 signature shows who founded the organization. Then it signs
 `{organizationId, userId, requestedAt, membersHead, signerDeviceId,
-signerKeyFingerprint}` under the
-`tearleads.organization-leave-request.v3` domain
+signerKeyFingerprint}` under the `tearleads.organization-leave-request.v3` domain
 ([`organization.rs`](../../packages/core/crates/tearleads-core/src/keying/principal/organization.rs))
 with the install's enrolled device key, which stays in the engine (or with the
 root key when no device is enrolled;
