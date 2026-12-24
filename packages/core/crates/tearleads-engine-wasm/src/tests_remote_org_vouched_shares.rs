@@ -50,7 +50,8 @@ fn a_member_whom_the_others_vouch_for_gets_a_folder() {
     let wraps = share["wraps"].as_array().unwrap();
     let to_bob = wraps.iter().find(|wrap| wrap["recipientId"] == BOB_ID);
     let key = &to_bob.unwrap()["recipientKeyFingerprint"];
-    assert_eq!(*key, installs.bobs_key["keyFingerprint"]);
+    let of_bob = hex_lower(&sha256_bytes(&installs.bobs_keys.encap_key));
+    assert_eq!(*key, of_bob);
 }
 
 #[test]
