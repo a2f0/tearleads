@@ -66,7 +66,7 @@
 
   <rect x="16" y="450" width="708" height="96" rx="4" class="band"/>
   <text x="28" y="472" class="name">4 · Runtime property, fuzz, and multi-party E2E suites</text>
-  <text x="28" y="491" class="meta">fast-check (test:protocol-conformance in Lint) · Bolero (test:rust in Rust and WASM core)</text>
+  <text x="28" y="491" class="meta">fast-check (test:protocol-conformance in Lint) · Bolero (test:rust:others in Rust and WASM core)</text>
   <text x="28" y="509" class="meta">bob-and-alice multi-party keying oracle · chaos-monkey restore &amp; tampering</text>
   <text x="28" y="531" class="klabel">CI: Lint, path-filtered Rust and WASM core, and Test (...) sharded suites gated by CI gate</text>
 
