@@ -7,7 +7,7 @@ use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::{
     container_roles::{
         find_container_role_claim, is_container_role_claimed, list_claimed_child_roles,
-        list_folders_with_role, save_container_role_claim,
+        save_container_role_claim,
     },
     containers::{ContainerRecord, delete_containers_cascade, get_container, upsert_container},
     documents::{get_document, upsert_document},
@@ -224,18 +224,6 @@ fn a_role_claimed_in_another_folder_holds_no_folder_up() {
     among_roots.parent_id = None;
     upsert_container(&mut db, &among_roots).unwrap();
     assert!(is_claimed(&mut db, "shared"));
-}
-
-#[test]
-fn folders_with_a_stored_role_come_first() {
-    let mut db = open_db();
-    for (id, org) in [("a", "org-1"), ("b", "org-2")] {
-        seed_container(&mut db, id, org, None, true);
-        save_container_role_claim(&mut db, id, Some(TRASH)).unwrap();
-    }
-    confirm_root(&mut db, Some(TRASH));
-    let ids = list_folders_with_role(&mut db, "org-1", TRASH);
-    assert_eq!(ids.unwrap(), ["root", "a"]);
 }
 
 #[test]

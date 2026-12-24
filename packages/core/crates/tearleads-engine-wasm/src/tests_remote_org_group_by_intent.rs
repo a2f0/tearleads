@@ -46,6 +46,28 @@ impl SharedFolder {
         deliver_json(host, state, change.id, status, &refusal)
     }
 
+    /// The server accepts the change of another admin. This device has not heard of it.
+    fn server_accepts(&mut self, made: &Change) {
+        let (server, _) = setup_sync(true);
+        let ids = [ORG_ID, ADMIN_GRP, MEMBER_GRP, GROUP_ID];
+        for (kind, id) in ["organization", "group", "group", "group"].iter().zip(ids) {
+            let storage = &mut HostStoragePort::new(&self.groups.host);
+            let held = get_current_principal_policy_bundle(storage, kind, id);
+            let held = held.unwrap().unwrap();
+            let state: Value = serde_json::from_str(&held.current_state_json).unwrap();
+            let version = state["version"].as_i64().unwrap();
+            let storage = &mut HostStoragePort::new(&server);
+            let _ = pin_principal_policy_owner(storage, kind, id, ORG_ID).unwrap();
+            let saved =
+                save_current_principal_policy_bundle(storage, &held, version, None, None, &[]);
+            assert!(saved.unwrap());
+        }
+        for policy in ["initialGroupPolicy", "organizationPolicy"] {
+            cache_policy(&server, &made.body[policy]);
+        }
+        self.server = Some(server);
+    }
+
     /// The server says once who `user_id` is, and which devices they have.
     fn server_knows(&mut self, user_id: &str, keys: &TestKeys) {
         let (devices, _) = keys.first_device(user_id, keys.epoch_secret[0]);
@@ -110,11 +132,16 @@ fn a_group_loses_a_folder_that_only_names_the_group() {
 #[test]
 fn a_change_starts_over_when_somebody_else_was_faster() {
     for code in [None, Some("container_mutation_state_stale")] {
-        let mut shared = signed_in();
+        let mut shared = creation::with_the_names_folder();
+        let theirs = creation::made_by_another_admin(&mut shared, "Chess");
         let first = shared.revoke_plainly(GROUP_ID);
+        shared.server_accepts(&theirs);
         let next = shared.refuse(&first, 409, code);
         let second = shared.next_change(next);
         assert_ne!(second.id, first.id);
+        let theirs = head_json(&theirs.body["organizationPolicy"]);
+        let mine = &second.body["organizationPolicy"]["state"];
+        assert_eq!(mine["prevStateHash"], theirs["stateHash"]);
         let [before, _] = shared.states();
         let _ = shared.accept(&second, &[&before]);
     }
