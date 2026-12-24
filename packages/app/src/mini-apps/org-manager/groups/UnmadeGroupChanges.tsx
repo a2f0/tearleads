@@ -1,5 +1,8 @@
-import { MiniAppNoticeBanner } from "../../../components/mini-app/MiniAppLayout";
-import { useLog } from "../../../providers/logging/LogProvider";
+import { useState } from "react";
+import {
+  MiniAppNoticeBanner,
+  MiniAppStatus,
+} from "../../../components/mini-app/MiniAppLayout";
 import { useUnmadeGroupChanges } from "../../../stores/org-manager/useUnmadeGroupChanges";
 import { ORG_MANAGER_LABELS } from "../labels";
 
@@ -9,23 +12,33 @@ import { ORG_MANAGER_LABELS } from "../labels";
  */
 export function UnmadeGroupChanges(props: { readonly organizationId: string }) {
   const { changes, dismiss } = useUnmadeGroupChanges(props.organizationId);
-  const { logError } = useLog();
+  const [error, setError] = useState<string | null>(null);
   if (changes.length === 0) return null;
+  const dismissChange = async (noticeId: string) => {
+    setError(null);
+    try {
+      await dismiss(noticeId);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : ORG_MANAGER_LABELS.unmadeGroupChangeKept,
+      );
+    }
+  };
   return (
     <section aria-label={ORG_MANAGER_LABELS.unmadeGroupChangesHeading}>
       {changes.map((change) => (
         <MiniAppNoticeBanner
           description={change.message}
+          dismissLabel={`Dismiss: ${change.message}`}
           key={change.id}
-          onDismiss={() => {
-            dismiss(change.id).catch((error: unknown) => {
-              logError("Failed to dismiss a notice", error);
-            });
-          }}
+          onDismiss={() => void dismissChange(change.id)}
           title={ORG_MANAGER_LABELS.unmadeGroupChange}
           tone="warning"
         />
       ))}
+      {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
     </section>
   );
 }

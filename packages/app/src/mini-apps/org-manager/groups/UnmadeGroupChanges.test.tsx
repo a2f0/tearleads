@@ -8,10 +8,19 @@ import {
 } from "@testing-library/react";
 import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
-import { UnmadeGroupChanges } from "./UnmadeGroupChanges";
+import type { OrgManagerModel } from "../model/useOrgManagerModel";
+import * as TwoFactorNotice from "../organization/OrganizationTwoFactorNotice";
+import { OrgManagerFeedback } from "../organization/OrgManagerFeedback";
 
 const NOT_REMOVED =
   "Removing Bob from Editors was not done, because the server refused it.";
+/** Org Manager with an organization open, and nothing else to say about it. */
+const MODEL = {
+  canLoadAuthenticatedOrgData: false,
+  error: null,
+  organizationId: "org-1",
+  orgSwitcher: { organizationsLoading: false },
+} as unknown as OrgManagerModel;
 
 function notice(change: {
   readonly id: string;
@@ -35,8 +44,11 @@ afterEach(() => {
   restore();
 });
 
-/** Org Manager with the notices that the engine has. */
-function open(notices: ReadonlyArray<ReturnType<typeof notice>>) {
+/** Org Manager with the notices that the engine has, of which it can dismiss each. */
+function open(
+  notices: ReadonlyArray<ReturnType<typeof notice>>,
+  canDismiss = () => true,
+) {
   let held = notices;
   const show = () =>
     engine.emitSlice("sync-queues", {
@@ -45,19 +57,24 @@ function open(notices: ReadonlyArray<ReturnType<typeof notice>>) {
       syncStatus: null,
     });
   const engine = createMockEngineClient({
-    dispatch(command) {
-      if (command.method !== "dismissLocalSyncNotice") return undefined;
-      held = held.filter(({ id }) => id !== command.noticeId);
+    dispatch({ method, noticeId }) {
+      if (method !== "dismissLocalSyncNotice") return undefined;
+      if (!canDismiss()) throw new Error("The database is locked.");
+      held = held.filter(({ id }) => id !== noticeId);
       show();
       return { kind: "localSyncNoticeDismissed", result: { dismissed: true } };
     },
   });
-  const client = spyOn(
-    UseIdentityEngineClient,
-    "useIdentityEngineClient",
-  ).mockReturnValue(engine.client);
-  restore = () => client.mockRestore();
-  const view = render(<UnmadeGroupChanges organizationId="org-1" />);
+  const spies = [
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      engine.client,
+    ),
+    spyOn(TwoFactorNotice, "OrganizationTwoFactorNotice").mockReturnValue(null),
+  ];
+  restore = () => {
+    for (const spy of spies) spy.mockRestore();
+  };
+  const view = render(<OrgManagerFeedback model={MODEL} />);
   act(show);
   return view;
 }
@@ -67,13 +84,22 @@ test("a change of a group that was not made is shown until it is dismissed", asy
     notice({ id: "removal", message: NOT_REMOVED }),
     notice({ id: "adding", message: "Adding Carol to Editors was not done." }),
   ]);
-  const found = await view.findByText(NOT_REMOVED);
-  const banner = found.closest(".mini-app-notice-banner");
-  const dismiss = banner?.querySelector("button");
-  if (!dismiss) throw new Error("no way to dismiss it");
-  fireEvent.click(dismiss);
+  fireEvent.click(await view.findByLabelText(`Dismiss: ${NOT_REMOVED}`));
   await waitFor(() => expect(view.queryByText(NOT_REMOVED)).toBeNull());
   expect(view.getByText("Adding Carol to Editors was not done.")).toBeTruthy();
+});
+
+test("a notice that cannot be dismissed stays, and Org Manager says why", async () => {
+  let works = false;
+  const removal = notice({ id: "removal", message: NOT_REMOVED });
+  const view = open([removal], () => works);
+  const dismiss = await view.findByLabelText(`Dismiss: ${NOT_REMOVED}`);
+  fireEvent.click(dismiss);
+  await view.findByText("The database is locked.");
+  expect(view.getByText(NOT_REMOVED)).toBeTruthy();
+  works = true;
+  fireEvent.click(dismiss);
+  await waitFor(() => expect(view.container.textContent).toBe(""));
 });
 
 test("notices of another organization or about folders are not shown", async () => {

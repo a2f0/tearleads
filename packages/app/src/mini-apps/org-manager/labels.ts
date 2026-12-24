@@ -264,6 +264,7 @@ export const ORG_MANAGER_LABELS = {
   twoFactorStopRequiring: "Stop requiring",
   uninitialized: "Uninitialized",
   unmadeGroupChange: "A change of a group was not made",
+  unmadeGroupChangeKept: "The notice could not be dismissed.",
   unmadeGroupChangesHeading: "Changes that were not made",
   unnamedOrganization: "Untitled organization",
   updated: "Updated",

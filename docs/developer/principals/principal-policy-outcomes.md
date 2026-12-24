@@ -141,7 +141,8 @@ the record then stays.
 - The history cannot be read or verified. The record stays.
 
 Org Manager shows the notice above its pages, for the organization that is open,
-and Explorer shows it under Recovery. Dismissing it in one removes it from both.
+and Explorer shows it under Recovery. It is one notice, so dismissing it in one
+removes it from the other as well, once that has read its list again.
 
 Any other failure keeps the record, including 429 and the coded rollback 503. A
 rotation that nobody asked for starts again by itself, so it leaves no notice.
