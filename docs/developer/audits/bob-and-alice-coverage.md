@@ -108,7 +108,7 @@ device behavior of other rows to the simulator.
 | Feature | Files |
 | --- | --- |
 | `POST /documents` and `/containers/with-metadata-document` | `downloadHistory`. Also the create retries and `oversizedCreate`. |
-| Commit a request other than an edit, then lose its response | `containerMoveReplay`, the create retries, `documentPurge`, `organizationCreationRetry` |
+| Commit a request other than an edit, then lose its response | `containerMoveReplay`, the create retries, `documentPurge`, `organizationCreationRetry`, `interruptedOrgCreation`, `interruptedDeviceEnrollment`, `takenBackMove`, `failedFolderChange` |
 | `/link`, `/unlink`, `/move`, and purge | `createRetryAfterPeerChange`, `createRetryAfterFolderChange`, `containerCreateRetryAfterPeerDelete`, `containerMoveReplay`, `takenBackMove` |
 | A writer that signs a false span | The `falseSpan*` files and `allVoidUnlink` |
 | A second app user with grants that change | Every file that shares |
