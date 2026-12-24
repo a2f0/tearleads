@@ -10,10 +10,8 @@ const rootToolingWorkspace = {
   entry: [],
   project: [],
   ignoreDependencies: ["@commitlint/cli", "lint-staged"],
-  ignoreBinaries: ["du", "pwsh", "shellcheck", "tokei"],
+  ignoreBinaries: ["pwsh", "shellcheck", "tokei"],
 };
-
-const capacitorNativePluginDependencies = ["@capawesome/capacitor-file-picker"];
 
 const baseConfig = {
   ...strictConfigDefaults,
@@ -75,8 +73,6 @@ const baseConfig = {
         "scripts/buildApp.ts",
         "src/index.tsx",
         "src/servers/devServer.ts",
-        // Published by wrangler.app.jsonc and wrangler.demo.jsonc.
-        "src/worker/missingAssetWorker.ts",
         // Knip 6.40 finds e2eServer.ts through Playwright's webServer.command.
         "e2e/**/*.spec.ts",
         // Bundled by the diagnostics browser test through a runtime path.
@@ -102,7 +98,6 @@ const baseConfig = {
     },
     "packages/app-capacitor": {
       project: ["scripts/**/*.ts", "src/**/*.{ts,tsx}"],
-      ignoreDependencies: capacitorNativePluginDependencies,
     },
     "packages/app-electrobun": {
       entry: [
@@ -312,10 +307,7 @@ const productionConfig = {
         "scripts/buildWorker.ts!",
       ],
       project: productionProject,
-      ignoreDependencies: [
-        ...capacitorNativePluginDependencies,
-        "@capacitor/core",
-      ],
+      ignoreDependencies: ["@capacitor/core"],
     },
     "packages/app-electrobun": {
       entry: [

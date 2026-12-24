@@ -26,6 +26,7 @@ import type {
   RecoveryFolder,
 } from "../../workflows/container-contents/documentQueries/types";
 import { lastTryFields } from "./engineLastTry";
+import { moveFields } from "./engineMoveFields";
 
 export function parseSyncRefusalCode(
   value: string | null | undefined,
@@ -160,20 +161,6 @@ export function leadingRefusalCode(
     codes.find((code) => code !== null) ??
     null
   );
-}
-
-/**
- * The folder that has the item once its move is cancelled, or null if that is not
- * certain. The engine shows a refused document in its folder again (`shownIn`), and
- * keeps the first parent of a moved folder. Of a document that was moved twice, the
- * entry names only the folder in between.
- */
-export function returnContainerIdOfMove(
-  intent: EngineLocalIntentSummary,
-  shownIn: string | null,
-): string | null {
-  if (intent.holdKind === "placement_reconciled") return shownIn;
-  return intent.lane === "document.placement" ? null : intent.sourceContainerId;
 }
 
 export interface RefusedDocumentMove {
@@ -431,9 +418,7 @@ function addLocalIntentToPendingWrites(
     ...lastTryFields(intent.lastAttemptedAt, intent.lastTry),
     lastError: intent.lastError,
     refusalCode,
-    ...(kind === "move"
-      ? { returnContainerId: returnContainerIdOfMove(intent, shownIn) }
-      : {}),
+    ...(kind === "move" ? moveFields(intent, shownIn) : {}),
     status: isBlocked ? "blocked" : "pending",
     targetContainerId: intent.targetContainerId,
     updatedAt: intent.updatedAt,

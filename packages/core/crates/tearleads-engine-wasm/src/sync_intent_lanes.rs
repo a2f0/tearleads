@@ -462,7 +462,7 @@ impl WasmSyncRuntime {
                 },
             }
         });
-        if let Some(err @ SyncError::Keying(_)) = &replay_err {
+        if let Some(err) = &replay_err {
             record_intent_keying_incident(&mut storage, &api_origin, work, err, now_iso);
         }
         if let Some(new_held) = committed_held {

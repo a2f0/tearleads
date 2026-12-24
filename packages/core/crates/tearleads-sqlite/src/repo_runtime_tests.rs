@@ -275,8 +275,9 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "local_sync_notices",
     // repos/key_looks.rs (1)
     "organization_key_looks",
-    // repos/leave_request_checks.rs (1)
+    // repos/group_names.rs (1)
     "organization_group_names",
+    // repos/leave_request_checks.rs (1)
     "organization_leave_request_checks",
     // repos/org_anchors.rs (2)
     "organization_founders",

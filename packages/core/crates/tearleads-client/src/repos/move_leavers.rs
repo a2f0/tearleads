@@ -2,7 +2,7 @@
 
 use super::intents::CANCELLED_HOLD_KIND;
 use super::tombstone_holds::shown_links_sql;
-use super::{RepoError, exec_sql, opt_text, req_text};
+use super::{RepoError, exec_sql, opt_text, req_bool, req_i64, req_text};
 use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
@@ -14,6 +14,54 @@ pub enum Leaver {
     /// Notes whose moves wait for the same folders, namely those that they are put into. The
     /// list is empty if they only leave some, or are taken back to where they were.
     Notes(Vec<String>),
+}
+
+/// Moves that take the same thing, or notes to the same folders, out of `folder`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaving {
+    /// The folder that is left.
+    pub folder: String,
+    /// What leaves it.
+    pub leaver: Leaver,
+    /// The ID of one of these moves.
+    pub intent_id: String,
+    /// How many moves there are.
+    pub count: u64,
+}
+
+/// What a waiting move moves, for the user to recognize.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedItem {
+    /// The name on this device, if there is one.
+    pub name: Option<String>,
+    /// Whether it is a folder, and not a note.
+    pub is_folder: bool,
+}
+
+/// What the move `intent_id` moves, if it still waits.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn moved_item<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    intent_id: &str,
+) -> Result<Option<MovedItem>, RepoError> {
+    let sql = r#"SELECT i.lane = 'container.move' AS is_folder,
+                        NULLIF(COALESCE(c.display_name, p.title), '') AS name
+                 FROM "local_intents" i
+                 LEFT JOIN "containers" c ON i.lane = 'container.move' AND c.id = i.subject_id
+                 LEFT JOIN "document_projection" p ON i.lane = 'document.placement'
+                   AND (p.local_id = i.local_id OR p.document_id = i.subject_id)
+                 WHERE i.id = ?1 LIMIT 1"#;
+    let found = exec_sql(storage, sql, vec![SqlValue::Text(intent_id.to_owned())])?;
+    let row = found.rows.first();
+    row.map(|row| {
+        Ok(MovedItem {
+            name: opt_text(row, "local_intents", "name")?,
+            is_folder: req_bool(row, "local_intents", "is_folder")?,
+        })
+    })
+    .transpose()
 }
 
 /// The folder and every one that it lies in on this device.
@@ -57,7 +105,7 @@ pub fn folder_and_above<S: StoragePort + ?Sized>(
 pub fn folders_with_leavers<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
-) -> Result<Vec<(String, Leaver)>, RepoError> {
+) -> Result<Vec<Leaving>, RepoError> {
     let shown = shown_links_sql();
     let sql = format!(
         r#"WITH RECURSIVE moves AS (
@@ -116,26 +164,33 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
              UNION
              SELECT intent, target FROM notes WHERE NOT has_list AND NOT is_cancelled
            )
-           SELECT DISTINCT t.id AS left_folder, m.id AS folder,
-                  CASE WHEN m.id IS NULL THEN (
-                    SELECT group_concat(id, char(10)) FROM (
-                      SELECT w.id FROM wanted w WHERE w.intent = t.leaver ORDER BY w.id)
-                  ) END AS targets
-           FROM there t
-           LEFT JOIN here h ON h.leaver = t.leaver AND h.id = t.id
-           LEFT JOIN moves m ON m.intent = t.leaver
-           WHERE h.id IS NULL AND t.id IN (SELECT id FROM moves)"#
+           SELECT left_folder, folder, targets, MIN(leaver) AS intent, COUNT(*) AS count FROM (
+             SELECT t.id AS left_folder, m.id AS folder, t.leaver,
+                    CASE WHEN m.id IS NULL THEN (
+                      SELECT group_concat(id, char(10)) FROM (
+                        SELECT w.id FROM wanted w WHERE w.intent = t.leaver ORDER BY w.id)
+                    ) END AS targets
+             FROM there t
+             LEFT JOIN here h ON h.leaver = t.leaver AND h.id = t.id
+             LEFT JOIN moves m ON m.intent = t.leaver
+             WHERE h.id IS NULL AND t.id IN (SELECT id FROM moves))
+           GROUP BY left_folder, folder, targets"#
     );
     let found = exec_sql(storage, &sql, vec![SqlValue::Text(app_kind.to_owned())])?;
     let rows = found.rows.iter();
     rows.map(|row| {
-        let left = req_text(row, "local_intents", "left_folder")?;
-        if let Some(folder) = opt_text(row, "local_intents", "folder")? {
-            return Ok((left, Leaver::Folder(folder)));
-        }
-        let targets = opt_text(row, "local_intents", "targets")?.unwrap_or_default();
-        let targets = targets.lines().map(str::to_owned).collect();
-        Ok((left, Leaver::Notes(targets)))
+        let leaver = if let Some(folder) = opt_text(row, "local_intents", "folder")? {
+            Leaver::Folder(folder)
+        } else {
+            let targets = opt_text(row, "local_intents", "targets")?.unwrap_or_default();
+            Leaver::Notes(targets.lines().map(str::to_owned).collect())
+        };
+        Ok(Leaving {
+            folder: req_text(row, "local_intents", "left_folder")?,
+            leaver,
+            intent_id: req_text(row, "local_intents", "intent")?,
+            count: u64::try_from(req_i64(row, "local_intents", "count")?).unwrap_or(1),
+        })
     })
     .collect()
 }
