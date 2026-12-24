@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyCheckpoint, PrincipalPolicyPin};
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 
@@ -134,6 +135,25 @@ fn a_long_history_is_read_once() {
     assert_eq!(organization.read_after_a_restart(), [0, 70]);
     // Every stored version is a full copy, so few of them are stored.
     assert_eq!(organization.stored_versions(), Some(70));
+}
+
+/// Its members are not the ones that its state signs.
+#[test]
+fn a_damaged_history_is_read_from_the_first_page_again() {
+    let mut organization = LongOrganization::new(70);
+    assert_eq!(organization.read_after_a_restart(), [0, 32, 64]);
+    let damage = SqlQuery {
+        sql: r#"UPDATE "principal_policy_bundles" SET current_projection_json = '[]'
+                WHERE principal_id = ?1"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(ORG_ID.to_owned())],
+    };
+    let _ = organization.world.install.db.exec(&damage).unwrap();
+    organization.grow_to(73);
+    assert_eq!(organization.read_after_a_restart(), [0, 32, 64]);
+    // The new one has taken its place.
+    assert_eq!(organization.stored_versions(), Some(73));
+    assert_eq!(organization.read_after_a_restart(), [0]);
 }
 
 #[test]

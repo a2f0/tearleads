@@ -60,6 +60,25 @@ fn parse_policy_bundle(row: &SqlRow) -> Result<PrincipalPolicyBundle, RepoError>
     r.finish(rec)
 }
 
+/// The stored bundles that `which` selects and sorts.
+fn select_bundles<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    which: &str,
+    bindings: &[&str],
+) -> Result<Vec<PrincipalPolicyBundle>, RepoError> {
+    let sql = format!(
+        r#"SELECT principal_type, principal_id, state_hash, is_current,
+                  identity_bundle_format, current_state_json, current_payload_json,
+                  current_projection_json, current_grants_json,
+                  current_member_envelopes_json, previous_states_json, updated_at
+           FROM "principal_policy_bundles"
+           {which}"#
+    );
+    let bindings = bindings.iter().map(|it| SqlValue::Text((*it).to_owned()));
+    let res = exec_sql(storage, &sql, bindings.collect())?;
+    res.rows.iter().map(parse_policy_bundle).collect()
+}
+
 fn bundles_content_equal(a: &PrincipalPolicyBundle, b: &PrincipalPolicyBundle) -> bool {
     a.identity_bundle_format == b.identity_bundle_format
         && a.current_state_json == b.current_state_json
@@ -79,20 +98,8 @@ pub fn get_current_principal_policy_bundle<S: StoragePort + ?Sized>(
     principal_type: &str,
     principal_id: &str,
 ) -> Result<Option<PrincipalPolicyBundle>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT principal_type, principal_id, state_hash, is_current,
-                  identity_bundle_format, current_state_json, current_payload_json,
-                  current_projection_json, current_grants_json,
-                  current_member_envelopes_json, previous_states_json, updated_at
-           FROM "principal_policy_bundles"
-           WHERE principal_type = ?1 AND principal_id = ?2 AND is_current = 1"#,
-        vec![
-            SqlValue::Text(principal_type.to_owned()),
-            SqlValue::Text(principal_id.to_owned()),
-        ],
-    )?;
-    res.rows.first().map(parse_policy_bundle).transpose()
+    let which = "WHERE principal_type = ?1 AND principal_id = ?2 AND is_current = 1";
+    Ok(select_bundles(storage, which, &[principal_type, principal_id])?.pop())
 }
 
 /// Loads both the current bundle and (if different) the retained bundle for
@@ -106,24 +113,11 @@ pub fn load_current_and_retained_bundles<S: StoragePort + ?Sized>(
     principal_id: &str,
     state_hash: &str,
 ) -> Result<Vec<PrincipalPolicyBundle>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT principal_type, principal_id, state_hash, is_current,
-                  identity_bundle_format, current_state_json, current_payload_json,
-                  current_projection_json, current_grants_json,
-                  current_member_envelopes_json, previous_states_json, updated_at
-           FROM "principal_policy_bundles"
-           WHERE principal_type = ?1
+    let which = "WHERE principal_type = ?1
              AND principal_id = ?2
              AND (is_current = 1 OR state_hash = ?3)
-           ORDER BY is_current DESC, state_hash ASC"#,
-        vec![
-            SqlValue::Text(principal_type.to_owned()),
-            SqlValue::Text(principal_id.to_owned()),
-            SqlValue::Text(state_hash.to_owned()),
-        ],
-    )?;
-    res.rows.iter().map(parse_policy_bundle).collect()
+           ORDER BY is_current DESC, state_hash ASC";
+    select_bundles(storage, which, &[principal_type, principal_id, state_hash])
 }
 
 /// Lists all stored `principal_policy_bundles`, ordered deterministically by
@@ -134,17 +128,8 @@ pub fn load_current_and_retained_bundles<S: StoragePort + ?Sized>(
 pub fn list_all_principal_policy_bundles<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<PrincipalPolicyBundle>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT principal_type, principal_id, state_hash, is_current,
-                  identity_bundle_format, current_state_json, current_payload_json,
-                  current_projection_json, current_grants_json,
-                  current_member_envelopes_json, previous_states_json, updated_at
-           FROM "principal_policy_bundles"
-           ORDER BY is_current DESC, principal_type ASC, principal_id ASC, state_hash ASC"#,
-        Vec::new(),
-    )?;
-    res.rows.iter().map(parse_policy_bundle).collect()
+    let which = "ORDER BY is_current DESC, principal_type ASC, principal_id ASC, state_hash ASC";
+    select_bundles(storage, which, &[])
 }
 
 fn upsert_bundle_row<S: StoragePort + ?Sized>(
@@ -194,21 +179,8 @@ fn get_policy_bundle_by_hash<S: StoragePort + ?Sized>(
     principal_id: &str,
     state_hash: &str,
 ) -> Result<Option<PrincipalPolicyBundle>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT principal_type, principal_id, state_hash, is_current,
-                  identity_bundle_format, current_state_json, current_payload_json,
-                  current_projection_json, current_grants_json,
-                  current_member_envelopes_json, previous_states_json, updated_at
-           FROM "principal_policy_bundles"
-           WHERE principal_type = ?1 AND principal_id = ?2 AND state_hash = ?3"#,
-        vec![
-            SqlValue::Text(principal_type.to_owned()),
-            SqlValue::Text(principal_id.to_owned()),
-            SqlValue::Text(state_hash.to_owned()),
-        ],
-    )?;
-    res.rows.first().map(parse_policy_bundle).transpose()
+    let which = "WHERE principal_type = ?1 AND principal_id = ?2 AND state_hash = ?3";
+    Ok(select_bundles(storage, which, &[principal_type, principal_id, state_hash])?.pop())
 }
 
 fn extract_stored_head_version<S: StoragePort + ?Sized>(
@@ -351,22 +323,8 @@ pub fn retain_principal_policy_bundle<S: StoragePort + ?Sized>(
     references: &[PrincipalPolicyBundleReference],
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "retain_policy_bundle", |tx| {
-        let existing = exec_sql(
-            tx,
-            r#"SELECT principal_type, principal_id, state_hash, is_current,
-                      identity_bundle_format, current_state_json, current_payload_json,
-                      current_projection_json, current_grants_json,
-                      current_member_envelopes_json, previous_states_json, updated_at
-               FROM "principal_policy_bundles"
-               WHERE principal_type = ?1 AND principal_id = ?2 AND state_hash = ?3"#,
-            vec![
-                SqlValue::Text(bundle.principal_type.clone()),
-                SqlValue::Text(bundle.principal_id.clone()),
-                SqlValue::Text(bundle.state_hash.clone()),
-            ],
-        )?;
-        if let Some(row) = existing.rows.first() {
-            let stored = parse_policy_bundle(row)?;
+        let (kind, id) = (&bundle.principal_type, &bundle.principal_id);
+        if let Some(stored) = get_policy_bundle_by_hash(tx, kind, id, &bundle.state_hash)? {
             if !bundles_content_equal(&stored, bundle) {
                 return Err(RepoError::EquivocationDetected {
                     scope: format!("{}:{}", bundle.principal_type, bundle.principal_id),
@@ -378,6 +336,27 @@ pub fn retain_principal_policy_bundle<S: StoragePort + ?Sized>(
         }
         index_principal_policy_bundle_references(tx, references)
     })
+}
+
+/// Deletes the one stored bundle with `state_hash`. The checkpoint stays.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_principal_policy_bundle<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    principal_type: &str,
+    principal_id: &str,
+    state_hash: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"DELETE FROM "principal_policy_bundles"
+           WHERE principal_type = ?1 AND principal_id = ?2 AND state_hash = ?3"#,
+        [principal_type, principal_id, state_hash]
+            .map(|text| SqlValue::Text(text.to_owned()))
+            .to_vec(),
+    )?;
+    Ok(())
 }
 
 /// Deletes `principal_policy_bundles` and `principal_policy_bundle_references`
