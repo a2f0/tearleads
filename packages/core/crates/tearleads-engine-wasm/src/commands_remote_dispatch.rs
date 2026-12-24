@@ -14,6 +14,7 @@ use crate::commands_container_delete_purge::execute_container_delete_purge;
 use crate::commands_remote_auth::execute_auth_workflow;
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_containers::execute_container_mutation;
+use crate::commands_remote_containers_share::refuse_unknown_person;
 use crate::commands_remote_org::execute_org_workflow;
 #[cfg(feature = "billing")]
 use crate::commands_remote_org_billing::{execute_org_billing, execute_root_billing_admin};
@@ -56,9 +57,13 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         RemoteTapeSpec::ContainerMutation(s) => {
             let refused = &input.refused;
             let now_iso = input.now_iso;
+            let mut admin = AdminHttpClient::from_sync_client(sync_client);
+            if let Some(refusal) = refuse_unknown_person(tx, &mut admin, s, now_iso)? {
+                return Ok(refusal);
+            }
             execute_container_mutation(
                 tx,
-                &mut sync_client,
+                admin.as_sync_client_mut(),
                 rng,
                 held,
                 executor,

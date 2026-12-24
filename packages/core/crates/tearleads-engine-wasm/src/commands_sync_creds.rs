@@ -48,6 +48,20 @@ pub(crate) enum SyncAuthorInputCore {
     },
 }
 
+impl SyncAuthorInputCore {
+    /// The IDs of the organization and of the user who signs.
+    pub(crate) fn names(&self) -> (&str, &str) {
+        match self {
+            Self::Explicit(author) => (&author.organization_id, &author.signer_user_id),
+            Self::Enrolled {
+                organization_id,
+                signer_user_id,
+                ..
+            } => (organization_id, signer_user_id),
+        }
+    }
+}
+
 impl std::fmt::Debug for SyncAuthorInputCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

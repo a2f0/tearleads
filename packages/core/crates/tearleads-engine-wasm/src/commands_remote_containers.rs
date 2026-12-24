@@ -8,11 +8,9 @@ use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::folder_key_currency::FolderForShare;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    UserEncryptionTarget, recite_held_pinned_descendants, share_container,
+    CallerUnwrapKeys, ContainerMutationContext, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -22,11 +20,10 @@ use tearleads_engine::sync::{MutationPorts, SyncError};
 #[cfg(test)]
 pub(crate) use crate::commands_remote_containers_parse::parse_container_mutation_spec;
 pub(crate) use crate::commands_remote_containers_parse::{
-    ContainerMutationOp, ContainerMutationSpec, OwnedShareRecipient,
+    ContainerMutationOp, ContainerMutationSpec,
 };
-use crate::commands_remote_containers_rotate::{
-    encode_mutation_ack, execute_revoke, revoke_person,
-};
+use crate::commands_remote_containers_rotate::{execute_revoke, revoke_person};
+use crate::commands_remote_containers_share::{execute_share, share_with_person};
 use crate::commands_remote_org_group_keys::open_missing_group_keys;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
@@ -164,17 +161,12 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     refused: &Cell<Option<SyncError>>,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let given = match &spec.op {
-        ContainerMutationOp::Share {
-            initial_projection, ..
-        } => Some(initial_projection),
-        ContainerMutationOp::Revoke { .. } => None,
-    };
     let Some(exec) = executor else {
-        let given = given.ok_or_else(|| {
-            SyncError::protocol("a folder can be read only with installed sync credentials")
-        })?;
-        return attempt_container_mutation(storage, client, rng, held, None, spec, given, now_iso);
+        let ContainerMutationOp::ShareWithGroup { folder, .. } = &spec.op else {
+            let why = "a folder can be read only with installed sync credentials";
+            return Err(SyncError::protocol(why));
+        };
+        return attempt_container_mutation(storage, client, rng, held, None, spec, folder, now_iso);
     };
     let mut ports = MutationPorts {
         exec,
@@ -184,55 +176,25 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
         rng,
         held,
     };
-    let Some(given) = given else {
-        return revoke_person(&mut ports, spec, now_iso);
-    };
-    ports.retry_with_current(now_iso, |ports| {
-        let renewed = match folder_to_share(ports, spec, now_iso)? {
-            FolderForShare::Renewed(folder) => Some(folder),
-            FolderForShare::AsGiven { refusal } => {
-                refused.set(refusal);
-                None
-            }
-        };
-        attempt_container_mutation(
-            ports.storage,
-            ports.client,
-            ports.rng,
-            ports.held,
-            Some(&mut *ports.exec),
-            spec,
-            renewed.as_ref().unwrap_or(given),
-            now_iso,
-        )
-    })
-}
-
-/// The folder that is changed, with a new key if it has to get one before it is shared with
-/// a user. See [`MutationPorts::folder_for_share`].
-fn folder_to_share<H: EngineHostCallbacks>(
-    ports: &mut HostMutationPorts<'_, '_, '_, '_, H>,
-    spec: &ContainerMutationSpec,
-    now_iso: &str,
-) -> Result<FolderForShare, SyncError> {
-    let as_given = FolderForShare::AsGiven { refusal: None };
-    let ContainerMutationOp::Share {
-        container_id,
-        initial_projection: folder,
-        recipient:
-            OwnedShareRecipient::User {
-                user_id,
-                access_level,
-            },
-        ..
-    } = &spec.op
-    else {
-        return Ok(as_given);
-    };
-    let targets = current_user_targets(ports.storage, &spec.user_targets, Some(&*ports.exec))?;
-    match targets.get(user_id) {
-        Some(user) => ports.folder_for_share(container_id, folder, user, access_level, now_iso),
-        None => Ok(as_given),
+    match &spec.op {
+        ContainerMutationOp::ShareWithPerson { .. } => {
+            share_with_person(&mut ports, spec, refused, now_iso)
+        }
+        ContainerMutationOp::Revoke { .. } => revoke_person(&mut ports, spec, now_iso),
+        ContainerMutationOp::ShareWithGroup { folder, .. } => {
+            ports.retry_with_current(now_iso, |ports| {
+                attempt_container_mutation(
+                    ports.storage,
+                    ports.client,
+                    ports.rng,
+                    ports.held,
+                    Some(&mut *ports.exec),
+                    spec,
+                    folder,
+                    now_iso,
+                )
+            })
+        }
     }
 }
 
@@ -315,7 +277,8 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
         known_keks: &mut known_keks,
     };
     let (result, slices, cache_update) = match &spec.op {
-        ContainerMutationOp::Share { .. } => {
+        ContainerMutationOp::ShareWithPerson { .. }
+        | ContainerMutationOp::ShareWithGroup { .. } => {
             execute_share(&mut env, &spec.op, folder, initial_kek_count)?
         }
         ContainerMutationOp::Revoke { user_id, .. } => {
@@ -336,88 +299,4 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
         }
     }
     Ok((result, slices))
-}
-
-fn execute_share<H: EngineHostCallbacks>(
-    env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
-    op: &ContainerMutationOp,
-    projection: &Value,
-    initial_kek_count: usize,
-) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
-    let ContainerMutationOp::Share {
-        container_id,
-        recipient,
-        read_model_cursor,
-        ..
-    } = op
-    else {
-        return Err(SyncError::Protocol(
-            "expected share container op".to_owned(),
-        ));
-    };
-    let rec_ref = match recipient {
-        OwnedShareRecipient::User {
-            user_id,
-            access_level,
-        } => {
-            let target = env.ctx.user_targets.get(user_id).ok_or_else(|| {
-                SyncError::Protocol(format!("missing userTarget for '{user_id}'"))
-            })?;
-            ContainerShareRecipient::User {
-                target,
-                access_level,
-            }
-        }
-        OwnedShareRecipient::Group {
-            principal_id,
-            access_level,
-        } => {
-            let policy = env.ctx.group_policies.get(principal_id).ok_or_else(|| {
-                SyncError::Protocol(format!("missing groupPolicy for '{principal_id}'"))
-            })?;
-            ContainerShareRecipient::Group {
-                policy,
-                access_level,
-            }
-        }
-    };
-    let ack = share_container(
-        env.storage,
-        env.client,
-        &PureRustBulkCrypto,
-        env.rng,
-        env.held,
-        container_id,
-        projection.clone(),
-        &rec_ref,
-        read_model_cursor.as_deref(),
-        env.ctx,
-        env.known_keks,
-    )?;
-    let recited_ids = recite_held_pinned_descendants(
-        env.storage,
-        env.client,
-        env.rng,
-        &env.ctx.author.organization_id,
-        std::slice::from_ref(container_id),
-        env.ctx,
-    )?;
-    let mut evict_container_ids =
-        tearleads_core::canonical::StringSet::from_iter([container_id.clone()]);
-    for cid in recited_ids {
-        let _ = evict_container_ids.insert(cid);
-    }
-    if env.known_keks.len() > initial_kek_count {
-        for anc_id in path_container_ids(projection) {
-            let _ = evict_container_ids.insert(anc_id);
-        }
-    }
-    Ok((
-        tearleads_engine::json_obj! { "ack": encode_mutation_ack(&ack) },
-        MUTATION_SLICES.to_vec(),
-        MutationCacheUpdate {
-            evict_container_ids,
-            prime_projection: None,
-        },
-    ))
 }

@@ -51,7 +51,11 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
         knownKeks: { "ep-bad": "!!!not-base64!!!" },
         operation: "share",
         projection: {},
-        recipient: { accessLevel: "read", kind: "user", userId: USER_ID },
+        recipient: {
+          accessLevel: "read",
+          kind: "group",
+          principalId: GROUP_ID,
+        },
       }),
     ).toThrow(/canonical base64/i);
 
@@ -76,7 +80,11 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
         knownKeks: { "ep-bad": "!!!invalid!!!" },
         operation: "share",
         projection: {},
-        recipient: { accessLevel: "read", kind: "user", userId: USER_ID },
+        recipient: {
+          accessLevel: "read",
+          kind: "group",
+          principalId: GROUP_ID,
+        },
       });
       expect(badCmPromise).toBeInstanceOf(Promise);
       await expect(badCmPromise).rejects.toThrow(/canonical base64/i);
@@ -93,16 +101,15 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
       > = [
         [
           {
-            ...BASE_CREDS,
+            author: BASE_CREDS.author,
             containerId: CONTAINER_ID,
             operation: "share",
-            projection: {},
             recipient: { accessLevel: "read", kind: "user", userId: USER_ID },
           },
           {
-            errorIncludes: `missing userTarget for '${USER_ID}'`,
-            kind: "local",
-            ok: false,
+            kind: "http",
+            method: "GET",
+            path: "/organizations",
           },
         ],
         [

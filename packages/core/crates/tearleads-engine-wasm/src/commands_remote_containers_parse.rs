@@ -20,25 +20,24 @@ use crate::commands_sync_creds::SyncAuthorInputCore;
 #[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
 
-/// Owned share recipient specification.
-#[derive(Debug)]
-pub(crate) enum OwnedShareRecipient {
-    User {
-        user_id: String,
-        access_level: String,
-    },
-    Group {
-        principal_id: String,
-        access_level: String,
-    },
-}
-
 /// Specific container mutation operation parameters.
 pub(crate) enum ContainerMutationOp {
-    Share {
+    /// Gives a person access to the folder by name. The engine reads both itself, and checks
+    /// that the organization vouches for the person.
+    ShareWithPerson {
         container_id: String,
-        initial_projection: Value,
-        recipient: OwnedShareRecipient,
+        user_id: String,
+        access_level: String,
+        /// Up to where this device has read the organization. See
+        /// [`ContainerMutationSpec::keep_read_model_cursor`].
+        read_model_cursor: Option<String>,
+    },
+    /// Gives a group access to the folder, which the page has read.
+    ShareWithGroup {
+        container_id: String,
+        folder: Value,
+        group_id: String,
+        access_level: String,
         read_model_cursor: Option<String>,
     },
     /// Takes away the access that a person has to the folder by name. The engine reads the
@@ -329,14 +328,21 @@ pub(crate) fn parse_container_mutation_spec(
             let rec = params.get("recipient").ok_or_else(|| {
                 crate::cmd_errors::err_msg("invalid_params", "missing 'recipient' object")
             })?;
-            let recipient = match req_str(rec, "kind")? {
-                "user" => OwnedShareRecipient::User {
+            let container_id = req_str(params, "containerId")?.to_owned();
+            let access_level = req_str(rec, "accessLevel")?.to_owned();
+            match req_str(rec, "kind")? {
+                "user" => ContainerMutationOp::ShareWithPerson {
+                    container_id,
                     user_id: req_str(rec, "userId")?.to_owned(),
-                    access_level: req_str(rec, "accessLevel")?.to_owned(),
+                    access_level,
+                    read_model_cursor: None,
                 },
-                "group" => OwnedShareRecipient::Group {
-                    principal_id: req_str(rec, "principalId")?.to_owned(),
-                    access_level: req_str(rec, "accessLevel")?.to_owned(),
+                "group" => ContainerMutationOp::ShareWithGroup {
+                    container_id,
+                    folder: req_obj_clone(params, "projection")?,
+                    group_id: req_str(rec, "principalId")?.to_owned(),
+                    access_level,
+                    read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
                 },
                 other => {
                     return Err((
@@ -344,12 +350,6 @@ pub(crate) fn parse_container_mutation_spec(
                         format!("unknown recipient kind '{other}'"),
                     ));
                 }
-            };
-            ContainerMutationOp::Share {
-                container_id: req_str(params, "containerId")?.to_owned(),
-                initial_projection: req_obj_clone(params, "projection")?,
-                recipient,
-                read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
             }
         }
         "revoke" => ContainerMutationOp::Revoke {

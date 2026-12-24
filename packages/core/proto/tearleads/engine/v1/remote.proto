@@ -68,7 +68,8 @@ message RemoteContainerMutationRequest {
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  // Who signs a share or revoke. Whom else a share wraps keys for is in the fields after it.
+  // Who signs a share or revoke. Whom else a share with a group wraps keys for is in the
+  // fields after it.
   optional SyncAuthorCredentials author = 5;
   optional SyncCallerUnwrapKeys caller_keys = 6;
   repeated SyncUserEncryptionTarget user_targets = 7;
@@ -76,7 +77,8 @@ message RemoteContainerMutationRequest {
   repeated SyncTrustedSignerPublicKey signer_public_keys = 9;
   map<string, bytes> known_keks = 10 [(tearleads.core.v1.zeroize) = true];
   // Opaque server-signed ContainerWriterProjectionResponse JSON object of the folder that is
-  // shared, for cryptographic verification (zeroized on drop). A revoke reads the folder itself.
+  // shared with a group, for cryptographic verification (zeroized on drop). A revoke and a
+  // share with a user read the folder themselves.
   optional string projection_json = 12 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true

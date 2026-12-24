@@ -55,6 +55,7 @@ mod commands_remote_auth_scratch;
 mod commands_remote_containers;
 mod commands_remote_containers_parse;
 mod commands_remote_containers_rotate;
+mod commands_remote_containers_share;
 mod commands_remote_dispatch;
 mod commands_remote_enrollment_precommit;
 mod commands_remote_org;

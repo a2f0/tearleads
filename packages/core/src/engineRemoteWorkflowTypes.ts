@@ -95,18 +95,30 @@ export type EngineRemoteContainerMutationInput =
       readonly operation: "share";
       readonly containerId: string;
       readonly projection: Readonly<Record<string, unknown>>;
-      readonly recipient:
-        | {
-            readonly kind: "user";
-            readonly userId: string;
-            readonly accessLevel: string;
-          }
-        | {
-            readonly kind: "group";
-            readonly principalId: string;
-            readonly accessLevel: string;
-          };
+      readonly recipient: {
+        readonly kind: "group";
+        readonly principalId: string;
+        readonly accessLevel: string;
+      };
       readonly readModelCursor?: string;
+    })
+  | (Pick<
+      EngineRemoteContainerMutationBaseInput,
+      "author" | "claimToken" | "nowIso"
+    > & {
+      /**
+       * Gives a user access to a folder by name. The engine reads the folder and everybody
+       * in it itself, and answers with the `status` "unvouched" or "refused" if it does not
+       * know who the user is.
+       */
+      readonly operation: "share";
+      readonly containerId: string;
+      readonly projection?: never;
+      readonly recipient: {
+        readonly kind: "user";
+        readonly userId: string;
+        readonly accessLevel: string;
+      };
     })
   | (Pick<
       EngineRemoteContainerMutationBaseInput,

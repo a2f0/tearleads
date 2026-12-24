@@ -23,7 +23,6 @@ import {
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { runEngineSyncQueryContainerProjections } from "./engineContainerRemoteWorkflow";
-import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 import {
   callerDeviceSignerOf,
   resolveEngineOrgSigner,
@@ -32,7 +31,6 @@ import type { EngineGroupRole } from "./enginePolicyHistoryHelpers";
 import {
   canonicalGroupNameKey,
   type EngineCollectedPolicySigner,
-  type EngineResolvedUserTarget,
   loadEngineOrgMetadataContainer,
   openEngineGroupName,
 } from "./enginePolicyResolution";
@@ -169,92 +167,6 @@ export type ShareAuthorContext = NonNullable<
   Awaited<ReturnType<typeof resolveShareAuthorContext>>
 >;
 
-export function hasMatchingDirectUserGrant(
-  projection: Readonly<Record<string, unknown>>,
-  userId: string,
-  accessLevel: "admin" | "read" | "write",
-): boolean {
-  const path = readRecordField(projection, "path");
-  const leaf = Array.isArray(path) ? path.at(-1) : null;
-  const state = isPlainRecord(leaf) ? readRecordField(leaf, "state") : null;
-  const grants = isPlainRecord(state)
-    ? readRecordField(state, "directGrants")
-    : null;
-  return (
-    Array.isArray(grants) &&
-    grants.some(
-      (g) =>
-        isPlainRecord(g) &&
-        readRecordField(g, "subjectType") === "user" &&
-        readRecordField(g, "subjectId") === userId &&
-        readRecordField(g, "accessLevel") === accessLevel,
-    )
-  );
-}
-
-export async function resolveUserShareRecipientFingerprint(input: {
-  readonly callerUserId: string;
-  readonly client: EngineClient;
-  readonly organizationId: string;
-  readonly rootSigningKeyFingerprint: string;
-  readonly userId: string;
-}): Promise<{
-  readonly expectedRecipientFp: string;
-  readonly memberGroupId: string | undefined;
-  readonly memberGroupStateHash: string | undefined;
-  readonly readModelCursor: string | undefined;
-} | null> {
-  if (input.userId === input.callerUserId) {
-    return {
-      expectedRecipientFp: input.rootSigningKeyFingerprint,
-      memberGroupId: undefined,
-      memberGroupStateHash: undefined,
-      readModelCursor: undefined,
-    };
-  }
-  const loadModel = async () => {
-    try {
-      const res = await input.client.dispatch({
-        method: "getOrgReadModel",
-        organizationId: input.organizationId,
-        requesterUserId: input.callerUserId,
-      });
-      return res.kind === "orgReadModel" ? res.readModel : null;
-    } catch {
-      return null;
-    }
-  };
-  let readModel = await loadModel();
-  if (!readModel) return null;
-  let directoryEntry = readModel.directoryUsers.find(
-    (u) => u.userId === input.userId,
-  );
-  if (!directoryEntry) {
-    await syncEngineOrgReadModelOnce(
-      input.client,
-      input.organizationId,
-      input.callerUserId,
-    ).catch(() => undefined);
-    readModel = await loadModel();
-    directoryEntry = readModel?.directoryUsers.find(
-      (u) => u.userId === input.userId,
-    );
-  }
-  const expectedRecipientFp = readNonEmptyString(
-    directoryEntry?.signingKeyFingerprint,
-  );
-  if (!readModel || !expectedRecipientFp) return null;
-  return {
-    expectedRecipientFp,
-    memberGroupId:
-      readNonEmptyString(readModel.state?.memberGroupId) ?? undefined,
-    memberGroupStateHash:
-      readNonEmptyString(readModel.state?.memberGroupStateHash) ?? undefined,
-    readModelCursor:
-      readModel.state?.cursor ?? readModel.appliedCursor ?? undefined,
-  };
-}
-
 export async function verifyEngineRosterRecipient(input: {
   readonly client: EngineClient;
   readonly membersGroupId?: string | null | undefined;
@@ -277,48 +189,26 @@ export async function verifyEngineRosterRecipient(input: {
       : {}),
     userId: input.userId,
   });
-  const status = readNonEmptyString(readRecordField(result, "status"));
-  if (status === "verified" || status === "roster_vouched") {
-    return;
+  throwUnlessVouchedFor(result, input.userId);
+  const status = readRecordField(result, "status");
+  if (status !== "verified" && status !== "roster_vouched") {
+    throw new UnverifiedUserIdentityError(input.userId);
   }
-  if (status === "refused") {
-    const message =
-      readNonEmptyString(readRecordField(result, "error")) ??
-      "Recipient identity verification failed";
-    throw new Error(message);
-  }
-  throw new UnverifiedUserIdentityError(input.userId);
 }
 
-export function buildUserShareTargetsAndSigners(
-  baseSignerPublicKeys: ShareAuthorContext["signerPublicKeys"],
-  targets: ReadonlyArray<EngineResolvedUserTarget>,
-) {
-  const userTargets = targets.map((t) => ({
-    keyFingerprint: t.keyFingerprint,
-    publicKeyBase64: t.publicKeyBase64,
-    userDeviceStateHash: t.userDeviceStateHash,
-    userId: t.userId,
-    userKeyEpoch: t.userKeyEpoch,
-  }));
-  const signerPublicKeys = [
-    ...baseSignerPublicKeys,
-    ...targets.flatMap((t) => [
-      {
-        deviceId: "root",
-        keyFingerprint: t.signingKeyFingerprint,
-        publicKeyBase64: t.signingPublicKeyBase64,
-        userId: t.userId,
-      },
-      ...t.deviceSigners.map((d) => ({
-        deviceId: d.deviceId,
-        keyFingerprint: d.signingKeyFingerprint,
-        publicKeyBase64: d.signingPublicKeyBase64,
-        userId: t.userId,
-      })),
-    ]),
-  ];
-  return { signerPublicKeys, userTargets };
+/** Throws if the engine's `answer` is that it knows nobody who vouches for the user. */
+export function throwUnlessVouchedFor(
+  answer: Readonly<Record<string, unknown>>,
+  userId: string,
+): void {
+  const status = readRecordField(answer, "status");
+  if (status === "refused") {
+    throw new Error(
+      readNonEmptyString(readRecordField(answer, "error")) ??
+        "Recipient identity verification failed",
+    );
+  }
+  if (status === "unvouched") throw new UnverifiedUserIdentityError(userId);
 }
 
 /** The state of a group that the read model lists, or `null`. */

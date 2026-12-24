@@ -104,6 +104,25 @@ where
             })
     }
 
+    /// Reads the devices and the newest key of a user.
+    ///
+    /// # Errors
+    /// Returns the error of the read, also if this device has verified a newer state.
+    pub(in crate::sync) fn read_person(
+        &mut self,
+        user_id: &str,
+        now_iso: &str,
+    ) -> Result<(), SyncError> {
+        let behind = SyncError::RecipientBehind(Recipient::User(user_id.to_owned()));
+        let now_ms = self.client.answered_at_ms();
+        let asked = &self.exec.asked_people;
+        let question = asked.question(user_id.to_owned(), None, now_ms);
+        let _ = self.refresh_named_by(&behind, &mut RecipientReads::default(), now_iso)?;
+        let answered = AskedPeopleEvent::Ended(question, Outcome::Answered);
+        self.exec.change_asked_people(answered);
+        Ok(())
+    }
+
     /// The verified folder once it names this key of `user`, or a newer one. After a
     /// conflict it is read and asked for again, once.
     fn renewed_for(
@@ -114,13 +133,7 @@ where
     ) -> Result<Value, SyncError> {
         let held = self.exec.user_targets().get(&user.user_id);
         if held.is_none_or(|held| held.user_key_epoch < user.user_key_epoch) {
-            let behind = SyncError::RecipientBehind(Recipient::User(user.user_id.clone()));
-            let now_ms = self.client.answered_at_ms();
-            let asked = &self.exec.asked_people;
-            let question = asked.question(user.user_id.clone(), None, now_ms);
-            let _ = self.refresh_named_by(&behind, &mut RecipientReads::default(), now_iso)?;
-            let answered = AskedPeopleEvent::Ended(question, Outcome::Answered);
-            self.exec.change_asked_people(answered);
+            self.read_person(&user.user_id, now_iso)?;
         }
         let wanted = AskedPeopleEvent::Wanted(user.user_id.clone());
         self.exec.change_asked_people(wanted);

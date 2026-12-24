@@ -6,7 +6,6 @@ import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/respon
 import type { ContainerContentsStoreRuntime } from "../../client";
 import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
-import { isFolderKeyNotRenewedError } from "../engineErrorCode";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   readNonEmptyString,
@@ -16,18 +15,15 @@ import {
 import { runEngineRemoteContainerMutation } from "./engineContainerRemoteWorkflow";
 import {
   buildGroupShareSigners,
-  buildUserShareTargetsAndSigners,
   checkGroupShareName,
-  hasMatchingDirectUserGrant,
   listedGroupStateHash,
   loadContainerProjection,
   type ParsedGroupPolicyHead,
   parseGroupPolicyHead,
   parsePolicyHistoryCurrentBundle,
   resolveShareAuthorContext,
-  resolveUserShareRecipientFingerprint,
   type ShareAuthorContext,
-  verifyEngineRosterRecipient,
+  throwUnlessVouchedFor,
 } from "./engineContainerShareHelpers";
 import { commitEngineGroupContainerGrant } from "./engineGroupGrantCommit";
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
@@ -35,7 +31,6 @@ import { readEngineGroupRole } from "./enginePolicyHistoryHelpers";
 import {
   collectEnginePolicySigners,
   extractEngineExternalAuthorityHistoricalHeads,
-  resolveEngineUserEncryptionTarget,
 } from "./enginePolicyResolution";
 
 interface ShareContainerWithGroupInput {
@@ -140,8 +135,6 @@ async function commitOrDispatchGroupShare(
 
 function isStaleShareMutationError(error: unknown): boolean {
   if (error instanceof GroupShareNameMismatchError) return false;
-  // The engine has read the folder and its people again itself.
-  if (isFolderKeyNotRenewedError(error)) return false;
   const message =
     error instanceof Error
       ? error.message.toLowerCase()
@@ -157,68 +150,10 @@ function isStaleShareMutationError(error: unknown): boolean {
   );
 }
 
-async function dispatchUserShareWithRetries(input: {
-  readonly accessLevel: "admin" | "read" | "write";
-  readonly client: EngineClient;
-  readonly containerId: string;
-  readonly ctx: NonNullable<
-    Awaited<ReturnType<typeof resolveShareAuthorContext>>
-  >;
-  readonly readModelCursor: string | null | undefined;
-  readonly signerPublicKeys: ReturnType<
-    typeof buildUserShareTargetsAndSigners
-  >["signerPublicKeys"];
-  readonly userId: string;
-  readonly userTargets: ReturnType<
-    typeof buildUserShareTargetsAndSigners
-  >["userTargets"];
-}): Promise<boolean> {
-  const {
-    accessLevel,
-    client,
-    containerId,
-    ctx,
-    readModelCursor,
-    signerPublicKeys,
-    userId,
-    userTargets,
-  } = input;
-  const maxAttempts = 4;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const projection = await loadContainerProjection(
-      client,
-      containerId,
-      attempt > 0,
-    );
-    if (!projection) return false;
-    if (hasMatchingDirectUserGrant(projection, userId, accessLevel)) {
-      return true;
-    }
-    try {
-      await runEngineRemoteContainerMutation(client, {
-        author: ctx.credentials.author,
-        ...(ctx.credentials.callerKeys
-          ? { callerKeys: ctx.credentials.callerKeys }
-          : {}),
-        containerId,
-        operation: "share",
-        projection,
-        ...(readModelCursor ? { readModelCursor } : {}),
-        recipient: { accessLevel, kind: "user", userId },
-        signerPublicKeys,
-        userTargets,
-      });
-      return true;
-    } catch (error) {
-      if (attempt + 1 < maxAttempts && isStaleShareMutationError(error)) {
-        continue;
-      }
-      throw error;
-    }
-  }
-  return false;
-}
-
+/**
+ * Gives a person access to a folder. The engine reads both as they are now, and shares it only
+ * if the organization vouches for the person.
+ */
 export async function runEngineShareContainerWithUser(input: {
   readonly accessLevel: "admin" | "read" | "write";
   readonly apiBaseUrl: string | undefined;
@@ -228,66 +163,17 @@ export async function runEngineShareContainerWithUser(input: {
   readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
   readonly userId: string;
 }): Promise<boolean> {
-  const { accessLevel, client, containerId, organizationId, userId } = input;
+  const { accessLevel, client, containerId, userId } = input;
   const ctx = await resolveShareAuthorContext(input);
   if (!ctx) return false;
-  const recipientInfo = await resolveUserShareRecipientFingerprint({
-    callerUserId: ctx.callerUserId,
-    client,
-    organizationId,
-    rootSigningKeyFingerprint: ctx.rootSigningKeyFingerprint,
-    userId,
-  });
-  if (!recipientInfo) return false;
-
-  if (userId !== ctx.callerUserId) {
-    await verifyEngineRosterRecipient({
-      client,
-      membersGroupId: recipientInfo.memberGroupId,
-      membersStateHash: recipientInfo.memberGroupStateHash,
-      organizationId,
-      userId,
-    });
-  }
-
-  const recipientTarget = await resolveEngineUserEncryptionTarget({
-    client,
-    expectedSigningKeyFingerprint: recipientInfo.expectedRecipientFp,
-    organizationId,
-    useCachedPin: true,
-    userId,
-  });
-  if (!recipientTarget) return false;
-  const callerTarget =
-    ctx.callerUserId === userId
-      ? recipientTarget
-      : await resolveEngineUserEncryptionTarget({
-          client,
-          expectedSigningKeyFingerprint: ctx.rootSigningKeyFingerprint,
-          organizationId,
-          useCachedPin: true,
-          userId: ctx.callerUserId,
-        });
-  if (!callerTarget) return false;
-
-  const targets =
-    callerTarget.userId !== recipientTarget.userId
-      ? [callerTarget, recipientTarget]
-      : [recipientTarget];
-  const { signerPublicKeys, userTargets } = buildUserShareTargetsAndSigners(
-    ctx.signerPublicKeys,
-    targets,
-  );
-  return dispatchUserShareWithRetries({
-    accessLevel,
-    client,
+  const answer = await runEngineRemoteContainerMutation(client, {
+    author: ctx.credentials.author,
     containerId,
-    ctx,
-    readModelCursor: recipientInfo.readModelCursor,
-    signerPublicKeys,
-    userId,
-    userTargets,
+    operation: "share",
+    recipient: { accessLevel, kind: "user", userId },
   });
+  throwUnlessVouchedFor(answer, userId);
+  return true;
 }
 
 async function loadGroupShareReadModelTarget(input: {

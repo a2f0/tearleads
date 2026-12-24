@@ -266,7 +266,8 @@ impl OrgWorkflowSpec {
 impl ContainerMutationSpec {
     pub(crate) const fn operation(&self) -> ContainerOperation {
         match &self.op {
-            ContainerMutationOp::Share { .. } => ContainerOperation::Share,
+            ContainerMutationOp::ShareWithPerson { .. }
+            | ContainerMutationOp::ShareWithGroup { .. } => ContainerOperation::Share,
             ContainerMutationOp::Revoke { .. } => ContainerOperation::Revoke,
         }
     }

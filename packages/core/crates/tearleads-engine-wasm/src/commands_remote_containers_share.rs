@@ -1,0 +1,222 @@
+//! Shares a folder with a person or a group.
+
+use std::cell::Cell;
+
+use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
+use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::admin::roster_vouching::{
+    RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_recipient,
+};
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::current_folder::access_by_name;
+use tearleads_engine::sync::folder_key_currency::FolderForShare;
+use tearleads_engine::sync::mutations::{
+    ContainerMutationContext, ContainerShareRecipient, path_container_ids,
+    recite_held_pinned_descendants, share_container,
+};
+
+use crate::commands_remote_containers::{
+    ContainerExecEnv, HostMutationPorts, MUTATION_SLICES, MutationCacheUpdate,
+    attempt_container_mutation,
+};
+use crate::commands_remote_containers_parse::{ContainerMutationOp, ContainerMutationSpec};
+use crate::commands_remote_containers_rotate::{already_so, encode_mutation_ack};
+use crate::commands_remote_org_admission::encode_roster_refusal;
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::sync_effects::StepHttpPort;
+
+type Answer = (Value, Vec<&'static str>);
+
+impl ContainerMutationSpec {
+    /// Keeps up to where this device has read the organization as the workflow starts. The
+    /// answer to a share then brings what is new since. A sync may read on in the meantime,
+    /// and the workflow has to ask for the same each time that it is replayed.
+    pub(crate) fn keep_read_model_cursor<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
+        let (organization_id, user_id) = self.author.names();
+        let applied = load_applied_org_read_model_cursor(storage, organization_id, user_id);
+        if let ContainerMutationOp::ShareWithPerson {
+            read_model_cursor, ..
+        } = &mut self.op
+        {
+            // Without one the answer brings nothing, and the next sync does.
+            *read_model_cursor = applied.ok().flatten();
+        }
+    }
+}
+
+/// The answer to a share with somebody for whom nobody vouches, or whose keys were refused.
+/// Nothing is sent then. The workflow succeeds, so that the incident of a refusal is kept.
+///
+/// # Errors
+/// Returns [`SyncError`] if the members of the organization could not be read.
+pub(crate) fn refuse_unknown_person<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    spec: &ContainerMutationSpec,
+    now_iso: &str,
+) -> Result<Option<Answer>, SyncError> {
+    let ContainerMutationOp::ShareWithPerson { user_id, .. } = &spec.op else {
+        return Ok(None);
+    };
+    let author = spec.author.loaded()?;
+    if *user_id == author.signer_user_id {
+        return Ok(None);
+    }
+    let person = VerifyRosterRecipientInput {
+        organization_id: &author.organization_id,
+        user_id,
+        members_group_id: None,
+        members_state_hash: None,
+        signers: &[],
+        operation: "container.share.roster_vouch",
+        now_iso,
+    };
+    match verify_roster_vouched_recipient(storage, client, &person) {
+        Ok(RosterRecipientAdmission::Unvouched) => {
+            let unvouched = tearleads_engine::json_obj! { "status": "unvouched" };
+            Ok(Some((unvouched, Vec::new())))
+        }
+        Ok(_) => Ok(None),
+        Err(err) => encode_roster_refusal(&err).map(Some).ok_or(err),
+    }
+}
+
+/// Gives a person access to a folder, as both are now. If they have just this access by name
+/// already, nothing is sent and the answer says so. Leaves in `refused` what this device
+/// refused if the share goes on all the same.
+pub(crate) fn share_with_person<H: EngineHostCallbacks>(
+    ports: &mut HostMutationPorts<'_, '_, '_, '_, H>,
+    spec: &ContainerMutationSpec,
+    refused: &Cell<Option<SyncError>>,
+    now_iso: &str,
+) -> Result<Answer, SyncError> {
+    let ContainerMutationOp::ShareWithPerson {
+        container_id,
+        user_id,
+        access_level,
+        ..
+    } = &spec.op
+    else {
+        return Err(SyncError::protocol("expected a share with a person"));
+    };
+    let person = ports.newest_key_of(user_id, now_iso)?;
+    ports.change_current_folder(container_id, now_iso, |ports, folder| {
+        if access_by_name(folder, user_id) == Some(access_level) {
+            return Ok(already_so());
+        }
+        let user = ports.exec.user_targets().get(user_id).cloned();
+        let user = user.as_ref().unwrap_or(&person);
+        let renewed =
+            match ports.folder_for_share(container_id, folder, user, access_level, now_iso)? {
+                FolderForShare::Renewed(folder) => Some(folder),
+                FolderForShare::AsGiven { refusal } => {
+                    refused.set(refusal);
+                    None
+                }
+            };
+        attempt_container_mutation(
+            ports.storage,
+            ports.client,
+            ports.rng,
+            ports.held,
+            Some(&mut *ports.exec),
+            spec,
+            renewed.as_ref().unwrap_or(folder),
+            now_iso,
+        )
+    })
+}
+
+/// Whom a share gives the folder to, and what the answer goes on from.
+fn recipient_of<'a>(
+    op: &'a ContainerMutationOp,
+    ctx: &'a ContainerMutationContext<'_>,
+) -> Result<(&'a str, ContainerShareRecipient<'a>, Option<&'a str>), SyncError> {
+    match op {
+        ContainerMutationOp::ShareWithPerson {
+            container_id,
+            user_id,
+            access_level,
+            read_model_cursor,
+        } => {
+            let target = ctx.user_targets.get(user_id).ok_or_else(|| {
+                SyncError::protocol(format!("missing userTarget for '{user_id}'"))
+            })?;
+            let person = ContainerShareRecipient::User {
+                target,
+                access_level,
+            };
+            Ok((container_id, person, read_model_cursor.as_deref()))
+        }
+        ContainerMutationOp::ShareWithGroup {
+            container_id,
+            group_id,
+            access_level,
+            read_model_cursor,
+            ..
+        } => {
+            let policy = ctx.group_policies.get(group_id).ok_or_else(|| {
+                SyncError::protocol(format!("missing groupPolicy for '{group_id}'"))
+            })?;
+            let group = ContainerShareRecipient::Group {
+                policy,
+                access_level,
+            };
+            Ok((container_id, group, read_model_cursor.as_deref()))
+        }
+        ContainerMutationOp::Revoke { .. } => Err(SyncError::protocol("expected a share")),
+    }
+}
+
+/// Plans and sends a share of the folder of `projection` once.
+pub(crate) fn execute_share<H: EngineHostCallbacks>(
+    env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
+    op: &ContainerMutationOp,
+    projection: &Value,
+    initial_kek_count: usize,
+) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
+    let ctx = env.ctx;
+    let (container_id, recipient, read_model_cursor) = recipient_of(op, ctx)?;
+    let ack = share_container(
+        env.storage,
+        env.client,
+        &PureRustBulkCrypto,
+        env.rng,
+        env.held,
+        container_id,
+        projection.clone(),
+        &recipient,
+        read_model_cursor,
+        ctx,
+        env.known_keks,
+    )?;
+    let recited_ids = recite_held_pinned_descendants(
+        env.storage,
+        env.client,
+        env.rng,
+        &ctx.author.organization_id,
+        &[container_id.to_owned()],
+        ctx,
+    )?;
+    let mut evict_container_ids =
+        tearleads_core::canonical::StringSet::from_iter([container_id.to_owned()]);
+    for cid in recited_ids {
+        let _ = evict_container_ids.insert(cid);
+    }
+    if env.known_keks.len() > initial_kek_count {
+        for anc_id in path_container_ids(projection) {
+            let _ = evict_container_ids.insert(anc_id);
+        }
+    }
+    Ok((
+        tearleads_engine::json_obj! { "ack": encode_mutation_ack(&ack) },
+        MUTATION_SLICES.to_vec(),
+        MutationCacheUpdate {
+            evict_container_ids,
+            prime_projection: None,
+        },
+    ))
+}

@@ -75,19 +75,20 @@ function applyContainerCredOps(
     case "share":
       req.operation = RemoteContainerMutationOperation.SHARE;
       req.containerId = input.containerId;
+      if (input.projection === undefined) {
+        req.recipient = {
+          accessLevel: input.recipient.accessLevel,
+          kind: RemoteShareRecipientKind.USER,
+          subjectId: input.recipient.userId,
+        };
+        return;
+      }
       req.projectionJson = JSON.stringify(input.projection);
-      req.recipient =
-        input.recipient.kind === "user"
-          ? {
-              accessLevel: input.recipient.accessLevel,
-              kind: RemoteShareRecipientKind.USER,
-              subjectId: input.recipient.userId,
-            }
-          : {
-              accessLevel: input.recipient.accessLevel,
-              kind: RemoteShareRecipientKind.GROUP,
-              subjectId: input.recipient.principalId,
-            };
+      req.recipient = {
+        accessLevel: input.recipient.accessLevel,
+        kind: RemoteShareRecipientKind.GROUP,
+        subjectId: input.recipient.principalId,
+      };
       if (input.readModelCursor != null) {
         req.readModelCursor = input.readModelCursor;
       }

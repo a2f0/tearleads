@@ -107,7 +107,8 @@ export type RemoteContainerMutationRequest = Message<"tearleads.engine.v1.Remote
   claimToken?: string | undefined;
 
   /**
-   * Who signs a share or revoke. Whom else a share wraps keys for is in the fields after it.
+   * Who signs a share or revoke. Whom else a share with a group wraps keys for is in the
+   * fields after it.
    *
    * @generated from field: optional tearleads.engine.v1.SyncAuthorCredentials author = 5;
    */
@@ -140,7 +141,8 @@ export type RemoteContainerMutationRequest = Message<"tearleads.engine.v1.Remote
 
   /**
    * Opaque server-signed ContainerWriterProjectionResponse JSON object of the folder that is
-   * shared, for cryptographic verification (zeroized on drop). A revoke reads the folder itself.
+   * shared with a group, for cryptographic verification (zeroized on drop). A revoke and a
+   * share with a user read the folder themselves.
    *
    * @generated from field: optional string projection_json = 12;
    */

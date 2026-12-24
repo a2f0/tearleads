@@ -281,14 +281,11 @@ export {
 } from "./org/engineContainerRemoteWorkflow";
 export {
   buildGroupShareSigners,
-  buildUserShareTargetsAndSigners,
-  hasMatchingDirectUserGrant,
   loadContainerProjection,
   type ParsedGroupPolicyHead,
   parseGroupPolicyHead,
   parsePolicyHistoryCurrentBundle,
   resolveShareAuthorContext,
-  resolveUserShareRecipientFingerprint,
   type ShareAuthorContext,
   verifyEngineRosterRecipient,
 } from "./org/engineContainerShareHelpers";

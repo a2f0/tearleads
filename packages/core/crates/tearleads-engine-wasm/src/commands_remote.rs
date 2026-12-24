@@ -17,7 +17,7 @@ pub(crate) use crate::commands_remote_test_json::{
     cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
 };
 use crate::commands_verified_read::VerifiedReadRequest;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, format_epoch_ms_iso};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
 use crate::proto_remote_containers::DecodedRemoteContainerMutation;
 use crate::proto_remote_org::DecodedRemoteOrgWorkflow;
 use crate::remote_secrets::{RemoteResultMeta, validate_claim_token_for_spec};
@@ -263,11 +263,14 @@ impl WasmSyncRuntime {
         slot: TapeSlot,
     ) -> RemoteTapeRawOutput {
         let RemoteWorkflowStart {
-            spec,
+            mut spec,
             now_ms,
             now_iso,
             claim_token_digest,
         } = start;
+        if let RemoteTapeSpec::ContainerMutation(change) = &mut spec {
+            change.keep_read_model_cursor(&mut HostStoragePort::new(host));
+        }
         let mut effects = Vec::new();
         if slot == TapeSlot::Logout {
             self.cancel_inflight_http(host, &mut effects);

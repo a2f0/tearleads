@@ -7,12 +7,9 @@ import {
   createEngineContainerStoreOperations,
   isFolderKeyNotRenewedError,
 } from "@tearleads/client-sdk/engine-workflows";
-import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createAuthorRuntime,
   createShareWorkflowHarness,
-  createTestUserKeys,
-  makeDeviceStateData,
 } from "../../../test/helpers/engineContainerShareWorkflowTestHarness";
 
 const STALE = "HTTP 409 (container_mutation_state_stale): stale";
@@ -20,42 +17,9 @@ const STALE = "HTTP 409 (container_mutation_state_stale): stale";
 /** Shares a folder with Bob, which the engine refuses. */
 async function refusedShare(error: string, errorCode?: string) {
   const alice = await createAuthorRuntime("user-alice");
-  const bob = await createTestUserKeys();
-  const { encapsulationKeyPair, signingFingerprint, signingKeyPair } = alice;
-  const alicesKeys = {
-    encapsulationKeyFingerprint: bob.epochKemFp,
-    encapsulationPublicKey: bytesToBase64(encapsulationKeyPair.publicKey),
-    signingKeyFingerprint: signingFingerprint,
-    signingPublicKey: bytesToBase64(signingKeyPair.signingPublicKey),
-  };
   const harness = createShareWorkflowHarness({
     containerId: "folder-1",
-    directoryUsers: [
-      { signingKeyFingerprint: bob.signingFp, userId: "user-bob" },
-    ],
-    onWorkflow(kind, op, input) {
-      if (op === "verifyRosterRecipient") {
-        return { data: { status: "verified" }, ok: true };
-      }
-      if (op === "importVerifiedUser") {
-        const isBob = Reflect.get(input, "userId") === "user-bob";
-        return { data: isBob ? bob.importData : alicesKeys, ok: true };
-      }
-      if (op === "deviceStateRead") {
-        const state = "b".repeat(64);
-        return {
-          data: makeDeviceStateData(
-            3,
-            state,
-            bob.epochKemFp,
-            bob.epochKemPkB64,
-          ),
-          ok: true,
-        };
-      }
-      expect(kind).toBe("remoteContainerMutation");
-      return { error, errorCode, ok: false };
-    },
+    onWorkflow: () => ({ error, errorCode, ok: false }),
   });
   const logged: string[] = [];
   const { shareWithUser } = createEngineContainerStoreOperations({
@@ -110,6 +74,7 @@ test.each([
     "after the server took back a history of devices",
     "keying verification refused (Verification(Rollback)): rollback detected for user_device_chain:user-bob: stored 2, candidate 0",
   ],
+  ["after the engine has read a folder again that others keep changing", STALE],
 ])("%s the share fails once, and only the log says why", async (_, error) => {
   const refused = await refusedShare(error);
   expect(refused.outcome).toBe(false);
@@ -117,11 +82,4 @@ test.each([
   expect(refused.logged).toEqual([
     "Failed to share container with user in engine",
   ]);
-});
-
-test("another outdated share is still tried again before it fails", async () => {
-  const refused = await refusedShare(STALE);
-  expect(refused.outcome).toBe(false);
-  expect(refused.attempts).toBe(4);
-  expect(refused.logged).toHaveLength(1);
 });
