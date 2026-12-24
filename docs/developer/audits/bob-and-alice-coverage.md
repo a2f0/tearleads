@@ -5,8 +5,8 @@ What each test file in
 which part of that only the real API can show, and what another suite already
 covers. It is task B1 of
 [#4105](https://github.com/a2f0/tearleads/issues/4105), first read from the code
-at `cdba601a7`. Later rows were read from later code. Nothing was run or
-measured for it.
+at `cdba601a7`. Rows were added since, the last twenty from the code at
+`ed7a23084`. Nothing was run or measured for it.
 
 The rows are on two pages:
 
@@ -45,8 +45,9 @@ and the seconds leave them out.
 ## How the verdicts were given
 
 - `keep`: what the file asserts is the API's answer, or the file tests the
-  harness. `duplicateQueuedEdit` is the exception: it only lacks a simulator
-  test.
+  harness. There are two exceptions. `duplicateQueuedEdit` only lacks a
+  simulator test, and `lostAttachment` a test of the page and the download
+  together.
 - `speed up`: the file stays, but a cost specific to it could go without
   losing an assertion.
 - `retire`: named tests assert everything the file does.
