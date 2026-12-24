@@ -482,7 +482,7 @@
 }
 
 /* Fill the pane edge to edge: drop the card's cap, ring, radius, and shadow.
-   Kept after the `--pdf` rule so its `height` wins the cascade over the PDF
+   Kept after the `--fill` rule so its `height` wins the cascade over the PDF
    variant's capped height. */
 .note-attachment-preview-panel--routed {
   width: 100%;
