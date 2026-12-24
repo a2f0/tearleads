@@ -10,10 +10,12 @@ off. Re-measure before acting on any of it.
 ## Where the time goes
 
 CI runs the API, app, client SDK, bob-and-alice, and CLI suites in their own
-`Test (...)` jobs; see [CI and merge requirements](../ci-merge-gate.md). The app
-and API suites are the longest, so SDK savings alone rarely shorten CI. The app
-suite runs its files in two workers, each running one test at a time
-(`--max-concurrency=1`), so its case sums approximate twice its elapsed time.
+`Test (...)` jobs; see [CI and merge requirements](../ci-merge-gate.md). The
+bob-and-alice shards take the longest, about 410 s of cases for each of their
+four workers, before the app with 190 s and the API with 150 s for each of two.
+SDK savings alone rarely shorten CI. The app suite runs its files in two workers,
+each running one test at a time (`--max-concurrency=1`), so its case sums
+approximate twice its elapsed time.
 The API suite runs on PGlite (`API_DATABASE=memory`) in two workers; adding its
 durations does not predict CI time saved.
 
@@ -275,12 +277,16 @@ round-robin and timed cuts give these shard case sums:
 | API | 259, 325, 292 | 288, 295, 294 |
 | bob-and-alice | 1683, 1588 | 1632, 1640 |
 
+Two bob-and-alice shards are still enough, although the files sum to 3,272 s, up
+from 1,873 s. In run 51607323069 their jobs took 443 and 343 s, and the longest
+job, the Rust core, 2,153 s.
+
 The 32 `DualPaneProvider` files of the app take 290 s, the slowest 38 s. The cut
 puts 12 of them in the middle shard and 20 in the last one.
 
 The client SDK suite runs whole. Its 166 files sum to 23 s of cases. When it had
-94 files and 9 s, it was still cut in two, and in two nightly runs each of its two
-shards took 37 to 45 s on a runner, 13 to 22 s of it in the test step, beside
+94 files and 9 s, it was still cut in two, and in two nightly runs each of its
+two shards took 37 to 45 s on a runner, 13 to 22 s of it in the test step, beside
 `Lint` and Web E2E jobs that start with it and take five to eight minutes. A
 second runner only repeated the setup. Its table still starts the slowest files
 first; refresh it before sharding a suite that has grown back.
