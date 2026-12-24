@@ -130,6 +130,7 @@ fn is_missing_purge_evidence(err: &SyncError) -> bool {
     if let SyncError::Keying(KeyingRefusal {
         kind: KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency),
         message,
+        ..
     }) = err
         && (message.contains(" cites unavailable container manifest ")
             || message.starts_with("missing container manifest ")

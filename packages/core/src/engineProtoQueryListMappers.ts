@@ -5,6 +5,7 @@ import type {
   EngineContactIdentityCandidate,
   EngineFailedTry,
   EngineListContactIdentityCandidatesOptions,
+  EnginePendingLeaver,
   EnginePendingWritesResult,
 } from "./engineQueryTypes";
 import type {
@@ -21,10 +22,25 @@ import {
   PendingDownloadObjectKind,
   PendingDownloadReason,
 } from "./generated/tearleads/engine/v1/queries_pb";
-import type { FailedTry } from "./generated/tearleads/engine/v1/queries_types_pb";
+import type {
+  FailedTry,
+  PendingLeaver,
+} from "./generated/tearleads/engine/v1/queries_types_pb";
 
 function mapFailedTry(failed: FailedTry | undefined): EngineFailedTry | null {
   return failed ? { error: failed.error, failedAt: failed.failedAt } : null;
+}
+
+function mapPendingLeaver(
+  leaver: PendingLeaver | undefined,
+): EnginePendingLeaver | null {
+  return leaver
+    ? {
+        isFolder: leaver.isFolder,
+        name: leaver.name ?? null,
+        others: Number(leaver.others),
+      }
+    : null;
 }
 
 export function encodeStringListFilter(values?: ReadonlyArray<string>) {
@@ -97,6 +113,7 @@ export function mapPendingWritesResponse(
     localIntents: res.localIntents.map((intent) => ({
       ...mapLocalIntent(intent),
       lastTry: mapFailedTry(res.intentLastTries[intent.id]),
+      leaver: mapPendingLeaver(res.intentLeavers[intent.id]),
       organizationId: res.intentOrganizationIds[intent.id] ?? null,
     })),
     orphanedDocumentCount: Number(res.orphanedDocumentCount),

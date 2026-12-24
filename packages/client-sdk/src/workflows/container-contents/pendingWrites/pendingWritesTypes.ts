@@ -18,6 +18,15 @@ export type PendingWriteQueueItemStatus =
   | PendingWriteQueueOperationStatus
   | "error";
 
+/** Something that has to leave a folder on the server before that folder is moved. */
+interface PendingLeaver {
+  readonly isFolder: boolean;
+  /** Its name on this device, if there is one. */
+  readonly name: string | null;
+  /** How many more have to leave. */
+  readonly others: number;
+}
+
 /** Safe, payload-free description of one kind of durable outbound work. */
 export interface PendingWriteQueueOperation {
   readonly byteLength: number;
@@ -29,6 +38,8 @@ export interface PendingWriteQueueOperation {
   readonly lastError: string | null;
   /** How the last try ended, if it is simply repeated. Nothing was refused. */
   readonly lastTryError?: string | null;
+  /** Of a folder's move that is kept back: what it waits for. */
+  readonly leaver?: PendingLeaver | null;
   readonly refusalCode: SyncRefusalCode | null;
   /** Of a move: the folder that has the item once it is cancelled, if known. */
   readonly returnContainerId?: string | null;

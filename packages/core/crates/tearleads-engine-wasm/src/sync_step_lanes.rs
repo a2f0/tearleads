@@ -15,6 +15,7 @@ use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use tearleads_engine::sync::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
 };
+use tearleads_engine::sync::step_projection_checkpoints::keying_incident_code;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, SyncError};
 
 use crate::host_bridge::{
@@ -52,7 +53,7 @@ pub(crate) fn live_sync_invalidation_effect() -> HostEffect {
 /// Tells the page about a refusal: a refused root folder was shown until now, and
 /// System Monitor lists the incident.
 pub(crate) fn push_refusal_effect(err: &SyncError, effects: &mut Vec<HostEffect>) {
-    if matches!(err, SyncError::Keying(_)) {
+    if keying_incident_code(err).is_some() {
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["containers".to_owned()],
         });
@@ -317,9 +318,7 @@ impl WasmSyncRuntime {
                         }
                     }
                 }
-                if matches!(err, SyncError::Keying(_)) {
-                    self.record_live_lane_keying_incident(host, &op, now_ms, &err);
-                }
+                self.record_live_lane_keying_incident(host, &op, now_ms, &err);
                 push_refusal_effect(&err, effects);
                 let (key, token) = op.admitted();
                 self.fail_shown_lane(key, token, now_ms, &err, effects);

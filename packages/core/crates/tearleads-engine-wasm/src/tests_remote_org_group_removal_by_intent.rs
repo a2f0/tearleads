@@ -59,6 +59,9 @@ fn with_bob_in_admins() -> SharedFolder {
         cache_policy(host, &commit[name]);
     }
     let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    // The phone has shared this folder with him, in a state that this device has not seen.
+    let forget = format!("DELETE FROM access_manifest_checkpoints WHERE object_id = '{FOLDER_ID}'");
+    run_sql(host, &forget);
     shared.groups.folder = metadata_folder(host, &alice, &[]);
     shared
 }
