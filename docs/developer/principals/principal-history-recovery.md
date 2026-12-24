@@ -79,8 +79,8 @@ Saved history is used again without a new check of its signatures:
 - A read that asks for the head which is saved as current gets the saved history
   without a request
   ([`policy_history_bundle.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_bundle.rs)).
-  The payload and the member envelopes are compared with the hashes in the saved
-  state.
+  The members, the grants, the payload and the member envelopes are compared
+  with the hashes in the saved state, and that state with its own hash.
 - The directory in the saved policy of an organization is used while the
   checkpoint names that policy
   ([`policy_history_directory.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_directory.rs)).
@@ -110,8 +110,15 @@ carries no saved history, and a restore ignores one in the file. After a restore
 the device holds none, reads each one from the first page again, and compares it
 with the checkpoints that the restore has merged.
 
-The engine does not repair a damaged saved history. **Rebuild Sync State** reads
-folders and documents again and leaves the saved histories alone. Only the
+A saved policy that does not match its own state counts as none. It is read from
+the server again, and the verified one takes its place
+([`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)).
+The checkpoint stays, so the server cannot answer with an older policy. Damage in
+the earlier states of a saved policy is not noticed here, only when sync checks
+the chain.
+
+**Rebuild Sync State** reads folders and documents again and leaves the saved
+histories alone. Only the
 [recovery of a purged organization](../billing/billing-purge-recovery.md)
 deletes those of that organization, and keeps the checkpoints
 ([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)).

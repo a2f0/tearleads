@@ -2,7 +2,9 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
+use tearleads_client::repos::principal_policy::{
+    PrincipalPolicyBundle, get_current_principal_policy_bundle,
+};
 use tearleads_core::keying::principal::{
     principal_member_envelopes_root, principal_state_payload_ciphertext_hash,
 };
@@ -12,6 +14,7 @@ use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
 use super::policy_history_walk::parse_head_from_state;
+use super::policy_snapshot::snapshot_covered_by_state;
 use super::wire::{req_non_empty_str, req_obj, req_str};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
@@ -48,16 +51,22 @@ pub(super) fn try_load_cached_principal_history<S: StoragePort + ?Sized>(
     principal_id: &str,
     pinned_state_hash: &str,
 ) -> Result<Option<VerifiedPrincipalHistorySummary>, SyncError> {
-    let Some(stored) = get_current_principal_policy_bundle(storage, principal_type, principal_id)?
-    else {
-        return Ok(None);
-    };
-    if stored.state_hash != pinned_state_hash {
-        return Ok(None);
-    }
-    let Ok(mut current_state) = serde_json::from_str::<Value>(&stored.current_state_json) else {
-        return Ok(None);
-    };
+    let stored = get_current_principal_policy_bundle(storage, principal_type, principal_id)?;
+    Ok(stored
+        .filter(|stored| stored.state_hash == pinned_state_hash)
+        .and_then(|stored| whole_history_of(&stored)))
+}
+
+/// What `stored` says, or `None` if it is damaged and does not match the state that its hash
+/// names. A damaged policy counts as none, so it is read from the server again.
+///
+/// The earlier states are not checked. Whoever stored them had walked their chain.
+#[inline(never)]
+pub(super) fn whole_history_of(
+    stored: &PrincipalPolicyBundle,
+) -> Option<VerifiedPrincipalHistorySummary> {
+    let parse = |raw: &str| serde_json::from_str::<Value>(raw).ok();
+    let mut current_state = parse(&stored.current_state_json)?;
     if let Some(obj) = current_state.as_object_mut()
         && !obj.contains_key("createdAt")
     {
@@ -68,43 +77,28 @@ pub(super) fn try_load_cached_principal_history<S: StoragePort + ?Sized>(
             .to_owned();
         obj.insert("createdAt".to_owned(), Value::String(fallback));
     }
-    let Ok(head) = parse_head_from_state(&current_state) else {
-        return Ok(None);
-    };
-    if head.version == 0 || head.state_hash != pinned_state_hash {
-        return Ok(None);
+    let head = parse_head_from_state(&current_state).ok()?;
+    let is_named = head.principal_type == stored.principal_type
+        && head.principal_id == stored.principal_id
+        && head.state_hash == stored.state_hash;
+    if head.version == 0 || !is_named {
+        return None;
     }
-    let Ok(current_projection) = serde_json::from_str::<Value>(&stored.current_projection_json)
-    else {
-        return Ok(None);
-    };
-    let Ok(current_grants) = serde_json::from_str::<Value>(&stored.current_grants_json) else {
-        return Ok(None);
-    };
-    let Ok(current_payload) = serde_json::from_str::<Value>(&stored.current_payload_json) else {
-        return Ok(None);
-    };
-    let Ok(raw_envelopes) = serde_json::from_str::<Value>(&stored.current_member_envelopes_json)
-    else {
-        return Ok(None);
-    };
-    let Some(mut entries) =
-        load_cached_previous_entries(&stored.previous_states_json, head.version)
-    else {
-        return Ok(None);
-    };
+    let current_projection = parse(&stored.current_projection_json)?;
+    let current_grants = parse(&stored.current_grants_json)?;
+    let current_payload = parse(&stored.current_payload_json)?;
+    let raw_envelopes = parse(&stored.current_member_envelopes_json)?;
+    let mut entries = load_cached_previous_entries(&stored.previous_states_json, head.version)?;
     entries.push(crate::json_obj! {
         "state": &current_state,
         "projection": &current_projection,
         "grants": &current_grants,
     });
-    let Some(authority_states) = authority_states_of(&entries) else {
-        return Ok(None);
-    };
+    let authority_states = authority_states_of(&entries)?;
     let current_member_envelopes = if raw_envelopes.is_array() {
         crate::json_obj! {
-            "principalType": principal_type,
-            "principalId": principal_id,
+            "principalType": &stored.principal_type,
+            "principalId": &stored.principal_id,
             "epoch": head.key_epoch,
             "stateHash": &head.state_hash,
             "envelopes": raw_envelopes,
@@ -118,26 +112,28 @@ pub(super) fn try_load_cached_principal_history<S: StoragePort + ?Sized>(
         &current_grants,
         Some(&current_payload),
         Some(&current_member_envelopes),
-    )?;
+    )
+    .ok()?;
     let encapsulation_public_key = current_state
         .get("encapsulationPublicKey")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let member_user_ids = extract_projection_member_user_ids(&current_projection);
     let tree_size = head.version;
-    Ok(Some(VerifiedPrincipalHistorySummary {
-        scope_id: principal_history_scope_id(principal_type, principal_id),
+    let summary = VerifiedPrincipalHistorySummary {
+        scope_id: principal_history_scope_id(&stored.principal_type, &stored.principal_id),
         head,
         encapsulation_public_key,
-        member_user_ids,
+        member_user_ids: extract_projection_member_user_ids(&current_projection),
         current_bundle,
         entries,
         authority_states,
         index_root_hash: String::new(),
         tree_size,
         pages_fetched: 0,
-    }))
+    };
+    let _covered = snapshot_covered_by_state(&summary).ok()?;
+    Some(summary)
 }
 
 pub(super) fn verify_and_build_current_bundle(

@@ -31,13 +31,8 @@ pub(super) struct CachedPolicy {
 /// Loads the policy of a principal that `loadPolicyHistory` verified earlier.
 ///
 /// The next policy copies this one's members, grants and envelopes and is then
-/// signed, so each of them is checked against the principal and the state hash
-/// the caller names before it is returned. The cache loader has checked the
-/// payload and the envelopes against the state already.
-///
-/// The earlier states in `summary` are not checked again. `loadPolicyHistory`
-/// walked their chain before it saved them, and after a commit the engine adds
-/// only the state that the commit replaced.
+/// signed. The loader has checked each of them against the principal and the state
+/// hash that the caller names. The earlier states in `summary` it does not check.
 pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
     storage: &mut S,
     principal_type: &str,
@@ -54,12 +49,15 @@ pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
                 ))
             })?;
     let snapshot = parse_snapshot_from_summary(&summary)?;
-    if snapshot.head.principal_type != principal_type || snapshot.head.principal_id != principal_id
-    {
-        return Err(SyncError::protocol(
-            "cached policy belongs to another principal",
-        ));
-    }
+    Ok(CachedPolicy { summary, snapshot })
+}
+
+/// The current policy in `summary`, if its state has the hash that the summary names and
+/// covers the members, the grants, the envelopes and the payload.
+pub(super) fn snapshot_covered_by_state(
+    summary: &VerifiedPrincipalHistorySummary,
+) -> Result<CurrentPrincipalPolicySnapshot, SyncError> {
+    let snapshot = parse_snapshot_from_summary(summary)?;
     let state = summary
         .current_bundle
         .as_ref()
@@ -88,7 +86,7 @@ pub(super) fn load_cached_policy<S: StoragePort + ?Sized>(
             )));
         }
     }
-    Ok(CachedPolicy { summary, snapshot })
+    Ok(snapshot)
 }
 
 /// The policy a commit is about to make current for a group.
