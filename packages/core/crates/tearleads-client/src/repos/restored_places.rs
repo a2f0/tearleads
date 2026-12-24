@@ -18,8 +18,8 @@ const HOLD_WORK_SHOWN_ELSEWHERE: &[&str] = &[
     ") s WHERE s.k=app_kind AND s.l=local_id AND s.o=container_id AND (s.p=path OR (substr(s.p,-2)<>'//' AND instr(path,s.p)=1)))",
 ];
 
-/// The ID of a note on the server. A note that has none yet is created in the places where
-/// it is shown, so it comes with those.
+/// The ID of a note on the server. A note that has none is created in the places where it is
+/// shown, and with the ID that it had before if there was one. So it comes with those.
 const NOTES_WITH_FILES: &[&str] = &[
     "WITH RECURSIVE f(l) AS (SELECT local_id FROM document_pending_attachments UNION SELECT local_id FROM document_attachment_blob_projection),w(k,l) AS (SELECT app_kind,local_id FROM documents WHERE app_kind<>'container-metadata' AND document_id IS NULL AND local_id IN f),own(k,l,i) AS (",
     SHOWN_FOLDERS,
@@ -27,7 +27,7 @@ const NOTES_WITH_FILES: &[&str] = &[
     SHOWN_PLACES_CTE,
     "a.l AS l,a.k||' '||a.p AS x",
     SHOWN_PLACES_TAIL,
-    " UNION SELECT local_id,app_kind||' '||COALESCE(document_id,'') FROM documents WHERE app_kind<>'container-metadata' AND local_id IN f ORDER BY 1,2",
+    " UNION SELECT local_id,app_kind||' '||COALESCE(document_id,' '||COALESCE(recovery_document_id,'')) FROM documents WHERE app_kind<>'container-metadata' AND local_id IN f ORDER BY 1,2",
 ];
 
 /// Tells which note each local ID with a file stands for. A backup can use the same local ID

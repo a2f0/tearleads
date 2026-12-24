@@ -127,6 +127,7 @@ fn a_file_of_this_device_goes_only_to_the_note_that_it_was_in() {
     let new_note = "UPDATE documents SET document_id=NULL WHERE local_id='note'";
     // The server gives a new note its ID, so its links have the one of this device.
     let own_links = "UPDATE document_container_projection SET document_id='note'";
+    let before = "UPDATE documents SET recovery_document_id='doc-shared' WHERE local_id='note'";
     let links = "UPDATE document_container_projection SET container_id='shared'";
     let note = "UPDATE document_projection SET container_id='shared'";
     let folder = "UPDATE containers SET parent_id='shared' WHERE id='private'";
@@ -135,6 +136,7 @@ fn a_file_of_this_device_goes_only_to_the_note_that_it_was_in() {
         ("another note", "", other_note, false),
         ("no note of the server any more", "", new_note, false),
         ("the same new note", new_note, "", true),
+        ("a new note, once another one", new_note, before, false),
         ("a new note, linked elsewhere", new_note, links, false),
         ("a new note, shown elsewhere", new_note, note, false),
         ("a new note, its folder elsewhere", new_note, folder, false),
