@@ -25,7 +25,7 @@ import {
   waitForDualPaneProvisioning,
 } from "./dualPaneCore";
 
-export function CapturePeerRuntime({
+function CapturePeerRuntime({
   engineClients,
   runtimes,
 }: {
@@ -199,31 +199,4 @@ export async function importMiniAppContact(
     ),
   );
   await within(window).findByRole("button", { name: "Edit" });
-}
-
-export async function createMiniAppContact(window: HTMLElement, title: string) {
-  await openContactAction(window, "New Contact");
-  const nickname = await within(window).findByRole("textbox", {
-    name: "Nickname",
-  });
-  await interact(() =>
-    fireEvent.change(nickname, { target: { value: title } }),
-  );
-  await interact(() =>
-    fireEvent.click(within(window).getByRole("button", { name: "Create" })),
-  );
-  await within(window).findByRole("button", { name: "Edit" });
-}
-
-export async function editMiniAppContact(window: HTMLElement, title: string) {
-  const edit = within(window).queryByRole("button", { name: "Edit" });
-  if (edit) await interact(() => fireEvent.click(edit));
-  const nickname = await within(window).findByRole("textbox", {
-    name: "Nickname",
-  });
-  await interact(() =>
-    fireEvent.change(nickname, { target: { value: title } }),
-  );
-  await interact(() => fireEvent.blur(nickname));
-  await within(window).findByRole("button", { name: title });
 }

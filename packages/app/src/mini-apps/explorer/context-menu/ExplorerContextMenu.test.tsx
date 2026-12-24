@@ -75,6 +75,14 @@ const userFolderNode: ContainerNode = {
   parentId: rootNode.id,
 };
 
+const NODES = [
+  rootNode,
+  contactsNode,
+  trashNode,
+  trashChildNode,
+  userFolderNode,
+];
+
 const systemRulesContext = createExplorerContainerRulesContext({
   contactsContainerId: contactsNode.id,
   contactsSystemSlot: "contacts-slot",
@@ -149,13 +157,7 @@ function ContainerContextMenuVariantHarness(params: {
     containerContextMenuVariant,
     handleContainerContextMenu,
   } = useExplorerContextMenu(
-    params.nodes ?? [
-      rootNode,
-      contactsNode,
-      trashNode,
-      trashChildNode,
-      userFolderNode,
-    ],
+    params.nodes ?? NODES,
     () => {},
     params.rulesContext ?? systemRulesContext,
     params.trashContainerId === undefined
@@ -294,14 +296,7 @@ test("container move-to-trash gate offers Move to Trash only for a normal folder
     const view = render(
       <ContainerContextMenuVariantHarness
         nodeId={nodeId}
-        nodes={[
-          rootNode,
-          contactsNode,
-          trashNode,
-          trashChildNode,
-          userFolderNode,
-          sharedForWriting,
-        ]}
+        nodes={[...NODES, sharedForWriting]}
       />,
     );
     fireEvent.contextMenu(view.getByRole("button", { name: "open" }));

@@ -267,14 +267,6 @@ export function getExplorerSidebarItemsByName(
   ).filter((button) => button.textContent?.trim() === name);
 }
 
-export function listExplorerContainerItems(
-  pane: HTMLElement,
-): HTMLButtonElement[] {
-  return Array.from(
-    pane.querySelectorAll<HTMLButtonElement>("button.explorer-sidebar-item"),
-  );
-}
-
 export function getExplorerWindowRoot(pane: HTMLElement): HTMLElement {
   // The taskbar labels every open window, so "Explorer" matches there too;
   // keep only the match that sits inside a window.
