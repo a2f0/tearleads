@@ -328,8 +328,7 @@ impl Groups {
         }
         if body["initialGroupPolicy"].is_object() {
             let head = compute_authored_policy_head(&body["initialGroupPolicy"]).unwrap();
-            answer["group"] =
-                json!({ "groupId": GROUP_ID, "currentState": { "stateHash": head.state_hash } });
+            answer["group"] = json!({ "groupId": head.principal_id, "currentState": { "stateHash": head.state_hash } });
         }
         let done = deliver_json(&self.host, &mut self.state, id, 200, &answer);
         let data = done["lastWorkflowResult"]["data"].clone();

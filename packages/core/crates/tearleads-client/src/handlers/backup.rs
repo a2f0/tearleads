@@ -1,15 +1,14 @@
 //! RPC handler for `tearleads.client.v1.ClientBackupService`.
 
 use tearleads_proto::client::v1::{
-    self as proto, BackupCreateKind as ProtoCreateKind, BackupIndexMessage, BackupSqlFieldMessage,
-    BackupSqlRowMessage, BackupSqlValueMessage, BackupTableMessage, BuildBackupChunkAadRequest,
+    self as proto, BackupCreateKind as ProtoCreateKind, BackupSqlFieldMessage, BackupSqlRowMessage,
+    BackupSqlValueMessage, BackupTableMessage, BuildBackupChunkAadRequest,
     BuildBackupChunkAadResponse, DeriveBackupChunkIvRequest, DeriveBackupChunkIvResponse,
     DocumentPurgeConflictInfo, EncodeBackupChunkHeaderRequest, EncodeBackupChunkHeaderResponse,
-    EncodeBackupFileHeaderRequest, EncodeBackupFileHeaderResponse,
-    MergeSecurityAnchorIndexesRequest, MergeSecurityAnchorIndexesResponse,
-    MergeSecurityAnchorTableRequest, MergeSecurityAnchorTableResponse,
-    ParseBackupChunkHeaderRequest, ParseBackupChunkHeaderResponse, ParseBackupFileHeaderRequest,
-    ParseBackupFileHeaderResponse, SecurityAnchorKind, ValidateBackupCreateStatementRequest,
+    EncodeBackupFileHeaderRequest, EncodeBackupFileHeaderResponse, MergeSecurityAnchorTableRequest,
+    MergeSecurityAnchorTableResponse, ParseBackupChunkHeaderRequest,
+    ParseBackupChunkHeaderResponse, ParseBackupFileHeaderRequest, ParseBackupFileHeaderResponse,
+    SecurityAnchorKind, ValidateBackupCreateStatementRequest,
     ValidateBackupCreateStatementResponse, ValidateSecurityIncidentIdentityRequest,
     ValidateSecurityIncidentIdentityResponse, backup_sql_value_message,
 };
@@ -30,9 +29,7 @@ use crate::backup::header::{
     encode_backup_file_header, parse_backup_chunk_header, parse_backup_file_header,
 };
 use crate::backup::schema::{BackupCreateKind, validate_create_statement};
-use crate::backup::table::{
-    BackupIndex, BackupRow, BackupSqlValue, BackupTable, merge_security_anchor_indexes,
-};
+use crate::backup::table::{BackupRow, BackupSqlValue, BackupTable};
 
 pub(crate) struct ClientBackupHandler;
 
@@ -111,22 +108,6 @@ fn encode_table(table: BackupTable) -> BackupTableMessage {
         sql: table.sql,
         columns: table.columns,
         rows: table.rows.into_iter().map(encode_row).collect(),
-    }
-}
-
-fn decode_index(msg: BackupIndexMessage) -> BackupIndex {
-    BackupIndex {
-        name: msg.name,
-        sql: msg.sql,
-        table_name: msg.table_name,
-    }
-}
-
-fn encode_index(index: BackupIndex) -> BackupIndexMessage {
-    BackupIndexMessage {
-        name: index.name,
-        sql: index.sql,
-        table_name: index.table_name,
     }
 }
 
@@ -236,19 +217,6 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
             validate_create_statement(kind, &request.name, &request.sql, table_name)
                 .map_err(map_backup_err)?;
         Ok(ValidateBackupCreateStatementResponse { declared_columns })
-    }
-
-    fn merge_security_anchor_indexes(
-        &self,
-        request: MergeSecurityAnchorIndexesRequest,
-    ) -> Result<MergeSecurityAnchorIndexesResponse, Self::Error> {
-        let current: Vec<BackupIndex> = request.current.into_iter().map(decode_index).collect();
-        let restored: Vec<BackupIndex> = request.restored.into_iter().map(decode_index).collect();
-        let merged =
-            merge_security_anchor_indexes(&current, &request.current_table_names, &restored);
-        Ok(MergeSecurityAnchorIndexesResponse {
-            indexes: merged.into_iter().map(encode_index).collect(),
-        })
     }
 
     fn merge_security_anchor_table(

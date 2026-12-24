@@ -11,6 +11,10 @@ use super::policy_snapshot::parse_snapshot_from_summary;
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group, load_organization};
 use crate::sync::SyncError;
 
+/// If a run has sent more requests than this for groups, another one makes the change, which
+/// needs some as well.
+const FEW_REQUESTS: usize = 12;
+
 /// An organization whose policies this device has just verified.
 #[derive(Debug, Clone)]
 pub struct OrganizationNow {
@@ -63,12 +67,16 @@ fn now(organization: LoadedOrganization) -> OrganizationNow {
 
 /// Reads and verifies the policies of an organization and of all its groups. A group that
 /// has not changed since it was read costs no request.
+///
+/// Returns `None` if it takes another run: begins with no other group once the run has sent
+/// `stop_at` requests. The groups that were read are in the cache, so that run gets further.
 fn load_all<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
+    stop_at: usize,
     now_iso: &str,
-) -> Result<(LoadedOrganization, Vec<VerifiedPrincipalHistorySummary>), SyncError>
+) -> Result<Option<(LoadedOrganization, Vec<VerifiedPrincipalHistorySummary>)>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -78,17 +86,23 @@ where
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut groups = Vec::with_capacity(loaded.descriptor.group_heads.len());
+    let sent = client.requests_sent();
     for head in &loaded.descriptor.group_heads {
+        if client.requests_sent() >= stop_at {
+            return Ok(None);
+        }
         let id = &head.principal_id;
         groups.push(load_group(
             storage, client, &trust, &loaded, id, now_iso, now_ms,
         )?);
     }
-    Ok((loaded, groups))
+    let has_read_many = client.requests_sent() - sent > FEW_REQUESTS;
+    Ok((!has_read_many).then_some((loaded, groups)))
 }
 
 /// Reads and verifies what a new group builds on: the policies of the organization and of
-/// all its groups, as the name of the new one has to differ from theirs.
+/// all its groups, as the name of the new one has to differ from theirs. Returns `None` like
+/// [`read_group_now`].
 ///
 /// # Errors
 /// Returns the error of a read.
@@ -96,20 +110,25 @@ pub fn read_directory_with_groups<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
+    stop_at: usize,
     now_iso: &str,
-) -> Result<OrganizationNow, SyncError>
+) -> Result<Option<OrganizationNow>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    load_all(storage, client, organization_id, now_iso).map(|(loaded, _)| now(loaded))
+    let loaded = load_all(storage, client, organization_id, stop_at, now_iso)?;
+    Ok(loaded.map(|(loaded, _)| now(loaded)))
 }
 
 /// Reads and verifies the policies of an organization and of all its groups, as any of them
 /// may have a folder that the change rewrites.
 /// [`author_group_commit`](super::group_commit::author_group_commit) finds them in the cache
 /// afterwards.
+///
+/// Returns `None` if it takes another run: begins with no other group once the run has sent
+/// `stop_at` requests. The groups that were read are in the cache, so that run gets further.
 ///
 /// # Errors
 /// Returns the error of a read, or [`SyncError::Protocol`] if the organization has no such
@@ -119,14 +138,18 @@ pub fn read_group_now<S, H, K>(
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
     group_id: &str,
+    stop_at: usize,
     now_iso: &str,
-) -> Result<GroupNow, SyncError>
+) -> Result<Option<GroupNow>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let (loaded, groups) = load_all(storage, client, organization_id, now_iso)?;
+    let Some((loaded, groups)) = load_all(storage, client, organization_id, stop_at, now_iso)?
+    else {
+        return Ok(None);
+    };
     let mut in_group = None;
     let mut people = StringSet::new();
     for group in groups {
@@ -144,7 +167,7 @@ where
         ))
     })?;
     let grants = parse_snapshot_from_summary(&summary)?.grants.into_iter();
-    Ok(GroupNow {
+    Ok(Some(GroupNow {
         role: GroupRole::in_directory(&loaded.descriptor, group_id),
         organization: now(loaded),
         grants: grants
@@ -152,7 +175,7 @@ where
             .collect(),
         summary,
         people,
-    })
+    }))
 }
 
 /// Reads and verifies what the deletion of a group builds on: the policies of the

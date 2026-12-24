@@ -1,5 +1,5 @@
 //! Typed SQLite backup table/row model, field validators, ISO-8601 timestamp
-//! checks, row projection, and security-anchor index merge logic.
+//! checks, and row projection.
 
 use std::collections::BTreeMap;
 
@@ -128,38 +128,6 @@ pub fn is_security_anchor_table_name(name: &str) -> bool {
             | "document_purge_checkpoints"
             | "security_incidents"
     )
-}
-
-/// Merges two index lists: security-anchor tables that exist in `current` keep its indexes, and
-/// all others get the `restored` ones. A restore does not use this. It keeps the indexes that this
-/// version of the app defines, see `own_definitions`.
-#[must_use]
-pub fn merge_security_anchor_indexes(
-    current: &[BackupIndex],
-    current_table_names: &[String],
-    restored: &[BackupIndex],
-) -> Vec<BackupIndex> {
-    let current_lower: StringSet = tearleads_core::canonical::StringSet::from_iter(
-        current_table_names
-            .iter()
-            .map(|name| name.to_ascii_lowercase()),
-    );
-    let is_live_anchor = |index: &BackupIndex| -> bool {
-        is_security_anchor_table_name(&index.table_name)
-            && current_lower.contains(&index.table_name.to_ascii_lowercase())
-    };
-    let mut merged = Vec::with_capacity(restored.len() + current.len());
-    for index in restored {
-        if !is_live_anchor(index) {
-            merged.push(index.clone());
-        }
-    }
-    for index in current {
-        if is_live_anchor(index) {
-            merged.push(index.clone());
-        }
-    }
-    merged
 }
 
 pub(crate) fn require_string<'a>(

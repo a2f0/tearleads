@@ -1,6 +1,8 @@
 //! A person leaves a group by a request that names the two, and the name by which the user
 //! chose the group. The engine reads whoever stays.
 
+use super::super::by_others::with_carol_and;
+use super::super::names::metadata_folder;
 use super::*;
 
 /// The signed name of the group.
@@ -44,6 +46,23 @@ fn with_bob_in(group_id: &str) -> SharedFolder {
     shared
 }
 
+/// Bob was made an admin on the phone, and this device has not read his keys.
+fn with_bob_in_admins() -> SharedFolder {
+    let mut joining = add_bob();
+    joining["groupId"] = json!(ADMIN_GRP);
+    let mut phone = signed_in();
+    let asked = phone.groups.ask("addUserToGroup", &joining);
+    let commit = phone.next_change(asked).body;
+    let mut shared = signed_in();
+    let host = &shared.groups.host;
+    for name in ["memberPolicy", "groupPolicy", "organizationPolicy"] {
+        cache_policy(host, &commit[name]);
+    }
+    let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    shared.groups.folder = metadata_folder(host, &alice, &[]);
+    shared
+}
+
 /// The server would have no answer about Bob, so a request about him ends the test.
 #[test]
 fn a_person_leaves_a_group_without_being_read() {
@@ -68,7 +87,7 @@ fn a_person_leaves_a_group_without_being_read() {
 /// Bob is no admin any more once he has left Admins, so nothing is wrapped for him there.
 #[test]
 fn an_admin_leaves_admins_without_being_read() {
-    let mut shared = with_bob_in(ADMIN_GRP);
+    let mut shared = with_bob_in_admins();
     let commit = shared.remove_plainly(ADMIN_GRP, BOB_ID, "Admins");
     assert_eq!(recipients(&commit), [USER_ID]);
     assert_eq!(shared.incidents(), 0);
@@ -76,14 +95,9 @@ fn an_admin_leaves_admins_without_being_read() {
 
 #[test]
 fn whoever_stays_and_is_new_to_this_device_gets_the_new_key() {
-    let (mut shared, _) = with_carol();
+    let bob = gen_keys(0x91).group_member(BOB_ID, "member");
+    let (mut shared, _) = with_carol_and(&[bob]);
     shared.groups.sign_in();
-    let mut joining = add_bob();
-    joining["groupId"] = json!(MEMBER_GRP);
-    let asked = shared.groups.ask("addUserToGroup", &joining);
-    let commit = shared.next_change(asked);
-    let _ = shared.accept(&commit, &[]);
-
     let commit = shared.remove_plainly(MEMBER_GRP, BOB_ID, "Members");
     let given = recipients(&commit);
     assert!(given.contains(&CAROL_ID.to_owned()), "{given:?}");

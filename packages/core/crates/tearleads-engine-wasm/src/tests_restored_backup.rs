@@ -39,6 +39,9 @@ use crate::tests_session_root::{
     root_incidents, selected_root, verified_root,
 };
 
+#[path = "tests_restore_while_syncing.rs"]
+mod while_syncing;
+
 const NOW: &str = "2026-04-07T00:01:00.000Z";
 /// A folder below the user's root that the user has shared with Bob.
 const SHARED: &str = "40000000-0000-4000-8000-0000000000d1";
@@ -317,4 +320,17 @@ fn a_root_that_is_gone_hides_the_users_own_only_until_the_sign_in() {
     assert_eq!(root_without_a_session(&host), None);
     sign_in(&host, &actor);
     assert_eq!(root_without_a_session(&host).as_deref(), Some(ROOT_ID));
+}
+
+/// The folder of the personal root is gone from this device, and the file does not have it
+/// either. This device still knows that the user signed it.
+#[test]
+fn a_personal_root_that_is_gone_is_not_replaced_by_the_shared_one() {
+    let (host, _, _) = device_with_root(Some(ROOT_ID));
+    hold_club(&host, USER_ID);
+    let storage = &mut HostStoragePort::new(&host);
+    let _ = quarantine_containers_discovery(storage, &[(ROOT_ID, NOW)]).unwrap();
+
+    BackupFile::of(&host).restore_onto(&host);
+    assert_eq!(root_without_a_session(&host), None);
 }
