@@ -22,7 +22,10 @@ use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::device_chain_step::{DeviceChainPager, DeviceChainSyncStep, DeviceChainTarget};
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
-use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep, take_read_response};
+use crate::sync::verified_read::{
+    VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction, take_read_response,
+};
+use crate::sync::vouched_users::of_devices;
 use crate::sync::{SyncError, hex_lower, validate_path_segment};
 
 enum ActiveWarmup {
@@ -146,10 +149,12 @@ impl SignerWarmup {
                         Ok(VerifiedReadProgress::Done(synced)) => {
                             add_device_signers(signers, &user_id, &synced);
                         }
-                        Err(err) if err.is_temporary() || matches!(err, SyncError::Keying(_)) => {
-                            return Err(err);
+                        Err(err) => {
+                            let err = as_certain_contradiction(err);
+                            if err.is_temporary() || matches!(err, SyncError::Keying(_)) {
+                                return Err(of_devices(&user_id, err));
+                            }
                         }
-                        Err(_) => {}
                     }
                 }
                 Some(ActiveWarmup::HeldIdentity { user_id }) => {

@@ -161,7 +161,7 @@ mod group_owners_tests;
 mod half_read_name_tests;
 mod held_people;
 #[cfg(test)]
-mod held_people_fixtures;
+pub(crate) mod held_people_fixtures;
 pub mod held_placements;
 mod hex_digest;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.

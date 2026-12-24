@@ -95,7 +95,7 @@ pub(super) fn two_danas(organization: &str) -> [Person; 2] {
 
 /// This device has seen other devices of `user_id` than the server shows. It knows who they
 /// are.
-pub(super) fn has_seen_other_devices(storage: &mut impl StoragePort, user_id: &str) {
+pub(crate) fn has_seen_other_devices(storage: &mut impl StoragePort, user_id: &str) {
     let pin = get_trusted_user_identity_pin(storage, ORIGIN, user_id);
     let pin = pin.unwrap().unwrap();
     let seen = UserDeviceChainCheckpoint {

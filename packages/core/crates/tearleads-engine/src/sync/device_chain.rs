@@ -19,7 +19,7 @@ use tearleads_core::keying::device::progress::{
 };
 use tearleads_core::keying::{Obligations, read_artifact};
 
-use super::device_chain_step::{DeviceChainSyncStep, DeviceChainTarget};
+use super::device_chain_step::{DeviceChainSyncStep, DeviceChainTarget, refuse_withheld_chain};
 pub use super::device_keys::{
     EpochSecretMap, RecoveredUserKeyEpochs, fetch_and_open_user_device_keys,
     open_user_device_keys_response,
@@ -164,6 +164,7 @@ pub(super) fn verify_device_chain_pages(
     prep: PreparedDeviceChainSync,
     pages: FetchedDeviceChainPages,
 ) -> Result<SyncedUserDeviceChain, SyncError> {
+    refuse_withheld_chain(&prep, &pages)?;
     let advance = verify_chain_links(&params, &pages.links)?;
 
     let final_chain = apply_advance_to_chain(

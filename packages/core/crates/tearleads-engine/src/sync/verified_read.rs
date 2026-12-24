@@ -133,6 +133,21 @@ pub(crate) fn as_contradiction(err: SyncError) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(code, err.to_string()))
 }
 
+/// [`as_contradiction`] for what another operation cannot be the reason for: the server shows
+/// a second history of what this device has verified, or no history at all.
+pub(crate) fn as_certain_contradiction(err: SyncError) -> SyncError {
+    match err {
+        SyncError::Repo(
+            RepoError::EquivocationDetected { .. }
+            | RepoError::RollbackDetected {
+                candidate_version: 0,
+                ..
+            },
+        ) => as_contradiction(err),
+        other => other,
+    }
+}
+
 /// Why an answer may be older than a checkpoint without the server being at fault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RollbackExcuse {
