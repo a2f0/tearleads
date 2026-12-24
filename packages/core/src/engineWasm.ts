@@ -124,6 +124,7 @@ export type {
   EngineOrganizationRootResult,
   EnginePendingAttachmentUploadItem,
   EnginePendingHeldPlace,
+  EnginePendingLeaver,
   EnginePendingLocalIntentItem,
   EnginePendingQueuedUpdateItem,
   EnginePendingWritesResult,
