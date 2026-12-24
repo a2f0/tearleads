@@ -36,3 +36,9 @@ fifths of a scenario is spent outside the engine host.
   request. `createRetryAfterPeerChange` waits 500 ms for a listing to be
   applied, and a listing that is late weakens the test without failing it. All
   of them are small next to the totals.
+- **Listing a folder while a request is held (done).** A device's list call ends
+  once its sync is quiet, or after 15 seconds. While a scenario holds a request
+  back, sync is never quiet, so each folder costs the full 15 seconds. Two cases
+  of `createRetryAfterPeerChange` listed two folders that way. They now start
+  the calls, wait until the server has answered a listing of each folder, and let
+  the held request go. On one machine the file went from 84 to 24 seconds.

@@ -35,7 +35,9 @@ hooks. Four files run at a time, so they are not elapsed time.
   remaining TypeScript organization, sign-in, and container signing workflows
   into `tearleads-engine`.
 - The cuts in the `speed up` rows that were worth making are done. What is left
-  is in the [shared costs](#leads-for-speeding-up-scenarios).
+  is in the [shared costs](#leads-for-speeding-up-scenarios). The seconds above
+  are from before the last one, in `createRetryAfterPeerChange`, which saves
+  about 60.
 
 There are 112 test files: 105 scenarios, 6 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
