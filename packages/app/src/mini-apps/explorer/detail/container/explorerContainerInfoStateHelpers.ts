@@ -6,6 +6,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LoadContainerInfo } from "../../../../stores/explorer/containerInfo";
+import type { ContainerInfoLoadOutcome } from "../../../../stores/explorer/containerInfoRefreshMachine";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
 export const DEFAULT_SHARE_ACCESS_LEVEL: ContainerShareAccessLevel = "write";
@@ -15,6 +16,8 @@ export type ExplorerContainerInfoGrant = NonNullable<
 >["grants"][number];
 
 export interface ReloadExplorerContainerInfoOptions {
+  /** Nobody waits for it, so what is on screen stays until it has loaded. */
+  automatic?: boolean;
   optimisticGrant?: ExplorerContainerInfoGrant | null;
   preserveDrafts?: boolean;
   resetDrafts?: boolean;
@@ -160,6 +163,8 @@ export function commitContainerInfo(params: {
 
 export function useContainerInfoAutoReload(params: {
   containerId: string;
+  /** Going offline or online loads again, as what is shown may be old then. */
+  online: boolean;
   presentationScope?: object | null | undefined;
   reloadContainerInfo: ReloadExplorerContainerInfo;
   reloadToken?: string | null | undefined;
@@ -181,6 +186,7 @@ export function useContainerInfoAutoReload(params: {
     });
   }, [
     params.containerId,
+    params.online,
     params.presentationScope,
     params.reloadContainerInfo,
     params.reloadToken,
@@ -364,25 +370,32 @@ function showOptimisticGrant(
   });
 }
 
+function reloadModeOf(
+  runtime: ContainerInfoReloadRuntime,
+  options: ReloadExplorerContainerInfoOptions,
+): ContainerInfoReloadMode {
+  if (options.automatic) return "quiet";
+  const isRefresh = options.preserveDrafts && !options.resetDrafts;
+  return isRefresh && runtime.containerInfoRef.current !== null
+    ? "quiet"
+    : "blocking";
+}
+
+/** A load that a newer one has replaced counts as loaded, as nothing is due for it. */
 export async function reloadExplorerContainerInfo(
   runtime: ContainerInfoReloadRuntime,
   options: ReloadExplorerContainerInfoOptions,
-): Promise<void> {
+): Promise<ContainerInfoLoadOutcome> {
   const requestId = runtime.requestIdRef.current + 1;
   runtime.requestIdRef.current = requestId;
-  const reloadMode: ContainerInfoReloadMode =
-    options.preserveDrafts &&
-    !options.resetDrafts &&
-    runtime.containerInfoRef.current !== null
-      ? "quiet"
-      : "blocking";
-  runtime.dispatchReload({ mode: reloadMode, requestId, type: "start" });
+  const mode = reloadModeOf(runtime, options);
+  runtime.dispatchReload({ mode, requestId, type: "start" });
   if (options.resetDrafts) {
     resetContainerInfoState(runtime);
   }
   const shown = runtime.containerInfoRef.current;
   // An error beside info on screen stays until what failed has loaded.
-  if (!shown) {
+  if (!shown && !options.automatic) {
     runtime.organizationGroupsRef.setLoadError(null);
     runtime.setContainerInfoError(null);
   }
@@ -393,7 +406,7 @@ export async function reloadExplorerContainerInfo(
     const { groupsLoading, info, isOld } =
       await loadInfoWithKnownGroups(runtime);
     if (!isCurrentRequest(runtime, requestId)) {
-      return;
+      return "loaded";
     }
     commitContainerInfo({
       containerId: runtime.containerId,
@@ -406,12 +419,14 @@ export async function reloadExplorerContainerInfo(
     if (groupsLoading) {
       void mergeOrganizationGroups(runtime, requestId, groupsLoading);
     }
+    return "loaded";
   } catch (error) {
     if (!isCurrentRequest(runtime, requestId)) {
-      return;
+      return "loaded";
     }
     // Any info still on screen stays there, beside the error.
     runtime.setContainerInfoError(unknownErrorMessage(error));
+    return "failed";
   } finally {
     if (isCurrentRequest(runtime, requestId)) {
       runtime.dispatchReload({ requestId, type: "settle" });

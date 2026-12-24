@@ -227,7 +227,8 @@ impl Groups {
         speculative_share_projection(projection, &plan.head).unwrap()
     }
 
-    /// Asks for a change of the container that `projection` describes.
+    /// Asks for a change of the container that `projection` describes. The engine reads it
+    /// itself before a revoke.
     pub(super) fn ask_container(
         &mut self,
         operation: &str,
@@ -253,12 +254,13 @@ impl Groups {
         for (field, value) in change.as_object().unwrap() {
             params[field] = value.clone();
         }
-        call_ok(
-            &self.host,
-            &mut self.state,
-            "remoteContainerMutation",
-            &params,
-        )
+        let method = "remoteContainerMutation";
+        let asked = call_ok(&self.host, &mut self.state, method, &params);
+        if operation != "revoke" {
+            return asked;
+        }
+        let read = first_http(&asked).0;
+        deliver_json(&self.host, &mut self.state, read, 200, &served(projection))
     }
 
     /// This device has followed a user's devices to the state `state_hash`.
@@ -336,7 +338,7 @@ pub(super) fn cited(request: &Value) -> &Value {
 fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
     let with_bob =
         json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
-    let of_bob = json!({ "subjectType": "user", "subjectId": BOB_ID });
+    let of_bob = json!({ "subjectId": BOB_ID });
     for (operation, change, enrolled) in [
         ("share", &with_bob, false),
         ("share", &with_bob, true),

@@ -10,7 +10,6 @@ import type { Tearleads } from "../../Tearleads";
 import { EngineRemoteWorkflowError } from "../engineRemoteWorkflowError";
 import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import * as containerWorkflow from "./engineContainerRemoteWorkflow";
-import * as containerRemat from "./engineOrgContainerRemat";
 import { revokeEngineOrganizationGrant } from "./engineOrgGrantRevocation";
 import * as groupCommit from "./engineOrgGroupCommit";
 import * as mutationEnv from "./engineOrgMutationEnv";
@@ -52,7 +51,9 @@ const VALID_GROUP_POLICY_ACK = {
   },
 };
 
-function setupEnv(directGrants: ReadonlyArray<unknown> = []) {
+const AUTHOR = { organizationId: "org-1", signerUserId: "user-alice" };
+
+function setupEnv() {
   const logged: Array<[string | Error, unknown]> = [];
   const tearleads = {
     logError: (message: string | Error, cause?: unknown) => {
@@ -63,7 +64,7 @@ function setupEnv(directGrants: ReadonlyArray<unknown> = []) {
     apiBaseUrl: "https://api.example.test",
     callerKeys: {},
     client: {} as EngineClient,
-    credentials: { author: {} },
+    credentials: { author: AUTHOR },
     journalScope: {},
     organizationId: "org-1",
     readModel: { directoryUsers: [] },
@@ -93,24 +94,6 @@ function setupEnv(directGrants: ReadonlyArray<unknown> = []) {
   spyOn(mutationEnv, "resolveTargetsForUsers").mockResolvedValue([]);
   spyOn(policyLoading, "loadOrgAndAdminsBundles").mockResolvedValue(orgContext);
   spyOn(policyLoading, "loadGroupPolicyBundle").mockResolvedValue(groupBundle);
-  spyOn(containerRemat, "buildRematGroupPolicyRef").mockReturnValue(
-    {} as ReturnType<typeof containerRemat.buildRematGroupPolicyRef>,
-  );
-  spyOn(containerRemat, "buildSignerPublicKeysForRemat").mockReturnValue([]);
-  spyOn(containerRemat, "mapRematUserTargets").mockReturnValue([]);
-  spyOn(
-    containerWorkflow,
-    "runEngineSyncQueryContainerProjections",
-  ).mockResolvedValue([
-    {
-      containerId: "container-1",
-      kind: "projection",
-      metadataDocument: null,
-      metadataDocumentFailure: null,
-      projection: { path: [{ state: { directGrants } }] },
-    },
-  ]);
-
   return {
     logged,
     revoke: (subjectType: "group" | "user") =>
@@ -127,78 +110,77 @@ function setupEnv(directGrants: ReadonlyArray<unknown> = []) {
   };
 }
 
-test("user grant revoke loads who the members are before it asks for the others in the folder", async () => {
-  const { revoke } = setupEnv([
-    { accessLevel: "read", subjectId: "user-bob", subjectType: "user" },
-    { accessLevel: "read", subjectId: "user-carol", subjectType: "user" },
-  ]);
-  const order: string[] = [];
-  spyOn(policyLoading, "loadGroupPolicyBundle").mockImplementation(
-    async (_env, _context, groupId) => {
-      order.push(groupId);
-      return {} as Awaited<
-        ReturnType<typeof policyLoading.loadGroupPolicyBundle>
-      >;
-    },
-  );
-  spyOn(mutationEnv, "resolveTargetsForUsers").mockImplementation(
-    async (_env, userIds, wanted) => {
-      order.push(`${wanted}: ${[...userIds].sort().join(", ")}`);
-      return [];
-    },
-  );
-  spyOn(
+test("a user's revoke names only the folder and the user", async () => {
+  const { revoke } = setupEnv();
+  const mutate = spyOn(
     containerWorkflow,
     "runEngineRemoteContainerMutation",
   ).mockResolvedValue({ primaryAck: VALID_CONTAINER_ACK });
   spyOn(mutationEnv, "reconcileAfterOrgMutation").mockResolvedValue(null);
 
-  await revoke("user");
-  expect(order.slice(0, 2)).toEqual([
-    "group-members",
-    "known: user-alice, user-carol",
-  ]);
+  expect(await revoke("user")).toEqual(VALID_CONTAINER_ACK);
+  expect(mutate.mock.calls.map(([, input]) => input)).toEqual([
+    {
+      author: AUTHOR,
+      containerId: "container-1",
+      operation: "revoke",
+      subjectId: "user-bob",
+    },
+  ] as never);
+  expect(policyLoading.loadOrgAndAdminsBundles).not.toHaveBeenCalled();
+  expect(policyLoading.loadGroupPolicyBundle).not.toHaveBeenCalled();
+  expect(mutationEnv.resolveTargetsForUsers).not.toHaveBeenCalled();
 });
 
-for (const ambiguousError of [
+test("a user who has lost the folder already leaves nothing to report", async () => {
+  const { revoke } = setupEnv();
+  spyOn(
+    containerWorkflow,
+    "runEngineRemoteContainerMutation",
+  ).mockResolvedValue({ outcome: "already_so" });
+  const reconcile = spyOn(
+    mutationEnv,
+    "reconcileAfterOrgMutation",
+  ).mockResolvedValue(null);
+
+  expect(await revoke("user")).toBeNull();
+  // The list that the page shows is older than that.
+  expect(reconcile).toHaveBeenCalledTimes(1);
+});
+
+for (const failure of [
   new EngineRemoteWorkflowError("HTTP 409 conflict stale", {
     operation: "revoke",
     serverMayHaveCommitted: true,
     status: 503,
   }),
+  new EngineRemoteWorkflowError("409 manifest head is stale", {
+    operation: "revoke",
+    serverMayHaveCommitted: false,
+    status: 409,
+  }),
   new WorkflowTimeoutError("revoke stale 409 conflict", 30_000),
   new EngineLostError("engine lost during 409 conflict stale"),
 ]) {
-  test(`user grant revoke does not retry ambiguous ${ambiguousError.name} even with stale/conflict wording`, async () => {
+  test(`a user's revoke leaves another try to the engine: ${failure.message}`, async () => {
     const { revoke } = setupEnv();
     const mutate = spyOn(
       containerWorkflow,
       "runEngineRemoteContainerMutation",
-    ).mockRejectedValue(ambiguousError);
+    ).mockRejectedValue(failure);
     spyOn(mutationEnv, "reconcileAfterOrgMutation").mockResolvedValue(null);
 
-    await expect(revoke("user")).rejects.toBe(ambiguousError);
+    await expect(revoke("user")).rejects.toBe(failure);
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 }
 
-test("user grant revoke retries definite stale 409 errors and resolves even if post-commit reconcile fails", async () => {
+test("a user's revoke resolves even if post-commit reconcile fails", async () => {
   const { logged, revoke } = setupEnv();
-  let calls = 0;
   const mutate = spyOn(
     containerWorkflow,
     "runEngineRemoteContainerMutation",
-  ).mockImplementation(async () => {
-    calls += 1;
-    if (calls === 1) {
-      throw new EngineRemoteWorkflowError("409 manifest head is stale", {
-        operation: "revoke",
-        serverMayHaveCommitted: false,
-        status: 409,
-      });
-    }
-    return { primaryAck: VALID_CONTAINER_ACK };
-  });
+  ).mockResolvedValue({ primaryAck: VALID_CONTAINER_ACK });
   const reconcileFailure = new Error("read-model sync offline");
   const reconcile = spyOn(
     mutationEnv,
@@ -207,7 +189,7 @@ test("user grant revoke retries definite stale 409 errors and resolves even if p
 
   const result = await revoke("user");
   expect(result).toEqual(VALID_CONTAINER_ACK);
-  expect(mutate).toHaveBeenCalledTimes(2);
+  expect(mutate).toHaveBeenCalledTimes(1);
   expect(reconcile).toHaveBeenCalledTimes(1);
   expect(logged).toEqual([
     [

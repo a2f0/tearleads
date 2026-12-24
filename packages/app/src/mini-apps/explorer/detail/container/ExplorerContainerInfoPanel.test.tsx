@@ -144,6 +144,7 @@ function containerInfoPanelElement(input: ContainerInfoPanelInput = {}) {
       input.loadContainerInfo ?? (async () => createContainerInfo()),
     logError: () => undefined,
     onOpenGrant: input.onOpenGrant ?? (() => undefined),
+    online: true,
     peerUserId: "peer-user-1",
     primaryDocumentSettings: null,
     setContainerIcon: input.setContainerIcon ?? (async () => null),

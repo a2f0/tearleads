@@ -32,7 +32,7 @@ test("each run rotates one group, however many are outdated", async () => {
   const alice = await world.register("alice");
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
-  const teams = await openGroupsWithFolders(world, alice, bob, 5, 20);
+  const teams = await openGroupsWithFolders(world, alice, bob, [20, 1, 1]);
   const [admin] = alice.devices;
   if (!admin) throw new Error("alice has no device");
   const [, membersId] = await loadBuiltinGroupIds(admin);

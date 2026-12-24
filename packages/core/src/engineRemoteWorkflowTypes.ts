@@ -91,32 +91,35 @@ export interface EngineRemoteContainerMutationBaseInput {
 }
 
 export type EngineRemoteContainerMutationInput =
-  | (EngineRemoteContainerMutationBaseInput &
-      (
+  | (EngineRemoteContainerMutationBaseInput & {
+      readonly operation: "share";
+      readonly containerId: string;
+      readonly projection: Readonly<Record<string, unknown>>;
+      readonly recipient:
         | {
-            readonly operation: "share";
-            readonly containerId: string;
-            readonly projection: Readonly<Record<string, unknown>>;
-            readonly recipient:
-              | {
-                  readonly kind: "user";
-                  readonly userId: string;
-                  readonly accessLevel: string;
-                }
-              | {
-                  readonly kind: "group";
-                  readonly principalId: string;
-                  readonly accessLevel: string;
-                };
-            readonly readModelCursor?: string;
+            readonly kind: "user";
+            readonly userId: string;
+            readonly accessLevel: string;
           }
         | {
-            readonly operation: "revoke";
-            readonly projection: Readonly<Record<string, unknown>>;
-            readonly subjectType: string;
-            readonly subjectId: string;
-          }
-      ))
+            readonly kind: "group";
+            readonly principalId: string;
+            readonly accessLevel: string;
+          };
+      readonly readModelCursor?: string;
+    })
+  | (Pick<
+      EngineRemoteContainerMutationBaseInput,
+      "author" | "claimToken" | "nowIso"
+    > & {
+      /**
+       * Takes away the access that a user has to a folder by name. The engine reads the
+       * folder and everybody left in it itself.
+       */
+      readonly operation: "revoke";
+      readonly containerId: string;
+      readonly subjectId: string;
+    })
   | {
       readonly claimToken?: string;
       readonly operation: "verifyDocumentHistory";

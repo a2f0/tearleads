@@ -1,7 +1,3 @@
-import type {
-  OrganizationContainerGrant,
-  OrganizationContainerGrants,
-} from "@tearleads/client-sdk";
 import {
   MiniAppButton,
   MiniAppHeader,
@@ -26,11 +22,12 @@ import {
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
 import { GrantSections } from "./GrantSections";
+import type { NamedGrant, NamedGrants } from "./namedGrants";
 
 function grantsBySubjectType(
-  grants: ReadonlyArray<OrganizationContainerGrant>,
-  subjectType: OrganizationContainerGrant["subjectType"],
-): OrganizationContainerGrant[] {
+  grants: ReadonlyArray<NamedGrant>,
+  subjectType: NamedGrant["subjectType"],
+): NamedGrant[] {
   return grants.filter((grant) => grant.subjectType === subjectType);
 }
 
@@ -47,14 +44,14 @@ export function GrantsView({
   selectedGrantRef,
 }: {
   canRevokeGrants: boolean;
-  grants: OrganizationContainerGrants | null;
+  grants: NamedGrants | null;
   memberGroupId: string | null;
   pending: boolean;
   mutating: boolean;
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
   openGroupRoute: (groupId: string) => void;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
-  selectedGrant: OrganizationContainerGrant | null;
+  revokeGrant: (grant: NamedGrant) => void;
+  selectedGrant: NamedGrant | null;
   selectedGrantRef: OrgManagerGrantRouteRef | null;
 }) {
   if (!grants && pending) {
@@ -116,11 +113,11 @@ function GrantDetailView({
   revokeGrant,
 }: {
   canRevokeGrants: boolean;
-  grant: OrganizationContainerGrant | null;
-  grants: OrganizationContainerGrants | null;
+  grant: NamedGrant | null;
+  grants: NamedGrants | null;
   mutating: boolean;
   openGroupRoute: (groupId: string) => void;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
+  revokeGrant: (grant: NamedGrant) => void;
 }) {
   if (!grants) {
     return (
@@ -199,18 +196,14 @@ function GrantDetailView({
             <MiniAppInfoRow label={ORG_MANAGER_LABELS.access}>
               {getAccessLabel(grant.accessLevel)}
             </MiniAppInfoRow>
-            <MiniAppInfoRow
-              label={ORG_MANAGER_LABELS.created}
-              title={grant.createdAt}
-            >
-              {formatMiniAppDate(grant.createdAt)}
-            </MiniAppInfoRow>
-            <MiniAppInfoRow
-              label={ORG_MANAGER_LABELS.updated}
-              title={grant.updatedAt}
-            >
-              {formatMiniAppDate(grant.updatedAt)}
-            </MiniAppInfoRow>
+            <FolderTimeRow
+              label={ORG_MANAGER_LABELS.folderCreated}
+              time={grant.createdAt}
+            />
+            <FolderTimeRow
+              label={ORG_MANAGER_LABELS.folderAccessChanged}
+              time={grant.updatedAt}
+            />
             <MiniAppInfoRow label={ORG_MANAGER_LABELS.metadataAccessEpoch}>
               {grant.metadataAccessEpoch}
             </MiniAppInfoRow>
@@ -240,12 +233,21 @@ function GrantDetailView({
   );
 }
 
+/** The server knows these times of the folder, and none of the grant itself. */
+function FolderTimeRow({ label, time }: { label: string; time: string }) {
+  return (
+    <MiniAppInfoRow label={label} title={time}>
+      {formatMiniAppDate(time)}
+    </MiniAppInfoRow>
+  );
+}
+
 function GrantDetailHeader({
   grant,
   mutating = false,
   onRevoke,
 }: {
-  grant?: OrganizationContainerGrant | null | undefined;
+  grant?: NamedGrant | null | undefined;
   mutating?: boolean | undefined;
   onRevoke?: (() => void) | undefined;
 }) {
@@ -271,7 +273,7 @@ function GrantDetailHeader({
 }
 
 function getGrantSubjectTypeLabel(
-  subjectType: OrganizationContainerGrant["subjectType"],
+  subjectType: NamedGrant["subjectType"],
 ): string {
   if (subjectType === "group") {
     return ORG_MANAGER_LABELS.group;

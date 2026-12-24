@@ -84,9 +84,7 @@ test("enrolled devices sign group policies, leave requests, org-manager revokes,
     subjectId: bob.userId,
     subjectType: "user",
   });
-  expect("containerId" in revokeReceipt && revokeReceipt.containerId).toBe(
-    directFolder.id,
-  );
+  expect(revokeReceipt).toMatchObject({ containerId: directFolder.id });
 
   // Alice enrolls a second device and removes it from her laptop; verify the
   // removal link in her device chain is signed by her laptop device (not root).

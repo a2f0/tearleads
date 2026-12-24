@@ -335,7 +335,7 @@ fn a_person_loses_a_returned_folder_after_it_gets_a_new_key() {
     pin_identity(&shared.groups.host, USER_ID, &shared.groups.fx.alice);
     shared.groups.sign_in();
 
-    let revoke = json!({ "subjectType": "user", "subjectId": BOB_ID });
+    let revoke = json!({ "subjectId": BOB_ID });
     let folder = shared.folder.clone();
     let asked = shared.groups.ask_container("revoke", &folder, &revoke);
     let new_key = shared.next_change(asked);

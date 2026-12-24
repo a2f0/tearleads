@@ -1,5 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { expectPlays, longXml, silentSound } from "./mediaFixtures";
+import type { AttachedFile } from "./noteAttachments";
 import { openWindowedDesktop } from "./windowedDesktop";
 
 /*
@@ -20,26 +22,6 @@ const TALL_IMAGE = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="
   <rect x="10" y="10" width="280" height="980" fill="none" stroke="#0d6b32" stroke-width="20"/>
 </svg>`;
 
-// Ten seconds of silence: 8-bit mono PCM, whose silent sample is 0x80.
-function silentWav(): Buffer {
-  const sampleRate = 8000;
-  const dataLength = sampleRate * 10;
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0);
-  header.writeUInt32LE(36 + dataLength, 4);
-  header.write("WAVEfmt ", 8);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(sampleRate, 24);
-  header.writeUInt32LE(sampleRate, 28);
-  header.writeUInt16LE(1, 32);
-  header.writeUInt16LE(8, 34);
-  header.write("data", 36);
-  header.writeUInt32LE(dataLength, 40);
-  return Buffer.concat([header, Buffer.alloc(dataLength, 0x80)]);
-}
-
 // The desktop shell opens on an empty desktop; Explorer is launched from the
 // footer menu as a window, then maximized so the pane is the whole viewport.
 async function openExplorerWindow(page: Page): Promise<Locator> {
@@ -58,7 +40,7 @@ async function openExplorerWindow(page: Page): Promise<Locator> {
 
 async function openUploadedFile(
   page: Page,
-  file: { buffer: Buffer; mimeType: string; name: string },
+  file: AttachedFile,
 ): Promise<Locator> {
   const window = await openExplorerWindow(page);
 
@@ -145,23 +127,24 @@ test("the preview takes the pane's spare height, leaving none below the metadata
 test("a sound opened in Explorer shows a player that plays it", async ({
   page,
 }) => {
-  const window = await openUploadedFile(page, {
-    buffer: silentWav(),
-    mimeType: "audio/wav",
-    name: "harbor-bell.wav",
+  const window = await openUploadedFile(page, silentSound("harbor-bell.wav"));
+
+  await expectPlays(window.getByLabel("harbor-bell.wav", { exact: true }));
+});
+
+test("a long text opened in Explorer scrolls above its metadata", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  const window = await openUploadedFile(page, longXml("feed.xml"));
+
+  const text = window.locator(".file-document-text-preview");
+  await expect(text).toContainText("<entry>1</entry>", { timeout: 20_000 });
+  await expect(window.locator(".file-document-metadata")).toBeInViewport({
+    ratio: 1,
   });
-
-  const audio = window.getByLabel("harbor-bell.wav", { exact: true });
-  await expect(audio).toBeVisible({ timeout: 20_000 });
-  // The controls stay disabled until the browser knows the sound's length.
-  await expect(audio).toHaveJSProperty("duration", 10);
-
-  const box = await audio.boundingBox();
-  if (!box) {
-    throw new Error("Expected the audio player to be laid out.");
-  }
-  // The browser draws its own controls, out of a locator's reach: Play leads
-  // the row, inset by about half the row's height.
-  await audio.click({ position: { x: box.height / 2, y: box.height / 2 } });
-  await expect(audio).toHaveJSProperty("paused", false);
+  await text.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(text).not.toHaveJSProperty("scrollTop", 0);
 });

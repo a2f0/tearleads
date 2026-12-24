@@ -1,4 +1,3 @@
-import type { OrganizationContainerGrant } from "@tearleads/client-sdk";
 import type { MouseEvent, ReactNode } from "react";
 import {
   type KeyboardRovingItemProps,
@@ -35,6 +34,7 @@ import {
 import { ORG_MANAGER_LABELS } from "../labels";
 import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
 import type { OrgManagerGrantRouteRef } from "../routes";
+import type { NamedGrant } from "./namedGrants";
 
 type GrantTableColumnId =
   | "principal"
@@ -126,9 +126,9 @@ function renderGrantCell(
   columnId: GrantTableColumnId,
   params: {
     canRevokeGrant: boolean;
-    grant: OrganizationContainerGrant;
+    grant: NamedGrant;
     mutating: boolean;
-    revokeGrant: (grant: OrganizationContainerGrant) => void;
+    revokeGrant: (grant: NamedGrant) => void;
   },
 ): ReactNode {
   const { canRevokeGrant, grant, mutating, revokeGrant } = params;
@@ -190,7 +190,7 @@ function renderGrantCell(
 
 function getGrantCompactField(
   columnId: GrantDataColumnId,
-  grant: OrganizationContainerGrant,
+  grant: NamedGrant,
 ): MiniAppCompactTableField {
   switch (columnId) {
     case "principal":
@@ -223,24 +223,24 @@ function getGrantCompactField(
   }
 }
 
-function getGrantRowKey(grant: OrganizationContainerGrant): string {
+function getGrantRowKey(grant: NamedGrant): string {
   return `${grant.subjectType}:${grant.subjectId}:${grant.containerId}:${grant.accessLevel}`;
 }
 
-interface GrantTableRowProps {
+interface GrantTableActions {
   canRevokeGrants: boolean;
-  compact: boolean;
-  grant: OrganizationContainerGrant;
-  keyboardProps: KeyboardRovingItemProps;
   mutating: boolean;
   openGrantContextMenu?:
-    | ((
-        event: MouseEvent<HTMLElement>,
-        grant: OrganizationContainerGrant,
-      ) => void)
+    | ((event: MouseEvent<HTMLElement>, grant: NamedGrant) => void)
     | undefined;
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
+  revokeGrant: (grant: NamedGrant) => void;
+}
+
+interface GrantTableRowProps extends GrantTableActions {
+  compact: boolean;
+  grant: NamedGrant;
+  keyboardProps: KeyboardRovingItemProps;
   showActions: boolean;
   visibleColumnIds: ReadonlyArray<GrantTableColumnId>;
 }
@@ -317,20 +317,10 @@ export function GrantTable({
   openGrantContextMenu,
   openGrantRoute,
   revokeGrant,
-}: {
-  canRevokeGrants: boolean;
+}: GrantTableActions & {
   emptyLabel: string;
-  grants: ReadonlyArray<OrganizationContainerGrant>;
+  grants: ReadonlyArray<NamedGrant>;
   label: string;
-  mutating: boolean;
-  openGrantContextMenu?:
-    | ((
-        event: MouseEvent<HTMLElement>,
-        grant: OrganizationContainerGrant,
-      ) => void)
-    | undefined;
-  openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
 }) {
   const virtualGrants = useMiniAppCompactTableRows({ rows: grants });
   const { compact, rowHeight } = virtualGrants;
