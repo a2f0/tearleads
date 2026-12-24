@@ -217,7 +217,7 @@
     "packages/windowing/src/launcher": 265,
     "packages/windowing/src/routed": 283,
     "packages/windowing/src/window": 247,
-    "scripts/architecture": 1237,
+    "scripts/architecture": 1204,
     "scripts/checks": 387,
     "scripts/checks/staticAnalysis": 115,
     "scripts/deploy/softReset": 344,
