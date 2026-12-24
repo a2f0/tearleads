@@ -11,8 +11,8 @@ use tearleads_client::repos::intent_ops::{
     wake_hydrated_container_creates_in_tx, wake_hydrated_parked_container_creates_on_startup,
 };
 use tearleads_client::repos::intents::{
-    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, list_local_sync_notices,
-    upsert_local_intent,
+    LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, RESTORED_CREATE_TYPE,
+    list_local_sync_notices, upsert_local_intent,
 };
 
 use crate::repo_containers_tests::{open_migrated_db, sample_container};
@@ -147,6 +147,57 @@ fn adopted_create_settlement_breaks_conflicting_local_move_cycle_and_records_not
             .unwrap()
             .is_none()
     );
+}
+
+/// A backup can call any folder new. If the server has it already, it stays there.
+#[test]
+fn an_adopted_create_out_of_a_backup_moves_nothing() {
+    let now = "2026-04-07T00:05:00.000Z";
+    for (intent_type, shown_in, is_moved) in [
+        ("container.create", "shared", true),
+        (RESTORED_CREATE_TYPE, "root-1", false),
+    ] {
+        let mut conn = open_migrated_db();
+        for (id, parent) in [
+            ("root-1", None),
+            ("shared", Some("root-1")),
+            ("private", Some("shared")),
+        ] {
+            upsert_container(&mut conn, &sample_container(id, parent, "admin", false)).unwrap();
+        }
+        let pending = LocalIntentSyncStatus::Pending;
+        seed_create(&mut conn, "private", "shared", pending, None, now);
+        let lane = LocalIntentLane::ContainerCreate;
+        let mut create = get_local_intent(&mut conn, lane, "private")
+            .unwrap()
+            .unwrap();
+        intent_type.clone_into(&mut create.intent_type);
+        upsert_local_intent(&mut conn, &create).unwrap();
+        let settled = settle_container_create_intent_cas(
+            &mut conn,
+            &SettleContainerCreateInput {
+                container_id: "private",
+                expected_id: "i-private",
+                expected_updated_at: now,
+                remote_container_id: "private",
+                remote_metadata_document_id: "meta-private",
+                remote_metadata_access_state_hash: "hash-private",
+                server_timestamp: now,
+                now_iso: now,
+                adoption_placement: Some(AdoptionPlacementInput {
+                    birth_parent_id: "root-1",
+                    remote_parent_id: "root-1",
+                    desired_parent_id: "shared",
+                    owed_move_intent_id: Some("owed"),
+                }),
+            },
+        );
+        assert!(settled.unwrap(), "{intent_type}");
+        let moved = get_local_intent(&mut conn, LocalIntentLane::ContainerMove, "private");
+        assert_eq!(moved.unwrap().is_some(), is_moved, "{intent_type}");
+        let folder = get_container(&mut conn, "private").unwrap().unwrap();
+        assert_eq!(folder.parent_id.as_deref(), Some(shown_in), "{intent_type}");
+    }
 }
 
 #[test]

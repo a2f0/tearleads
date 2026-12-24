@@ -3,7 +3,6 @@
 
 use tearleads_client::backup::table::{
     BackupIndex, BackupRow, BackupSqlValue, BackupTable, is_security_anchor_table_name,
-    merge_security_anchor_indexes,
 };
 use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::watermarks::forget_all_listing_marks;
@@ -15,7 +14,10 @@ pub use super::anchors_reconcile::{merge_all_security_anchors, preflight_securit
 use super::anchors_reconcile::{rebuild_all_fts5_tables, reconcile_restored_backup_documents};
 pub use super::device_tables::{DEVICE_LOCAL_TABLE_NAMES, is_device_local_table_name};
 use super::device_tables::{drop_unkept_tables, forget_doubtful_roots};
+use super::own_definitions::migrate_into_own_tables;
 pub use super::validation::validate_backup_schema;
+use super::waiting_moves::{drop_waiting_moves, take_signed_parents};
+use super::waiting_work::{check_waiting_work, read_own_files};
 
 const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize", "_config"];
 
@@ -331,12 +333,21 @@ fn insert_backup_table<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Atomically replaces all non-device-local SQLite tables with `tables`/`indexes`
-/// while preserving monotonic security anchors, migrating the schema up to the
+/// What [`restore_backup_database`] did besides copying the rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestoredDatabase {
+    /// Number of external-content FTS5 virtual tables rebuilt.
+    pub rebuilt_fts_tables: usize,
+    /// Number of moves and links of the file that waited to be sent, and were left out.
+    pub dropped_move_count: usize,
+}
+
+/// Atomically replaces the rows of all non-device-local SQLite tables with those of
+/// `tables` while preserving monotonic security anchors, migrating them up to the
 /// current build version, reconciling purged documents, giving every document a
-/// new writer number through `peer_salt`, and rebuilding FTS5.
-///
-/// Returns the number of external-content FTS5 virtual tables rebuilt.
+/// new writer number through `peer_salt`, and rebuilding FTS5. The tables and their
+/// indexes are those of this build, and `indexes` are only validated.
+/// `restored_files` are the storage keys of the files in the backup.
 ///
 /// # Errors
 /// Returns [`EngineBackupError`] and rolls back the entire transaction on any
@@ -345,10 +356,11 @@ pub fn restore_backup_database<S: StoragePort + ?Sized>(
     storage: &mut S,
     tables: &[BackupTable],
     indexes: &[BackupIndex],
+    restored_files: &[&str],
     peer_salt: &str,
     now_ms: u64,
     now_iso: &str,
-) -> Result<usize, EngineBackupError> {
+) -> Result<RestoredDatabase, EngineBackupError> {
     validate_backup_schema(tables, indexes)?;
     let fk_res = exec_plain(storage, "PRAGMA foreign_keys")?;
     let fk_was_on = matches!(
@@ -362,7 +374,8 @@ pub fn restore_backup_database<S: StoragePort + ?Sized>(
         let _ = exec_plain(storage, "PRAGMA foreign_keys = OFF")?;
     }
 
-    let result = replace_database_in_tx(storage, tables, indexes, peer_salt, now_ms, now_iso);
+    let result =
+        replace_database_in_tx(storage, tables, restored_files, peer_salt, now_ms, now_iso);
     if fk_was_on {
         let _ = exec_plain(storage, "PRAGMA foreign_keys = ON");
     }
@@ -373,24 +386,23 @@ pub fn restore_backup_database<S: StoragePort + ?Sized>(
 fn replace_database_in_tx<S: StoragePort + ?Sized>(
     storage: &mut S,
     tables: &[BackupTable],
-    indexes: &[BackupIndex],
+    restored_files: &[&str],
     peer_salt: &str,
     now_ms: u64,
     now_iso: &str,
-) -> Result<usize, EngineBackupError> {
+) -> Result<RestoredDatabase, EngineBackupError> {
+    let schema_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let _ = exec_plain(storage, "BEGIN IMMEDIATE")?;
-    let outcome = (|| -> Result<usize, EngineBackupError> {
+    let outcome = (|| -> Result<RestoredDatabase, EngineBackupError> {
         let all_current = list_user_tables(storage)?;
+        let signed_parents = take_signed_parents(storage, &all_current)?;
+        let own_files = read_own_files(storage, &all_current)?;
         let virtual_tables: Vec<UserTableDef> = all_current
             .iter()
             .filter(|t| is_virtual_table_sql(&t.sql))
             .cloned()
             .collect();
         let current_regular = filter_regular_tables(&all_current);
-        let current_names: Vec<String> = current_regular.iter().map(|t| t.name.clone()).collect();
-        let current_lower = tearleads_core::canonical::StringSet::from_iter(
-            current_regular.iter().map(|t| t.name.to_ascii_lowercase()),
-        );
         let mut current_anchors = Vec::new();
         for t in &current_regular {
             if is_security_anchor_table_name(&t.name) {
@@ -404,18 +416,6 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
             .collect();
         let merged_tables =
             merge_all_security_anchors(&current_anchors, &filtered_restored, now_ms as f64)?;
-
-        let current_indexes: Vec<BackupIndex> = list_user_indexes(storage)?
-            .into_iter()
-            .filter(|idx| current_lower.contains(&idx.table_name.to_ascii_lowercase()))
-            .collect();
-        let filtered_indexes: Vec<BackupIndex> = indexes
-            .iter()
-            .filter(|idx| !is_device_local_table_name(&idx.table_name))
-            .cloned()
-            .collect();
-        let merged_indexes =
-            merge_security_anchor_indexes(&current_indexes, &current_names, &filtered_indexes);
 
         for vt in virtual_tables.iter().rev() {
             let _ = exec_plain(
@@ -435,26 +435,29 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         for tbl in &merged_tables {
             insert_backup_table(storage, tbl)?;
         }
-        for idx in &merged_indexes {
-            let _ = exec_plain(storage, &idx.sql)?;
-        }
         drop_unkept_tables(storage)?;
+        migrate_into_own_tables(storage, schema_ms)?;
         // The backup can be older than a table, and the engine keeps running.
-        ensure_all_client_tables(storage, i64::try_from(now_ms).unwrap_or(i64::MAX))?;
+        ensure_all_client_tables(storage, schema_ms)?;
         forget_all_listing_marks(storage)?;
         forget_doubtful_roots(storage)?;
+        let dropped_move_count = drop_waiting_moves(storage, &signed_parents, now_iso)?;
+        check_waiting_work(storage, restored_files, &own_files)?;
         reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;
-        rebuild_all_fts5_tables(storage)
+        Ok(RestoredDatabase {
+            rebuilt_fts_tables: rebuild_all_fts5_tables(storage)?,
+            dropped_move_count,
+        })
     })();
 
     match outcome {
-        Ok(rebuilt) => {
+        Ok(restored) => {
             if let Err(err) = exec_plain(storage, "COMMIT") {
                 let _ = exec_plain(storage, "ROLLBACK");
                 return Err(err);
             }
-            run_local_repairs(storage, i64::try_from(now_ms).unwrap_or(i64::MAX));
-            Ok(rebuilt)
+            run_local_repairs(storage, schema_ms);
+            Ok(restored)
         }
         Err(err) => {
             let _ = exec_plain(storage, "ROLLBACK");

@@ -10,6 +10,8 @@ use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text};
 
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
 pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
+/// `local_intents.intent_type` of a `container.create` that a restore took from a backup.
+pub const RESTORED_CREATE_TYPE: &str = "container.create.restored";
 /// `local_intents.hold_kind` marker for a move cancelled by the user until verified.
 pub const CANCELLED_HOLD_KIND: &str = "cancelled";
 /// `local_intents.hold_kind` marker for a refused folder move woken for one retry.
@@ -113,7 +115,8 @@ pub struct LocalIntentRecord {
     pub id: String,
     /// Outbox lane (`container.create`, `container.move`, `document.placement`).
     pub lane: LocalIntentLane,
-    /// Intent type (`container.create`, `container.move`, `document.move`, `document.link`).
+    /// Intent type (`container.create`, `container.create.restored`, `container.move`,
+    /// `document.move`, `document.link`).
     pub intent_type: String,
     /// Subject id (container id or server document id); unique per `lane`.
     pub subject_id: String,
@@ -274,23 +277,39 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn query_intent_rows<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    where_clause: &str,
+    limit: usize,
+) -> Result<Vec<SqlRow>, RepoError> {
+    let lim = i64::try_from(limit).unwrap_or(i64::MAX);
+    let sql = format!(
+        r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents" {where_clause} ORDER BY created_at ASC, id ASC LIMIT ?1"#
+    );
+    Ok(exec_sql(storage, &sql, vec![SqlValue::Integer(lim)])?.rows)
+}
+
 pub(super) fn query_local_intents_bounded<S: StoragePort + ?Sized>(
     storage: &mut S,
     where_clause: &str,
     limit: usize,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
-    if limit == 0 {
-        return Ok(Vec::new());
-    }
-    let lim = i64::try_from(limit).unwrap_or(i64::MAX);
-    let sql = format!(
-        r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents" {where_clause} ORDER BY created_at ASC, id ASC LIMIT ?1"#
-    );
-    exec_sql(storage, &sql, vec![SqlValue::Integer(lim)])?
-        .rows
+    query_intent_rows(storage, where_clause, limit)?
         .iter()
         .map(decode_local_intent)
         .collect()
+}
+
+/// Lists the rows in `local_intents` as [`list_all_local_intents`] does, without those that
+/// cannot be read.
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn list_readable_local_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<LocalIntentRecord>, RepoError> {
+    let rows = query_intent_rows(storage, "", usize::MAX)?;
+    let read = rows.iter().filter_map(|row| decode_local_intent(row).ok());
+    Ok(read.collect())
 }
 
 /// Lists all rows in `local_intents` in FIFO `created_at ASC, id ASC` order.

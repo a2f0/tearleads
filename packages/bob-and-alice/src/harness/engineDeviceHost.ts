@@ -84,8 +84,8 @@ export async function restoreDeviceBackupBytes(
   origin: string,
   bytes: Uint8Array,
   password?: string,
-): Promise<void> {
-  await engine.dispatch({
+) {
+  const answer = await engine.dispatch({
     archiveBytes: bytes,
     method: "restoreBackup",
     options: {
@@ -93,6 +93,10 @@ export async function restoreDeviceBackupBytes(
       trustDomain: origin,
     },
   });
+  if (answer.kind !== "backupRestored") {
+    throw new Error(`Unexpected answer to a restore: ${answer.kind}`);
+  }
+  return answer.result;
 }
 
 export function createEngineBackedBlobStore(client: EngineClient): BlobStore {

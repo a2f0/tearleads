@@ -13,10 +13,11 @@ use super::documents::{delete_document_local_records, get_document};
 use super::history::list_queued_history_updates;
 use super::intent_ops::{cas_intent_binds, delete_local_intent_by_lane_subject, get_local_intent};
 use super::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    RESTORED_CREATE_TYPE, upsert_local_intent,
 };
 use super::search::delete_container_search_entry;
-use super::{RepoError, exec_sql, opt_text, run_in_savepoint};
+use super::{RepoError, exec_sql, run_in_savepoint};
 
 /// Verified remote placement details carried during `container.create` conflict
 /// adoption (`ContainerCreateAdoption.tla`).
@@ -130,7 +131,11 @@ fn reconcile_adopted_create_placement<S: StoragePort + ?Sized>(
         return Ok(());
     }
 
-    if placement.desired_parent_id == placement.birth_parent_id
+    // A backup can call any folder new, so a create out of one moves nothing.
+    let is_restored = get_local_intent(tx, LocalIntentLane::ContainerCreate, input.container_id)?
+        .is_some_and(|create| create.intent_type == RESTORED_CREATE_TYPE);
+    if is_restored
+        || placement.desired_parent_id == placement.birth_parent_id
         || placement.desired_parent_id == placement.remote_parent_id
     {
         set_adopted_container_parent(
@@ -142,15 +147,8 @@ fn reconcile_adopted_create_placement<S: StoragePort + ?Sized>(
         return Ok(());
     }
 
-    let desired_row = exec_sql(
-        tx,
-        r#"SELECT server_created_at FROM "containers" WHERE id = ?1 LIMIT 1"#,
-        vec![SqlValue::Text(placement.desired_parent_id.to_owned())],
-    )?;
-    let target_is_local_only = match desired_row.rows.first() {
-        Some(row) => opt_text(row, "containers", "server_created_at")?.is_none(),
-        None => true,
-    };
+    let target_is_local_only = get_container(tx, placement.desired_parent_id)?
+        .is_none_or(|desired| desired.server_created_at.is_none());
     let Some(owed_id) = placement.owed_move_intent_id else {
         return Err(RepoError::InvalidInput(
             "owed_move_intent_id is required when adoption placement diverges from birth and remote parents"
