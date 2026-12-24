@@ -74,6 +74,7 @@ pub mod device_chain_history;
 pub(crate) mod device_chain_step;
 mod device_chain_warmup;
 pub use device_chain_warmup::warm_missing_projection_device_signers;
+pub mod current_folder;
 #[cfg(test)]
 mod deleted_folder_names_tests;
 pub(crate) mod device_keys;

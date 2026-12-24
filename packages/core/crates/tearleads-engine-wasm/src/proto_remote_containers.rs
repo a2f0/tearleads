@@ -99,10 +99,9 @@ fn decode_mutation_op(
             read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,
         }),
         RemoteContainerMutationOperation::Revoke => Ok(ContainerMutationOp::Revoke {
-            projection: decode_req_json_object(req.projection_json.as_deref(), "projection")?,
-            subject_type: require_opt_non_empty(req.subject_type.as_deref(), "subjectType")?
+            container_id: require_opt_non_empty(req.container_id.as_deref(), "containerId")?
                 .to_owned(),
-            subject_id: require_opt_non_empty(req.subject_id.as_deref(), "subjectId")?.to_owned(),
+            user_id: require_opt_non_empty(req.subject_id.as_deref(), "subjectId")?.to_owned(),
         }),
         RemoteContainerMutationOperation::Unspecified
         | RemoteContainerMutationOperation::VerifyDocumentHistory

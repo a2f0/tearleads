@@ -254,7 +254,10 @@ impl OutdatedRecipients {
 }
 
 /// Whom of `subject_type` the container of `projection` is shared with directly.
-fn direct_grants<'p>(projection: &'p Value, subject_type: &str) -> impl Iterator<Item = &'p str> {
+pub(super) fn direct_grants<'p>(
+    projection: &'p Value,
+    subject_type: &str,
+) -> impl Iterator<Item = &'p str> {
     let grants = projection
         .get("path")
         .and_then(Value::as_array)

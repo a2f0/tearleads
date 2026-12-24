@@ -188,9 +188,10 @@ test("a folder goes that another device has just taken the document out of", asy
 }, 240_000);
 
 test("a document in more folders than two runs can take it out of goes in one deletion", async () => {
-  // A run takes it out of 17 at most, and a document can be in 64.
+  // A run takes it out of 17 at most, and the purge out of the last one. A document can
+  // be in 64.
   const { document, others, phone, trash, world } = await setUpLinked(
-    60,
+    2 * 17 + 2,
     false,
   );
   const tree = await phone.tree();

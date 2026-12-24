@@ -35,7 +35,7 @@ use super::wire_types::{
 };
 pub use super::workflows_context::ContainerMutationContext;
 pub use super::workflows_create::{CreatedContainerResult, create_container};
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
 /// Output of [`rekey_container`], [`revoke_container`], and fresh move mutations.
 pub struct RotatedContainerResult {
@@ -244,8 +244,9 @@ fn direct_grants(projection: &Value) -> Option<&Value> {
 /// current one, so the caller has to load both again.
 ///
 /// # Errors
-/// Returns [`SyncError`] on access refusal, missing grant, a `projection` that is
-/// stale, HTTP error, ack mismatch, or SQLite persistence failure.
+/// Returns [`SyncError::RecipientBehind`] if `projection` is stale, and otherwise
+/// [`SyncError`] on access refusal, missing grant, HTTP error, ack mismatch, or SQLite
+/// persistence failure.
 #[allow(clippy::too_many_arguments)]
 pub fn revoke_container<S, H, K, C, R>(
     storage: &mut S,
@@ -267,9 +268,8 @@ where
     R: RngPort + ?Sized,
 {
     let chosen_for = projection;
-    let outdated = || {
-        SyncError::protocol("the container that the remaining recipients were chosen for is stale")
-    };
+    let container_id = read_projection_leaf(projection)?.container_id.to_owned();
+    let outdated = || SyncError::RecipientBehind(Recipient::Folder(container_id.clone()));
     let accepted = ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
     if matches!(accepted, Cow::Owned(_)) {
         return Err(outdated());

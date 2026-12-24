@@ -13,10 +13,7 @@ import {
 } from "@testing-library/react";
 import { FileDocumentFields } from "./FileDocument";
 import { resolveFileDocumentPdfPreview } from "./FileDocumentPdfPreview";
-import {
-  isRenderableFileDocumentMediaMimeType,
-  resolveFileDocumentMediaPreview,
-} from "./FileDocumentPreview";
+import { resolveFileDocumentPreviewCandidate } from "./FileDocumentPreview";
 
 afterEach(cleanup);
 
@@ -233,51 +230,33 @@ test("surfaces a download error message", () => {
   ).toBeTruthy();
 });
 
-test("detects the media MIME types the file document can preview", () => {
-  expect(isRenderableFileDocumentMediaMimeType("image/png")).toBe(true);
-  expect(isRenderableFileDocumentMediaMimeType("image/svg+xml")).toBe(true);
-  expect(
-    isRenderableFileDocumentMediaMimeType("image/svg+xml; charset=utf-8"),
-  ).toBe(true);
-  expect(isRenderableFileDocumentMediaMimeType("image/jpeg")).toBe(true);
-  expect(isRenderableFileDocumentMediaMimeType("audio/mpeg")).toBe(true);
-  expect(isRenderableFileDocumentMediaMimeType("video/mp4")).toBe(true);
-  expect(isRenderableFileDocumentMediaMimeType("application/pdf")).toBe(false);
-  expect(isRenderableFileDocumentMediaMimeType(null)).toBe(false);
-});
-
-test("resolves the latest local previewable media attachment", () => {
-  const preview = resolveFileDocumentMediaPreview({
-    attachments: [pngAttachment, audioAttachment, videoAttachment],
-    attachmentStorageKeyBySlotId: {
+test("resolves the latest local previewable attachment", () => {
+  const candidate = resolveFileDocumentPreviewCandidate(
+    [pngAttachment, audioAttachment, videoAttachment],
+    {
       "audio-slot": "local-audio",
       "png-slot": "local-png",
       "video-slot": "local-video",
     },
-    mediaUrlBySlotId: { "video-slot": "blob:video-preview" },
-  });
+  );
 
-  expect(preview).toEqual({
+  expect(candidate).toEqual({
     attachment: videoAttachment,
-    mediaKind: "video",
-    mediaUrl: "blob:video-preview",
+    kind: "video",
+    storageKey: "local-video",
   });
 });
 
-test("skips unsupported local attachments when resolving a media preview", () => {
-  const preview = resolveFileDocumentMediaPreview({
-    attachments: [pngAttachment, pdfAttachment],
-    attachmentStorageKeyBySlotId: {
-      "pdf-slot": "local-pdf",
-      "png-slot": "local-png",
-    },
-    mediaUrlBySlotId: { "png-slot": "blob:png-preview" },
-  });
+test("leaves a PDF to its own viewer when resolving an inline preview", () => {
+  const candidate = resolveFileDocumentPreviewCandidate(
+    [pngAttachment, pdfAttachment],
+    { "pdf-slot": "local-pdf", "png-slot": "local-png" },
+  );
 
-  expect(preview).toEqual({
+  expect(candidate).toEqual({
     attachment: pngAttachment,
-    mediaKind: "image",
-    mediaUrl: "blob:png-preview",
+    kind: "image",
+    storageKey: "local-png",
   });
 });
 
@@ -307,22 +286,21 @@ test("recognizes a parameterized PDF MIME type and requires local bytes", () => 
   expect(resolveFileDocumentPdfPreview([parameterized], {})).toBeNull();
 });
 
-test("skips large local attachments when resolving a media preview", () => {
-  const preview = resolveFileDocumentMediaPreview({
-    attachments: [{ ...videoAttachment, byteLength: 5 * 1024 * 1024 + 1 }],
-    attachmentStorageKeyBySlotId: { "video-slot": "local-video" },
-    mediaUrlBySlotId: { "video-slot": "blob:video-preview" },
-  });
-
-  expect(preview).toBeNull();
+test("skips large local attachments when resolving an inline preview", () => {
+  expect(
+    resolveFileDocumentPreviewCandidate(
+      [{ ...videoAttachment, byteLength: 5 * 1024 * 1024 + 1 }],
+      { "video-slot": "local-video" },
+    ),
+  ).toBeNull();
 });
 
 test("renders the media preview above the metadata when a URL is available", () => {
   const view = renderFields({
-    mediaPreview: {
+    filePreview: {
       attachment: pngAttachment,
-      mediaKind: "image",
-      mediaUrl: "blob:png-preview",
+      content: { kind: "image", status: "ready", url: "blob:png-preview" },
+      kind: "image",
     },
   });
 
@@ -347,10 +325,10 @@ test("renders the media preview above the metadata when a URL is available", () 
 test("clicking an image preview opens the shared image viewer", () => {
   let downloads = 0;
   const view = renderFields({
-    mediaPreview: {
+    filePreview: {
       attachment: pngAttachment,
-      mediaKind: "image",
-      mediaUrl: "blob:png-preview",
+      content: { kind: "image", status: "ready", url: "blob:png-preview" },
+      kind: "image",
     },
     onDownload: () => {
       downloads += 1;
@@ -372,10 +350,10 @@ test("clicking an image preview opens the shared image viewer", () => {
 test("the image viewer omits Download when downloading is disabled", () => {
   const view = renderFields({
     downloadDisabled: true,
-    mediaPreview: {
+    filePreview: {
       attachment: pngAttachment,
-      mediaKind: "image",
-      mediaUrl: "blob:png-preview",
+      content: { kind: "image", status: "ready", url: "blob:png-preview" },
+      kind: "image",
     },
   });
 
@@ -390,10 +368,10 @@ test("the image viewer omits Download when downloading is disabled", () => {
 
 test("renders shared playback controls for audio and video previews", () => {
   const audioView = renderFields({
-    mediaPreview: {
+    filePreview: {
       attachment: audioAttachment,
-      mediaKind: "audio",
-      mediaUrl: "blob:audio-preview",
+      content: { kind: "audio", status: "ready", url: "blob:audio-preview" },
+      kind: "audio",
     },
   });
 
@@ -414,10 +392,10 @@ test("renders shared playback controls for audio and video previews", () => {
 
   cleanup();
   const videoView = renderFields({
-    mediaPreview: {
+    filePreview: {
       attachment: videoAttachment,
-      mediaKind: "video",
-      mediaUrl: "blob:video-preview",
+      content: { kind: "video", status: "ready", url: "blob:video-preview" },
+      kind: "video",
     },
   });
 

@@ -3,12 +3,10 @@ import {
   computeBlobContentKeyTargetHash,
   type KeyingCanonicalJson,
 } from "@tearleads/crypto";
-import type { resolveCurrentBlobKekTargets } from "./blobKekTargets";
+import type { ResolvedBlobKekTargets } from "./blobKekTargets";
 import { createContentKeyTargetPolicy } from "./contentKeyTargetPolicy";
 
-export type CurrentBlobKekTargets = Awaited<
-  ReturnType<typeof resolveCurrentBlobKekTargets>
->;
+export type CurrentBlobKekTargets = ResolvedBlobKekTargets;
 
 export interface BlobContentKeyTargetEnvelope extends BlobContentKeyTarget {
   readonly wrappedKey: string;

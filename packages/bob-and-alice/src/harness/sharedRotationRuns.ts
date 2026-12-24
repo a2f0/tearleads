@@ -97,14 +97,14 @@ export async function openGroupsWithFolders(
   world: World,
   admin: User,
   member: User,
-  groupCount: number,
-  foldersPerGroup: number,
+  foldersOfGroups: readonly number[],
 ): Promise<Group[]> {
   const groups: Group[] = [];
-  for (let team = 1; team <= groupCount; team += 1) {
+  for (const [index, folderCount] of foldersOfGroups.entries()) {
+    const team = index + 1;
     const group = await world.createGroup(admin, `Team ${team}`);
     await world.addToGroup(admin, group, member);
-    for (let number = 1; number <= foldersPerGroup; number += 1) {
+    for (let number = 1; number <= folderCount; number += 1) {
       const folder = await world.createFolder(
         admin,
         world.root(admin),

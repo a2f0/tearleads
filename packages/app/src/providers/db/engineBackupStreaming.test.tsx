@@ -127,6 +127,7 @@ function makeStreamingBackupClient(options?: {
           return {
             kind: "backupRestored",
             result: {
+              droppedMoveCount: 2,
               rebuiltFtsTables: 2,
               restoredBlobCount: 3,
               rowCount: 15,
@@ -232,10 +233,12 @@ test("useLocalBackupOperations streams export and multi-chunk restore through En
   // Encrypted multi-chunk streaming restore splits source > 256 KiB and passes canonical trustDomain.
   const payload = new Uint8Array(ENGINE_BACKUP_STREAM_CHUNK_BYTES + 128);
   payload.fill(0x7c);
-  const { foldersAreHidden, summary } = await backup.restoreLocalBackup({
-    password: "passphrase-123",
-    source: createBlobByteSource(payload),
-  });
+  const { droppedMoveCount, foldersAreHidden, summary } =
+    await backup.restoreLocalBackup({
+      password: "passphrase-123",
+      source: createBlobByteSource(payload),
+    });
+  expect(droppedMoveCount).toBe(2);
   expect(summary).toEqual({
     blobBytes: 0,
     blobCount: 3,

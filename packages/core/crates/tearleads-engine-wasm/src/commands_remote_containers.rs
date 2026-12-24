@@ -24,7 +24,9 @@ pub(crate) use crate::commands_remote_containers_parse::parse_container_mutation
 pub(crate) use crate::commands_remote_containers_parse::{
     ContainerMutationOp, ContainerMutationSpec, OwnedShareRecipient,
 };
-use crate::commands_remote_containers_rotate::{encode_mutation_ack, execute_revoke};
+use crate::commands_remote_containers_rotate::{
+    encode_mutation_ack, execute_revoke, revoke_person,
+};
 use crate::commands_remote_org_group_keys::open_missing_group_keys;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
@@ -137,6 +139,17 @@ pub(crate) struct MutationCacheUpdate {
 
 pub(crate) use tearleads_engine::sync::mutations::path_container_ids;
 
+/// The engine with the host's ports, for a change that may have to read people again.
+pub(crate) type HostMutationPorts<'a, 'c, 's, 'r, H> = MutationPorts<
+    'a,
+    'c,
+    HostStoragePort<'s, H>,
+    StepHttpPort,
+    FixedClock,
+    PureRustBulkCrypto,
+    HostRng<'r, H>,
+>;
+
 /// Executes a tape-driven container mutation against concrete ports. If it fails
 /// because a user or a group is out of date, reads that one and plans it again. Leaves in
 /// `refused` what this device refused if the mutation goes on all the same.
@@ -151,8 +164,17 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     refused: &Cell<Option<SyncError>>,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let given = match &spec.op {
+        ContainerMutationOp::Share {
+            initial_projection, ..
+        } => Some(initial_projection),
+        ContainerMutationOp::Revoke { .. } => None,
+    };
     let Some(exec) = executor else {
-        return attempt_container_mutation(storage, client, rng, held, None, spec, None, now_iso);
+        let given = given.ok_or_else(|| {
+            SyncError::protocol("a folder can be read only with installed sync credentials")
+        })?;
+        return attempt_container_mutation(storage, client, rng, held, None, spec, given, now_iso);
     };
     let mut ports = MutationPorts {
         exec,
@@ -161,6 +183,9 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
         crypto: &PureRustBulkCrypto,
         rng,
         held,
+    };
+    let Some(given) = given else {
+        return revoke_person(&mut ports, spec, now_iso);
     };
     ports.retry_with_current(now_iso, |ports| {
         let renewed = match folder_to_share(ports, spec, now_iso)? {
@@ -177,7 +202,7 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
             ports.held,
             Some(&mut *ports.exec),
             spec,
-            renewed.as_ref(),
+            renewed.as_ref().unwrap_or(given),
             now_iso,
         )
     })
@@ -186,15 +211,7 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
 /// The folder that is changed, with a new key if it has to get one before it is shared with
 /// a user. See [`MutationPorts::folder_for_share`].
 fn folder_to_share<H: EngineHostCallbacks>(
-    ports: &mut MutationPorts<
-        '_,
-        '_,
-        HostStoragePort<'_, H>,
-        StepHttpPort,
-        FixedClock,
-        PureRustBulkCrypto,
-        HostRng<'_, H>,
-    >,
+    ports: &mut HostMutationPorts<'_, '_, '_, '_, H>,
     spec: &ContainerMutationSpec,
     now_iso: &str,
 ) -> Result<FolderForShare, SyncError> {
@@ -219,16 +236,16 @@ fn folder_to_share<H: EngineHostCallbacks>(
     }
 }
 
-/// Plans and sends the mutation once, from the folder `renewed` if there is one.
+/// Plans and sends the mutation of `folder` once.
 #[allow(clippy::too_many_arguments)]
-fn attempt_container_mutation<H: EngineHostCallbacks>(
+pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     held: &mut HeldProjectionCitations,
     mut executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &ContainerMutationSpec,
-    renewed: Option<&Value>,
+    folder: &Value,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let mut merged_keys = merge_caller_keys(
@@ -243,15 +260,8 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
             .as_deref()
             .map(DefaultSyncLaneExecutor::group_policies),
     );
-    let input_projection = match &spec.op {
-        ContainerMutationOp::Share {
-            initial_projection, ..
-        } => renewed.unwrap_or(initial_projection),
-        ContainerMutationOp::Revoke { projection, .. } => projection,
-    };
     let organization_id = &spec.author.loaded()?.organization_id;
-    let stored =
-        open_missing_group_keys(storage, organization_id, input_projection, &mut merged_keys);
+    let stored = open_missing_group_keys(storage, organization_id, folder, &mut merged_keys);
     merged_policies = merge_group_policies(&merged_policies, Some(&stored));
     let mut merged_signers = merge_signer_public_keys(
         &spec.signer_public_keys,
@@ -263,7 +273,7 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
     warm_missing_projection_device_signers(
         storage,
         client,
-        &[input_projection],
+        &[folder],
         None,
         &mut merged_signers,
         &mut warmed_chains,
@@ -306,10 +316,10 @@ fn attempt_container_mutation<H: EngineHostCallbacks>(
     };
     let (result, slices, cache_update) = match &spec.op {
         ContainerMutationOp::Share { .. } => {
-            execute_share(&mut env, &spec.op, input_projection, initial_kek_count)?
+            execute_share(&mut env, &spec.op, folder, initial_kek_count)?
         }
-        ContainerMutationOp::Revoke { .. } => {
-            execute_revoke(&mut env, &spec.op, initial_kek_count)?
+        ContainerMutationOp::Revoke { user_id, .. } => {
+            execute_revoke(&mut env, user_id, folder, initial_kek_count)?
         }
     };
     if let Some(exec) = executor {

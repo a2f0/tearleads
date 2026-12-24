@@ -75,21 +75,54 @@ test.each([
   expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(false);
 });
 
-test("a file that cannot be read leaves a blank document unstored", async () => {
-  const { engine, store } = await openBlank();
-  const broken = new Blob(["x"]);
-  broken.arrayBuffer = () => Promise.reject(new Error("unreadable"));
-  broken.slice = () => broken;
-  broken.stream = () => {
-    throw new Error("unreadable");
-  };
-  const file = { bytes: broken, mimeType: "text/plain", name: "a.txt" };
-  await expect(store.attachFiles([file])).rejects.toThrow("unreadable");
-  await turns();
-  expect(engine.disk.size).toBe(0);
-  expect(engine.openings).toEqual([false]);
-  expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(true);
-});
+test.each([
+  { initialText: "" },
+  { initialRows: [] },
+  { initialStructuredFields: {} },
+  { initialStructuredFields: { name: undefined } },
+])(
+  "empty content does not store a document on opening: %j",
+  async (content) => {
+    const engine = new ReplaceableEngine();
+    storeOf(engine, { ...FIRST_WRITE, ...content }).retainSession();
+    await turns();
+    expect(engine.openings).toEqual([false]);
+    expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(true);
+  },
+);
+
+test.each(["attach", "replace"] as const)(
+  "a file that cannot be read leaves a blank document unstored: %s",
+  async (change) => {
+    const { engine, store } = await openBlank();
+    const broken = new Blob(["x"]);
+    broken.arrayBuffer = () => Promise.reject(new Error("unreadable"));
+    broken.slice = () => broken;
+    broken.stream = () => {
+      throw new Error("unreadable");
+    };
+    const file = { bytes: broken, mimeType: "text/plain", name: "a.txt" };
+    const reported = () => readEngineUnstoredDocuments(engine.client);
+    const seen: boolean[] = [];
+    store.subscribe(() => {
+      seen.push(isOpenEngineDocumentBlank(engine.client, NOTE));
+    });
+    const write =
+      change === "attach"
+        ? store.attachFiles([file])
+        : store.replaceAttachment("slot-1", file);
+    // It is neither blank nor stored in the meantime.
+    expect(reported()).toMatchObject([{ localId: NOTE }]);
+    await expect(write).rejects.toThrow("unreadable");
+    await turns();
+    expect(reported()).toEqual([]);
+    expect(engine.disk.size).toBe(0);
+    expect(engine.openings).toEqual([false]);
+    // Whoever watches it hears both.
+    expect(seen).toContain(false);
+    expect(seen.at(-1)).toBe(true);
+  },
+);
 
 test("the first key stores the document with its text in one request", async () => {
   const { engine, store } = await openBlank();
@@ -371,20 +404,27 @@ test("a document deleted while it is open is not created by typing", async () =>
   });
 });
 
-test("a document deleted after it was closed is not created by typing", async () => {
-  const { engine, release, store } = await openBlank();
-  // A listener keeps the store when its session is closed.
-  store.subscribe(() => undefined);
-  await store.setText("Milk.");
-  release();
-  await turns();
-  engine.disk.delete(NOTE);
-  store.retainSession();
-  await turns();
-  await store.setText("Milk. Bread.").catch(() => undefined);
-  expect(engine.disk.size).toBe(0);
-  expect(store.getSnapshot().text).toBe("Milk. Bread.");
-});
+test.each([FIRST_WRITE, {}])(
+  "a document deleted after it was closed is not created again: %j",
+  async (first) => {
+    const engine = new ReplaceableEngine();
+    const store = storeOf(engine, first);
+    // A listener keeps the store when its session is closed.
+    store.subscribe(() => undefined);
+    const release = store.retainSession();
+    await turns();
+    await store.setText("Milk.");
+    release();
+    await turns();
+    engine.disk.delete(NOTE);
+    store.joinOpen(FIRST_WRITE);
+    store.retainSession();
+    await turns();
+    await store.setText("Milk. Bread.").catch(() => undefined);
+    expect(engine.disk.size).toBe(0);
+    expect(store.getSnapshot().text).toBe("Milk. Bread.");
+  },
+);
 
 test("only a document that is known to be unstored is created", () => {
   const create = { requestId: 7, type: "create-requested" } as const;

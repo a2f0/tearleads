@@ -19,6 +19,7 @@ import {
   TestWebSocket,
 } from "../../../test/helpers/identityManagerTestRuntime";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
+import type { AppHostConfig } from "../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
 import {
   type BackupProgress,
@@ -41,9 +42,36 @@ afterAll(() => {
 });
 afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-async function renderBackupRestore(saveGate?: Promise<void>) {
+/** The engine says that `count` moves of the file were left out. */
+function withDroppedMoves(hostConfig: AppHostConfig, count: number) {
+  const { createEngineClient } = hostConfig;
+  if (!createEngineClient) throw new Error("This host has no engine.");
+  return hostConfig.withOverrides({
+    createEngineClient: async (...input) => {
+      const client = await createEngineClient(...input);
+      const dispatch: typeof client.dispatch = async (...command) => {
+        const answer = await client.dispatch(...command);
+        return answer.kind === "backupRestored"
+          ? { ...answer, result: { ...answer.result, droppedMoveCount: count } }
+          : answer;
+      };
+      return new Proxy(client, {
+        get: (target, key) => {
+          if (key === "dispatch") return dispatch;
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    },
+  });
+}
+
+async function renderBackupRestore(
+  saveGate?: Promise<void>,
+  base = createIdentityManagerHostConfig(),
+) {
   const savedFiles: SaveFileRequest[] = [];
-  const hostConfig = createIdentityManagerHostConfig().withOverrides({
+  const hostConfig = base.withOverrides({
     createFileSaver: () => ({
       async saveFile(request) {
         savedFiles.push(request);
@@ -228,11 +256,36 @@ test("exports without a password despite stale mismatched fields and restores wi
     expect(view.queryByText(/Backup restored:/)).toBeTruthy(),
   );
   expect(view.queryByRole("button", { name: "Reload App" })).toBeTruthy();
+  // Nothing waited in this backup to be synced.
+  expect(view.queryByText(/not synced yet/)).toBeNull();
   // This backup has the root that the install made itself.
   expect(view.queryByText(/opens on a new, empty folder/)).toBeNull();
   expect(view.queryByLabelText("Password")).toBeTruthy();
   expect(view.queryByText(/This backup is not encrypted/)).toBeNull();
 });
+
+test.each([
+  [1, "This backup had 1 move or link that was not synced yet."],
+  [3, "This backup had 3 moves or links that were not synced yet."],
+])(
+  "says how many waiting moves a restore left out: %d",
+  async (count, text) => {
+    const hostConfig = createIdentityManagerHostConfig();
+    const view = await renderBackupRestore(
+      undefined,
+      withDroppedMoves(hostConfig, count),
+    );
+    const bytes = await exportBackup(view);
+    fireEvent.click(view.getByRole("tab", { name: "Restore" }));
+    await act(async () => chooseBackup(view, bytes));
+    fireEvent.click(
+      view.getByRole("button", { name: "Restore Unencrypted Backup" }),
+    );
+    await waitFor(() =>
+      expect(view.queryByText(text, { exact: false })).toBeTruthy(),
+    );
+  },
+);
 
 test("Reload App clears the stale caches, keeps session records and reloads", async () => {
   const reload = spyOn(window.location, "reload").mockImplementation(

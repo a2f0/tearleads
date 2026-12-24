@@ -104,17 +104,8 @@ Generated identities are seed-backed: `generate()` creates a 24-word BIP39
 English phrase on the result/snapshot. `importSeedPhrase(...)` regenerates the
 key pairs; session/container recovery is host-owned.
 
-`identityProvisioning` defaults to `"manual"`. Set it to `"auto"` to provision a
-single-identity SDK instance once SQLite is available. It schedules
-`identity.generate()` when the database is ready and no signing key pair exists,
-and does not initialize SQLite, replace an existing signing key, block the
-constructor, or provision again after a successful automatic provisioning.
-Choose either automatic provisioning or an explicitly awaited `generate()`; do
-not start both for the same instance. An import or `destroy()` can supersede
-automatic provisioning. The automatic task reports that rejection through
-`logError("Automatic identity provisioning failed")`; it retries only after
-another database change, provided no signing key exists. Hosts intentionally
-cancelling setup can handle that log outcome and explicitly generate when ready.
+The SDK never creates an identity by itself: a host calls `generate()` or
+`importSeedPhrase(...)` when the database is ready.
 
 `detectDeviceDescriptor` says what the install is: it resolves to a
 `UserDeviceDescriptor` platform and, when known, operating system. A sign-in

@@ -157,7 +157,6 @@ test("a failed attach is shown again when its document is opened again", async (
 test("a failed attach outlives the first sign-in and ends with the sign-out", async () => {
   const shell = createEngineRuntimeShell({
     apiBaseUrl: "http://localhost:3001",
-    identityProvisioning: "manual",
   });
   const followShell = () => {
     domainScope = shell.domainScope;

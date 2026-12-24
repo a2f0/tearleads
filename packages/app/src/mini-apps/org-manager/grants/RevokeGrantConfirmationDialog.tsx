@@ -1,4 +1,3 @@
-import type { OrganizationContainerGrant } from "@tearleads/client-sdk";
 import { type FormEvent, useCallback, useId, useRef } from "react";
 import {
   MiniAppActions,
@@ -22,6 +21,7 @@ import {
 } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { ORG_MANAGER_BUSY_LABELS } from "./busyLabels";
+import type { NamedGrant } from "./namedGrants";
 
 function RevokeGrantConfirmationDialogOpen({
   busy,
@@ -30,7 +30,7 @@ function RevokeGrantConfirmationDialogOpen({
   onConfirm,
 }: {
   busy: boolean;
-  grant: OrganizationContainerGrant;
+  grant: NamedGrant;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -119,7 +119,7 @@ export function RevokeGrantConfirmationDialog({
   onConfirm,
 }: {
   busy: boolean;
-  grant: OrganizationContainerGrant | null;
+  grant: NamedGrant | null;
   onCancel: () => void;
   onConfirm: () => void;
 }) {

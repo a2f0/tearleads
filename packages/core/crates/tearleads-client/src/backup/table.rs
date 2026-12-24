@@ -130,8 +130,9 @@ pub fn is_security_anchor_table_name(name: &str) -> bool {
     )
 }
 
-/// Merges live and restored index lists so live security-anchor tables keep
-/// their live indexes while non-anchor and lazy tables adopt restored indexes.
+/// Merges two index lists: security-anchor tables that exist in `current` keep its indexes, and
+/// all others get the `restored` ones. A restore does not use this. It keeps the indexes that this
+/// version of the app defines, see `own_definitions`.
 #[must_use]
 pub fn merge_security_anchor_indexes(
     current: &[BackupIndex],
