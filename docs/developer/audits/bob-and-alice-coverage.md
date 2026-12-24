@@ -5,7 +5,7 @@ What each test file in
 which part of that only the real API can show, and what another suite already
 covers. It is task B1 of
 [#4105](https://github.com/a2f0/tearleads/issues/4105), first read from the code
-at `cdba601a7`. Rows were added since, the last twenty from the code at
+at `cdba601a7`. Rows were added since, twenty of them from the code at
 `ed7a23084`. Nothing was run or measured for it.
 
 The rows are on two pages:
@@ -26,8 +26,8 @@ hooks. Four files run at a time, so they are not elapsed time.
 | `speed up` | 5 | 291.6 | 0 |
 | `needs sim feature` | 1 | 7.6 | 0 |
 | `retire` | 1 | 0.2 | 0 |
-| `after Phase 4` | 24 | 848.0 | 28 |
-| Total | 61 | 1,704.2 | 49 |
+| `after Phase 4` | 24 | 848.0 | 30 |
+| Total | 61 | 1,704.2 | 51 |
 
 - Almost nothing can be retired: the one `retire` row saves 0.2 seconds.
 - Half of the measured time waits for Phase 4 of
@@ -39,7 +39,7 @@ hooks. Four files run at a time, so they are not elapsed time.
 
 There are 112 test files: 105 scenarios, 6 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
-The timings table has 61. The other 49 are newer: their rows say `not timed`,
+The timings table has 61. The other 51 are newer: their rows say `not timed`,
 and the seconds leave them out.
 
 ## How the verdicts were given
