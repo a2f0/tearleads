@@ -46,14 +46,14 @@ fn told(groups: &Groups) -> Vec<String> {
     notices.into_iter().map(|notice| notice.message).collect()
 }
 
-/// The names that the user knows Bob, the group and the folder by.
+/// The name that the user knows Bob by. The engine knows the group's, as it created it.
 fn name_them(groups: &Groups) {
     run_sql(
         &groups.host,
         &format!(
             r#"INSERT INTO "organization_read_model_groups"
                  (organization_id, group_id, sort_order, name, created_at, is_builtin)
-               VALUES ('{ORG_ID}', '{GROUP_ID}', 0, 'Editors', '{NOW_ISO}', 0);"#
+               VALUES ('{ORG_ID}', '{GROUP_ID}', 0, '', '{NOW_ISO}', 0);"#
         ),
     );
     run_sql(
@@ -140,10 +140,10 @@ fn a_change_is_saved_before_it_is_sent() {
     let bob = json!({ "userId": BOB_ID });
     for (changes, operation, what) in [
         (0, "createGroup", "Creating a group"),
-        (1, "addUserToGroup", "Adding Bob to Editors"),
-        (2, "removeUserFromGroup", "Removing Bob from Editors"),
-        (1, "setGrant", "Sharing a folder with Editors"),
-        (1, "deleteGroup", "Deleting Editors"),
+        (1, "addUserToGroup", "Adding Bob to Family Care"),
+        (2, "removeUserFromGroup", "Removing Bob from Family Care"),
+        (1, "setGrant", "Sharing a folder with Family Care"),
+        (1, "deleteGroup", "Deleting Family Care"),
     ] {
         let (mut groups, states) = after(changes);
         let change = match operation {
@@ -192,7 +192,7 @@ fn a_change_whose_place_is_taken_was_not_made() {
     let (_, outcome) = send_again(&mut groups, 409, Some(&states));
     assert_eq!(outcome, "settled");
     assert_eq!(saved(&groups), 0);
-    let message = format!("Adding Bob to Editors was not done, {SECOND}");
+    let message = format!("Adding Bob to Family Care was not done, {SECOND}");
     assert_eq!(told(&groups), [message]);
 }
 
@@ -242,10 +242,7 @@ fn a_second_change_leaves_the_first_one_saved() {
 fn a_name_that_is_not_on_this_device_is_left_out() {
     let (mut groups, states) = after(1);
     run_sql(&groups.host, r#"DELETE FROM "contact_projection";"#);
-    run_sql(
-        &groups.host,
-        r#"UPDATE "organization_read_model_groups" SET name = '';"#,
-    );
+    run_sql(&groups.host, r#"DELETE FROM "organization_group_names";"#);
     let _ = ask_for(&mut groups, "addUserToGroup", &add_bob());
     let _ = send_again(&mut groups, 403, Some(&states));
     let message = format!("Adding a person to a group was not done, {REFUSED}");

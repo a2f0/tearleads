@@ -16,7 +16,7 @@ const OPENED: CoLocatedRustWorkerResultPayload = {
   version: {
     registeredKinds: ["note"],
     schemaVersion: 29,
-    tableCount: 86,
+    tableCount: 87,
     version: "0.1.0",
   },
 };

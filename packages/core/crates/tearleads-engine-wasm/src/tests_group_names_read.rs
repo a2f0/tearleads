@@ -355,10 +355,16 @@ fn names_wait_for_a_connection_and_for_the_end_of_a_pause() {
 fn nobody_reads_names_for_who_signed_out() {
     let mut names = Names::of(USER_ID);
     names.want();
+    let next = names.call("syncLogout", &json!({}));
+    let mut asked = names.answer_all(next);
+    // Bob signs in with the same app, and shows no groups.
+    let start =
+        json!({ "apiOrigin": "https://api.example", "userId": BOB_ID, "deviceId": "dev-1" });
+    let _ = names.call("syncInit", &start);
     let session =
         json!({ "userId": BOB_ID, "token": "tok-bob", "issuedAtMs": 1_775_044_800_000_u64 });
     let next = names.call("syncSetSession", &session);
-    let mut asked = names.answer_all(next);
+    asked.extend(names.answer_all(next));
     names.install_keys(BOB_ID);
     asked.extend(names.step());
     assert_eq!(asked, NOTHING);
