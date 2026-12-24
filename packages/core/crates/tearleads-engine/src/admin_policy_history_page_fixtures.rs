@@ -19,7 +19,6 @@ use crate::admin::policy_history_page_step::{PolicyHistoryPageRead, PolicyHistor
 use crate::admin::policy_types::{PrincipalGrantEntry, parse_organization_authority_descriptor};
 use crate::admin_group_commit_fixtures::{
     ADMINS, Authoring, CONTAINER, MEMBERS, ORG, Organization, SIGNED_AT, TEAM, request_of,
-    targets_of,
 };
 use crate::sync::SyncError;
 use crate::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
@@ -103,8 +102,8 @@ impl World {
             .org
             .author_as("create", TEAM, &create(), |org| Authoring {
                 signer: &org.bob,
-                targets: targets_of(&[&org.alice, &org.bob, &org.carol]),
                 caller_keys: org.bob.caller_keys(),
+                ..org.alice_authors()
             });
         world.apply(&commit.unwrap());
         world

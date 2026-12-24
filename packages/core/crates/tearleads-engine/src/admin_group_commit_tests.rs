@@ -44,7 +44,7 @@ fn grant(container_id: &str) -> GroupCommitChange {
 const OTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
 
 /// Bob is in Team and Members, and both groups open the container.
-fn granted_organization() -> Organization {
+pub(crate) fn granted_organization() -> Organization {
     let mut org = Organization::new();
     for (step, group_id, change) in [
         ("create", TEAM, create()),
@@ -483,18 +483,4 @@ fn a_revoked_grant_still_names_its_container() {
         commit.group_head,
         Some(compute_authored_policy_head(&request_of(&commit)["groupPolicy"]).unwrap())
     );
-}
-
-/// A deleted container that is back may still name the group. Only the container shows it.
-#[test]
-fn a_container_that_the_policy_does_not_grant_is_read_as_well() {
-    let mut org = granted_organization();
-    let container_id = OTHER_CONTAINER.to_owned();
-    let revoke = GroupCommitChange::RevokeGrant { container_id };
-    let commit = org.author("revoke", TEAM, &revoke).unwrap();
-    let containers = commit.containers.as_ref().unwrap();
-    assert_eq!(containers.grants[0].container_id, CONTAINER);
-    assert_eq!(containers.grants[1].container_id, OTHER_CONTAINER);
-    assert!(!containers.may_be_deleted.contains(OTHER_CONTAINER));
-    assert!(request_of(&commit)["groupPolicy"]["grants"][1].is_null());
 }

@@ -142,8 +142,9 @@ The first row needs all of this:
   state and not who has access. So the device reads the lowest of these folders
   once. The folders down to it must be where the proof has them, and the signer
   must be an admin through their states of now. If that folder is deleted as
-  well, or this user may not read it, or the history between the two states is
-  missing, the device cannot tell.
+  well, or this user may not read it, the device cannot tell. If the server
+  leaves out a part of its signed history, the answer is not valid, and the
+  change stops.
 
 That history must lead from each newer state back to the one that the proof
 cites. If it leads to another state of the same folder, the server has shown two

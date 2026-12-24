@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest};
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringMap;
 
@@ -132,6 +135,26 @@ fn the_grant_goes_if_the_signer_is_still_an_admin() {
     expect(&mut world, &proof, &team, true, &[]);
 }
 
+/// Folders are verified from the root down, so this does not happen. The path of the proof
+/// alone would not show what this device knows.
+#[test]
+fn the_grant_stays_if_a_folder_is_known_without_its_root() {
+    let mut world = World::new();
+    let proof = deleted_by(&world, &ALICE_);
+    let folder = world.folder(TRASH);
+    let newest = folder["path"].as_array().unwrap().last().unwrap();
+    let pin = AccessManifestCheckpoint {
+        object_kind: "container".to_owned(),
+        organization_id: proof["organizationId"].as_str().unwrap().to_owned(),
+        object_id: TRASH.to_owned(),
+        epoch: newest["state"]["epoch"].as_i64().unwrap(),
+        manifest_hash: newest["manifestHash"].as_str().unwrap().to_owned(),
+        updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
+    };
+    let _ = advance_access_manifest_checkpoint(&mut world.db, &pin).unwrap();
+    expect(&mut world, &proof, &team_of(&[ALICE]), false, &[]);
+}
+
 #[test]
 fn a_change_that_keeps_the_key_keeps_the_grant() {
     let mut world = World::new();
@@ -195,9 +218,10 @@ fn the_grant_stays_if_the_later_state_cannot_be_read() {
     );
 }
 
-/// The folder has changed twice since, and the server does not show the state in between.
+/// The folder has changed twice since. A folder without its whole history is not valid, so
+/// the group does not change at all.
 #[test]
-fn the_grant_stays_if_the_server_does_not_show_what_came_in_between() {
+fn the_change_stops_if_the_server_does_not_show_what_came_in_between() {
     let team = team_of(&[ALICE, CAROL_.user.user_id]);
     let (mut world, proof) = deleted_by_dave_before(|world| {
         world.rekey(TRASH);
@@ -209,7 +233,10 @@ fn the_grant_stays_if_the_server_does_not_show_what_came_in_between() {
         level["containerManifestHistory"] = json!([]);
     }
     let _ = world.says.insert(TRASH, Some(gap));
-    expect(&mut world, &proof, &team, false, &[TRASH]);
+    let (checked, asked) = check(&mut world, &proof, Some(&team));
+    let err = checked.unwrap_err().to_string();
+    assert!(err.contains("missing container manifest bundle"), "{err}");
+    assert_eq!(asked, [TRASH]);
 }
 
 /// Both histories are signed. An honest server never has two.

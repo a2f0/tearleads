@@ -41,6 +41,8 @@ mod admin_granted_folders_tests;
 #[cfg(test)]
 mod admin_grants_billing_tests;
 #[cfg(test)]
+mod admin_group_commit_deleted_tests;
+#[cfg(test)]
 mod admin_group_commit_fixtures;
 #[cfg(test)]
 mod admin_group_commit_founder_tests;

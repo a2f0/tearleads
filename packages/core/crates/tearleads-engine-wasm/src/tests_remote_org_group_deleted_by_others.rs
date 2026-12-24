@@ -7,6 +7,7 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_engine::sync::mutations::{ContainerShareRecipient, ancestor_projection};
 
+use super::returned::change_of;
 use super::*;
 
 const CAROL_ID: &str = "77777777-7777-4777-8777-777777777777";
@@ -154,4 +155,35 @@ fn a_folder_that_the_group_never_had_cannot_be_taken_away() {
         error.contains("cannot revoke missing group grant"),
         "{error}"
     );
+}
+
+/// Bob joins Members in the change that gives the group its new key. Only the policy of the
+/// group is signed again.
+#[test]
+fn members_keeps_its_grant_while_somebody_joins_it() {
+    for is_in_group in [true, false] {
+        let mut shared = SharedFolder::new();
+        let mut changes = vec![("setGrant", MEMBER_GRP)];
+        if !is_in_group {
+            changes.push(("revokeGrant", GROUP_ID));
+        }
+        for (operation, group) in changes {
+            let grant = json!({
+                "groupId": group, "containerId": CONTAINER_ID, "accessLevel": "read",
+            });
+            let asked = shared.groups.ask(operation, &grant);
+            let commit = shared.next_change(asked);
+            let [before, _] = shared.states();
+            let _ = shared.accept(&commit, &[&before]);
+            let _ = shared.change_folder(change_of(CONTAINER_ID, &commit, "groupPolicy"));
+        }
+        shared.refusal = GONE;
+        let asked = shared.groups.ask("addUserToGroup", &add_bob());
+        let commit = shared.next_change(asked);
+        let sent = shared.accept(&commit, &[]);
+        assert_eq!(sent["groupPolicy"]["grants"], json!([]), "{is_in_group}");
+        let kept = json!([{ "containerId": CONTAINER_ID, "accessLevel": "read" }]);
+        assert_eq!(sent["memberPolicy"]["grants"], kept, "{is_in_group}");
+        assert_eq!(shared.incidents(), 0);
+    }
 }

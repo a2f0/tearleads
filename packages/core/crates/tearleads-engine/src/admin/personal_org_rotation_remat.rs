@@ -232,8 +232,8 @@ fn author_of(
 /// with carried-descendant retries, verifies & persists container acks, and
 /// records updated KEKs / evicted IDs / committed bundles into `effects`.
 ///
-/// Sends nothing if the group can give up grants of deleted folders, and returns these. Its
-/// policy has to be signed again without them.
+/// Does not commit the group if it can give up grants of deleted folders, and returns these.
+/// Its policy has to be signed again without them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn commit_rotated_group_with_rekeys<S, H, K, R, C>(
     storage: &mut S,

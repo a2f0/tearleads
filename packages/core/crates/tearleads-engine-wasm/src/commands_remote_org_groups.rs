@@ -350,7 +350,13 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
         };
         match submission {
             Submission::Sent(outcome) => break (mutation, group_head, outcome),
-            Submission::SignAgain(folders) => without_grant.extend(folders),
+            Submission::SignAgain(folders) => {
+                let known = without_grant.len();
+                without_grant.extend(folders);
+                if without_grant.len() == known {
+                    return Err(SyncError::protocol("a dropped grant was not given up"));
+                }
+            }
         }
     };
     match outcome {

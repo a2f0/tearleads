@@ -53,7 +53,7 @@ impl SharedFolder {
         copy.is_some()
     }
 
-    fn ask_for_grant(&mut self, group_id: &str, level: &str) -> Change {
+    pub(super) fn ask_for_grant(&mut self, group_id: &str, level: &str) -> Change {
         let grant = json!({
             "groupId": group_id, "containerId": CONTAINER_ID, "accessLevel": level,
         });
@@ -74,7 +74,7 @@ impl SharedFolder {
     }
 
     /// The server changes a folder as `body` asks, and confirms it.
-    fn change_folder(&mut self, body: &Value) -> Value {
+    pub(super) fn change_folder(&mut self, body: &Value) -> Value {
         let (folder, depth) = if body["event"]["objectId"] == BELOW_ID {
             (self.below.as_mut().unwrap(), LEVEL + 1)
         } else {
@@ -141,7 +141,7 @@ impl SharedFolder {
 }
 
 /// What `commit` does to the folder `id`.
-fn change_of<'a>(id: &str, commit: &'a Change, policy: &str) -> &'a Value {
+pub(super) fn change_of<'a>(id: &str, commit: &'a Change, policy: &str) -> &'a Value {
     let changes = commit.body[policy]["containerMutations"].as_array();
     let mut changes = changes.unwrap().iter();
     changes

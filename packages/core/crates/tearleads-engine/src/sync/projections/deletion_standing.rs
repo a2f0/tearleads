@@ -8,6 +8,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -19,6 +20,7 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{GroupPrincipalPolicyRef, is_forbidden_error};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::purge_path::{compare_path, path_of};
+use crate::sync::purge_standing::identity_of;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection::{FetchVerifiedProjectionStep, ProjectionTarget};
 use crate::sync::step_projection_signers::record_projection_incident;
@@ -61,8 +63,10 @@ where
     let path = path_of(proof);
     let standing = match compare_path(storage, path, &folder.organization_id) {
         Ok(standing) => standing,
-        // Without the root, this device has verified no folder on the path.
-        Err(SyncError::MissingPurgeProof) => return allows_now(path, signer, groups_now),
+        // This device has not verified the root, so it knows none of the folders.
+        Err(SyncError::MissingPurgeProof) => {
+            return Ok(!knows_a_folder_of(storage, path)? && allows_now(path, signer, groups_now)?);
+        }
         Err(err) => return Err(err),
     };
     let Some(later) = standing.later_folder() else {
@@ -89,7 +93,7 @@ where
     };
     match standing.check_older_ancestry(&current) {
         Ok(()) => {}
-        // The server does not show what came in between.
+        // A verified folder comes with its whole history, so this does not happen.
         Err(SyncError::MissingPurgeProof) => return Ok(false),
         Err(SyncError::Keying(_)) => {
             let err = refusal(
@@ -106,6 +110,20 @@ where
         return Ok(false);
     };
     allows_now(&path_now, signer, groups_now)
+}
+
+/// Whether this device has verified any state of a folder on `path`.
+fn knows_a_folder_of<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    path: &[Value],
+) -> Result<bool, SyncError> {
+    for state in path {
+        let (id, organization_id, _, _) = identity_of(state, "containerId")?;
+        if get_access_manifest_checkpoint(storage, "container", organization_id, id)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether `path` lets `signer` administer its last folder, with every group on it in its
