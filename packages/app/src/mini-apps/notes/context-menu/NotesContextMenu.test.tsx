@@ -23,6 +23,7 @@ function NotesContextMenuLayerHarness(params: {
 
   return (
     <NotesContextMenuLayer
+      canDeleteContextMenuNote
       closeContextMenu={() => setContextMenu(null)}
       contextMenu={contextMenu}
       createNote={params.createNote ?? (() => undefined)}
@@ -37,7 +38,10 @@ function NotesContextMenuLayerHarness(params: {
 function NotesContextMenuModelHarness(params: {
   deleteNote: (noteId: string) => Promise<void>;
 }) {
-  const model = useNotesContextMenu({ deleteNote: params.deleteNote });
+  const model = useNotesContextMenu({
+    canDeleteNote: () => true,
+    deleteNote: params.deleteNote,
+  });
 
   return (
     <>
@@ -50,6 +54,7 @@ function NotesContextMenuModelHarness(params: {
         Note row
       </button>
       <NotesContextMenuLayer
+        canDeleteContextMenuNote={model.canDeleteContextMenuNote}
         closeContextMenu={model.closeContextMenu}
         contextMenu={model.contextMenu}
         createNote={() => undefined}

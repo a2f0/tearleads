@@ -54,6 +54,7 @@ export function useNotesAppModel(
   const primeVisibleNotes = useDocumentSummaryPrimer();
   const { explicitSelection, selectNoteRoute } = useNotesRouteState(props);
   const {
+    canDeleteNote,
     createNote,
     deleteNote,
     isContainerTrashed,
@@ -73,7 +74,7 @@ export function useNotesAppModel(
     notes,
     selectedNoteId,
   });
-  const contextMenu = useNotesContextMenu({ deleteNote });
+  const contextMenu = useNotesContextMenu({ canDeleteNote, deleteNote });
 
   useNotesSidebarPanel({
     createNote,
