@@ -421,7 +421,7 @@ test("a document deleted while it is open is not created by typing", async () =>
   });
 });
 
-test.each([FIRST_WRITE, {}])(
+test.each([FIRST_WRITE, {}, { initialText: "Milk" }])(
   "a document deleted after it was closed is not created again: %j",
   async (first) => {
     const engine = new ReplaceableEngine();
@@ -442,6 +442,21 @@ test.each([FIRST_WRITE, {}])(
     expect(store.getSnapshot().text).toBe("Milk. Bread.");
   },
 );
+
+test("a page that creates a deleted document gets none of its first text", async () => {
+  const engine = new ReplaceableEngine();
+  const store = storeOf(engine, { initialText: "Milk" });
+  store.subscribe(() => undefined);
+  const release = store.retainSession();
+  await turns();
+  release();
+  await turns();
+  engine.disk.delete(NOTE);
+  store.joinOpen({ initialText: "" });
+  store.retainSession();
+  await turns();
+  expect(engine.text(NOTE)).toBe("");
+});
 
 test("only a document that is known to be unstored is created", () => {
   const create = { requestId: 7, type: "create-requested" } as const;

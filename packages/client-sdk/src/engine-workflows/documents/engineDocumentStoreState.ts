@@ -141,6 +141,17 @@ export function initialContentOf(options: InitialContent): InitialContent {
   };
 }
 
+/**
+ * Drops what earlier openers brought along. That is done once the document was
+ * open, and must not bring back one that was deleted since.
+ */
+export function dropInitialContent(config: EngineDocumentSessionConfig): void {
+  config.creation = "on-first-write";
+  config.initialRows = undefined;
+  config.initialStructuredFields = undefined;
+  config.initialText = "";
+}
+
 export function creationOf(
   options: InitialContent &
     Pick<EngineDocumentStoreOptions, "createIfMissing" | "createOnFirstWrite">,

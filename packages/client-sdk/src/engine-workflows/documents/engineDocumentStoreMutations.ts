@@ -22,13 +22,13 @@ import {
 } from "./engineDocumentStoreOps";
 import {
   creationOf,
-  type EngineDocumentStoreState,
+  type EngineDocumentSessionConfig,
   initialContentOf,
 } from "./engineDocumentStoreState";
 import type { EngineDocumentFieldPatch } from "./engineDocumentTypedFields";
 
 export function applyJoiningOpenOptions(
-  state: Pick<EngineDocumentStoreState, "config" | "engineSession">,
+  config: EngineDocumentSessionConfig,
   next: {
     readonly containerId?: string | null | undefined;
     readonly createIfMissing?: boolean | undefined;
@@ -43,15 +43,11 @@ export function applyJoiningOpenOptions(
     readonly initialText?: string | undefined;
   },
 ): void {
-  const { config, engineSession } = state;
   if (next.containerId !== undefined) config.containerId = next.containerId;
   if (next.documentId !== undefined) config.documentId = next.documentId;
   if (next.createIfMissing === false) return;
-  // An earlier opener may want it created now, or have content for it. That is done once
-  // it was open, and must not bring back a document that was deleted since.
-  if (engineSession || config.creation !== "on-opening") {
-    config.creation = creationOf(next);
-  }
+  // An earlier opener may want it created now, or have content for it.
+  if (config.creation !== "on-opening") config.creation = creationOf(next);
   if (next.initialDocumentKind !== undefined) {
     config.initialDocumentKind = next.initialDocumentKind;
   }

@@ -18,6 +18,7 @@ import {
 } from "./engineDocumentStoreMutations";
 import type { EngineDocumentOpsContext } from "./engineDocumentStoreOps";
 import {
+  dropInitialContent,
   recordedStorageKey,
   unsavedReasonOf,
 } from "./engineDocumentStoreState";
@@ -325,7 +326,8 @@ export function getOrCreateEngineDocumentStore(
     joinOpen(next) {
       const { status } = state.sessionState;
       if (status === "idle" || status === "unstored") {
-        applyJoiningOpenOptions(state, next);
+        if (state.engineSession) dropInitialContent(state.config);
+        applyJoiningOpenOptions(state.config, next);
       }
     },
     retainSession() {
