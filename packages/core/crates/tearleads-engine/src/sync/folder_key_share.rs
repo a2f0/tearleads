@@ -8,9 +8,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 use super::super::mutations::UserEncryptionTarget;
 use super::super::mutations::stale_levels::path_states;
-use super::super::people_with_newer_keys::{
-    AskedPeopleEvent, Outcome, lowers_access, names_older_key,
-};
+use super::super::people_with_newer_keys::{AskedPeopleEvent, lowers_access, names_older_key};
 use super::super::recipient_checkpoints::Recipient;
 use super::super::step_projection_checkpoints::keying_incident_code;
 use super::super::step_recipient_refresh::{MutationPorts, OutdatedRecipients, RecipientReads};
@@ -118,8 +116,7 @@ where
         let asked = &self.exec.asked_people;
         let question = asked.question(user_id.to_owned(), None, now_ms);
         let _ = self.refresh_named_by(&behind, &mut RecipientReads::default(), now_iso)?;
-        let answered = AskedPeopleEvent::Ended(question, Outcome::Answered);
-        self.exec.change_asked_people(answered);
+        self.exec.note_answer(question);
         Ok(())
     }
 
