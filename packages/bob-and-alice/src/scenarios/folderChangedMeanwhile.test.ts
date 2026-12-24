@@ -148,7 +148,7 @@ test("a folder that is renamed while it is shared keeps the name and the share",
   await phone.holdFolder(shelf.id);
 
   const gate = laptop.transport.hold("before-request", isShare);
-  const sharing = world.shareWithUser(alice, shelf, carol, "read");
+  const sharing = world.shareWithUser(alice, shelf, carol);
   await gate.wait({ during: sharing });
   const renamed = await (await phone.tree()).renameContainer(shelf.id, "Board");
   expect(renamed).not.toBeNull();
