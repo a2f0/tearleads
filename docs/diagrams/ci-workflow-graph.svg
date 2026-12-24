@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="584" viewBox="0 0 720 584" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="670" viewBox="0 0 720 670" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Tearleads CI workflow dependency graph</title>
-  <desc>CI starts with Detect required checks (changes), Build core WASM (core-wasm), and Protocol models (models). Build core WASM fans out prebuilt WASM via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native purchase bridge compiles. Detect required checks gates conditional core, Lean proofs, native, and Terraform lint jobs. Every applicable job feeds CI gate. Nightly Uncached tests invokes the same CI workflow with force: true.</desc>
+  <desc>CI starts with Detect required checks (changes), Build core WASM (core-wasm), and Protocol models (models). Build core WASM fans out prebuilt WASM via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and the conditional core binding tests and native purchase bridge compiles. Detect required checks gates the conditional core, core-bindings, Lean proofs, native, and Terraform lint jobs. Every applicable job feeds CI gate. Nightly Uncached tests invokes the same CI workflow with force: true.</desc>
   <defs>
     <marker id="ci-workflow-graph-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
@@ -38,7 +38,7 @@
     </style>
   </defs>
 
-  <rect width="720" height="584" class="canvas"/>
+  <rect width="720" height="670" class="canvas"/>
   <text x="16" y="26" class="colhead">CI workflow graph</text>
   <text x="704" y="26" text-anchor="end" class="meta">ci.yml · PRs, main pushes &amp; nightly Uncached tests (force: true)</text>
 
@@ -46,7 +46,7 @@
   <rect x="16" y="42" width="220" height="68" rx="4" class="box"/>
   <text x="26" y="62" class="name">Detect required checks</text>
   <text x="26" y="80" class="mono">changes (ciChanges.ts)</text>
-  <text x="26" y="96" class="meta">outputs: core, native, proofs, tf</text>
+  <text x="26" y="96" class="meta">one output per dashed job below</text>
 
   <rect x="250" y="42" width="220" height="68" rx="4" class="box"/>
   <text x="260" y="62" class="name">Build core WASM</text>
@@ -109,39 +109,46 @@
   <!-- Stage 3: Conditional platform jobs -->
   <text x="16" y="362" class="colhead">Conditional path-filtered jobs (gated by changes)</text>
 
-  <rect x="16" y="372" width="186" height="76" rx="4" class="kbox"/>
-  <text x="26" y="392" class="name">Rust and WASM core</text>
+  <rect x="16" y="372" width="336" height="76" rx="4" class="kbox"/>
+  <text x="26" y="392" class="name">Rust and WASM core (6 jobs)</text>
   <text x="26" y="410" class="mono">core.yml</text>
-  <text x="26" y="426" class="meta">fmt, clippy, cargo test,</text>
-  <text x="26" y="440" class="meta">fuzz, WASM size, cargo-deny</text>
+  <text x="26" y="426" class="meta">fmt, clippy, cargo-deny, Protobuf, cargo test,</text>
+  <text x="26" y="440" class="meta">then tests and builds without billing</text>
 
-  <rect x="212" y="372" width="143" height="76" rx="4" class="kbox"/>
-  <text x="222" y="392" class="name">Lean proofs</text>
-  <text x="222" y="410" class="mono">proofs</text>
-  <text x="222" y="426" class="meta">lake build --wfail,</text>
-  <text x="222" y="440" class="meta">leanchecker-paranoid</text>
+  <rect x="362" y="372" width="342" height="76" rx="4" class="kbox"/>
+  <text x="372" y="392" class="name">Core bindings and live API</text>
+  <text x="372" y="410" class="mono">core-bindings.yml</text>
+  <text x="372" y="426" class="meta">binding tests, then the Rust and TypeScript suites</text>
+  <text x="372" y="440" class="meta">on a real API (also consumes core-wasm)</text>
 
-  <rect x="365" y="372" width="186" height="76" rx="4" class="kbox"/>
-  <text x="375" y="392" class="name">native</text>
-  <text x="375" y="410" class="mono">native-purchase-bridges</text>
-  <text x="375" y="426" class="meta">iOS &amp; Android compiles</text>
-  <text x="375" y="440" class="meta">(also consumes core-wasm)</text>
+  <rect x="16" y="458" width="222" height="76" rx="4" class="kbox"/>
+  <text x="26" y="478" class="name">Lean proofs</text>
+  <text x="26" y="496" class="mono">proofs</text>
+  <text x="26" y="512" class="meta">lake build --wfail,</text>
+  <text x="26" y="526" class="meta">leanchecker-paranoid</text>
 
-  <rect x="561" y="372" width="143" height="76" rx="4" class="kbox"/>
-  <text x="571" y="392" class="name">Terraform lint</text>
-  <text x="571" y="410" class="mono">terraform</text>
-  <text x="571" y="426" class="meta">terraform fmt/validate</text>
-  <text x="571" y="440" class="meta">&amp; tflint across stacks</text>
+  <rect x="248" y="458" width="224" height="76" rx="4" class="kbox"/>
+  <text x="258" y="478" class="name">native</text>
+  <text x="258" y="496" class="mono">native-purchase-bridges</text>
+  <text x="258" y="512" class="meta">iOS &amp; Android compiles</text>
+  <text x="258" y="526" class="meta">(also consumes core-wasm)</text>
+
+  <rect x="482" y="458" width="222" height="76" rx="4" class="kbox"/>
+  <text x="492" y="478" class="name">Terraform lint</text>
+  <text x="492" y="496" class="mono">terraform</text>
+  <text x="492" y="512" class="meta">terraform fmt/validate</text>
+  <text x="492" y="526" class="meta">&amp; tflint across stacks</text>
 
   <!-- Converge to CI gate -->
-  <path d="M109 448 V474 H360 V488" class="kedge" marker-end="url(#ci-workflow-graph-key-arrow)"/>
-  <path d="M283 448 V474" class="kedge"/>
-  <path d="M458 448 V474" class="kedge"/>
-  <path d="M632 448 V474 H360" class="kedge"/>
+  <path d="M127 534 V560 H360 V574" class="kedge" marker-end="url(#ci-workflow-graph-key-arrow)"/>
+  <path d="M243 448 V560" class="kedge"/>
+  <path d="M360 534 V560" class="kedge"/>
+  <path d="M477 448 V560" class="kedge"/>
+  <path d="M593 534 V560 H360" class="kedge"/>
 
-  <rect x="16" y="490" width="688" height="58" rx="4" class="box"/>
-  <text x="28" y="511" class="name">CI gate * — agent-tool ci gate (if: always(), scripts/checks/ciGate.json)</text>
-  <text x="28" y="531" class="meta">Requires every always-on job and every applicable conditional job to succeed; unexpected skips fail the gate.</text>
+  <rect x="16" y="576" width="688" height="58" rx="4" class="box"/>
+  <text x="28" y="597" class="name">CI gate * — agent-tool ci gate (if: always(), scripts/checks/ciGate.json)</text>
+  <text x="28" y="617" class="meta">Requires every always-on job and every applicable conditional job to succeed; unexpected skips fail the gate.</text>
 
-  <text x="16" y="568" class="meta">* Required by protect-main. Entry, always-on, and applicable dashed jobs all feed CI gate.</text>
+  <text x="16" y="654" class="meta">* Required by protect-main. Entry, always-on, and applicable dashed jobs all feed CI gate.</text>
 </svg>

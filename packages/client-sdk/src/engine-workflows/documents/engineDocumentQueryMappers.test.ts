@@ -31,6 +31,7 @@ const text: EnginePendingWritesResult["queuedUpdates"][number] = {
   containerId: "folder",
   documentId: "server-note",
   documentKind: "note",
+  lastTry: null,
   localId: "note",
   newestCreatedAt: CREATED_AT,
   oldestCreatedAt: CREATED_AT,
@@ -46,6 +47,7 @@ const file: EnginePendingWritesResult["pendingAttachments"][number] = {
   containerId: "folder",
   createdAt: CREATED_AT,
   documentId: "server-note",
+  lastTry: null,
   localId: "note",
   mimeType: null,
   name: "file.txt",
@@ -66,6 +68,7 @@ const movedFolder: EnginePendingWritesResult["localIntents"][number] = {
   lane: "container.move",
   lastAttemptedAt: null,
   lastError: null,
+  lastTry: null,
   localId: null,
   organizationId: "org",
   sourceContainerId: "drafts",
@@ -101,6 +104,27 @@ test("an entry names its organization and when each write was tried", () => {
       operations: [{ kind: "move", ...attempted("tried-at") }],
       organizationId: "other",
     },
+  ]);
+});
+
+test("a write that is simply tried again is no failure", () => {
+  const lastTry = { error: "HTTP 500", failedAt: "failed-at" };
+  const entries = mapEnginePendingWrites({
+    ...pendingWrites({
+      pendingAttachments: [{ ...file, lastTry, syncFailureCode: null }],
+      queuedUpdates: [{ ...text, lastTry, syncFailureCode: null }],
+    }),
+    localIntents: [{ ...movedFolder, failureCode: null, lastTry }],
+  });
+  const operation = {
+    lastAttemptedAt: "failed-at",
+    lastError: null,
+    lastTryError: "HTTP 500",
+    status: "pending",
+  };
+  expect(entries).toMatchObject([
+    { operations: [operation, operation], status: "pending" },
+    { operations: [{ ...operation, kind: "move" }], status: "pending" },
   ]);
 });
 

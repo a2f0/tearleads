@@ -14,10 +14,26 @@ and fans out through
 `TEARLEADS_CORE_USE_PREBUILT_WASM=1`), lint, the protocol models, workspace
 builds, TypeScript, package tests, the web build, the web E2E suite, Postgres
 concurrency, and Windows CEF persistence to pass. It also waits for native
-purchase bridge compiles, Lean proofs, Rust/WASM core checks, and Terraform
-checks when their paths change.
+purchase bridge compiles, Lean proofs, Rust/WASM core checks, the core's binding
+and live-API tests, and Terraform checks when their paths change.
 
-![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native builds; Detect required checks gates conditional Rust and WASM core, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
+![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
+
+The Rust/WASM core checks are six jobs from one matrix in
+[`core.yml`](../../.github/workflows/core.yml), because one job for all of them
+took 36 minutes: lint, the engine's tests, and the other crates' tests, then the
+tests in two parts and the builds once more without the billing feature. They run
+only when the core, or a file outside it that its Rust code reads, has changed.
+
+`Test core bindings and live API`
+([`core-bindings.yml`](../../.github/workflows/core-bindings.yml)) also runs when
+the API, the client SDK, or a package below them has changed. It restores the
+WASM and the native library that `Build core WASM` has built, and compiles only
+the Rust tests of the live-API suites.
+[`ciCoreParts.test.ts`](../../scripts/checks/staticAnalysis/ciCoreParts.test.ts)
+checks that no crate and no check is left out of these jobs, and
+[`checkOssBilling.test.ts`](../../packages/core/scripts/checkOssBilling.test.ts)
+does so for the crates with a billing feature. A new part belongs in that matrix.
 
 The platform workflows are reusable and keep their standalone manual dispatch
 entry points. `Lint` passes pull-request names to

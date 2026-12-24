@@ -253,19 +253,64 @@ async function discoverFolders(
   }
 }
 
-/** Whether `device` was served a listing of `folder` that names the document. */
-function listedIn(
+/** What `device` was served for `folder` after its first `since` requests. */
+function servedListings(
   device: Device,
   folder: Folder,
+  since: number,
+): string[] {
+  return device.transport.history
+    .slice(since)
+    .filter(
+      ({ body, method, path, responseBody, status }) =>
+        method === "POST" &&
+        path === "/containers/documents/query" &&
+        status === 200 &&
+        responseBody !== undefined &&
+        JSON.stringify(body ?? null).includes(folder.id),
+    )
+    .map(({ responseBody }) => JSON.stringify(responseBody ?? null));
+}
+
+/**
+ * Has `device` list `folders` while its create is held at the network, by its
+ * reconciler or else by its tree. Returns once it was served what it needs to
+ * see the committed `document`: its first `since` requests are from before the
+ * restart. The tree's own promises settle only after the create is released,
+ * since they wait for the sync to go quiet.
+ */
+async function listWhileHeld(
+  device: Device,
+  folders: readonly Folder[],
   document: SharedDocument,
-): boolean {
-  return device.transport.history.some(
-    ({ body, method, path, responseBody }) =>
-      method === "POST" &&
-      path === "/containers/documents/query" &&
-      JSON.stringify(body ?? null).includes(folder.id) &&
-      JSON.stringify(responseBody ?? null).includes(document.documentId),
-  );
+  since: number,
+  backgroundListing: boolean,
+): Promise<{ readonly settled: Promise<unknown> }> {
+  let settled: Promise<unknown> = Promise.resolve();
+  if (backgroundListing) {
+    await device.openDeviceFirst();
+  } else {
+    for (const folder of folders) await device.holdFolder(folder.id);
+    settled = Promise.all(
+      folders.map((folder) =>
+        device.sdk.containerContents.discoverContainerDocuments(folder.id),
+      ),
+    );
+  }
+  await until(() => {
+    const listings = folders.map((folder) =>
+      servedListings(device, folder, since),
+    );
+    return (
+      (backgroundListing || listings.every((served) => served.length > 0)) &&
+      listings.flat().some((served) => served.includes(document.documentId))
+    );
+  }, "a listing of the committed document");
+  // Time for the served listing to be applied and its candidate staged.
+  // A listing applied after the adoption places the document as for any
+  // held one, so a slow apply weakens this scenario without failing it.
+  await Bun.sleep(500);
+  return { settled };
 }
 
 export interface RetriedCreate {
@@ -290,6 +335,7 @@ export async function retryLostCreate(
   backgroundListing = false,
 ): Promise<RetriedCreate> {
   lost.reconnect();
+  const since = lost.device.transport.history.length;
   const device = await world.restartDevice(actor, lost.device);
   const retry = discoverFirst
     ? device.transport.hold("before-request", isDocumentCreate)
@@ -307,23 +353,15 @@ export async function retryLostCreate(
     .catch(() => false);
   if (retry && discoverFirst) {
     await retry.wait();
-    if (backgroundListing) {
-      await device.openDeviceFirst();
-      await until(
-        () =>
-          discoverFirst.some((folder) =>
-            listedIn(device, folder, lost.document),
-          ),
-        "the reconciler to list the committed document",
-      );
-      // Time for the served listing to be applied and its candidate staged.
-      // A listing applied after the adoption places the document as for any
-      // held one, so a slow apply weakens this scenario without failing it.
-      await Bun.sleep(500);
-    } else {
-      await discoverFolders(device, discoverFirst);
-    }
+    const listing = await listWhileHeld(
+      device,
+      discoverFirst,
+      lost.document,
+      since,
+      backgroundListing,
+    );
     retry.release();
+    await listing.settled;
   }
   await synced;
   await device.idle();

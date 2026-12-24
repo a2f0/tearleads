@@ -81,7 +81,7 @@ export async function runEngineContainerPurge(
       ctx.client,
       left ? { ...command, continuation: left.continuation } : command,
       command.method,
-      { stopBeforeStart: options?.signal },
+      { mayStart: () => !options?.signal?.aborted },
     ).catch((error: unknown) => {
       if (error instanceof WorkflowNotStartedError) return null;
       if (error instanceof WorkflowTimeoutError) options?.onUnanswered?.();
