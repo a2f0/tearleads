@@ -351,11 +351,12 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             .get("localId")
             .and_then(Value::as_str)
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
-        "restoreBackup"
-        | "finishBackupRestore"
-        | "clearRemoteSyncState"
-        | "seedLocalContinuity"
-        | "seedLocalSyncRefusals" => {
+        "restoreBackup" | "finishBackupRestore" => {
+            let had_open = !state.editing_sessions.is_empty();
+            state.note_restore();
+            had_open
+        }
+        "clearRemoteSyncState" | "seedLocalContinuity" | "seedLocalSyncRefusals" => {
             let had_open = !state.editing_sessions.is_empty();
             state.editing_sessions.clear();
             had_open

@@ -11,6 +11,10 @@ use super::policy_snapshot::parse_snapshot_from_summary;
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group, load_organization};
 use crate::sync::SyncError;
 
+/// If a run has sent more requests than this for groups, another one makes the change, which
+/// needs some as well.
+const FEW_REQUESTS: usize = 12;
+
 /// An organization whose policies this device has just verified.
 #[derive(Debug, Clone)]
 pub struct OrganizationNow {
@@ -64,6 +68,9 @@ fn now(organization: LoadedOrganization) -> OrganizationNow {
 /// [`author_group_commit`](super::group_commit::author_group_commit) finds them in the cache
 /// afterwards. A group that has not changed since it was read costs no request.
 ///
+/// Returns `None` if it takes another run: begins with no other group once the run has sent
+/// `stop_at` requests. The groups that were read are in the cache, so that run gets further.
+///
 /// # Errors
 /// Returns the error of a read, or [`SyncError::Protocol`] if the organization has no such
 /// group.
@@ -72,8 +79,9 @@ pub fn read_group_now<S, H, K>(
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
     group_id: &str,
+    stop_at: usize,
     now_iso: &str,
-) -> Result<GroupNow, SyncError>
+) -> Result<Option<GroupNow>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -83,12 +91,19 @@ where
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut in_group = None;
+    let sent = client.requests_sent();
     for head in &loaded.descriptor.group_heads {
+        if client.requests_sent() >= stop_at {
+            return Ok(None);
+        }
         let id = &head.principal_id;
         let group = load_group(storage, client, &trust, &loaded, id, now_iso, now_ms)?;
         if id == group_id {
             in_group = Some(group);
         }
+    }
+    if client.requests_sent() - sent > FEW_REQUESTS {
+        return Ok(None);
     }
     let summary = in_group.ok_or_else(|| {
         SyncError::Protocol(format!(
@@ -96,14 +111,14 @@ where
         ))
     })?;
     let grants = parse_snapshot_from_summary(&summary)?.grants.into_iter();
-    Ok(GroupNow {
+    Ok(Some(GroupNow {
         role: GroupRole::in_directory(&loaded.descriptor, group_id),
         organization: now(loaded),
         grants: grants
             .map(|it| (it.container_id, it.access_level))
             .collect(),
         summary,
-    })
+    }))
 }
 
 /// Reads and verifies what the deletion of a group builds on: the policies of the

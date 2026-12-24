@@ -230,8 +230,8 @@ The same goes for taking a folder away from a group. That changes the group's
 signed policy and gives the group a new key, so the engine first reads the
 organization's policies and whoever in the group it does not know
 ([`commands_remote_org_group_basis.rs`](../../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_group_basis.rs)).
-For a large group it does so in several runs, and the SDK asks again until it is
-done.
+For many groups or people it does so in several runs, and the SDK asks again
+until it is done.
 The engine signs with the keys of live sync. If that has not started yet, the SDK
 gives them to the engine first
 ([`engineLiveSyncCredentials.ts`](../../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)).
