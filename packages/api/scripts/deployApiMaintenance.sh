@@ -42,8 +42,10 @@ API_URL="https://$(tier_api_hostname "$TIER")/"
 echo "Waiting for $API_URL to answer with the maintenance response..."
 serving=false
 for _ in $(seq 1 30); do
-  if curl -sS --max-time 10 -o /dev/null -D - "$API_URL" 2>/dev/null |
-    tr -d '\r' | grep -qix 'x-tearleads-maintenance: reset'; then
+  # Read the whole reply before matching it. In a pipeline, `grep -q` can stop
+  # reading early, which fails curl and, under pipefail, hides the match.
+  headers="$(curl -sS --max-time 10 -o /dev/null -D - "$API_URL" 2>/dev/null)" || headers=""
+  if grep -qi '^x-tearleads-maintenance: reset[[:space:]]*$' <<<"$headers"; then
     serving=true
     break
   fi

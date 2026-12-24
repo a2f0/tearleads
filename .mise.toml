@@ -2,19 +2,19 @@
 rust = "1.99.1"
 bun = "1.5.0"
 java = "temurin-25.0.5+8.0.LTS"
-ruby = "4.0.9"
-gradle = "9.9.1"
-shellcheck = "0.11.0"
+ruby = "4.0.10"
+gradle = "9.9.4"
+shellcheck = "0.12.0"
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
-"aqua:WebAssembly/binaryen" = "133"
+"aqua:WebAssembly/binaryen" = "134.a"
 "aqua:bufbuild/buf" = "1.76.0"
 "aqua:jqlang/jq" = "1.8.2"
 "cargo:cargo-ndk" = "4.1.2"
-"github:oasdiff/oasdiff" = "1.35.0"
+"github:oasdiff/oasdiff" = "1.46.0"
 "github:tlaplus/tlaplus" = { version = "1.7.4", asset_pattern = "tla2tools.jar" }
 "github:leanprover/lean4" = "4.35.0"
 terraform = "1.16.1"
-tflint = "0.65.0"
+tflint = "0.66.0"
 
 [settings]
 lockfile = true

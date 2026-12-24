@@ -142,11 +142,17 @@ remove them when the stated checks pass without the pin.
   with a reviewed behavior migration for that Android release, like the
   [Android 17 changes](https://developer.android.com/about/versions/17/behavior-changes-17),
   and the Maestro offline flows passing on an emulator at that API level.
-- Java 25 LTS remains the supported Android runtime with Gradle 9.9.1; Gradle
+- Java 25 LTS remains the supported Android runtime with Gradle 9.9.4; Gradle
   [runs on Java 25](https://docs.gradle.org/current/userguide/compatibility.html)
   from 9.1.0. Keep the `.mise.toml` Gradle pin equal to the checksum-pinned
   wrapper, because the Android scripts regenerate the untracked wrapper JAR
   from it. Change the pair only after the Android build is verified.
+- Lean stays at 4.35.0, because newer releases add `Classical.choice` to the
+  axioms that `#guard_msgs` pins in the [Lean model](../formal/lean/README.md).
+  4.37.1 adds it to 32 theorems, including four of the Gate F4 theorems that
+  must stay constructive. 4.36.0 adds it to 18 sync theorems and to none of
+  Gate F4. Rework the affected proofs rather than widen the pinned output, or
+  use a release whose library lemmas no longer need the axiom.
 - LocalStack 4.14.0 supports the local workflow without account credentials.
   Preserve that workflow when considering a newer release.
 - CI uses PostgreSQL 18.6; staging and production each use an independent
