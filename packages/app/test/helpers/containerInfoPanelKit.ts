@@ -1,11 +1,11 @@
-import { expect } from "bun:test";
+import { expect, jest } from "bun:test";
 import type {
   ContainerInfo,
   ContainerShareAccessLevel,
   OrganizationDirectoryAndGroups,
   OrganizationDirectoryUser,
 } from "@tearleads/client-sdk";
-import { fireEvent, type render, waitFor } from "@testing-library/react";
+import { act, fireEvent, type render, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { ExplorerContainerInfoPanel } from "../../src/mini-apps/explorer/detail/container/ExplorerContainerInfoPanel";
 import type { ExplorerContainerInfoGrant } from "../../src/mini-apps/explorer/detail/container/explorerContainerInfoStateHelpers";
@@ -52,6 +52,34 @@ export const READ_MODEL: OrganizationDirectoryAndGroups = {
   memberGroupId: "group-members",
   readModelCursor: "cursor-1",
 };
+
+const GROUPS = ["Admins", "Editors", "Writers"].map((name) => ({
+  createdAt: "2026-05-18T00:00:00.000Z",
+  currentState: {
+    keyEpoch: 1,
+    keyFingerprint: `${name}-key`,
+    memberCount: 1,
+    stateHash: `${name}-state`,
+    version: 1,
+  },
+  groupId: `group-${name}`,
+  isBuiltin: false,
+  name,
+  nameUnreadable: false,
+  organizationId: "org-1",
+}));
+export const READ_MODEL_WITH_GROUPS: OrganizationDirectoryAndGroups = {
+  ...READ_MODEL,
+  groups: GROUPS,
+};
+
+export function grant(
+  subjectId: string,
+  accessLevel: ExplorerContainerInfoGrant["accessLevel"] = "write",
+): ExplorerContainerInfoGrant {
+  const subjectType = subjectId.startsWith("group-") ? "group" : "user";
+  return { accessLevel, subjectId, subjectType };
+}
 
 const ERIN_GRANT: ExplorerContainerInfoGrant = {
   accessLevel: "read",
@@ -100,6 +128,7 @@ export function panelElement(
     loadContainerInfo,
     logError: () => undefined,
     onOpenGrant: () => undefined,
+    online: true,
     peerUserId: null,
     primaryDocumentSettings: null,
     readModelProjection: readModel,
@@ -167,4 +196,12 @@ export async function openUserShare(view: ReturnType<typeof render>) {
   });
   fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
   pickOption(view, "Share with", "User");
+}
+
+/** Lets fake time pass, and a load that has ended be shown. */
+export async function pass(ms: number) {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  });
 }
