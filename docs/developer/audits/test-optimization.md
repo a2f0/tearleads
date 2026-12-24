@@ -401,9 +401,9 @@ rather than raising the lane budget.
 
 ## Measurement notes
 
-- `bun test --cpu-prof <file>` profiles JavaScript from Bun 1.5.0 on. It does
-  not show time inside native code; time those phases with `performance.now()`
-  marks in an untracked probe copy of the test.
+- `bun test --cpu-prof <test-file>` profiles JavaScript from Bun 1.5.0 on. It
+  does not show time inside native code; time those phases with
+  `performance.now()` marks in an untracked probe copy of the test.
 - Compare wall time with user CPU. Wall time well above CPU, or elapsed times
   that alternate between two values with similar CPU, mean a test is waiting
   out a timeout, usually after a race.

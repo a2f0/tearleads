@@ -65,8 +65,8 @@ requests. Shipping is separate: use `ship-pr` only when requested. Read
    waiting out a timeout, often after a race; repeat such runs before comparing.
    Search CI logs for timeout diagnostics such as `App runtime settle timed out`,
    and look for wait helpers whose timeout result is discarded. Profile
-   JavaScript with `bun test --cpu-prof <file>` (Bun 1.5.0 or newer), or time
-   phases with `performance.now()` marks in an untracked probe copy of the
+   JavaScript with `bun test --cpu-prof <test-file>` (Bun 1.5.0 or newer), or
+   time phases with `performance.now()` marks in an untracked probe copy of the
    test, and delete the profile and probe afterward. When CPU time is spent
    inside `@tearleads/core` (PQC, keying verification, canonicalization, or
    native SQLite), profile the native Rust binary built with
