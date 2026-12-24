@@ -21,7 +21,7 @@ export interface LauncherSandbox {
   close(): void;
   /** Runs the script from the caller directory. */
   run(...args: readonly string[]): {
-    code: number;
+    code: number | null;
     stderr: string;
     stdout: string[];
   };

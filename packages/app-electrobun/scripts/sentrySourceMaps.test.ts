@@ -56,7 +56,11 @@ test("a release renderer build stages its chunk with repository-relative sources
     const html = join(root, "packages/x/src/index.html");
     await Bun.write(
       join(root, "packages/x/src/main.ts"),
-      "export const answer = () => 42;\nconsole.log(answer());\n",
+      'import "./main.css";\nexport const answer = () => 42;\nconsole.log(answer());\n',
+    );
+    await Bun.write(
+      join(root, "packages/x/src/main.css"),
+      "body { margin: 0; }\n",
     );
     await Bun.write(
       html,
@@ -73,6 +77,8 @@ test("a release renderer build stages its chunk with repository-relative sources
       sourcemap: "external",
     });
     expect(build.success).toBe(true);
+    // The renderer's stylesheet gets a map of its own, which is not staged.
+    expect(listFiles(mainViewDir, "*.css.map")).toHaveLength(1);
     await prepareSourceMapStaging({ stagingDir, buildDir });
     await stageRendererSourceMap({
       mainViewDir,
