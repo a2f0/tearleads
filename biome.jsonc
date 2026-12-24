@@ -164,6 +164,16 @@
   },
   "overrides": [
     {
+      // agent-tool manages these skills and pins each file's hash.
+      "includes": [
+        "**/.agents/skills/**/*.{yaml,yml}",
+        "**/.claude/skills/**/*.{yaml,yml}"
+      ],
+      "formatter": { "enabled": false },
+      "linter": { "enabled": false },
+      "assist": { "enabled": false }
+    },
+    {
       "includes": ["packages/app/src/**/*.tsx"],
       "linter": {
         "rules": {
