@@ -101,6 +101,9 @@ function NoteAttachmentPlaceholder({
   fileType: ReturnType<typeof getAttachmentFileType>;
 }) {
   const { Icon } = fileType;
+  const tooLarge =
+    getFilePreviewKind(attachment.mimeType) !== null &&
+    !isAutomaticBlobPreviewAllowed(attachment);
   return (
     <div className="note-attachment-preview-placeholder">
       <Icon aria-hidden size={64} weight="thin" />
@@ -111,7 +114,9 @@ function NoteAttachmentPlaceholder({
         {formatByteLength(attachment.byteLength)}
       </span>
       <span className="note-attachment-preview-placeholder-hint">
-        {NOTE_DOCUMENT_LABELS.previewNoPreview}
+        {tooLarge
+          ? NOTE_DOCUMENT_LABELS.previewTooLarge
+          : NOTE_DOCUMENT_LABELS.previewNoPreview}
       </span>
     </div>
   );
@@ -152,8 +157,8 @@ export function NoteAttachmentPreviewStage({
       ) : (
         <MiniAppStatus>
           {view === "pdf"
-            ? "PDF preview is waiting for local content."
-            : "Preview is waiting for local content."}
+            ? NOTE_DOCUMENT_LABELS.previewWaitingPdf
+            : NOTE_DOCUMENT_LABELS.previewWaiting}
         </MiniAppStatus>
       )}
     </div>

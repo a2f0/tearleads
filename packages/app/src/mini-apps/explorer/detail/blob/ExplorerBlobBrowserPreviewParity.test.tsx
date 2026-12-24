@@ -188,18 +188,22 @@ const SCREENS = [
   {
     name: "Blob Browser",
     noPreview: /No inline preview for this blob/,
+    tooLarge: /No inline preview for this blob/,
     preview: ".explorer-blob-preview-frame",
     render: blobBrowser,
   },
   {
     name: "file document",
-    noPreview: /File Name|over 5 MiB/,
+    noPreview: /File Name/,
+    // Only a PDF has a panel to say so; other files show their details alone.
+    tooLarge: /File Name|over 5 MiB/,
     preview: ".file-document-preview-frame",
     render: fileDocument,
   },
   {
     name: "note attachment",
-    noPreview: /No preview available for this file type|over 5 MiB/,
+    noPreview: /No preview available for this file type/,
+    tooLarge: /over (the )?5 MiB/,
     preview: "[role='dialog']",
     render: (file: OpenedFile) => <NoteWithAttachment {...file} />,
   },
@@ -261,7 +265,7 @@ for (const screen of SCREENS) {
       const view = open(screen, file);
 
       await waitFor(() =>
-        expect(view.queryAllByText(screen.noPreview).length).toBeGreaterThan(0),
+        expect(view.queryAllByText(screen.tooLarge).length).toBeGreaterThan(0),
       );
       expect(shownKinds(screen)).toEqual([]);
       expect(reads).toBe(0);
