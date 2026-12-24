@@ -142,17 +142,18 @@ impl ChangeBasis {
             .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
         let organization_id = &spec.scope.organization_id;
         let group_id = &spec.group_id;
-        let (organization, group) = match &spec.change {
-            RequestedGroupChange::Edit(GroupCommitChange::Delete) => {
-                match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
-                    Some(organization) => (organization, None),
-                    None => return Ok(Settled::Answered(already_so())),
-                }
+        let is_deletion = matches!(
+            &spec.change,
+            RequestedGroupChange::Edit(GroupCommitChange::Delete)
+        );
+        let (organization, group) = if is_deletion {
+            match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
+                Some(organization) => (organization, None),
+                None => return Ok(Settled::Answered(already_so())),
             }
-            _ => {
-                let group = read_group_now(storage, client, organization_id, group_id, now_iso)?;
-                (group.organization.clone(), Some(group))
-            }
+        } else {
+            let group = read_group_now(storage, client, organization_id, group_id, now_iso)?;
+            (group.organization.clone(), Some(group))
         };
         if let Some(group) = &group
             && let Some(answer) = refuse_unknown_newcomer(storage, client, spec, group, now_iso)?
