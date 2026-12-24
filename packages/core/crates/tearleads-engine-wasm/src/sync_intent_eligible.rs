@@ -73,6 +73,23 @@ pub(crate) fn has_unsynced_container_create_intent<S: StoragePort + ?Sized>(
     )
 }
 
+/// Whether only the user can end what the creation waits for.
+fn is_creation_held(intent: &LocalIntentRecord) -> bool {
+    matches!(&intent.hold, LocalIntentHold::Held { kind, .. }
+        if kind == "slot_taken" || kind == "path_too_deep")
+}
+
+/// Whether the folder is still to be created, now or later, without the user doing anything.
+fn will_be_created<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<bool, SyncError> {
+    let creation = get_local_intent(storage, LocalIntentLane::ContainerCreate, container_id)?;
+    Ok(creation.is_some_and(|intent| {
+        matches!(intent.sync_status, LocalIntentSyncStatus::Pending) && !is_creation_held(&intent)
+    }) && !has_held_place(storage, CONTAINER_METADATA_APP_KIND, container_id, "")?)
+}
+
 fn select_create_intent<S: StoragePort + ?Sized>(
     runtime: &WasmSyncRuntime,
     storage: &mut S,
@@ -103,11 +120,7 @@ fn select_create_intent<S: StoragePort + ?Sized>(
             false
         };
         match &intent.hold {
-            LocalIntentHold::Held { kind, .. }
-                if kind == "slot_taken" || kind == "path_too_deep" =>
-            {
-                continue;
-            }
+            _ if is_creation_held(&intent) => continue,
             LocalIntentHold::Held { kind, since } if kind == "awaiting_parent_listing" => {
                 let lane_id = format!("parent:{}", intent.target_container_id);
                 let checked = storage

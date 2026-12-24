@@ -1,4 +1,5 @@
-//! A few moves in a small tree, made up at random, while tries fail and the app restarts.
+//! A few moves in a small tree, made up at random, while tries fail or are put off
+//! and the app restarts.
 //! What the engine sends is compared with every order that there is.
 
 use super::*;
@@ -108,9 +109,12 @@ fn nothing_is_taken_along_if_any_order_avoids_it() {
         safe_orders += usize::from(is_safe && moved.len() > 1);
 
         while !moved.is_empty() {
-            let work = device
-                .next_move()
-                .unwrap_or_else(|| panic!("{log:?}: stuck"));
+            let mut work = device.next_move();
+            if work.is_none() {
+                device.host.advance_ms(UNTIL_NEXT_TRY_MS);
+                work = device.next_move();
+            }
+            let work = work.unwrap_or_else(|| panic!("{log:?}: stuck"));
             let ReplayWorkItem::Intent(intent) = &*work else {
                 panic!("{log:?}: {work:?}");
             };
@@ -118,14 +122,20 @@ fn nothing_is_taken_along_if_any_order_avoids_it() {
             device.host.advance_ms(1);
             let now_ms = device.host.now_ms();
             let sync = device.state.sync.as_mut().unwrap();
-            match numbers.below(5) {
-                0 | 1 => {
+            match numbers.below(6) {
+                0 => {
                     let error = SyncError::Protocol("boom".to_owned());
                     sync.failed_tries.note(&work, now_ms, &error);
                     log.push(format!("{folder} fails"));
                 }
+                1 => {
+                    sync.failed_tries.forget(&work);
+                    let _ = sync.record_refused_move_retry(intent, now_ms);
+                    log.push(format!("{folder} pauses"));
+                }
                 2 => {
                     sync.failed_tries = FailedTries::default();
+                    let _ = sync.clear_adoption_retry_backoff();
                     log.push("restart".to_owned());
                 }
                 _ => {

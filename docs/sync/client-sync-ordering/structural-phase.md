@@ -84,11 +84,12 @@ still has something in it, or below it, that this device has moved out. This
 follows from the stored moves, and from neither their order nor what failed
 before (`sync_move_order.rs`).
 
-Two things keep no folder back. One is a move that does not go out by itself:
-it was refused ([row 38](../edge-cases/scenarios.md)), or it waits for one that
-was, or for a payment. The other is a circle: two folders that exchange what is
-in them, and are then both moved, wait for each other. The first of them that
-can go out opens it, and what it still has in it goes along.
+Two things keep no folder back. One is a move that only the user can end: it
+was refused for good ([row 38](../edge-cases/scenarios.md)), or it waits for
+one that was. A move that is tried again after a pause does keep the folder
+back. The other is a circle: two folders that exchange what is in them, and are
+then both moved, wait for each other. The first of them that can go out opens
+it, and what it still has in it goes along.
 
 Remote container hydration is read/discovery work, not a sync lane. It can prime
 local state and schedule the structural lane, but must not write document

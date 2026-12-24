@@ -92,14 +92,14 @@ fn an_older_move_waits_for_what_failed(is_forgotten: bool) {
 
 /// It ends only when the user takes it back, which may never happen.
 #[test]
-fn a_refused_move_and_what_waits_for_it_keep_no_folder_back() {
+fn a_move_refused_for_good_and_what_waits_for_it_keep_no_folder_back() {
     for waits_for_refused in [false, true] {
         let mut device = Device::new();
         device.put_folder_into_outer();
         let (host, state) = (&device.host, &mut device.state);
         upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
         let _ = device.sync();
-        device.refusal = 409;
+        device.refusal = 403;
         let refused = if waits_for_refused { INNER } else { CTR_ID };
         device.move_folder_to(refused, ARCHIVE);
         assert_eq!(device.sync(), ["move"]);
@@ -108,6 +108,42 @@ fn a_refused_move_and_what_waits_for_it_keep_no_folder_back() {
         }
         device.move_folder_to(OUTER, ARCHIVE);
         assert_eq!(device.next_change().unwrap().1, OUTER);
+    }
+}
+
+#[test]
+fn a_move_that_is_tried_again_after_a_pause_keeps_its_old_folder_back() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let _ = device.sync();
+    device.refusal = 409;
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_eq!(device.sync(), ["move"]);
+    device.move_folder_to(OUTER, ARCHIVE);
+    assert!(device.only_waits());
+    device.host.advance_ms(UNTIL_NEXT_TRY_MS);
+    assert_eq!(device.next_change().unwrap().1, CTR_ID);
+}
+
+#[test]
+fn so_does_a_move_into_a_new_folder_whose_creation_waits() {
+    for waits_for_listing in [true, false] {
+        let mut device = Device::new();
+        device.put_folder_into_outer();
+        let _ = device.sync();
+        device.refusal = 409;
+        let folder = json!({
+            "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "New",
+            "awaitParentListing": waits_for_listing, "runtimePeerSeed": RUNTIME_SEED,
+        });
+        let created = device.call("createChildContainer", &folder);
+        if !waits_for_listing {
+            assert_eq!(device.sync(), ["create folder"]);
+        }
+        let new = created["container"]["id"].as_str().unwrap();
+        device.move_folder_to(CTR_ID, new);
+        device.move_folder_to(OUTER, ARCHIVE);
+        assert!(device.only_waits(), "{waits_for_listing}");
     }
 }
 
@@ -136,6 +172,16 @@ const EXCHANGE: [(&str, &str); 4] = [
 ];
 
 impl Device {
+    /// Whether nothing goes out before time has passed or a listing has come.
+    fn only_waits(&self) -> bool {
+        let sync = self.state.sync.as_ref().unwrap();
+        let next = select_next_eligible_intent(sync, &self.host).unwrap();
+        matches!(
+            next,
+            SelectedIntent::RetryCooldown { .. } | SelectedIntent::WaitParentListing { .. }
+        )
+    }
+
     fn with_a_folder_in_each() -> Self {
         let mut device = Self::with_outer_and_inner();
         let (host, state) = (&device.host, &mut device.state);
@@ -172,4 +218,25 @@ fn an_exchange_goes_on_after_a_failure_of_its_own() {
     device.exchange();
     assert_eq!(device.sync(), ["move"]);
     assert_eq!(device.changes_in_order(), pairs(&EXCHANGE));
+}
+
+/// Shared is no part of the circle. It only waits until its folder has gone into Outer.
+#[test]
+fn a_folder_that_waits_for_an_exchange_does_not_go_before_it() {
+    let mut device = Device::with_a_folder_in_each();
+    let leaf = "20000000-0000-4000-8000-00000000007c";
+    let (host, state) = (&device.host, &mut device.state);
+    upsert_synced_ctr(host, state, leaf, Some(CTR_ID), "Leaf", None);
+    device.move_folder_to(leaf, OUTER);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    device.exchange();
+    let expected = [
+        (OUTER, ARCHIVE),
+        (leaf, OUTER),
+        (CTR_ID, ARCHIVE),
+        (IN_INNER, OUTER),
+        (INNER, ARCHIVE),
+        (IN_OUTER, INNER),
+    ];
+    assert_eq!(device.changes_in_order(), pairs(&expected));
 }
