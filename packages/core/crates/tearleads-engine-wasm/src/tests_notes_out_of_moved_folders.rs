@@ -72,12 +72,7 @@ fn a_note_that_stays_in_the_folder_keeps_nothing_back() {
 /// Shared takes the note out of Outer, whichever folder in Shared the note is in.
 #[test]
 fn nor_does_one_that_only_leaves_a_folder_inside_another_one() {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let (host, state) = (&device.host, &mut device.state);
-    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
-    upsert_synced_ctr(host, state, IN_OUTER, Some(CTR_ID), "Below", None);
-    let _ = device.sync();
+    let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID), (IN_OUTER, CTR_ID)]);
     device.refusal = 403;
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
