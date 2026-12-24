@@ -148,7 +148,8 @@ it:
 - **How far the folders were read:** the server lists all of them again at the
   first sync. Until then a folder or note is shown where the file has it, and then
   where the server has it. If sync is running, it starts over right after the
-  restore. Answers to requests from before it are dropped, as they are about rows
+  restore, and first asks which organizations are paused: until then the file
+  says so. Answers to requests from before it are dropped, as they are about rows
   that are gone. A change to a group or a share that waits for one ends with an
   error, which says whether the server may have made the change.
 - **How a table is defined:** a definition can carry rules that keep a row from

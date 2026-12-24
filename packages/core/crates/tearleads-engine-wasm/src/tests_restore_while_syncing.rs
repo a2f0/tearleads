@@ -14,6 +14,8 @@ use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync
 use crate::tests_root_membership::step_until_parent_lanes_request;
 
 const LISTING: &str = "/containers/parent-lanes/query";
+const MEMBERSHIPS: &str = "/organization-memberships";
+const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const READ_TO: &str = "folder-1";
 
 fn signed_in() -> ProtoHarness {
@@ -27,20 +29,37 @@ fn signed_in() -> ProtoHarness {
     app
 }
 
-/// Restores what the device has just exported.
-fn restore_own_backup(app: &mut ProtoHarness) {
+fn export(app: &mut ProtoHarness) -> Vec<u8> {
     let mut export = ExportBackupRequest::default();
     export.allow_unencrypted = true;
-    let service = "tearleads.engine.v1.EngineBackupService";
-    let mut file: ExportBackupResponse = app
-        .call(&format!("{service}/ExportBackup"), &export)
-        .unwrap();
+    let method = "tearleads.engine.v1.EngineBackupService/ExportBackup";
+    let mut file: ExportBackupResponse = app.call(method, &export).unwrap();
+    std::mem::take(&mut file.archive)
+}
+
+fn restore(app: &mut ProtoHarness, archive: Vec<u8>) {
     let mut restore = RestoreBackupRequest::default();
-    restore.archive = std::mem::take(&mut file.archive);
+    restore.archive = archive;
     restore.allow_unencrypted = true;
-    let _: RestoreBackupResponse = app
-        .call(&format!("{service}/RestoreBackup"), &restore)
-        .unwrap();
+    let method = "tearleads.engine.v1.EngineBackupService/RestoreBackup";
+    let _: RestoreBackupResponse = app.call(method, &restore).unwrap();
+}
+
+/// Restores what the device has just exported.
+fn restore_own_backup(app: &mut ProtoHarness) {
+    let archive = export(app);
+    restore(app, archive);
+}
+
+fn pause(app: &mut ProtoHarness, paused: bool) {
+    let params = json!({ "organizationId": ORG_ID, "paused": paused });
+    let _ = call_ok(&app.host, &mut app.state, "setOrgSyncPause", &params);
+}
+
+/// Whether sync leaves the organization alone.
+fn is_blocked(app: &ProtoHarness) -> bool {
+    let sync = app.state.sync.as_ref().unwrap();
+    sync.engine.is_organization_sync_blocked(ORG_ID)
 }
 
 /// The server has nothing new for the user up to [`READ_TO`].
@@ -73,9 +92,9 @@ fn a_listing_from_before_a_restore_leaves_no_mark() {
     assert!(url.ends_with(LISTING), "{url}");
     restore_own_backup(&mut app);
 
-    let next = deliver_json(&app.host, &mut app.state, before, 200, &listed());
+    let _ = deliver_json(&app.host, &mut app.state, before, 200, &listed());
     assert_eq!(mark(&app), None);
-    let (again, _, url, _) = first_http(&next);
+    let (again, url, _) = step_until_parent_lanes_request(&app.host, &mut app.state);
     assert!(url.ends_with(LISTING), "{url}");
     let _ = deliver_json(&app.host, &mut app.state, again, 200, &listed());
     assert_eq!(mark(&app).as_deref(), Some(READ_TO));
@@ -92,9 +111,29 @@ fn the_engine_lists_everything_again_after_a_restore() {
     restore_own_backup(&mut app);
 
     assert_eq!(mark(&app), None);
-    let next = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
-    let (_, _, url, _) = first_http(&next);
+    let (_, url, _) = step_until_parent_lanes_request(&app.host, &mut app.state);
     assert!(url.ends_with(LISTING), "{url}");
+}
+
+/// The file says of each organization whether it is paused, and so does the server, which
+/// is asked again: the file can be old.
+#[test]
+fn a_restore_brings_the_pauses_of_the_file() {
+    for in_file in [true, false] {
+        let mut app = signed_in();
+        let _ = step_until_parent_lanes_request(&app.host, &mut app.state);
+        pause(&mut app, in_file);
+        let archive = export(&mut app);
+        pause(&mut app, !in_file);
+        assert_eq!(is_blocked(&app), !in_file);
+        restore(&mut app, archive);
+
+        assert!(is_blocked(&app), "nobody has read the pauses");
+        let next = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
+        assert_eq!(is_blocked(&app), in_file);
+        let (_, _, url, _) = first_http(&next);
+        assert!(url.ends_with(MEMBERSHIPS), "{url}");
+    }
 }
 
 /// Whoever waits for the answer hears that it will not come.
@@ -103,15 +142,28 @@ fn a_workflow_from_before_a_restore_ends_without_its_answer() {
     let mut app = signed_in();
     let read = json!({
         "operation": "syncReadModel",
-        "organizationId": "11111111-1111-4111-8111-111111111111",
+        "organizationId": ORG_ID,
         "requesterUserId": "u-1",
     });
-    let asked = call_ok(&app.host, &mut app.state, "remoteOrgWorkflow", &read);
-    let (id, ..) = first_http(&asked);
-    restore_own_backup(&mut app);
+    let change = json!({
+        "operation": "leaveOrganization",
+        "organizationId": ORG_ID,
+        "withdraw": true,
+    });
+    for (asked, code) in [
+        (read, "replay_diverged"),
+        // The server may have made the change.
+        (change, "replay_diverged_outcome_unknown"),
+    ] {
+        let sent = call_ok(&app.host, &mut app.state, "remoteOrgWorkflow", &asked);
+        let (id, ..) = first_http(&sent);
+        restore_own_backup(&mut app);
 
-    let ended = deliver_json(&app.host, &mut app.state, id, 200, &json!({}));
-    let result = &ended["lastWorkflowResult"];
-    assert_eq!(result["ok"], false, "{ended}");
-    assert_eq!(result["errorCode"], "replay_diverged", "{ended}");
+        let ended = deliver_json(&app.host, &mut app.state, id, 200, &json!({}));
+        let result = &ended["lastWorkflowResult"];
+        assert_eq!(result["ok"], false, "{ended}");
+        assert_eq!(result["errorCode"], code, "{ended}");
+        let may_have = result["serverMayHaveCommitted"] == true;
+        assert_eq!(may_have, code.ends_with("unknown"), "{ended}");
+    }
 }

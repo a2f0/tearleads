@@ -206,6 +206,11 @@ describe("createCoLocatedRustWorkerCommandRunner", () => {
     ],
     [
       "a restored backup",
+      { archiveBytes: new Uint8Array(1), method: "restoreBackup" },
+      [],
+    ],
+    [
+      "a backup restored in parts",
       { method: "finishBackupRestore", sessionId: "restore-1" },
       [],
     ],

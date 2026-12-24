@@ -8,13 +8,16 @@ use crate::sync_runtime::WasmSyncRuntime;
 
 impl WasmSyncRuntime {
     /// A restore has replaced the rows. What sync knew about the old ones is forgotten, and
-    /// the server is asked for everything again: a restore keeps no mark of what was read.
+    /// the server is asked for everything again: a restore keeps no mark of what was read,
+    /// and the pauses of the organizations are as old as the file.
     fn note_restore(&mut self) {
         self.first_request_since_restore = self.driver.next_request_id();
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         if let Some(executor) = self.executor.as_mut() {
             executor.clear_prefetched_doc_caches();
         }
+        self.engine.forget_organization_pauses();
+        self.memberships.refresh_pending = true;
         self.engine.request_container_crawl(None);
     }
 
