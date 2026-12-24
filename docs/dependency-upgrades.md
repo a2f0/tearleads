@@ -194,9 +194,9 @@ Terraform and Wrangler upgrades and record the reason in the PR. Bundle builds
 and mocked Terraform tests validate code only.
 
 Terraform provider updates require reviewed plans and lockfiles for Linux amd64
-and macOS arm64. A provider that reads back new fields makes the [soft
-reset](developer/operations/soft-reset-drift.md) refuse until the owner applies
-the stack, even when the plan shows no changes.
+and macOS arm64. A provider that reads back new fields makes the soft reset
+refuse, even when the plan shows no changes, until the owner [records
+them](developer/operations/soft-reset-drift.md#after-a-provider-update).
 
 SQLite archive updates require a verified checksum and a rebuilt wasm
 artifact. Preserve encrypted databases across SQLite runtime

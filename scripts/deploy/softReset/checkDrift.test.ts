@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { bucketLocationDrift } from "./softResetDrift.testUtils";
 
 function check(args: readonly string[], plan: unknown) {
   const child = Bun.spawnSync(
@@ -17,31 +18,42 @@ function check(args: readonly string[], plan: unknown) {
 }
 
 const roleDrift = {
-  resource_drift: [
-    {
-      address: "planetscale_postgres_branch_role.runtime",
-      change: {
-        actions: ["update"],
-        after: { id: "role", password: "hidden", ttl: null },
-        before: { id: "role", password: "hidden", ttl: 0 },
-      },
-      mode: "managed",
-    },
-  ],
+  address: "planetscale_postgres_branch_role.runtime",
+  change: {
+    actions: ["update"],
+    after: { id: "role", password: "hidden", ttl: null },
+    before: { id: "role", password: "hidden", ttl: 0 },
+  },
+  mode: "managed",
 };
 
+const planWith = (...drift: unknown[]) => ({
+  resource_changes: [],
+  resource_drift: drift,
+});
+
 test("the drift check answers as a soft reset would, without showing values", () => {
-  expect(check(["postgres"], {})).toEqual({
+  const accepts = (stack: string) => ({
     exitCode: 0,
-    output: "A soft reset accepts the drift in postgres.",
+    output: `A soft reset accepts the drift in ${stack}.`,
   });
-  expect(check(["postgres"], roleDrift)).toEqual({
+  const refuses = (stack: string) => ({
     exitCode: 1,
-    output: "A soft reset refuses the drift in postgres.",
+    output: `A soft reset refuses the drift in ${stack}.`,
   });
+  expect(check(["postgres"], planWith())).toEqual(accepts("postgres"));
+  expect(check(["postgres"], planWith(roleDrift))).toEqual(refuses("postgres"));
+  // Each stack has its own exceptions.
+  const location = planWith(bucketLocationDrift());
+  expect(check(["storage"], location)).toEqual(accepts("storage"));
+  expect(check(["postgres"], location)).toEqual(refuses("postgres"));
+});
+
+test("the drift check needs a saved plan, not the state", () => {
+  expect(check(["postgres"], { values: {} }).exitCode).toBe(2);
 });
 
 test("the drift check needs a stack that a soft reset covers", () => {
-  expect(check(["website"], {}).exitCode).toBe(2);
-  expect(check([], {}).exitCode).toBe(2);
+  expect(check(["website"], planWith()).exitCode).toBe(2);
+  expect(check([], planWith()).exitCode).toBe(2);
 });
