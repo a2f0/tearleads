@@ -383,11 +383,14 @@ test("only a readable signed name can select a group by name", () => {
   expect(groupSignedName({ name: "Operators", nameUnreadable: false })).toBe(
     "Operators",
   );
-  // Not hydrated yet, unreadable, or gone: membership changes refuse to run.
+  // Not read yet, unreadable, or gone: membership changes refuse to run.
   expect(groupSignedName({ name: "", nameUnreadable: false })).toBeNull();
   expect(groupSignedName({ name: "", nameUnreadable: true })).toBeNull();
   expect(groupSignedName(undefined)).toBeNull();
   expect(groupDisplayName({ name: "", nameUnreadable: false })).toBe(
+    ORG_MANAGER_LABELS.unreadGroupName,
+  );
+  expect(groupDisplayName({ name: "", nameUnreadable: true })).toBe(
     ORG_MANAGER_LABELS.unreadableGroupName,
   );
 });

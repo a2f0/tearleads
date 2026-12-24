@@ -2,20 +2,22 @@
 
 use std::fmt;
 
+#[cfg(test)]
 use serde_json::Value;
 #[cfg(test)]
 use tearleads_core::keying::base64::decode_canonical_base64;
 #[cfg(test)]
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
+#[cfg(test)]
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, GroupPrincipalPolicyRef, UserEncryptionTarget,
+    CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef,
+    HistoricalGroupPrincipalHead, UserEncryptionTarget,
 };
 #[cfg(test)]
-use tearleads_engine::sync::mutations::{ContainerMutationAuthor, HistoricalGroupPrincipalHead};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-use crate::commands::{opt_str, req_str};
+use crate::commands::req_str;
 use crate::commands_sync_creds::SyncAuthorInputCore;
 #[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};

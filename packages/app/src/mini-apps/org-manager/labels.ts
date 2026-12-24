@@ -158,6 +158,7 @@ export const ORG_MANAGER_LABELS = {
   folderCreated: "Folder created",
   groupNameUnavailable: "Group details are unavailable. Refresh and try again.",
   unreadableGroupName: "Group name unavailable",
+  unreadGroupName: "Group name not loaded yet",
   failedLoadOrganizations: "Failed to load organizations.",
   failedLoadUserDetail: "Failed to load user detail.",
   failedCreateProfileDocument: "Failed to create profile document.",
@@ -373,8 +374,8 @@ export function getOrgManagerPolicyRoleLabel(
 }
 
 /**
- * A group's signed name, or null when no member can open it or it is not yet
- * hydrated. Anything that acts on a group by name must refuse a null name.
+ * A group's signed name, or null when no member can open it or this device has
+ * not read it yet. Anything that acts on a group by name must refuse a null name.
  */
 export function groupSignedName(
   group:
@@ -391,5 +392,8 @@ export function groupDisplayName(group: {
   readonly name: string;
   readonly nameUnreadable: boolean;
 }): string {
-  return groupSignedName(group) ?? ORG_MANAGER_LABELS.unreadableGroupName;
+  const placeholder = group.nameUnreadable
+    ? ORG_MANAGER_LABELS.unreadableGroupName
+    : ORG_MANAGER_LABELS.unreadGroupName;
+  return groupSignedName(group) ?? placeholder;
 }

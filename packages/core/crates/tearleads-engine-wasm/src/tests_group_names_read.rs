@@ -6,6 +6,7 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use super::*;
 use crate::commands_org_read_model::get_org_read_model_core;
 use crate::proto_org_encode::encode_org_read_model_proto;
+use crate::tests_sync_credentials_device::run_sql;
 
 const NOTHING: [&str; 0] = [];
 const QUERY: &str = "/writer-projections/query";
@@ -18,6 +19,8 @@ struct Names {
     device: Groups,
     /// What the server answers instead of a policy.
     refusal: Option<(u16, Value)>,
+    /// How long the server takes for each answer.
+    answers_after_ms: u64,
     /// The slices that the last step told the host to read again.
     changed: String,
 }
@@ -41,6 +44,7 @@ impl Names {
             folder,
             device,
             refusal: None,
+            answers_after_ms: 0,
             changed: String::new(),
         };
         names.list_groups();
@@ -155,6 +159,7 @@ impl Names {
                 },
             );
             let Groups { host, state, .. } = &mut self.device;
+            host.advance_ms(self.answers_after_ms);
             next = deliver_json(host, state, id, status, &answer);
         }
     }
@@ -226,6 +231,15 @@ fn whoever_makes_a_group_has_its_name_at_once() {
     assert_eq!(name.name.as_deref(), Some("Family Care"));
 }
 
+/// The server has made the group by then, and sync can read the name.
+#[test]
+fn a_group_is_made_also_if_its_name_cannot_be_stored() {
+    let mut server = Groups::new();
+    run_sql(&server.host, "DROP TABLE organization_group_names");
+    let made = server.create();
+    assert!(made.body["initialGroupPolicy"].is_object());
+}
+
 /// As the page may do when it has read who the device belongs to.
 #[test]
 fn sync_still_reads_the_names_after_it_was_started_again() {
@@ -285,6 +299,34 @@ fn a_name_that_was_missed_is_asked_for_again_after_a_while() {
         let _ = names.step();
         assert_eq!(names.shown(), family(), "{status}");
     }
+}
+
+/// A server that hangs is left alone for as long as one that refuses at once.
+#[test]
+fn the_wait_begins_when_the_answer_has_come() {
+    let mut names = Names::of(USER_ID);
+    names.refusal = Some((503, json!({ "error": "no" })));
+    names.answers_after_ms = 30_000;
+    names.want();
+    assert_ne!(names.step(), NOTHING);
+    names.want();
+    assert_eq!(names.step(), NOTHING);
+    names.device.host.advance_ms(10_000);
+    assert_ne!(names.step(), NOTHING);
+}
+
+#[test]
+fn a_refused_name_is_asked_for_again_after_a_reset() {
+    let mut names = Names::of(USER_ID);
+    names.refusal = Some((404, json!({ "error": "no", "code": "group_not_found" })));
+    names.want();
+    assert_ne!(names.step(), NOTHING);
+    names.refusal = None;
+    let organization = json!({ "organizationId": ORG_ID });
+    let _ = names.call("clearRemoteSyncState", &organization);
+    names.list_groups();
+    assert_ne!(names.step(), NOTHING);
+    assert_eq!(names.shown(), family());
 }
 
 /// The server may call any group a custom one.

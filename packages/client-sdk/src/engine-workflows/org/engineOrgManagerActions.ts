@@ -13,11 +13,11 @@ import {
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
+import { showEngineDirectoryAndGroups } from "./engineGroupNames";
 import {
   addEngineUserToGroup,
   createEngineOrganizationGroup,
   deleteEngineOrganizationGroup,
-  hydrateEngineCustomGroupNames,
   removeEngineUserFromGroup,
   revokeEngineOrganizationGrant,
 } from "./engineOrgGroupMutations";
@@ -29,7 +29,6 @@ import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
 import {
   projectEngineContainerGrants,
   projectEngineDataUsage,
-  projectEngineDirectoryAndGroups,
   projectEngineGroupContainers,
   projectEngineGroupMembers,
   projectEngineUserDetail,
@@ -117,6 +116,24 @@ function parseRosterUser(value: unknown): OrganizationDirectoryUser | null {
   return parsed.success ? parsed.data : null;
 }
 
+async function showStoredDirectoryAndGroups(
+  client: EngineClient,
+  tearleads: Tearleads,
+  apiBaseUrl: string,
+) {
+  const scope = activeOrgScope(tearleads);
+  const readModel = scope && (await fetchEngineOrgReadModel(client, scope));
+  if (!readModel) return null;
+  const { userId } = scope;
+  return showEngineDirectoryAndGroups({
+    apiBaseUrl,
+    client,
+    readModel,
+    tearleads,
+    userId,
+  });
+}
+
 async function syncEngineOrgReadModel(
   client: EngineClient,
   tearleads: Tearleads,
@@ -135,18 +152,7 @@ async function syncEngineOrgReadModel(
   if (readRecordField(outcome, "outcome") === "access_denied") {
     return null;
   }
-  const readModel = await fetchEngineOrgReadModel(client, scope);
-  const projected = readModel
-    ? projectEngineDirectoryAndGroups(readModel, scope.userId)
-    : null;
-  return projected
-    ? hydrateEngineCustomGroupNames({
-        apiBaseUrl,
-        client,
-        directory: projected,
-        tearleads,
-      })
-    : null;
+  return showStoredDirectoryAndGroups(client, tearleads, apiBaseUrl);
 }
 
 async function withOrgReadModelAndNames<T>(
@@ -208,22 +214,8 @@ function createEngineOrgDirectoryReadActions(
       const readModel = await fetchEngineOrgReadModel(client, scope);
       return readModel ? projectEngineGroupMembers(readModel, groupId) : null;
     },
-    async loadLocalDirectoryAndGroups() {
-      const scope = activeOrgScope(tearleads);
-      if (!scope) return null;
-      const readModel = await fetchEngineOrgReadModel(client, scope);
-      const projected = readModel
-        ? projectEngineDirectoryAndGroups(readModel, scope.userId)
-        : null;
-      return projected
-        ? hydrateEngineCustomGroupNames({
-            apiBaseUrl,
-            client,
-            directory: projected,
-            tearleads,
-          })
-        : null;
-    },
+    loadLocalDirectoryAndGroups: () =>
+      showStoredDirectoryAndGroups(client, tearleads, apiBaseUrl),
     loadUserDetail: (userId) =>
       withOrgReadModelAndNames(client, tearleads, (readModel, names, scope) =>
         projectEngineUserDetail(readModel, userId, scope.userId, names),

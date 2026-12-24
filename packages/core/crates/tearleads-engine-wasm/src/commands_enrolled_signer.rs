@@ -13,10 +13,9 @@ use tearleads_engine::auth::enrolled_signer::{
     EnrolledSigner, enrolled_user_keys, load_enrolled_signer,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
-use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
-use tearleads_engine::sync::{SyncError, WriterKeyMap};
 use zeroize::Zeroizing;
 
 use crate::commands_remote_dispatch::TapeStepInput;
@@ -79,32 +78,16 @@ impl SyncAuthorInputCore {
         }
     }
 
-    /// Makes `signer` the author, and gives the workflow the keys that go with it.
-    fn load(
-        &mut self,
-        signer: EnrolledSigner,
-        caller_keys: &mut CallerUnwrapKeys,
-        signer_public_keys: &mut WriterKeyMap,
-    ) {
+    /// Makes `signer` the author. Returns the user's keys that the device holds.
+    fn load(&mut self, signer: EnrolledSigner) -> StringMap<Zeroizing<Vec<u8>>> {
         let Self::Enrolled {
             organization_id,
             signer_user_id,
             ..
         } = self
         else {
-            return;
+            return StringMap::new();
         };
-        let fingerprint = signer.fingerprint();
-        for name in [&signer.signer_name, &signer.device_id] {
-            let _ = signer_public_keys.insert(
-                WriterKeyIdentity::new(signer_user_id, name, &fingerprint),
-                signer.signing_public_key.clone(),
-            );
-        }
-        merge_user_keys(
-            &mut caller_keys.user_secret_keys_by_fingerprint,
-            signer.user_secret_keys_by_fingerprint,
-        );
         *self = Self::Explicit(ContainerMutationAuthor {
             organization_id: std::mem::take(organization_id),
             signer_user_id: std::mem::take(signer_user_id),
@@ -112,6 +95,7 @@ impl SyncAuthorInputCore {
             signer_public_key: signer.signing_public_key,
             signer_secret_key: signer.signing_secret_key,
         });
+        signer.user_secret_keys_by_fingerprint
     }
 }
 
@@ -166,8 +150,8 @@ impl RemoteTapeSpec {
     pub(crate) fn load_signer(&mut self, signer: EnrolledSigner) {
         match self {
             Self::ContainerMutation(spec) => {
-                spec.author
-                    .load(signer, &mut spec.caller_keys, &mut spec.signer_public_keys);
+                // The session has the user's keys.
+                let _ = spec.author.load(signer);
             }
             Self::OrgWorkflow(spec) => match &mut **spec {
                 OrgWorkflowSpec::GroupCommit(commit) => {
@@ -178,11 +162,9 @@ impl RemoteTapeSpec {
                         device_id: signer.device_id.clone(),
                         fingerprint,
                     });
-                    commit.author.load(
-                        signer,
-                        &mut commit.caller_keys,
-                        &mut commit.signer_public_keys,
-                    );
+                    let keys = commit.author.load(signer);
+                    let held = &mut commit.caller_keys;
+                    merge_user_keys(&mut held.user_secret_keys_by_fingerprint, keys);
                 }
                 OrgWorkflowSpec::LeaveOrganization { payload, .. } => {
                     if let LeaveOrgPayload::SignWithEnrolledDevice { user_id } = payload {
@@ -302,16 +284,14 @@ impl WasmSyncRuntime {
                 _ => err,
             },
         };
-        if matches!(refusal, SyncError::Keying(_)) {
-            let api_origin = self.engine.config().api_origin.clone();
-            record_workflow_keying_incident(
-                &mut storage,
-                &api_origin,
-                &run.spec,
-                &refusal,
-                &run.now_iso,
-            );
-        }
+        let api_origin = self.engine.config().api_origin.clone();
+        record_workflow_keying_incident(
+            &mut storage,
+            &api_origin,
+            &run.spec,
+            &refusal,
+            &run.now_iso,
+        );
         Some(RemoteStepOutcome::Finished {
             ok: false,
             payload: encode_sync_error_payload(
