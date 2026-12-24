@@ -188,7 +188,7 @@ fn a_folder_that_cannot_be_read_does_not_stop_a_restore() {
     let dir = TempTestDir::new("backup-unreadable-folder");
     let mut device = open_device(&dir, "device.db");
     move_folder(&mut device, "private", "shared");
-    let damage = "UPDATE containers SET effective_access_level=x'00' WHERE id='other'";
+    let damage = "UPDATE containers SET root_lane_member=2 WHERE id='other'";
     let _ = exec_plain(&mut device, damage).unwrap();
     assert!(list_all_containers(&mut device).is_err());
     let file = PreparedFile::of(&mut device);

@@ -84,7 +84,9 @@ fn delete_document_records_in_savepoint<H: EngineHostCallbacks>(
             let mut keys: StringSet = tearleads_core::canonical::StringSet::from_iter(
                 list_attachment_blob_projections(tx, local_id)?
                     .into_iter()
-                    .map(|row| row.storage_key),
+                    .map(|row| row.storage_key)
+                    // A removed attachment out of a backup names no file.
+                    .filter(|key| !key.is_empty()),
             );
             for pending in pending_atts {
                 keys.insert(pending.storage_key);
