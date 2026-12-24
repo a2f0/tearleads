@@ -9,6 +9,7 @@ import { formatContainerPath } from "../../../shared/containers/containerTreeMod
 import {
   EXPLORER_LABELS,
   getExplorerWriteQueueAttachmentLabel,
+  getExplorerWriteQueueLeaverReason,
   getExplorerWriteQueueMetadataUpdateLabel,
   getExplorerWriteQueueUpdateLabel,
 } from "../../labels";
@@ -147,6 +148,12 @@ export function getOperationError(
   return operation.lastError ?? operation.lastTryError ?? null;
 }
 
+/** What has to leave a folder on the server first, if its move is kept back for that. */
+export function getLeaverReason(item: PendingWriteQueueItem): string | null {
+  const leaver = item.operations.find((operation) => operation.leaver)?.leaver;
+  return leaver ? getExplorerWriteQueueLeaverReason(leaver) : null;
+}
+
 /** The entry's first stored error, or else how the first failed try ended. */
 function getWriteQueueItemError(item: PendingWriteQueueItem): string | null {
   const stored = item.operations.find((operation) => operation.lastError);
@@ -177,7 +184,7 @@ export function getWriteQueueItemDetail(
       if (label !== null) return label;
     }
   }
-  return getWriteQueueItemError(item);
+  return getWriteQueueItemError(item) ?? getLeaverReason(item);
 }
 
 /** Every queued write the entries hold, across their operations. */

@@ -56,6 +56,7 @@ use crate::proto_queries_encode::{
     encode_search_documents_response,
 };
 use crate::read_transaction::ReadTransaction;
+use crate::sync_intent_eligible::name_leavers;
 
 impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
     fn encode_summary(
@@ -381,6 +382,8 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             list_pending_writes_core(self.host, limit).map_err(EngineProtoError::from_cmd_err)?;
         if let Some(sync) = self.state.sync.as_ref() {
             sync.name_failed_tries(&mut res);
+            name_leavers(&sync.engine, &mut HostStoragePort::new(self.host), &mut res)
+                .map_err(|e| EngineProtoError::from_cmd_err(crate::cmd_errors::sync_err(e)))?;
         }
         Ok(encode_pending_writes_proto(res))
     }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "agentToolVersion": "0.1.107",
+  "agentToolVersion": "0.1.109",
   "files": {
     ".agents/skills/cross-agent-review/SKILL.md": "ea14fcc68ef87e28921b35b0784e96d450a3eb577b590ae3775bbb1f994bd634",
     ".agents/skills/open-pr/SKILL.md": "72c42cbd5ee39dc64c34f133ba7ba7a08d9bf5ee851ba388ec0a7c456e12fc81",
