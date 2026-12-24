@@ -200,13 +200,13 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime", () => {
       );
     } finally {
       for (const socket of open) {
-        socket.socket.close(1000, "done");
+        socket.close(1000, "done");
       }
     }
     // Closing one frees a slot.
     await Bun.sleep(500);
     const again = await openSocket((await ticketUrl()).replace(/^http/, "ws"));
-    again.socket.close(1000, "done");
+    again.close(1000, "done");
   }, 120_000);
 
   test("serves a body under the ceiling through its route", async () => {

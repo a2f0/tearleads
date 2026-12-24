@@ -1,6 +1,8 @@
 //! Giving a person access to a folder. The page names only the two, and the engine reads who
 //! the person is and the folder, as both are now.
 
+use std::collections::BTreeMap;
+
 use tearleads_engine::sync::mutations::CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED;
 
 use super::*;
@@ -154,7 +156,7 @@ fn a_share_starts_over_from_the_folder_that_somebody_else_changed() {
 }
 
 /// The states of folders that the engine would name to the server instead of asking for them.
-fn known_states(shared: &mut Shared) -> &mut StringMap<Value> {
+fn known_states(shared: &mut Shared) -> &mut BTreeMap<String, Value> {
     let sync = shared.groups.state.sync.as_mut().unwrap();
     &mut sync.engine.held_citations_mut().bundles
 }

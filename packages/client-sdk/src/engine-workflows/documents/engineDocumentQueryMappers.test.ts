@@ -69,6 +69,7 @@ const movedFolder: EnginePendingWritesResult["localIntents"][number] = {
   lastAttemptedAt: null,
   lastError: null,
   lastTry: null,
+  leaver: null,
   localId: null,
   organizationId: "org",
   sourceContainerId: "drafts",

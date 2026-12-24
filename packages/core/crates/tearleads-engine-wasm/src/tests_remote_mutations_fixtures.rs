@@ -31,7 +31,6 @@ use zeroize::Zeroizing;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
-use crate::tests_child_projection_fixtures::{Reader, build_shared_container_fixture};
 use crate::tests_live_sync_fixtures::ContainerFixture;
 
 pub(crate) struct ActorFixture {

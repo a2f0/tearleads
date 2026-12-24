@@ -15,6 +15,9 @@ export function cacheFixture() {
     if (existsSync(join(root, workspace, "turbo.json")))
       copy(`${workspace}/turbo.json`);
   }
+  // Turborepo hashes each patch file with the package it changes.
+  const patches: Record<string, string> = manifest.patchedDependencies ?? {};
+  for (const patch of Object.values(patches)) copy(patch);
   // `pkg/` is ignored as in the repository, so @tearleads/core's built engine
   // reaches a hash only where a task names it as an input.
   repo.write(".gitignore", "node_modules/\n.turbo/\n.screenshots\npkg/\n");

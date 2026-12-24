@@ -97,7 +97,7 @@ fn a_failed_full_rescan_lane_does_not_enqueue_outbound_syncs() {
 }
 
 /// A keying refusal while warming the policy's signer device chain still records a
-/// security incident against the organization being checked.
+/// security incident, under the user whose devices they are.
 #[test]
 fn a_tampered_signer_device_chain_during_founder_read_records_an_incident() {
     let mut device = Device::with_synced_note();
@@ -107,12 +107,11 @@ fn a_tampered_signer_device_chain_during_founder_read_records_an_incident() {
 
     device.start_and_serve();
     assert_eq!(device.deleted_in(), Some(foreign()), "{:?}", device.paths());
-    let expected = (
-        "principal.policy.recover".to_owned(),
-        Some(ORG_ID.to_owned()),
-        1,
-    );
+    let expected = ("container.recipient.verify".to_owned(), None, 1);
     assert_eq!(device.incidents(), [expected]);
+    let found = list_security_incidents(&mut device.storage(), 10).unwrap();
+    let about = Vec::from_iter(found.iter().map(|it| it.object_id.as_deref()));
+    assert_eq!(about, [Some(STRANGER)]);
 }
 
 /// If a third server-planted organization holds a lower-rowid checkpoint than the

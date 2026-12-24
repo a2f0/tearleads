@@ -33,6 +33,7 @@ use crate::sync_runtime::WasmSyncRuntime;
 #[path = "sync_move_order.rs"]
 mod move_order;
 
+pub(crate) use move_order::name_leavers;
 use move_order::select_move_intent;
 
 pub(crate) enum SelectedIntent {

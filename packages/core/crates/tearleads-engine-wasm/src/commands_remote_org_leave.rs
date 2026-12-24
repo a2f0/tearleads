@@ -109,13 +109,13 @@ pub(super) fn exec_leave_org<H: EngineHostCallbacks>(
     }
     let members_head = read_members_head(storage, client, organization_id, now_iso)?;
     let signer = signer.borrow(RecipientCheckpoints::load(storage)?);
-    let signed =
+    let request =
         sign_organization_leave_request(rng, &signer, organization_id, now_iso, &members_head)?;
-    let membership = file_organization_leave_request(client, &signed)?;
+    let membership = file_organization_leave_request(client, &request)?;
     let answer = json_obj! {
         "outcome": "filed",
         "membership": encode_membership(&membership),
-        "leaveRequest": signed.to_json(),
+        "leaveRequest": request.to_json(),
     };
     Ok((answer, slices))
 }
