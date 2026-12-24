@@ -69,6 +69,30 @@ fn a_note_that_stays_in_the_folder_keeps_nothing_back() {
     assert_eq!(device.next_change().unwrap().1, CTR_ID);
 }
 
+/// Shared takes the note out of Outer, whichever folder in Shared the note is in.
+#[test]
+fn nor_does_one_that_only_leaves_a_folder_inside_another_one() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let (host, state) = (&device.host, &mut device.state);
+    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
+    upsert_synced_ctr(host, state, IN_OUTER, Some(CTR_ID), "Below", None);
+    let _ = device.sync();
+    device.refusal = 403;
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_eq!(device.sync(), ["move"]);
+
+    let linked = json!({ "localId": NOTE, "addContainerIds": [IN_OUTER] });
+    let _ = device.call("relinkDocument", &linked);
+    let mut storage = HostStoragePort::new(&device.host);
+    let lane = LocalIntentLane::DocumentPlacement;
+    assert!(delete_local_intent_by_lane_subject(&mut storage, lane, DOC_ID).unwrap());
+    let unlinked = json!({ "localId": NOTE, "removeContainerIds": [IN_OUTER] });
+    let _ = device.call("relinkDocument", &unlinked);
+    device.move_folder_to(OUTER, INNER);
+    assert_eq!(device.next_change().unwrap().1, OUTER);
+}
+
 #[test]
 fn the_new_folder_of_the_note_goes_first() {
     let mut device = Device::with_outer_and_inner();

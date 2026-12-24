@@ -10,8 +10,8 @@ use tearleads_core::canonical::StringSet;
 pub enum Leaver {
     /// A folder, with its ID.
     Folder(String),
-    /// Notes that are all to be in these folders afterwards. The list is empty if they are
-    /// only taken back to where they were, which waits for nothing.
+    /// Notes whose moves wait for the same folders, namely those that they are put into. The
+    /// list is empty if they only leave some, or are taken back to where they were.
     Notes(Vec<String>),
 }
 
@@ -37,14 +37,18 @@ pub fn folder_and_above<S: StoragePort + ?Sized>(
 /// Folders with a move that is not settled, each with something that has to leave it: the
 /// server still has that in it, or below it, and this device does not.
 ///
-/// What was taken back may have gone through before, so that the folders which it was asked
-/// for count as well.
+/// What leaves inside another folder that is moved is not named. It is gone from the outer
+/// folder as soon as the other one is. What was taken back may have gone through before, so
+/// that the folders which it was asked for count as well.
 ///
 /// A row under the local ID of a note counts for nothing: saving writes it, and a move of a
 /// note that the server has leaves it behind.
 ///
 /// Notes are left out if only the user can end what they wait for: the server refused them
 /// for good, or their new place is one that the user has to confirm.
+///
+/// Every step of the lane asks this while a folder move waits. So each note is looked up by
+/// an index, and `notes` is read once: otherwise 4,000 notes take seconds.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -58,7 +62,7 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
                     CASE WHEN hold_kind = '{CANCELLED_HOLD_KIND}'
                          THEN target_container_id END AS cancelled
              FROM "local_intents" WHERE lane = 'container.move' AND sync_status <> 'synced'
-           ), notes AS (
+           ), notes AS MATERIALIZED (
              SELECT i.id AS intent, i.subject_id AS id, i.local_id,
                     COALESCE(i.hold_kind, '') = '{CANCELLED_HOLD_KIND}' AS is_cancelled,
                     i.source_container_id AS source, i.target_container_id AS target,
@@ -71,9 +75,9 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
                AND (COALESCE(i.hold_kind, '') = '{CANCELLED_HOLD_KIND}' OR NOT EXISTS (
                  SELECT 1 FROM "document_typed_places" t
                  WHERE t.app_kind = ?1 AND t.held_path IS NOT NULL
-                   AND (t.local_id = i.local_id OR (COALESCE(i.local_id, '') = ''
-                     AND t.local_id IN (SELECT d.local_id FROM "documents" d
-                                        WHERE d.app_kind = ?1 AND d.document_id = i.subject_id)))))
+                   AND t.local_id = COALESCE(NULLIF(i.local_id, ''), (
+                     SELECT d.local_id FROM "documents" d
+                     WHERE d.app_kind = ?1 AND d.document_id = i.subject_id))))
            ), parents(id, parent) AS (
              SELECT c.id, COALESCE(m.source, c.parent_id)
              FROM "containers" c LEFT JOIN moves m ON m.id = c.id
@@ -100,6 +104,8 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
              WHERE NOT has_list
              UNION
              SELECT t.leaver, p.parent FROM there t JOIN parents p ON p.id = t.id
+             LEFT JOIN here h ON h.leaver = t.leaver AND h.id = t.id
+             WHERE h.id IS NULL OR t.id NOT IN (SELECT id FROM moves)
            ), wanted(intent, id) AS (
              SELECT n.intent, l.container_id FROM notes n
              JOIN "document_intent_link_targets" l ON l.intent_id = n.intent
