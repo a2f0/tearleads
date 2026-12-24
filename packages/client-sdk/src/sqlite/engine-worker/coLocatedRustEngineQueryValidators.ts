@@ -301,7 +301,11 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
       );
     },
   ],
-  ["listPendingWrites", (obj) => isOptPosInt(prop(obj, "limit"))],
+  [
+    "listPendingWrites",
+    (obj) =>
+      isOptPosInt(prop(obj, "limit")) && isOptBool(prop(obj, "withLeavers")),
+  ],
   [
     "confirmHeldPlace",
     (obj) => isValidConfirmHeldPlaceInput(prop(obj, "input")),

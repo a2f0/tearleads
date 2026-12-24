@@ -140,6 +140,63 @@ fn nor_does_one_into_a_new_folder_that_was_refused() {
 }
 
 #[test]
+fn nor_does_one_that_waits_for_a_payment() {
+    for unpaid in [INNER, CTR_ID] {
+        let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID)]);
+        device.move_folder_to(CTR_ID, INNER);
+        device.move_folder_to(OUTER, ARCHIVE);
+        assert_eq!(device.next_change().unwrap().1, CTR_ID);
+        device.leave_bill_unpaid_for(unpaid);
+        assert_eq!(device.next_change().unwrap().1, OUTER, "{unpaid}");
+    }
+}
+
+/// It is not sent, and nothing says that this will end.
+#[test]
+fn nor_does_one_that_waits_for_no_known_reason() {
+    let mut device = Device::with_folder_in_outer(&[]);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    device.move_folder_to(OUTER, ARCHIVE);
+    device.set_intent_of(CTR_ID, "sync_status = 'blocked'");
+    assert_eq!(device.next_change().unwrap().1, OUTER);
+}
+
+#[test]
+fn nor_does_one_that_was_refused_on_its_way_into_a_new_folder() {
+    let mut device = Device::with_folder_in_outer(&[]);
+    let new = device.create_folder_in(ROOT_ID);
+    device.pause_next();
+    device.move_folder_to(CTR_ID, &new);
+    device.move_folder_to(OUTER, ARCHIVE);
+    assert!(device.only_waits());
+    device.set_intent_of(CTR_ID, "failure_code = 'move_access_denied'");
+    assert_eq!(device.next_change().unwrap().1, OUTER);
+}
+
+#[test]
+fn a_move_waits_until_the_server_has_the_folder_and_its_new_place() {
+    for missing in [INNER, ARCHIVE] {
+        let mut device = Device::with_outer_and_inner();
+        device.move_folder_to(INNER, ARCHIVE);
+        assert_eq!(device.next_change().unwrap().1, INNER);
+        let sql = r#"UPDATE "containers" SET server_created_at = NULL WHERE id = ?1"#;
+        exec_sql(&device.host, sql, vec![SqlValue::Text(missing.to_owned())]);
+        assert_eq!(device.next_change(), None, "{missing}");
+    }
+}
+
+/// The server has the folder, but this device has not checked yet whether it is the same.
+#[test]
+fn it_also_waits_until_the_creation_of_the_folder_is_settled() {
+    let mut device = Device::with_outer_and_inner();
+    let new = device.create_folder_in(ROOT_ID);
+    device.move_folder_to(INNER, ARCHIVE);
+    let set = format!("subject_id = '{INNER}', sync_status = 'denied'");
+    device.set_intent_of(&new, &set);
+    assert_eq!(device.next_change(), None);
+}
+
+#[test]
 fn a_move_that_is_tried_again_after_a_pause_keeps_its_old_folder_back() {
     let mut device = Device::with_folder_in_outer(&[]);
     device.move_folder_to(CTR_ID, ARCHIVE);
@@ -181,6 +238,21 @@ fn a_move_that_the_user_takes_back_is_not_kept_back() {
     assert_eq!(device.next_change().unwrap().1, OUTER);
 }
 
+/// It only goes back to where it was, whatever happens to that place or to the new one.
+#[test]
+fn nor_does_it_wait_for_anything() {
+    let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID)]);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_eq!(device.sync(), ["move"]);
+    device.move_folder_to(OUTER, INNER);
+    device.cancel_move_of(CTR_ID);
+    // As after a restart.
+    device.state.sync.as_mut().unwrap().failed_tries = FailedTries::default();
+    assert_eq!(device.next_change().unwrap().1, CTR_ID);
+    device.hold_place_of(CTR_ID);
+    assert_eq!(device.next_change().unwrap().1, CTR_ID);
+}
+
 const IN_OUTER: &str = "20000000-0000-4000-8000-00000000007a";
 const IN_INNER: &str = "20000000-0000-4000-8000-00000000007b";
 /// The first of these has to go first, since the two folders wait for each other.
@@ -220,6 +292,21 @@ impl Device {
                        (app_kind, local_id, container_id, path, held_path)
                      VALUES ('container-metadata', ?1, ?1, 'here', 'elsewhere')"#;
         exec_sql(&self.host, sql, vec![SqlValue::Text(folder.to_owned())]);
+    }
+
+    /// Nobody has paid the bill of the organization that the folder belongs to.
+    pub(super) fn leave_bill_unpaid_for(&mut self, folder: &str) {
+        for (organization, paused) in [(ORG_ID, false), ("org-unpaid", true)] {
+            let pause = json!({ "organizationId": organization, "paused": paused });
+            let _ = self.call("setOrgSyncPause", &pause);
+        }
+        let sql = r#"UPDATE "containers" SET organization_id = 'org-unpaid' WHERE id = ?1"#;
+        exec_sql(&self.host, sql, vec![SqlValue::Text(folder.to_owned())]);
+    }
+
+    pub(super) fn set_intent_of(&self, subject: &str, set: &str) {
+        let sql = format!(r#"UPDATE "local_intents" SET {set} WHERE subject_id = ?1"#);
+        exec_sql(&self.host, &sql, vec![SqlValue::Text(subject.to_owned())]);
     }
 
     /// The server refuses the change for now, so that it is tried again after a while.
@@ -281,6 +368,21 @@ fn an_exchange_goes_on_after_a_failure_of_its_own() {
     device.exchange();
     assert_eq!(device.sync(), ["move"]);
     assert_eq!(device.changes_in_order(), pairs(&EXCHANGE));
+}
+
+/// Outer is the first one that can go out. Leaf waits for nothing, so that Outer still waits
+/// for Leaf.
+#[test]
+fn what_can_leave_a_folder_of_an_exchange_does_so_first() {
+    let mut device = Device::with_a_folder_in_each();
+    let leaf = "20000000-0000-4000-8000-00000000007c";
+    let (host, state) = (&device.host, &mut device.state);
+    upsert_synced_ctr(host, state, leaf, Some(OUTER), "Leaf", None);
+    device.exchange();
+    device.move_folder_to(leaf, ARCHIVE);
+    let mut expected = pairs(&[(leaf, ARCHIVE)]);
+    expected.extend(pairs(&EXCHANGE));
+    assert_eq!(device.changes_in_order(), expected);
 }
 
 /// Shared is no part of the circle. It only waits until its folder has gone into Outer.

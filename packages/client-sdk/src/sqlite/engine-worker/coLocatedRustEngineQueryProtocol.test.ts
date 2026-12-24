@@ -108,6 +108,7 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         options: { organizationId: "org-1" },
       },
       { id: 11, limit: 100, method: "listPendingWrites" },
+      { id: 110, method: "listPendingWrites", withLeavers: true },
       { id: 12, method: "dismissLocalSyncNotice", noticeId: "notice-1" },
       {
         id: 120,
@@ -271,6 +272,7 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "setIdentityAccountBinding",
       },
       { id: 103, method: "dismissLocalSyncNotice", noticeId: "" },
+      { id: 104, method: "listPendingWrites", withLeavers: "yes" },
       {
         id: 121,
         input: {
