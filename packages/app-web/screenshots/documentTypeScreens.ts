@@ -159,13 +159,7 @@ function mediaFileDetail(
       scope.getByRole("region", { name: "File preview" }),
     ).toBeVisible({ timeout: 30_000 });
     const media = scope.locator(`${tag}.file-document-media-preview`);
-    if (tag === "audio") {
-      // Headless Chromium gives `<audio controls>` with `height: auto` zero
-      // intrinsic height; verify attachment, blob URL, and decoded metadata.
-      await expect(media).toBeAttached({ timeout: 30_000 });
-    } else {
-      await expect(media).toBeVisible({ timeout: 30_000 });
-    }
+    await expect(media).toBeVisible({ timeout: 30_000 });
     await expect
       .poll(() => media.getAttribute("src"), { timeout: 30_000 })
       .toMatch(/^blob:/u);
