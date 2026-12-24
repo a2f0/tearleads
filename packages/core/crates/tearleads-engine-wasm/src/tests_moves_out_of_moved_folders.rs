@@ -8,14 +8,12 @@ use tearleads_client::repos::intents::LocalIntentRecord;
 
 #[path = "tests_any_moves.rs"]
 mod any_moves;
+#[path = "tests_notes_out_of_moved_folders.rs"]
+mod notes;
 
 #[test]
 fn a_folder_is_not_moved_on_before_what_was_taken_out_of_it_has_left() {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let (host, state) = (&device.host, &mut device.state);
-    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
-    let _ = device.sync();
+    let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID)]);
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
 
@@ -29,11 +27,7 @@ fn a_folder_is_not_moved_on_before_what_was_taken_out_of_it_has_left() {
 
 #[test]
 fn nor_is_a_folder_further_up_that_was_left_by_two_moves() {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let (host, state) = (&device.host, &mut device.state);
-    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
-    let _ = device.sync();
+    let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID)]);
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
     // Not before, since the keys that the server gave for that move say that Outer is in Root.
@@ -50,9 +44,7 @@ fn nor_is_a_folder_further_up_that_was_left_by_two_moves() {
 
 #[test]
 fn nor_while_the_new_folder_for_what_leaves_it_cannot_be_created() {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let _ = device.sync();
+    let mut device = Device::with_folder_in_outer(&[]);
     let new = device.create_folder_in(ROOT_ID);
     assert_eq!(device.sync(), ["create folder"]);
 
@@ -71,11 +63,7 @@ fn nor_by_an_older_move_that_waited_for_a_later_one() {
 }
 
 fn an_older_move_waits_for_what_failed(is_forgotten: bool) {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let (host, state) = (&device.host, &mut device.state);
-    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
-    let _ = device.sync();
+    let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID)]);
     device.move_folder_to(OUTER, INNER);
     device.move_folder_to(CTR_ID, ARCHIVE);
     device.move_folder_to(INNER, ARCHIVE);
@@ -95,9 +83,7 @@ fn an_older_move_waits_for_what_failed(is_forgotten: bool) {
 /// It ends only when the user takes it back, which may never happen.
 #[test]
 fn a_move_refused_for_good_keeps_no_folder_back() {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let _ = device.sync();
+    let mut device = Device::with_folder_in_outer(&[]);
     device.refusal = 403;
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
@@ -107,12 +93,7 @@ fn a_move_refused_for_good_keeps_no_folder_back() {
 
 #[test]
 fn nor_does_a_move_that_waits_for_one_among_others() {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let (host, state) = (&device.host, &mut device.state);
-    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
-    upsert_synced_ctr(host, state, IN_INNER, Some(ROOT_ID), "Beside", None);
-    let _ = device.sync();
+    let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID), (IN_INNER, ROOT_ID)]);
     device.refusal = 403;
     device.move_folder_to(INNER, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
@@ -126,11 +107,41 @@ fn nor_does_a_move_that_waits_for_one_among_others() {
     }
 }
 
+/// A folder that only the user can move on has the same effect if it is the new place itself,
+/// or if it lies above it, and whatever else is waited for.
+#[test]
+fn nor_does_one_whose_new_place_the_user_has_to_confirm() {
+    let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID)]);
+    let new = device.create_folder_in(ROOT_ID);
+    assert_eq!(device.sync(), ["create folder"]);
+    device.move_folder_to(CTR_ID, &new);
+    device.move_folder_to(OUTER, ARCHIVE);
+    assert_eq!(device.next_change().unwrap().1, new);
+    device.hold_place_of(CTR_ID);
+    assert_eq!(device.next_change().unwrap().1, OUTER);
+
+    device.move_folder_to(INNER, &new);
+    device.hold_place_of(INNER);
+    device.move_folder_to(CTR_ID, INNER);
+    assert_eq!(device.next_change().unwrap().1, OUTER);
+}
+
+#[test]
+fn nor_does_one_into_a_new_folder_that_was_refused() {
+    let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID)]);
+    device.move_folder_to(INNER, ARCHIVE);
+    assert_eq!(device.sync(), ["move"]);
+    let new = device.create_folder_in(INNER);
+    let refuse = r#"UPDATE "local_intents" SET sync_status = 'denied' WHERE subject_id = ?1"#;
+    exec_sql(&device.host, refuse, vec![SqlValue::Text(new.clone())]);
+    device.move_folder_to(CTR_ID, &new);
+    device.move_folder_to(OUTER, ARCHIVE);
+    assert_eq!(device.next_change().unwrap().1, OUTER);
+}
+
 #[test]
 fn a_move_that_is_tried_again_after_a_pause_keeps_its_old_folder_back() {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let _ = device.sync();
+    let mut device = Device::with_folder_in_outer(&[]);
     device.move_folder_to(CTR_ID, ARCHIVE);
     device.pause_next();
     device.move_folder_to(OUTER, ARCHIVE);
@@ -142,9 +153,7 @@ fn a_move_that_is_tried_again_after_a_pause_keeps_its_old_folder_back() {
 #[test]
 fn so_does_a_move_into_a_new_folder_whose_creation_waits() {
     for waits_for_listing in [true, false] {
-        let mut device = Device::new();
-        device.put_folder_into_outer();
-        let _ = device.sync();
+        let mut device = Device::with_folder_in_outer(&[]);
         let folder = json!({
             "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "New",
             "awaitParentListing": waits_for_listing, "runtimePeerSeed": RUNTIME_SEED,
@@ -163,9 +172,7 @@ fn so_does_a_move_into_a_new_folder_whose_creation_waits() {
 /// It may have gone through already, and then more people read the folder until it is back.
 #[test]
 fn a_move_that_the_user_takes_back_is_not_kept_back() {
-    let mut device = Device::new();
-    device.put_folder_into_outer();
-    let _ = device.sync();
+    let mut device = Device::with_folder_in_outer(&[]);
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
     device.move_folder_to(OUTER, ARCHIVE);
@@ -185,6 +192,18 @@ const EXCHANGE: [(&str, &str); 4] = [
 ];
 
 impl Device {
+    /// The server has Shared in Outer, and `others`, each with its parent.
+    fn with_folder_in_outer(others: &[(&str, &str)]) -> Self {
+        let mut device = Self::new();
+        device.put_folder_into_outer();
+        for (folder, parent) in others {
+            let (host, state) = (&device.host, &mut device.state);
+            upsert_synced_ctr(host, state, folder, Some(parent), "Folder", None);
+        }
+        let _ = device.sync();
+        device
+    }
+
     /// Whether nothing goes out before time has passed or a listing has come.
     fn only_waits(&self) -> bool {
         let sync = self.state.sync.as_ref().unwrap();
@@ -193,6 +212,14 @@ impl Device {
             next,
             SelectedIntent::RetryCooldown { .. } | SelectedIntent::WaitParentListing { .. }
         )
+    }
+
+    /// The user has to confirm the new place of the folder.
+    fn hold_place_of(&self, folder: &str) {
+        let sql = r#"INSERT OR REPLACE INTO "document_typed_places"
+                       (app_kind, local_id, container_id, path, held_path)
+                     VALUES ('container-metadata', ?1, ?1, 'here', 'elsewhere')"#;
+        exec_sql(&self.host, sql, vec![SqlValue::Text(folder.to_owned())]);
     }
 
     /// The server refuses the change for now, so that it is tried again after a while.
