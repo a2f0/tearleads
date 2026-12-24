@@ -1,17 +1,19 @@
 //! The write queue names what a folder waits for that is kept back.
 
+use tearleads_proto::engine::v1::{ListPendingWritesRequest, ListPendingWritesResponse};
+
 use super::*;
-use crate::commands_pending_writes::list_pending_writes_core;
-use crate::sync_intent_eligible::name_leavers;
+use crate::tests_proto_dispatch::call_proto;
+
+const LIST: &str = "tearleads.engine.v1.EngineQueryService/ListPendingWrites";
 
 impl Device {
     /// What the queue says that `folder` waits for: a name, whether it is a folder, and how
     /// many more there are.
-    fn waited_for_by(&self, folder: &str) -> Option<(Option<String>, bool, u64)> {
-        let mut writes = list_pending_writes_core(&self.host, 500).unwrap();
-        let engine = &self.state.sync.as_ref().unwrap().engine;
-        let mut storage = HostStoragePort::new(&self.host);
-        name_leavers(engine, &mut storage, &mut writes).unwrap();
+    fn waited_for_by(&mut self, folder: &str) -> Option<(Option<String>, bool, u64)> {
+        let request = ListPendingWritesRequest::default();
+        let writes: ListPendingWritesResponse =
+            call_proto(&self.host, &mut self.state, LIST, &request).unwrap();
         let mut intents = writes.local_intents.iter();
         let moved = intents.find(|i| i.subject_id == folder).unwrap();
         let leaver = writes.intent_leavers.get(&moved.id)?;
@@ -57,9 +59,22 @@ fn it_names_a_folder_and_counts_all_that_have_to_leave() {
     assert_eq!(device.waited_for_by(OUTER).unwrap().2, 3);
 }
 
-/// Neither goes out before the user has done something, and the folder does not wait for them.
+/// The user has to confirm the new place of Shared, so that Outer waits only for the note.
 #[test]
-fn it_does_not_count_what_only_the_user_can_move_on() {
+fn it_does_not_count_a_folder_whose_new_place_the_user_has_to_confirm() {
+    let mut device = Device::with_folder_in_outer(&[(INNER, ROOT_ID)]);
+    device.put_note_into(OTHER_NOTE, OTHER_DOC, OUTER);
+    device.take_note(OTHER_NOTE, OUTER, ARCHIVE);
+    device.move_folder_to(CTR_ID, INNER);
+    device.move_folder_to(OUTER, ARCHIVE);
+    assert_eq!(device.waited_for_by(OUTER).unwrap().2, 1);
+    device.hold_place_of(CTR_ID);
+    let note = (Some("note".to_owned()), false, 0);
+    assert_eq!(device.waited_for_by(OUTER), Some(note));
+}
+
+#[test]
+fn nor_a_note_that_was_refused() {
     let mut device = Device::with_outer_and_inner();
     device.put_note_into(OTHER_NOTE, OTHER_DOC, CTR_ID);
     device.take_note(NOTE, CTR_ID, INNER);
