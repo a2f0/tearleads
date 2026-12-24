@@ -28,7 +28,7 @@ use crate::tests_live_sync_fixtures::{
     LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
 use crate::tests_mutations::{ROOT_ID, upsert_root};
-use crate::tests_remote_reset::enroll_test_device;
+use crate::tests_remote_reset::{enroll_test_device, pin_founder};
 use crate::tests_session_root::{
     answer_projection, ask_root, name_root, pin_identity, remote_root_row, replay_step, root_batch,
     root_incidents, selected_root, verified_root,
@@ -273,6 +273,7 @@ fn refuses_the_root_that_was_left(is_held: bool) {
     }
 
     enroll_test_device(&check.host, USER_ID, &[0x42_u8; 32]);
+    pin_founder(&check.host, BOBS_ORG, USER_ID);
     let recovery = json!({
         "organizationId": ORG_ID,
         "replacement": {
