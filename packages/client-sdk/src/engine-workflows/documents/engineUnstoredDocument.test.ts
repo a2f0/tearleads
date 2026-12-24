@@ -63,6 +63,34 @@ test("a blank document can be written at once and is not stored", async () => {
   expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(false);
 });
 
+test.each([
+  { initialText: "Milk" },
+  { initialRows: [{ name: "Milk" }] },
+  { initialStructuredFields: { name: "Milk" } },
+])("a document with content is stored on opening: %j", async (content) => {
+  const engine = new ReplaceableEngine();
+  storeOf(engine, { ...FIRST_WRITE, ...content }).retainSession();
+  await turns();
+  expect(engine.openings).toEqual([true]);
+  expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(false);
+});
+
+test("a file that cannot be read leaves a blank document unstored", async () => {
+  const { engine, store } = await openBlank();
+  const broken = new Blob(["x"]);
+  broken.arrayBuffer = () => Promise.reject(new Error("unreadable"));
+  broken.slice = () => broken;
+  broken.stream = () => {
+    throw new Error("unreadable");
+  };
+  const file = { bytes: broken, mimeType: "text/plain", name: "a.txt" };
+  await expect(store.attachFiles([file])).rejects.toThrow("unreadable");
+  await turns();
+  expect(engine.disk.size).toBe(0);
+  expect(engine.openings).toEqual([false]);
+  expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(true);
+});
+
 test("the first key stores the document with its text in one request", async () => {
   const { engine, store } = await openBlank();
   const write = store.setText("M");

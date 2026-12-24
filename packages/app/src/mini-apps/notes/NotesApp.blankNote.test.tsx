@@ -73,17 +73,23 @@ async function pressNewNote(window: HTMLElement): Promise<void> {
   });
 }
 
-async function moveToTrash(window: HTMLElement, title: string) {
+/** Opens the menu of a note, and returns its action "Move to Trash". */
+async function findTrashAction(window: HTMLElement, title: string) {
   const row = within(window).getByRole("button", { name: title });
   await interact(() => {
     fireEvent.contextMenu(row, { clientX: 50, clientY: 50 });
   });
   const menu = document.querySelector<HTMLElement>(".menu");
   if (!menu) throw new Error("Expected the menu of the note.");
+  return within(menu).getByRole<HTMLButtonElement>("button", {
+    name: NOTES_LABELS.deleteNoteAction,
+  });
+}
+
+async function moveToTrash(window: HTMLElement, title: string) {
+  const action = await findTrashAction(window, title);
   await interact(() => {
-    fireEvent.click(
-      within(menu).getByRole("button", { name: NOTES_LABELS.deleteNoteAction }),
-    );
+    fireEvent.click(action);
   });
 }
 
@@ -281,7 +287,12 @@ test.each(["refused", "slow"] as const)(
     await expectBread(window);
 
     // Only a stored note can be moved.
-    await moveToTrash(window, BLANK);
+    expect((await findTrashAction(window, "Milk")).disabled).toBe(false);
+    const trash = await findTrashAction(window, BLANK);
+    expect(trash.disabled).toBe(true);
+    await interact(() => {
+      fireEvent.click(trash);
+    });
     await waitForLifecycleQuiet();
     expect(rowTitles(window)).toEqual([BLANK, "Milk"]);
     await expectBread(window);
