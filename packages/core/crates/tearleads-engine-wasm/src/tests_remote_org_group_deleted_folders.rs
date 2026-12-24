@@ -37,6 +37,8 @@ struct SharedFolder {
     /// The root folder as a deletion names it, if it has changed since: see
     /// [`Self::close_home`].
     home_before: Option<Value>,
+    /// The root folder as it is now, if the server shows it.
+    home_now: Option<Value>,
     /// The folder [`BELOW_ID`], which hangs on the key of `folder`.
     below: Option<Value>,
     /// The folder [`OTHER_ID`], which the group does not have yet.
@@ -93,6 +95,7 @@ impl SharedFolder {
             groups,
             folder,
             home_before: None,
+            home_now: None,
             below: None,
             other,
             refusal: None,
@@ -186,7 +189,10 @@ impl SharedFolder {
                     Some(below) => served(below),
                     None => failed(BELOW_ID, 404, "container_not_found"),
                 },
-                HOME_ID => failed(HOME_ID, 403, "forbidden"),
+                HOME_ID => match &self.home_now {
+                    Some(home) => served(home),
+                    None => failed(HOME_ID, 403, "forbidden"),
+                },
                 _ => match self.refusal {
                     GONE => self.deleted(),
                     Some((status, code)) => failed(CONTAINER_ID, status, code),
@@ -412,39 +418,4 @@ fn a_grant_of_the_deleted_folder_itself_stops() {
         assert_eq!(refused["activeHttpRequestIds"], json!([]), "{refused}");
         assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
     }
-}
-
-/// The answer to a commit can be lost. The next attempt only learns that it stands.
-#[test]
-fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {
-    let mut shared = SharedFolder::new();
-    shared.close_home();
-    shared.refusal = GONE;
-    // Adding the first person makes a new key. Alice made the group as an admin of the
-    // organization and is not in it, so she cannot open its key to hand it to Bob.
-    let asked = shared.groups.ask("addUserToGroup", &add_bob());
-    let commit = shared.next_change(asked);
-    let lost = json!({ "error": "unavailable" });
-    let Groups { host, state, .. } = &mut shared.groups;
-    let unknown = deliver_json(host, state, commit.id, 503, &lost);
-    let outcome = &unknown["lastWorkflowResult"]["data"]["outcome"];
-    assert_eq!(outcome, "outcome_unknown", "{unknown}");
-    assert_eq!(shared.notices(), [""; 0]);
-    let shown = shared.revision("explorer");
-
-    let key = encode_canonical_base64(&shared.groups.fx.alice.verify_key);
-    let recover = json!({ "signingPublicKeyBase64": key });
-    let asked = shared.groups.ask("policyJournalRecover", &recover);
-    let (id, _, _, again) = first_http(&asked);
-    assert_eq!(again, commit.body);
-    let mut answer = json!({});
-    for name in ["organizationPolicy", "memberPolicy", "groupPolicy"] {
-        answer[name] = receipt(&again[name]);
-    }
-    let Groups { host, state, .. } = &mut shared.groups;
-    let done = deliver_json(host, state, id, 200, &answer);
-    let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
-    assert_eq!(outcome, "recovered", "{done}");
-    assert_eq!(shared.notices().len(), 1);
-    assert_ne!(shared.revision("explorer"), shown);
 }

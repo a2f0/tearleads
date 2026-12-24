@@ -17,15 +17,21 @@ impl SharedFolder {
     /// verified that, but the server does not show it the root any more. So it cannot tell
     /// whether whoever deleted the folder is still an admin there.
     pub(super) fn close_home(&mut self) {
-        let alice = live_actor(&self.groups.fx.alice, ORG_ID);
         let mut carol = live_actor(&gen_keys(0xC1), ORG_ID).target;
         CAROL_ID.clone_into(&mut carol.user_id);
         let as_reader = ContainerShareRecipient::User {
             target: &carol,
             access_level: "read",
         };
+        let _ = self.share_home(&as_reader);
+    }
+
+    /// The root folder was shared after the folder in it was deleted, and this device has
+    /// verified that. Returns the root folder as it is now.
+    fn share_home(&mut self, recipient: &ContainerShareRecipient<'_>) -> Value {
+        let alice = live_actor(&self.groups.fx.alice, ORG_ID);
         let before = ancestor_projection(&self.folder, 0).unwrap();
-        let now = self.groups.shared_further(&before, &as_reader, &alice);
+        let now = self.groups.shared_further(&before, recipient, &alice);
         let newest = &now["path"][0];
         let pin = AccessManifestCheckpoint {
             object_kind: "container".to_owned(),
@@ -44,6 +50,7 @@ impl SharedFolder {
             *folder = rebase_container_writer_projection(folder, &now).unwrap();
         }
         self.home_before = Some(before);
+        now
     }
 }
 
@@ -118,6 +125,25 @@ fn a_grant_stays_if_nothing_shows_that_the_deleter_is_still_an_admin() {
     assert_eq!(shared.incidents(), 0);
 }
 
+/// The device reads the root folder in the middle of the change, when the new state of the
+/// group is signed and not sent. The folder names the state before.
+#[test]
+fn the_folder_above_may_name_the_group_that_gets_the_new_key() {
+    let mut shared = SharedFolder::new();
+    let group = cached_group(&shared.groups.host, GROUP_ID);
+    let home = shared.share_home(&ContainerShareRecipient::Group {
+        policy: &group,
+        access_level: "read",
+    });
+    shared.home_now = Some(home);
+    shared.refusal = GONE;
+    let asked = shared.groups.ask("addUserToGroup", &add_bob());
+    let commit = shared.next_change(asked);
+    let sent = shared.accept(&commit, &[]);
+    assert_eq!(sent["groupPolicy"]["grants"], json!([]));
+    assert_eq!(shared.incidents(), 0);
+}
+
 /// The group has given up the grant, so only the folder itself still names the group.
 #[test]
 fn a_folder_that_is_back_can_be_taken_away_without_a_grant_in_the_policy() {
@@ -186,4 +212,39 @@ fn members_keeps_its_grant_while_somebody_joins_it() {
         assert_eq!(sent["memberPolicy"]["grants"], kept, "{is_in_group}");
         assert_eq!(shared.incidents(), 0);
     }
+}
+
+/// The answer to a commit can be lost. The next attempt only learns that it stands.
+#[test]
+fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {
+    let mut shared = SharedFolder::new();
+    shared.close_home();
+    shared.refusal = GONE;
+    // Adding the first person makes a new key. Alice made the group as an admin of the
+    // organization and is not in it, so she cannot open its key to hand it to Bob.
+    let asked = shared.groups.ask("addUserToGroup", &add_bob());
+    let commit = shared.next_change(asked);
+    let lost = json!({ "error": "unavailable" });
+    let Groups { host, state, .. } = &mut shared.groups;
+    let unknown = deliver_json(host, state, commit.id, 503, &lost);
+    let outcome = &unknown["lastWorkflowResult"]["data"]["outcome"];
+    assert_eq!(outcome, "outcome_unknown", "{unknown}");
+    assert_eq!(shared.notices(), [""; 0]);
+    let shown = shared.revision("explorer");
+
+    let key = encode_canonical_base64(&shared.groups.fx.alice.verify_key);
+    let recover = json!({ "signingPublicKeyBase64": key });
+    let asked = shared.groups.ask("policyJournalRecover", &recover);
+    let (id, _, _, again) = first_http(&asked);
+    assert_eq!(again, commit.body);
+    let mut answer = json!({});
+    for name in ["organizationPolicy", "memberPolicy", "groupPolicy"] {
+        answer[name] = receipt(&again[name]);
+    }
+    let Groups { host, state, .. } = &mut shared.groups;
+    let done = deliver_json(host, state, id, 200, &answer);
+    let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
+    assert_eq!(outcome, "recovered", "{done}");
+    assert_eq!(shared.notices().len(), 1);
+    assert_ne!(shared.revision("explorer"), shown);
 }

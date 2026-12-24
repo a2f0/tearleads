@@ -42,7 +42,7 @@ pub(super) struct RekeyPlanState {
 
 /// Reads the folders `ids` and verifies them. Leaves out one of `may_be_deleted` that was
 /// deleted, and adds it to `proven` once the proof is verified. See
-/// [`query_folders_to_rewrite`], and [`FolderDeletions::prove`] for `groups_now`.
+/// [`query_folders_to_rewrite`], and `FolderDeletions::prove` for `groups_now`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fetch_verified_projections<S, H, K, C, R>(
     storage: &mut S,
