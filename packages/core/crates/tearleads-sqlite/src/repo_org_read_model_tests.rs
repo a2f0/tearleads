@@ -2,6 +2,9 @@
 
 use crate::repo_org_tests::sample_provisioning_attempt;
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::group_names::{
+    StoredGroupName, UnreadGroupName, list_group_names, list_unread_group_names, save_group_name,
+};
 use tearleads_client::repos::org_ops::{
     get_org_provisioning_attempt_by_organization_id, upsert_org_provisioning_attempt,
 };
@@ -13,7 +16,7 @@ use tearleads_client::repos::org_read_model::{
     clear_org_presentation_denial, has_org_presentation_denial, load_applied_org_read_model_cursor,
     load_org_container_grants, load_org_directory_users, load_org_group_members, load_org_groups,
     load_org_profile_document_ids, load_org_read_model_state, purge_org_access_projection,
-    record_org_presentation_denials, save_org_group_display_names,
+    record_org_presentation_denials,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -228,24 +231,33 @@ fn org_read_model_snapshot_and_display_names() {
     );
     assert_eq!(load_org_container_grants(&mut db, org_id).unwrap().len(), 1);
 
-    // Hydrated group display name update matches state_hash.
+    assert_eq!(list_group_names(&mut db, org_id).unwrap(), []);
+    let read = |group_id: &str, state_hash: &str| UnreadGroupName {
+        group_id: group_id.to_owned(),
+        state_hash: state_hash.to_owned(),
+    };
+    let engineers = read("grp-eng", "sh-eng-1");
+    let unread = |db: &mut _| list_unread_group_names(db, org_id).unwrap();
     assert_eq!(
-        save_org_group_display_names(
-            &mut db,
-            org_id,
-            &[(
-                "grp-eng".to_owned(),
-                "sh-eng-1".to_owned(),
-                "Core Eng".to_owned(),
-            )],
-        )
-        .unwrap(),
-        1
+        unread(&mut db),
+        std::slice::from_ref(&engineers),
+        "not Admins"
     );
-    assert_eq!(
-        load_org_groups(&mut db, org_id).unwrap()[1].name,
-        "Core Eng"
-    );
+    // A name out of an older state is kept, and the current one is still to be read.
+    let older = read("grp-eng", "sh-eng-0");
+    save_group_name(&mut db, org_id, &older, Some("Engineers")).unwrap();
+    assert_eq!(unread(&mut db), std::slice::from_ref(&engineers));
+    for name in [Some("Core Eng"), None] {
+        save_group_name(&mut db, org_id, &engineers, name).unwrap();
+        let stored = StoredGroupName {
+            group_id: "grp-eng".to_owned(),
+            state_hash: "sh-eng-1".to_owned(),
+            name: name.map(str::to_owned),
+        };
+        assert_eq!(list_group_names(&mut db, org_id).unwrap(), [stored]);
+        assert_eq!(unread(&mut db), [], "{name:?}");
+    }
+    save_group_name(&mut db, "org-other", &engineers, Some("Theirs")).unwrap();
     // Snapshot missing a required lane fails with InvalidInput.
     let mut incomplete_snap = sample_read_model_snapshot("org-incomplete");
     incomplete_snap.grants = None;
@@ -429,8 +441,12 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
         load_org_group_members(&mut db, org_id, Some("grp-eng")).unwrap(),
         Vec::new()
     );
+    assert_eq!(list_group_names(&mut db, org_id).unwrap(), []);
+    assert_eq!(list_group_names(&mut db, "org-other").unwrap().len(), 1);
 
+    save_group_name(&mut db, org_id, &engineers, None).unwrap();
     purge_org_access_projection(&mut db, org_id, "alice").unwrap();
+    assert_eq!(list_group_names(&mut db, org_id).unwrap(), []);
     assert_eq!(load_org_read_model_state(&mut db, org_id).unwrap(), None);
     assert_eq!(load_org_groups(&mut db, org_id).unwrap(), Vec::new());
 }

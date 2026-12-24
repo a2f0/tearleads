@@ -16,6 +16,8 @@ use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_sync_unwrap::sync_rpc;
 use crate::tests_remote_auth_ops::start_app;
 
+#[path = "tests_group_names_read.rs"]
+mod names_read;
 #[path = "tests_remote_org_removed_members.rs"]
 mod removed_members;
 #[path = "tests_remote_org_group_restored.rs"]

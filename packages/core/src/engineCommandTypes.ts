@@ -98,7 +98,10 @@ export interface EngineOrgDirectoryUserSummary {
 export interface EngineOrgGroupSummary {
   readonly groupId: string;
   readonly sortOrder: number;
+  /** Empty as long as this device has not read the name. */
   readonly name: string;
+  /** Whether nobody can read the name in the group's current state. */
+  readonly nameUnreadable: boolean;
   readonly isBuiltin: boolean;
   readonly stateHash: string | null;
   readonly stateVersion: number | null;

@@ -37,6 +37,7 @@ mod commands_held_places;
 mod commands_leave_request_check;
 mod commands_org;
 mod commands_org_read_model;
+mod commands_organization_check;
 mod commands_params;
 mod commands_pending_writes;
 mod commands_projection;
@@ -158,6 +159,7 @@ mod sync_download_history;
 mod sync_durable_recovery;
 mod sync_effects;
 mod sync_false_deletions;
+mod sync_group_names;
 mod sync_held_births;
 mod sync_http_slots;
 mod sync_intent_documents;
@@ -218,8 +220,6 @@ mod tests_false_deletions;
 mod tests_foreign_doc_create;
 #[cfg(test)]
 mod tests_foreign_purge_proof;
-#[cfg(test)]
-mod tests_group_names_root;
 #[cfg(test)]
 mod tests_held_births;
 #[cfg(test)]

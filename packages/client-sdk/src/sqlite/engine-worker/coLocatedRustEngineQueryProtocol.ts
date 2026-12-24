@@ -161,6 +161,11 @@ export type CoLocatedRustEngineQueryRequest =
     }
   | {
       readonly id: number;
+      readonly method: "syncWantGroupNames";
+      readonly organizationId: string;
+    }
+  | {
+      readonly id: number;
       readonly method: "syncPullDocumentPage";
       readonly frontier: EngineWasmPullDocumentPageInput;
     }

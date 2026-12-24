@@ -180,9 +180,10 @@ impl WasmSyncRuntime {
             self.driver.drain_deadline_ms(now_ms),
             self.unused_files_wakeup_ms(now_ms),
         );
+        let names = self.checks.group_names_wakeup_ms().filter(|&t| keep(t));
         min_opt_u64(
             min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes),
-            held_back,
+            min_opt_u64(names, held_back),
         )
     }
 

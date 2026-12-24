@@ -28,6 +28,9 @@ use crate::tests_proto_sync_unwrap::{
 use crate::tests_remote_org_groups::{ORG_ID, cache_policy};
 use crate::tests_remote_org_mutations::gen_keys;
 
+#[path = "tests_group_names_root.rs"]
+mod root;
+
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
 const ADMIN_ID: &str = "33333333-3333-4333-8333-333333333333";
 const MEMBER_ID: &str = "44444444-4444-4444-8444-444444444444";

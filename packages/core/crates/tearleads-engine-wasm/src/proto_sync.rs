@@ -19,7 +19,7 @@ use tearleads_proto::engine::v1::{
     SyncRequestAttachmentSyncRequest, SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest,
     SyncRequestCrawlResponse, SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse,
     SyncSetOnlineRequest, SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse,
-    SyncStepRequest, SyncStepResponse,
+    SyncStepRequest, SyncStepResponse, SyncWantGroupNamesRequest, SyncWantGroupNamesResponse,
 };
 
 use crate::commands_sync_creds::install_credentials_core;
@@ -37,6 +37,7 @@ pub(crate) use crate::proto_sync_helpers::{
 };
 use crate::proto_sync_status::encode_sync_status_proto;
 use crate::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
+use crate::sync_group_names::handle_want_group_names;
 
 impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, H> {
     type Error = EngineProtoError;
@@ -177,6 +178,13 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         let status = Some(encode_sync_status_proto(rt, &[], None));
         self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
         Ok(SyncRequestAttachmentSyncResponse { status })
+    }
+
+    fn sync_want_group_names(
+        &mut self,
+        request: SyncWantGroupNamesRequest,
+    ) -> Result<SyncWantGroupNamesResponse, Self::Error> {
+        handle_want_group_names(self, &request)
     }
 
     fn sync_pull_document_page(

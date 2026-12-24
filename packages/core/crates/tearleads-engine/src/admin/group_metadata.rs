@@ -384,15 +384,25 @@ where
     encrypt_group_metadata(crypto, rng, &key, group_id, name)
 }
 
+/// Why the name in a verified group policy did not open.
+#[derive(Debug)]
+pub enum GroupNameFailure {
+    /// The policy and the key are here, and hold no name for this group. Trying again
+    /// with the same policy changes nothing.
+    Unreadable(SyncError),
+    /// The key is not here, or could not be asked for.
+    Missing(SyncError),
+}
+
 /// The name in a verified group policy. A custom group's is sealed under one of
-/// the keys that `open_container` returns; a built-in group needs none, and is
-/// accepted only when `expected_role` matches the verified role from the
-/// organization's policy.
+/// the keys that `open_container` returns for the container it is given; a built-in
+/// group needs none, and is accepted only when `expected_role` matches the verified
+/// role from the organization's policy.
 ///
 /// # Errors
-/// Returns [`SyncError::ContainerKekTargetUnreachable`] if `open_container` has
-/// not the key that it is sealed under, and another [`SyncError`] if the payload was
-/// sealed for another organization or group, disagrees with `expected_role`, or
+/// Returns [`GroupNameFailure::Missing`] if `open_container` fails or has not the key
+/// that the name is sealed under, and [`GroupNameFailure::Unreadable`] if the payload
+/// was sealed for another organization or group, disagrees with `expected_role`, or
 /// holds no valid name.
 pub fn open_group_name<C, K>(
     crypto: &C,
@@ -400,34 +410,33 @@ pub fn open_group_name<C, K>(
     organization_id: &str,
     expected_role: GroupRole,
     open_container: K,
-) -> Result<String, SyncError>
+) -> Result<String, GroupNameFailure>
 where
     C: BulkCryptoPort + ?Sized,
-    K: FnOnce() -> Result<StringMap<Zeroizing<[u8; 32]>>, SyncError>,
+    K: FnOnce(&str) -> Result<StringMap<Zeroizing<[u8; 32]>>, SyncError>,
 {
-    let snapshot = parse_snapshot_from_summary(summary)?;
-    let payload = decode_payload(&snapshot.payload_ciphertext)?;
+    use GroupNameFailure::{Missing, Unreadable};
+    let snapshot = parse_snapshot_from_summary(summary).map_err(Unreadable)?;
+    let payload = decode_payload(&snapshot.payload_ciphertext).map_err(Unreadable)?;
     let group_id = &snapshot.head.principal_id;
-    let sealed = match (
-        expected_role,
-        read_group_metadata(&payload, organization_id, group_id)?,
-    ) {
+    let metadata = read_group_metadata(&payload, organization_id, group_id).map_err(Unreadable)?;
+    let sealed = match (expected_role, metadata) {
         (expected, GroupMetadata::Builtin(claimed, name)) if expected == claimed => {
             return Ok(name.to_owned());
         }
         (GroupRole::Custom, GroupMetadata::Sealed(sealed)) => sealed,
-        _ => return Err(scope_mismatch()),
+        _ => return Err(Unreadable(scope_mismatch())),
     };
-    let keks = open_container()?;
+    let keks = open_container(sealed.container_id).map_err(Missing)?;
     let key = GroupMetadataKey {
         organization_id,
         container_id: sealed.container_id,
         container_key_epoch_id: sealed.container_key_epoch_id,
         key_material: keks.get(sealed.container_key_epoch_id).ok_or_else(|| {
-            SyncError::ContainerKekTargetUnreachable {
+            Missing(SyncError::ContainerKekTargetUnreachable {
                 container_id: sealed.container_id.to_owned(),
-            }
+            })
         })?,
     };
-    open_sealed_name(crypto, &key, group_id, &sealed)
+    open_sealed_name(crypto, &key, group_id, &sealed).map_err(Unreadable)
 }

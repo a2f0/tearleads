@@ -276,6 +276,7 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     // repos/key_looks.rs (1)
     "organization_key_looks",
     // repos/leave_request_checks.rs (1)
+    "organization_group_names",
     "organization_leave_request_checks",
     // repos/org_anchors.rs (2)
     "organization_founders",

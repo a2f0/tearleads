@@ -256,6 +256,7 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         id: 38,
         method: "listDocumentFinalVoidUpdateIds",
       },
+      { id: 39, method: "syncWantGroupNames", organizationId: "org-1" },
     ];
     for (const sample of valid) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
@@ -271,6 +272,7 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "setIdentityAccountBinding",
       },
       { id: 103, method: "dismissLocalSyncNotice", noticeId: "" },
+      { id: 123, method: "syncWantGroupNames", organizationId: "" },
       {
         id: 121,
         input: {

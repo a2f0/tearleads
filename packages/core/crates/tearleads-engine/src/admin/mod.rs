@@ -9,6 +9,10 @@ mod group_commit_containers;
 mod group_commit_directory;
 mod group_commit_enrolment;
 pub mod group_metadata;
+/// When a group name that was not read is asked for again.
+pub mod group_name_schedule;
+/// The names of custom groups, read out of their signed policies.
+pub mod group_names;
 /// Authenticated JSON HTTP client with `GET`/`POST`/`PUT`/`DELETE` body support,
 /// Bearer auth, API version tracking, and `202` principal-history preparation retry.
 pub mod http;

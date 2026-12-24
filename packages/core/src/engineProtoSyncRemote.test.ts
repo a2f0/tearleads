@@ -186,6 +186,7 @@ function runSyncAndRemoteWorkflows(
   expect(
     engine.syncRequestAttachmentSync("doc-sr", "srv-doc-sr").lifecycle,
   ).toBe("active");
+  expect(engine.syncWantGroupNames("org-sr").lifecycle).toBe("active");
   expect(engine.syncStatus().credentialsInstalled).toBe(true);
   expect(engine.syncStep().lifecycle).toBe("active");
   expect(
