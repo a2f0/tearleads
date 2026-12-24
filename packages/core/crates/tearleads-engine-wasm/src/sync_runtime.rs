@@ -29,6 +29,9 @@ use crate::sync_state::{
     WasmSyncDriverState, transition_root_listing_refresh,
 };
 
+#[path = "sync_after_restore.rs"]
+mod after_restore;
+
 /// Explicit per-intent completion-time backoff state for recoverable
 /// `container.create` adoption read refusals and for refused moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

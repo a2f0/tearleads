@@ -151,7 +151,6 @@ mod sql_codec;
 #[cfg(test)]
 mod sql_codec_host;
 mod step_http_port;
-mod sync_after_restore;
 mod sync_background;
 mod sync_cancelled_workflows;
 mod sync_doc_lane;
