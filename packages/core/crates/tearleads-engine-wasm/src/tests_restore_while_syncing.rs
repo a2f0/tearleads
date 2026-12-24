@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_proto::engine::v1::{
     ExportBackupRequest, ExportBackupResponse, RestoreBackupRequest, RestoreBackupResponse,
 };
@@ -75,6 +76,18 @@ fn listed() -> Value {
     }] })
 }
 
+/// The request that sync sends next: with `step`, or with the step after it.
+fn next_request(app: &mut ProtoHarness, step: Value) -> (u64, String) {
+    let idle = step["pendingHttpRequestId"].is_null();
+    let step = if idle {
+        call_ok(&app.host, &mut app.state, "syncStep", &json!({}))
+    } else {
+        step
+    };
+    let (id, _, url, _) = first_http(&step);
+    (id, url)
+}
+
 /// Up to where this device has read the folders.
 fn mark(app: &ProtoHarness) -> Option<String> {
     let mut storage = HostStoragePort::new(&app.host);
@@ -92,12 +105,20 @@ fn a_listing_from_before_a_restore_leaves_no_mark() {
     assert!(url.ends_with(LISTING), "{url}");
     restore_own_backup(&mut app);
 
-    let _ = deliver_json(&app.host, &mut app.state, before, 200, &listed());
+    let step = deliver_json(&app.host, &mut app.state, before, 200, &listed());
     assert_eq!(mark(&app), None);
-    let (again, url, _) = step_until_parent_lanes_request(&app.host, &mut app.state);
+    let (members, url) = next_request(&mut app, step);
+    assert!(url.ends_with(MEMBERSHIPS), "{url}");
+    let nobody = json!({ "memberships": [], "revision": "rev-0" });
+    let step = deliver_json(&app.host, &mut app.state, members, 200, &nobody);
+    let (again, url) = next_request(&mut app, step);
     assert!(url.ends_with(LISTING), "{url}");
     let _ = deliver_json(&app.host, &mut app.state, again, 200, &listed());
     assert_eq!(mark(&app).as_deref(), Some(READ_TO));
+}
+
+fn held_folder_states(app: &mut ProtoHarness) -> &mut HeldProjectionCitations {
+    app.state.sync.as_mut().unwrap().engine.held_citations_mut()
 }
 
 /// Nothing was on its way, and the device had read everything.
@@ -108,9 +129,13 @@ fn the_engine_lists_everything_again_after_a_restore() {
     let (id, ..) = step_until_parent_lanes_request(&app.host, &mut app.state);
     let _ = deliver_json(&app.host, &mut app.state, id, 200, &listed());
     assert_eq!(mark(&app).as_deref(), Some(READ_TO));
+    let state_of_a_folder = json!({ "manifestHash": "a".repeat(64) });
+    held_folder_states(&mut app).insert_served_bundle(state_of_a_folder);
+    assert_eq!(held_folder_states(&mut app).bundles.len(), 1);
     restore_own_backup(&mut app);
 
     assert_eq!(mark(&app), None);
+    assert!(held_folder_states(&mut app).bundles.is_empty());
     let (_, url, _) = step_until_parent_lanes_request(&app.host, &mut app.state);
     assert!(url.ends_with(LISTING), "{url}");
 }
@@ -121,7 +146,7 @@ fn the_engine_lists_everything_again_after_a_restore() {
 fn a_restore_brings_the_pauses_of_the_file() {
     for in_file in [true, false] {
         let mut app = signed_in();
-        let _ = step_until_parent_lanes_request(&app.host, &mut app.state);
+        let _ = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
         pause(&mut app, in_file);
         let archive = export(&mut app);
         pause(&mut app, !in_file);
@@ -139,7 +164,6 @@ fn a_restore_brings_the_pauses_of_the_file() {
 /// Whoever waits for the answer hears that it will not come.
 #[test]
 fn a_workflow_from_before_a_restore_ends_without_its_answer() {
-    let mut app = signed_in();
     let read = json!({
         "operation": "syncReadModel",
         "organizationId": ORG_ID,
@@ -155,6 +179,7 @@ fn a_workflow_from_before_a_restore_ends_without_its_answer() {
         // The server may have made the change.
         (change, "replay_diverged_outcome_unknown"),
     ] {
+        let mut app = signed_in();
         let sent = call_ok(&app.host, &mut app.state, "remoteOrgWorkflow", &asked);
         let (id, ..) = first_http(&sent);
         restore_own_backup(&mut app);
