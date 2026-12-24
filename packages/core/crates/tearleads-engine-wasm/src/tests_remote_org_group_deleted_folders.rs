@@ -302,7 +302,6 @@ impl SharedFolder {
         }
         let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
         assert_eq!(outcome, "committed", "{done}");
-        self.follow(body);
         body.clone()
     }
 
