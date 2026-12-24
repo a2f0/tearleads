@@ -257,9 +257,10 @@ restate the table locally with `unsafe_code = "deny"`:
     `tearleads-native` (`buildNative.sh`) and `tearleads-bench`
     (`bun run perf:rust-native`) for throughput.
   - `test`: compiles dependencies and `tearleads-core` at `opt-level = 3`,
-    because tests spend most of their time in cryptography and SQLite. Debug
-    assertions and overflow checks stay on, and the other workspace crates stay
-    unoptimized, because CI compiles them again on every run.
+    because tests spend most of their time in cryptography. Debug assertions
+    and overflow checks stay on, and the other workspace crates stay
+    unoptimized, because CI compiles them again on every run. SQLite itself is
+    always built at level 2 by `tearleads-sqlite/build.rs`.
   - `profiling` (`inherits = "release-native"`, `debug = true`,
     `strip = false`): symbolicated native CPU sampling via
     `bun run --cwd packages/core profile:rust -- --filter <op> --duration-ms 5000`
