@@ -1,4 +1,4 @@
-import openapiTS, { astToString } from "openapi-typescript";
+import openapiTS, { astToString } from "@tearleads/openapi-types";
 import { renderOpenApi } from "../src/operation/openApi";
 
 interface GeneratedArtifact {

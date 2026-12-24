@@ -5,12 +5,14 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::PortError;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::admin::policy_mutations::compute_authored_policy_head;
+use tearleads_engine::sync::SyncError;
 
-use crate::commands_answered_workflow::{attempts_for, may_start_over};
+use crate::commands_answered_workflow::{AnsweredFailure, attempts_for, may_start_over};
 use crate::host_bridge::HostStoragePort;
 use crate::remote_tape::RecordedHttpStep;
 use crate::test_host::NativeCallbackHost;
@@ -241,6 +243,23 @@ fn a_workflow_that_changed_the_server_never_starts_over() {
     assert!(may_start_over(&[]));
     assert!(may_start_over(&[answer(false), answer(false)]));
     assert!(!may_start_over(&[answer(false), answer(true)]));
+}
+
+/// Whatever the run wrote is taken back, so its incident is written after that.
+#[test]
+fn a_false_group_outlives_the_run_that_found_it() {
+    let false_group = || {
+        SyncError::Repo(RepoError::FalseGroupPolicy {
+            organization_id: ORG_ID.to_owned(),
+            group_id: MEMBER_GRP.to_owned(),
+        })
+    };
+    let kept = AnsweredFailure::of(false_group(), false);
+    assert!(matches!(kept, Some(AnsweredFailure::Incident(_))));
+    // Another operation explains the refusal, and the run starts over.
+    let overtaken = AnsweredFailure::of(false_group(), true);
+    assert!(matches!(overtaken, Some(AnsweredFailure::Overtaken)));
+    assert!(AnsweredFailure::of(SyncError::protocol("not what was asked for"), false).is_none());
 }
 
 #[test]

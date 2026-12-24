@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
+import { ciScopes } from "../ciPolicy";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 
@@ -60,13 +61,70 @@ test("the parts of the core workflow together test every crate", async () => {
     "lint:native-abi:fresh",
     "test:rust:engine",
     "test:rust:others",
-    "build",
-    "test:ts",
     "check:oss-billing engine-tests",
     "check:oss-billing other-tests",
     "check:oss-billing artifacts",
   ]) {
     expect(commands).toContain(`bun run --cwd packages/core ${script}`);
   }
-  expect(commands).toContain("bun run test:rust-live-api");
+});
+
+/** The core is built once, by core-wasm. */
+test("one job tests the bindings and the live API on the core that CI built", async () => {
+  const read = async (name: string) =>
+    Bun.YAML.parse(
+      await Bun.file(`${repoRoot}/.github/workflows/${name}`).text(),
+    ) as {
+      jobs: Record<
+        string,
+        {
+          needs?: string | string[];
+          steps?: { run?: string; uses?: string }[];
+          with?: { core_wasm_artifact?: string };
+        }
+      >;
+    };
+  const { "core-bindings": caller } = (await read("ci.yml")).jobs;
+  expect(caller?.needs).toContain("core-wasm");
+  expect(caller?.with?.core_wasm_artifact).toBe("tearleads-core-wasm");
+  const { test: job } = (await read("core-bindings.yml")).jobs;
+  const steps = (job?.steps ?? []).map(({ run, uses }) => run ?? uses);
+  const restored = steps.indexOf("./.github/actions/use-core-wasm");
+  expect(restored).toBeGreaterThan(-1);
+  for (const command of [
+    "bun run --cwd packages/core test:ts",
+    "bun run test:rust-live-api",
+  ]) {
+    expect(steps.indexOf(command), command).toBeGreaterThan(restored);
+  }
+  const { build } = (await read("core-wasm.yml")).jobs;
+  expect(build?.steps?.map(({ run }) => run)).toContain(
+    "bunx --no-install turbo run build --filter=@tearleads/core",
+  );
+});
+
+/** Some files outside packages/core are read by its Rust code. */
+test("a change to a file that a Rust crate reads runs the core's jobs", async () => {
+  const crates = `${repoRoot}/packages/core/crates`;
+  const outside = new Set<string>();
+  for (const path of new Bun.Glob("**/*.rs").scanSync(crates)) {
+    const source = await Bun.file(`${crates}/${path}`).text();
+    for (const [, up = "", file = ""] of source.matchAll(
+      /"((?:\.\.\/)+)([\w./-]+)"/g,
+    )) {
+      // `include_str!` starts at the source file, and a joined path at the crate.
+      const [crate = ""] = path.split("/");
+      for (const from of [dirname(path), crate]) {
+        const found = resolve(crates, from, up, file);
+        if (found.startsWith(`${repoRoot}/packages/core/`)) continue;
+        if (await Bun.file(found).exists()) {
+          outside.add(relative(repoRoot, found));
+        }
+      }
+    }
+  }
+  expect(outside.size).toBeGreaterThan(0);
+  for (const path of outside) {
+    expect(ciScopes([path]).core, path).toBe(true);
+  }
 });

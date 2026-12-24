@@ -8,6 +8,7 @@
     "*.config.ts",
     "*.config.mts",
     "scripts/**/*.ts",
+    "scripts/**/*.mts",
     "terraform/scripts/**/*.ts"
   ]
 }

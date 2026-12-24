@@ -19,6 +19,7 @@
     { "path": "packages/encoding" },
     { "path": "packages/loro" },
     { "path": "packages/metrics" },
+    { "path": "packages/openapi-types" },
     { "path": "packages/performance" },
     { "path": "packages/sqlite-worker" },
     { "path": "packages/sqlite-instance" },

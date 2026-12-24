@@ -6,7 +6,9 @@ import {
 import {
   enqueueClientWorkflow,
   runEngineRemoteAuthWorkflow,
+  runEngineSyncPullDocumentPage,
 } from "./engineRemoteWorkflow";
+import { WorkflowNotStartedError } from "./engineRemoteWorkflowError";
 import { fakeWorkflowEngine } from "./engineWorkflowFake.testFixtures";
 
 const BUSY = new Error(
@@ -321,6 +323,19 @@ test("an attempt never begins for a caller that already gave up", async () => {
   );
   await expect(attempt).rejects.toThrow("aborted");
   expect(began).toBe(false);
+});
+
+test("a read that may not start any more never reaches the engine", async () => {
+  const engine = syncingEngine();
+  const read = runEngineSyncPullDocumentPage(
+    engine.client,
+    { documentId: "doc-1" } as Parameters<
+      typeof runEngineSyncPullDocumentPage
+    >[1],
+    { mayStart: () => false },
+  );
+  await expect(read).rejects.toBeInstanceOf(WorkflowNotStartedError);
+  expect(engine.dispatched).toEqual([]);
 });
 
 test("giving up leaves running interrupting work protected from a sign-out", async () => {

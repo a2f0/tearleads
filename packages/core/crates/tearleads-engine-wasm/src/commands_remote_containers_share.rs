@@ -35,7 +35,7 @@ impl ContainerMutationSpec {
     /// answer to a share then brings what is new since. A sync may read on in the meantime,
     /// and the workflow has to ask for the same each time that it is replayed.
     pub(crate) fn keep_read_model_cursor<S: StoragePort + ?Sized>(&mut self, storage: &mut S) {
-        let (organization_id, user_id) = self.author.names();
+        let (organization_id, user_id) = self.author.identity();
         let applied = load_applied_org_read_model_cursor(storage, organization_id, user_id);
         if let ContainerMutationOp::ShareWithPerson {
             read_model_cursor, ..

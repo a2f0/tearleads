@@ -14,7 +14,7 @@ use super::device_chain::{
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::verified_read::{
-    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, as_contradiction,
+    MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction,
     take_read_response,
 };
 
@@ -131,6 +131,37 @@ pub(super) enum ChainSyncProgress {
     Synced(Box<SyncedUserDeviceChain>),
 }
 
+/// Refuses that the server shows no chain although this device has verified one. The server
+/// never drops a chain, so it withholds it.
+fn refuse_no_chain(prep: &PreparedDeviceChainSync) -> Result<(), SyncError> {
+    let Some(verified) = &prep.stored_cp else {
+        return Ok(());
+    };
+    let UserDeviceChainCheckpoint {
+        identity_trust_domain: origin,
+        user_id,
+        ..
+    } = verified;
+    Err(as_certain_contradiction(SyncError::Repo(
+        RepoError::RollbackDetected {
+            scope: format!("user_device_chain:{origin}/{user_id}"),
+            stored_version: verified.version,
+            candidate_version: 0,
+        },
+    )))
+}
+
+/// [`refuse_no_chain`] for pages that were read from the start of the chain.
+pub(super) fn refuse_withheld_chain(
+    prep: &PreparedDeviceChainSync,
+    pages: &FetchedDeviceChainPages,
+) -> Result<(), SyncError> {
+    if prep.start_version == 0 && pages.links.is_empty() {
+        refuse_no_chain(prep)?;
+    }
+    Ok(())
+}
+
 impl DeviceChainSyncStep {
     /// Runs one step for background sync, which other operations may overlap.
     pub(super) fn step_with_deps<P: StepPorts>(
@@ -143,7 +174,8 @@ impl DeviceChainSyncStep {
             && let Some((prep, pager)) = &self.pages
             && pager.is_at_first_page()
         {
-            return self.without_chain(prep, deps.env.api_origin);
+            refuse_no_chain(prep)?;
+            return Ok(ChainSyncProgress::NoChain);
         }
         let (prep, pages) = match self.fetch(deps.storage, deps.env.api_origin, incoming)? {
             VerifiedReadProgress::Get(path) => {
@@ -155,7 +187,8 @@ impl DeviceChainSyncStep {
             VerifiedReadProgress::Done(fetched) => fetched,
         };
         if pages.links.is_empty() && self.target.starting_chain.is_none() {
-            return self.without_chain(&prep, deps.env.api_origin);
+            refuse_no_chain(&prep)?;
+            return Ok(ChainSyncProgress::NoChain);
         }
         let verified = self.verify(
             deps.storage,
@@ -164,33 +197,11 @@ impl DeviceChainSyncStep {
             prep,
             pages,
         );
-        let synced = verified.map_err(|err| match err {
-            // Another operation can be the reason for an older answer, and never for this.
-            SyncError::Repo(RepoError::EquivocationDetected { .. }) => as_contradiction(err),
-            other => other,
-        })?;
+        let synced = verified.map_err(as_certain_contradiction)?;
         deps.exec.note_trust_commit();
         deps.exec
             .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?;
         Ok(ChainSyncProgress::Synced(Box::new(synced)))
-    }
-
-    /// The server has no chain for the user. It never drops one, so it withholds
-    /// a chain that this device has verified before.
-    fn without_chain(
-        &self,
-        prep: &PreparedDeviceChainSync,
-        api_origin: &str,
-    ) -> Result<ChainSyncProgress, SyncError> {
-        match &prep.stored_cp {
-            None => Ok(ChainSyncProgress::NoChain),
-            Some(verified) => Err(RepoError::RollbackDetected {
-                scope: format!("user_device_chain:{api_origin}/{}", self.target.user_id),
-                stored_version: verified.version,
-                candidate_version: 0,
-            }
-            .into()),
-        }
     }
 
     /// Reads the pages, again if the checkpoint they must extend moved meanwhile.

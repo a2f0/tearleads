@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import dependencyCruiserConfig from "../../dependency-cruiser.config";
+import { requireNode } from "./dependencyCruise";
 import { workspaceRegistry } from "./workspaceRegistry";
 
 const cruiserBin = resolve(
@@ -85,9 +86,10 @@ test("runtime dependency policy covers every lane and preserves test/type import
         );
       }
     }
+    const node = await requireNode();
     const result = Bun.spawnSync(
       [
-        process.execPath,
+        node,
         cruiserBin,
         "--config",
         "rules.json",

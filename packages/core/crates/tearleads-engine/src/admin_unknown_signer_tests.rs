@@ -21,6 +21,7 @@ use crate::admin_roster_vouching_unknown_signer_tests::{
     build_group_chain, mock_org_http, rotate_group,
 };
 use crate::sync::SyncError;
+use crate::sync::held_people_fixtures::has_seen_other_devices;
 use crate::sync::http::SessionContext;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -268,6 +269,30 @@ fn device_signed_unpinned_admin_opens_and_rejects_invented_identity() {
     let shown = device.opens_admins(&mut honest, alice).unwrap();
     assert!(shown.iter().any(|id| id == MALLORY), "{shown:?}");
     assert_eq!(device.stored_key(EVE), Some(key_of(eve)));
+}
+
+/// This device knows Eve, and has seen other devices of hers than the server shows. The error
+/// names her, and not a signer that nobody knows.
+#[test]
+fn a_second_history_of_a_known_signers_devices_is_the_servers_fault() {
+    let people = People::new(&mut TestRng(75));
+    let mut device = Device::of(&people.alice);
+    let eve = people.eve.pin(IdentityPinProvenance::Link);
+    let _ = upsert_trusted_user_identity_pin(&mut device.storage, &eve).unwrap();
+    let mut served = people.served_with_signer(ADMIN_GRP, &people.eve, true);
+    has_seen_other_devices(&mut device.storage, EVE);
+
+    let refused = device.opens_admins(&mut served, &people.alice);
+    let Err(SyncError::Keying(KeyingRefusal { kind, message })) = refused else {
+        panic!("{refused:?}");
+    };
+    let forked = KeyingRefusalKind::Verification(KeyingVerificationCode::Equivocation);
+    assert_eq!(kind, forked, "{message}");
+    assert!(
+        message.contains(&format!("devices served for user {EVE} are refused")),
+        "{message}"
+    );
+    assert_eq!(device.accepted_version(), None);
 }
 
 fn device_signer_of<'a>(user: &'a RosterUser, dev_id: &'a str) -> PrincipalSigner<'a> {

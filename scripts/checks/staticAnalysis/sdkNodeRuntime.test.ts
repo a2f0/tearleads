@@ -128,6 +128,7 @@ test("Node setup consumers share the exact existing build-runtime pin", async ()
   expect(consumers.toSorted()).toEqual([
     "ci.yml:build",
     "ci.yml:e2e",
+    "ci.yml:lint",
     "ci.yml:test",
     "client-sdk-publish.yml:publish",
     "windowing-publish.yml:publish",
@@ -146,6 +147,7 @@ test("Node pins and suite wiring invalidate Turbo and CI inputs", async () => {
     "$TURBO_ROOT$/packages/core/crates/tearleads-engine-wasm/workflow-policies.json",
   ]);
   expect(ciScopes([".nvmrc"])).toEqual({
+    bindings: true,
     core: true,
     native: true,
     proofs: true,
