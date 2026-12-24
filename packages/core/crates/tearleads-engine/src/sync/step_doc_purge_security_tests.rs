@@ -8,7 +8,7 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORIGIN};
+use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORIGIN, RosterUser};
 use crate::sync_container_query_helpers::share_container_to;
 use crate::sync_container_test_helpers::SplitMixRng;
 use crate::test_support::TestRng;
@@ -16,7 +16,7 @@ use crate::test_support::TestRng;
 use super::content_key_signer_fixture::DOC;
 use super::coordinator_types::classify_sync_error;
 use super::mutations::ContainerShareRecipient;
-use super::purge_world::{ALICE_, CAROL_, DAVE_, Person, ROOT, TRASH, World};
+use super::purge_world::{ALICE_, CAROL_, DAVE_, EVE_, Person, ROOT, TRASH, World};
 use super::purge_world_people::carol_adds_dave;
 use super::step_doc_purge_kept_tests::{Kept, deleted_in, forget, stays};
 use super::step_projection_checkpoints::record_keying_security_incident;
@@ -233,19 +233,18 @@ fn a_second_history_of_a_signers_devices_deletes_nothing_and_is_recorded_once() 
         assert!(!same_list.has_note(), "{operation}");
 
         let mut world = deleted_by_dave(is_shared_after);
-        keeps_the_note_if_devices_are_forked(&mut world, &DAVE_, operation, subject);
+        world.people.register_user(&other_list_of(&DAVE_));
+        keeps_the_note(&mut world, ("equivocation", operation), subject);
     }
 }
 
-/// The server shows another list of the devices of `person` than before.
-fn keeps_the_note_if_devices_are_forked(
-    world: &mut World,
-    person: &Person,
-    operation: &str,
-    subject: (&str, &str),
-) {
-    let other_list = person.user.with_another_list(&mut TestRng(98));
-    world.people.register_user(&other_list);
+fn other_list_of(person: &Person) -> RosterUser {
+    person.user.with_another_list(&mut TestRng(98))
+}
+
+/// The server shows false devices. The note stays, and there is one incident for it.
+fn keeps_the_note(world: &mut World, expected: (&str, &str), subject: (&str, &str)) {
+    let (_, operation) = expected;
     let refusal = world.ask_for_proof().unwrap_err();
     assert!(world.has_note(), "{operation}");
     assert_eq!(
@@ -269,7 +268,7 @@ fn keeps_the_note_if_devices_are_forked(
         panic!("{operation}: {incidents:?}");
     };
     let recorded = (incident.code.as_str(), incident.operation.as_str());
-    assert_eq!(recorded, ("equivocation", operation));
+    assert_eq!(recorded, expected);
     let about = (incident.object_kind.as_str(), incident.object_id.as_deref());
     assert_eq!(about, (subject.0, Some(subject.1)));
     assert_eq!(incident.occurrence_count, 1, "{operation}");
@@ -279,22 +278,39 @@ fn keeps_the_note_if_devices_are_forked(
 /// the other list of her devices while it reads the folder, before it can check the deletion.
 #[test]
 fn a_second_history_of_who_signed_a_groups_policy_is_recorded() {
-    let changed_by_carol = || {
+    let changed_by_carol = |is_known: bool| {
         let mut world = World::new();
-        world.trust(&CAROL_);
-        carol_adds_dave(&mut world.people);
         world.move_note(&ALICE_, TRASH);
         world.delete_note(&ALICE_);
         world.rekey(TRASH);
-        world.sync_note();
+        if is_known {
+            world.trust(&CAROL_);
+            carol_adds_dave(&mut world.people);
+            world.sync_note();
+        } else {
+            world.sync_note();
+            carol_adds_dave(&mut world.people);
+        }
         world.restart();
+        assert_eq!(world.trusts(&CAROL_), is_known);
         world
     };
-    let mut same_list = changed_by_carol();
-    same_list.ask_for_proof().unwrap();
-    assert!(!same_list.has_note());
+    let id = CAROL_.user.user_id;
+    let theirs = EVE_.user.user_id;
+    for (is_known, code) in [(true, "equivocation"), (false, "object_mismatch")] {
+        let mut same_list = changed_by_carol(is_known);
+        same_list.ask_for_proof().unwrap();
+        assert!(!same_list.has_note(), "{code}");
 
-    let mut world = changed_by_carol();
-    let carol = ("user", CAROL_.user.user_id);
-    keeps_the_note_if_devices_are_forked(&mut world, &CAROL_, "container.recipient.verify", carol);
+        let mut world = changed_by_carol(is_known);
+        if is_known {
+            world.people.register_user(&other_list_of(&CAROL_));
+        } else {
+            // Nothing to compare them with, but they are not even hers.
+            let false_list = world.people.device_states[theirs].clone();
+            let _ = world.people.device_states.insert(id.to_owned(), false_list);
+        }
+        let expected = (code, "container.recipient.verify");
+        keeps_the_note(&mut world, expected, ("user", id));
+    }
 }

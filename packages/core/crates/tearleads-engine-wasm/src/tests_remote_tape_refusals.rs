@@ -81,6 +81,7 @@ fn background_sync_records_a_false_group_and_tells_the_page() {
     let work = ReplayWorkItem::CreateLocalDocument {
         local_id: "loc-note".to_owned(),
         container_id: "ctr-notes".to_owned(),
+        frozen_seed: None,
     };
     record_intent_keying_incident(storage, "origin", &work, &false_group(), "now");
     let incidents = list_security_incidents(storage, 10).unwrap();
