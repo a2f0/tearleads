@@ -3,11 +3,15 @@ import { join } from "node:path";
 import { bucketLocationDrift } from "./softResetDrift.testUtils";
 
 function check(args: readonly string[], plan: unknown) {
+  return checkText(args, JSON.stringify(plan));
+}
+
+function checkText(args: readonly string[], text: string) {
   const child = Bun.spawnSync(
     [process.execPath, join(import.meta.dir, "checkDrift.ts"), ...args],
     {
       stderr: "pipe",
-      stdin: Buffer.from(JSON.stringify(plan)),
+      stdin: Buffer.from(text),
       stdout: "pipe",
     },
   );
@@ -49,8 +53,9 @@ test("the drift check answers as a soft reset would, without showing values", ()
   expect(check(["postgres"], location)).toEqual(refuses("postgres"));
 });
 
-test("the drift check needs a saved plan, not the state", () => {
+test("the drift check needs a saved plan, not the state or nothing", () => {
   expect(check(["postgres"], { values: {} }).exitCode).toBe(2);
+  expect(checkText(["postgres"], "").exitCode).toBe(2);
 });
 
 test("the drift check needs a stack that a soft reset covers", () => {

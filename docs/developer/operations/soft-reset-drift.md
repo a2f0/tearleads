@@ -102,7 +102,7 @@ rm -r "$plans"
 
 The plan must say "No changes" and the validator must accept. Saved plans hold
 credentials, so keep them in that private folder and remove it. Do the same for
-`storage`.
+`storage`, and repeat both for each tier that is deployed.
 
 ## A refused run still needs manual recovery
 
