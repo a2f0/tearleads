@@ -20,6 +20,7 @@ const LOCAL_READS: ReadonlySet<EngineMethod> = new Set<EngineMethod>([
   "listPendingWrites",
   "listRecoveryFolders",
   "listSecurityIncidents",
+  "loadDocumentSummary",
   "readDocument",
 ]);
 
