@@ -12,11 +12,9 @@ import type {
 } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
 import { createContentKeyTargetPolicy } from "./contentKeyTargetPolicy";
-import type { resolveCurrentDocumentKekTargets } from "./documentKekTargets";
+import type { ResolvedDocumentKekTargets } from "./documentKekTargets";
 
-export type CurrentDocumentKekTargets = Awaited<
-  ReturnType<typeof resolveCurrentDocumentKekTargets>
->;
+export type CurrentDocumentKekTargets = ResolvedDocumentKekTargets;
 
 export interface DocumentContentKeyTargetEnvelope
   extends DocumentContentKeyTarget {

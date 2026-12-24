@@ -63,6 +63,7 @@ test("General owns the actual dropdown and preserves pending saves and failures 
       })}
       logError={logError}
       onOpenGrant={() => {}}
+      online
       peerUserId="peer-user"
       primaryDocumentSettings={
         <ContainerPrimaryDocumentField

@@ -44,5 +44,9 @@ export const NOTE_DOCUMENT_LABELS = {
   previewLabel: (name: string) => `Preview of ${name}`,
   previewClose: "Close preview",
   previewNoPreview: "No preview available for this file type.",
+  previewTooLarge:
+    "This file is over the 5 MiB preview limit. You can still download it.",
+  previewWaiting: "Preview is waiting for local content.",
+  previewWaitingPdf: "PDF preview is waiting for local content.",
   previewLoading: "Loading preview...",
 } as const;

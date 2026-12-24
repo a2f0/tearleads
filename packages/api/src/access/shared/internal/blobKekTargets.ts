@@ -30,7 +30,7 @@ export class BlobKekTargetError extends Error {
   }
 }
 
-interface ResolvedBlobKekTargets {
+export interface ResolvedBlobKekTargets {
   readonly blobId: string;
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
   readonly organizationId: string;

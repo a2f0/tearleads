@@ -132,20 +132,23 @@ function ExplorerContainerInfoSharingSections(params: {
 }
 
 // Remote-only tabs say so once loading settles without an error and the
-// container still has no remote info.
-function ExplorerContainerInfoNoRemoteInfo(params: {
+// container still has no remote info, and while offline that it may be old.
+function ExplorerContainerInfoRemoteNote(params: {
   activeTab: ContainerInfoTabId;
   containerInfoError: string | null;
   hasRemoteInfo: boolean;
   isLoadingContainerInfo: boolean;
+  online: boolean;
 }) {
-  if (
-    params.activeTab === "general" ||
-    params.activeTab === "icon" ||
-    params.hasRemoteInfo ||
-    params.isLoadingContainerInfo ||
-    params.containerInfoError
-  ) {
+  if (params.activeTab === "general" || params.activeTab === "icon") {
+    return null;
+  }
+  if (params.hasRemoteInfo) {
+    return params.online ? null : (
+      <MiniAppStatus>{EXPLORER_LABELS.containerInfoOffline}</MiniAppStatus>
+    );
+  }
+  if (params.isLoadingContainerInfo || params.containerInfoError) {
     return null;
   }
   return (
@@ -175,6 +178,7 @@ function ExplorerContainerInfoTabPanel(params: {
     position?: MiniAppWindowPosition,
   ) => void;
   onShareWithPeer: () => void;
+  online: boolean;
   peerUserId: string | null;
   primaryDocumentSettings: ReactNode;
   resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
@@ -216,11 +220,12 @@ function ExplorerContainerInfoTabPanel(params: {
           updateFailureLabel={EXPLORER_LABELS.containerIconUpdateFailure}
         />
       ) : null}
-      <ExplorerContainerInfoNoRemoteInfo
+      <ExplorerContainerInfoRemoteNote
         activeTab={params.activeTab}
         containerInfoError={params.containerInfoError}
         hasRemoteInfo={remoteInfo !== null}
         isLoadingContainerInfo={params.isLoadingContainerInfo}
+        online={params.online}
       />
       {params.activeTab === "sharing" && remoteInfo ? (
         <ExplorerContainerInfoSharingSections
@@ -309,6 +314,7 @@ export function ExplorerContainerInfoPanel(
             isSubmitting={isSubmitting}
             onOpenGrant={params.onOpenGrant}
             onShareWithPeer={handleShareWithPeer}
+            online={params.online}
             peerUserId={params.peerUserId}
             primaryDocumentSettings={params.primaryDocumentSettings}
             resolveUserLabel={params.resolveUserLabel}

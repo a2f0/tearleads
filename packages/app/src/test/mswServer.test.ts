@@ -58,7 +58,6 @@ async function registerIdentity(
   const tearleads = createEngineRuntimeShell({
     apiBaseUrl,
     blobStore: createMemoryBlobStore(),
-    identityProvisioning: "manual",
   });
   try {
     await tearleads.identity.setKeyPairs({

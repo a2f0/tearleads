@@ -82,6 +82,14 @@
   object-fit: contain;
 }
 
+/* A long text scrolls inside the frame, which keeps the metadata in reach. */
+.file-document-text-preview {
+  flex: 1;
+  align-self: stretch;
+  padding: var(--space-md);
+  overflow: auto;
+}
+
 /* Image previews open the shared zoomable viewer. Keep the button visually
    identical to the plain image while retaining the browser focus ring. */
 .file-document-preview-open {

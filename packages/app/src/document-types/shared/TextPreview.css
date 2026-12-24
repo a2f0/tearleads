@@ -1,0 +1,15 @@
+.text-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.text-preview-content {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--tearleads-font-family);
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+}

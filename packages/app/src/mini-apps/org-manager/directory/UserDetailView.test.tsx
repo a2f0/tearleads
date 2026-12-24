@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import {
-  createEngineRuntimeShell,
-  type OrganizationUserDetail,
-} from "@tearleads/client-sdk";
+import { createEngineRuntimeShell } from "@tearleads/client-sdk";
 import {
   useWindowTitleBarActions,
   WindowMenuProvider,
@@ -17,6 +14,7 @@ import {
 import type { PropsWithChildren } from "react";
 import { installProfileEditorHost } from "../../../../test/helpers/org-manager/profileEditorHarness";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
+import type { NamedUserDetail } from "../grants/namedGrants";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { UserDetailView } from "./UserDetailView";
 
@@ -37,7 +35,7 @@ afterEach(() => {
   closeSdkHost();
 });
 
-const rosterUser: OrganizationUserDetail["user"] = {
+const rosterUser: NamedUserDetail["user"] = {
   createdAt: "2026-05-20T12:00:00.000Z",
   disabledAt: "2026-05-24T12:00:00.000Z",
   disabledByUserId: "550e8400-e29b-41d4-a716-446655440002",
@@ -54,7 +52,7 @@ const rosterUser: OrganizationUserDetail["user"] = {
   userId: "550e8400-e29b-41d4-a716-446655440000",
 };
 
-const detail: OrganizationUserDetail = {
+const detail: NamedUserDetail = {
   grants: {
     directGrants: [],
     groupGrants: [],
@@ -283,7 +281,7 @@ test("a roster edit request opens the profile tab", async () => {
 });
 
 test("an administrator requires two-factor of an active member", () => {
-  const activeDetail: OrganizationUserDetail = {
+  const activeDetail: NamedUserDetail = {
     ...detail,
     user: {
       ...detail.user,
@@ -333,7 +331,7 @@ test("refreshing detail DTO does not re-register the profile edit toolbar action
     return null;
   }
 
-  const renderWithDetail = (nextDetail: OrganizationUserDetail) => (
+  const renderWithDetail = (nextDetail: NamedUserDetail) => (
     <WindowMenuProvider>
       <ActionsObserver />
       <UserDetailView

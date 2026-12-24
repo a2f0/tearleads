@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import type { OrganizationContainerGrant } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { GrantsView } from "./GrantsView";
+import type { NamedGrant } from "./namedGrants";
 
 afterEach(() => cleanup());
 
-const grant: OrganizationContainerGrant = {
+const grant: NamedGrant = {
   accessLevel: "read",
   containerDisplayName: "Root",
   containerId: "container-1",
@@ -19,6 +19,7 @@ const grant: OrganizationContainerGrant = {
   metadataAccessStateHash: "access-state-hash",
   metadataDocumentId: null,
   parentId: null,
+  personName: null,
   signingKeyFingerprint: null,
   subjectId: "group-1",
   subjectType: "group",
@@ -26,25 +27,34 @@ const grant: OrganizationContainerGrant = {
   userId: null,
 };
 
-test("org manager grant detail links group grants to their group", () => {
-  const openedGroupIds: string[] = [];
-  const view = render(
+function renderGrantDetail(
+  selected: NamedGrant,
+  openGroupRoute: (groupId: string) => void = () => undefined,
+) {
+  return render(
     <GrantsView
       canRevokeGrants
       memberGroupId={null}
-      grants={{ grants: [grant], organizationId: "org-1" }}
+      grants={{ grants: [selected], organizationId: "org-1" }}
       pending={false}
       mutating={false}
       openGrantRoute={() => undefined}
-      openGroupRoute={(groupId) => openedGroupIds.push(groupId)}
+      openGroupRoute={openGroupRoute}
       revokeGrant={() => undefined}
-      selectedGrant={grant}
+      selectedGrant={selected}
       selectedGrantRef={{
-        containerId: grant.containerId,
-        subjectId: grant.subjectId,
-        subjectType: grant.subjectType,
+        containerId: selected.containerId,
+        subjectId: selected.subjectId,
+        subjectType: selected.subjectType,
       }}
     />,
+  );
+}
+
+test("org manager grant detail links group grants to their group", () => {
+  const openedGroupIds: string[] = [];
+  const view = renderGrantDetail(grant, (groupId) =>
+    openedGroupIds.push(groupId),
   );
 
   expect(view.getAllByText(ORG_MANAGER_LABELS.grantDetail).length).toBe(2);
@@ -60,7 +70,7 @@ test("org manager grant detail links group grants to their group", () => {
 
 test("org manager grant detail shows signing keys for user grants", () => {
   const signingKeyFingerprint = "user-signing-key-fingerprint";
-  const userGrant: OrganizationContainerGrant = {
+  const userGrant: NamedGrant = {
     ...grant,
     groupId: null,
     groupName: null,
@@ -69,25 +79,25 @@ test("org manager grant detail shows signing keys for user grants", () => {
     subjectType: "user",
     userId: "user-1",
   };
-  const view = render(
-    <GrantsView
-      canRevokeGrants
-      memberGroupId={null}
-      grants={{ grants: [userGrant], organizationId: "org-1" }}
-      pending={false}
-      mutating={false}
-      openGrantRoute={() => undefined}
-      openGroupRoute={() => undefined}
-      revokeGrant={() => undefined}
-      selectedGrant={userGrant}
-      selectedGrantRef={{
-        containerId: userGrant.containerId,
-        subjectId: userGrant.subjectId,
-        subjectType: userGrant.subjectType,
-      }}
-    />,
-  );
+  const view = renderGrantDetail(userGrant);
 
   expect(view.getByText(ORG_MANAGER_LABELS.signingKey)).toBeTruthy();
   expect(view.getByText(signingKeyFingerprint)).toBeTruthy();
+});
+
+test("a grant names its person, and says which times are the folder's", () => {
+  const person: NamedGrant = {
+    ...grant,
+    groupId: null,
+    groupName: null,
+    personName: "Ada Lovelace",
+    subjectId: "user-1",
+    subjectType: "user",
+    userId: "user-1",
+  };
+  const view = renderGrantDetail(person);
+  expect(view.getByText("Ada Lovelace")).toBeTruthy();
+  expect(view.getByText("Ada Lovelace / Root")).toBeTruthy();
+  expect(view.getByText(ORG_MANAGER_LABELS.folderCreated)).toBeTruthy();
+  expect(view.queryByText(ORG_MANAGER_LABELS.created)).toBeNull();
 });

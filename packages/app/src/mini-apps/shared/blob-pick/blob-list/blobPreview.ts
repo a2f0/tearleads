@@ -1,17 +1,16 @@
 import {
   isAutomaticBlobPreviewAllowed,
   isImageDocumentAttachmentBlob,
-  isPdfMimeType,
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getFilePreviewKind } from "../../../../document-types/shared/filePreviewKind";
+import { decodeTextPreview } from "../../../../document-types/shared/TextPreview";
 import {
   type CachedThumbnailUrl,
   useCachedThumbnailUrl,
 } from "../../../../providers/sdk/thumbnails/useCachedThumbnailUrl";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
-
-const BLOB_TEXT_PREVIEW_LIMIT = 64 * 1024;
 
 // The detail screen's read of a blob's bytes: a text preview for text-ish MIME
 // types, the bytes themselves for a PDF (the inline PDF viewer renders from
@@ -31,32 +30,6 @@ export type BlobPreviewState =
       truncated: boolean;
       url: string | null;
     };
-
-function isTextMimeType(mimeType: string | null): boolean {
-  return (
-    mimeType?.startsWith("text/") === true ||
-    mimeType === "application/json" ||
-    mimeType === "application/xml" ||
-    mimeType === "application/javascript" ||
-    mimeType === "image/svg+xml"
-  );
-}
-
-function decodePreviewText(bytes: Uint8Array<ArrayBuffer>): {
-  text: string;
-  truncated: boolean;
-} {
-  const truncated = bytes.byteLength > BLOB_TEXT_PREVIEW_LIMIT;
-  // subarray returns a view rather than copying; we only read it to decode.
-  const previewBytes = truncated
-    ? bytes.subarray(0, BLOB_TEXT_PREVIEW_LIMIT)
-    : bytes;
-
-  return {
-    text: new TextDecoder().decode(previewBytes),
-    truncated,
-  };
-}
 
 const IDLE_BLOB_PREVIEW: BlobPreviewState = {
   status: "idle",
@@ -108,19 +81,18 @@ async function readBlobPreview(input: {
     };
   }
 
+  const kind = getFilePreviewKind(input.mimeType);
   const mimeType = input.mimeType ?? "application/octet-stream";
   const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
 
   try {
-    const textPreview = isTextMimeType(input.mimeType)
-      ? decodePreviewText(bytes)
-      : null;
+    const textPreview = kind === "text" ? decodeTextPreview(bytes) : null;
 
     return {
       objectUrl,
       state: {
         byteLength: bytes.byteLength,
-        pdfBytes: isPdfMimeType(input.mimeType) ? bytes : null,
+        pdfBytes: kind === "pdf" ? bytes : null,
         status: "ready",
         text: textPreview?.text ?? null,
         truncated: textPreview?.truncated ?? false,

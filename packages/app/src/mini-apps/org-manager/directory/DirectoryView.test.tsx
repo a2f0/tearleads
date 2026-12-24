@@ -4,7 +4,6 @@ import {
   createEngineRuntimeShell,
   type OrganizationDirectory,
   type OrganizationDirectoryUser,
-  type OrganizationUserDetail,
 } from "@tearleads/client-sdk";
 import {
   useWindowTitleBarActions,
@@ -20,6 +19,7 @@ import {
 import type { ContextType, PropsWithChildren } from "react";
 import { installProfileEditorRuntime } from "../../../../test/helpers/org-manager/profileEditorHarness";
 import { OrgManagerContext } from "../../../stores/org-manager/OrgManagerProvider";
+import type { NamedUserDetail } from "../grants/namedGrants";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { DirectoryView } from "./DirectoryView";
 
@@ -73,7 +73,7 @@ const directory: OrganizationDirectory = {
   users: [rosterUser],
 };
 
-const detail: OrganizationUserDetail = {
+const detail: NamedUserDetail = {
   grants: {
     directGrants: [],
     groupGrants: [],

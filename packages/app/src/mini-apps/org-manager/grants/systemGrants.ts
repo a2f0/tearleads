@@ -38,10 +38,12 @@ function organizationMetadataContainerIds(
  * section without the Members grant (a user's direct grants beside their group
  * grants) still loses its metadata grants.
  */
-export function withoutOrganizationMetadataSystemGrants(
-  grantLists: ReadonlyArray<ReadonlyArray<OrganizationContainerGrant>>,
+export function withoutOrganizationMetadataSystemGrants<
+  Grant extends OrganizationContainerGrant,
+>(
+  grantLists: ReadonlyArray<ReadonlyArray<Grant>>,
   memberGroupId: string | null,
-): ReadonlyArray<ReadonlyArray<OrganizationContainerGrant>> {
+): ReadonlyArray<ReadonlyArray<Grant>> {
   const metadataContainerIds = organizationMetadataContainerIds(
     grantLists.flat(),
     memberGroupId,

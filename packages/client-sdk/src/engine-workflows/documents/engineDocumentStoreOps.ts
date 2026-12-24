@@ -209,10 +209,11 @@ export async function runEngineReplaceAttachment(
   slotId: string,
   file: DocumentAttachmentUpload,
 ): Promise<void> {
+  // First, as in `runEngineAttachFiles`.
+  const prepared = await prepareAttachmentUploadPayload(file, slotId);
   if (!(await ctx.openForWriting(() => true))) {
     throw new Error(FILES_NOT_TAKEN);
   }
-  const prepared = await prepareAttachmentUploadPayload(file, slotId);
   await storeFilesAndApplyEdit(ctx, [prepared], {
     attachment: prepared.attachment,
     kind: "replaceAttachment",

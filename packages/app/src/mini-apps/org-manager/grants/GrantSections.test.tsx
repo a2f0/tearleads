@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import type { OrganizationContainerGrant } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import {
@@ -7,6 +6,7 @@ import {
   saveAppFeatureFlag,
 } from "../../../providers/feature-flags/appFeatureFlags";
 import { GrantSections } from "./GrantSections";
+import type { NamedGrant } from "./namedGrants";
 
 const HIDE_SYSTEM_GRANTS_KEY = appFeatureFlagStorageKey(
   "hide-org-manager-system-grants",
@@ -24,7 +24,7 @@ function groupGrant(input: {
   groupName: string;
   isBuiltin: boolean;
   subjectId: string;
-}): OrganizationContainerGrant {
+}): NamedGrant {
   return {
     accessLevel: "admin",
     containerDisplayName: input.containerDisplayName,
@@ -38,6 +38,7 @@ function groupGrant(input: {
     metadataAccessStateHash: "access-state-hash",
     metadataDocumentId: null,
     parentId: null,
+    personName: null,
     signingKeyFingerprint: null,
     subjectId: input.subjectId,
     subjectType: "group",

@@ -7,7 +7,7 @@ import type { EngineClient } from "../engine";
  */
 export type EngineUnsavedDocuments = "failed" | "none" | "waiting";
 
-/** A document that is not stored, although something was typed into it here. */
+/** A document that is not stored, although something is being written into it here. */
 export interface EngineUnstoredDocument {
   readonly containerId: string | null;
   readonly documentId: string | null;
