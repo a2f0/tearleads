@@ -99,14 +99,16 @@ fn an_attachment_waits_only_with_its_file() {
         put_pending(&mut device, slot, key);
         put_held(&mut device, slot, key, "NULL");
     }
-    // This one has been uploaded.
+    // This one has been uploaded, and the user has removed the other.
     put_held(&mut device, "sent", "own-3", "NULL");
+    put_held(&mut device, "removed-here", "own-4", "'now'");
     for (slot, key, detached) in [
         ("in-the-file", "brought", "NULL"),
         ("waits-here", "own-1", "NULL"),
         ("in-a-new-place", "own-2", "NULL"),
         ("sent", "own-3", "NULL"),
         ("removed", "own-2", "'now'"),
+        ("removed-here", "own-4", "'now'"),
     ] {
         put_pending(&mut elsewhere, slot, key);
         put_held(&mut elsewhere, slot, key, detached);
@@ -116,8 +118,17 @@ fn an_attachment_waits_only_with_its_file() {
 
     let waiting = slots(&mut device, PENDING);
     assert_eq!(waiting, ["in-the-file", "waits-here"]);
-    let held = slots(&mut device, HELD);
-    assert_eq!(held, ["in-the-file", "removed", "sent", "waits-here"]);
+    // A removal is still sent. It cannot bring the file back under a slot of its note.
+    let held = format!("SELECT slot_id||'='||storage_key AS held FROM {HELD} ORDER BY slot_id");
+    let held = rows(&mut device, &held, "held");
+    let kept = [
+        "in-the-file=brought",
+        "removed=",
+        "removed-here=own-4",
+        "sent=own-3",
+        "waits-here=own-1",
+    ];
+    assert_eq!(held, kept);
 }
 
 /// The file says which note a local ID stands for, and where a new note is.

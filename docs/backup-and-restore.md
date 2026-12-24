@@ -173,6 +173,7 @@ from the file.
 | A new folder or note | Kept and sent. If the server already has one with that ID, it stays where the server has it |
 | An edit of a note | Kept and sent. If the file shows the note in another place than the one where the edit was made, the edit waits until the user confirms the place |
 | An attachment | Kept and sent if its content is in the file, or if this device already had it waiting in the same note. The upload starts anew, with a new key |
+| The removal of an attachment | Kept and sent. It names no file of this device any more, unless the same note had it here too |
 
 A file can use the local ID of one note for another. So "the same note" is the one
 with the same ID on the server. For a note that the server does not have yet, it

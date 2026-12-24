@@ -118,6 +118,7 @@ impl HeldSlots {
             .map(|(key, _)| key)
             .or_else(|| self.removed.get(slot_id))
             .map(String::as_str)
+            .filter(|key| !key.is_empty())
     }
 }
 

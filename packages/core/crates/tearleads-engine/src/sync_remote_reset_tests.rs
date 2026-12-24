@@ -383,6 +383,26 @@ fn assert_derived_containers_and_self_contact(
     );
 }
 
+/// A backup can hold the row of a removed attachment without its file, and a note that has it.
+#[test]
+fn a_reset_uploads_nothing_for_a_row_without_a_file() {
+    let dir = TempTestDir::new("remote-reset-no-file");
+    let mut db = open_chacha_db(&dir, "no-file.db", 0x33);
+    seed_org_data(&mut db);
+    let without_file = r#"UPDATE "document_attachment_blob_projection" SET storage_key = '', detached_at = 'then'"#;
+    exec(&mut db, without_file, Vec::new());
+    let input = RemoteResetInput {
+        organization_id: OLD_ORG.to_owned(),
+        replacement: None,
+    };
+    let reset = clear_remote_sync_state(&mut db, &mut TestRng(84), &input, NOW_ISO).unwrap();
+    assert_eq!(reset.reset_document_count, 3);
+    assert_eq!(reset.queued_attachment_upload_count, 0);
+    let waiting = r#"SELECT COUNT(*) AS v FROM "document_pending_attachments""#;
+    let waiting = query_val(&mut db, waiting, Vec::new(), "v");
+    assert_eq!(waiting, SqlValue::Integer(0));
+}
+
 #[test]
 fn clear_remote_sync_state_folds_pre_hydrated_replacement_rows_without_duplicates() {
     let dir = TempTestDir::new("remote-reset-fold");

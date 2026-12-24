@@ -12,12 +12,24 @@ use tearleads_core::canonical::StringMap;
 use super::EngineBackupError;
 use super::database::{UserTableDef, exec_plain, sql_text};
 
-/// The tables that name a file, and which of their rows a restore checks.
-const FILE_TABLES: [(&str, &str); 2] = [
-    ("document_pending_attachments", ""),
+/// The tables that name a file.
+const FILE_TABLES: [&str; 2] = [
+    "document_pending_attachments",
+    "document_attachment_blob_projection",
+];
+
+/// What becomes of rows with a file that this device may not add, by the place of their table
+/// in [`FILE_TABLES`]. A removed attachment has to be removed on the server too, so its row
+/// stays, but names no file.
+const WITHOUT_FILE: [(usize, &str); 3] = [
+    (0, "DELETE FROM document_pending_attachments WHERE "),
     (
-        "document_attachment_blob_projection",
-        " AND detached_at IS NULL",
+        1,
+        "DELETE FROM document_attachment_blob_projection WHERE detached_at IS NULL AND ",
+    ),
+    (
+        1,
+        "UPDATE document_attachment_blob_projection SET storage_key='' WHERE ",
     ),
 ];
 
@@ -40,12 +52,12 @@ pub(super) fn read_own_files<S: StoragePort + ?Sized>(
     // A database that is still empty has no tables.
     if !FILE_TABLES
         .iter()
-        .all(|(name, _)| tables.iter().any(|it| it.name == *name))
+        .all(|name| tables.iter().any(|it| it.name == *name))
     {
         return Ok(own);
     }
     own.notes = read_notes_with_files(storage)?;
-    for ((table, _), own) in FILE_TABLES.iter().zip(&mut own.rows) {
+    for (table, own) in FILE_TABLES.iter().zip(&mut own.rows) {
         let rows = exec_plain(
             storage,
             &format!(
@@ -85,15 +97,16 @@ pub(super) fn check_waiting_work<S: StoragePort + ?Sized>(
         .collect();
     let same_notes = serde_json::Value::from(same_notes).to_string();
     let restored_files = serde_json::Value::from(restored_files).to_string();
-    for ((table, only), own) in FILE_TABLES.iter().zip(&own_files.rows) {
+    for (table, change) in WITHOUT_FILE {
+        let own = own_files.rows.get(table).cloned().unwrap_or_default();
         let _ = storage.exec(&SqlQuery {
             sql: format!(
-                "DELETE FROM {table} WHERE storage_key NOT IN (SELECT value FROM json_each(?1)) AND (local_id NOT IN (SELECT value FROM json_each(?2)) OR json_array(local_id,slot_id,storage_key) NOT IN (SELECT value FROM json_each(?3))){only}"
+                "{change}storage_key NOT IN (SELECT value FROM json_each(?1)) AND (local_id NOT IN (SELECT value FROM json_each(?2)) OR json_array(local_id,slot_id,storage_key) NOT IN (SELECT value FROM json_each(?3)))"
             ),
             bindings: vec![
                 SqlValue::Text(restored_files.clone()),
                 SqlValue::Text(same_notes.clone()),
-                SqlValue::Text(own.clone()),
+                SqlValue::Text(own),
             ],
         })?;
     }
