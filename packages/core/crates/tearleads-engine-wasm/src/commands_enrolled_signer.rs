@@ -79,32 +79,16 @@ impl SyncAuthorInputCore {
         }
     }
 
-    /// Makes `signer` the author, and gives the workflow the keys that go with it.
-    fn load(
-        &mut self,
-        signer: EnrolledSigner,
-        caller_keys: &mut CallerUnwrapKeys,
-        signer_public_keys: &mut WriterKeyMap,
-    ) {
+    /// Makes `signer` the author. Returns the user's keys that the device holds.
+    fn load(&mut self, signer: EnrolledSigner) -> StringMap<Zeroizing<Vec<u8>>> {
         let Self::Enrolled {
             organization_id,
             signer_user_id,
             ..
         } = self
         else {
-            return;
+            return StringMap::new();
         };
-        let fingerprint = signer.fingerprint();
-        for name in [&signer.signer_name, &signer.device_id] {
-            let _ = signer_public_keys.insert(
-                WriterKeyIdentity::new(signer_user_id, name, &fingerprint),
-                signer.signing_public_key.clone(),
-            );
-        }
-        merge_user_keys(
-            &mut caller_keys.user_secret_keys_by_fingerprint,
-            signer.user_secret_keys_by_fingerprint,
-        );
         *self = Self::Explicit(ContainerMutationAuthor {
             organization_id: std::mem::take(organization_id),
             signer_user_id: std::mem::take(signer_user_id),
@@ -112,6 +96,18 @@ impl SyncAuthorInputCore {
             signer_public_key: signer.signing_public_key,
             signer_secret_key: signer.signing_secret_key,
         });
+        signer.user_secret_keys_by_fingerprint
+    }
+}
+
+/// Adds the public key of `signer`, a device of `user_id`, to `signers`.
+fn trust_signer(signer: &EnrolledSigner, user_id: &str, signers: &mut WriterKeyMap) {
+    let fingerprint = signer.fingerprint();
+    for name in [&signer.signer_name, &signer.device_id] {
+        let _ = signers.insert(
+            WriterKeyIdentity::new(user_id, name, &fingerprint),
+            signer.signing_public_key.clone(),
+        );
     }
 }
 
@@ -166,8 +162,10 @@ impl RemoteTapeSpec {
     pub(crate) fn load_signer(&mut self, signer: EnrolledSigner) {
         match self {
             Self::ContainerMutation(spec) => {
-                spec.author
-                    .load(signer, &mut spec.caller_keys, &mut spec.signer_public_keys);
+                let (_, user_id) = spec.author.identity();
+                trust_signer(&signer, user_id, &mut spec.signer_public_keys);
+                let keys = spec.author.load(signer);
+                merge_user_keys(&mut spec.caller_keys.user_secret_keys_by_fingerprint, keys);
             }
             Self::OrgWorkflow(spec) => match &mut **spec {
                 OrgWorkflowSpec::GroupCommit(commit) => {
@@ -178,11 +176,9 @@ impl RemoteTapeSpec {
                         device_id: signer.device_id.clone(),
                         fingerprint,
                     });
-                    commit.author.load(
-                        signer,
-                        &mut commit.caller_keys,
-                        &mut commit.signer_public_keys,
-                    );
+                    let keys = commit.author.load(signer);
+                    let held = &mut commit.caller_keys;
+                    merge_user_keys(&mut held.user_secret_keys_by_fingerprint, keys);
                 }
                 OrgWorkflowSpec::LeaveOrganization { payload, .. } => {
                     if let LeaveOrgPayload::SignWithEnrolledDevice { user_id } = payload {
