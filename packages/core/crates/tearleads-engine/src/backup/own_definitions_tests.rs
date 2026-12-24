@@ -127,3 +127,16 @@ fn a_restore_brings_no_definition_of_the_file() {
     let restored = texts(&mut device, folders);
     assert_eq!(restored, ["other", "private", "root", "shared"]);
 }
+
+/// Its rows would get the default of a column that says something about them.
+#[test]
+fn a_file_without_a_column_that_is_needed_is_refused() {
+    let dir = TempTestDir::new("backup-own-outdated");
+    let mut elsewhere = open_device(&dir, "elsewhere.db");
+    let without = r#"ALTER TABLE "container_document_tombstone_holds" DROP COLUMN "hidden""#;
+    run(&mut elsewhere, &[without]);
+    let file = PreparedFile::of(&mut elsewhere);
+    let mut device = open_device(&dir, "device.db");
+    let error = file.restore_onto(&mut device).unwrap_err().to_string();
+    assert!(error.contains("tombstone_holds is obsolete"), "{error}");
+}
