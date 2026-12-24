@@ -14,8 +14,7 @@ export type NativeSqlRowValue = string | number | null;
 export type NativeSqlRow = Record<string, NativeSqlRowValue>;
 export type NativeSqlArrayRow = NativeSqlRowValue[];
 export type NativeSqlBind =
-  | Record<string, NativeSqlRowValue>
-  | ReadonlyArray<NativeSqlRowValue>;
+  Record<string, NativeSqlRowValue> | ReadonlyArray<NativeSqlRowValue>;
 export type NativeSqlRowMode = "object" | "array";
 
 export interface NativeSqliteExecOptions {

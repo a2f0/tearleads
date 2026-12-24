@@ -255,9 +255,7 @@ export interface EngineWasmOrganizationMembership {
  * `sign_in_required` means that the engine needs the host to.
  */
 export type EngineWasmSessionStanding =
-  | "renewing"
-  | "sign_in_required"
-  | "usable";
+  "renewing" | "sign_in_required" | "usable";
 
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;

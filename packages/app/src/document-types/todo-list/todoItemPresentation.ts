@@ -13,12 +13,7 @@ import { resolveTrackerCellWriter } from "../shared/trackerRows";
 import type { TodoItem } from "./todoItems";
 
 export type TodoChipKind =
-  | "assignee"
-  | "due"
-  | "overdue"
-  | "priority"
-  | "repeat"
-  | "subtasks";
+  "assignee" | "due" | "overdue" | "priority" | "repeat" | "subtasks";
 
 export interface TodoItemChip {
   readonly className?: string | undefined;

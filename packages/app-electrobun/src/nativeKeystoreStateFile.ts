@@ -6,12 +6,7 @@ export const ELECTROBUN_KEYSTORE_STATE_FILE = "native-keystore-keys.json";
 export const ELECTROBUN_KEYSTORE_MODE_FILE = "native-keystore-mode.json";
 
 type NativeKeystoreErrorCode =
-  | "invalid"
-  | "not-found"
-  | "crypto"
-  | "unavailable"
-  | "locked"
-  | "io";
+  "invalid" | "not-found" | "crypto" | "unavailable" | "locked" | "io";
 
 export class NativeKeystoreError extends Error {
   readonly code: NativeKeystoreErrorCode;

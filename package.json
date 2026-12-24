@@ -181,12 +181,12 @@
     "packages/windowing"
   ],
   "lint-staged": {
-    "*.{css,html,js,json,jsonc,jsx,mjs,cjs,ts,tsx}": "biome check --fix --error-on-warnings --no-errors-on-unmatched",
+    "*.{css,html,js,json,jsonc,jsx,mjs,cjs,ts,tsx,yaml,yml}": "biome check --fix --error-on-warnings --no-errors-on-unmatched",
     "*.md": "bun --bun x markdownlint-cli2 --fix"
   },
   "devDependencies": {
     "@a2f0/agent-tool": "0.1.109",
-    "@biomejs/biome": "2.5.15",
+    "@biomejs/biome": "2.6.12",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
     "@ls-lint/ls-lint": "2.3.2",

@@ -55,11 +55,6 @@ verification and Java/TLA toolchain checks stay in place. Run
 Revisit these constraints when updating their owning package or runtime, and
 remove them when the stated checks pass without the pin.
 
-- Biome stays on 2.5.15. Version 2.6.4 fixes the grid-area regression, but its
-  new Markdown formatter rewrites managed skill frontmatter and tables. Adopt
-  it only with an owning-tool formatting migration that preserves generated
-  skills and passes `bun run lint:biome` without disabling layout rules or
-  excluding existing check inputs.
 - `openapi-typescript` 7.13.0 needs the TypeScript 6 compiler API
   ([openapi-ts/openapi-typescript#2841](https://github.com/openapi-ts/openapi-typescript/issues/2841)),
   so [`packages/openapi-types`](../packages/openapi-types/README.md) holds

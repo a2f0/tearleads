@@ -20,7 +20,7 @@ function getMobileGridColumnCount(
   }
   const template = getComputedStyle(container).gridTemplateColumns.trim();
   const tracks = template ? template.split(/\s+/).filter(Boolean).length : 0;
-  return tracks >= 2 ? tracks : 2;
+  return Math.max(2, tracks);
 }
 
 function getNextNavItemIndex(params: {

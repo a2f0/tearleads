@@ -13,10 +13,7 @@ import type { SecurityIncidentReporter } from "../../data/shared/securityInciden
 import type { ExecSql } from "../../data/sqlite/sqlExec";
 
 export type WorkflowRuntimeDatabaseStatus =
-  | "idle"
-  | "ready"
-  | "error"
-  | "terminated";
+  "idle" | "ready" | "error" | "terminated";
 
 export interface WorkflowRuntimeAuthInput {
   /** Server-backed personal organization; independent of organizationId. */

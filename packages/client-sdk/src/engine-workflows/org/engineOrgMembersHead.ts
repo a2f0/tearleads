@@ -96,10 +96,7 @@ type MetadataWaitState =
 type MetadataWaitEvent = "verified" | "inactive" | "busy" | "quiet";
 
 type MetadataWaitAction =
-  | "wait-active"
-  | "nudge-and-wait"
-  | "wait-quiet"
-  | "stop";
+  "wait-active" | "nudge-and-wait" | "wait-quiet" | "stop";
 
 function transitionMetadataWait(
   state: MetadataWaitState,

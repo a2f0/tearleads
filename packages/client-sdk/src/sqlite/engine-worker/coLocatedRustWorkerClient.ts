@@ -35,12 +35,7 @@ export type {
 export type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerProtocol";
 
 export type CoLocatedRustWorkerClientStatus =
-  | "idle"
-  | "loading"
-  | "opening"
-  | "ready"
-  | "deleting"
-  | "stopping";
+  "idle" | "loading" | "opening" | "ready" | "deleting" | "stopping";
 
 interface ActiveWorkerBinding {
   readonly worker: CoLocatedRustDedicatedWorker;

@@ -6,9 +6,7 @@ import {
 } from "@tearleads/core";
 
 export type SeedActionKind =
-  | "continuity"
-  | "disaster-recovery"
-  | "sync-refusals";
+  "continuity" | "disaster-recovery" | "sync-refusals";
 
 export type SeedRunnerState =
   | { readonly status: "idle" }

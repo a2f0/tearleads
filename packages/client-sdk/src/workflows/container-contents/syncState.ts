@@ -6,11 +6,7 @@ import {
 import type { PendingHeldPlace } from "./pendingWrites/pendingWritesTypes";
 
 export type ContainerDocumentObjectSyncStatus =
-  | "synced"
-  | "local-only"
-  | "pending"
-  | "blocked"
-  | "error";
+  "synced" | "local-only" | "pending" | "blocked" | "error";
 
 export interface ContainerDocumentObjectSyncState {
   category: SyncAttentionCategory | null;

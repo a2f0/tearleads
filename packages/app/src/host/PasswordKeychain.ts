@@ -16,10 +16,7 @@ export interface PasswordKeychainEntry {
  * to no Google account: an ordinary device state, not a failure.
  */
 export type PasswordKeychainSaveOutcome =
-  | "dismissed"
-  | "offered"
-  | "saved"
-  | "unavailable";
+  "dismissed" | "offered" | "saved" | "unavailable";
 
 /**
  * The platform's password keychain. Each call shows the platform's own UI,
