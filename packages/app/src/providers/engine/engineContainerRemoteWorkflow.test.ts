@@ -76,6 +76,23 @@ for (const [name, says, isConfirmed] of [
   }
 }
 
+// The later one may have listed less than was asked for here.
+test("a refresh that fails is not confirmed by the next one", async () => {
+  const engine = fakeEngine(({ say }) => {
+    say(5, true);
+    setTimeout(() => {
+      say(5, false);
+      say(5, true);
+    }, 5);
+    setTimeout(() => say(6, false), 10);
+  });
+  const refreshed = runEngineRefreshRootLane(engine.client, {
+    timeoutMs: 2_000,
+  });
+  expect(await refreshed).toBe(false);
+  expect(engine.listeners.size).toBe(0);
+});
+
 test("a refresh that does not begin, or is given up, confirms nothing", async () => {
   const idle = fakeEngine(() => undefined);
   expect(await runEngineRefreshRootLane(idle.client)).toBe(false);
