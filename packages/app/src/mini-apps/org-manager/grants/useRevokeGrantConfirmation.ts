@@ -1,6 +1,6 @@
-import type { OrganizationContainerGrant } from "@tearleads/client-sdk";
 import { useCallback, useState } from "react";
 import type { OrgManagerModel } from "../model/useOrgManagerModel";
+import type { NamedGrant } from "./namedGrants";
 
 export function useRevokeGrantConfirmation(
   model: Pick<
@@ -14,7 +14,7 @@ export function useRevokeGrantConfirmation(
   >,
 ) {
   const [pendingRevoke, setPendingRevoke] = useState<{
-    grant: OrganizationContainerGrant;
+    grant: NamedGrant;
     scope: NonNullable<ReturnType<OrgManagerModel["captureOperationScope"]>>;
   } | null>(null);
   const grantPendingRevoke =
@@ -22,7 +22,7 @@ export function useRevokeGrantConfirmation(
       ? pendingRevoke.grant
       : null;
   const requestRevokeGrant = useCallback(
-    (grant: OrganizationContainerGrant) => {
+    (grant: NamedGrant) => {
       if (
         !model.organizationId ||
         !model.canRevokeGrants ||

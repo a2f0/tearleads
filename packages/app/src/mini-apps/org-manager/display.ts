@@ -1,8 +1,8 @@
 import type {
-  OrganizationContainerGrant,
   OrganizationDirectoryUser,
   OrganizationGroupContainer,
 } from "@tearleads/client-sdk";
+import type { NamedGrant } from "./grants/namedGrants";
 import { ORG_MANAGER_LABELS } from "./labels";
 
 const ACCESS_LEVEL_LABELS = {
@@ -49,16 +49,14 @@ export function getAccessLabel(
   return ACCESS_LEVEL_LABELS[accessLevel];
 }
 
-export function getGrantPrincipalLabel(
-  grant: OrganizationContainerGrant,
-): string {
+export function getGrantPrincipalLabel(grant: NamedGrant): string {
   if (grant.subjectType === "group") {
     return grant.groupName ?? compactFingerprint(grant.subjectId);
   }
 
-  return grant.userId
-    ? compactFingerprint(grant.userId)
-    : compactFingerprint(grant.subjectId);
+  return (
+    grant.personName ?? compactFingerprint(grant.userId ?? grant.subjectId)
+  );
 }
 
 export function getContainerDisplayLabel(

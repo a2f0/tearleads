@@ -414,7 +414,9 @@ test("confirming revoke closes the dialog and surfaces the still-has-access bann
         {grants?.grants.map((grant) => (
           <button
             key={grant.subjectId}
-            onClick={() => dialog.requestRevokeGrant(grant)}
+            onClick={() =>
+              dialog.requestRevokeGrant({ ...grant, personName: "Bob" })
+            }
             type="button"
           >
             Revoke Bob

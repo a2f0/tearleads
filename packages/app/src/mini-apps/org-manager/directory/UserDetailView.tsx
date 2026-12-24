@@ -1,8 +1,4 @@
-import type {
-  OrganizationContainerGrant,
-  OrganizationGroupSummary,
-  OrganizationUserDetail,
-} from "@tearleads/client-sdk";
+import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import { useEffect, useId, useMemo, useState } from "react";
 import {
@@ -36,6 +32,7 @@ import {
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { compactFingerprint, getRosterUserLabel } from "../display";
 import { GrantSections } from "../grants/GrantSections";
+import type { NamedGrant, NamedUserDetail } from "../grants/namedGrants";
 import { groupDisplayName, ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
 import { UserRosterMetadata } from "./RosterMetadata";
@@ -71,7 +68,7 @@ function UserDetailTabContent({
   activeTab: UserDetailTabId;
   canEditRosterProfile: boolean;
   canRevokeGrants: boolean;
-  detail: OrganizationUserDetail;
+  detail: NamedUserDetail;
   isRosterProfileEditing: boolean;
   memberGroupId: string | null;
   mutating: boolean;
@@ -79,7 +76,7 @@ function UserDetailTabContent({
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
   openGroupRoute: (groupId: string) => void;
   organizationId: string;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
+  revokeGrant: (grant: NamedGrant) => void;
   twoFactorRequirement: RosterTwoFactorRequirement | null;
 }) {
   return (
@@ -188,7 +185,7 @@ function UserDetailStatuses({
   user,
 }: {
   syncSeatAssigned: boolean | null;
-  user: OrganizationUserDetail["user"];
+  user: NamedUserDetail["user"];
 }) {
   return (
     <>
@@ -233,7 +230,7 @@ export function UserDetailView({
 }: {
   canEditRosterProfile: boolean;
   canRevokeGrants: boolean;
-  detail: OrganizationUserDetail | null;
+  detail: NamedUserDetail | null;
   memberGroupId: string | null;
   pending: boolean;
   onRosterProfileDisplayNameChange: (displayName: string | null) => void;
@@ -243,7 +240,7 @@ export function UserDetailView({
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
   openGroupRoute: (groupId: string) => void;
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
+  revokeGrant: (grant: NamedGrant) => void;
   syncSeatAssigned: boolean | null;
   twoFactorRequirement: RosterTwoFactorRequirement | null;
 }) {

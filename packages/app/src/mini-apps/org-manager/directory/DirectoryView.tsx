@@ -1,9 +1,6 @@
 import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
-import type {
-  OrganizationContainerGrant,
-  OrganizationDirectory,
-  OrganizationUserDetail,
-} from "@tearleads/client-sdk";
+import type { OrganizationDirectory } from "@tearleads/client-sdk";
+import type { NamedGrant, NamedUserDetail } from "../grants/namedGrants";
 import type { OrgManagerGrantRouteRef } from "../routes";
 import {
   type DirectoryContextMenuHandler,
@@ -49,7 +46,7 @@ export function DirectoryView({
   canUpdateSelectedRosterEntry: boolean;
   canRevokeGrants: boolean;
   closeImportUserDialog: () => void;
-  detail: OrganizationUserDetail | null;
+  detail: NamedUserDetail | null;
   directory: OrganizationDirectory | null;
   error: string | null;
   importRosterUser: (names: RosterProfileNames) => void;
@@ -65,7 +62,7 @@ export function DirectoryView({
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
   openGroupRoute: (groupId: string) => void;
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
+  revokeGrant: (grant: NamedGrant) => void;
   rosterProfileEditRequest: { key: number; userId: string } | null;
   selectedUserId: string | null;
   selectUser: (userId: string | null) => void;
