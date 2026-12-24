@@ -166,7 +166,6 @@ pub(super) fn reconcile_restored_backup_documents<S: StoragePort + ?Sized>(
         sql: r#"UPDATE "documents"
                 SET restored_from_backup = 1
                 WHERE app_kind = ?1
-                  AND document_id IS NOT NULL
                   AND (sync_failure_code IS NULL OR sync_failure_code <> 'remotely_purged')"#
             .to_owned(),
         bindings: vec![SqlValue::Text(DOCUMENTS_APP_KIND.to_owned())],

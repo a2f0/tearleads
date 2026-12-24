@@ -153,7 +153,8 @@ fn load_attachment_rows_for_locals<S: StoragePort + ?Sized>(
             ) else {
                 continue;
             };
-            if !doc_local_ids.contains(&local_id) {
+            // A restored row of a removed attachment may name no file.
+            if !doc_local_ids.contains(&local_id) || storage_key.is_empty() {
                 continue;
             }
             let mime_type = col_text(row, "mime_type");

@@ -66,7 +66,7 @@ pub struct PendingAttachmentRecord {
 
 #[path = "attachments_given_up.rs"]
 mod given_up;
-pub use given_up::give_up_pending_attachment;
+pub use given_up::{forget_started_uploads, give_up_pending_attachment};
 
 /// Upserts a `document_pending_attachments` row keyed by `(local_id, slot_id)`, and
 /// keeps its file from being deleted as unused.
