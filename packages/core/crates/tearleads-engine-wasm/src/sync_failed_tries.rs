@@ -166,14 +166,17 @@ impl WasmSyncRuntime {
             };
         }
         for row in &mut writes.pending_attachments {
-            if row.sync_failure_code.is_none()
-                && let Some(document_id) = &row.document_id
-            {
-                row.last_try = self.failed_lane(&SyncLaneKind::AttachmentSync {
+            if row.sync_failure_code.is_some() {
+                continue;
+            }
+            row.last_try = match &row.document_id {
+                // The file waits for its note to be created.
+                None => self.failed_tries.of_new_note(&row.local_id).cloned(),
+                Some(document_id) => self.failed_lane(&SyncLaneKind::AttachmentSync {
                     local_id: row.local_id.clone(),
                     document_id: document_id.clone(),
-                });
-            }
+                }),
+            };
         }
         for intent in &writes.local_intents {
             if intent.failure_code.is_none()

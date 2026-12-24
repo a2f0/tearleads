@@ -54,27 +54,31 @@ fn nor_while_the_new_folder_for_what_leaves_it_cannot_be_created() {
     assert_eq!((next.0, next.1), (LocalIntentLane::ContainerCreate, new));
 }
 
-/// The last two moves wait for the two before them, and these for the last two. That ends
-/// with the change that failed.
+/// The folder that fails has nothing to do with them. If they waited because of it, the last
+/// two moves would wait for the two before them, and these for the last two.
 #[test]
-fn folders_that_exchange_what_is_in_them_can_still_both_be_moved() {
+fn folders_that_exchange_what_is_in_them_do_not_wait_for_a_folder_that_always_fails() {
     let mut device = Device::with_outer_and_inner();
+    let first = "20000000-0000-4000-8000-00000000007a";
+    let second = "20000000-0000-4000-8000-00000000007b";
     let (host, state) = (&device.host, &mut device.state);
-    let below = [
-        "20000000-0000-4000-8000-00000000007a",
-        "20000000-0000-4000-8000-00000000007b",
-    ];
-    upsert_synced_ctr(host, state, below[0], Some(OUTER), "First", None);
-    upsert_synced_ctr(host, state, below[1], Some(INNER), "Second", None);
+    upsert_synced_ctr(host, state, first, Some(OUTER), "First", None);
+    upsert_synced_ctr(host, state, second, Some(INNER), "Second", None);
     let _ = device.sync();
-    device.move_folder_to(CTR_ID, ARCHIVE);
-    assert_eq!(device.sync(), ["move"]);
+    let new = device.create_folder_in(ROOT_ID);
+    assert_eq!(device.sync(), ["create folder"]);
 
-    device.move_folder_to(below[0], INNER);
-    device.move_folder_to(below[1], OUTER);
+    device.move_folder_to(first, INNER);
+    device.move_folder_to(second, OUTER);
     device.move_folder_to(OUTER, ARCHIVE);
     device.move_folder_to(INNER, ARCHIVE);
     let order = device.changes_in_order();
-    assert_eq!(order[0], pairs(&[(CTR_ID, ARCHIVE)])[0]);
-    assert_eq!(order.len(), 5);
+    let expected = [
+        (OUTER, ARCHIVE),
+        (second, OUTER),
+        (INNER, ARCHIVE),
+        (first, INNER),
+        (new.as_str(), ROOT_ID),
+    ];
+    assert_eq!(order, pairs(&expected));
 }

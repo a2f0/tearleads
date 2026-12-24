@@ -8,6 +8,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::intent_ops::{RecordIntentErrorCas, record_local_intent_error_cas};
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::classify_sync_error;
 
@@ -94,15 +95,18 @@ pub(crate) struct RefusedBefore {
     pub(crate) due_again: Option<LocalIntentRecord>,
     /// The one whose last try failed the longest ago, as others could have too, and when.
     pub(crate) failed_first: Option<(u64, ReplayWorkItem)>,
+    /// The folders and notes whose creation or move failed like that.
+    pub(crate) failed_subjects: StringSet,
 }
 
 impl RefusedBefore {
-    pub(crate) const fn at(now_ms: u64) -> Self {
+    pub(crate) fn at(now_ms: u64) -> Self {
         Self {
             now_ms,
             next_retry_at: None,
             due_again: None,
             failed_first: None,
+            failed_subjects: StringSet::new(),
         }
     }
 
@@ -214,6 +218,7 @@ impl WasmSyncRuntime {
             let next = later.next_retry_at.unwrap_or(retry_at_ms);
             later.next_retry_at = Some(next.min(retry_at_ms));
         } else if let Some(failed) = self.failed_tries.of_intent(&intent.id) {
+            let _ = later.failed_subjects.insert(intent.subject_id.clone());
             if later.is_next_failed(failed.failed_at_ms) {
                 let work = ReplayWorkItem::Intent(Box::new(intent));
                 later.failed_first = Some((failed.failed_at_ms, work));

@@ -342,6 +342,13 @@ fn shown_after_a_failure_of(lane: &str) -> [Option<super::FailedTry>; 2] {
     let mut device = Device::new();
     let sync = device.state.sync.as_mut().unwrap();
     sync.engine.settle_failed_lane(lane, 0, 7_000, &busy());
+    last_tries_of_a_name_and_a_file(sync, Some("note-on-server"))
+}
+
+fn last_tries_of_a_name_and_a_file(
+    sync: &crate::sync_runtime::WasmSyncRuntime,
+    note_on_server: Option<&str>,
+) -> [Option<super::FailedTry>; 2] {
     let name = QueuedUpdateRow {
         app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
         local_id: "folder".to_owned(),
@@ -359,14 +366,14 @@ fn shown_after_a_failure_of(lane: &str) -> [Option<super::FailedTry>; 2] {
         last_try: None,
     };
     let file = PendingAttachmentRow {
-        local_id: "note".to_owned(),
+        local_id: FIRST.to_owned(),
         slot_id: "file".to_owned(),
         name: "photo.png".to_owned(),
         mime_type: None,
         byte_length: 1,
         created_at: format_epoch_ms_iso(1_000),
         requeued: false,
-        document_id: Some("note-on-server".to_owned()),
+        document_id: note_on_server.map(str::to_owned),
         container_id: None,
         organization_id: None,
         title: None,
@@ -435,4 +442,16 @@ fn a_note_that_the_user_asks_for_does_not_wait_for_its_turn() {
         .unwrap();
     let sent = device.next_try();
     assert_eq!(sent.object_id, derive_stable_document_id(SECOND));
+}
+
+#[test]
+fn the_write_queue_shows_at_a_file_that_its_new_note_failed() {
+    let mut device = Device::new();
+    device.write_note(FIRST);
+    let sent = device.next_try();
+    device.fail(&sent);
+    let sync = device.state.sync.as_ref().unwrap();
+    let [name, file] = last_tries_of_a_name_and_a_file(sync, None);
+    assert_eq!(name, None);
+    assert_eq!(file.unwrap().failed_at_ms, sent.at_ms);
 }
