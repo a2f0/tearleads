@@ -8,15 +8,8 @@ const STALE: &str = "container_mutation_state_stale";
 impl Shared {
     /// Asks for Bob to lose the folder, as the page does.
     fn ask_revoke(&mut self) -> Value {
-        let alice = live_actor(&self.groups.fx.alice, ORG_ID);
-        let params = json!({
-            "operation": "revoke",
-            "author": alice.credentials_json("seed")["author"],
-            "containerId": CONTAINER_ID,
-            "subjectId": BOB_ID,
-        });
-        let Groups { host, state, .. } = &mut self.groups;
-        call_ok(host, state, "remoteContainerMutation", &params)
+        let bob = json!({ "subjectId": BOB_ID });
+        self.groups.ask_access("revoke", &bob)
     }
 
     /// The server refuses the revoke that `step` sends.
@@ -134,4 +127,23 @@ fn a_revoke_is_not_signed_for_an_older_folder() {
         refused(&step).contains("older than the local checkpoint"),
         "{step}"
     );
+}
+
+/// The page shows a folder until a change of it finds that it is refused.
+#[test]
+fn a_refused_folder_makes_the_page_read_its_folders_again() {
+    let mut shared = Shared::new();
+    let folder = served(&shared.shared_with_bob());
+    let known = json!({
+        "id": CONTAINER_ID, "organizationId": BOB_ID, "displayName": "Team",
+        "serverCreatedAt": "2026-04-01T00:00:00.000Z",
+    });
+    let Groups { host, state, .. } = &mut shared.groups;
+    let _ = call_ok(host, state, "upsertContainer", &known);
+    let asked = shared.ask_revoke();
+    let done = shared.serve(&folder, &asked);
+    let _ = refused(&done);
+    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
+    let effects = done["effects"].as_array().unwrap();
+    assert!(effects.contains(&read_again), "{done}");
 }

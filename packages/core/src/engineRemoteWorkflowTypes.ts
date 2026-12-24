@@ -44,44 +44,16 @@ export interface EngineRemoteEnrolledAuthorInput {
   readonly useEnrolledDeviceSigner: true;
 }
 
-export interface EngineRemoteContainerMutationBaseInput {
-  readonly author:
-    | EngineRemoteContainerMutationAuthorInput
-    | EngineRemoteEnrolledAuthorInput;
-  readonly callerKeys?: {
-    readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
-    readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
-  };
-  readonly userTargets?: ReadonlyArray<{
-    readonly userId: string;
-    readonly userDeviceStateHash: string;
-    readonly userKeyEpoch: number;
-    readonly publicKeyBase64: string;
-    readonly keyFingerprint: string;
-  }>;
-  readonly groupPolicies?: ReadonlyArray<{
-    readonly principalId: string;
-    readonly version: number;
-    readonly keyEpoch: number;
-    readonly stateHash: string;
-    readonly keyFingerprint: string;
-    readonly encapsulationPublicKeyBase64: string;
-    readonly memberUserIds: ReadonlyArray<string>;
-    readonly historicalHeads?: ReadonlyArray<{
-      readonly version: number;
-      readonly keyEpoch: number;
-      readonly stateHash: string;
-      readonly keyFingerprint: string;
-      readonly memberUserIds: ReadonlyArray<string>;
-    }>;
-  }>;
-  readonly signerPublicKeys?: ReadonlyArray<{
-    readonly userId: string;
-    readonly deviceId: string;
-    readonly keyFingerprint: string;
-    readonly publicKeyBase64: string;
-  }>;
-  readonly knownKeks?: Readonly<Record<string, string>>;
+export type EngineRemoteAuthorInput =
+  | EngineRemoteContainerMutationAuthorInput
+  | EngineRemoteEnrolledAuthorInput;
+
+/** Who signs a change of a folder, and whose access it is about. */
+interface EngineRemoteFolderAccessInput {
+  readonly author: EngineRemoteAuthorInput;
+  readonly containerId: string;
+  /** The user. The engine reads the folder and everybody in it itself. */
+  readonly subjectId: string;
   readonly nowIso?: string;
   /**
    * Optional high-entropy initiator nonce (16..=256 characters) required to
@@ -91,46 +63,17 @@ export interface EngineRemoteContainerMutationBaseInput {
 }
 
 export type EngineRemoteContainerMutationInput =
-  | (EngineRemoteContainerMutationBaseInput & {
-      readonly operation: "share";
-      readonly containerId: string;
-      readonly projection: Readonly<Record<string, unknown>>;
-      readonly recipient: {
-        readonly kind: "group";
-        readonly principalId: string;
-        readonly accessLevel: string;
-      };
-      readonly readModelCursor?: string;
-    })
-  | (Pick<
-      EngineRemoteContainerMutationBaseInput,
-      "author" | "claimToken" | "nowIso"
-    > & {
+  | (EngineRemoteFolderAccessInput & {
       /**
-       * Gives a user access to a folder by name. The engine reads the folder and everybody
-       * in it itself, and answers with the `status` "unvouched" or "refused" if it does not
-       * know who the user is.
+       * Gives a user access to a folder by name. Answers with the `status` "unvouched" or
+       * "refused" if the engine does not know who the user is.
        */
       readonly operation: "share";
-      readonly containerId: string;
-      readonly projection?: never;
-      readonly recipient: {
-        readonly kind: "user";
-        readonly userId: string;
-        readonly accessLevel: string;
-      };
+      readonly accessLevel: string;
     })
-  | (Pick<
-      EngineRemoteContainerMutationBaseInput,
-      "author" | "claimToken" | "nowIso"
-    > & {
-      /**
-       * Takes away the access that a user has to a folder by name. The engine reads the
-       * folder and everybody left in it itself.
-       */
+  | (EngineRemoteFolderAccessInput & {
+      /** Takes away the access that a user has to a folder by name. */
       readonly operation: "revoke";
-      readonly containerId: string;
-      readonly subjectId: string;
     })
   | {
       readonly claimToken?: string;

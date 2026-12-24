@@ -269,7 +269,7 @@ impl Device {
                     "operation": "share",
                     "author": self.actor.credentials_json(RUNTIME_SEED)["author"],
                     "containerId": CTR_ID,
-                    "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "write" },
+                    "subjectId": BOB_ID, "accessLevel": "write",
                 });
                 let step = self.call("remoteContainerMutation", &share);
                 let _ = self.go_on(step);

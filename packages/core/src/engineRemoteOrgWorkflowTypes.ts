@@ -1,12 +1,13 @@
 import type {
-  EngineRemoteContainerMutationBaseInput,
+  EngineRemoteAuthorInput,
   EngineRemoteDeviceActorInput,
 } from "./engineRemoteWorkflowTypes";
 import type { EnginePolicyJournalScope } from "./engineWorkflowTypes";
 
 /** Who changes which group. The engine reads the policies and the people's keys itself. */
-export interface EngineRemoteGroupCommitBaseInput
-  extends Pick<EngineRemoteContainerMutationBaseInput, "author" | "nowIso"> {
+export interface EngineRemoteGroupCommitBaseInput {
+  readonly author: EngineRemoteAuthorInput;
+  readonly nowIso?: string;
   readonly scope: EnginePolicyJournalScope;
   readonly groupId: string;
   readonly readModelCursor?: string;

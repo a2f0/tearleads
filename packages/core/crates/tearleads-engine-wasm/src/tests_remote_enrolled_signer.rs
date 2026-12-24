@@ -4,9 +4,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
-};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -25,9 +22,6 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::find_http_effect;
 use crate::tests_remote_auth_ops::{call_ok, first_http};
-use crate::tests_remote_mutations_fixtures::{
-    ActorFixture, build_root_projection, build_share_command_params,
-};
 use crate::tests_remote_org_groups::{ORG_ID, known_organization};
 use crate::tests_remote_org_removed_device::go_live;
 use crate::tests_remote_pairing_fixtures::{
@@ -284,56 +278,27 @@ fn a_share_is_signed_only_by_the_device_that_it_names() {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let mut phone = Install::enroll(&mut server, &keys);
-    let alice = ActorFixture::new(0x11, "org-1", TEST_USER_ID, "dev-a");
-    let bob = ActorFixture::new(0x33, "org-1", "bob", "dev-b");
-    let (projection, ..) = build_root_projection(&phone.host, "org-1", "ctr-root", &alice);
-    let mut params = build_share_command_params(&alice, &bob, &projection);
-    let row = phone.row();
-    let mut share_as = |phone: &mut Install, device_id: &str| {
-        params["author"] = json!({
-            "organizationId": "org-1",
-            "signerUserId": TEST_USER_ID,
-            "signerDeviceId": device_id,
-            "useEnrolledDeviceSigner": true,
+    let own = phone.row().device_id;
+    // This install's own device may sign. Then live sync is what a share lacks here.
+    for (device_id, why) in [("laptop-1", "another device"), (&own, "installed sync")] {
+        let share = json!({
+            "operation": "share",
+            "author": {
+                "organizationId": ORG_ID,
+                "signerUserId": TEST_USER_ID,
+                "signerDeviceId": device_id,
+                "useEnrolledDeviceSigner": true,
+            },
+            "containerId": "ctr-root",
+            "subjectId": TEST_USER_ID,
+            "accessLevel": "read",
         });
-        phone.call("remoteContainerMutation", &params)
-    };
-
-    let refused = share_as(&mut phone, "laptop-1")["lastWorkflowResult"].clone();
-    assert_eq!(refused["ok"], false, "{refused}");
-    assert!(refused.to_string().contains("another device"), "{refused}");
-
-    // Another device signed the folder. It is new here, and without live sync nothing
-    // can be read that tells who founded its organization.
-    let refused = share_as(&mut phone, &row.device_id);
-    assert_eq!(refused["effects"], json!([]), "{refused}");
-    let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
-    assert!(error.contains("is stale"), "{error}");
-    assert_eq!(phone.incidents(), 0);
-
-    // A folder that this device has accepted before needs no live sync.
-    let accepted = AccessManifestCheckpoint {
-        object_kind: "container".to_owned(),
-        organization_id: "org-1".to_owned(),
-        object_id: "ctr-root".to_owned(),
-        epoch: 1,
-        manifest_hash: projection["path"][0]["manifestHash"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-        updated_at: NOW_ISO.to_owned(),
-    };
-    let mut storage = HostStoragePort::new(&phone.host);
-    let _ = advance_access_manifest_checkpoint(&mut storage, &accepted).unwrap();
-    let sent = share_as(&mut phone, &row.device_id);
-    let body = sent["effects"][0]["bodyBase64"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no share was sent: {sent}"));
-    let body: Value = serde_json::from_slice(&decode_canonical_base64(body).unwrap()).unwrap();
-    assert!(
-        body.to_string().contains(&name_at_head(&server, &row)),
-        "{body}"
-    );
+        let refused = phone.call("remoteContainerMutation", &share);
+        assert_eq!(refused["effects"], json!([]), "{refused}");
+        let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
+        assert!(error.contains(why), "{device_id}: {error}");
+        assert_eq!(phone.incidents(), 0);
+    }
 }
 
 #[test]

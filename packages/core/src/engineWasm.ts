@@ -146,7 +146,6 @@ export type {
 export type {
   EngineRemoteAuthWorkflowInput,
   EngineRemoteContainerMutationAuthorInput,
-  EngineRemoteContainerMutationBaseInput,
   EngineRemoteContainerMutationInput,
   EngineRemoteDeviceActorInput,
   EngineRemoteDeviceDescriptorInput,
