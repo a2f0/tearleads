@@ -27,6 +27,17 @@ impl Device {
         self.host.advance_ms(1);
     }
 
+    /// The server has the note in `folder` as well, and the user takes it out of there.
+    fn take_note_out_of_second(&mut self, folder: &str) {
+        let linked = json!({ "localId": NOTE, "addContainerIds": [folder] });
+        let _ = self.call("relinkDocument", &linked);
+        let mut storage = HostStoragePort::new(&self.host);
+        let lane = LocalIntentLane::DocumentPlacement;
+        assert!(delete_local_intent_by_lane_subject(&mut storage, lane, DOC_ID).unwrap());
+        let unlinked = json!({ "localId": NOTE, "removeContainerIds": [folder] });
+        let _ = self.call("relinkDocument", &unlinked);
+    }
+
     fn set_note_intent(&self, set: &str) {
         let sql = format!(r#"UPDATE "local_intents" SET {set} WHERE subject_id = ?1"#);
         exec_sql(&self.host, &sql, vec![SqlValue::Text(DOC_ID.to_owned())]);
@@ -56,6 +67,16 @@ fn it_leaves_the_folders_further_up_as_well() {
 }
 
 #[test]
+fn it_does_so_as_well_if_it_only_leaves_one_of_two_folders() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note_out_of_second(INNER);
+    device.move_folder_to(INNER, ARCHIVE);
+    let order = device.changes_in_order();
+    let subjects: Vec<_> = order.iter().map(|(what, _)| what.as_str()).collect();
+    assert_eq!(subjects, [DOC_ID, INNER]);
+}
+
+#[test]
 fn a_note_that_stays_in_the_folder_keeps_nothing_back() {
     let mut device = Device::with_outer_and_inner();
     let (host, state) = (&device.host, &mut device.state);
@@ -77,13 +98,7 @@ fn nor_does_one_that_only_leaves_a_folder_inside_another_one() {
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
 
-    let linked = json!({ "localId": NOTE, "addContainerIds": [IN_OUTER] });
-    let _ = device.call("relinkDocument", &linked);
-    let mut storage = HostStoragePort::new(&device.host);
-    let lane = LocalIntentLane::DocumentPlacement;
-    assert!(delete_local_intent_by_lane_subject(&mut storage, lane, DOC_ID).unwrap());
-    let unlinked = json!({ "localId": NOTE, "removeContainerIds": [IN_OUTER] });
-    let _ = device.call("relinkDocument", &unlinked);
+    device.take_note_out_of_second(IN_OUTER);
     device.move_folder_to(OUTER, INNER);
     assert_eq!(device.next_change().unwrap().1, OUTER);
 }
