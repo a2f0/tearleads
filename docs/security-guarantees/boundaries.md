@@ -167,15 +167,16 @@ the principal and granted containers, leaving old keys no forward bridge:
 
 ### Deleting A Folder Takes An Admin's Signature
 
-A group's signed policy keeps the grant of a deleted folder. A key change has
-to leave such a folder out, or nobody could leave the group any more. The
+A group's signed policy still grants a folder after it was deleted. A key change
+has to leave such a folder out, or nobody could leave the group any more. The
 device does that only if the server shows the [signed
 deletion](../keying-design/signed-container-deletion.md): somebody who was an
 admin of the folder has to have signed that it is deleted in the state that the
 device has verified, or in a later one. Without a valid proof the change stops,
 and so it does if the server still serves a folder inside the deleted one. A
-proof that is false is recorded as a security incident. The user sees which
-folders were left out.
+proof that is false is recorded as a security incident. The grant goes away with
+the key change if the signer is still an admin of the folder as far as the device
+can tell. Otherwise it stays, and the user sees which folder was left out.
 
 - **What a dishonest server cannot do alone:** hide a live folder during a
   removal, so that it keeps the key the removed member has. A deletion signed in

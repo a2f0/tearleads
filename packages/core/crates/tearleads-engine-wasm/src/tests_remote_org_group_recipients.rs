@@ -13,7 +13,8 @@ use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 use tearleads_engine::admin::policy_snapshot::{group_policy_ref, load_cached_group_policy};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerShareRecipient, GroupPrincipalPolicyRef, build_container_share_plan,
+    CallerUnwrapKeys, ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
+    build_container_share_plan,
 };
 
 use super::names::cached_group;

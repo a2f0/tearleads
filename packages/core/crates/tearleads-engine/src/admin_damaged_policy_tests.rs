@@ -1,15 +1,17 @@
 //! A policy that this device has stored does not match what its state signs.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
 };
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::policy_history::VerifiedPrincipalHistorySummary;
 use crate::admin::policy_history_bundle::{verify_and_build_current_bundle, whole_history_of};
+use crate::admin::policy_history_directory::{GroupRole, organization_group_role};
 use crate::admin::policy_history_persist::store_verified_policy;
 use crate::admin::policy_snapshot::check_covered_by_state;
 use crate::admin_group_commit_fixtures::{ORG, TEAM};
@@ -30,6 +32,14 @@ fn stored<S: StoragePort>(device: &mut S) -> PrincipalPolicyBundle {
     stored.unwrap().unwrap()
 }
 
+fn write_column<S: StoragePort>(device: &mut S, principal_id: &str, column: &str, text: &str) {
+    let sql =
+        format!(r#"UPDATE "principal_policy_bundles" SET {column} = ?1 WHERE principal_id = ?2"#);
+    let bindings = [text, principal_id].map(|it| SqlValue::Text(it.to_owned()));
+    let bindings = bindings.to_vec();
+    let _ = device.exec(&SqlQuery { sql, bindings }).unwrap();
+}
+
 /// A device that has read the organization and Team, and then damaged Team's `column`.
 fn damaged_device(
     dir: &TempTestDir,
@@ -41,11 +51,7 @@ fn damaged_device(
     world.copy_to(&mut device, "organization", ORG);
     world.copy_to(&mut device, "group", TEAM);
     let whole = stored(&mut device);
-    let sql =
-        format!(r#"UPDATE "principal_policy_bundles" SET {column} = ?1 WHERE principal_id = ?2"#);
-    let bindings = [text, TEAM].map(|it| SqlValue::Text(it.to_owned()));
-    let bindings = bindings.to_vec();
-    let _ = device.exec(&SqlQuery { sql, bindings }).unwrap();
+    write_column(&mut device, TEAM, column, text);
     assert_ne!(stored(&mut device), whole, "{column}");
     device
 }
@@ -73,6 +79,26 @@ fn a_damaged_policy_is_read_from_the_server_again() {
             assert_eq!(of_team(asked), is_damaged, "{column}: {asked:?}");
         }
     }
+}
+
+/// The directory of the organization says which group is Admins. Here somebody wrote Team in.
+#[test]
+fn a_directory_that_the_organization_has_not_signed_says_nothing() {
+    let dir = TempTestDir::new("unsigned-directory");
+    let device = &mut new_device(&dir);
+    let mut world = World::with_team();
+    world.copy_to(device, "organization", ORG);
+    let signed = organization_group_role(device, ORG, TEAM).unwrap();
+    assert_eq!(signed, Some(GroupRole::Custom));
+    let held = get_current_principal_policy_bundle(device, "organization", ORG);
+    let mut payload: Value =
+        serde_json::from_str(&held.unwrap().unwrap().current_payload_json).unwrap();
+    let directory = decode_canonical_base64(payload["ciphertext"].as_str().unwrap()).unwrap();
+    let mut directory: Value = serde_json::from_slice(&directory).unwrap();
+    directory["adminGroupId"] = json!(TEAM);
+    payload["ciphertext"] = json!(encode_canonical_base64(directory.to_string().as_bytes()));
+    write_column(device, ORG, "current_payload_json", &payload.to_string());
+    assert_eq!(organization_group_role(device, ORG, TEAM).unwrap(), None);
 }
 
 /// A caller is told only that the policy is stale, whatever does not match.

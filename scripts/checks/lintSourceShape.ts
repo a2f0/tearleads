@@ -83,6 +83,7 @@ const scanExtensions = new Set([
   ".jsx",
   ".md",
   ".mjs",
+  ".mts",
   ".sh",
   ".ts",
   ".tsx",

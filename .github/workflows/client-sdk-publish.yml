@@ -14,6 +14,7 @@ on:
     branches: [main]
     paths:
       - packages/client-sdk/**
+      - scripts/release/findNewVersion.sh
       - scripts/release/publishNpmPackage.sh
       - scripts/release/waitForCi.sh
       - package.json
@@ -28,7 +29,8 @@ permissions: {}
 jobs:
   # A merge publishes only after CI passes on the same commit, so a change that
   # breaks main never reaches npm. CI starts from the same push; this job waits
-  # for that run instead of repeating its suites.
+  # for that run instead of repeating its suites. Most merges keep the version.
+  # Then it ends at once, and the publish job does not run.
   ci:
     name: Wait for CI
     if: github.ref == 'refs/heads/main'
@@ -37,6 +39,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      release: ${{ steps.version.outputs.release }}
 
     steps:
       - name: Checkout
@@ -44,7 +48,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Look for a new version
+        id: version
+        run: sh scripts/release/findNewVersion.sh packages/client-sdk/package.json >> "$GITHUB_OUTPUT"
+
       - name: Require CI to pass on this commit
+        if: steps.version.outputs.release != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/release/waitForCi.sh "$GITHUB_SHA"
@@ -52,7 +61,7 @@ jobs:
   publish:
     name: Publish @tearleads/client-sdk
     needs: ci
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.ci.outputs.release == 'true'
     runs-on: ubuntu-latest
     # Publish one version at a time, and never cancel a publish in progress.
     concurrency:

@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
-import * as ts from "typescript";
-
+import { join, relative, resolve } from "node:path";
+import { flattenDiagnosticMessage } from "typescript/async";
 import { knipWorkspacePaths } from "../../knip.config";
+import type { TypeScriptApi } from "../lib/typescriptApi";
 import { dependencyCruiserEntryPoints } from "./dependencySourceRoots";
 import {
   workspacePaths,
@@ -219,8 +219,8 @@ function toPosixPath(filePath: string): string {
   return filePath.replace(/\\/g, "/");
 }
 
-function referencedTsconfigPaths(): string[] {
-  const configFile = ts.readConfigFile("tsconfig.json", ts.sys.readFile);
+async function referencedTsconfigPaths(api: TypeScriptApi): Promise<string[]> {
+  const configFile = await api.readConfigFile(resolve("tsconfig.json"));
   if (configFile.error) {
     return [];
   }
@@ -268,34 +268,30 @@ function staleUnownedFileExceptions(
   return violations;
 }
 
-function typeScriptProjectCoverageViolations(): WorkspaceRegistryViolation[] {
+async function typeScriptProjectCoverageViolations(
+  api: TypeScriptApi,
+): Promise<WorkspaceRegistryViolation[]> {
   const ownedFiles = new Set<string>();
   const violations: WorkspaceRegistryViolation[] = [];
 
-  for (const configPath of referencedTsconfigPaths()) {
+  for (const configPath of await referencedTsconfigPaths(api)) {
     const absoluteConfigPath = resolve(configPath);
-    const configFile = ts.readConfigFile(absoluteConfigPath, ts.sys.readFile);
+    const configFile = await api.readConfigFile(absoluteConfigPath);
     if (configFile.error) {
       violations.push({
-        detail: ts.flattenDiagnosticMessageText(
-          configFile.error.messageText,
-          "\n",
-        ),
+        detail: flattenDiagnosticMessage(configFile.error, "\n"),
         surface: configPath,
       });
       continue;
     }
 
-    const parsedConfig = ts.parseJsonConfigFileContent(
+    const parsedConfig = await api.parseJsonConfigFileContent(
       configFile.config,
-      ts.sys,
-      dirname(absoluteConfigPath),
-      undefined,
-      absoluteConfigPath,
+      { configFileName: absoluteConfigPath },
     );
     for (const error of parsedConfig.errors) {
       violations.push({
-        detail: ts.flattenDiagnosticMessageText(error.messageText, "\n"),
+        detail: flattenDiagnosticMessage(error, "\n"),
         surface: configPath,
       });
     }
@@ -348,9 +344,9 @@ function registryDefinitionViolations(): WorkspaceRegistryViolation[] {
   );
 }
 
-export async function findWorkspaceRegistryViolations(): Promise<
-  WorkspaceRegistryViolation[]
-> {
+export async function findWorkspaceRegistryViolations(
+  api: TypeScriptApi,
+): Promise<WorkspaceRegistryViolation[]> {
   const [packageWorkspaces, packageDirectories, tsconfigWorkspaces] =
     await Promise.all([
       packageWorkspacePaths(),
@@ -362,7 +358,7 @@ export async function findWorkspaceRegistryViolations(): Promise<
 
   return [
     ...registryDefinitionViolations(),
-    ...typeScriptProjectCoverageViolations(),
+    ...(await typeScriptProjectCoverageViolations(api)),
     ...packageWorkspaces.violations,
     ...tsconfigWorkspaces.violations,
     ...(await packageManifestViolations()),

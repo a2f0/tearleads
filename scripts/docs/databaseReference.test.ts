@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { withTypeScript } from "../lib/typescriptApi";
 import { schemaComments } from "./schemaComments";
 import { enumDocs, tableDocs } from "./tableDocs";
 
@@ -44,9 +45,11 @@ export const notATable = 1;
 const privateTable = pgTable("private", {});
 `;
 
-describe("schemaComments", () => {
-  const [blobs, ledger, ...rest] = schemaComments("blobs.ts", module);
+const [blobs, ledger, ...rest] = await withTypeScript((api) =>
+  schemaComments(api, "blobs.ts", module),
+);
 
+describe("schemaComments", () => {
   test("finds exported tables and raw DDL constants only", () => {
     expect(blobs?.key).toBe("blobs");
     expect(ledger?.key).toBe("LEDGER_DDL");

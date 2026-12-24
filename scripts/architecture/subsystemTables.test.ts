@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import * as ts from "typescript";
+import {
+  ModuleKind,
+  ModuleResolutionKind,
+  ScriptTarget,
+} from "typescript/async";
+import { createFileSystemWithLib } from "typescript/fs";
+import { parseSourceFile, withTypeScript } from "../lib/typescriptApi";
 import { findTableViolations } from "./subsystemTables";
 import {
   findTableUsesInProgram,
@@ -111,17 +117,14 @@ test("every declared table has exactly one owner", () => {
   ]);
 });
 
-function parse(fileName: string, lines: readonly string[]): ts.SourceFile {
-  return ts.createSourceFile(
-    fileName,
-    lines.join("\n"),
-    ts.ScriptTarget.Latest,
-    true,
+function parse(fileName: string, lines: readonly string[]) {
+  return withTypeScript((api) =>
+    parseSourceFile(api, fileName, lines.join("\n")),
   );
 }
 
-test("raw SQL reads and writes its tables; prose and comments name none", () => {
-  const source = parse("fixture.ts", [
+test("raw SQL reads and writes its tables; prose and comments name none", async () => {
+  const source = await parse("fixture.ts", [
     'const read = "SELECT id FROM containers WHERE id = ?";',
     `const join = \`SELECT * FROM documents d LEFT JOIN document_projection p ON \${on}\`;`,
     `const write = sql\`INSERT OR IGNORE INTO "local_intents" (id) VALUES (\${id})\`;`,
@@ -140,29 +143,24 @@ test("raw SQL reads and writes its tables; prose and comments name none", () => 
 
 /** Type-checks fixture files in memory, with the real default library. */
 function fixtureUses(files: Readonly<Record<string, readonly string[]>>) {
-  const options: ts.CompilerOptions = {
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
+  const names = Object.keys(files);
+  const compilerOptions = {
+    module: ModuleKind.ESNext,
+    moduleResolution: ModuleResolutionKind.Bundler,
     noEmit: true,
     skipLibCheck: true,
-    target: ts.ScriptTarget.ES2022,
+    target: ScriptTarget.ES2022,
   };
-  const host = ts.createCompilerHost(options);
-  const readHostFile = host.getSourceFile.bind(host);
-  const hostFileExists = host.fileExists.bind(host);
-  host.getSourceFile = (fileName, languageVersion) => {
-    const lines = files[fileName];
-    return lines === undefined
-      ? readHostFile(fileName, languageVersion)
-      : ts.createSourceFile(fileName, lines.join("\n"), languageVersion, true);
-  };
-  host.fileExists = (fileName) => fileName in files || hostFileExists(fileName);
-  const names = Object.keys(files);
-  const hostDirectoryExists = host.directoryExists?.bind(host);
-  host.directoryExists = (directory) =>
-    names.some((fileName) => fileName.startsWith(`${directory}/`)) ||
-    (hostDirectoryExists?.(directory) ?? false);
-  return findTableUsesInProgram(ts.createProgram(names, options, host), names);
+  return withTypeScript(async (api) => {
+    await using snapshot = await api.createSnapshot({
+      createPrograms: [{ rootFiles: names, compilerOptions }],
+      fileSystem: createFileSystemWithLib(
+        names.map((name) => [name, files[name]?.join("\n") ?? ""]),
+      ),
+    });
+    const [program] = snapshot.operation.createdPrograms;
+    return await findTableUsesInProgram(program, names);
+  });
 }
 
 const fixtureRegistry = [
@@ -449,30 +447,30 @@ const expectedViolations = [
   "/fixture/a/viaValues.ts writes betaRows, which Beta owns",
 ];
 
-test("every way of reaching another subsystem's table is classified and checked", () => {
+test("every way of reaching another subsystem's table is classified and checked", async () => {
   expect(
     findTableViolations({
       baseline: {},
-      ...fixtureUses({ ...schemaFixtures, ...useFixtures }),
+      ...(await fixtureUses({ ...schemaFixtures, ...useFixtures })),
       registry: fixtureRegistry,
     }),
   ).toEqual(expectedViolations);
 });
 
-test("resolution does not depend on the order files are read", () => {
+test("resolution does not depend on the order files are read", async () => {
   const reversed = Object.fromEntries(
     Object.entries({ ...schemaFixtures, ...useFixtures }).reverse(),
   );
   expect(
     findTableViolations({
       baseline: {},
-      ...fixtureUses(reversed),
+      ...(await fixtureUses(reversed)),
       registry: fixtureRegistry,
     }),
   ).toEqual(expectedViolations);
 });
 
-test("a local schema step's raw SQL names no table; its Drizzle uses do", () => {
+test("a local schema step's raw SQL names no table; its Drizzle uses do", async () => {
   const steps =
     "/fixture/sqlite/data/sqlite/migrations/localSchemaMigrations.ts";
   const lookalike = "/fixture/sqlite/data/sqlite/migrations/otherSteps.ts";
@@ -480,7 +478,7 @@ test("a local schema step's raw SQL names no table; its Drizzle uses do", () => 
   expect(
     findTableViolations({
       baseline: {},
-      ...fixtureUses({
+      ...(await fixtureUses({
         ...schemaFixtures,
         [steps]: [
           ...sql,
@@ -488,7 +486,7 @@ test("a local schema step's raw SQL names no table; its Drizzle uses do", () => 
           "export const current = tx.insert(betaLog).values(row);",
         ],
         [lookalike]: sql,
-      }),
+      })),
       registry: fixtureRegistry,
     }),
   ).toEqual([
