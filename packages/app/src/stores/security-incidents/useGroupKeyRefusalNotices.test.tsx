@@ -80,6 +80,7 @@ function createDevice() {
             memberCount: 2,
             membersStateHash: null,
             name: groupName,
+            nameUnreadable: false,
             sortOrder: 0,
             stateHash: "hash",
             stateVersion: 1,

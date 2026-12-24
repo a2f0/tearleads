@@ -23,6 +23,7 @@ type SyncExtraCommand = Extract<
     readonly method:
       | "syncRequestDocumentSync"
       | "syncRequestAttachmentSync"
+      | "syncWantGroupNames"
       | "syncPullDocumentPage"
       | "syncFetchPurgeProof"
       | "syncQueryContainerProjections"
@@ -329,6 +330,13 @@ function dispatchExtraSyncCommand<M extends DispatchMode>(
         ),
         wrapStatus,
       );
+    case "syncWantGroupNames":
+      return finish(
+        chain(engine.syncWantGroupNames(request.organizationId), () =>
+          engine.syncStep(),
+        ),
+        wrapStatus,
+      );
     case "syncPullDocumentPage":
       return finish(engine.syncPullDocumentPage(request.frontier), wrapStatus);
     case "syncFetchPurgeProof":
@@ -366,6 +374,7 @@ function dispatchQueryOrSyncShared<M extends DispatchMode>(
   switch (request.method) {
     case "syncRequestDocumentSync":
     case "syncRequestAttachmentSync":
+    case "syncWantGroupNames":
     case "syncPullDocumentPage":
     case "syncFetchPurgeProof":
     case "syncQueryContainerProjections":

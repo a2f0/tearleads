@@ -113,6 +113,7 @@ export function makeOrgReadModelResult(input: {
         memberCount: null,
         membersStateHash: null,
         name: g.name,
+        nameUnreadable: false,
         sortOrder: idx,
         stateHash: g.stateHash,
         stateVersion: null,

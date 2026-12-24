@@ -51,7 +51,8 @@ type SyncSessionMethodKey =
   | "syncRequestCrawl"
   | "syncRefreshRootLane"
   | "syncRequestDocumentSync"
-  | "syncRequestAttachmentSync";
+  | "syncRequestAttachmentSync"
+  | "syncWantGroupNames";
 
 type SyncQueryMethodKey =
   | "syncPullDocumentPage"
@@ -187,6 +188,12 @@ function createSyncSessionMethods(
       return requireProtoSyncStatus(
         clients.sync.syncSetSession(buildSyncSetSessionRequest(session)).status,
         "SyncSetSession",
+      );
+    },
+    syncWantGroupNames(organizationId) {
+      return requireProtoSyncStatus(
+        clients.sync.syncWantGroupNames({ organizationId }).status,
+        "SyncWantGroupNames",
       );
     },
   };
@@ -386,6 +393,10 @@ function createAsyncSyncSessionMethods(
         buildSyncSetSessionRequest(session),
       );
       return requireProtoSyncStatus(res.status, "SyncSetSession");
+    },
+    async syncWantGroupNames(organizationId) {
+      const res = await clients.sync.syncWantGroupNames({ organizationId });
+      return requireProtoSyncStatus(res.status, "SyncWantGroupNames");
     },
   };
 }

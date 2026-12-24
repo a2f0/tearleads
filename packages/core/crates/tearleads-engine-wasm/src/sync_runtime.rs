@@ -13,6 +13,7 @@ use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngi
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
+use crate::commands_organization_check::OrganizationChecks;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
@@ -91,10 +92,8 @@ pub(crate) struct WasmSyncRuntime {
     /// Already-demanded organizations needing background read-model reconciliation after WS hints
     /// (`Some(cursor)` skips if already applied locally; `None` forces reconciliation on revoke).
     pub(crate) pending_org_read_model_syncs: StringMap<Option<String>>,
-    /// Organizations whose directory holds a leave request that is due for a check.
-    pub(crate) pending_leave_request_checks: StringSet,
-    /// Last `trust_epoch()` at which unchecked leave requests were planned.
-    pub(crate) leave_check_trust_epoch: Option<u64>,
+    /// What sync checks about organizations beside their directories.
+    pub(crate) checks: OrganizationChecks,
     /// Whether network connectivity is enabled for background sync and realtime.
     pub(crate) online: bool,
     /// Deferred durable discovery recovery waiting for initial WS `known_containers_ack`
@@ -144,8 +143,7 @@ impl WasmSyncRuntime {
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
             pending_org_read_model_syncs: StringMap::new(),
-            pending_leave_request_checks: StringSet::new(),
-            leave_check_trust_epoch: None,
+            checks: OrganizationChecks::default(),
             online: true,
             pending_ack_discovery_recovery: false,
             memberships: OrganizationMembershipsState::default(),
@@ -205,8 +203,7 @@ impl WasmSyncRuntime {
             self.claimed_role_ids.clear();
             let _ = self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
-            self.pending_leave_request_checks.clear();
-            self.leave_check_trust_epoch = None;
+            self.checks.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();
             self.engine

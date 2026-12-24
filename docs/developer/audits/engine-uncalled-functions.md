@@ -40,7 +40,7 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Checking a leave request | `verify_organization_leave_request` | Entry 16, B18 |
 | Refusing a folder in an organization it left | `is_container_binding_superseded` | Entry 17, described below. **In use** since, keep it |
 | Isolating a document that crashes the app | `write_loro_window`, `delete_own_loro_window`, `list_foreign_loro_windows`, `mark_loro_windows_not_counting`, `get_loro_isolation`, `set_loro_isolation`, `delete_document_loro_state` | Entry 19, described below |
-| Keeping group names for the next start | `save_org_group_display_names` | Entry 13 |
+| Keeping group names for the next start | `save_org_group_display_names` | Entry 13. Gone: sync reads the names itself and stores them in [`group_names.rs`](../../../packages/core/crates/tearleads-client/src/repos/group_names.rs), once the app asks for them with `SyncWantGroupNames` |
 | Citing the new parent in folders below a changed one | `recite_container`, `recite_held_descendants` | Entry 13, lost in part, described below |
 
 ### An organization that a folder left can list it again

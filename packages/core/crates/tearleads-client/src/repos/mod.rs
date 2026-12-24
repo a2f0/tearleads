@@ -52,6 +52,8 @@ mod dormant_metadata;
 pub mod false_deletions;
 /// The notice that a saved change of a group was not made.
 pub mod group_change_notices;
+/// Names of custom groups, as this device read them out of signed policies.
+pub mod group_names;
 /// Durable document checkpoint + tail/queue history and compaction repositories.
 pub mod history;
 mod history_queries;

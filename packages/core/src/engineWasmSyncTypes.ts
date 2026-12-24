@@ -362,6 +362,11 @@ export interface EngineWasmSyncMethods {
     localId: string,
     documentId: string,
   ): EngineWasmSyncStatus;
+  /**
+   * Has sync read the names of an organization's groups, and again whenever one
+   * changes. The host asks for it once it shows them.
+   */
+  syncWantGroupNames(organizationId: string): EngineWasmSyncStatus;
   /** Reads one page of a document's updates. */
   syncPullDocumentPage(
     frontier: EngineWasmPullDocumentPageInput,

@@ -247,39 +247,6 @@ pub fn load_org_groups<S: StoragePort + ?Sized>(
     Ok(out)
 }
 
-/// Conditionally updates hydrated group display names matching `(organization_id, group_id, state_hash)`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn save_org_group_display_names<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    names: &[(String, String, String)],
-) -> Result<u64, RepoError> {
-    if names.is_empty() {
-        return Ok(0);
-    }
-    run_in_savepoint(storage, "save_org_group_names", |tx| {
-        let mut updated = 0_u64;
-        for (group_id, state_hash, display_name) in names {
-            let res = exec_sql(
-                tx,
-                r#"UPDATE "organization_read_model_groups"
-                   SET name = ?4
-                   WHERE organization_id = ?1 AND group_id = ?2 AND state_hash = ?3"#,
-                vec![
-                    SqlValue::Text(organization_id.to_owned()),
-                    SqlValue::Text(group_id.clone()),
-                    SqlValue::Text(state_hash.clone()),
-                    SqlValue::Text(display_name.clone()),
-                ],
-            )?;
-            updated = updated.saturating_add(res.rows_affected);
-        }
-        Ok(updated)
-    })
-}
-
 fn parse_group_member_row(row: &SqlRow) -> Result<OrgGroupMemberRow, RepoError> {
     let table = "organization_read_model_group_members";
     let raw_role = req_text(row, table, "role")?;
@@ -423,6 +390,7 @@ pub fn purge_org_read_model_projection<S: StoragePort + ?Sized>(
             r#"DELETE FROM "organization_read_model_group_members" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_directory_users" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_leave_request_checks" WHERE organization_id = ?1"#,
+            r#"DELETE FROM "organization_group_names" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_groups" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_requesters" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_state" WHERE organization_id = ?1"#,

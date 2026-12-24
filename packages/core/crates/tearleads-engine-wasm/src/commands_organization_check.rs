@@ -1,0 +1,313 @@
+//! Runs what sync checks about an organization in the background, beside its
+//! directory: leave requests, and the names of its groups.
+//!
+//! Like the workflows in [`crate::commands_answered_workflow`], a check runs from
+//! the start with the answers it has so far. It stores each result as soon as it
+//! has one, so that a later run leaves it out.
+
+use std::fmt;
+
+use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::step_projection_checkpoints::{
+    keying_incident_code, record_keying_security_incident,
+};
+use tearleads_engine::sync::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
+
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
+use crate::remote_tape::{
+    MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteWorkflowOpState, http_request_digest,
+    push_invalidation_effect,
+};
+use crate::sync_effects::StepHttpPort;
+use crate::sync_group_names::{NamesPass, WantedGroupNames};
+use crate::sync_runtime::WasmSyncRuntime;
+
+/// What is checked about an organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OrganizationCheck {
+    /// Whether the members signed the leave requests that the directory holds.
+    LeaveRequests,
+    /// What its custom groups are called, in the pass with this number.
+    GroupNames { pass: u64 },
+}
+
+impl OrganizationCheck {
+    /// The operation that a security incident of it is recorded under.
+    const fn operation(self) -> &'static str {
+        match self {
+            Self::LeaveRequests => "organization.leave_request.verify",
+            Self::GroupNames { .. } => "principal.policy.recover",
+        }
+    }
+}
+
+/// What is to be checked for the user who is signed in.
+#[derive(Debug, Default)]
+pub(crate) struct OrganizationChecks {
+    /// Organizations whose directory holds a leave request that is due for a check.
+    pub(crate) leave_requests: StringSet,
+    /// Last `trust_epoch()` at which unchecked leave requests were planned.
+    pub(crate) leave_trust_epoch: Option<u64>,
+    /// Organizations whose group names the host shows.
+    pub(crate) group_names: WantedGroupNames,
+}
+
+impl OrganizationChecks {
+    /// Forgets what was to be checked for the user who was signed in.
+    pub(crate) fn clear(&mut self) {
+        self.leave_requests.clear();
+        self.leave_trust_epoch = None;
+        self.group_names.clear();
+    }
+}
+
+/// What one run of a check came to, with the answers it had.
+#[derive(Debug, Default)]
+pub(crate) struct CheckReport {
+    /// How many results it stored.
+    pub(crate) settled: usize,
+    /// The first refusal of what the server sent, and the principal it is about.
+    pub(crate) refusal: Option<(String, SyncError)>,
+    /// The pass over the group names, if that was the check.
+    pub(crate) names: Option<NamesPass>,
+}
+
+/// The HTTP client of a run.
+pub(crate) type CheckClient<'a> = SyncHttpClient<'a, StepHttpPort, FixedClock>;
+
+/// One check of one organization and the answers it has so far.
+pub(crate) struct OrganizationCheckRun {
+    check: OrganizationCheck,
+    pub(crate) organization_id: String,
+    session_user_id: Option<String>,
+    pub(crate) now_ms: u64,
+    pub(crate) now_iso: String,
+    answers: Vec<RecordedHttpStep>,
+    settled: usize,
+    /// Trust epoch when the first of `answers` was asked for.
+    asked_at_epoch: u64,
+    restarts: u8,
+}
+
+/// A check whose request is in flight.
+pub(crate) struct OrganizationCheckOpState {
+    pub(crate) workflow_id: u64,
+    pub(crate) request_id: u64,
+    request_digest: [u8; 32],
+    run: OrganizationCheckRun,
+}
+
+impl fmt::Debug for OrganizationCheckOpState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OrganizationCheckOpState")
+            .field("request_id", &self.request_id)
+            .field("check", &self.run.check)
+            .field("organization_id", &self.run.organization_id)
+            .field("answers", &self.run.answers.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl WasmSyncRuntime {
+    /// Starts a check. One with nothing to check sends nothing.
+    pub(crate) fn start_organization_check<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        check: OrganizationCheck,
+        organization_id: String,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let run = OrganizationCheckRun {
+            check,
+            organization_id,
+            session_user_id: self.session_user_id(),
+            now_ms,
+            now_iso: format_epoch_ms_iso(now_ms),
+            answers: Vec::new(),
+            settled: 0,
+            asked_at_epoch: self.trust_epoch(),
+            restarts: 0,
+        };
+        self.continue_organization_check(host, None, run, effects);
+    }
+
+    pub(crate) fn deliver_organization_check<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        st: OrganizationCheckOpState,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        if self.session_user_id() != st.run.session_user_id {
+            if let OrganizationCheck::GroupNames { pass } = st.run.check {
+                let organization_id = &st.run.organization_id;
+                self.checks.group_names.interrupt(organization_id, pass);
+            }
+            return;
+        }
+        let mut run = st.run;
+        run.answers.push(RecordedHttpStep {
+            request_digest: st.request_digest,
+            mutating: false,
+            response,
+            answered_at_ms: host.now_ms(),
+        });
+        self.continue_organization_check(host, Some(st.workflow_id), run, effects);
+    }
+
+    /// Has a check that was interrupted start over later.
+    pub(crate) fn requeue_organization_check(&mut self, st: OrganizationCheckOpState) {
+        self.check_again(st.run);
+    }
+
+    fn check_again(&mut self, run: OrganizationCheckRun) {
+        match run.check {
+            OrganizationCheck::LeaveRequests => {
+                let _ = self.checks.leave_requests.insert(run.organization_id);
+            }
+            OrganizationCheck::GroupNames { pass } => {
+                let organization_id = &run.organization_id;
+                self.checks.group_names.interrupt(organization_id, pass);
+            }
+        }
+    }
+
+    fn continue_organization_check<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        workflow_id: Option<u64>,
+        mut run: OrganizationCheckRun,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let Some(request) = self.run_organization_check(host, &mut run, effects) else {
+            return;
+        };
+        if run.answers.len() >= MAX_REMOTE_WORKFLOW_STEPS {
+            // What has a result is out of the way, so another pass gets further.
+            if run.settled > 0 {
+                self.check_again(run);
+            } else {
+                self.finish_names(&run, None);
+            }
+            return;
+        }
+        let request_id = self.driver.alloc_request_id();
+        let op = RemoteWorkflowOpState::OrganizationCheck(Box::new(OrganizationCheckOpState {
+            workflow_id: workflow_id.unwrap_or(request_id),
+            request_id,
+            request_digest: http_request_digest(&request),
+            run,
+        }));
+        self.schedule_remote_http(op, request, effects);
+    }
+
+    /// Runs the check with the answers it has. Returns the request it needs next.
+    fn run_organization_check<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        run: &mut OrganizationCheckRun,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<HttpRequest> {
+        loop {
+            let clock = FixedClock(host.now_ms());
+            let mut storage = HostStoragePort::new(host);
+            let mut http = StepHttpPort::answered(std::mem::take(&mut run.answers));
+            let report = self
+                .build_step_sync_client(&mut http, &clock)
+                .and_then(|client| match run.check {
+                    OrganizationCheck::LeaveRequests => {
+                        Self::check_leave_requests(&mut storage, client, run)
+                    }
+                    OrganizationCheck::GroupNames { .. } => {
+                        self.read_names(&mut storage, client, run)
+                    }
+                })
+                .unwrap_or_else(|err| CheckReport {
+                    refusal: Some((run.organization_id.clone(), err)),
+                    ..CheckReport::default()
+                });
+            let (answers, wanted) = http.into_answers();
+            run.answers = answers;
+            if report.settled > 0 {
+                run.settled += report.settled;
+                push_invalidation_effect(effects, &["org-manager"]);
+            }
+            if report.names.as_ref().is_some_and(NamesPass::kept_policies) {
+                self.note_trust_commit();
+            }
+            if wanted.is_some() {
+                return wanted;
+            }
+            if let Some((object_id, err)) = &report.refusal {
+                if is_rollback_refusal(err)
+                    && self.trust_epoch() != run.asked_at_epoch
+                    && run.restarts < MAX_VERIFIED_READ_RESTARTS
+                {
+                    // Another operation verified something newer than these answers.
+                    run.restarts += 1;
+                    run.answers.clear();
+                    run.asked_at_epoch = self.trust_epoch();
+                    continue;
+                }
+                self.record_check_refusal(&mut storage, run, object_id, err, effects);
+            }
+            self.finish_names(run, report.names.as_ref());
+            return None;
+        }
+    }
+
+    fn finish_names(&mut self, run: &OrganizationCheckRun, found: Option<&NamesPass>) {
+        if let OrganizationCheck::GroupNames { pass } = run.check {
+            let names = &mut self.checks.group_names;
+            names.finish(&run.organization_id, pass, found, run.now_ms);
+        }
+    }
+
+    fn record_check_refusal<H: EngineHostCallbacks>(
+        &self,
+        storage: &mut HostStoragePort<'_, H>,
+        run: &OrganizationCheckRun,
+        object_id: &str,
+        err: &SyncError,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let api_origin = &self.engine.config().api_origin;
+        if keying_incident_code(err).is_some() {
+            record_keying_security_incident(
+                storage,
+                Some(api_origin),
+                run.check.operation(),
+                "principal",
+                Some(object_id),
+                Some(&run.organization_id),
+                err,
+                &run.now_iso,
+            );
+        } else if matches!(err, SyncError::Crypto(_)) {
+            let _ = append_security_incident(
+                storage,
+                &SecurityIncidentWrite {
+                    trust_domain: Some(api_origin.clone()),
+                    code: "crypto_verification_failed".to_owned(),
+                    operation: run.check.operation().to_owned(),
+                    object_kind: "principal".to_owned(),
+                    object_id: Some(object_id.to_owned()),
+                    organization_id: Some(run.organization_id.clone()),
+                    evidence_hashes: StringMap::new(),
+                    detected_at: run.now_iso.clone(),
+                    last_detected_at: run.now_iso.clone(),
+                    occurrence_count: 1,
+                },
+            );
+        } else {
+            return;
+        }
+        push_invalidation_effect(effects, &["system-monitor"]);
+    }
+}

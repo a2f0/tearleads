@@ -1,0 +1,371 @@
+//! Sync reads the names of the groups that the host shows, in the background.
+
+use tearleads_client::repos::group_names::list_group_names;
+use tearleads_client::repos::incidents::list_security_incidents;
+
+use super::*;
+use crate::commands_org_read_model::get_org_read_model_core;
+use crate::proto_org_encode::encode_org_read_model_proto;
+
+const NOTHING: [&str; 0] = [];
+const QUERY: &str = "/writer-projections/query";
+
+/// Alice's organization on the server, and an app that has only listed its groups.
+struct Names {
+    server: Groups,
+    /// The container that seals the names, as the server has it.
+    folder: Value,
+    device: Groups,
+    /// What the server answers instead of a policy.
+    refusal: Option<(u16, Value)>,
+    /// The slices that the last step told the host to read again.
+    changed: String,
+}
+
+impl Names {
+    /// The app of Alice, or of Bob, whom the organization has in Members alone.
+    fn of(user_id: &str) -> Self {
+        let mut server = Groups::new();
+        let _ = server.create();
+        if user_id == BOB_ID {
+            let mut join = add_bob();
+            join["groupId"] = json!(MEMBER_GRP);
+            let _ = server.commit("addUserToGroup", &join);
+        }
+        let folder = create(&[&server.folder])["metadataProjection"].clone();
+        let mut device = with_groups(&server, &[]);
+        device.state = start_app(&device.host, user_id, true);
+        device.fx.alice.verify_as(&device.host, USER_ID);
+        let mut names = Self {
+            server,
+            folder,
+            device,
+            refusal: None,
+            changed: String::new(),
+        };
+        names.list_groups();
+        names.install_keys(user_id);
+        names
+    }
+
+    fn install_keys(&mut self, user_id: &str) {
+        let keys = [&self.device.fx.alice, &self.device.fx.bob][usize::from(user_id == BOB_ID)];
+        let mut credentials = live_actor(keys, ORG_ID).credentials_json("seed");
+        credentials["author"]["signerDeviceId"] = json!("dev-1");
+        credentials["author"]["signerUserId"] = json!(user_id);
+        let _ = self.call("syncInstallCredentials", &credentials);
+    }
+
+    fn call(&mut self, method: &str, params: &Value) -> Value {
+        call_ok(&self.device.host, &mut self.device.state, method, params)
+    }
+
+    fn sql(&self, sql: &str, bindings: &[&str]) {
+        let bindings = bindings.iter().map(|it| SqlValue::Text((*it).to_owned()));
+        let query = SqlQuery {
+            sql: sql.to_owned(),
+            bindings: bindings.collect(),
+        };
+        let _ = HostStoragePort::new(&self.device.host)
+            .exec(&query)
+            .unwrap();
+    }
+
+    /// Stores the list of groups as the server has it now, as sync does.
+    fn list_groups(&self) {
+        let hash_of = |id| {
+            let policy = served_policy(&self.server.host, id);
+            policy["currentState"]["stateHash"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        self.sql(
+            r#"INSERT OR REPLACE INTO "organization_read_model_state"
+                 (organization_id, cursor, profile_document_id, member_group_id,
+                  member_group_state_hash, organization_state_hash, organization_state_version,
+                  organization_key_epoch, organization_key_fingerprint,
+                  organization_member_count, updated_at)
+               VALUES (?1, 'c1', NULL, ?2, ?3, ?4, 1, 1, ?4, 2, ?5)"#,
+            &[
+                ORG_ID,
+                MEMBER_GRP,
+                &hash_of(MEMBER_GRP),
+                &hash_of(ORG_ID),
+                NOW_ISO,
+            ],
+        );
+        for (id, name) in [
+            (ADMIN_GRP, "Admins"),
+            (MEMBER_GRP, "Members"),
+            (GROUP_ID, ""),
+        ] {
+            self.sql(
+                r#"INSERT OR REPLACE INTO "organization_read_model_groups"
+                     (organization_id, group_id, sort_order, name, created_at, is_builtin,
+                      state_hash, state_version, key_epoch, key_fingerprint, member_count)
+                   VALUES (?1, ?2, 0, ?3, ?4, ?3 <> '', ?5, 1, 1, ?5, 1)"#,
+                &[ORG_ID, id, name, NOW_ISO, &hash_of(id)],
+            );
+        }
+    }
+
+    fn want(&mut self) {
+        let sync = self.device.state.sync.as_mut().unwrap();
+        sync.checks.group_names.want(ORG_ID);
+    }
+
+    /// The answer to what the names need, or `None` for the rest of sync.
+    fn answer(&self, url: &str) -> Option<(u16, Value)> {
+        if url.ends_with(QUERY) {
+            return Some((200, served(&self.folder)));
+        }
+        let (_, id) = url
+            .split('?')
+            .next()?
+            .strip_suffix("/policy")?
+            .rsplit_once('/')?;
+        let refusal = self.refusal.clone();
+        Some(refusal.unwrap_or_else(|| (200, served_policy(&self.server.host, id))))
+    }
+
+    /// Runs sync until it has nothing more to send, and returns what it asked for the
+    /// names: the ID of a principal, or the query for the container.
+    fn step(&mut self) -> Vec<String> {
+        let next = self.call("syncStep", &json!({}));
+        self.answer_all(next)
+    }
+
+    fn answer_all(&mut self, mut next: Value) -> Vec<String> {
+        let mut asked = Vec::new();
+        self.changed.clear();
+        loop {
+            self.changed += &next["effects"].to_string();
+            if next["activeHttpRequestIds"] == json!([]) {
+                return asked;
+            }
+            let (id, _, url, _) = first_http(&next);
+            let (status, answer) = self.answer(&url).map_or_else(
+                || (503, json!({ "error": "not now" })),
+                |answer| {
+                    let path = url.split('?').next().unwrap();
+                    let path = path.strip_suffix("/policy").unwrap_or(path);
+                    asked.push(path.rsplit('/').next().unwrap().to_owned());
+                    answer
+                },
+            );
+            let Groups { host, state, .. } = &mut self.device;
+            next = deliver_json(host, state, id, status, &answer);
+        }
+    }
+
+    /// The name that the group is shown with, and whether nobody can read it.
+    fn shown(&self) -> (String, bool) {
+        let read = get_org_read_model_core(&self.device.host, ORG_ID, None).unwrap();
+        let mut groups = encode_org_read_model_proto(read).groups.into_iter();
+        let group = groups.find(|it| it.group_id == GROUP_ID).unwrap();
+        (group.name, group.name_unreadable)
+    }
+
+    fn incidents(&self) -> Vec<String> {
+        let mut storage = HostStoragePort::new(&self.device.host);
+        let found = list_security_incidents(&mut storage, 10).unwrap();
+        found.into_iter().map(|it| it.operation).collect()
+    }
+}
+
+fn family() -> (String, bool) {
+    ("Family Care".to_owned(), false)
+}
+
+fn unread() -> (String, bool) {
+    (String::new(), false)
+}
+
+#[test]
+fn a_name_is_read_once_after_the_host_asked_for_it() {
+    for user_id in [USER_ID, BOB_ID] {
+        let mut names = Names::of(user_id);
+        assert_eq!(names.step(), NOTHING, "{user_id}: nobody shows them");
+        names.want();
+        let asked = names.step();
+        assert_eq!(
+            asked.iter().filter(|it| *it == "query").count(),
+            1,
+            "{asked:?}"
+        );
+        assert_eq!(names.shown(), family(), "{user_id}: {asked:?}");
+        assert!(names.changed.contains("org-manager"), "{}", names.changed);
+
+        names.want();
+        assert_eq!(names.step(), NOTHING, "{user_id}: it is stored");
+        // Nor after a restart.
+        names.device.state = start_app(&names.device.host, user_id, true);
+        names.install_keys(user_id);
+        names.want();
+        assert_eq!(names.step(), NOTHING, "{user_id}: it still is");
+        assert_eq!(names.shown(), family());
+        assert_eq!(names.incidents(), NOTHING);
+    }
+}
+
+#[test]
+fn whoever_makes_a_group_has_its_name_at_once() {
+    let names = Names::of(USER_ID);
+    let policy = served_policy(&names.server.host, GROUP_ID);
+    let mut storage = HostStoragePort::new(&names.server.host);
+    let stored = list_group_names(&mut storage, ORG_ID).unwrap();
+    let [name] = stored.as_slice() else {
+        panic!("one group was made: {stored:?}");
+    };
+    assert_eq!(name.group_id, GROUP_ID);
+    assert_eq!(
+        policy["currentState"]["stateHash"],
+        name.state_hash.as_str()
+    );
+    assert_eq!(name.name.as_deref(), Some("Family Care"));
+}
+
+/// As the page may do when it has read who the device belongs to.
+#[test]
+fn sync_still_reads_the_names_after_it_was_started_again() {
+    for (user_id, reads) in [(USER_ID, true), (BOB_ID, false)] {
+        let mut names = Names::of(USER_ID);
+        names.want();
+        let start = json!({ "apiOrigin": API, "userId": user_id, "deviceId": "dev-1" });
+        let _ = names.call("syncInit", &start);
+        let session =
+            json!({ "userId": user_id, "token": "tok-2", "issuedAtMs": 1_775_044_800_000_u64 });
+        let next = names.call("syncSetSession", &session);
+        let mut asked = names.answer_all(next);
+        names.install_keys(user_id);
+        asked.extend(names.step());
+        assert_eq!(asked != NOTHING, reads, "{user_id}: {asked:?}");
+        assert_eq!(names.shown() == family(), reads, "{user_id}");
+    }
+}
+
+#[test]
+fn a_group_keeps_its_name_until_the_one_in_its_new_state_is_read() {
+    let mut names = Names::of(USER_ID);
+    names.want();
+    let _ = names.step();
+    let _ = names.server.commit("addUserToGroup", &add_bob());
+    names.list_groups();
+    assert_eq!(names.shown(), family(), "not read again yet");
+    let sync = names.device.state.sync.as_mut().unwrap();
+    sync.plan_organization_checks(&names.device.host);
+    let asked = names.step();
+    assert!(asked.iter().any(|it| it == GROUP_ID), "{asked:?}");
+    assert_eq!(names.shown(), family());
+    assert_eq!(names.step(), NOTHING);
+}
+
+#[test]
+fn a_name_that_was_missed_is_asked_for_again_after_a_while() {
+    for (status, returns) in [(503, true), (404, false)] {
+        let mut names = Names::of(USER_ID);
+        let refusal = json!({ "error": "no", "code": "group_not_found" });
+        names.refusal = Some((status, refusal));
+        names.want();
+        assert_ne!(names.step(), NOTHING);
+        assert_eq!(names.shown(), unread(), "{status}");
+        names.refusal = None;
+        names.want();
+        assert_eq!(names.step(), NOTHING, "{status}: not at once");
+
+        names.device.host.advance_ms(3_600_000);
+        assert_eq!(names.step() != NOTHING, returns, "{status}: later");
+        // Whoever holds the key may have changed what the server gives out.
+        let mut join = add_bob();
+        join["groupId"] = json!(MEMBER_GRP);
+        let _ = names.server.commit("addUserToGroup", &join);
+        names.list_groups();
+        names.want();
+        let _ = names.step();
+        assert_eq!(names.shown(), family(), "{status}");
+    }
+}
+
+/// The server may call any group a custom one.
+#[test]
+fn a_name_that_nobody_can_read_is_not_asked_for_again() {
+    let mut names = Names::of(USER_ID);
+    let policy = served_policy(&names.server.host, MEMBER_GRP);
+    let hash = policy["currentState"]["stateHash"].as_str().unwrap();
+    names.sql(
+        r#"UPDATE "organization_read_model_groups" SET is_builtin = 0, name = '', state_hash = ?2
+           WHERE group_id = ?1"#,
+        &[MEMBER_GRP, hash],
+    );
+    names.want();
+    let _ = names.step();
+    let read = get_org_read_model_core(&names.device.host, ORG_ID, None).unwrap();
+    let groups = encode_org_read_model_proto(read).groups;
+    let members = groups.iter().find(|it| it.group_id == MEMBER_GRP).unwrap();
+    assert_eq!((members.name.as_str(), members.name_unreadable), ("", true));
+    assert_eq!(names.shown(), family(), "the others are read");
+    names.device.host.advance_ms(3_600_000);
+    names.want();
+    assert_eq!(names.step(), NOTHING);
+}
+
+#[test]
+fn a_policy_that_nobody_signed_names_no_group() {
+    let mut names = Names::of(USER_ID);
+    let mut forged = served_policy(&names.server.host, ORG_ID);
+    forged["currentState"]["keyFingerprint"] = json!("f".repeat(64));
+    names.refusal = Some((200, forged));
+    names.want();
+    let _ = names.step();
+    assert_eq!(names.shown(), unread());
+    assert_eq!(names.incidents(), ["principal.policy.recover"]);
+    assert!(
+        names.changed.contains("system-monitor"),
+        "{}",
+        names.changed
+    );
+}
+
+#[test]
+fn names_wait_for_a_connection_and_for_the_end_of_a_pause() {
+    let mut names = Names::of(USER_ID);
+    let pause = |paused| json!({ "organizationId": ORG_ID, "paused": paused });
+    let _ = names.call("setOrgSyncPause", &pause(true));
+    names.want();
+    assert_eq!(names.step(), NOTHING, "it is paused");
+    let _ = names.call("setOrgSyncPause", &pause(false));
+
+    // The connection goes while the first request is out.
+    let mut next = names.call("syncStep", &json!({}));
+    while names.answer(&first_http(&next).2).is_none() {
+        let (id, ..) = first_http(&next);
+        let Groups { host, state, .. } = &mut names.device;
+        next = deliver_json(host, state, id, 503, &json!({ "error": "not now" }));
+    }
+    let _ = names.call("syncSetOnline", &json!({ "online": false }));
+    assert_eq!(names.shown(), unread());
+    let next = names.call("syncSetOnline", &json!({ "online": true }));
+    let mut asked = names.answer_all(next);
+    asked.extend(names.step());
+    assert_eq!(names.shown(), family(), "{asked:?}");
+}
+
+#[test]
+fn nobody_reads_names_for_who_signed_out() {
+    let mut names = Names::of(USER_ID);
+    names.want();
+    let next = names.call("syncLogout", &json!({}));
+    let mut asked = names.answer_all(next);
+    // Bob signs in with the same app, and shows no groups.
+    let start =
+        json!({ "apiOrigin": "https://api.example", "userId": BOB_ID, "deviceId": "dev-1" });
+    let _ = names.call("syncInit", &start);
+    let session =
+        json!({ "userId": BOB_ID, "token": "tok-bob", "issuedAtMs": 1_775_044_800_000_u64 });
+    let next = names.call("syncSetSession", &session);
+    asked.extend(names.answer_all(next));
+    names.install_keys(BOB_ID);
+    asked.extend(names.step());
+    assert_eq!(asked, NOTHING);
+}
