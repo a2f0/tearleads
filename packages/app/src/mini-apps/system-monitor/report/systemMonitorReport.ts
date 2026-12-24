@@ -308,7 +308,9 @@ function formatWriteQueueItem(
       formatMetadataValue(operation.updatedAt),
       formatMetadataValue(operation.lastAttemptedAt),
       formatOpaqueIdentifier(operation.targetContainerId),
-      formatRedactedPresence(operation.lastError),
+      formatRedactedPresence(
+        operation.lastError ?? operation.lastTryError ?? null,
+      ),
     ]),
   );
 

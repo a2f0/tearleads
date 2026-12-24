@@ -4,14 +4,12 @@ import type {
   FinishDevicePairingOutcome,
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
-  RootPublicIdentity,
 } from "@tearleads/client-sdk";
-import { runRustEngineSeedPhraseRecovery } from "@tearleads/client-sdk/engine-workflows";
 import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-  validateIdentitySeedPhrase,
-} from "@tearleads/crypto";
+  deriveSeedPhraseRootIdentity,
+  runRustEngineSeedPhraseRecovery,
+} from "@tearleads/client-sdk/engine-workflows";
+import { validateIdentitySeedPhrase } from "@tearleads/crypto";
 import { type MutableRefObject, useCallback } from "react";
 import {
   completeRustEngineDevicePairing,
@@ -268,26 +266,6 @@ function useCompleteDevicePairingAction(
       transitionInFlightRef,
     ],
   );
-}
-
-async function deriveSeedPhraseRootIdentity(
-  seedPhrase: string,
-): Promise<RootPublicIdentity> {
-  const derived = await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
-  try {
-    return {
-      encapsulationPublicKey: new Uint8Array(
-        derived.encapsulationKeyPair.publicKey,
-      ),
-      signingFingerprint: await toFingerprint(
-        derived.signingKeyPair.signingPublicKey,
-      ),
-      signingPublicKey: new Uint8Array(derived.signingKeyPair.signingPublicKey),
-    };
-  } finally {
-    derived.signingKeyPair.signingPrivateKey.fill(0);
-    derived.encapsulationKeyPair.secretKey.fill(0);
-  }
 }
 
 async function runSeedPhraseRecovery(input: {

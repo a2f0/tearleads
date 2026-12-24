@@ -44,18 +44,16 @@ use crate::commands_search::{
 };
 use crate::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::proto_containers_recovery::usize_to_u64;
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_limit,
     validate_opt_non_empty,
 };
-use crate::proto_org_encode::encode_local_intent_proto;
 use crate::proto_queries_encode::{
     decode_list_all_documents_sort, decode_opt_offset, decode_opt_string_list,
     decode_scope_filter_proto, decode_search_item_kinds, decode_search_sort,
     encode_calendar_item_proto, encode_calendar_source_proto, encode_completed_download_proto,
-    encode_identity_candidate_proto, encode_pending_attachment_proto,
-    encode_pending_download_proto, encode_queued_update_proto, encode_search_documents_response,
+    encode_identity_candidate_proto, encode_pending_download_proto, encode_pending_writes_proto,
+    encode_search_documents_response,
 };
 use crate::read_transaction::ReadTransaction;
 
@@ -379,32 +377,12 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         request: ListPendingWritesRequest,
     ) -> Result<ListPendingWritesResponse, Self::Error> {
         let limit = validate_opt_limit(request.limit, "limit", 500, 2000)?;
-        let res =
+        let mut res =
             list_pending_writes_core(self.host, limit).map_err(EngineProtoError::from_cmd_err)?;
-        Ok(ListPendingWritesResponse {
-            queued_updates: res
-                .queued_updates
-                .into_iter()
-                .map(encode_queued_update_proto)
-                .collect(),
-            pending_attachments: res
-                .pending_attachments
-                .into_iter()
-                .map(encode_pending_attachment_proto)
-                .collect(),
-            local_intents: res
-                .local_intents
-                .into_iter()
-                .map(encode_local_intent_proto)
-                .collect(),
-            orphaned_document_count: usize_to_u64(res.orphaned_document_count),
-            orphaned_document_ids: res.orphaned_document_ids,
-            retained_recovery_folder_count: usize_to_u64(res.retained_recovery_folder_count),
-            retained_recovery_folder_ids: res.retained_recovery_folder_ids,
-            total_count: usize_to_u64(res.total_count),
-            held_places: res.held_places,
-            intent_organization_ids: res.intent_organization_ids,
-        })
+        if let Some(sync) = self.state.sync.as_ref() {
+            sync.name_failed_tries(&mut res);
+        }
+        Ok(encode_pending_writes_proto(res))
     }
 
     fn list_pending_downloads(

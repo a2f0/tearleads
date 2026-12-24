@@ -27,7 +27,7 @@ use crate::tests_live_sync_fixtures::{
 };
 use crate::tests_mutations::ROOT_ID as LIVE_ROOT;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
-use crate::tests_remote_reset::enroll_test_device;
+use crate::tests_remote_reset::{enroll_test_device, pin_founder};
 use crate::tests_session_root::{
     answer_projection, ask_root as ask_root_for, name_root, pin_identity, refused_batch,
     remote_root_row, replay_answer, replay_step, root_batch, selected_root, sync_with_root_history,
@@ -188,6 +188,7 @@ fn a_replaced_organization_takes_its_root_with_it() {
         Some((USER.to_owned(), ORG.to_owned(), ROOT.to_owned()));
     // The new organization was created, and its root signed, before the reset.
     verify_root_of(&host, NEW_ORG, NEW_ROOT);
+    pin_founder(&host, NEW_ORG, USER);
 
     let _ = call_ok(
         &host,
