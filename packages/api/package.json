@@ -30,7 +30,7 @@
     "@tearleads/loro": "workspace:*",
     "@tearleads/validators": "workspace:*",
     "drizzle-orm": "0.45.4",
-    "hono": "4.13.16",
+    "hono": "4.13.28",
     "loro-crdt": "catalog:",
     "zod": "catalog:"
   },

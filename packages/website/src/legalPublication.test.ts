@@ -21,6 +21,66 @@ beforeAll(() => {
   ).toBe(0);
 });
 
+/** Builds the site into a temporary directory and removes it after `check`. */
+async function withBuiltSite(
+  overrides: NodeJS.ProcessEnv,
+  check: (output: string) => Promise<void>,
+): Promise<void> {
+  const output = await mkdtemp(resolve(tmpdir(), "tearleads-legal-build-"));
+  const child = Bun.spawn(
+    [resolve(website, "node_modules/.bin/astro"), "build", "--outDir", output],
+    {
+      cwd: website,
+      // An undefined override removes the inherited variable.
+      env: {
+        ...process.env,
+        PUBLIC_STRIPE_CUSTOMER_PORTAL_URL:
+          "https://billing.stripe.com/p/login/test",
+        ASTRO_TELEMETRY_DISABLED: "1",
+        ...overrides,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  try {
+    const [code, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expect(code, `${stdout}\n${stderr}`).toBe(0);
+    await check(output);
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await child.exited;
+    await rm(output, { recursive: true, force: true });
+  }
+}
+
+// Deployments leave NODE_ENV unset, which makes a production build.
+for (const [nodeEnv, tracked] of [
+  [undefined, true],
+  ["test", false],
+] as const) {
+  test(`the shared layout ${tracked ? "emits" : "leaves out"} click tracking with NODE_ENV ${nodeEnv ?? "unset"}`, async () => {
+    await withBuiltSite({ NODE_ENV: nodeEnv }, async (output) => {
+      const index = await Bun.file(resolve(output, "index.html")).text();
+      const sources = [
+        ...index.matchAll(/<script\b[^>]*\bsrc="(\/_astro\/[^"]+)"[^>]*>/g),
+      ].map((match) => match[1]);
+      const scripts = await Promise.all(
+        sources.map((source) => Bun.file(resolve(output, `.${source}`)).text()),
+      );
+      expect(
+        scripts.some((script) =>
+          script.includes("https://ct.a2f0.net/v1/clicks"),
+        ),
+      ).toBe(tracked);
+    });
+  }, 30_000);
+}
+
 for (const [environment, supportSetting] of [
   ["production", undefined],
   ["production", "true"],
@@ -29,51 +89,14 @@ for (const [environment, supportSetting] of [
   [undefined, undefined],
 ] as const) {
   test(`website contacts and legal documents in ${environment ?? "ordinary"} builds (support setting ${supportSetting ?? "unset"})`, async () => {
-    const output = await mkdtemp(resolve(tmpdir(), "tearleads-legal-build-"));
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
+    const overrides = {
       // Publication must not depend on an inherited NODE_ENV.
       NODE_ENV: "test",
-      PUBLIC_STRIPE_CUSTOMER_PORTAL_URL:
-        "https://billing.stripe.com/p/login/test",
-      ASTRO_TELEMETRY_DISABLED: "1",
+      PUBLIC_SUPPORT_EMAIL_ENABLED: supportSetting,
+      PUBLIC_ENVIRONMENT: environment,
     };
-    if (supportSetting === undefined) delete env.PUBLIC_SUPPORT_EMAIL_ENABLED;
-    else env.PUBLIC_SUPPORT_EMAIL_ENABLED = supportSetting;
-    if (environment === undefined) delete env.PUBLIC_ENVIRONMENT;
-    else env.PUBLIC_ENVIRONMENT = environment;
-    const child = Bun.spawn(
-      [
-        resolve(website, "node_modules/.bin/astro"),
-        "build",
-        "--outDir",
-        output,
-      ],
-      { cwd: website, env, stdout: "pipe", stderr: "pipe" },
-    );
-    try {
-      const [code, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ]);
-      expect(code, `${stdout}\n${stderr}`).toBe(0);
+    await withBuiltSite(overrides, async (output) => {
       const index = await Bun.file(resolve(output, "index.html")).text();
-      const scripts = await Promise.all(
-        [...index.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g)]
-          .map((match) => match[1])
-          .filter(
-            (source): source is string =>
-              source?.startsWith("/_astro/") === true,
-          )
-          .map((source) => Bun.file(resolve(output, `.${source}`)).text()),
-      );
-      // Prove the shared layout emits its CT initializer in actual builds.
-      expect(
-        scripts.some((script) =>
-          script.includes("https://ct.a2f0.net/v1/clicks"),
-        ),
-      ).toBe(true);
       const channel = environment === "staging" ? "canary" : "stable";
       for (const target of ["macos-arm64", "linux-x64"]) {
         const appName =
@@ -180,10 +203,6 @@ for (const [environment, supportSetting] of [
         );
         expect(html.includes('name="robots"')).toBe(environment === "staging");
       }
-    } finally {
-      if (child.exitCode === null) child.kill();
-      await child.exited;
-      await rm(output, { recursive: true, force: true });
-    }
+    });
   }, 30_000);
 }

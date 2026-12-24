@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { satteriCollectHastText } from "@astrojs/markdown-satteri";
 import type { AstroIntegration } from "astro";
 import GithubSlugger from "github-slugger";
 import { resolveDocHref } from "./technicalDocs";
@@ -21,12 +22,11 @@ import { resolveDocHref } from "./technicalDocs";
  * Markdown inside the website package is left alone.
  */
 
-interface Element {
-  readonly type: "element";
-  readonly tagName: string;
-  readonly properties?: Record<string, unknown>;
-  readonly children?: readonly unknown[];
-}
+/** Sätteri's own element node; its Astro package does not export the type. */
+type Element = Extract<
+  Parameters<typeof satteriCollectHastText>[0],
+  { type: "element" }
+>;
 
 interface VisitorContext {
   textContent(node: Readonly<Element>): string;
@@ -61,7 +61,7 @@ export function docLinksPlugin({
   const slugger = new GithubSlugger();
   let titleReplaced = false;
   const visitHeading = (node: Readonly<Element>, ctx: VisitorContext) => {
-    const existing = node.properties?.id;
+    const existing = node.properties.id;
     const id =
       typeof existing === "string"
         ? existing
@@ -86,7 +86,7 @@ export function docLinksPlugin({
         if (headingTags.includes(node.tagName)) {
           visitHeading(node, ctx);
         } else if (node.tagName === "a") {
-          const href = node.properties?.href;
+          const href = node.properties.href;
           if (typeof href === "string") {
             ctx.setProperty(node, "href", resolveDocHref(href, source));
           }
