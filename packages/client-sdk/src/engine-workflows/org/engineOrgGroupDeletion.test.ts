@@ -12,6 +12,7 @@ afterEach(() => {
 
 const AUTHOR = { organizationId: "org-1", signerUserId: "user-alice" };
 const DIRECTORY = {
+  containerMutations: [],
   createdAt: "2026-05-20T12:00:00.000Z",
   head: {
     keyEpoch: 1,
