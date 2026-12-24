@@ -16,7 +16,7 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::{
-    container_takes_nothing_yet, container_waits_for_move, move_waits_for_target,
+    container_takes_nothing_yet, container_waits_for_move,
 };
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
@@ -30,8 +30,19 @@ use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_refused_moves::RefusedBefore;
 use crate::sync_runtime::WasmSyncRuntime;
 
+#[path = "sync_move_order.rs"]
+mod move_order;
+
+use move_order::select_move_intent;
+
 pub(crate) enum SelectedIntent {
     Run(Box<ReplayWorkItem>),
+    /// Nothing is left that has not failed yet. The folder whose listing something waits
+    /// for is read as well, or a change that always fails would keep that waiting.
+    RunAgain {
+        work: Box<ReplayWorkItem>,
+        parent_id: Option<String>,
+    },
     WaitParentListing {
         parent_id: String,
         cooldown_retry_at: Option<u64>,
@@ -60,6 +71,31 @@ pub(crate) fn has_unsynced_container_create_intent<S: StoragePort + ?Sized>(
         get_local_intent(storage, LocalIntentLane::ContainerCreate, container_id)?
             .is_some_and(|i| !matches!(i.sync_status, LocalIntentSyncStatus::Synced)),
     )
+}
+
+/// Whether only the user can end what the creation waits for.
+fn is_creation_held(intent: &LocalIntentRecord) -> bool {
+    matches!(&intent.hold, LocalIntentHold::Held { kind, .. }
+        if kind == "slot_taken" || kind == "path_too_deep")
+}
+
+/// For a folder that is still to be created: whether it will be without the user doing
+/// anything.
+fn will_be_created<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<Option<bool>, SyncError> {
+    let creation = get_local_intent(storage, LocalIntentLane::ContainerCreate, container_id)?;
+    let Some(intent) =
+        creation.filter(|intent| !matches!(intent.sync_status, LocalIntentSyncStatus::Synced))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(
+        matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
+            && !is_creation_held(&intent)
+            && !has_held_place(storage, CONTAINER_METADATA_APP_KIND, container_id, "")?,
+    ))
 }
 
 fn select_create_intent<S: StoragePort + ?Sized>(
@@ -92,11 +128,7 @@ fn select_create_intent<S: StoragePort + ?Sized>(
             false
         };
         match &intent.hold {
-            LocalIntentHold::Held { kind, .. }
-                if kind == "slot_taken" || kind == "path_too_deep" =>
-            {
-                continue;
-            }
+            _ if is_creation_held(&intent) => continue,
             LocalIntentHold::Held { kind, since } if kind == "awaiting_parent_listing" => {
                 let lane_id = format!("parent:{}", intent.target_container_id);
                 let checked = storage
@@ -145,44 +177,6 @@ fn select_create_intent<S: StoragePort + ?Sized>(
 
 fn run(work: ReplayWorkItem) -> SelectedIntent {
     SelectedIntent::Run(Box::new(work))
-}
-
-fn select_move_intent<S: StoragePort + ?Sized>(
-    runtime: &WasmSyncRuntime,
-    storage: &mut S,
-    later: &mut RefusedBefore,
-) -> Result<Option<LocalIntentRecord>, SyncError> {
-    let engine = &runtime.engine;
-    for intent in list_local_intents_by_lane_status_bounded(
-        storage,
-        LocalIntentLane::ContainerMove,
-        LocalIntentSyncStatus::Pending,
-        MAX_INTENT_SCAN,
-    )? {
-        if engine.is_container_org_blocked(storage, &intent.subject_id)?
-            || get_container(storage, &intent.subject_id)?
-                .is_some_and(|ctr| ctr.server_created_at.is_none())
-            || get_container(storage, &intent.target_container_id)?
-                .is_some_and(|dst| engine.is_organization_sync_blocked(&dst.organization_id))
-        {
-            continue;
-        }
-        if has_unsynced_container_create_intent(storage, &intent.subject_id)? {
-            continue;
-        }
-        if !tearleads_engine::editing::is_cancelled(&intent)
-            && (has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id, "")?
-                || move_waits_for_target(storage, &intent.subject_id, &intent.target_container_id)?
-                || get_container(storage, &intent.target_container_id)?
-                    .is_some_and(|dst| dst.server_created_at.is_none()))
-        {
-            continue;
-        }
-        if let Some(intent) = runtime.unless_refused_before(intent, later) {
-            return Ok(Some(intent));
-        }
-    }
-    Ok(None)
 }
 
 fn select_placement_intent<S: StoragePort + ?Sized>(
@@ -277,7 +271,9 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
     if let Some(intent) = select_placement_intent(runtime, &mut storage, &mut later)? {
         return Ok(SelectedIntent::run(intent));
     }
-    if let Some(work) = select_local_document_create(engine, &mut storage)? {
+    if let Some(work) =
+        select_local_document_create(engine, &mut storage, &runtime.failed_tries, &mut later)?
+    {
         return Ok(run(work));
     }
     if let Some(intent) = later.due_again {
@@ -288,6 +284,12 @@ pub(crate) fn select_next_eligible_intent<H: EngineHostCallbacks>(
         select_listed_root(runtime, &mut storage, now_ms, &mut later.next_retry_at)?
     {
         return Ok(run(root_work));
+    }
+    if let Some((_, work)) = later.failed_first {
+        return Ok(SelectedIntent::RunAgain {
+            work: Box::new(work),
+            parent_id: waiting_parent,
+        });
     }
     if let Some(parent_id) = waiting_parent {
         return Ok(SelectedIntent::WaitParentListing {

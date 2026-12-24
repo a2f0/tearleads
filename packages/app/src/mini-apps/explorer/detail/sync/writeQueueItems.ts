@@ -140,10 +140,20 @@ export function getBlockedReasonLabel(code: SyncRefusalCode): string | null {
   return getSyncRefusalReasonLabel(code);
 }
 
-/** The first error any of the entry's operations recorded, if one did. */
+/** What the operation's last try ended with, whether or not it was refused. */
+export function getOperationError(
+  operation: PendingWriteQueueOperation,
+): string | null {
+  return operation.lastError ?? operation.lastTryError ?? null;
+}
+
+/** The entry's first stored error, or else how the first failed try ended. */
 function getWriteQueueItemError(item: PendingWriteQueueItem): string | null {
+  const stored = item.operations.find((operation) => operation.lastError);
   return (
-    item.operations.find((operation) => operation.lastError)?.lastError ?? null
+    stored?.lastError ??
+    item.operations.map(getOperationError).find(Boolean) ??
+    null
   );
 }
 

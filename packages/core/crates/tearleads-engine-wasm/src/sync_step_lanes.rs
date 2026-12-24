@@ -322,7 +322,7 @@ impl WasmSyncRuntime {
                 }
                 push_refusal_effect(&err, effects);
                 let (key, token) = op.admitted();
-                self.fail_live_lane(key, token, now_ms, &err);
+                self.fail_shown_lane(key, token, now_ms, &err, effects);
                 LaneStartOutcome::Settled
             }
         };
