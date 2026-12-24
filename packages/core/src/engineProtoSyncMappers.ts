@@ -220,7 +220,7 @@ function encodeSignerPublicKeys(
   }));
 }
 
-export function encodeCredentialBundleFields(
+function encodeCredentialBundleFields(
   credentials: Pick<
     EngineWasmSyncCredentialsInput,
     | "author"
