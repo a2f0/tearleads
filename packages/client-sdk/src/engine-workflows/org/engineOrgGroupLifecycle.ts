@@ -12,7 +12,6 @@ import {
   readRecordField,
 } from "../engineRemoteWorkflow";
 import { isOutdatedOrganizationError } from "../engineRemoteWorkflowError";
-import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import { commitEngineGroupChange } from "./engineOrgGroupCommit";
 import {
   type OrgMutationEnv,
@@ -140,13 +139,6 @@ export async function createEngineOrganizationGroup(input: {
   if (!groupHead) {
     throw new Error("Group could not be created");
   }
-  const trimmedName = input.name.trim();
-  cacheEngineCustomGroupName(
-    env.client,
-    groupId,
-    groupHead.stateHash,
-    trimmedName,
-  );
   const directoryAndGroups = await reconcileAfterOrgMutation(
     env,
     readModelApplied,
@@ -163,7 +155,7 @@ export async function createEngineOrganizationGroup(input: {
     directoryAndGroups,
     groupId,
     isBuiltin: false,
-    name: trimmedName,
+    name: input.name.trim(),
     nameUnreadable: false,
     organizationId: env.organizationId,
   };

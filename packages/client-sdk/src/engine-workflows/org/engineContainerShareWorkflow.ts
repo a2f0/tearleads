@@ -66,7 +66,6 @@ async function commitOrDispatchGroupShare(
     apiBaseUrl,
     client,
     containerId,
-    expectedGroupName,
     groupId,
     organizationId,
   } = input;
@@ -95,7 +94,6 @@ async function commitOrDispatchGroupShare(
         client,
         containerId,
         credentials: ctx.credentials,
-        expectedGroupName,
         groupBundle: parsedBundle,
         groupId,
         organizationId,

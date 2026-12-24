@@ -297,11 +297,7 @@ export {
   runEngineShareContainerWithUser,
 } from "./org/engineContainerShareWorkflow";
 export { commitEngineGroupContainerGrant } from "./org/engineGroupGrantCommit";
-export {
-  cacheEngineCustomGroupName,
-  engineGroupNameRetryDelay,
-  hydrateEngineCustomGroupNames,
-} from "./org/engineGroupNameHydration";
+export { showEngineDirectoryAndGroups } from "./org/engineGroupNames";
 export { listEngineLocalOrganizations } from "./org/engineLocalOrganizations";
 export {
   cancelEngineStripeSubscription,
@@ -348,7 +344,6 @@ export {
   resolveTargetsForUsers,
 } from "./org/engineOrgMutationEnv";
 export {
-  cacheCustomGroupNameIfCustom,
   type LoadedOrgAndAdminsBundles,
   loadDescriptorGroupBundle,
   loadGroupPolicyBundle,

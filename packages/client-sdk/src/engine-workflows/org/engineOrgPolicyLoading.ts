@@ -1,6 +1,5 @@
 import type { EngineRemotePolicyHistorySignerInput } from "@tearleads/core/engine-wasm";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
-import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import type { OrgMutationEnv } from "./engineOrgMutationEnv";
 import { callerDeviceSignerOf } from "./engineOrgSigner";
 import {
@@ -144,25 +143,5 @@ export async function verifyExpectedGroupName(
     canonicalGroupNameKey(expectedGroupName)
   ) {
     throw new Error("Signed group name does not match expected group name");
-  }
-}
-
-export function cacheCustomGroupNameIfCustom(
-  env: OrgMutationEnv,
-  descriptor: EngineOrgAuthorityDescriptor,
-  groupId: string,
-  stateHash: string,
-  groupName: string,
-): void {
-  if (
-    groupId !== descriptor.adminGroupId &&
-    groupId !== descriptor.memberGroupId
-  ) {
-    cacheEngineCustomGroupName(
-      env.client,
-      groupId,
-      stateHash,
-      groupName.trim(),
-    );
   }
 }

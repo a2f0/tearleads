@@ -10,7 +10,6 @@ import {
   type SyncInstallCredentialsPayload,
 } from "../engineLiveSyncCredentials";
 import { runEngineRemoteOrgWorkflow } from "../engineRemoteWorkflow";
-import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import { mapRematUserTargets } from "./engineOrgContainerRemat";
 import { submitEngineGroupCommit } from "./engineOrgGroupCommit";
 import { settleSavedGroupChange } from "./engineOrgMutationEnv";
@@ -31,7 +30,6 @@ interface CommitEngineGroupContainerGrantInput {
   readonly client: EngineClient;
   readonly containerId: string;
   readonly credentials: SyncInstallCredentialsPayload;
-  readonly expectedGroupName?: string | undefined;
   readonly groupBundle: PrincipalPolicyBundleResponse;
   readonly groupId: string;
   readonly organizationId: string;
@@ -195,18 +193,7 @@ export async function commitEngineGroupContainerGrant(
     organizationId: input.organizationId,
     userId: input.callerUserId,
   });
-  const { groupHead, readModelApplied } = await submitGroupContainerGrant(
-    input,
-    scope,
-  );
-  if (input.expectedGroupName && groupHead) {
-    cacheEngineCustomGroupName(
-      input.client,
-      input.groupId,
-      groupHead.stateHash,
-      input.expectedGroupName,
-    );
-  }
+  const { readModelApplied } = await submitGroupContainerGrant(input, scope);
   if (!readModelApplied) {
     await runEngineRemoteOrgWorkflow(input.client, {
       operation: "syncReadModel",

@@ -13,7 +13,6 @@ import {
   resolveTargetsForUsers,
 } from "./engineOrgMutationEnv";
 import {
-  cacheCustomGroupNameIfCustom,
   type LoadedOrgAndAdminsBundles,
   loadGroupPolicyBundle,
   loadOrgAndAdminsBundles,
@@ -23,32 +22,16 @@ import {
 async function commitMembershipChange(input: {
   readonly change: EngineRemoteGroupCommitChange;
   readonly env: OrgMutationEnv;
-  readonly expectedGroupName: string;
   readonly groupId: string;
   readonly loadedGroupIds: ReadonlyArray<string>;
   readonly orgContext: LoadedOrgAndAdminsBundles;
   readonly rewritesContainers: boolean;
 }): Promise<OrganizationGroupMutationResult> {
-  const { env, expectedGroupName, groupId, orgContext } = input;
-  const { groupHead, readModelApplied, response } =
-    await commitEngineGroupChange({
-      change: input.change,
-      env,
-      failureMessage: "Group membership update failed",
-      groupId,
-      loadedGroupIds: input.loadedGroupIds,
-      orgContext,
-      rewritesContainers: input.rewritesContainers,
-    });
-  if (groupHead) {
-    cacheCustomGroupNameIfCustom(
-      env,
-      orgContext.descriptor,
-      groupId,
-      groupHead.stateHash,
-      expectedGroupName,
-    );
-  }
+  const { env } = input;
+  const { readModelApplied, response } = await commitEngineGroupChange({
+    ...input,
+    failureMessage: "Group membership update failed",
+  });
   return {
     directoryAndGroups: await reconcileAfterOrgMutation(env, readModelApplied),
     receipt: PrincipalPolicyMutationResponseSchema.parse(
@@ -110,7 +93,6 @@ export async function addEngineUserToGroup(input: {
       userId: targetUserId,
     },
     env,
-    expectedGroupName,
     groupId,
     loadedGroupIds: [
       groupId,
@@ -153,7 +135,6 @@ export async function removeEngineUserFromGroup(input: {
   return commitMembershipChange({
     change: { operation: "removeUserFromGroup", userId: removedUserId },
     env,
-    expectedGroupName,
     groupId,
     loadedGroupIds: [groupId, descriptor.adminGroupId],
     orgContext,
