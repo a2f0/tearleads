@@ -26,9 +26,12 @@ import {
 import { classNames } from "../../components/shared/classNames";
 import "@tearleads/windowing/window/WindowTitleBar.css";
 import "@tearleads/windowing/window/WindowToolBar.css";
-import { isPdfMimeType } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import { getAttachmentFileType } from "../shared/attachmentFileType";
-import { NoteAttachmentPreviewStage } from "./NoteAttachmentPreviewStage";
+import { getFilePreviewKind } from "../shared/filePreviewKind";
+import {
+  NoteAttachmentPreviewStage,
+  noteAttachmentPreviewFills,
+} from "./NoteAttachmentPreviewStage";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
 
 type AttachmentFileType = ReturnType<typeof getAttachmentFileType>;
@@ -226,12 +229,11 @@ function NoteAttachmentPreviewChrome({
 function NoteAttachmentPreview({
   attachment,
   canRemove,
-  imageUrl,
   storageKey,
   onClose,
   onDownload,
   onRemove,
-}: NoteAttachmentPreviewProps) {
+}: Omit<NoteAttachmentPreviewProps, "imageUrl">) {
   const titleId = useId();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const windowed = useWindowedLayoutActive();
@@ -271,8 +273,8 @@ function NoteAttachmentPreview({
             !fillsRoutedPane &&
             "note-attachment-preview-panel--windowed",
           fillsRoutedPane && "note-attachment-preview-panel--routed",
-          isPdfMimeType(attachment.mimeType) &&
-            "note-attachment-preview-panel--pdf",
+          noteAttachmentPreviewFills(attachment) &&
+            "note-attachment-preview-panel--fill",
         )}
         role="dialog"
         // Modal in every shell, including while it fills the routed pane: the
@@ -297,7 +299,6 @@ function NoteAttachmentPreview({
         <NoteAttachmentPreviewStage
           attachment={attachment}
           fileType={fileType}
-          imageUrl={imageUrl}
           storageKey={storageKey}
         />
       </MiniAppModalPanel>
@@ -311,11 +312,11 @@ function NoteAttachmentPreview({
  *
  * An image goes to the shared full-screen viewer — the same one the blob browser
  * opens — because an image is the attachment worth looking at closely, and only
- * that viewer lets a phone pinch, pan, and zoom it. PDFs render in the panel
- * preview using the shared PDF viewer. Other files keep the type icon, size,
- * and "no preview available" placeholder. An image whose
- * bytes have not arrived yet has no URL to hand the viewer, so it lands there
- * too and the panel says as much.
+ * that viewer lets a phone pinch, pan, and zoom it. PDFs, audio, video, and text
+ * render in the panel preview, drawn by the same panels a file document uses.
+ * Other files keep the type icon, size, and "no preview available" placeholder.
+ * An image whose bytes have not arrived yet has no URL to hand the viewer, so it
+ * lands there too and the panel says as much.
  *
  * Remove is deliberately absent from the image viewer: staging a removal opens
  * the confirmation dialog, which the full-screen overlay would sit on top of.
@@ -323,13 +324,10 @@ function NoteAttachmentPreview({
  * hover or focus elsewhere.
  */
 export function NoteAttachmentOverlay(props: NoteAttachmentPreviewProps) {
-  const { attachment, imageUrl, onClose, onDownload } = props;
-  const isImage = getAttachmentFileType({
-    mimeType: attachment.mimeType,
-    name: attachment.name,
-  }).isImage;
+  const { imageUrl, ...previewProps } = props;
+  const { attachment, onClose, onDownload } = previewProps;
 
-  if (isImage && imageUrl) {
+  if (getFilePreviewKind(attachment.mimeType) === "image" && imageUrl) {
     return (
       <MiniAppImageViewer
         label={attachment.name}
@@ -340,5 +338,5 @@ export function NoteAttachmentOverlay(props: NoteAttachmentPreviewProps) {
     );
   }
 
-  return <NoteAttachmentPreview {...props} />;
+  return <NoteAttachmentPreview {...previewProps} />;
 }

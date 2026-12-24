@@ -408,7 +408,7 @@
   border-radius: var(--app-radius-control);
 }
 
-.explorer-blob-preview-frame:has(.explorer-blob-preview-text) {
+.explorer-blob-preview-frame:has(.text-preview) {
   align-items: stretch;
   justify-content: flex-start;
 }
@@ -457,17 +457,6 @@
 
 .explorer-blob-preview-media.media-preview--video {
   height: 22rem;
-}
-
-.explorer-blob-preview-text {
-  width: 100%;
-  min-height: 100%;
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: var(--tearleads-font-family);
-  font-size: var(--font-size-sm);
-  line-height: 1.45;
 }
 
 /*

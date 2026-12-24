@@ -35,9 +35,9 @@ import {
   useFileDocumentPdfPreview,
 } from "./FileDocumentPdfPreview";
 import {
-  type FileDocumentMediaPreview,
-  FileDocumentMediaPreviewPanel,
-  useFileDocumentMediaPreview,
+  type FileDocumentPreview,
+  FileDocumentPreviewPanel,
+  useFileDocumentPreview,
 } from "./FileDocumentPreview";
 import {
   type FileDocumentExtraField,
@@ -48,6 +48,7 @@ import {
   downloadResolvedAttachment,
   resolveDownloadableAttachment,
 } from "./fileDownload";
+import { filePreviewFillsPane } from "./filePreviewKind";
 import {
   StructuredDocument,
   useStructuredDocumentEditAction,
@@ -143,9 +144,9 @@ export function FileDocumentFields({
   downloadError,
   editDisabled,
   fileName,
+  filePreview,
   hideEdit = false,
   isEditing,
-  mediaPreview,
   pdfPreview,
   onCommitFileName,
   onDownload,
@@ -159,11 +160,11 @@ export function FileDocumentFields({
   downloadError: string | null;
   editDisabled: boolean;
   fileName: string;
+  filePreview?: FileDocumentPreview | null | undefined;
   // Removes the Edit control entirely (host-forced read-only, e.g. Trash). The
   // Download control stays available since it is a read action.
   hideEdit?: boolean | undefined;
   isEditing: boolean;
-  mediaPreview?: FileDocumentMediaPreview | null | undefined;
   pdfPreview?: FileDocumentPdfPreview | null | undefined;
   onCommitFileName: (value: string) => void;
   onDownload: () => void;
@@ -196,22 +197,22 @@ export function FileDocumentFields({
   );
   useWindowTitleBarAction(downloadAction);
 
-  // A picture or a PDF takes the pane's spare height; audio (and a view with no
-  // preview at all) keeps the plain content-height stack.
+  // A picture, text, or a PDF takes the pane's spare height; audio (and a view
+  // with no preview at all) keeps the plain content-height stack.
   const fillsPane =
-    (mediaPreview != null && mediaPreview.mediaKind !== "audio") ||
+    (filePreview != null && filePreviewFillsPane(filePreview.kind)) ||
     pdfPreview != null;
 
   return (
     <div
       className={`file-document-fields${fillsPane ? " file-document-fields--fill" : ""}`}
     >
-      {/* For media, the preview is the point of the view: render it above the
-          metadata so it lands on top without a scroll. */}
-      {mediaPreview ? (
-        <FileDocumentMediaPreviewPanel
+      {/* The preview is the point of the view: render it above the metadata so
+          it lands on top without a scroll. */}
+      {filePreview ? (
+        <FileDocumentPreviewPanel
           onDownload={downloadDisabled ? undefined : onDownload}
-          preview={mediaPreview}
+          preview={filePreview}
         />
       ) : null}
       {pdfPreview ? <FileDocumentPdfPreviewPanel preview={pdfPreview} /> : null}
@@ -301,14 +302,14 @@ function useFileDocumentAttachmentState(input: {
   return { attachmentNotice, downloadable, retryDownload };
 }
 
-// The inline picture, media, or PDF preview of the held file, if any.
+// The inline preview of the held file, if any; a PDF has a viewer of its own.
 function useFileDocumentPreviews(input: {
   attachments: ReadonlyArray<DocumentAttachment>;
   attachmentStorageKeyBySlotId: Readonly<Record<string, string>>;
 }) {
   const { infra, util } = useTearleadsRuntime();
   const fileViewer = useFileViewer();
-  const mediaPreview = useFileDocumentMediaPreview({
+  const filePreview = useFileDocumentPreview({
     ...input,
     blobStore: infra.blobStore,
     logError: util.logError,
@@ -319,7 +320,7 @@ function useFileDocumentPreviews(input: {
     fileViewer,
     logError: util.logError,
   });
-  return { mediaPreview, pdfPreview };
+  return { filePreview, pdfPreview };
 }
 
 // Derives everything the file view renders from the document store + runtime:
@@ -366,7 +367,7 @@ function useFileDocument(params: {
       shouldReportMissingFile: shouldReportMissingFile(document),
       requestRemoteSync,
     });
-  const { mediaPreview, pdfPreview } = useFileDocumentPreviews({
+  const { filePreview, pdfPreview } = useFileDocumentPreviews({
     attachments,
     attachmentStorageKeyBySlotId,
   });
@@ -419,9 +420,9 @@ function useFileDocument(params: {
     downloadError,
     downloadable,
     fileName,
+    filePreview,
     handleDownload,
     isEditing,
-    mediaPreview,
     pdfPreview,
     readFields,
     ready,
@@ -449,9 +450,9 @@ export function FileDocument(params: {
           downloadError={model.downloadError}
           editDisabled={!model.ready || !model.canWrite}
           fileName={model.fileName}
+          filePreview={model.filePreview}
           hideEdit={readOnly}
           isEditing={model.isEditing}
-          mediaPreview={model.mediaPreview}
           pdfPreview={model.pdfPreview}
           onCommitFileName={model.commitFileName}
           onDownload={model.handleDownload}
