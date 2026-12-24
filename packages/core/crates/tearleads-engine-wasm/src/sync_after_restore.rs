@@ -1,5 +1,6 @@
 //! What a running sync does once a restore has replaced the rows of the local database.
 
+use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::session_state::WasmEngineState;
@@ -22,13 +23,12 @@ impl WasmSyncRuntime {
     }
 
     /// Whether `op` was sent before a restore, for rows that are gone. Its answer would say
-    /// of the restored ones that they are up to date.
-    pub(crate) const fn is_outdated_by_restore(&self, op: &PendingHttpOp) -> bool {
+    /// of the restored ones that they are up to date. A sign-out ends the session whatever
+    /// the rows are.
+    pub(crate) fn is_outdated_by_restore(&self, op: &PendingHttpOp) -> bool {
         op.request_id() < self.first_request_since_restore
-            && !matches!(
-                op,
-                PendingHttpOp::MintWsTicket { .. } | PendingHttpOp::Logout { .. }
-            )
+            && !matches!(op, PendingHttpOp::MintWsTicket { .. })
+            && op.slot_use().class != HttpSlotClass::Logout
     }
 }
 

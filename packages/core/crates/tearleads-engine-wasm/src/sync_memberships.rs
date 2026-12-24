@@ -226,9 +226,10 @@ impl WasmSyncRuntime {
         else {
             return;
         };
-        let list_changed = self.memberships.applied != list.memberships;
+        // A restore can bring old pauses back under a list that has not changed.
+        let changed = applied_pauses.changed || self.memberships.applied != list.memberships;
         self.apply_reconciled_memberships(host, list, applied_pauses);
-        if list_changed {
+        if changed {
             effects.push(HostEffect::InvalidateSlices {
                 slice_keys: vec![
                     "org-manager".to_owned(),

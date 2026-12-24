@@ -161,6 +161,64 @@ fn a_restore_brings_the_pauses_of_the_file() {
     }
 }
 
+/// The second time, the server lists the same as before. Only the pauses are other ones than
+/// the page shows.
+#[test]
+fn the_page_hears_that_the_server_has_corrected_the_pauses_of_the_file() {
+    let mut app = signed_in();
+    pause(&mut app, true);
+    let archive = export(&mut app);
+    let member = json!({
+        "memberships": [{
+            "organizationId": ORG_ID,
+            "isPersonalOrganizationOwner": false,
+            "syncPaused": false,
+            "leaveRequestedAt": null,
+        }],
+        "revision": "rev-0",
+    });
+    let mut on_its_way = None;
+    for time in ["first", "second"] {
+        restore(&mut app, archive.clone());
+        let step = match on_its_way {
+            // This one counts no more.
+            Some(id) => deliver_json(&app.host, &mut app.state, id, 200, &listed()),
+            None => call_ok(&app.host, &mut app.state, "syncStep", &json!({})),
+        };
+        assert!(is_blocked(&app), "{time}: as in the file");
+        let (asked, url) = next_request(&mut app, step);
+        assert!(url.ends_with(MEMBERSHIPS), "{time}: {url}");
+        let answered = deliver_json(&app.host, &mut app.state, asked, 200, &member);
+        assert!(!is_blocked(&app), "{time}");
+        let told = answered["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|effect| {
+                let slices = effect["sliceKeys"].as_array();
+                slices.is_some_and(|keys| keys.iter().any(|key| key == "org-manager"))
+            });
+        assert!(told, "{time}: {answered}");
+        on_its_way = answered["pendingHttpRequestId"].as_u64();
+    }
+}
+
+/// Nobody stays signed in on a shared device because a backup was restored.
+#[test]
+fn a_sign_out_from_before_a_restore_ends_the_session() {
+    for status in [200, 500] {
+        let mut app = signed_in();
+        let logout = json!({ "operation": "logout" });
+        let sent = call_ok(&app.host, &mut app.state, "remoteAuthWorkflow", &logout);
+        let (id, _, url, _) = first_http(&sent);
+        assert!(url.ends_with("/auth/logout"), "{url}");
+        restore_own_backup(&mut app);
+
+        let ended = deliver_json(&app.host, &mut app.state, id, status, &json!({}));
+        assert_eq!(ended["authenticated"], false, "{status}: {ended}");
+    }
+}
+
 /// Whoever waits for the answer hears that it will not come.
 #[test]
 fn a_workflow_from_before_a_restore_ends_without_its_answer() {
