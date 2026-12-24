@@ -94,9 +94,9 @@ where
         .map_err(|refused| refused.error)?;
     let mut in_group = None;
     let mut people = StringSet::new();
-    let sent = client.requests_sent();
+    let sent = client.as_sync_client().requests_sent();
     for head in &loaded.descriptor.group_heads {
-        if client.requests_sent() >= stop_at {
+        if client.as_sync_client().requests_sent() >= stop_at {
             return Ok(None);
         }
         let id = &head.principal_id;
@@ -108,7 +108,7 @@ where
             in_group = Some(group);
         }
     }
-    if client.requests_sent() - sent > FEW_REQUESTS {
+    if client.as_sync_client().requests_sent() - sent > FEW_REQUESTS {
         return Ok(None);
     }
     let summary = in_group.ok_or_else(|| {
