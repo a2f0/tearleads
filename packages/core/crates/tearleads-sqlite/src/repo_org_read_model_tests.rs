@@ -444,7 +444,11 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
     assert_eq!(list_group_names(&mut db, org_id).unwrap(), []);
     assert_eq!(list_group_names(&mut db, "org-other").unwrap().len(), 1);
 
-    save_group_name(&mut db, org_id, &engineers, None).unwrap();
+    let gone = UnreadGroupName {
+        group_id: "grp-eng".to_owned(),
+        state_hash: "sh-eng-1".to_owned(),
+    };
+    save_group_name(&mut db, org_id, &gone, None).unwrap();
     purge_org_access_projection(&mut db, org_id, "alice").unwrap();
     assert_eq!(list_group_names(&mut db, org_id).unwrap(), []);
     assert_eq!(load_org_read_model_state(&mut db, org_id).unwrap(), None);

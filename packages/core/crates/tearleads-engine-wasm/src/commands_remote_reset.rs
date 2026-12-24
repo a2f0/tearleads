@@ -172,7 +172,6 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         sync.held_by_moves.clear();
         let _ = sync.pending_org_read_model_syncs.remove(organization_id);
         let _ = sync.checks.leave_requests.remove(organization_id);
-        sync.checks.group_names.forget(organization_id);
         *sync.engine.held_citations_mut() = HeldProjectionCitations::default();
         // The replaced organization is gone, and its root with it.
         if replacement_in.is_some()

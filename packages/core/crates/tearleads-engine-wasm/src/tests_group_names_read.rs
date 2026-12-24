@@ -1,5 +1,6 @@
 //! Sync reads the names of the groups that the host shows, in the background.
 
+use tearleads_client::repos::group_names::list_group_names;
 use tearleads_client::repos::incidents::list_security_incidents;
 
 use super::*;
@@ -205,6 +206,42 @@ fn a_name_is_read_once_after_the_host_asked_for_it() {
         assert_eq!(names.step(), NOTHING, "{user_id}: it still is");
         assert_eq!(names.shown(), family());
         assert_eq!(names.incidents(), NOTHING);
+    }
+}
+
+#[test]
+fn whoever_makes_a_group_has_its_name_at_once() {
+    let names = Names::of(USER_ID);
+    let policy = served_policy(&names.server.host, GROUP_ID);
+    let mut storage = HostStoragePort::new(&names.server.host);
+    let stored = list_group_names(&mut storage, ORG_ID).unwrap();
+    let [name] = stored.as_slice() else {
+        panic!("one group was made: {stored:?}");
+    };
+    assert_eq!(name.group_id, GROUP_ID);
+    assert_eq!(
+        policy["currentState"]["stateHash"],
+        name.state_hash.as_str()
+    );
+    assert_eq!(name.name.as_deref(), Some("Family Care"));
+}
+
+/// As the page may do when it has read who the device belongs to.
+#[test]
+fn sync_still_reads_the_names_after_it_was_started_again() {
+    for (user_id, reads) in [(USER_ID, true), (BOB_ID, false)] {
+        let mut names = Names::of(USER_ID);
+        names.want();
+        let start = json!({ "apiOrigin": API, "userId": user_id, "deviceId": "dev-1" });
+        let _ = names.call("syncInit", &start);
+        let session =
+            json!({ "userId": user_id, "token": "tok-2", "issuedAtMs": 1_775_044_800_000_u64 });
+        let next = names.call("syncSetSession", &session);
+        let mut asked = names.answer_all(next);
+        names.install_keys(user_id);
+        asked.extend(names.step());
+        assert_eq!(asked != NOTHING, reads, "{user_id}: {asked:?}");
+        assert_eq!(names.shown() == family(), reads, "{user_id}");
     }
 }
 

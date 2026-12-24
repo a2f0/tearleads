@@ -130,7 +130,7 @@ const fn miss_of(err: &SyncError) -> NameMiss {
     }
 }
 
-struct Pass<'a, 'c, H: ?Sized, K: ?Sized, O> {
+struct Pass<'a, 'c, H: HttpPort + ?Sized, K: ClockPort + ?Sized, O> {
     client: &'a mut SyncHttpClient<'c, H, K>,
     read: &'a GroupNamesRead<'a>,
     open_container: O,

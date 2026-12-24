@@ -4,13 +4,14 @@
 //! write-ahead `principal_mutation_journal`.
 
 use serde_json::Value;
+use tearleads_client::repos::group_names::{UnreadGroupName, save_group_name};
 use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_commit::{
     AuthoredGroupCommit, GrantedContainers, GroupCommitChange, GroupCommitInput,
     author_group_commit, directory_group_policies,
 };
-use tearleads_engine::admin::group_metadata::seal_group_name;
+use tearleads_engine::admin::group_metadata::{seal_group_name, trimmed_group_name};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::metadata_container::current_metadata_container;
 use tearleads_engine::admin::org_read_model::{
@@ -121,6 +122,15 @@ fn finish_commit<H: EngineHostCallbacks>(
         response,
         now_iso,
     );
+    if let (RequestedGroupChange::Create { name, .. }, Some(head)) = (&spec.change, group_head) {
+        // Nobody has to read it back.
+        let group = UnreadGroupName {
+            group_id: spec.group_id.clone(),
+            state_hash: head.state_hash.clone(),
+        };
+        let name = trimmed_group_name(name);
+        save_group_name(storage, &scope.organization_id, &group, Some(name))?;
+    }
     Ok((
         tearleads_engine::json_obj! {
             "outcome": "committed",

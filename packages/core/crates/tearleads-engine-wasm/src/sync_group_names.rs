@@ -123,6 +123,17 @@ impl WantedGroupNames {
         }
     }
 
+    /// The same for the sync that takes the place of this one: what a pass was reading
+    /// has to be read again.
+    pub(crate) fn handed_over(mut self) -> Self {
+        for names in self.organizations.values_mut_unordered() {
+            if let NamesStatus::Reading { pass, .. } = names.status {
+                names.status = names.status.next(NamesEvent::Interrupted { pass });
+            }
+        }
+        self
+    }
+
     /// Forgets every organization, since somebody else may sign in now.
     pub(crate) fn clear(&mut self) {
         self.organizations = StringMap::new();
@@ -145,10 +156,6 @@ impl WantedGroupNames {
         for names in self.organizations.values_mut_unordered() {
             names.status = names.status.next(NamesEvent::Changed);
         }
-    }
-
-    pub(crate) fn forget(&mut self, organization_id: &str) {
-        let _ = self.organizations.remove(organization_id);
     }
 
     /// Ends `pass` with what it `found`, or with nothing if it came to no result.

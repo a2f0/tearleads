@@ -118,12 +118,13 @@ pub fn is_forbidden_group_name_char(c: char) -> bool {
 
 /// `String.prototype.trim`: unlike [`str::trim`] it strips U+FEFF and keeps
 /// U+0085, so a name is accepted or refused as TypeScript would.
-fn trim_like_ecmascript(name: &str) -> &str {
+#[must_use]
+pub fn trimmed_group_name(name: &str) -> &str {
     name.trim_matches(|c: char| c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
 fn is_valid_name(name: &str) -> bool {
-    !trim_like_ecmascript(name).is_empty() && !name.chars().any(is_forbidden_group_name_char)
+    !trimmed_group_name(name).is_empty() && !name.chars().any(is_forbidden_group_name_char)
 }
 
 fn encryption_context(key: &GroupMetadataKey<'_>, group_id: &str) -> Result<Vec<u8>, SyncError> {
@@ -181,7 +182,7 @@ where
     R: RngPort + ?Sized,
 {
     let context = encryption_context(key, group_id)?;
-    let trimmed = trim_like_ecmascript(name);
+    let trimmed = trimmed_group_name(name);
     if !is_valid_name(trimmed) {
         return Err(invalid_name());
     }
