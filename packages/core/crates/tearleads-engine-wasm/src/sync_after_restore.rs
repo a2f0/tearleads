@@ -1,0 +1,42 @@
+//! What a running sync does once a restore has replaced the rows of the local database.
+
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+
+use crate::session_state::WasmEngineState;
+use crate::sync_effects::PendingHttpOp;
+use crate::sync_runtime::WasmSyncRuntime;
+
+impl WasmSyncRuntime {
+    /// A restore has replaced the rows. What sync knew about the old ones is forgotten, and
+    /// the server is asked for everything again: a restore keeps no mark of what was read.
+    fn note_restore(&mut self) {
+        self.first_request_since_restore = self.driver.next_request_id();
+        *self.engine.held_citations_mut() = HeldProjectionCitations::default();
+        if let Some(executor) = self.executor.as_mut() {
+            executor.clear_prefetched_doc_caches();
+        }
+        self.engine.request_container_crawl(None);
+    }
+
+    /// Whether `op` was sent before a restore, for rows that are gone. Its answer would say
+    /// of the restored ones that they are up to date.
+    pub(crate) const fn is_outdated_by_restore(&self, op: &PendingHttpOp) -> bool {
+        op.request_id() < self.first_request_since_restore
+            && !matches!(
+                op,
+                PendingHttpOp::MintWsTicket { .. } | PendingHttpOp::Logout { .. }
+            )
+    }
+}
+
+impl WasmEngineState {
+    /// Forgets what the engine keeps in memory about the rows that a restore has replaced.
+    pub(crate) fn note_restore(&mut self) {
+        self.editing_sessions.clear();
+        self.primary_doc_cache.clear();
+        self.slice_badge_counts.clear();
+        if let Some(sync) = self.sync.as_mut() {
+            sync.note_restore();
+        }
+    }
+}

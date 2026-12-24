@@ -8,6 +8,7 @@ use crate::commands_remote_rotation_marker::clean_up_unfinished_run;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_tape::RemoteWorkflowOpState;
 use crate::sync_effects::PendingHttpOp;
+use crate::sync_runtime::WasmSyncRuntime;
 
 /// Why a foreground workflow ends without its answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,8 @@ pub(crate) enum CancelReason {
     SessionRefused,
     /// Another user signed in.
     UserChanged,
+    /// A backup has replaced the rows that the workflow read.
+    Restored,
 }
 
 impl CancelReason {
@@ -26,6 +29,7 @@ impl CancelReason {
             Self::Stopped => "sync logged out while request was in flight",
             Self::SessionRefused => "the session is being renewed",
             Self::UserChanged => "active session user changed mid-flight",
+            Self::Restored => "a backup was restored while the request was in flight",
         }
     }
 
@@ -35,6 +39,9 @@ impl CancelReason {
             Self::Stopped => "logout_cancelled",
             Self::SessionRefused => "session_refresh_required",
             Self::UserChanged => "session_user_changed",
+            // As for every workflow that finds other rows than it started with.
+            Self::Restored if server_may_have_committed => "replay_diverged_outcome_unknown",
+            Self::Restored => "replay_diverged",
         }
     }
 }
@@ -120,5 +127,25 @@ pub(crate) fn cancel_workflow<H: EngineHostCallbacks>(
         | PendingHttpOp::SignedRead(_)
         | PendingHttpOp::RefreshOrganizationMemberships { .. }
         | PendingHttpOp::Logout { .. } => None,
+    }
+}
+
+impl WasmSyncRuntime {
+    /// Stops an operation that wants another request while the session waits for
+    /// its renewal, since the server would refuse it. `first_id` is the first
+    /// request ID this turn could have handed out.
+    pub(crate) fn stop_refused_follow_up<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        first_id: u64,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let op = self.driver.take_refused_follow_up(
+            self.session_renewal.is_pending(),
+            first_id,
+            effects,
+        )?;
+        self.requeue_interrupted_op(host, op, effects)
+            .and_then(|op| cancel_workflow(host, op, CancelReason::SessionRefused, effects))
     }
 }
