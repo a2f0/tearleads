@@ -410,7 +410,6 @@ const productionConfig = {
         "src/pages/**/*.{astro,ts}!",
         "src/docLinksPlugin.ts!",
         "src/seoIntegration.ts!",
-        "src/worker/missingFileWorker.ts!",
       ],
       project: [
         "src/**/*.{astro,ts,tsx}!",
