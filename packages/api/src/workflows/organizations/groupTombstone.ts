@@ -3,16 +3,28 @@ import {
   groups,
   organizationGroupTombstones,
 } from "@tearleads/api-shared/schema";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
+/** Whether the group was deleted, in `organizationId` only if one is given. */
 export async function wasOrganizationGroupDeleted(input: {
   readonly executor: DatabaseSession;
   readonly groupId: string;
+  readonly organizationId?: string;
 }): Promise<boolean> {
   const [deleted] = await input.executor
     .select({ groupId: organizationGroupTombstones.groupId })
     .from(organizationGroupTombstones)
-    .where(eq(organizationGroupTombstones.groupId, input.groupId))
+    .where(
+      and(
+        eq(organizationGroupTombstones.groupId, input.groupId),
+        input.organizationId === undefined
+          ? undefined
+          : eq(
+              organizationGroupTombstones.organizationId,
+              input.organizationId,
+            ),
+      ),
+    )
     .limit(1);
   return deleted !== undefined;
 }
