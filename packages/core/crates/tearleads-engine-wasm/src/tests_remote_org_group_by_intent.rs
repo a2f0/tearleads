@@ -206,6 +206,11 @@ fn a_member_gets_no_key_under_another_identity_than_the_group_names() {
         .ask("revokeGrant", &revoke_from(MEMBER_GRP, CONTAINER_ID));
     let done = shared.finish(asked);
     assert_eq!(done["ok"], false, "{done}");
+    let why = done["error"].as_str().unwrap();
+    assert!(
+        why.contains("not the ones that the signed policy names"),
+        "{why}"
+    );
 }
 
 /// Reading somebody takes two requests, and a run may send only so many.
