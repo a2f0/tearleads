@@ -20,6 +20,11 @@ import {
   useTestApiAppHandlers,
 } from "../../test/helpers/msw/server";
 import {
+  getPolicyVersionDialog,
+  getPolicyVersionRow,
+  listPolicyVersions,
+} from "../../test/helpers/org-manager/policyHistoryTable";
+import {
   renderLifecyclePane,
   unmountLifecyclePane,
 } from "../../test/helpers/paneLifecycleTestUtils";
@@ -58,11 +63,17 @@ async function expectReadableHistory(pane: HTMLElement) {
   await interact(() => {
     fireEvent.click(tab);
   });
-  await inPane.findByText("Version 1", undefined, {
+  await waitFor(() => expect(listPolicyVersions(pane)).toContain(1), {
     timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   });
-  // Admins, Members, and the group that the paired device signed.
-  expect(inPane.getAllByText(/^Group created: /u)).toHaveLength(3);
+  // The group that the paired device signed, then Admins and Members.
+  expect(inPane.getByText(`Group created: ${GROUP_NAME}`)).toBeTruthy();
+  await interact(() => {
+    fireEvent.click(getPolicyVersionRow(pane, 1));
+  });
+  expect(
+    within(getPolicyVersionDialog(pane, 1)).getAllByText(/^Group created: /u),
+  ).toHaveLength(2);
 }
 
 /** Who signed each group state that the app sent from `start` on. */

@@ -166,8 +166,8 @@ pub fn forget_kept_folder_names<S: StoragePort + ?Sized>(storage: &mut S) -> Res
     Ok(())
 }
 
-/// Records folders that got no new key when their group did, because the server says
-/// that they were deleted. Call it once such a key change is committed.
+/// Records folders that got no new key when their group did, because an admin of theirs
+/// has signed that they were deleted. Call it once such a key change is committed.
 ///
 /// Each is reported once, with the name this device last knew it by, and not at all if
 /// it was deleted on this device. The notice belongs to `organization_id`, which signed
@@ -296,7 +296,7 @@ fn folders_left_out_message(names: &[Option<String>]) -> String {
     }
     let folders = folders.join(", ");
     format!(
-        "The server says that folders you shared were deleted, so they did not get a new key: \
-         {folders}. If one of them appears again, nothing is saved in it until it has one."
+        "Folders you shared were deleted, so they did not get a new key: {folders}. \
+         If one of them appears again, nothing is saved in it until it has one."
     )
 }

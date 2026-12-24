@@ -3,198 +3,125 @@ import type {
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
   OrganizationPolicyHistory,
-  OrganizationPolicyHistoryEntry,
 } from "@tearleads/client-sdk";
+import { useEffect, useMemo, useState } from "react";
 import {
   MiniAppSection,
-  MiniAppSectionHeading,
   MiniAppStatePanel,
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
-import {
-  MiniAppRow,
-  MiniAppRowStack,
-  MiniAppRowText,
-} from "../../../components/mini-app/rows/MiniAppRow";
-import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { EMPTY_PROFILE_DISPLAY_NAMES } from "../display";
-import {
-  getOrgManagerEpochLabel,
-  getOrgManagerPolicySignatureLabel,
-  getOrgManagerPolicyVersionLabel,
-  ORG_MANAGER_LABELS,
-} from "../labels";
+import { ORG_MANAGER_LABELS } from "../labels";
 import { LoadOlderHistoryButton } from "./LoadOlderHistoryButton";
-import { OrganizationPolicyChanges } from "./OrganizationPolicyChanges";
-import { getPolicyUserLabel, PolicyHistoryChange } from "./PolicyHistoryChange";
+import { PolicyHistoryDetail } from "./PolicyHistoryDetail";
+import { PolicyHistoryTable } from "./PolicyHistoryTable";
+import {
+  getPolicyHistoryRows,
+  type PolicyHistoryNames,
+} from "./policyHistoryEntries";
 
-function PolicyHistoryEntry({
-  directory,
-  groups,
-  entry,
-  profileDisplayNamesByUserId,
-}: {
-  directory: OrganizationDirectory | null;
-  groups?: readonly OrganizationGroupSummary[] | undefined;
-  entry:
-    | OrganizationGroupPolicyHistory["entries"][number]
-    | OrganizationPolicyHistoryEntry;
-  profileDisplayNamesByUserId: ReadonlyMap<string, string>;
-}) {
-  const signerUser =
-    directory?.users.find((user) => user.userId === entry.signerUserId) ?? null;
-  const signerLabel = getPolicyUserLabel({
-    profileDisplayNamesByUserId,
-    user: signerUser,
-    userId: entry.signerUserId,
-  });
-  // Hide membership details already shown in a changed group, including the
-  // admin-group mirror. Unrelated organization changes remain visible.
-  const membershipChanges = entry.changes.filter(
-    (change) =>
-      !(
-        "groupChanges" in entry &&
-        entry.groupChanges?.some((group) =>
-          group.changes?.some(
-            (member) =>
-              member.userId === change.userId &&
-              member.changeType === change.changeType &&
-              member.previousRole === change.previousRole &&
-              member.nextRole === change.nextRole,
-          ),
-        )
-      ),
-  );
+type PolicyHistoryPages =
+  | OrganizationGroupPolicyHistory
+  | OrganizationPolicyHistory;
 
-  return (
-    <MiniAppRow
-      className="org-manager-policy-history-row"
-      density="roomy"
-      variant="framed"
-    >
-      <MiniAppRowStack>
-        <span className="org-manager-policy-history-heading">
-          <strong title={entry.stateHash}>
-            {getOrgManagerPolicyVersionLabel(entry.version)}
-          </strong>
-          <span className="org-manager-policy-history-epoch">
-            {getOrgManagerEpochLabel(entry.keyEpoch)}
-          </span>
-        </span>
-        <MiniAppRowText muted title={entry.signerUserId}>
-          {getOrgManagerPolicySignatureLabel(
-            formatMiniAppDate(entry.signedAt),
-            signerLabel,
-          )}
-        </MiniAppRowText>
-        <span className="org-manager-policy-change-list">
-          {membershipChanges.length > 0 ? (
-            membershipChanges.map((change) => (
-              <PolicyHistoryChange
-                change={change}
-                directory={directory}
-                key={`${change.changeType}:${change.userId}`}
-                profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-              />
-            ))
-          ) : !("groupChanges" in entry) ? (
-            <span className="org-manager-policy-change org-manager-policy-change--empty">
-              {ORG_MANAGER_LABELS.noMembershipChanges}
-            </span>
-          ) : null}
-          {"groupChanges" in entry && (
-            <OrganizationPolicyChanges
-              changes={entry.groupChanges}
-              directory={directory}
-              groups={groups}
-              profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-              hasAdminChanges={entry.changes.length > 0}
-            />
-          )}
-        </span>
-      </MiniAppRowStack>
-    </MiniAppRow>
-  );
-}
-
-function PolicyHistory({
-  directory,
-  groups,
+/**
+ * The versions, and the one a reader opened. It is held by its hash and read
+ * from the current pages, so an open version follows names that arrive late,
+ * and closes for good when a refresh drops the page it was on.
+ */
+function PolicyHistoryVersions({
   history,
-  pending,
-  profileDisplayNamesByUserId,
+  names,
 }: {
-  directory: OrganizationDirectory | null;
-  groups?: readonly OrganizationGroupSummary[] | undefined;
-  history: OrganizationGroupPolicyHistory | OrganizationPolicyHistory | null;
-  pending: boolean;
-  profileDisplayNamesByUserId: ReadonlyMap<string, string>;
+  history: PolicyHistoryPages;
+  names: PolicyHistoryNames;
 }) {
-  if (!history) {
-    return pending ? (
-      <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingPolicyHistory} />
-    ) : (
-      <MiniAppStatus className="org-manager-hint">
-        {ORG_MANAGER_LABELS.policyHistoryUnavailable}
-      </MiniAppStatus>
-    );
-  }
+  const [openStateHash, setOpenStateHash] = useState<string | null>(null);
+  const rows = useMemo(
+    () => getPolicyHistoryRows(history.entries),
+    [history.entries],
+  );
+  const openRow =
+    openStateHash === null
+      ? undefined
+      : rows.find(({ entry }) => entry.stateHash === openStateHash);
+  const orphaned = openStateHash !== null && openRow === undefined;
 
-  if (history.entries.length === 0) {
-    return (
-      <MiniAppStatus className="org-manager-hint">
-        {ORG_MANAGER_LABELS.noPolicyHistory}
-      </MiniAppStatus>
-    );
-  }
+  useEffect(() => {
+    if (orphaned) {
+      setOpenStateHash(null);
+    }
+  }, [orphaned]);
 
   return (
-    <div className="org-manager-policy-history">
-      {history.entries.map((entry) => (
-        <PolicyHistoryEntry
-          directory={directory}
-          groups={groups}
-          entry={entry}
-          key={entry.stateHash}
-          profileDisplayNamesByUserId={profileDisplayNamesByUserId}
+    <>
+      <PolicyHistoryTable names={names} onOpen={setOpenStateHash} rows={rows} />
+      {openRow ? (
+        <PolicyHistoryDetail
+          names={names}
+          onClose={() => setOpenStateHash(null)}
+          row={openRow}
         />
-      ))}
-    </div>
+      ) : null}
+    </>
   );
 }
 
 export function PolicyHistorySection({
   directory,
   groups,
-  heading,
   history,
   loadMore,
+  memberGroupId = null,
   pending = false,
   profileDisplayNamesByUserId = EMPTY_PROFILE_DISPLAY_NAMES,
 }: {
   directory: OrganizationDirectory | null;
   groups?: readonly OrganizationGroupSummary[] | undefined;
-  heading?: string | undefined;
-  history: OrganizationGroupPolicyHistory | OrganizationPolicyHistory | null;
+  history: PolicyHistoryPages | null;
   loadMore?: (() => Promise<void>) | undefined;
+  // Only an organization's history names groups.
+  memberGroupId?: string | null | undefined;
   // History arrives on its own refresh, well after the section first renders,
   // so an absent history is only reportable as unavailable once it has settled.
   pending?: boolean | undefined;
   profileDisplayNamesByUserId?: ReadonlyMap<string, string> | undefined;
 }) {
+  if (!history) {
+    return (
+      <MiniAppSection>
+        {pending ? (
+          <MiniAppStatePanel
+            busy
+            title={ORG_MANAGER_LABELS.loadingPolicyHistory}
+          />
+        ) : (
+          <MiniAppStatus className="org-manager-hint">
+            {ORG_MANAGER_LABELS.policyHistoryUnavailable}
+          </MiniAppStatus>
+        )}
+      </MiniAppSection>
+    );
+  }
+
   return (
     <MiniAppSection>
-      {heading ? (
-        <MiniAppSectionHeading>{heading}</MiniAppSectionHeading>
-      ) : null}
-      <PolicyHistory
-        directory={directory}
-        groups={groups}
-        history={history}
-        pending={pending}
-        profileDisplayNamesByUserId={profileDisplayNamesByUserId}
-      />
-      {history && history.nextBeforeVersion != null && loadMore ? (
+      {history.entries.length === 0 ? (
+        <MiniAppStatus className="org-manager-hint">
+          {ORG_MANAGER_LABELS.noPolicyHistory}
+        </MiniAppStatus>
+      ) : (
+        <PolicyHistoryVersions
+          history={history}
+          names={{
+            directory,
+            groups,
+            memberGroupId,
+            profileDisplayNamesByUserId,
+          }}
+        />
+      )}
+      {history.nextBeforeVersion != null && loadMore ? (
         <LoadOlderHistoryButton key={history.principalId} load={loadMore} />
       ) : null}
     </MiniAppSection>
