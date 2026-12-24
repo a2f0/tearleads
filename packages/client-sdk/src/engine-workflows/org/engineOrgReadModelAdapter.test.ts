@@ -59,6 +59,7 @@ const readModel: EngineOrgReadModelResult = {
       memberCount: null,
       membersStateHash: null,
       name: "Engineers",
+      nameUnreadable: false,
       sortOrder: 0,
       stateHash: null,
       stateVersion: null,
