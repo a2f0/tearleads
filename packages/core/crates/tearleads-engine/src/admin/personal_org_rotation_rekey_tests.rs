@@ -21,6 +21,7 @@ use crate::sync::held_people_fixtures::has_seen_other_devices;
 use crate::sync::hex_lower;
 use crate::sync::http::SessionContext;
 use crate::sync::mutations::unwrap_container_kek_path_for_mutation;
+use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
 use crate::sync_container_test_helpers::{RecordedRequest, SplitMixRng, make_ctx, signer_keys_for};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -310,9 +311,12 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
                 &mut HeldProjectionCitations::default(),
                 &ids,
                 &may_be_deleted,
-                &mut StringSet::new(),
+                &mut ProvenDeletions::default(),
                 &ctx,
-                &before_policies,
+                GroupsNow {
+                    policies: &before_policies,
+                    members_id: "members",
+                },
                 &mut served,
                 &mut known_keks,
                 &mut evicted,

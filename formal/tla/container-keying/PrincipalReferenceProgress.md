@@ -41,8 +41,9 @@ and re-grant or freshness of a first-seen policy on a dishonest server.
 ## Folders left out by the client
 
 If the server says that a granted folder was deleted, the client leaves it out of
-the group's key change only with a valid signed proof. It keeps the signed grant,
-and records the folder in `folders_left_out` once the change is committed
+the group's key change only with a valid signed proof. It drops the signed grant
+if the signer of the deletion is still an admin there. Otherwise it keeps the
+grant, and records the folder in `folders_left_out` once the change is committed
 ([`record_folders_without_new_key`](../../../packages/core/crates/tearleads-engine/src/admin/granted_folders.rs)).
 A failed or unacknowledged commit records nothing. If the server serves the
 folder again,

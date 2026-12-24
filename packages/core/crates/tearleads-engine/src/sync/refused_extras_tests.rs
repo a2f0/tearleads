@@ -12,7 +12,7 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin_group_commit_fixtures::{
-    ADMINS, Authoring, BOB, CAROL, ORG, Organization, SIGNED_AT, TEAM, no_caller_keys, targets_of,
+    ADMINS, Authoring, BOB, CAROL, ORG, Organization, SIGNED_AT, TEAM, no_caller_keys,
 };
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
@@ -269,11 +269,10 @@ fn a_signer_of_a_group_is_asked_for_again_with_the_folder() {
         let commit = org.author(step, group, &change).unwrap();
         org.apply(&commit);
     }
-    let targets = targets_of(&[&org.alice, &org.bob, &org.carol]);
     let commit = org.author_as("remove", TEAM, &remove(CAROL), |org| Authoring {
         signer: &org.bob,
-        targets,
         caller_keys: no_caller_keys(),
+        ..org.alice_authors()
     });
     org.apply(&commit.unwrap());
     let (policy, served) = (team_of(&mut org), policies_served(&mut org));

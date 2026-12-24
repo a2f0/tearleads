@@ -37,9 +37,13 @@ pub mod sync;
 pub mod vfs;
 
 #[cfg(test)]
+mod admin_damaged_policy_tests;
+#[cfg(test)]
 mod admin_granted_folders_tests;
 #[cfg(test)]
 mod admin_grants_billing_tests;
+#[cfg(test)]
+mod admin_group_commit_deleted_tests;
 #[cfg(test)]
 mod admin_group_commit_fixtures;
 #[cfg(test)]

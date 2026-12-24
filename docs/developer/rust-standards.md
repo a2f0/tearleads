@@ -15,12 +15,14 @@ Protobuf core under [`packages/core`](../../packages/core/).
   test, web E2E, Postgres concurrency, Windows, and Android lanes restore the
   prebuilt WASM bundle via
   [use-core-wasm](../../.github/actions/use-core-wasm/action.yml) without
-  installing Rust. Full Rust formatting, Clippy, Cargo advisory, Protobuf, and
-  Rust unit-test checks run in the conditional `core` job
-  ([core.yml](../../.github/workflows/core.yml)) whenever
+  installing Rust. The core's binding and live-API tests restore it too, and
+  need Rust only for the tests they compile. Full Rust formatting, Clippy,
+  Cargo advisory, Protobuf, and Rust unit-test checks run in the parts of the
+  conditional `core` job ([core.yml](../../.github/workflows/core.yml)) whenever
   [core](../../packages/core/), the
-  [Lean vector fixture](../../formal/lean/README.md#vectors) its tests replay,
-  or shared toolchain files change.
+  [Lean vector fixture](../../formal/lean/README.md#vectors) or the
+  [schema reference](../../generated/README.md) its tests read, or shared
+  toolchain files change.
 - **Disk space cleanup**: Rust `target/` and built `pkg/` directories can
   grow to several gigabytes across parallel checkouts. Use
   `bun run agent-tool space --builds --apply` to purge them per checkout, and

@@ -26,5 +26,8 @@ step_timings_reset
 if [ "${CI_DEFER_PROTOCOL_MODELS:-}" = "1" ]; then
   defer_model_checks
 fi
+if [ "${CI_DEFER_SOFT_RESET_TESTS:-}" = "1" ]; then
+  defer_soft_reset_tests
+fi
 run_fast_checks
 step_timings_summary

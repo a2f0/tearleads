@@ -69,13 +69,12 @@ fn no_key_is_kept_for_a_member_who_removed_a_device() {
                 org.carol.addition()
             };
             let commit = org.author_as("next", changed, &change, |org| Authoring {
-                signer: &org.alice,
                 targets: targets_of(&[
                     &org.alice,
                     if read_again { &now } else { &org.bob },
                     &org.carol,
                 ]),
-                caller_keys: org.alice.caller_keys(),
+                ..org.alice_authors()
             });
             if removed && !read_again {
                 assert!(commit.as_ref().is_err_and(is_behind), "{case}: {commit:?}");

@@ -58,7 +58,8 @@ impl WasmSyncRuntime {
                     Ok(outcome) => outcome,
                     Err((code, msg)) => {
                         let err = SyncError::Protocol(format!("{code}: {msg}"));
-                        self.fail_admitted_lane(&admitted, now_ms, &err);
+                        let (key, token) = (&admitted.key, admitted.token);
+                        self.fail_shown_lane(key, token, now_ms, &err, effects);
                         LaneStartOutcome::Settled
                     }
                 };

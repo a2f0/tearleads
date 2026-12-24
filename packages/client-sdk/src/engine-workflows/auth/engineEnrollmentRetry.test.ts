@@ -51,6 +51,7 @@ function enrollRoot(
     apiBaseUrl: API_BASE_URL,
     client,
     data: { token, userId: USER_ID },
+    isCurrent: () => true,
     signingFingerprint: tearleads.identity.signingFingerprint,
     tearleads,
   });

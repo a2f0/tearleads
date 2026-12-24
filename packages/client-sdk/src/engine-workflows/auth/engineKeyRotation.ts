@@ -1,7 +1,7 @@
 import { ORGANIZATION_ENGINE_SLICE_ID } from "@tearleads/core/engine-wasm";
 import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { readEngineSyncStatus } from "../engineSettledRenewal";
+import { readEngineSyncStatus } from "../engineStatusWait";
 import { reportGroupKeyRefusals } from "./engineGroupKeyRefusals";
 import {
   createKeyRotationChecker,

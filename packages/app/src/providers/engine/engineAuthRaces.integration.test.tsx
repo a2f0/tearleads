@@ -5,6 +5,7 @@ import {
 } from "@tearleads/client-sdk";
 import {
   approveEngineDevicePairing,
+  deriveSeedPhraseRootIdentity,
   finishEngineDevicePairing,
   inspectEngineDevicePairing,
   listEngineDevices,
@@ -120,6 +121,8 @@ test("registerViaEngine drops late response and skips binding when identity chan
 
 test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth tokens after identity switch", async () => {
   const tearleads = await createTestTearleads();
+  const seedPhrase = createIdentitySeedPhrase();
+  const rootIdentity = await deriveSeedPhraseRootIdentity(seedPhrase);
   const pushRef: { current: EngineTransportPushHandlers | null } = {
     current: null,
   };
@@ -138,7 +141,7 @@ test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth
                 data: {
                   deviceId: "dev-late",
                   organizationId: "org-late",
-                  rootSigningKeyFingerprint: "fp-late",
+                  rootSigningKeyFingerprint: rootIdentity.signingFingerprint,
                   status: "recovered",
                   token: "tok-late-leak",
                   userId: "user-late",
@@ -182,11 +185,10 @@ test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth
     expect(tearleads.session.authToken).toBeNull();
     expect(tearleads.session.isAuthenticated).toBe(false);
 
-    const recoverPending = recoverEngineWithSeedPhrase(
-      client,
-      tearleads,
-      createIdentitySeedPhrase(),
-    );
+    const recoverPending = recoverEngineWithSeedPhrase(client, tearleads, {
+      rootIdentity,
+      seedPhrase,
+    });
     await new Promise((resolve) => setTimeout(resolve, 10));
     await switchToFreshIdentity(tearleads);
     releaseRef.current?.();

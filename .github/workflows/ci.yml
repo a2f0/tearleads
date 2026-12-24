@@ -27,6 +27,7 @@ jobs:
     name: Detect required checks
     runs-on: ubuntu-latest
     outputs:
+      bindings: ${{ steps.scopes.outputs.bindings }}
       core: ${{ steps.scopes.outputs.core }}
       native: ${{ steps.scopes.outputs.native }}
       proofs: ${{ steps.scopes.outputs.proofs }}
@@ -72,7 +73,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [changes, core-wasm, lint, models, build, test, e2e, postgres-concurrency, windows, core, native, proofs, terraform]
+    needs: [changes, core-wasm, lint, models, build, test, e2e, postgres-concurrency, windows, core, core-bindings, native, proofs, terraform]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -146,10 +147,12 @@ jobs:
           printf 'HEAD %s refs/heads/%s %040d\n' "$GITHUB_SHA" "$BRANCH_NAME" 0 |
             bun run agent-tool branch check --pre-push
 
-      # The two pure TLC passes run in the `models` job instead.
+      # The two pure TLC passes run in the `models` job instead, and the
+      # soft-reset fixtures in `build`.
       - name: Run lint checks
         env:
           CI_DEFER_PROTOCOL_MODELS: "1"
+          CI_DEFER_SOFT_RESET_TESTS: "1"
           OPENAPI_BASE_REF: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
         run: bun run check:fast
 
@@ -226,6 +229,9 @@ jobs:
 
       - name: Build web application
         run: bun run --cwd packages/app-web build
+
+      - name: Test the soft reset
+        run: bun run test:soft-reset
 
   # One runner per long suite: sharing two Turbo slots serialized them into a
   # 40-55 minute job. The API, app, and bob-and-alice suites split further into
@@ -474,3 +480,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.core == 'true'
     uses: ./.github/workflows/core.yml
+
+  core-bindings:
+    needs: [changes, core-wasm]
+    if: needs.changes.outputs.bindings == 'true'
+    uses: ./.github/workflows/core-bindings.yml
+    with:
+      core_wasm_artifact: tearleads-core-wasm

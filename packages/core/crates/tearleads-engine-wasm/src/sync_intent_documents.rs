@@ -6,11 +6,32 @@ use tearleads_client::repos::waiting_moves::container_takes_nothing_yet;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngine;
 
+use crate::sync_failed_tries::FailedTries;
 use crate::sync_intent_lanes::ReplayWorkItem;
+use crate::sync_refused_moves::RefusedBefore;
 
+fn create<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: String,
+    container_id: String,
+) -> Result<ReplayWorkItem, SyncError> {
+    let frozen_seed = tearleads_engine::sync::document_push::snapshot_initial_seed_for_local_doc(
+        storage, app_kind, &local_id,
+    )?;
+    Ok(ReplayWorkItem::CreateLocalDocument {
+        local_id,
+        container_id,
+        frozen_seed,
+    })
+}
+
+/// Returns the oldest note that has not failed yet, and keeps one that has in `later`.
 pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
     engine: &SyncEngine,
     storage: &mut S,
+    failed_tries: &FailedTries,
+    later: &mut RefusedBefore,
 ) -> Result<Option<ReplayWorkItem>, SyncError> {
     let app_kind = &engine.config().app_kind;
     let res = storage.exec(&SqlQuery {
@@ -33,6 +54,7 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
         .to_owned(),
         bindings: vec![SqlValue::Text(app_kind.clone())],
     })?;
+    let mut failed_first: Option<(u64, &String, &String)> = None;
     for row in &res.rows {
         let Some(SqlValue::Text(local_id)) = row.columns.get("local_id") else {
             continue;
@@ -52,15 +74,18 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
         {
             continue;
         }
-        let frozen_seed =
-            tearleads_engine::sync::document_push::snapshot_initial_seed_for_local_doc(
-                storage, app_kind, local_id,
-            )?;
-        return Ok(Some(ReplayWorkItem::CreateLocalDocument {
-            local_id: local_id.clone(),
-            container_id: container_id.clone(),
-            frozen_seed,
-        }));
+        let Some(failed) = failed_tries.of_new_note(local_id) else {
+            return create(storage, app_kind, local_id.clone(), container_id.clone()).map(Some);
+        };
+        if failed_first.is_none_or(|(first_ms, ..)| failed.failed_at_ms < first_ms) {
+            failed_first = Some((failed.failed_at_ms, local_id, container_id));
+        }
+    }
+    if let Some((failed_at_ms, local_id, container_id)) = failed_first
+        && later.is_next_failed(failed_at_ms)
+    {
+        let work = create(storage, app_kind, local_id.clone(), container_id.clone())?;
+        later.failed_first = Some((failed_at_ms, work));
     }
     Ok(None)
 }

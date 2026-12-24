@@ -54,10 +54,10 @@ cryptographic verification, database constraints, or integration tests.
   (`Kani proofs`) whenever [`packages/core/`](../packages/core/) changes and on
   the nightly schedule; the same workflow runs `libFuzzer` nightly across all
   `tearleads-fuzz` harnesses hydrated from the UTF-8 ASCII `.hex` seed corpora
-  in [`seeds/`](../packages/core/crates/tearleads-fuzz/seeds/). Every `cargo
-  test` run in CI's `Rust and WASM core` workflow (`core.yml`) also compiles
-  and samples the shared proof predicates via Bolero and deterministically
-  replays all committed seed corpora.
+  in [`seeds/`](../packages/core/crates/tearleads-fuzz/seeds/). In
+  CI's `Rust and WASM core` workflow (`core.yml`), `Test other Rust crates`
+  also compiles and samples the shared proof predicates via Bolero and
+  deterministically replays all committed seed corpora.
 - **Property tests (`test:protocol-conformance`)** exercise signed manifests,
   policy chains, ancestor paths, and Merkle mutations directly against the
   production Rust and TypeScript verifiers.

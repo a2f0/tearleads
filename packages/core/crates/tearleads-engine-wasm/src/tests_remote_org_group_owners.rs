@@ -221,13 +221,12 @@ fn accept_from_outside(host: &NativeCallbackHost, server: &NativeCallbackHost, g
         "grants": parse(&stored.current_grants_json),
     }));
     let version = state["version"].as_i64().unwrap() + 1;
-    stored.state_hash = "f".repeat(64);
     state["version"] = json!(version);
-    state["stateHash"] = json!(stored.state_hash);
     state["externalAuthority"] = json!({
         "principalType": "group", "principalId": FOREIGN, "version": 1, "keyEpoch": 1,
         "stateHash": "e".repeat(64), "keyFingerprint": "d".repeat(64),
     });
+    stored.state_hash = missing::hash_again(&mut state);
     stored.current_state_json = state.to_string();
     stored.previous_states_json = before.to_string();
     accept(host, &stored, version);

@@ -16,6 +16,17 @@ run_model_check_inline() {
   step_timings_run "$1" bun run "check:$1"
 }
 
+# The soft-reset fixtures start hundreds of processes and take a third of Lint.
+# CI runs them in `Build and test`, which has room, and skips them here.
+defer_soft_reset_tests() {
+  fast_checks_defer_soft_reset=1
+}
+
+run_soft_reset_tests_inline() {
+  [ -z "${fast_checks_defer_soft_reset:-}" ] || return 0
+  step_timings_run soft-reset-tests bun run test:soft-reset
+}
+
 run_fast_checks() {
   step_timings_run devkit bun run --cwd packages/app-electrobun prepare:devkit
   step_timings_run bundled-icons bun run generate:icons
@@ -56,7 +67,7 @@ run_fast_checks() {
   step_timings_run timing-tests bun run test:step-timings
   step_timings_run screenshots-store-tests bun run test:screenshots-store
   step_timings_run clone-setup-tests bun run test:clone-setup
-  step_timings_run soft-reset-tests bun run test:soft-reset
+  run_soft_reset_tests_inline
   step_timings_run dev-script-tests bun run test:dev-scripts
   step_timings_run install-tests bun run test:install-dependencies
   step_timings_run npm-publish-tests bun run test:npm-publish
