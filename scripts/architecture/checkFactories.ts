@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import * as ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSourceFile, type TypeScriptApi } from "../lib/typescriptApi";
 
 import {
   productionSourceFilePattern,
@@ -15,7 +16,7 @@ export interface ArchitectureCheckResult {
 }
 
 export interface ArchitectureCheck {
-  run: () => Promise<ArchitectureCheckResult | undefined>;
+  run: (api: TypeScriptApi) => Promise<ArchitectureCheckResult | undefined>;
 }
 
 interface SourceMatch {
@@ -36,14 +37,14 @@ function formatViolation(
 }
 
 export function createListCheck<T>(params: {
-  findItems: () => Promise<ReadonlyArray<T>>;
+  findItems: (api: TypeScriptApi) => Promise<ReadonlyArray<T>>;
   formatItem: (item: T) => string;
   message: string;
   name: string;
 }): ArchitectureCheck {
   return {
-    async run() {
-      const items = await params.findItems();
+    async run(api) {
+      const items = await params.findItems(api);
 
       if (items.length === 0) {
         return undefined;
@@ -173,25 +174,28 @@ function maskNonNewlineCharacters(
 function sourceTextWithoutComments(content: string, filePath: string): string {
   const characters = content.split("");
   const scanner = ts.createScanner(
-    ts.ScriptTarget.Latest,
     false,
     sourceLanguageVariant(filePath),
     content,
   );
   let token = scanner.scan();
 
-  while (token !== ts.SyntaxKind.EndOfFileToken) {
+  while (token !== ts.SyntaxKind.EndOfFile) {
     if (
       token === ts.SyntaxKind.SingleLineCommentTrivia ||
       token === ts.SyntaxKind.MultiLineCommentTrivia
     ) {
       maskNonNewlineCharacters(
         characters,
-        scanner.getTokenPos(),
-        scanner.getTextPos(),
+        scanner.getTokenStart(),
+        scanner.getTokenEnd(),
       );
     }
 
+    // TypeScript 7.1.2 does not advance past a `#` that starts no identifier.
+    if (scanner.getTokenEnd() === scanner.getTokenStart()) {
+      scanner.resetTokenState(scanner.getTokenEnd() + 1);
+    }
     token = scanner.scan();
   }
 
@@ -215,7 +219,8 @@ function isStringModuleSpecifier(
   return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
 }
 
-function moduleSpecifierFromNode(
+/** The specifier an import, a re-export, or an `import()` type names, if any. */
+export function moduleSpecifierFromNode(
   node: ts.Node,
 ): ts.StringLiteral | ts.NoSubstitutionTemplateLiteral | undefined {
   if (
@@ -245,59 +250,82 @@ function moduleSpecifierFromNode(
   return undefined;
 }
 
-async function findModuleSpecifierMatches(params: {
-  entryPoints: ReadonlyArray<string>;
-  listFiles?: SourceFileLister | undefined;
-  matches: (specifier: string) => boolean;
-}): Promise<SourceMatch[]> {
-  const sourceFiles = await listedSourceFiles(
-    params.entryPoints,
-    params.listFiles ?? listProductionSourceFiles,
-  );
-  const fileMatches = await Promise.all(
-    sourceFiles.map((filePath) =>
-      findFileModuleSpecifierMatches(filePath, params.matches),
-    ),
-  );
-
-  return fileMatches.flat();
+interface ModuleSpecifier extends SourceMatch {
+  specifier: string;
 }
 
-async function findFileModuleSpecifierMatches(
+// Many checks read the same files; parse each file once per compiler.
+const moduleSpecifiers = new WeakMap<
+  TypeScriptApi,
+  Map<string, Promise<ModuleSpecifier[]>>
+>();
+
+function moduleSpecifiersOf(
+  api: TypeScriptApi,
   filePath: string,
-  matches: (specifier: string) => boolean,
-): Promise<SourceMatch[]> {
+): Promise<ModuleSpecifier[]> {
+  const byFile = moduleSpecifiers.getOrInsertComputed(api, () => new Map());
+  return byFile.getOrInsertComputed(filePath, () =>
+    readModuleSpecifiers(api, filePath),
+  );
+}
+
+async function readModuleSpecifiers(
+  api: TypeScriptApi,
+  filePath: string,
+): Promise<ModuleSpecifier[]> {
   const content = await readFile(filePath, "utf8");
-  const sourceFile = ts.createSourceFile(
+  const sourceFile = await parseSourceFile(
+    api,
     filePath,
     content,
-    ts.ScriptTarget.Latest,
-    true,
     sourceScriptKind(filePath),
   );
   const lines = content.split("\n");
-  const fileMatches: SourceMatch[] = [];
+  const specifiers: ModuleSpecifier[] = [];
 
   function visit(node: ts.Node) {
     const moduleSpecifier = moduleSpecifierFromNode(node);
-    if (moduleSpecifier && matches(moduleSpecifier.text)) {
+    if (moduleSpecifier) {
       const location = sourceFile.getLineAndCharacterOfPosition(
         moduleSpecifier.getStart(sourceFile),
       );
 
-      fileMatches.push({
+      specifiers.push({
         filePath,
         line: lines[location.line]?.trim() ?? moduleSpecifier.text,
         lineNumber: location.line + 1,
+        specifier: moduleSpecifier.text,
       });
     }
 
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
 
   visit(sourceFile);
 
-  return fileMatches;
+  return specifiers;
+}
+
+async function findModuleSpecifierMatches(
+  api: TypeScriptApi,
+  params: {
+    entryPoints: ReadonlyArray<string>;
+    listFiles?: SourceFileLister | undefined;
+    matches: (specifier: string) => boolean;
+  },
+): Promise<SourceMatch[]> {
+  const sourceFiles = await listedSourceFiles(
+    params.entryPoints,
+    params.listFiles ?? listProductionSourceFiles,
+  );
+  const fileSpecifiers = await Promise.all(
+    sourceFiles.map((filePath) => moduleSpecifiersOf(api, filePath)),
+  );
+
+  return fileSpecifiers
+    .flat()
+    .filter(({ specifier }) => params.matches(specifier));
 }
 
 function sourceMatchDetail(match: SourceMatch): string {
@@ -332,8 +360,8 @@ export function createModuleSpecifierCheck(params: {
   name: string;
 }): ArchitectureCheck {
   return createListCheck({
-    findItems: () =>
-      findModuleSpecifierMatches({
+    findItems: (api) =>
+      findModuleSpecifierMatches(api, {
         entryPoints: params.entryPoints,
         listFiles: params.listFiles,
         matches: params.matches,

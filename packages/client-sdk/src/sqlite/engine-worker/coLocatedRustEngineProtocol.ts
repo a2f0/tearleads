@@ -128,6 +128,11 @@ export type CoLocatedRustEngineRequest =
       readonly config: EngineWasmSyncConfig;
       readonly session?: EngineWasmSyncSessionInput;
       readonly initialCrawl?: boolean;
+      /**
+       * Whether sync may use the network, as `syncSetOnline` says it later. It counts
+       * before the session does. Without it, a new sync is online.
+       */
+      readonly online?: boolean;
     }
   | {
       readonly id: number;

@@ -22,13 +22,12 @@ use tearleads_proto::engine::v1::{
     SyncStepRequest, SyncStepResponse, SyncWantGroupNamesRequest, SyncWantGroupNamesResponse,
 };
 
-use crate::commands_sync_creds::install_credentials_core;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::proto_group_names::handle_open_group_name;
-use crate::proto_sync_creds::decode_install_credentials_request;
+use crate::proto_sync_creds::handle_install_credentials;
 pub(crate) use crate::proto_sync_helpers::{
     SYNC_LIFECYCLE_SLICES, decode_http_response_proto, encode_current_status,
     finalize_sync_delta_slices, finalize_sync_workflow_slices, handle_clear_remote_sync_state,
@@ -96,12 +95,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         request: SyncInstallCredentialsRequest,
     ) -> Result<SyncInstallCredentialsResponse, Self::Error> {
-        let input = decode_install_credentials_request(&request)?;
-        let effects = install_credentials_core(self.host, self.state, input)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = encode_current_status(self.state, &effects, None)?;
-        self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
-        Ok(SyncInstallCredentialsResponse { status })
+        handle_install_credentials(self, &request)
     }
 
     fn sync_request_crawl(

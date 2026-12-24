@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { requireNode } from "./dependencyCruise";
 import { createDependencyCruiserOptions } from "./dependencyCruiserConfig";
 
 const cruiserBin = resolve(
@@ -37,6 +38,7 @@ test("dependency scans observe manifest-only changes without source edits", asyn
       }),
     );
   try {
+    const node = await requireNode();
     const { cache } = createDependencyCruiserOptions();
     await Bun.write(
       join(fixture, "rules.json"),
@@ -87,7 +89,7 @@ test("dependency scans observe manifest-only changes without source edits", asyn
     const scan = () => {
       const report = JSON.parse(
         run([
-          process.execPath,
+          node,
           cruiserBin,
           "--config",
           "rules.json",

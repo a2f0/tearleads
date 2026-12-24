@@ -237,25 +237,28 @@ test("report redacts caller-controlled queue identifiers and namespaces", () => 
   );
 });
 
-test("report redacts a queued operation's free-text error", () => {
-  const report = formatSystemMonitorReport({
-    capturedAt: CAPTURED_AT,
-    environment: [],
-    logEntries: [],
-    status: createStatus(),
-    writeQueue: {
-      status: "available",
-      items: [
-        createWriteItem({
-          operations: [createOperation({ lastError: "429 | rate limited" })],
-        }),
-      ],
-    },
-  });
+test.each(["lastError", "lastTryError"])(
+  "report redacts the free text of a queued operation's %s",
+  (field) => {
+    const report = formatSystemMonitorReport({
+      capturedAt: CAPTURED_AT,
+      environment: [],
+      logEntries: [],
+      status: createStatus(),
+      writeQueue: {
+        status: "available",
+        items: [
+          createWriteItem({
+            operations: [createOperation({ [field]: "429 | rate limited" })],
+          }),
+        ],
+      },
+    });
 
-  expect(report).not.toContain("429 | rate limited");
-  expect(report).toContain("| [redacted] |");
-});
+    expect(report).not.toContain("429 | rate limited");
+    expect(report).toContain("| [redacted] |");
+  },
+);
 
 test("report distinguishes an unavailable or unreadable write queue from an empty one", () => {
   const unavailable = formatSystemMonitorReport({

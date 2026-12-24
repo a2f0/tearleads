@@ -1,4 +1,5 @@
-import * as ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSourceFile, type TypeScriptApi } from "../lib/typescriptApi";
 
 /**
  * The comments a schema module writes beside its tables: on the table's
@@ -32,8 +33,8 @@ const directivePattern = /^\s*(?:biome-ignore|@ts-|eslint-|prettier-ignore)/;
 function isExported(statement: ts.Statement): boolean {
   return (
     ts.canHaveModifiers(statement) &&
-    (ts
-      .getModifiers(statement)
+    (statement
+      .getModifiers()
       ?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ??
       false)
   );
@@ -102,7 +103,7 @@ function chainRoot(expression: ts.Expression): ts.CallExpression | undefined {
 
 function stringArgument(call: ts.CallExpression): string | undefined {
   const [first] = call.arguments;
-  return first !== undefined && ts.isStringLiteralLike(first)
+  return first !== undefined && ts.isStringLiteralLikeNode(first)
     ? first.text
     : undefined;
 }
@@ -129,7 +130,7 @@ function constraintName(element: ts.Expression): string | undefined {
       ts.isPropertyAssignment(property) &&
       ts.isIdentifier(property.name) &&
       property.name.text === "name" &&
-      ts.isStringLiteralLike(property.initializer)
+      ts.isStringLiteralLikeNode(property.initializer)
     ) {
       return property.initializer.text;
     }
@@ -138,7 +139,7 @@ function constraintName(element: ts.Expression): string | undefined {
 }
 
 function propertyKey(name: ts.PropertyName): string | undefined {
-  return ts.isIdentifier(name) || ts.isStringLiteralLike(name)
+  return ts.isIdentifier(name) || ts.isStringLiteralLikeNode(name)
     ? name.text
     : undefined;
 }
@@ -199,7 +200,7 @@ function constraintComments(
 function createsTable(expression: ts.Expression): boolean {
   const head = ts.isTemplateExpression(expression)
     ? expression.head.text
-    : ts.isStringLiteralLike(expression)
+    : ts.isStringLiteralLikeNode(expression)
       ? expression.text
       : undefined;
   return (
@@ -254,17 +255,12 @@ function declaredTable(
 }
 
 /** Every table a schema module declares, with the comments beside it. */
-export function schemaComments(
+export async function schemaComments(
+  api: TypeScriptApi,
   fileName: string,
   text: string,
-): readonly TableComments[] {
-  const source = ts.createSourceFile(
-    fileName,
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
+): Promise<readonly TableComments[]> {
+  const source = await parseSourceFile(api, fileName, text);
   return source.statements.flatMap((statement) => {
     if (!ts.isVariableStatement(statement) || !isExported(statement)) return [];
     const comment = leadingComment(statement, text);

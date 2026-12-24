@@ -232,11 +232,7 @@ fn org_read_model_snapshot_and_display_names() {
     assert_eq!(load_org_container_grants(&mut db, org_id).unwrap().len(), 1);
 
     assert_eq!(list_group_names(&mut db, org_id).unwrap(), []);
-    let read = |group_id: &str, state_hash: &str| UnreadGroupName {
-        group_id: group_id.to_owned(),
-        state_hash: state_hash.to_owned(),
-    };
-    let engineers = read("grp-eng", "sh-eng-1");
+    let engineers = name_of("grp-eng", "sh-eng-1");
     let unread = |db: &mut _| list_unread_group_names(db, org_id).unwrap();
     assert_eq!(
         unread(&mut db),
@@ -244,7 +240,7 @@ fn org_read_model_snapshot_and_display_names() {
         "not Admins"
     );
     // A name out of an older state is kept, and the current one is still to be read.
-    let older = read("grp-eng", "sh-eng-0");
+    let older = name_of("grp-eng", "sh-eng-0");
     save_group_name(&mut db, org_id, &older, Some("Engineers")).unwrap();
     assert_eq!(unread(&mut db), std::slice::from_ref(&engineers));
     for name in [Some("Core Eng"), None] {
@@ -339,6 +335,20 @@ fn org_read_model_apply_clears_ordinary_provisioning_attempts_only() {
     assert!(has(&mut db, "alice", "org-rm-rep"));
 }
 
+fn name_of(group_id: &str, state_hash: &str) -> UnreadGroupName {
+    UnreadGroupName {
+        group_id: group_id.to_owned(),
+        state_hash: state_hash.to_owned(),
+    }
+}
+
+fn name_engineers(db: &mut NativeSqliteConnection, organizations: [&str; 2]) {
+    let engineers = name_of("grp-eng", "sh-eng-1");
+    for organization in organizations {
+        save_group_name(db, organization, &engineers, Some("Engineers")).unwrap();
+    }
+}
+
 #[test]
 fn org_read_model_delta_bindings_and_purge_cascade() {
     let mut db = open_db();
@@ -427,7 +437,9 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
         load_applied_org_read_model_cursor(&mut db, org_id, "bob").unwrap(),
         None
     );
-    // Delta dropping grp-eng from groups without deleted_group_ids cleans up its members.
+    // Delta dropping grp-eng from groups without deleted_group_ids cleans up its members
+    // and its name, and no other organization's.
+    name_engineers(&mut db, [org_id, "org-other"]);
     let mut drop_group_delta = bad_delta.clone();
     drop_group_delta.state.cursor = "cur-3".to_owned();
     drop_group_delta.requested_cursor = Some("cur-2".to_owned());
@@ -444,11 +456,7 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
     assert_eq!(list_group_names(&mut db, org_id).unwrap(), []);
     assert_eq!(list_group_names(&mut db, "org-other").unwrap().len(), 1);
 
-    let gone = UnreadGroupName {
-        group_id: "grp-eng".to_owned(),
-        state_hash: "sh-eng-1".to_owned(),
-    };
-    save_group_name(&mut db, org_id, &gone, None).unwrap();
+    save_group_name(&mut db, org_id, &name_of("grp-eng", "sh-eng-1"), None).unwrap();
     purge_org_access_projection(&mut db, org_id, "alice").unwrap();
     assert_eq!(list_group_names(&mut db, org_id).unwrap(), []);
     assert_eq!(load_org_read_model_state(&mut db, org_id).unwrap(), None);

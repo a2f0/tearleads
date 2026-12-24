@@ -22,6 +22,7 @@ use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
 use super::step_repair_targets::RepairStepError;
 use super::verified_read::is_rollback_refusal;
+use super::vouched_users::refused_devices;
 
 /// Who needs a folder to be read, or to get a new key.
 #[derive(Clone)]
@@ -244,8 +245,8 @@ impl RepairDocumentAncestorsStep {
                     Some(_) => Outcome::Refused,
                     None => Outcome::Failed,
                 };
-                // The read records every other refusal itself.
-                let err = if is_rollback_refusal(&err) {
+                // The read records every other refusal itself, and names the user in it.
+                let err = if is_rollback_refusal(&err) && refused_devices(&err).is_none() {
                     record_refusal(deps, &question.user_id, err)
                 } else {
                     err

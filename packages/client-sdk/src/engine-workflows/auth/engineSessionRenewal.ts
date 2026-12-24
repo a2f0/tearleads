@@ -6,10 +6,8 @@ import type {
 import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { readNonEmptyString, readRecordField } from "../engineRemoteWorkflow";
-import {
-  readEngineSyncStatus,
-  readSettledStatus,
-} from "../engineSettledRenewal";
+import { readSettledStatus } from "../engineSettledRenewal";
+import { readEngineSyncStatus } from "../engineStatusWait";
 import {
   type EngineRenewalFollowerEvent,
   type EngineRenewalFollowerState,

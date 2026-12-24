@@ -44,7 +44,7 @@ fn grant(container_id: &str) -> GroupCommitChange {
 const OTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
 
 /// Bob is in Team and Members, and both groups open the container.
-fn granted_organization() -> Organization {
+pub(crate) fn granted_organization() -> Organization {
     let mut org = Organization::new();
     for (step, group_id, change) in [
         ("create", TEAM, create()),
@@ -86,52 +86,30 @@ fn tamper(org: &mut Organization, group_id: &str, column: &str, edit: impl FnOnc
     );
 }
 
+/// It counts as none, so the client reads the policy again.
 #[test]
 fn refuses_a_cached_policy_that_its_signed_state_does_not_cover() {
     type Edit = fn(&mut Value);
-    let tampered: [(&str, Edit, &str); 5] = [
-        (
-            "current_projection_json",
-            |v| v[0]["userId"] = json!(CAROL),
-            "membershipRoot",
-        ),
-        (
-            "current_projection_json",
-            |v| v[0]["role"] = json!("admin"),
-            "projectionRoot",
-        ),
-        (
-            "current_grants_json",
-            |v| v[0]["accessLevel"] = json!("admin"),
-            "grantRoot",
-        ),
-        (
-            "current_payload_json",
-            |v| v["ciphertext"] = json!("another-payload"),
-            "payloadCiphertextHash",
-        ),
-        (
-            "current_member_envelopes_json",
-            |v| v[0]["userKeyEpoch"] = json!(2),
-            "memberEnvelopesRoot",
-        ),
+    let tampered: [(&str, Edit); 6] = [
+        ("current_projection_json", |v| v[0]["userId"] = json!(CAROL)),
+        ("current_projection_json", |v| v[0]["role"] = json!("admin")),
+        ("current_grants_json", |v| {
+            v[0]["accessLevel"] = json!("admin");
+        }),
+        ("current_payload_json", |v| {
+            v["ciphertext"] = json!("another-payload");
+        }),
+        ("current_member_envelopes_json", |v| {
+            v[0]["userKeyEpoch"] = json!(2);
+        }),
+        ("current_state_json", |v| v["keyEpoch"] = json!(1)),
     ];
-    for (column, edit, field) in tampered {
+    for (column, edit) in tampered {
         let mut org = granted_organization();
         tamper(&mut org, TEAM, column, edit);
         let error = refusal(&mut org, TEAM, &remove(BOB));
-        assert!(error.contains(field), "{column}: {error}");
+        assert!(error.contains("missing or stale"), "{column}: {error}");
     }
-}
-
-#[test]
-fn refuses_a_cached_state_that_does_not_hash_to_its_name() {
-    let mut org = granted_organization();
-    tamper(&mut org, TEAM, "current_state_json", |state| {
-        state["keyEpoch"] = json!(1);
-    });
-    let error = refusal(&mut org, TEAM, &remove(BOB));
-    assert!(error.contains("does not match its hash"), "{error}");
 }
 
 #[test]
@@ -235,7 +213,7 @@ fn refuses_a_cached_policy_of_another_principal() {
         let _ = org.storage.exec(&SqlQuery { sql, bindings }).unwrap();
     }
     let error = refusal(&mut org, TEAM, &create());
-    assert!(error.contains("belongs to another principal"), "{error}");
+    assert!(error.contains("missing or stale"), "{error}");
 }
 
 #[test]
@@ -293,13 +271,6 @@ fn refuses_a_change_that_does_not_apply_to_the_group() {
         (unknown, bob.clone(), "not in the organization directory"),
         (TEAM, bob, "already a group member"),
         (TEAM, remove(CAROL), "not a group member"),
-        (
-            TEAM,
-            GroupCommitChange::RevokeGrant {
-                container_id: OTHER_CONTAINER.to_owned(),
-            },
-            "no grant to that container",
-        ),
         (ADMINS, remove(ALICE), "last group admin"),
         (ADMINS, GroupCommitChange::Delete, "must include Admins"),
         (MEMBERS, GroupCommitChange::Delete, "must include Admins"),

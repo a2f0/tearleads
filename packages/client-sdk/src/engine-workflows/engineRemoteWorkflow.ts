@@ -150,6 +150,7 @@ export async function runTypedRemoteWorkflow(
             wf.kind === kind &&
             wf.operation === operation &&
             (expectedId === null || wf.requestId === expectedId),
+          mayStart: options?.mayStart,
           operationLabel: `${kind}:${operation}`,
           signal: options?.signal,
           timeoutMs: options?.timeoutMs,
@@ -272,6 +273,7 @@ export function runSyncRead<TKind extends SyncReadResult["kind"]>(
         match: (wf, expectedId): wf is SyncReadResult =>
           wf.kind === kind &&
           (expectedId === null || wf.requestId === expectedId),
+        mayStart: options?.mayStart,
         operationLabel: command.method,
         signal: options?.signal,
         timeoutMs: options?.timeoutMs,

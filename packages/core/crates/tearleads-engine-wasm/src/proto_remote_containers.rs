@@ -4,13 +4,10 @@ use serde_json::Value;
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::sync::step_attach_recover::RecoverDetachedTargetSlot;
 use tearleads_proto::engine::v1::{
-    RemoteContainerMutationOperation, RemoteContainerMutationRequest, RemoteShareRecipient,
-    RemoteShareRecipientKind,
+    RemoteContainerMutationOperation, RemoteContainerMutationRequest, RemoteShareRecipientKind,
 };
 
-use crate::commands_remote_containers_parse::{
-    ContainerMutationOp, ContainerMutationSpec, OwnedShareRecipient,
-};
+use crate::commands_remote_containers_parse::{ContainerMutationOp, ContainerMutationSpec};
 use crate::commands_remote_recover_attachments::MAX_RECOVER_TARGETS_PER_CALL;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, require_opt_non_empty};
 use crate::proto_remote_auth_shared::{decode_operation_enum, opt_string};
@@ -61,24 +58,33 @@ pub(crate) fn decode_opt_json_object(
         .transpose()
 }
 
-fn decode_share_recipient(
-    raw: Option<&RemoteShareRecipient>,
-) -> Result<OwnedShareRecipient, EngineProtoError> {
-    let rec =
-        raw.ok_or_else(|| EngineProtoError::invalid_argument("missing 'recipient' object"))?;
-    let access_level = require_non_empty(&rec.access_level, "recipient.accessLevel")?.to_owned();
-    match RemoteShareRecipientKind::try_from(rec.kind) {
-        Ok(RemoteShareRecipientKind::User) => Ok(OwnedShareRecipient::User {
-            user_id: require_non_empty(&rec.subject_id, "recipient.userId")?.to_owned(),
+fn decode_share(
+    req: &RemoteContainerMutationRequest,
+) -> Result<ContainerMutationOp, EngineProtoError> {
+    let container_id =
+        require_opt_non_empty(req.container_id.as_deref(), "containerId")?.to_owned();
+    let recipient = req.recipient.as_ref();
+    let recipient = recipient
+        .ok_or_else(|| EngineProtoError::invalid_argument("missing 'recipient' object"))?;
+    let access_level =
+        require_non_empty(&recipient.access_level, "recipient.accessLevel")?.to_owned();
+    match RemoteShareRecipientKind::try_from(recipient.kind) {
+        Ok(RemoteShareRecipientKind::User) => Ok(ContainerMutationOp::ShareWithPerson {
+            container_id,
+            user_id: require_non_empty(&recipient.subject_id, "recipient.userId")?.to_owned(),
             access_level,
+            read_model_cursor: None,
         }),
-        Ok(RemoteShareRecipientKind::Group) => Ok(OwnedShareRecipient::Group {
-            principal_id: require_non_empty(&rec.subject_id, "recipient.principalId")?.to_owned(),
+        Ok(RemoteShareRecipientKind::Group) => Ok(ContainerMutationOp::ShareWithGroup {
+            container_id,
+            folder: decode_req_json_object(req.projection_json.as_deref(), "projection")?,
+            group_id: require_non_empty(&recipient.subject_id, "recipient.principalId")?.to_owned(),
             access_level,
+            read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,
         }),
         _ => Err(EngineProtoError::invalid_argument(format!(
             "unknown recipient kind '{}'",
-            rec.kind
+            recipient.kind
         ))),
     }
 }
@@ -88,16 +94,7 @@ fn decode_mutation_op(
     req: &RemoteContainerMutationRequest,
 ) -> Result<ContainerMutationOp, EngineProtoError> {
     match op {
-        RemoteContainerMutationOperation::Share => Ok(ContainerMutationOp::Share {
-            container_id: require_opt_non_empty(req.container_id.as_deref(), "containerId")?
-                .to_owned(),
-            initial_projection: decode_req_json_object(
-                req.projection_json.as_deref(),
-                "projection",
-            )?,
-            recipient: decode_share_recipient(req.recipient.as_ref())?,
-            read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,
-        }),
+        RemoteContainerMutationOperation::Share => decode_share(req),
         RemoteContainerMutationOperation::Revoke => Ok(ContainerMutationOp::Revoke {
             container_id: require_opt_non_empty(req.container_id.as_deref(), "containerId")?
                 .to_owned(),

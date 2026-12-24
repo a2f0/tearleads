@@ -255,16 +255,24 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
     });
 
     let mut other = downloaded(&groups);
+    let server = downloaded(&groups).host;
     for device in [&mut groups, &mut other] {
+        pin_identity(&device.host, USER_ID, &device.fx.alice);
+        pin_identity(&device.host, BOB_ID, &device.fx.bob);
         for folder in &folders {
             for mut share in [with_bob.clone(), with_team.clone()] {
                 share["signerPublicKeys"] = json!(signers);
                 device.state = start_app(&device.host, USER_ID, true);
                 device.install_credentials();
-                let asked = device.ask_container("share", folder, &share);
-                let (_, method, url, _) = first_http(&asked);
-                assert_eq!(method, "POST", "{url}");
-                assert!(url.ends_with("/share"), "{url}");
+                let mut asked = device.ask_container("share", folder, &share);
+                // The folder names policies that this device may have to read first.
+                while !first_http(&asked).2.ends_with("/share") {
+                    let before = asked["activeHttpRequestIds"].clone();
+                    asked = device.serve_policies(&server, asked).0;
+                    asked = device.serve_bob_and(folder, asked);
+                    assert_ne!(asked["activeHttpRequestIds"], before, "{asked}");
+                }
+                assert_eq!(first_http(&asked).1, "POST");
             }
         }
     }

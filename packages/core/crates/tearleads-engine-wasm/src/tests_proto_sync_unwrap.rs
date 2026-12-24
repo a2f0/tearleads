@@ -305,6 +305,40 @@ fn sync_install_credentials_exercises_caller_keys_group_policies_enrolled_signer
     Ok(())
 }
 
+/// A change of the user needs the keys and may be faster than live sync, or slower.
+#[test]
+fn credentials_that_are_sent_for_want_of_others_replace_none() -> TestRes<()> {
+    let mut h = ProtoHarness::open_migrated()?;
+    init_sync(&mut h)?;
+    let fx = build_kek_fixture(&h.host)?;
+    let (public_key, secret_key) = ml_dsa87_keygen(&[0x53; 32])?;
+    for (organization, only_if_missing, installed) in [
+        ("org-1", true, "org-1"),
+        ("org-2", true, "org-1"),
+        ("org-2", false, "org-2"),
+    ] {
+        let author = SyncAuthorCredentials {
+            organization_id: organization.to_owned(),
+            signer_user_id: "alice".to_owned(),
+            signer_device_id: Some(ENROLLED_DEV_ID.to_owned()),
+            use_enrolled_device_signer: false,
+            signer_public_key: Some(public_key.clone()),
+            signer_secret_key: Some(secret_key.clone()),
+        };
+        let members = || vec!["alice".to_owned()];
+        let mut request =
+            full_credentials_request(&fx, author, members(), members(), public_key.clone());
+        request.only_if_missing = only_if_missing;
+        let answer: SyncInstallCredentialsResponse =
+            h.call(&sync_rpc("SyncInstallCredentials"), &request)?;
+        assert!(answer.status.is_some_and(|it| it.credentials_installed));
+        let sync = h.state.sync.as_ref().ok_or("expected sync")?;
+        let executor = sync.executor.as_ref().ok_or("expected credentials")?;
+        assert_eq!(executor.author().organization_id, installed);
+    }
+    Ok(())
+}
+
 #[test]
 fn clear_remote_sync_state_replacement_creates_replacement_root_and_resets_org() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
@@ -365,6 +399,11 @@ fn clear_remote_sync_state_replacement_creates_replacement_root_and_resets_org()
         updated_at: "2026-12-16T00:00:00.000Z".to_owned(),
     };
     save_user_device_enrollment(&mut HostStoragePort::new(&h.host), &enrollment, false)?;
+    // Nor does it start before this device has verified who founded the new organization.
+    let clear = sync_rpc("ClearRemoteSyncState");
+    let refusal = h.expect_err_message(&clear, &req, ErrorCode::InvalidArgument)?;
+    assert!(refusal.contains("replacement_unverified"), "{refusal}");
+    crate::tests_remote_reset::pin_founder(&h.host, new_org, user_id);
 
     let res: ClearRemoteSyncStateResponse = h.call(&sync_rpc("ClearRemoteSyncState"), &req)?;
     assert_eq!(res.reset_container_count, 1);

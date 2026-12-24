@@ -2,20 +2,33 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::collections::BTreeMap;
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, upsert_trusted_user_identity_pin,
+};
 use tearleads_core::canonical::StringSet;
 
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
+use crate::admin_roster_vouching_fixtures::{
+    ALICE, EVE, MockRosterHttp, NOW_ISO, ORIGIN, RosterUser,
+};
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::SyncError;
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
+use crate::sync::held_people_fixtures::has_seen_other_devices;
 use crate::sync::hex_lower;
+use crate::sync::http::SessionContext;
 use crate::sync::mutations::unwrap_container_kek_path_for_mutation;
+use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
 use crate::sync_container_test_helpers::{RecordedRequest, SplitMixRng, make_ctx, signer_keys_for};
-use crate::test_support::TestRng;
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
+use super::http::AdminHttpClient;
 use super::personal_org_rotation_rekey::{RekeyPlanState, plan_rekeys_for_ids};
+use super::personal_org_rotation_trust::{ResolvedRotationTrust, ensure_member_targets_resolved};
 
 /// The group may open the root and the folder at the bottom. The one between them
 /// has no grant, so the server does not name it.
@@ -74,6 +87,54 @@ fn a_folder_between_two_granted_ones_gets_a_new_key_too() {
     let pair = derive_container_kek_wrapping_key_pair("ctr-between", old).unwrap();
     let fingerprint = hex_lower(&sha256_bytes(&pair.public_key));
     assert_eq!(opened_with(&sent, &[(&pair.secret_key, &fingerprint)]), 0);
+}
+
+/// This device has seen other devices of Eve than the server shows, or the server shows none.
+/// No key is made for her then, and the error names her.
+#[test]
+fn a_member_with_a_second_history_of_devices_gets_no_key() {
+    for is_withheld in [false, true] {
+        let eve = RosterUser::create(&mut TestRng(63), EVE);
+        let mut server = MockRosterHttp::new();
+        server.register_user(&eve);
+        let dir = TempTestDir::new("rotation-forked-member");
+        let mut db = open_chacha_db(&dir, "engine.db", 0x12);
+        let pin = eve.pin(IdentityPinProvenance::Link);
+        let _ = upsert_trusted_user_identity_pin(&mut db, &pin).unwrap();
+        has_seen_other_devices(&mut db, EVE);
+        if is_withheld {
+            let nothing = serde_json::json!({ "head": null, "links": [] });
+            let _ = server.device_states.insert(EVE.to_owned(), nothing);
+        }
+        let clock = FixedClock(1_775_100_000_000);
+        let mut client = AdminHttpClient::new(ORIGIN, &mut server, &clock).unwrap();
+        client
+            .set_session(SessionContext {
+                user_id: ALICE.to_owned(),
+                token: "tok".to_owned(),
+                issued_at_ms: clock.0,
+                login_ws_ticket: None,
+            })
+            .unwrap();
+        let mut trust = ResolvedRotationTrust::new();
+        let members = [EVE.to_owned()];
+        let refused =
+            ensure_member_targets_resolved(&mut db, &mut client, &mut trust, &members, NOW_ISO);
+        let Err(SyncError::Keying(KeyingRefusal { kind, message })) = refused else {
+            panic!("{refused:?}");
+        };
+        let code = if is_withheld {
+            KeyingVerificationCode::Rollback
+        } else {
+            KeyingVerificationCode::Equivocation
+        };
+        assert_eq!(kind, KeyingRefusalKind::Verification(code), "{message}");
+        assert!(
+            message.contains(&format!("devices served for user {EVE} are refused")),
+            "{message}"
+        );
+        assert!(trust.member_targets.is_empty());
+    }
 }
 
 fn sync_same_epoch_v2(
@@ -250,9 +311,12 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
                 &mut HeldProjectionCitations::default(),
                 &ids,
                 &may_be_deleted,
-                &mut StringSet::new(),
+                &mut ProvenDeletions::default(),
                 &ctx,
-                &before_policies,
+                GroupsNow {
+                    policies: &before_policies,
+                    members_id: "members",
+                },
                 &mut served,
                 &mut known_keks,
                 &mut evicted,

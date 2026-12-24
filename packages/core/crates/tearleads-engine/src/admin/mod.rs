@@ -55,6 +55,7 @@ pub mod org_usage;
 pub mod pending_blobs;
 /// Personal-organization key rotation after device removal and surviving-device auto-flush.
 pub mod personal_org_rotation;
+mod personal_org_rotation_acks;
 mod personal_org_rotation_rekey;
 #[cfg(test)]
 mod personal_org_rotation_rekey_tests;
@@ -62,7 +63,7 @@ mod personal_org_rotation_remat;
 mod personal_org_rotation_trust;
 /// Paged principal & projection policy history verification and Merkle index persistence.
 pub mod policy_history;
-mod policy_history_bundle;
+pub(crate) mod policy_history_bundle;
 mod policy_history_catch_up;
 /// A group's history, read by what its organization's policy says of it.
 pub mod policy_history_directory;

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { EngineDomainMethods } from "./engineCommandTypes";
+import { buildSyncInstallCredentialsRequest } from "./engineProtoSyncMappers";
 import type { EngineSliceMethods } from "./engineSliceTypes";
 import { openMemoryEngineWasmHost } from "./engineWasm.testUtils";
 import { encodeBase64 } from "./engineWasmCodec";
@@ -168,6 +169,28 @@ function runCredentialsAndReplacementSuite(
 
 describe("EngineSyncService credentials, group names, and replacement reset", () => {
   const fixture = buildCredentialKeys();
+
+  // Lost on the way, each share would replace the keys that live sync works with.
+  test("the request says whether to keep the keys that are there", () => {
+    const author = {
+      organizationId: "org-1",
+      signerDeviceId: "dev-1",
+      signerPublicKeyBase64: fixture.signPkBase64,
+      signerSecretKeyBase64: fixture.signSkBase64,
+      signerUserId: "alice",
+    };
+    for (const [asked, sent] of [
+      [{ onlyIfMissing: true }, true],
+      [{ onlyIfMissing: false }, false],
+      [{}, false],
+    ] as const) {
+      const { request } = buildSyncInstallCredentialsRequest(
+        { author, ...asked },
+        "seed",
+      );
+      expect(request.onlyIfMissing).toBe(sent);
+    }
+  });
 
   test("WASM host installs credentials, names only verified groups, and handles replacement reset", async () => {
     const { close, host } = await openMemoryEngineWasmHost();

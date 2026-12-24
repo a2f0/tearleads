@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
+use tearleads_client::repos::org_anchors::get_organization_founder;
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::remote_reset::{
@@ -63,6 +64,16 @@ fn resolve_replacement_core<H: EngineHostCallbacks>(
                 .to_owned(),
         )
     })?;
+    // Its founder is stored once this device has verified who signed the replacement.
+    let founder = get_organization_founder(storage, rep.organization_id)
+        .map_err(crate::cmd_errors::repo_err)?;
+    if founder.is_none_or(|pin| pin.user_id != rep.user_id) {
+        return Err((
+            "replacement_unverified",
+            "This device has not verified that the user founded the replacement organization"
+                .to_owned(),
+        ));
+    }
     Ok(RemoteResetReplacement {
         organization_id: rep.organization_id.to_owned(),
         root_container_id: rep.root_container_id.to_owned(),

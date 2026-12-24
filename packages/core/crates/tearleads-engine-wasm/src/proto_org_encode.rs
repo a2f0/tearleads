@@ -223,8 +223,7 @@ pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadMo
         organization_member_count: Some(s.organization_member_count),
         updated_at: s.updated_at,
     });
-    let directory_users = rm
-        .directory_users
+    let directory_users = std::mem::take(&mut rm.directory_users)
         .into_iter()
         .map(encode_org_directory_user_proto)
         .collect();

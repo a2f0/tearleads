@@ -43,6 +43,14 @@ namespaces above; import internals only for
 results set `online`. Hosts can force diagnostics with `setMode("offline")` or
 `setMode("online")`, then resume detection with `setMode("automatic")`.
 
+In the mode `offline`, a sign-in, a registration and the start of a pairing fail
+at once, as they do without a network, and send nothing. (A host that calls
+`startEngineDevicePairing` without an account checks for a network itself.) A read
+that has to start sync itself starts it offline
+([`engineAuthSessionHelpers.ts`](../../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)),
+so sync asks for nothing on its own. The mode does not hold back that read, or
+anything else that the user asks for: a host checks `online` before it offers it.
+
 ### Organizations and groups
 
 [Organization](../../../glossary/principals.md#organization) and custom group names
@@ -220,11 +228,16 @@ invoked from `@tearleads/client-sdk` through
 [`engineContainerRemoteWorkflow.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineContainerRemoteWorkflow.ts)
 and
 [`engineOrgGrantRevocation.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts).
-To take away a user's access, the app names only the folder and the user. The
-engine reads the folder as it is now, signs, and starts over at most three times
-if somebody else changed the folder in the meantime. If the user has no access by
-name any more, nothing is sent and `revokeGrant` resolves to `null`
+To share a folder with a user, or to take their access away, the app names only
+the folder, the user and the access level. The engine reads the folder as it is
+now, and for a share the user's devices, signs, and starts over at most three
+times if somebody else changed the folder in the meantime. If the user has this
+access already, or none by name any more, nothing is sent and `revokeGrant`
+resolves to `null`
 ([`current_folder.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/current_folder.rs)).
+The engine signs with the keys of live sync. If that has not started yet, the SDK
+gives them to the engine first
+([`engineLiveSyncCredentials.ts`](../../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)).
 Container creation atomically creates the container and its encrypted metadata
 document via `POST /containers/with-metadata-document` and pins both manifest
 checkpoints, so callers never create the metadata document a second time.

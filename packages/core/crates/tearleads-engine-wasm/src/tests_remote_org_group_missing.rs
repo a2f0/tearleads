@@ -1,7 +1,16 @@
 //! A device that has stored the organization's policy, and not yet one of its groups.
 
+use tearleads_engine::admin::policy_mutations::compute_authored_policy_head;
+
 use super::restart::with_groups;
 use super::*;
+
+/// Gives a changed state the hash that whoever signs it would give it.
+pub(super) fn hash_again(state: &mut Value) -> String {
+    let head = compute_authored_policy_head(&json!({ "state": state })).unwrap();
+    state["stateHash"] = json!(head.state_hash);
+    head.state_hash
+}
 
 /// The organization's policy names the group and Admins, so the read starts with Admins.
 /// An earlier version stored a state of them from outside.

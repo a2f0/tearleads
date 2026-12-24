@@ -35,6 +35,18 @@ features=(
   --enable-bulk-memory-opt
   --enable-nontrapping-float-to-int
 )
+# `--low-memory-unused` folds an added constant into the offset of a load or
+# store (~12 KB of gzip). It relies on the memory layout that is checked below.
+# `--reorder-functions` puts the most called functions first, where a call names
+# them in one byte and wasmFunctionOrder.ts leaves them (~10 KB). `--dealign`
+# clears the alignment hints of loads and stores, which change no result, so that
+# equal code has equal bytes (~15 KB).
+size_options=(
+  --low-memory-unused
+  --one-caller-inline-max-function-size=10
+  --reorder-functions
+  --dealign
+)
 
 # Compiles tearleads-engine-wasm to wasm32-wasip1 so loro-internal builds with
 # pure C-ABI imports (tearleads_host + minimal wasi_snapshot_preview1) and zero
@@ -52,23 +64,28 @@ build_engine() {
   fi
   bun "$PKG_ROOT/scripts/wasmMemoryLayout.ts" "$built_wasm"
   cp "$built_wasm" "$wasm_file"
-  # `--low-memory-unused` folds an added constant into the offset of a load or
-  # store (~12 KB of gzip). It relies on the layout that was checked above.
-  # `--reorder-functions` puts the most called functions first, where a call
-  # names them in one byte and wasmFunctionOrder.ts leaves them (~10 KB).
-  # `--dealign` clears the alignment hints of loads and stores, which change no
-  # result, so that equal code has equal bytes (~15 KB).
   wasm-opt -Oz \
     --converge \
-    --low-memory-unused \
-    --one-caller-inline-max-function-size=10 \
     --merge-similar-functions \
-    --reorder-functions \
-    --dealign \
+    "${size_options[@]}" \
     --strip-debug \
     --strip-producers \
     "${features[@]}" \
     "$wasm_file" -o "$wasm_file"
+  # LLVM's blocks and branches stay as they are above. `--rereloop` builds each
+  # function's control flow again from its basic blocks, which `--flatten` lays
+  # open, and drops blocks and jumps that say the same twice. The first round
+  # saves ~9 KB of gzip and the second ~4 KB; a third saves nothing. It needs
+  # code that is small already: in place of the pass above, it adds ~8 KB.
+  for _ in 1 2; do
+    wasm-opt \
+      --flatten \
+      --rereloop \
+      -Oz -Oz \
+      "${size_options[@]}" \
+      "${features[@]}" \
+      "$wasm_file" -o "$wasm_file"
+  done
   # Lay similar functions out next to each other: gzip only finds repeats inside
   # a 32 KiB window, so near-copies of one function cost little when adjacent and
   # full price when apart (~230 KB of gzip on tearleads_engine_wasm.wasm compared

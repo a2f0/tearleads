@@ -12,7 +12,8 @@ use tearleads_client::repos::principal_history::{
     write_principal_history_entries, write_principal_history_nodes,
 };
 use tearleads_client::repos::principal_policy::{
-    PrincipalPolicyBundle, load_current_and_retained_bundles, save_current_principal_policy_bundle,
+    PrincipalPolicyBundle, delete_principal_policy_bundle, load_current_and_retained_bundles,
+    save_current_principal_policy_bundle,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -21,7 +22,7 @@ use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
 use super::policy_history_bundle::{
-    extract_projection_member_user_ids, verify_and_build_current_bundle,
+    extract_projection_member_user_ids, verify_and_build_current_bundle, whole_history_of,
 };
 use super::policy_history_directory::directory_in;
 use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
@@ -145,7 +146,8 @@ fn build_stored_policy_bundle(
     }))
 }
 
-/// Stores `policy`, whose checkpoint is `version`, unless it is stored already.
+/// Stores `policy`, whose checkpoint is `version`, unless it is stored already. It takes the
+/// place of a damaged one.
 pub(crate) fn store_verified_policy<S: StoragePort + ?Sized>(
     tx: &mut S,
     policy: &PrincipalPolicyBundle,
@@ -154,7 +156,13 @@ pub(crate) fn store_verified_policy<S: StoragePort + ?Sized>(
     let hash = &policy.state_hash;
     let stored =
         load_current_and_retained_bundles(tx, &policy.principal_type, &policy.principal_id, hash)?;
-    if stored.iter().all(|it| it.state_hash != *hash) {
+    let (whole, damaged): (Vec<_>, Vec<_>) = stored
+        .into_iter()
+        .partition(|it| whole_history_of(it).is_some());
+    for it in damaged {
+        delete_principal_policy_bundle(tx, &it.principal_type, &it.principal_id, &it.state_hash)?;
+    }
+    if whole.iter().all(|it| it.state_hash != *hash) {
         let checkpoint = Some((version, hash.as_str()));
         let _ = save_current_principal_policy_bundle(tx, policy, version, None, checkpoint, &[])?;
     }

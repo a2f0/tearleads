@@ -9,7 +9,7 @@ opens the current key only. If a projection cites an older state of a group, and
 sync holds no key for that state, it asks the server for the member envelopes of
 that state. It does so only if the user was a member then.
 
-[Container key](../../glossary/keys.md#container-kek) unwrapping can use those
+[Container key](../../glossary/keys.md#container-kek) unwrapping can use the stored
 envelopes without materializing a full [policy
 history](../../glossary/principals.md#principal-policy-state). The local lookup
 selects only the requested principal-key fingerprints from current bundles,

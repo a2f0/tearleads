@@ -46,14 +46,14 @@ fn told(groups: &Groups) -> Vec<String> {
     notices.into_iter().map(|notice| notice.message).collect()
 }
 
-/// The names that the user knows Bob, the group and the folder by.
+/// The name that the user knows Bob by. The engine knows the group's, as it created it.
 fn name_them(groups: &Groups) {
     run_sql(
         &groups.host,
         &format!(
             r#"INSERT INTO "organization_read_model_groups"
                  (organization_id, group_id, sort_order, name, created_at, is_builtin)
-               VALUES ('{ORG_ID}', '{GROUP_ID}', 0, 'Editors', '{NOW_ISO}', 0);"#
+               VALUES ('{ORG_ID}', '{GROUP_ID}', 0, '', '{NOW_ISO}', 0);"#
         ),
     );
     run_sql(
@@ -140,10 +140,10 @@ fn a_change_is_saved_before_it_is_sent() {
     let bob = json!({ "userId": BOB_ID });
     for (changes, operation, what) in [
         (0, "createGroup", "Creating a group"),
-        (1, "addUserToGroup", "Adding Bob to Editors"),
-        (2, "removeUserFromGroup", "Removing Bob from Editors"),
-        (1, "setGrant", "Sharing a folder with Editors"),
-        (1, "deleteGroup", "Deleting Editors"),
+        (1, "addUserToGroup", "Adding Bob to Family Care"),
+        (2, "removeUserFromGroup", "Removing Bob from Family Care"),
+        (1, "setGrant", "Sharing a folder with Family Care"),
+        (1, "deleteGroup", "Deleting Family Care"),
     ] {
         let (mut groups, states) = after(changes);
         let change = match operation {
@@ -192,7 +192,7 @@ fn a_change_whose_place_is_taken_was_not_made() {
     let (_, outcome) = send_again(&mut groups, 409, Some(&states));
     assert_eq!(outcome, "settled");
     assert_eq!(saved(&groups), 0);
-    let message = format!("Adding Bob to Editors was not done, {SECOND}");
+    let message = format!("Adding Bob to Family Care was not done, {SECOND}");
     assert_eq!(told(&groups), [message]);
 }
 
@@ -242,10 +242,7 @@ fn a_second_change_leaves_the_first_one_saved() {
 fn a_name_that_is_not_on_this_device_is_left_out() {
     let (mut groups, states) = after(1);
     run_sql(&groups.host, r#"DELETE FROM "contact_projection";"#);
-    run_sql(
-        &groups.host,
-        r#"UPDATE "organization_read_model_groups" SET name = '';"#,
-    );
+    run_sql(&groups.host, r#"DELETE FROM "organization_group_names";"#);
     let _ = ask_for(&mut groups, "addUserToGroup", &add_bob());
     let _ = send_again(&mut groups, 403, Some(&states));
     let message = format!("Adding a person to a group was not done, {REFUSED}");
@@ -271,19 +268,27 @@ fn a_change_that_cannot_go_on_stays_saved_unless_it_was_refused() {
 }
 
 /// Someone may have undone the change since. The late answer says that it was made, and
-/// not that it still stands.
+/// not that it still stands. Bob stays in Members, whose policy would refuse the answer
+/// before the two that are older.
 #[test]
 fn a_late_answer_does_not_put_an_older_state_back() {
-    let (mut groups, _) = after(1);
-    let (id, _, body) = ask_for(&mut groups, "addUserToGroup", &add_bob());
+    let (mut groups, _) = after(2);
+    let bob = json!({ "userId": BOB_ID });
+    let (id, _, body) = ask_for(&mut groups, "removeUserFromGroup", &bob);
+    assert!(body["memberPolicy"].is_null());
     let unanswered = saved_rows(&groups).remove(0);
     let answer = receipts(&body);
     let _ = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
-    let added = compute_authored_policy_head(&body["organizationPolicy"]);
-    groups.directory_hash = added.unwrap().state_hash;
-    let _ = groups.commit("removeUserFromGroup", &json!({ "userId": BOB_ID }));
+    let removed = compute_authored_policy_head(&body["organizationPolicy"]);
+    groups.directory_hash = removed.unwrap().state_hash;
+    let _ = groups.commit("addUserToGroup", &add_bob());
 
-    // As on an install that knows both changes, but never got the first answer.
+    // As on an install that never got the first answer, and has read the newest state from
+    // the server. So it has no copy of the older one to compare a late answer with.
+    run_sql(
+        &groups.host,
+        r#"DELETE FROM "principal_policy_bundles" WHERE is_current = 0;"#,
+    );
     let mut storage = HostStoragePort::new(&groups.host);
     claim_principal_mutation_journal(&mut storage, &unanswered).unwrap();
     let held = |groups: &Groups| {

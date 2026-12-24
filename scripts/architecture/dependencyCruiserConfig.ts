@@ -16,6 +16,11 @@ export function createDependencyCruiserOptions(
 
   return {
     ...options,
+    // The cruise runs in Node, which does not list Bun's own module. The type
+    // also requires `override`, which would replace Node's list.
+    builtInModules: { add: ["bun"] } as NonNullable<
+      ICruiseOptions["builtInModules"]
+    >,
     // Manifest-only edits can reuse stale npm classifications in the graph
     // cache. Recompute so dependency declaration checks see the current files.
     cache: false,
