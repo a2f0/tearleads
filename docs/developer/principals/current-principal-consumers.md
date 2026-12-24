@@ -34,7 +34,7 @@ reuse model](../../../formal/tla/container-keying/PrincipalRecoveryReuse.md)
 covers which reuse is safe.
 
 Once the projection that names the policies has verified, their checkpoints are
-stored. A policy itself is stored only in three cases
+stored. Sync stores a policy itself only in three cases
 ([`step_policy_warmup_pages.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_pages.rs)):
 
 - Reading it took more than two answers of the server.
@@ -44,8 +44,9 @@ stored. A policy itself is stored only in three cases
   new to this device.
 
 After a restart, any other policy is read from the server again when it is
-needed, unless a [history read](principal-history-recovery.md#what-is-saved) has
-saved it.
+needed, unless something else has saved it: a [history
+read](principal-history-recovery.md#what-is-saved), the registration, the
+creation of the organization, or a change that this device signed.
 
 A caller that holds a verified policy can ask whether it is still the current
 one. An `unchanged` reply counts only if it names exactly the head of the local
