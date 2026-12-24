@@ -27,6 +27,8 @@ export interface PendingWriteQueueOperation {
   readonly kind: PendingWriteQueueOperationKind;
   readonly lastAttemptedAt: string | null;
   readonly lastError: string | null;
+  /** How the last try ended, if it is simply repeated. Nothing was refused. */
+  readonly lastTryError?: string | null;
   readonly refusalCode: SyncRefusalCode | null;
   /** Of a move: the folder that has the item once it is cancelled, if known. */
   readonly returnContainerId?: string | null;

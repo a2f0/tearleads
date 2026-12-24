@@ -18,6 +18,7 @@ use crate::commands_held_places::name_held_places;
 use crate::commands_queries::{sql_str, sql_u64};
 use crate::document_placements::orphaned_documents_from_where;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::sync_failed_tries::FailedTry;
 
 #[cfg(test)]
 #[path = "commands_pending_writes_json.rs"]
@@ -37,6 +38,8 @@ pub(crate) struct QueuedUpdateRow {
     pub(crate) sync_failure_code: Option<String>,
     pub(crate) sync_failure_message: Option<String>,
     pub(crate) sync_failure_attempted_at: Option<String>,
+    /// How the last try ended, if it is simply repeated.
+    pub(crate) last_try: Option<FailedTry>,
 }
 
 pub(crate) struct PendingAttachmentRow {
@@ -53,6 +56,8 @@ pub(crate) struct PendingAttachmentRow {
     pub(crate) title: Option<String>,
     pub(crate) sync_failure_code: Option<String>,
     pub(crate) document_has_sync_failure: bool,
+    /// How the last try ended, if it is simply repeated.
+    pub(crate) last_try: Option<FailedTry>,
 }
 
 pub(crate) struct PendingWritesCoreResult {
@@ -66,6 +71,8 @@ pub(crate) struct PendingWritesCoreResult {
     pub(crate) total_count: usize,
     pub(crate) held_places: Vec<PendingHeldPlace>,
     pub(crate) intent_organization_ids: HashMap<String, String>,
+    /// How the last try of an intent ended, if it is simply repeated.
+    pub(crate) intent_last_tries: HashMap<String, FailedTry>,
 }
 
 fn count_sql_rows<H: EngineHostCallbacks>(
@@ -176,6 +183,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         total_count,
         held_places,
         intent_organization_ids,
+        intent_last_tries: HashMap::new(),
     })
 }
 
@@ -229,6 +237,7 @@ fn query_queued_updates<H: EngineHostCallbacks>(
             sync_failure_code: sql_str(row, "sync_failure_code"),
             sync_failure_message: sql_str(row, "sync_failure_message"),
             sync_failure_attempted_at: sql_str(row, "sync_failure_attempted_at"),
+            last_try: None,
         })
         .collect())
 }
@@ -276,6 +285,7 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
             sync_failure_code: None,
             document_has_sync_failure: sql_str(row, "sync_failure_code").is_some()
                 || sql_str(row, "sync_failure_message").is_some(),
+            last_try: None,
         })
         .collect())
 }

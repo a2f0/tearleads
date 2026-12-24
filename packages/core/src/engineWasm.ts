@@ -110,6 +110,7 @@ export type {
   EngineDismissLocalSyncNoticeResult,
   EngineDocumentFolderDigest,
   EngineDocumentShardDigest,
+  EngineFailedTry,
   EngineFindDocumentSummaryOptions,
   EngineIdentityAccountBindingResult,
   EngineListAllDocumentsOptions,
