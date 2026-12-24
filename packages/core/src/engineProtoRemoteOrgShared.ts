@@ -89,6 +89,14 @@ export function encodePolicySigners(
 type GroupCommitInput = EngineRemoteGroupCommitBaseInput &
   EngineRemoteGroupCommitChange;
 
+function encodeChosenGroupName({
+  chosenGroupName,
+}: {
+  readonly chosenGroupName?: string;
+}) {
+  return chosenGroupName !== undefined ? { chosenGroupName } : {};
+}
+
 function encodeGroupCommitChange(
   change: EngineRemoteGroupCommitChange,
 ): ProtoInit<typeof RemoteGroupCommitSchema> {
@@ -106,13 +114,11 @@ function encodeGroupCommitChange(
         userId: change.userId,
       };
     case "removeUserFromGroup":
-      return { userId: change.userId };
+      return { ...encodeChosenGroupName(change), userId: change.userId };
     case "setGrant":
       return {
         accessLevel: change.accessLevel,
-        ...(change.chosenGroupName !== undefined
-          ? { chosenGroupName: change.chosenGroupName }
-          : {}),
+        ...encodeChosenGroupName(change),
         containerId: change.containerId,
       };
     case "revokeGrant":

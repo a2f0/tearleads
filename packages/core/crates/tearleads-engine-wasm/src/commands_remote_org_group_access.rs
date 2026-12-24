@@ -1,5 +1,5 @@
-//! A group's access to a folder, before its policy is changed: whether the user means this
-//! group, and whether there is anything to change.
+//! A group, before its policy is changed: whether the user means this one, and whether there
+//! is anything to change.
 
 use serde_json::Value;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
@@ -40,9 +40,18 @@ pub(super) fn answer_without_commit<H: EngineHostCallbacks>(
             let access = access_by_name(&folder, "group", &spec.group_id);
             Ok(access.is_none().then(already_so))
         }
+        RequestedGroupChange::Edit(GroupCommitChange::RemoveUser { user_id }) => {
+            if !is_the_chosen_one(ports, spec, group)? {
+                let about = ("organization.group.remove_user", "group", &spec.group_id);
+                return refuse_other_name(ports, spec, about, now_iso).map(Some);
+            }
+            let is_member = group.summary.member_user_ids.contains(user_id);
+            Ok((!is_member).then(already_so))
+        }
         RequestedGroupChange::Edit(GroupCommitChange::SetGrant(grant)) => {
             if !is_the_chosen_one(ports, spec, group)? {
-                return refuse_other_name(ports, spec, grant, now_iso).map(Some);
+                let about = ("container.share.group", "container", &grant.container_id);
+                return refuse_other_name(ports, spec, about, now_iso).map(Some);
             }
             if group.grants.get(&grant.container_id) != Some(&grant.access_level) {
                 return Ok(None);
@@ -60,7 +69,7 @@ fn is_the_chosen_one<H: EngineHostCallbacks>(
 ) -> Result<bool, SyncError> {
     let chosen = spec.chosen_group_name.as_ref();
     let chosen = chosen.ok_or_else(|| {
-        SyncError::protocol("a share with a group needs the name that the user chose it by")
+        SyncError::protocol("this change needs the name that the user chose the group by")
     })?;
     let keys = merge_caller_keys(&spec.caller_keys, Some(ports.exec.caller_keys()));
     is_chosen_group(ports, group, chosen, |storage, projection| {
@@ -68,19 +77,20 @@ fn is_the_chosen_one<H: EngineHostCallbacks>(
     })
 }
 
-/// Nothing is sent. The workflow succeeds, so that the incident is kept.
+/// Nothing is sent. The workflow succeeds, so that the incident is kept, which names the
+/// operation and the kind and ID of what it was to change.
 fn refuse_other_name<H: EngineHostCallbacks>(
     ports: &mut HostMutationPorts<'_, '_, '_, '_, H>,
     spec: &GroupCommitSpec,
-    grant: &PrincipalGrantEntry,
+    (operation, object_kind, object_id): (&str, &str, &String),
     now_iso: &str,
 ) -> Result<Answer, SyncError> {
     let incident = SecurityIncidentWrite {
         trust_domain: Some(spec.scope.identity_trust_domain.clone()),
         code: "object_mismatch".to_owned(),
-        operation: "container.share.group".to_owned(),
-        object_kind: "container".to_owned(),
-        object_id: Some(grant.container_id.clone()),
+        operation: operation.to_owned(),
+        object_kind: object_kind.to_owned(),
+        object_id: Some(object_id.clone()),
         organization_id: Some(spec.scope.organization_id.clone()),
         evidence_hashes: StringMap::new(),
         detected_at: now_iso.to_owned(),

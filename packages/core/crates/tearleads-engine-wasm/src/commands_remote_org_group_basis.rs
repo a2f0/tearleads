@@ -3,9 +3,11 @@
 //! somebody else was faster.
 
 use serde_json::Value;
-use tearleads_engine::admin::group_change_reads::{read_directory_of, read_group_now};
+use tearleads_core::canonical::StringSet;
+use tearleads_engine::admin::group_change_reads::{GroupNow, read_directory_of, read_group_now};
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::admin::policy_history_directory::GroupRole;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::current_folder::is_overtaken;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -44,6 +46,32 @@ pub(crate) enum Settled {
     Ready,
     /// There is nothing to author in this run, and this is what the page hears.
     Answered(Answer),
+}
+
+/// Everyone whom the change wraps a new key for. Whoever leaves the group is not among them,
+/// so nothing that the server says about them can keep them in it.
+fn who_gets_a_key(
+    admins: StringSet,
+    group: Option<&GroupNow>,
+    change: &RequestedGroupChange,
+) -> StringSet {
+    let Some(group) = group else {
+        return admins;
+    };
+    let mut members = StringSet::from_iter(group.summary.member_user_ids.iter().cloned());
+    match change {
+        // The group keeps its key.
+        RequestedGroupChange::Edit(GroupCommitChange::SetGrant(_)) => return admins,
+        RequestedGroupChange::Edit(GroupCommitChange::RemoveUser { user_id }) => {
+            let _ = members.remove(user_id);
+            if matches!(group.role, GroupRole::Admins) {
+                return members;
+            }
+        }
+        _ => {}
+    }
+    members.extend(admins);
+    members
 }
 
 impl ChangeBasis {
@@ -127,19 +155,12 @@ impl ChangeBasis {
             rng,
             held,
         };
-        let mut people = organization.admins;
-        if let Some(group) = &group {
-            if let Some(answer) = answer_without_commit(&mut ports, spec, group, now_iso)? {
-                return Ok(Settled::Answered(answer));
-            }
-            if !matches!(
-                spec.change,
-                RequestedGroupChange::Edit(GroupCommitChange::SetGrant(_))
-            ) {
-                // The group may get a new key.
-                people.extend(group.summary.member_user_ids.iter().cloned());
-            }
+        if let Some(group) = &group
+            && let Some(answer) = answer_without_commit(&mut ports, spec, group, now_iso)?
+        {
+            return Ok(Settled::Answered(answer));
         }
+        let people = who_gets_a_key(organization.admins, group.as_ref(), &spec.change);
         for user_id in ports.people_without_key(&people)? {
             if ports.client.requests_sent() >= REQUESTS_FOR_PEOPLE {
                 // The session keeps those that were read, so the next run gets further.

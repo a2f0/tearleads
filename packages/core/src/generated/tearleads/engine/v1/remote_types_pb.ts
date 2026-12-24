@@ -299,7 +299,7 @@ export type RemoteGroupCommit = Message<"tearleads.engine.v1.RemoteGroupCommit">
   /**
    * The organization policy to build on, as `loadPolicyHistory` verified it. Without it
    * the engine reads the policies and the keys of the people itself (`deleteGroup`,
-   * `setGrant`, `revokeGrant`).
+   * `removeUserFromGroup`, `setGrant`, `revokeGrant`).
    *
    * @generated from field: optional string organization_state_hash = 4;
    */
@@ -372,8 +372,8 @@ export type RemoteGroupCommit = Message<"tearleads.engine.v1.RemoteGroupCommit">
   metadataProjectionJson?: string | undefined;
 
   /**
-   * `setGrant`, if the engine reads the policies: the name by which the user chose the
-   * group. The engine shares nothing if the signed name is another one.
+   * `setGrant` and `removeUserFromGroup`, if the engine reads the policies: the name by
+   * which the user chose the group. Nothing is changed if the signed name is another one.
    *
    * @generated from field: optional string chosen_group_name = 16;
    */

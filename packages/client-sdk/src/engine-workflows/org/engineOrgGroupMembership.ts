@@ -3,9 +3,13 @@ import { PrincipalPolicyMutationResponseSchema } from "@tearleads/validators/res
 import type { OrganizationGroupMutationResult } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
 import { readRecordField } from "../engineRemoteWorkflow";
 import { verifyEngineRosterRecipient } from "./engineContainerShareHelpers";
-import { commitEngineGroupChange } from "./engineOrgGroupCommit";
+import {
+  commitEngineGroupChange,
+  runEngineGroupChange,
+} from "./engineOrgGroupCommit";
 import {
   type OrgMutationEnv,
   prepareOrgMutationEnv,
@@ -122,6 +126,10 @@ export async function addEngineUserToGroup(input: {
   });
 }
 
+/**
+ * Takes a person out of a group. The engine reads the group and everybody who keeps access,
+ * and changes nothing if the group is not called `expectedGroupName`.
+ */
 export async function removeEngineUserFromGroup(input: {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
@@ -130,33 +138,35 @@ export async function removeEngineUserFromGroup(input: {
   readonly removedUserId: string;
   readonly tearleads: Tearleads;
 }): Promise<OrganizationGroupMutationResult> {
-  const { expectedGroupName, groupId, removedUserId } = input;
+  const { groupId } = input;
   const env = await prepareOrgMutationEnv(
     input.client,
     input.tearleads,
     input.apiBaseUrl,
   );
-  const orgContext = await loadOrgAndAdminsBundles(env);
-  const { adminsBundle, descriptor } = orgContext;
-  const groupBundle = await loadGroupPolicyBundle(env, orgContext, groupId);
-  await verifyExpectedGroupName(env, groupBundle, expectedGroupName);
-  // Someone who leaves another group may still be an admin, who holds the
-  // directory's key.
-  const nextAdmins =
-    groupId === descriptor.adminGroupId ? [] : adminsBundle.currentProjection;
-  await resolveTargetsForUsers(env, [
-    ...groupBundle.currentProjection
-      .map((m) => m.userId)
-      .filter((userId) => userId !== removedUserId),
-    ...nextAdmins.map((m) => m.userId),
-  ]);
-  return commitMembershipChange({
-    change: { operation: "removeUserFromGroup", userId: removedUserId },
-    env,
-    expectedGroupName,
-    groupId,
-    loadedGroupIds: [groupId, descriptor.adminGroupId],
-    orgContext,
-    rewritesContainers: groupBundle.currentGrants.length > 0,
-  });
+  await installMissingSyncCredentials(env.client, env.credentials);
+  const removed = await runEngineGroupChange(
+    env.client,
+    {
+      author: env.credentials.author,
+      chosenGroupName: input.expectedGroupName,
+      groupId,
+      operation: "removeUserFromGroup",
+      ...(env.readModelCursor ? { readModelCursor: env.readModelCursor } : {}),
+      scope: env.journalScope,
+      userId: input.removedUserId,
+    },
+    "Group membership update failed",
+  );
+  return {
+    directoryAndGroups: await reconcileAfterOrgMutation(
+      env,
+      removed?.readModelApplied === true,
+    ),
+    receipt: removed
+      ? PrincipalPolicyMutationResponseSchema.parse(
+          readRecordField(removed.response, "groupPolicy"),
+        )
+      : null,
+  };
 }
