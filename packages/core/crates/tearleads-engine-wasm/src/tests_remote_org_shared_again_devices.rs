@@ -163,15 +163,22 @@ fn devices_that_the_folder_does_not_name_are_one_incident() {
     }
 }
 
-/// What the page gets when it reads Carol's devices, whom it knows by `root`. After each answer
-/// it looks for incidents again.
-fn read_by_the_page(server: &mut MockAuthServer, groups: &mut Groups, root: &TestKeys) -> Value {
+/// What the page gets when `operation` reads Carol's devices, whom it knows by `root`. After
+/// each answer it looks for incidents again.
+fn read_by_the_page(
+    server: &mut MockAuthServer,
+    groups: &mut Groups,
+    root: &TestKeys,
+    operation: &str,
+) -> Value {
     let Groups { host, state, .. } = groups;
     let read = json!({
-        "operation": "deviceStateRead",
+        "operation": operation,
         "userId": CAROL_ID,
         "rootSigningPublicKeyBase64": encode_canonical_base64(&root.verify_key),
         "rootRecoveryPublicKeyBase64": encode_canonical_base64(&root.encap_key),
+        // Only the list asks for it, and not before it knows the devices.
+        "unwrapSecretKeyBase64": encode_canonical_base64(&[7; 32]),
     });
     let mut next = call_ok(host, state, "remoteAuthWorkflow", &read);
     while next["activeHttpRequestIds"] != json!([]) {
@@ -185,7 +192,7 @@ fn read_by_the_page(server: &mut MockAuthServer, groups: &mut Groups, root: &Tes
 }
 
 /// The page reads somebody's devices itself before it changes a group, takes back a grant or
-/// shares a folder. It gets the error that it got before, and the refusal is recorded. If it
+/// shares a folder, and the user's own for the list in Identity Manager. It gets the error that it got before, and the refusal is recorded. If it
 /// has the keys of somebody else, that says nothing of the server.
 #[test]
 fn a_second_history_that_the_page_reads_is_an_incident() {
@@ -197,19 +204,19 @@ fn a_second_history_that_the_page_reads_is_an_incident() {
     } = Carol::new();
     let (newest, other) = (newest.device_hash, gen_keys(0x96));
     let forked = ("equivocation".to_owned(), Some(CAROL_ID.to_owned()), 1);
-    for (known, keys, fault, recorded) in [
-        (newest.clone(), &root, None, vec![]),
-        (
-            "c".repeat(64),
-            &root,
-            Some("user_device_chain"),
-            vec![forked],
-        ),
-        (newest, &other, Some("trusted_user_identity_pins"), vec![]),
+    let (state, chain) = ("deviceStateRead", Some("user_device_chain"));
+    let pins = Some("trusted_user_identity_pins");
+    let unknown = "c".repeat(64);
+    for (operation, known, keys, fault, recorded) in [
+        (state, &newest, &root, None, vec![]),
+        (state, &unknown, &root, chain, vec![forked.clone()]),
+        (state, &newest, &other, pins, vec![]),
+        ("listDevices", &unknown, &root, chain, vec![forked]),
+        ("listDevices", &newest, &other, pins, vec![]),
     ] {
         let mut groups = Groups::live();
-        groups.follow_devices_to(version, CAROL_ID, &root, &known);
-        let result = read_by_the_page(&mut server, &mut groups, keys);
+        groups.follow_devices_to(version, CAROL_ID, &root, known);
+        let result = read_by_the_page(&mut server, &mut groups, keys, operation);
         assert_eq!(result["ok"], fault.is_none(), "{result}");
         if let Some(fault) = fault {
             let why = result["error"].as_str().unwrap();
@@ -219,6 +226,7 @@ fn a_second_history_that_the_page_reads_is_an_incident() {
             );
             assert!(result["errorCode"].is_null(), "{result}");
         }
-        assert_eq!(incidents_of_people(&groups), recorded, "{fault:?}");
+        let found = incidents_of_people(&groups);
+        assert_eq!(found, recorded, "{operation}: {fault:?}");
     }
 }

@@ -6,6 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, StoragePort};
 use zeroize::Zeroizing;
 
 use super::DeviceChainReadStep;
+use super::device_chain_read_step::second_history_of;
 use super::device_enrollment::VerifiedDeviceChainSnapshot;
 use super::device_keys::{open_user_device_descriptor, open_user_device_label};
 use super::device_management::UserDeviceSummary;
@@ -74,6 +75,12 @@ impl<'c, C: BulkCryptoPort + ?Sized> DeviceListReadStep<'c, C> {
             read,
             phase: DeviceListPhase::ReadingChain(Box::new(chain)),
         }
+    }
+
+    /// Like [`DeviceChainReadStep::second_history`], for the read behind the listing.
+    #[must_use]
+    pub fn second_history(&self, err: &SyncError) -> Option<SyncError> {
+        second_history_of(&self.read.user_id, err)
     }
 }
 
