@@ -100,8 +100,8 @@ What each command measures:
 
 ## 2. Native Rust CPU Profiling
 
-`bun test` ignores `--cpu-prof` in Bun 1.4.3. To collect symbolicated CPU flame
-graphs for Rust core operations, run `tearleads-bench` under
+`bun test --cpu-prof` profiles JavaScript only. To collect symbolicated CPU
+flame graphs for Rust core operations, run `tearleads-bench` under
 `--profile profiling` (`opt-level = 3`, `debug = true`, `strip = false`)
 filtered to a **single operation** so unrelated operations are not mixed:
 

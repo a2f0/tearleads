@@ -57,6 +57,26 @@ test("an aggregate error lists its causes", async () => {
   }
 });
 
+test("a method replaced over an earlier capture is wrapped again", async () => {
+  const silence = silenced();
+  try {
+    await new JobOutput().capture("first", async () => {});
+    const replaced = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const output = new JobOutput();
+      await output.capture("second", async () => {
+        console.error("kept");
+      });
+      expect(output.seal().lines.map(({ text }) => text)).toEqual(["kept"]);
+      expect(replaced).toHaveBeenCalledTimes(1);
+    } finally {
+      replaced.mockRestore();
+    }
+  } finally {
+    silence();
+  }
+});
+
 test("output past its caps is cut and counted", async () => {
   const restore = silenced();
   try {
