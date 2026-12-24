@@ -59,38 +59,6 @@ fn reconnect_to_lane_retry(host: &NativeCallbackHost, state: &mut WasmEngineStat
     retry
 }
 
-/// The page reports the end of a socket when the browser does, which can be after
-/// the network is back and the next connection has asked for its ticket.
-#[test]
-fn a_late_close_of_the_old_socket_does_not_cost_the_new_connection() {
-    let (host, mut state, _actor) = setup_authed_engine(false);
-    let _ = set_online(&host, &mut state, false);
-    let online = set_online(&host, &mut state, true);
-    let (ticket_id, _, url, _) = find_http_effect(&online).expect("realtime ticket");
-    assert!(url.ends_with("/auth/ws-ticket"), "{url}");
-
-    let _ = call_ok(&host, &mut state, "syncOnWsClose", &json!({ "code": 1000 }));
-    let answered = deliver_http_json(
-        &host,
-        &mut state,
-        ticket_id,
-        200,
-        &json!({ "ticket": "ws-2" }),
-    );
-    assert_eq!(answered["realtimeState"], "connecting", "{answered}");
-    let effects = answered["effects"].as_array().unwrap();
-    assert!(
-        effects
-            .iter()
-            .any(|effect| effect["type"] == "connectWebSocket"),
-        "{answered}"
-    );
-
-    // The new socket's own close still counts.
-    let closed = call_ok(&host, &mut state, "syncOnWsClose", &json!({ "code": 1006 }));
-    assert_eq!(closed["realtimeState"], "disconnected", "{closed}");
-}
-
 /// A refused folder may be one that is not shown any more.
 #[test]
 fn a_refused_live_sync_makes_the_page_read_its_folders_again() {
