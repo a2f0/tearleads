@@ -109,7 +109,10 @@ for (const tier of ["staging", "prod"]) {
         ],
         ["/_astro/app.abc123.js", 200, "public, max-age=31536000, immutable"],
         ["/favicon.svg", 200, "public, no-cache, must-revalidate"],
-        ["/missing-page", 404, "public, no-cache, must-revalidate"],
+        // A missing file is never stored, whatever rule its path has.
+        ["/missing-page", 404, "no-store"],
+        ["/_astro/gone.def456.js", 404, "no-store"],
+        ["/screenshot-gallery/img/gone.png", 404, "no-store"],
         ["/features", 307, null],
         // A moved document keeps its published URL.
         ["/docs/limits/", 301, null],
@@ -136,6 +139,27 @@ for (const tier of ["staging", "prod"]) {
         expect(response.headers.get("X-Robots-Tag"), path).toBe(
           tier === "staging" ? "noindex, nofollow" : null,
         );
+      }
+      // Cloudflare answers a page navigation without the Worker's script unless
+      // the configuration says otherwise, and answers a browser that kept the
+      // 404 with "not modified" under the rule of its path.
+      const missing = new URL("/_astro/gone.def456.js", base);
+      const etag = (await fetch(missing)).headers.get("ETag");
+      if (etag === null) throw new Error("The 404 page has no ETag");
+      for (const headers of [
+        { Accept: "text/html", "Sec-Fetch-Mode": "navigate" },
+        { "If-None-Match": etag },
+      ]) {
+        const response = await fetch(missing, {
+          headers,
+          signal: AbortSignal.timeout(5000),
+        });
+        const asked = JSON.stringify(headers);
+        expect(await response.text(), asked).toBe(
+          "<html>not found fixture</html>",
+        );
+        expect(response.status, asked).toBe(404);
+        expect(response.headers.get("Cache-Control"), asked).toBe("no-store");
       }
     } finally {
       clearTimeout(timer);

@@ -197,11 +197,7 @@ const baseConfig = {
       project: ["scripts/**/*.ts", "src/**/*.ts"],
     },
     "packages/website": {
-      entry: [
-        "src/pages/**/*.{astro,ts}",
-        // A test runs it with Node, by path.
-        "scripts/missingFileWorkerServer.ts",
-      ],
+      entry: ["src/pages/**/*.{astro,ts}"],
       project: ["src/**/*.{astro,ts,tsx}", "scripts/**/*.ts"],
     },
     "packages/windowing": {
