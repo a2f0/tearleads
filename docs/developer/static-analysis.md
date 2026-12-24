@@ -47,8 +47,9 @@ dependency-cruiser and type-checks the subsystem table uses, which took about
 subsystem coverage) depend on files a push leaves unchanged, and a cache keyed
 on its inputs would miss on almost every push, since each one carries new
 source or manifests. CI's required `Lint` job runs it through `check:fast`; run
-it yourself after import changes. Every check the gate runs also runs in
-`check:fast`, which
+it yourself after import changes, with
+[Node on `PATH`](verification.md#typescript-compiler). Every check the gate runs
+also runs in `check:fast`, which
 [`pushGate.test.ts`](../../scripts/checks/staticAnalysis/pushGate.test.ts)
 asserts. Each push leaves a report with per-step durations in
 `bun run agent-tool runs list`, and the gate warns when it takes longer than

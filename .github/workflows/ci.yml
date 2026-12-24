@@ -109,9 +109,16 @@ jobs:
           install_args: bun java shellcheck github:oasdiff/oasdiff github:tlaplus/tlaplus
           cache: true
 
+      # lint:architecture parses the dependency graph in Node.
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
       # turbo.json hashes CI_TOOLCHAIN; Turbo does not hash the runtime itself.
       - name: Key the Turbo cache to this runtime
-        run: echo "CI_TOOLCHAIN=bun-$(bun --version)-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
+        run: echo "CI_TOOLCHAIN=bun-$(bun --version)-node-$(node --version)-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
 
       - name: Serve the Turbo remote cache from the Actions cache
         uses: rharkor/caching-for-turbo@760158c05c47e7a764f78e9a22ca3b5a6ed8c52e # v2.5.2

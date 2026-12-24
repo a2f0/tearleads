@@ -60,9 +60,24 @@ remove them when the stated checks pass without the pin.
   it only with an owning-tool formatting migration that preserves generated
   skills and passes `bun run lint:biome` without disabling layout rules or
   excluding existing check inputs.
-- TypeScript stays on 6.0.3 while the lint scripts use its JavaScript compiler
-  API. Move beyond that line only after those consumers and the static gates
-  work with the replacement API; a passing compiler alone is insufficient.
+- `openapi-typescript` 7.13.0 needs the TypeScript 6 compiler API
+  ([openapi-ts/openapi-typescript#2841](https://github.com/openapi-ts/openapi-typescript/issues/2841)),
+  so [`packages/openapi-types`](../packages/openapi-types/README.md) holds
+  `@typescript/typescript6` for it and nothing else. `hoistPattern` in
+  [`bunfig.toml`](../bunfig.toml) exists only because of that version 6: it keeps
+  it away from tools that import `typescript` without declaring it, which got
+  either version at random. When a release supports TypeScript 7 and
+  `bun run lint:openapi` passes with it, move the generator to
+  [`packages/validators`](../packages/validators/README.md) and remove both the
+  workspace and `hoistPattern`. Keep the dependency-cruiser case in
+  [`typescriptVersions.test.ts`](../scripts/checks/staticAnalysis/typescriptVersions.test.ts):
+  `@bufbuild/protoplugin` still installs 5.4.5, which must not be hoisted either.
+- dependency-cruiser runs in Node because `typescript/sync` does not start in
+  Bun ([oven-sh/bun#39747](https://github.com/oven-sh/bun/issues/39747)). Go back
+  to calling it from Bun, and drop Node from CI's `Lint` job, when
+  [`dependencyCruise.test.ts`](../scripts/architecture/dependencyCruise.test.ts)
+  passes that way. Do not use its `swc` parser instead: it misses type-only
+  edges that the rules check.
 - MSW stays on 2.15.0: 3.0.3 bypasses request handlers under pinned Bun 1.4.3.
   Revisit when MSW/Bun changes, proving interception and strict unhandled-request
   rejection under the pinned Bun runtime, not only Node.
