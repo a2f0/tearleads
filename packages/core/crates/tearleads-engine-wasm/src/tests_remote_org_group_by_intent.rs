@@ -49,6 +49,16 @@ impl SharedFolder {
         deliver_json(host, state, change.id, status, &refusal)
     }
 
+    /// The server says once who `user_id` is, and which devices they have.
+    fn server_knows(&mut self, user_id: &str, keys: &TestKeys) {
+        let (devices, _) = keys.first_device(user_id, keys.epoch_secret[0]);
+        let identity = keys.identity(user_id);
+        for (kind, answer) in [("user-identity", identity), ("device-states", devices)] {
+            let path = format!("/auth/{kind}/{user_id}");
+            let _ = self.known_of_deleter.insert(path, answer);
+        }
+    }
+
     /// Shares the folder with Members as well.
     fn share_with_members(&mut self) {
         let grant = json!({
@@ -95,6 +105,7 @@ fn a_group_loses_a_folder_without_anything_from_the_page() {
 fn a_group_loses_a_folder_that_only_names_the_group() {
     let mut shared = signed_in();
     let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+    shared.server_knows(BOB_ID, &gen_keys(0x91));
     let commit = shared.revoke_plainly(GROUP_ID);
     assert_eq!(rewritten_by(&commit.body["groupPolicy"]), 1);
 }
@@ -203,7 +214,7 @@ fn a_change_of_a_large_group_takes_several_runs() {
     let people: Vec<(String, TestKeys)> = (0..24_u8)
         .map(|at| {
             let mut keys = gen_keys(0xA0 + at);
-            keys.device_hash = keys.first_device(&person(at), 0xA0 + at).1;
+            keys.device_hash = keys.first_device(&person(at), keys.epoch_secret[0]).1;
             (person(at), keys)
         })
         .collect();
@@ -218,16 +229,8 @@ fn a_change_of_a_large_group_takes_several_runs() {
     let mut shared = SharedFolder::of(made_on_the_phone(&listed, &known));
     shared.groups.sign_in();
     shared.share_with_members();
-    for (at, (id, keys)) in (0..24_u8).zip(&people) {
-        let about = [
-            ("user-identity", keys.identity(id)),
-            ("device-states", keys.first_device(id, 0xA0 + at).0),
-        ];
-        for (kind, answer) in about {
-            let _ = shared
-                .known_of_deleter
-                .insert(format!("/auth/{kind}/{id}"), answer);
-        }
+    for (id, keys) in &people {
+        shared.server_knows(id, keys);
     }
     let revoke = revoke_from(MEMBER_GRP, CONTAINER_ID);
     let asked = shared.groups.ask("revokeGrant", &revoke);
