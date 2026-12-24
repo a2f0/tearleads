@@ -175,7 +175,6 @@ export type CoLocatedRustEngineQueryRequest =
       readonly method: "syncQueryContainerProjections";
       readonly containerIds: ReadonlyArray<string>;
       readonly includeMetadataDocument?: boolean;
-      readonly bypassCache?: boolean;
     }
   | {
       readonly id: number;

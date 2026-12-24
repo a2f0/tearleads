@@ -47,14 +47,9 @@ export async function runEngineSyncQueryContainerProjections(
   client: EngineClient,
   containerIds: ReadonlyArray<string>,
   includeMetadataDocument = false,
-  options?: EngineRemoteWorkflowOptions & {
-    readonly bypassCache?: boolean | undefined;
-  },
+  options?: EngineRemoteWorkflowOptions,
 ): Promise<ReadonlyArray<EngineWasmContainerProjectionItem>> {
   const command = {
-    ...(options?.bypassCache !== undefined
-      ? { bypassCache: options.bypassCache }
-      : {}),
     containerIds,
     includeMetadataDocument,
     method: "syncQueryContainerProjections",

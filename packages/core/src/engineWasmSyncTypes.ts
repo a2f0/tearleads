@@ -375,7 +375,6 @@ export interface EngineWasmSyncMethods {
   syncQueryContainerProjections(
     containerIds: ReadonlyArray<string>,
     includeMetadataDocument?: boolean,
-    bypassCache?: boolean,
   ): EngineWasmSyncStatus;
   /** Reads the server's list of a document's attachments. */
   syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;
