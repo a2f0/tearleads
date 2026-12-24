@@ -148,12 +148,17 @@ it:
 - **How far the folders were read:** the server lists all of them again at the
   first sync. Until then a folder or note is shown where the file has it, and then
   where the server has it.
+- **How a table is defined:** a definition can carry rules that keep a row from
+  being changed. The rows go into the tables and indexes that this version of the
+  app defines, after they are migrated. A table that it does not know is left out.
 
 A folder's name is content, like the text of a note. Both come from the file, and
 stay as they are there until somebody changes them. The
 [waiting work](#what-waits-in-the-file) that is kept comes from the file as well.
 The tables that a restore ignores are listed in
-[`device_tables.rs`](../packages/core/crates/tearleads-engine/src/backup/device_tables.rs).
+[`device_tables.rs`](../packages/core/crates/tearleads-engine/src/backup/device_tables.rs),
+and the definitions are replaced in
+[`own_definitions.rs`](../packages/core/crates/tearleads-engine/src/backup/own_definitions.rs).
 
 ### What waits in the file
 

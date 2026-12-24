@@ -35,6 +35,13 @@ impl PreparedFile {
         }
     }
 
+    /// Changes the definition of `table`, which still has the same rows.
+    pub(super) fn redefine(&mut self, table: &str, from: &str, to: &str) {
+        let table = self.tables.iter_mut().find(|it| it.name == table).unwrap();
+        assert_eq!(table.sql.matches(from).count(), 1, "{}", table.sql);
+        table.sql = table.sql.replace(from, to);
+    }
+
     pub(crate) fn restore_onto<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,

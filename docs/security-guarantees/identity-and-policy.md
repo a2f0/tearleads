@@ -81,7 +81,8 @@ current signed state contract:
   the moves and links that wait in the file. What it keeps is new, and never moves
   a folder or note that the server already has. The file cannot choose the key of
   an upload, or add an attachment that only this device has: see [what waits in
-  the file](../backup-and-restore.md#what-waits-in-the-file).
+  the file](../backup-and-restore.md#what-waits-in-the-file). Nor can it change
+  these rules by how it defines its tables, as only its rows are taken over.
 
 > **Compromised-server residual:** A removed admin colluding with a compromised
 > server can append using historical authority until a current admin's

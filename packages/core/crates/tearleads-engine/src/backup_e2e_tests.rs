@@ -404,12 +404,12 @@ fn restore_applies_not_null_column_default_for_omitted_fields() {
     let mut dst = open_chacha_db(&dir, "dst.db", 0x63);
     let mut blobs = MemoryBlobStore::new();
     let tbl = tearleads_client::backup::table::BackupTable {
-        name: "default_col_test".to_owned(),
-        sql: r#"CREATE TABLE "default_col_test" ("id" TEXT PRIMARY KEY NOT NULL, "label" TEXT NOT NULL DEFAULT 'fallback')"#.to_owned(),
-        columns: vec!["id".to_owned(), "label".to_owned()],
+        name: "container_search_content".to_owned(),
+        sql: r#"CREATE TABLE "container_search_content" ("container_id" TEXT PRIMARY KEY NOT NULL, "name" TEXT NOT NULL DEFAULT 'fallback')"#.to_owned(),
+        columns: vec!["container_id".to_owned(), "name".to_owned()],
         rows: vec![tearleads_client::backup::table::BackupRow {
             fields: vec![(
-                "id".to_owned(),
+                "container_id".to_owned(),
                 tearleads_client::backup::table::BackupSqlValue::String("r1".to_owned()),
             )],
         }],
@@ -447,12 +447,13 @@ fn restore_applies_not_null_column_default_for_omitted_fields() {
     .unwrap();
     let rows = dst
         .exec(&SqlQuery {
-            sql: r#"SELECT label FROM "default_col_test" WHERE id = 'r1'"#.to_owned(),
+            sql: r#"SELECT name FROM "container_search_content" WHERE container_id = 'r1'"#
+                .to_owned(),
             bindings: Vec::new(),
         })
         .unwrap();
     assert_eq!(
-        rows.rows[0].columns.get("label"),
+        rows.rows[0].columns.get("name"),
         Some(&SqlValue::Text("fallback".to_owned()))
     );
 }

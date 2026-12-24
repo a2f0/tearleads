@@ -115,7 +115,8 @@ pub struct LocalIntentRecord {
     pub id: String,
     /// Outbox lane (`container.create`, `container.move`, `document.placement`).
     pub lane: LocalIntentLane,
-    /// Intent type (`container.create`, `container.move`, `document.move`, `document.link`).
+    /// Intent type (`container.create`, `container.create.restored`, `container.move`,
+    /// `document.move`, `document.link`).
     pub intent_type: String,
     /// Subject id (container id or server document id); unique per `lane`.
     pub subject_id: String,
