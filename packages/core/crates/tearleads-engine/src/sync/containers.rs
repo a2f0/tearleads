@@ -321,6 +321,7 @@ fn apply_parent_lane_batch_result<S: StoragePort + ?Sized>(
                     "unexpected full page during idsOnly parent-lane crawl",
                 ));
             }
+            entry.respect_cleared_position(storage, &lane_key)?;
             let prev_tomb_len = entry.outcome.tombstoned_container_ids.len();
             let applied = apply_parent_lane_page(
                 storage,

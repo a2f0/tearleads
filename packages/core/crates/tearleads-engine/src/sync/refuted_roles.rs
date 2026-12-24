@@ -281,3 +281,7 @@ fn withdraw_move<S: StoragePort + ?Sized>(
     let _ = recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "refuted_roles_listing_tests.rs"]
+mod listing_tests;

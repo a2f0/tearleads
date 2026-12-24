@@ -4,6 +4,9 @@ use crate::sync::containers::ContainerLanePageStep;
 use crate::sync::containers_membership::ParentLaneMode;
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::containers_wire::{ContainerParentIdItemWire, SyncWatermarkWire};
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_core::canonical::StringSet;
 
 /// How often one crawl asks for a page again because a folder in it was removed
@@ -19,8 +22,8 @@ pub(in crate::sync) enum LatePages {
     AskAgain(u8),
     /// Takes it without its removed folders.
     LeaveOut,
-    /// It left some out. The lane's stored position stays in front of them, so the
-    /// next crawl reads them again.
+    /// It left some out, or the lane's stored position was cleared meanwhile. That
+    /// position stays as it is, so the next crawl reads again what is missing.
     LeftOut,
 }
 
@@ -91,6 +94,22 @@ impl ParentLaneBatchEntry {
             late_pages: LatePages::AskAgain(0),
             outcome: ParentLaneCrawlOutcome::default(),
         }
+    }
+
+    /// Keeps the lane's stored position cleared if that was done while the page was on
+    /// its way: someone wants a full listing, and this page only has what is new.
+    pub(in crate::sync) fn respect_cleared_position<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        lane: &ContainerSyncLane,
+    ) -> Result<(), RepoError> {
+        if self.watermark.is_some()
+            && !self.mode.skips_watermark_write()
+            && get_container_sync_watermark(storage, lane)?.is_none()
+        {
+            self.late_pages = LatePages::LeftOut;
+        }
+        Ok(())
     }
 
     /// Has the page asked for once more.

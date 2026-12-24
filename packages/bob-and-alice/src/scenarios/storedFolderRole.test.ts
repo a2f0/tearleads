@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
-import { storeFolderRole } from "../harness/storedFolderRole";
+import { hasStoredRole, storeFolderRole } from "../harness/storedFolderRole";
+import { until } from "../harness/until";
 import {
   type Folder,
   heldSummary,
@@ -9,6 +10,7 @@ import {
   World,
 } from "../harness/world";
 import {
+  asksWhatIsNewIn,
   ensureSystemFolder as ensureFolder,
   type SystemSlot,
   shareFolderWithSystemSlot,
@@ -33,6 +35,7 @@ async function installWithStoredRole(
   bobDevice: Device;
   install: Device;
   notes: Folder;
+  root: Folder;
   secret: SharedDocument;
   shared: Folder;
   signed: string;
@@ -57,6 +60,7 @@ async function installWithStoredRole(
     bobDevice,
     install,
     notes,
+    root: actual.root(alice),
     secret,
     shared,
     signed,
@@ -79,6 +83,20 @@ async function moveTo(
     sourceContainerId,
     targetContainerId,
   });
+}
+
+/** Makes a contact in `target`, which the server has not seen yet. */
+async function makeContact(install: Device, target: string) {
+  const contact = install.sdk.documents.open({
+    containerId: target,
+    documentId: null,
+    initialDocumentKind: "contact",
+    initialStructuredFields: { firstName: "Carol", lastName: "Secret" },
+    initialText: "",
+    localId: crypto.randomUUID(),
+  });
+  await contact.ensureInitialized();
+  return contact;
 }
 
 // The role is the only difference between the two runs of each scenario.
@@ -121,15 +139,7 @@ for (const isFalse of [true, false]) {
 
     const target = await ensureFolder(install, slot, "Contacts");
     expect(target).toBe(isFalse ? shared.id : signed);
-    const contact = install.sdk.documents.open({
-      containerId: target,
-      documentId: null,
-      initialDocumentKind: "contact",
-      initialStructuredFields: { firstName: "Carol", lastName: "Secret" },
-      initialText: "",
-      localId: crypto.randomUUID(),
-    });
-    await contact.ensureInitialized();
+    const contact = await makeContact(install, target);
     install.setOnline(true);
     contact.updateRuntime(install.sdk.documents.workflowRuntime(target));
     await install.idle();
@@ -153,3 +163,39 @@ for (const isFalse of [true, false]) {
     expect(install.failedLanes()).toEqual([]);
   }, 240_000);
 }
+
+// That listing says what is new since the last one, so it does not name the real
+// Contacts. Only a full one does, and the device has to ask for it. The false
+// role is dropped once the signer of the folder's head is known.
+test("the real Contacts is found if a listing was on its way as the false one was dropped", async () => {
+  world = await World.create();
+  const { install, root, shared, signed, slot } = await installWithStoredRole(
+    world,
+    "Contacts",
+    true,
+  );
+  // This opens the folder tree, which is listed at once when the device is online.
+  expect(await ensureFolder(install, slot, "Contacts")).toBe(shared.id);
+  const contact = await makeContact(install, shared.id);
+  const signer = install.transport.hold("after-response", ({ path }) =>
+    path.startsWith("/auth/device-states/"),
+  );
+  const listing = install.transport.hold("after-response", (request) =>
+    asksWhatIsNewIn(request, root.id),
+  );
+  install.setOnline(true);
+  contact.updateRuntime(install.sdk.documents.workflowRuntime(shared.id));
+  await Promise.all([signer.wait(), listing.wait()]);
+  expect(hasStoredRole(install, slot, shared.id)).toBe(true);
+  signer.release();
+  await until(
+    () => !hasStoredRole(install, slot, shared.id),
+    "the false Contacts to lose its role",
+  );
+  listing.release();
+  await install.idle();
+
+  expect(await ensureFolder(install, slot, "Contacts")).toBe(signed);
+  await install.idle();
+  expect(install.failedLanes()).toEqual([]);
+}, 240_000);

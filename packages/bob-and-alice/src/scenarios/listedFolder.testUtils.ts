@@ -2,6 +2,7 @@ import type { ContainerNode } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import type { Device } from "../harness/device";
+import type { ObservedRequest } from "../harness/transport";
 import type { Folder, User, World } from "../harness/world";
 
 export type SystemSlot = NonNullable<ContainerNode["systemSlot"]>;
@@ -35,6 +36,23 @@ function listedFolders(body: unknown): ListedFolder[] {
     const items = readField(readField(lane, "page"), "items");
     return Array.isArray(items) ? items.filter(isListedFolder) : [];
   });
+}
+
+/** Whether `request` asks what is new in `folderId` since an earlier listing. */
+export function asksWhatIsNewIn(
+  { body, path }: ObservedRequest,
+  folderId: string,
+): boolean {
+  const lanes = readField(body, "lanes");
+  return (
+    path === LISTING_PATH &&
+    Array.isArray(lanes) &&
+    lanes.some(
+      (lane) =>
+        readField(lane, "parentId") === folderId &&
+        isPlainObject(readField(lane, "watermark")),
+    )
+  );
 }
 
 /**
