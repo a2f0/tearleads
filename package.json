@@ -3,10 +3,10 @@
   "version": "0.1.71",
   "private": true,
   "license": "UNLICENSED",
-  "packageManager": "bun@1.4.3",
+  "packageManager": "bun@1.5.0",
   "catalog": {
     "@a2f0/continuity": "github:a2f0/continuity#c614c5aa8d24f0f5d428850546b6ea6fd26f150e",
-    "@types/bun": "1.4.3",
+    "@types/bun": "1.5.0",
     "@types/invariant": "2.2.37",
     "ajv": "8.20.0",
     "invariant": "2.2.4",
@@ -18,7 +18,7 @@
     "react": {
       "react": "19.3.1",
       "react-dom": "19.3.1",
-      "@types/react": "19.3.0",
+      "@types/react": "19.3.4",
       "@types/react-dom": "19.3.0"
     },
     "testing": {
@@ -185,33 +185,29 @@
     "*.md": "bun --bun x markdownlint-cli2 --fix"
   },
   "devDependencies": {
-    "@a2f0/agent-tool": "0.1.107",
+    "@a2f0/agent-tool": "0.1.109",
     "@biomejs/biome": "2.5.15",
-    "@commitlint/cli": "21.2.4",
-    "@commitlint/config-conventional": "21.2.4",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
     "@ls-lint/ls-lint": "2.3.2",
-    "@tsconfig/strictest": "2.0.8",
-    "@types/bun": "1.4.3",
+    "@tsconfig/strictest": "2.0.9",
+    "@types/bun": "1.5.0",
     "@types/invariant": "catalog:",
     "dependency-cruiser": "18.9.1",
     "invariant": "catalog:",
-    "knip": "6.44.1",
-    "lint-staged": "17.6.0",
-    "markdownlint-cli2": "0.24.0",
-    "turbo": "2.11.10",
+    "knip": "6.58.0",
+    "lint-staged": "17.7.1",
+    "markdownlint-cli2": "0.25.0",
+    "turbo": "2.11.17",
     "typescript": "7.1.2"
   },
   "overrides": {
-    "markdownlint@0.42.0": {
-      "re2js": "2.8.7"
-    },
     "miniflare@5.20260811.1-alpha": {
       "sharp": "0.35.5",
       "undici": "7.30.1"
     }
   },
   "patchedDependencies": {
-    "markdownlint@0.42.0": "patches/markdownlint@0.42.0.patch",
     "@capacitor/cli@8.6.0": "patches/@capacitor-cli-8.6.0-ios18.patch"
   }
 }

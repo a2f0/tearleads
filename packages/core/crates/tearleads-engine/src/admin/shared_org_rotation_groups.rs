@@ -132,9 +132,10 @@ where
                 self.storage,
                 self.client,
                 self.trust,
-                self.run,
                 self.organization,
                 group_id,
+                self.run.now_iso,
+                self.run.now_epoch_ms,
             )
             .and_then(|summary| parse_snapshot_from_summary(&summary));
             let snapshot = match snapshot {

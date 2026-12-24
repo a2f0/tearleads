@@ -5,6 +5,7 @@ import type {
 import { PendingPrincipalMutationError } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import {
+  EngineRemoteWorkflowError,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
@@ -36,15 +37,15 @@ interface CommittedGroupChange {
 const PENDING_JOURNAL_CONFLICT_MARKER =
   "pending principal mutation journal already exists";
 
-/** Sends one group change, which the engine authors, signs and submits. */
-export async function submitEngineGroupCommit(
+type GroupCommitInput = EngineRemoteGroupCommitBaseInput &
+  EngineRemoteGroupCommitChange;
+
+async function runGroupCommit(
   client: EngineClient,
-  input: EngineRemoteGroupCommitBaseInput & EngineRemoteGroupCommitChange,
-  failureMessage: string,
-): Promise<CommittedGroupChange> {
-  let outcome: Readonly<Record<string, unknown>>;
+  input: GroupCommitInput,
+): Promise<Readonly<Record<string, unknown>>> {
   try {
-    outcome = await runEngineRemoteOrgWorkflow(client, input);
+    return await runEngineRemoteOrgWorkflow(client, input);
   } catch (error) {
     if (
       error instanceof Error &&
@@ -54,6 +55,12 @@ export async function submitEngineGroupCommit(
     }
     throw error;
   }
+}
+
+function readCommitted(
+  outcome: Readonly<Record<string, unknown>>,
+  failureMessage: string,
+): CommittedGroupChange {
   const response = assertJournalCommitted(outcome, failureMessage);
   const groupHead = readRecordField(outcome, "groupHead");
   return {
@@ -61,6 +68,50 @@ export async function submitEngineGroupCommit(
     readModelApplied: readRecordField(outcome, "readModelApplied") === true,
     response,
   };
+}
+
+/** Sends one group change, which the engine authors, signs and submits. */
+export async function submitEngineGroupCommit(
+  client: EngineClient,
+  input: GroupCommitInput,
+  failureMessage: string,
+): Promise<CommittedGroupChange> {
+  return readCommitted(await runGroupCommit(client, input), failureMessage);
+}
+
+/** One run reads about 40 groups or 20 people, so this is enough for some thousands. */
+const MAX_RUNS = 100;
+const MAX_DIVERGED_RUNS = 3;
+
+/**
+ * Makes one group change that the engine plans itself: it reads the policies and the
+ * people, and starts over if somebody else was faster. It takes several runs if there are
+ * many groups or people. Returns null if there was nothing left to change.
+ */
+export async function runEngineGroupChange(
+  client: EngineClient,
+  input: GroupCommitInput,
+  failureMessage: string,
+): Promise<CommittedGroupChange | null> {
+  let diverged = 0;
+  for (let run = 0; run < MAX_RUNS; run += 1) {
+    let outcome: Readonly<Record<string, unknown>>;
+    try {
+      outcome = await runGroupCommit(client, input);
+    } catch (error) {
+      // Live sync has learned something in the middle of the run. Nothing was sent yet.
+      const isDiverged =
+        error instanceof EngineRemoteWorkflowError &&
+        error.errorCode === "replay_diverged";
+      if (!isDiverged || diverged >= MAX_DIVERGED_RUNS) throw error;
+      diverged += 1;
+      continue;
+    }
+    const answer = readRecordField(outcome, "outcome");
+    if (answer === "already_so") return null;
+    if (answer !== "continue") return readCommitted(outcome, failureMessage);
+  }
+  throw new Error(failureMessage);
 }
 
 /**

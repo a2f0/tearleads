@@ -56,7 +56,10 @@ describe("findForbiddenOssTerms", () => {
 });
 
 describe("the parts that CI runs side by side", () => {
-  function run(...parts: string[]): { calls: string[]; exitCode: number } {
+  function run(...parts: string[]): {
+    calls: string[];
+    exitCode: number | null;
+  } {
     const { binDir, logPath } = createCargoStub();
     const { PATH = "" } = process.env;
     const { exitCode } = Bun.spawnSync(

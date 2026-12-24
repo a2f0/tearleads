@@ -3,6 +3,7 @@
 //! `RngPort`) and `tearleads-core` keying/PQC primitives.
 
 pub mod granted_folders;
+pub mod group_change_reads;
 /// Authoring of one group change as the complete set of policies it commits.
 pub mod group_commit;
 mod group_commit_containers;

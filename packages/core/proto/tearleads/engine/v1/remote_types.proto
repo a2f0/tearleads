@@ -130,8 +130,9 @@ message RemoteGroupCommit {
   PolicyJournalScope scope = 1;
   string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   optional string read_model_cursor = 3 [(tearleads.core.v1.require_well_formed) = true];
-  // The organization policy to build on, as `loadPolicyHistory` verified it.
-  string organization_state_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
+  // The organization policy to build on, as `loadPolicyHistory` verified it. Without it
+  // the engine reads the policies and the keys of the people itself (`revokeGrant`).
+  optional string organization_state_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
   // Signs the policies, the container mutations and the journal entry.
   SyncAuthorCredentials author = 5;
   optional SyncCallerUnwrapKeys caller_keys = 6;
