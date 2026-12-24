@@ -331,19 +331,18 @@ fn a_pinned_signer_whose_device_chain_fails_is_left_out() {
 
         let step = FetchVerifiedProjectionStep::container_batch(OTHER, vec![FOLDER.into()]);
         let err = here.read_while(step, None, answer).unwrap_err();
-        assert!(match err {
-            SyncError::Repo(RepoError::RollbackDetected { .. }) => is_rollback,
-            SyncError::Keying(refusal) => {
-                !is_rollback
-                    && refusal.kind
-                        == KeyingRefusalKind::Verification(KeyingVerificationCode::Equivocation)
-            }
-            other => panic!("unexpected refusal: {other:?}"),
-        });
-        if !is_rollback {
-            let codes = Vec::from_iter(here.incidents().into_iter().map(|it| it.0));
-            assert_eq!(codes, ["equivocation"]);
-        }
+        let code = if is_rollback {
+            KeyingVerificationCode::Rollback
+        } else {
+            KeyingVerificationCode::Equivocation
+        };
+        assert!(
+            matches!(&err, SyncError::Keying(refusal)
+                if refusal.kind == KeyingRefusalKind::Verification(code)),
+            "{err:?}"
+        );
+        let codes = Vec::from_iter(here.incidents().into_iter().map(|it| it.0));
+        assert_eq!(codes, [code.as_str()]);
     }
 
     let mut ctr = ProjectionTarget::ContainerBatch {

@@ -99,7 +99,7 @@ fn a_second_history_is_an_incident_for_more_access_and_for_less() {
     carol.newest.device_hash = "c".repeat(64);
     for has_met in [false, true] {
         let forked = |times| {
-            let whom = has_met.then(|| CAROL_ID.to_owned());
+            let whom = Some(CAROL_ID.to_owned());
             vec![("equivocation".to_owned(), whom, times)]
         };
         let install = || {
@@ -192,8 +192,9 @@ fn read_by_the_page(
 }
 
 /// The page reads somebody's devices itself before it changes a group, takes back a grant or
-/// shares a folder, and the user's own for the list in Identity Manager. It gets the error that it got before, and the refusal is recorded. If it
-/// has the keys of somebody else, that says nothing of the server.
+/// shares a folder, and the user's own for the list in Identity Manager. It gets the error that
+/// it got before, and the refusal is recorded. If it has the keys of somebody else, that says
+/// nothing of the server.
 #[test]
 fn a_second_history_that_the_page_reads_is_an_incident() {
     let Carol {

@@ -221,7 +221,11 @@ fn a_second_history_of_a_signers_devices_deletes_nothing_and_is_recorded_once() 
         // Nothing but the deletion has to be verified.
         (false, "document.deletion", ("document", DOC)),
         // The proof names an older state of the Trash, so this device asks what it is now.
-        (true, "container.destination.verify", ("container", TRASH)),
+        (
+            true,
+            "container.recipient.verify",
+            ("user", DAVE_.user.user_id),
+        ),
     ] {
         let mut same_list = deleted_by_dave(is_shared_after);
         same_list.ask_for_proof().unwrap();
