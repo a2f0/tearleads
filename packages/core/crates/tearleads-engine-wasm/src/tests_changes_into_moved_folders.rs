@@ -265,11 +265,11 @@ fn a_waiting_move_holds_nothing_that_leaves_its_folder() {
     device.move_folder_to(OUTER, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
 
-    // Out of the folder that is being moved. Its move failed, so they go first.
+    // Out of the folder that is being moved, and the note out of both.
     device.move_folder_to(CTR_ID, ROOT_ID);
     device.move_note(CTR_ID, INNER);
     let order = device.changes_in_order();
-    let expected = [(CTR_ID, ROOT_ID), (DOC_ID, INNER), (OUTER, ARCHIVE)];
+    let expected = [(DOC_ID, INNER), (CTR_ID, ROOT_ID), (OUTER, ARCHIVE)];
     assert_eq!(order, pairs(&expected));
 }
 
