@@ -1,8 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import {
-  createDomainScope,
-  type OrganizationContainerGrant,
-} from "@tearleads/client-sdk";
+import { createDomainScope } from "@tearleads/client-sdk";
 import {
   act,
   cleanup,
@@ -12,13 +9,13 @@ import {
 } from "@testing-library/react";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { ORG_MANAGER_BUSY_LABELS } from "./busyLabels";
+import type { NamedGrant } from "./namedGrants";
 import { RevokeGrantConfirmationDialog } from "./RevokeGrantConfirmationDialog";
-
 import { useRevokeGrantConfirmation } from "./useRevokeGrantConfirmation";
 
 afterEach(() => cleanup());
 
-const grant: OrganizationContainerGrant = {
+const grant: NamedGrant = {
   accessLevel: "write",
   containerDisplayName: "Roadmap",
   containerId: "container-1",
@@ -31,6 +28,7 @@ const grant: OrganizationContainerGrant = {
   metadataAccessStateHash: "access-state-hash",
   metadataDocumentId: null,
   parentId: null,
+  personName: null,
   signingKeyFingerprint: null,
   subjectId: "group-1",
   subjectType: "group",

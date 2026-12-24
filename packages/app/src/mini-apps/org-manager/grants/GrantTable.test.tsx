@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import type { OrganizationContainerGrant } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { getGrantPrincipalLabel } from "../display";
@@ -7,6 +6,7 @@ import { ORG_MANAGER_LABELS } from "../labels";
 import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
 import type { OrgManagerGrantRouteRef } from "../routes";
 import { GrantTable } from "./GrantTable";
+import type { NamedGrant } from "./namedGrants";
 
 const originalMatchMediaDescriptor = Object.getOwnPropertyDescriptor(
   globalThis.window ?? {},
@@ -42,7 +42,7 @@ function mockPhoneRoutedLayout() {
   });
 }
 
-const grant: OrganizationContainerGrant = {
+const grant: NamedGrant = {
   accessLevel: "admin",
   containerDisplayName: "Root",
   containerId: "container-1",
@@ -55,6 +55,7 @@ const grant: OrganizationContainerGrant = {
   metadataAccessStateHash: "access-state-hash",
   metadataDocumentId: null,
   parentId: null,
+  personName: null,
   signingKeyFingerprint: null,
   subjectId: "group-1",
   subjectType: "group",
@@ -63,7 +64,7 @@ const grant: OrganizationContainerGrant = {
 };
 
 function renderGrantTable(
-  grants: ReadonlyArray<OrganizationContainerGrant>,
+  grants: ReadonlyArray<NamedGrant>,
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void = () => undefined,
 ) {
   return render(
@@ -197,8 +198,8 @@ for (const mode of ["windowed", "routed"] as const) {
     const customGrant = {
       ...grant,
       isBuiltin: false,
-    } satisfies OrganizationContainerGrant;
-    const opened: OrganizationContainerGrant[] = [];
+    } satisfies NamedGrant;
+    const opened: NamedGrant[] = [];
     const view = render(
       <GrantTable
         canRevokeGrants
@@ -235,7 +236,7 @@ test("org manager grant table opens grant detail routes from rows", () => {
     subjectId: "user-1",
     subjectType: "user",
     userId: "user-1",
-  } satisfies OrganizationContainerGrant;
+  } satisfies NamedGrant;
   const view = renderGrantTable([userGrant], (grantRef) => {
     openedGrantRefs.push(grantRef);
   });

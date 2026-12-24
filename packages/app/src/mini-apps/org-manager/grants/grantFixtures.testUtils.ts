@@ -1,12 +1,10 @@
 import type {
-  OrganizationContainerGrant,
   OrganizationDirectoryUser,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
+import type { NamedGrant } from "./namedGrants";
 
-export function makeGrant(
-  overrides: Partial<OrganizationContainerGrant> = {},
-): OrganizationContainerGrant {
+export function makeGrant(overrides: Partial<NamedGrant> = {}): NamedGrant {
   return {
     accessLevel: "write",
     containerDisplayName: "Roadmap",
@@ -20,6 +18,7 @@ export function makeGrant(
     metadataAccessStateHash: "access-state-hash",
     metadataDocumentId: null,
     parentId: null,
+    personName: null,
     signingKeyFingerprint: null,
     subjectId: "user-bob",
     subjectType: "user",

@@ -1,4 +1,3 @@
-import type { OrganizationContainerGrant } from "@tearleads/client-sdk";
 import { useMemo } from "react";
 import {
   MiniAppSection,
@@ -9,11 +8,12 @@ import { useGrantRowMenu } from "../../shared/grants/useGrantRowMenu";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
 import { GrantTable } from "./GrantTable";
+import type { NamedGrant } from "./namedGrants";
 import { withoutOrganizationMetadataSystemGrants } from "./systemGrants";
 
 interface GrantSectionDescriptor {
   emptyLabel: string;
-  grants: ReadonlyArray<OrganizationContainerGrant>;
+  grants: ReadonlyArray<NamedGrant>;
   label: string;
 }
 
@@ -36,23 +36,22 @@ export function GrantSections({
   memberGroupId: string | null;
   mutating: boolean;
   openGrantRoute: (grantRef: OrgManagerGrantRouteRef) => void;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
+  revokeGrant: (grant: NamedGrant) => void;
   sections: ReadonlyArray<GrantSectionDescriptor>;
 }) {
-  const { grantRowMenu, openGrantRowMenu } =
-    useGrantRowMenu<OrganizationContainerGrant>({
-      onOpen: (grant) =>
-        openGrantRoute({
-          containerId: grant.containerId,
-          subjectId: grant.subjectId,
-          subjectType: grant.subjectType,
-        }),
-      revoke: {
-        canRevoke: (grant) => canRevokeGrants && !grant.isBuiltin && !mutating,
-        label: ORG_MANAGER_LABELS.revoke,
-        onRevoke: revokeGrant,
-      },
-    });
+  const { grantRowMenu, openGrantRowMenu } = useGrantRowMenu<NamedGrant>({
+    onOpen: (grant) =>
+      openGrantRoute({
+        containerId: grant.containerId,
+        subjectId: grant.subjectId,
+        subjectType: grant.subjectType,
+      }),
+    revoke: {
+      canRevoke: (grant) => canRevokeGrants && !grant.isBuiltin && !mutating,
+      label: ORG_MANAGER_LABELS.revoke,
+      onRevoke: revokeGrant,
+    },
+  });
   const visibleSections = useVisibleGrantSections(sections, memberGroupId);
 
   return (

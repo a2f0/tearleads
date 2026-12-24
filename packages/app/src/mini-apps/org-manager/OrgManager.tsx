@@ -1,4 +1,3 @@
-import type { OrganizationContainerGrant } from "@tearleads/client-sdk";
 import {
   useMiniAppRouteSegments,
   useWindowFileMenuItem,
@@ -21,9 +20,9 @@ import { GroupsView } from "./groups/GroupsView";
 import { useOrgManagerBillingRosterState } from "./hooks/useOrgManagerBillingRosterState";
 import { ORG_MANAGER_LABELS } from "./labels";
 import {
-  type OrgManagerModel,
-  useOrgManagerModel,
-} from "./model/useOrgManagerModel";
+  type NamedOrgManagerModel,
+  useNamedOrgManagerModel,
+} from "./model/useNamedOrgManagerModel";
 import { OrgManagerMenu } from "./OrgManagerMenu";
 import { useOrgManagerRoutedChromeActions } from "./OrgManagerRoutedChrome";
 import { CreateOrganizationDialog } from "./organization/CreateOrganizationDialog";
@@ -32,6 +31,7 @@ import { OrgManagerFeedback } from "./organization/OrgManagerFeedback";
 import { OrgManagerUsageView } from "./organization/OrgManagerUsageView";
 import { OrgSwitcher } from "./organization/OrgSwitcher";
 import "./OrgManager.css";
+import type { NamedGrant } from "./grants/namedGrants";
 
 function OrgManagerDirectoryContent({
   model,
@@ -39,9 +39,9 @@ function OrgManagerDirectoryContent({
   revokeGrant,
   syncSeatUserIds,
 }: {
-  model: OrgManagerModel;
+  model: NamedOrgManagerModel;
   organizationId: string;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
+  revokeGrant: (grant: NamedGrant) => void;
   syncSeatUserIds: ReadonlySet<string> | null;
 }) {
   return (
@@ -91,9 +91,9 @@ function OrgManagerContent({
   organizationId,
   revokeGrant,
 }: {
-  model: OrgManagerModel;
+  model: NamedOrgManagerModel;
   organizationId: string;
-  revokeGrant: (grant: OrganizationContainerGrant) => void;
+  revokeGrant: (grant: NamedGrant) => void;
 }) {
   const { billing, billingMatchesOrganization, syncSeatUserIds } =
     useOrgManagerBillingRosterState(model, organizationId);
@@ -173,7 +173,7 @@ function OrgManagerContent({
   return <OrgManagerGroupsContent model={model} />;
 }
 
-function OrgManagerGroupsContent({ model }: { model: OrgManagerModel }) {
+function OrgManagerGroupsContent({ model }: { model: NamedOrgManagerModel }) {
   return (
     <GroupsView
       addUser={model.addUser}
@@ -211,7 +211,7 @@ function OrgManagerGroupsContent({ model }: { model: OrgManagerModel }) {
   );
 }
 
-function useOrgManagerWindowMenus(model: OrgManagerModel) {
+function useOrgManagerWindowMenus(model: NamedOrgManagerModel) {
   useWindowFileMenuItem(
     model.canLoadAuthenticatedOrgData
       ? {
@@ -246,7 +246,7 @@ function useOrgManagerWindowMenus(model: OrgManagerModel) {
   );
 }
 
-function useOrgManagerDetailBackActions(model: OrgManagerModel) {
+function useOrgManagerDetailBackActions(model: NamedOrgManagerModel) {
   const {
     selectGrantRef,
     selectGroup,
@@ -290,7 +290,7 @@ function useOrgManagerDetailBackActions(model: OrgManagerModel) {
   };
 }
 
-function useOrgManagerChrome(model: OrgManagerModel) {
+function useOrgManagerChrome(model: NamedOrgManagerModel) {
   const {
     backFromGrantDetail,
     backFromGroupDetail,
@@ -340,7 +340,7 @@ function OrgManagerLoadingOrganizations() {
 }
 
 export function OrgManager() {
-  const model = useOrgManagerModel();
+  const model = useNamedOrgManagerModel();
   const revokeGrantDialog = useRevokeGrantConfirmation(model);
   const organizationId = model.organizationId;
   const contextMenuTarget =
