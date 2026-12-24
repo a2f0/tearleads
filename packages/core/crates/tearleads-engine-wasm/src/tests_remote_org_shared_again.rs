@@ -9,7 +9,7 @@ use tearleads_engine::sync::mutations::{ContainerShareRecipient, UserEncryptionT
 
 use super::*;
 use crate::tests_remote_mutations_fixtures::build_share_ack;
-use crate::tests_remote_org_removed_device::enroll_and_remove;
+use crate::tests_remote_org_removed_device::{enroll_and_remove, live_executor};
 use crate::tests_remote_pairing_fixtures::{MockAuthServer, RootKeys, TEST_USER_ID as CAROL_ID};
 
 #[path = "tests_remote_org_shared_again_devices.rs"]
@@ -21,6 +21,7 @@ struct Carol {
     root: TestKeys,
     /// The key that the folder names, with the state of her devices that it came with.
     first: UserEncryptionTarget,
+    first_version: i64,
     version: i64,
     /// The state of her devices now.
     newest_hash: String,
@@ -50,6 +51,7 @@ impl Carol {
                 key_fingerprint: hex_lower(&sha256_bytes(&first.public_key)),
                 public_key: first.public_key,
             },
+            first_version: laptop.chain_version,
             version: phone.chain_version,
             newest_hash: phone.chain_state_hash,
         }
@@ -156,6 +158,21 @@ fn nothing_is_shared_with_a_history_that_was_taken_back() {
             assert_eq!(incidents(&groups), expected, "{status}");
         }
     }
+}
+
+/// This session holds the key from before Carol removed the device, and has heard nothing of
+/// that. It reads her newest key before it shares with her.
+#[test]
+fn a_key_that_the_session_holds_is_read_again() {
+    let (mut groups, mut carol) = (Groups::live(), Carol::new());
+    live_executor(&mut groups.state).register_user_target(carol.first.clone());
+    carol.version = carol.first_version;
+    carol.newest_hash = carol.first.user_device_state_hash.clone();
+    let (_, next) = carol.shared_again(&mut groups, "read", "write");
+    let (_, _, url, body) = first_http(&next);
+    assert!(url.ends_with("/rekey"), "{url}");
+    let old = &carol.first.key_fingerprint;
+    assert!(!body.to_string().contains(old.as_str()), "{body}");
 }
 
 /// The server cannot give the folder a new key now. The app says that it may later.
