@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 interface PublishStep {
+  id?: string;
   name?: string;
   if?: string;
   run?: string;
@@ -15,6 +16,7 @@ for (const name of ["client-sdk", "windowing"]) {
       jobs: {
         ci: {
           if: string;
+          outputs: Record<string, string>;
           permissions: Record<string, string>;
           steps: PublishStep[];
         };
@@ -35,7 +37,17 @@ for (const name of ["client-sdk", "windowing"]) {
     expect(ci.steps.at(-1)?.run).toBe(
       'sh scripts/release/waitForCi.sh "$GITHUB_SHA"',
     );
-    expect(publish.if).toBe("github.ref == 'refs/heads/main'");
+    // It is not waited for only if the publish job does not run either.
+    expect(ci.steps.at(-1)?.if).toBe(
+      "steps.version.outputs.release != 'false'",
+    );
+    expect(publish.if).toBe(
+      "github.ref == 'refs/heads/main' && needs.ci.outputs.release == 'true'",
+    );
+    expect(ci.outputs.release).toContain(" steps.version.outputs.release ");
+    expect(ci.steps.find((step) => step.id === "version")?.run).toBe(
+      `sh scripts/release/findNewVersion.sh packages/${name}/package.json >> "$GITHUB_OUTPUT"`,
+    );
     expect(publish.environment).toBe("npm");
     expect(publish.permissions["id-token"]).toBe("write");
     const install = publish.steps.findIndex(

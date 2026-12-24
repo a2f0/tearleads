@@ -183,7 +183,10 @@ The npm publish workflows for the client SDK and windowing packages start
 from the same `main` push as CI. Their `Wait for CI` job waits for CI's run
 on that commit
 ([`waitForCi.sh`](../../scripts/release/waitForCi.sh)), and the publish job
-needs it, so a commit that fails CI never reaches npm.
+needs it, so a commit that fails CI never reaches npm. If npm already has the
+package's version as its latest, as after most merges, neither job has anything
+to do, and the first one ends at once
+([`findNewVersion.sh`](../../scripts/release/findNewVersion.sh)).
 
 `agent-tool pr checks --wait` waits up to `merge.checksTimeoutSeconds`, set to
 3600. Uncached runs with workspace builds, sharded suites, Windows, and runner

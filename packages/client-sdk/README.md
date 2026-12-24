@@ -114,7 +114,7 @@ browser. It needs the network to install the consumer's dependencies.
 Merging to `main` publishes. When [`packages/client-sdk`][sdk-source] changes
 there, [`.github/workflows/client-sdk-publish.yml`][client-sdk-publish] publishes
 the version in [`package.json`][workspace-manifest] if it is a stable `x.y.z`
-newer than npm's `latest`, after the smoke script passes. A merge that leaves
+newer than npm's `latest`, after CI and the smoke script pass. A merge that leaves
 the version alone, a re-run, or a run that finishes after a newer release
 succeeds without publishing (`agent-tool release plan` makes that call). Pull
 requests do not bump versions, so bump the SDK's version by hand to release
