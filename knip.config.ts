@@ -180,6 +180,9 @@ const baseConfig = {
       ],
       project: ["src/**/*.ts", "scripts/**/*.ts"],
     },
+    "packages/openapi-types": {
+      project: ["src/**/*.ts"],
+    },
     "packages/performance": {
       entry: [
         "src/**/*.test.ts",
@@ -361,6 +364,7 @@ const productionConfig = {
         "!scripts/**/*.test.ts",
       ],
     },
+    "packages/openapi-types": { project: productionProject },
     "packages/performance": {
       entry: [
         "src/index.ts!",

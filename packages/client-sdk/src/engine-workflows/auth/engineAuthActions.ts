@@ -30,6 +30,7 @@ import {
   mapSessionTwoFactorInput,
   readEngineBoundUserId,
   recordEngineIdentityAccountBinding,
+  refuseIfKeptOffline,
   rethrowKnownEngineLoginError,
 } from "./engineAuthSessionHelpers";
 import {
@@ -132,6 +133,7 @@ export async function loginViaEngine(
   );
   let data: Readonly<Record<string, unknown>> | null;
   try {
+    refuseIfKeptOffline(tearleads, "login");
     await ensureUnauthenticatedEngineSyncActive(
       client,
       apiBaseUrl,
@@ -391,6 +393,7 @@ export async function registerViaEngine(
   }
   let data: Readonly<Record<string, unknown>>;
   try {
+    refuseIfKeptOffline(tearleads, "register");
     await ensureUnauthenticatedEngineSyncActive(
       client,
       apiBaseUrl,

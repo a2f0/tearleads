@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { withTypeScript } from "../lib/typescriptApi";
 import {
   apiClientIndexPath,
   apiClientPackageJsonPath,
@@ -10,15 +11,18 @@ import {
 const index = apiClientIndexPath;
 const manifest = apiClientPackageJsonPath;
 
+const entryExportViolations = (source: string, allowed: readonly string[]) =>
+  withTypeScript((api) => findEntryExportViolations(api, source, allowed));
+
 // The live package is checked by `lint:architecture`, which reads other
 // workspaces' files outside this Turbo task's hash; these tests stay pure.
 test("the allowlist names each export once", () => {
   expect(new Set(apiClientRootExports).size).toBe(apiClientRootExports.length);
 });
 
-test("an entry exporting exactly the allowed names passes", () => {
+test("an entry exporting exactly the allowed names passes", async () => {
   expect(
-    findEntryExportViolations(
+    await entryExportViolations(
       [
         'export { ApiClient } from "./ApiClient";',
         'export { type RequestResult, ApiNetworkError } from "./types";',
@@ -29,9 +33,9 @@ test("an entry exporting exactly the allowed names passes", () => {
   ).toEqual([]);
 });
 
-test("a protocol type, a local declaration or a default export is outside the surface", () => {
+test("a protocol type, a local declaration or a default export is outside the surface", async () => {
   expect(
-    findEntryExportViolations(
+    await entryExportViolations(
       [
         'export { ApiClient } from "./ApiClient";',
         'export type { ContainerKekWireLevel } from "@tearleads/validators/response";',
@@ -57,9 +61,9 @@ test("a protocol type, a local declaration or a default export is outside the su
   );
 });
 
-test("a wildcard re-export and a stale allowed name are violations", () => {
+test("a wildcard re-export and a stale allowed name are violations", async () => {
   expect(
-    findEntryExportViolations(
+    await entryExportViolations(
       ['export * from "./types";', 'export * as routes from "./routes";'].join(
         "\n",
       ),

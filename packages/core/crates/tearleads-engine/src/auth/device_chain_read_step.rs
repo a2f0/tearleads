@@ -50,6 +50,20 @@ impl std::fmt::Debug for DeviceChainReadStep {
     }
 }
 
+/// What to record of `err`, the end of a read of the devices of `user_id`, if the server
+/// showed a second history of them. The read itself reports that as a storage error.
+pub(super) fn second_history_of(user_id: &str, err: &SyncError) -> Option<SyncError> {
+    match err {
+        SyncError::Repo(forked @ RepoError::EquivocationDetected { scope, .. })
+            if scope.starts_with("user_device_chain:") =>
+        {
+            let refusal = as_contradiction(forked.clone().into());
+            Some(of_devices(user_id, refusal))
+        }
+        _ => None,
+    }
+}
+
 impl DeviceChainReadStep {
     /// Reads the chain of a user whose root identity is already pinned.
     #[must_use]
@@ -108,18 +122,10 @@ impl DeviceChainReadStep {
     }
 
     /// What to record of `err`, the end of this read, if the server showed a second history
-    /// of the user's devices. The read itself reports that as a storage error.
+    /// of the user's devices.
     #[must_use]
     pub fn second_history(&self, err: &SyncError) -> Option<SyncError> {
-        match err {
-            SyncError::Repo(forked @ RepoError::EquivocationDetected { scope, .. })
-                if scope.starts_with("user_device_chain:") =>
-            {
-                let refusal = as_contradiction(forked.clone().into());
-                Some(of_devices(&self.user_id, refusal))
-            }
-            _ => None,
-        }
+        second_history_of(&self.user_id, err)
     }
 
     fn load_checkpoint<S: StoragePort + ?Sized>(

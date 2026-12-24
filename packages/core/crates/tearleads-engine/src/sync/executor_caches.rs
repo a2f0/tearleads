@@ -2,7 +2,7 @@
 //! [`super::executor::DefaultSyncLaneExecutor`].
 
 use serde_json::Value;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::attachments::forget_fetched_again;
 use super::document_sync_types::DocumentSyncResponseWire;
@@ -10,6 +10,15 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_cache_eviction::EvictionReplayBatch;
 pub(super) use super::executor_cache_eviction::ProjectionCacheState;
 use super::executor_chains::register_local_self_enrolled_device_chain;
+
+/// Adds what only `prev` has.
+fn fill_in<T: Clone>(current: &mut StringMap<T>, prev: &StringMap<T>) {
+    for (key, value) in prev {
+        if !current.contains_key(key) {
+            let _ = current.insert(key.clone(), value.clone());
+        }
+    }
+}
 
 impl DefaultSyncLaneExecutor {
     /// The user asks for the attachments of one note: its lost files may be
@@ -418,6 +427,15 @@ impl DefaultSyncLaneExecutor {
                     let _ = self
                         .trusted_user_chains
                         .insert(uid.clone(), prev_chain.clone());
+                    // Reading on from here brings no key again that is known already.
+                    if let Some(key) = prev.user_targets.get(uid)
+                        && self
+                            .user_targets
+                            .get(uid)
+                            .is_none_or(|own| own.user_key_epoch < key.user_key_epoch)
+                    {
+                        let _ = self.user_targets.insert(uid.clone(), key.clone());
+                    }
                 }
             } else if !self.trusted_chain_histories.contains_key(uid) {
                 let _ = self
@@ -430,49 +448,24 @@ impl DefaultSyncLaneExecutor {
                 let _ = self.signer_public_keys.insert(id.clone(), pk.clone());
             }
         }
-        for (gid, pol) in &prev.group_policies {
-            if !self.group_policies.contains_key(gid) {
-                let _ = self.group_policies.insert(gid.clone(), pol.clone());
-            }
-        }
-        for (ep, sk) in &prev.caller_keys.group_secret_keys_by_epoch_id {
-            if !self
-                .caller_keys
-                .group_secret_keys_by_epoch_id
-                .contains_key(ep)
-            {
-                let _ = self
-                    .caller_keys
-                    .group_secret_keys_by_epoch_id
-                    .insert(ep.clone(), sk.clone());
-            }
-        }
-        for (ep, kek) in &prev.known_container_keks {
-            if !self.known_container_keks.contains_key(ep) {
-                let _ = self.known_container_keks.insert(ep.clone(), kek.clone());
-            }
-        }
-        for (cid, proj) in &prev.verified_container_projections {
-            if !self.verified_container_projections.contains_key(cid) {
-                let _ = self
-                    .verified_container_projections
-                    .insert(cid.clone(), proj.clone());
-            }
-        }
-        for (did, proj) in &prev.verified_doc_projections {
-            if !self.verified_doc_projections.contains_key(did) {
-                let _ = self
-                    .verified_doc_projections
-                    .insert(did.clone(), proj.clone());
-            }
-        }
-        for (did, proj) in &prev.prefetched_doc_projections {
-            if !self.prefetched_doc_projections.contains_key(did) {
-                let _ = self
-                    .prefetched_doc_projections
-                    .insert(did.clone(), proj.clone());
-            }
-        }
+        fill_in(&mut self.group_policies, &prev.group_policies);
+        fill_in(
+            &mut self.caller_keys.group_secret_keys_by_epoch_id,
+            &prev.caller_keys.group_secret_keys_by_epoch_id,
+        );
+        fill_in(&mut self.known_container_keks, &prev.known_container_keks);
+        fill_in(
+            &mut self.verified_container_projections,
+            &prev.verified_container_projections,
+        );
+        fill_in(
+            &mut self.verified_doc_projections,
+            &prev.verified_doc_projections,
+        );
+        fill_in(
+            &mut self.prefetched_doc_projections,
+            &prev.prefetched_doc_projections,
+        );
     }
 
     pub(super) fn take_prefetched_doc_pull(
@@ -495,3 +488,7 @@ impl DefaultSyncLaneExecutor {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "executor_carry_over_tests.rs"]
+mod carry_over_tests;

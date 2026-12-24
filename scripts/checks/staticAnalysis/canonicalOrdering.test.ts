@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { withTypeScript } from "../../lib/typescriptApi";
 import {
   canonicalOrderingRoots,
   scanCanonicalOrdering,
@@ -36,8 +37,10 @@ function fixture(files: Record<string, string>) {
   return { cwd, lint };
 }
 
-test("the repository's hash-adjacent roots contain no locale-dependent ordering", () => {
-  expect(scanCanonicalOrdering(repoRoot)).toEqual([]);
+test("the repository's hash-adjacent roots contain no locale-dependent ordering", async () => {
+  expect(
+    await withTypeScript((api) => scanCanonicalOrdering(api, repoRoot)),
+  ).toEqual([]);
 });
 
 test("locale-dependent sorts in hash-adjacent roots fail, tests and other roots are ignored", () => {

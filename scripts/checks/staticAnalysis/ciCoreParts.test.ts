@@ -69,10 +69,7 @@ test("the parts of the core workflow together test every crate", async () => {
   }
 });
 
-/**
- * The core is built once, by core-wasm. The files that Rust code outside
- * packages/core reads are in the scope of the core's own jobs.
- */
+/** The core is built once, by core-wasm. */
 test("one job tests the bindings and the live API on the core that CI built", async () => {
   const read = async (name: string) =>
     Bun.YAML.parse(
@@ -106,6 +103,7 @@ test("one job tests the bindings and the live API on the core that CI built", as
   );
 });
 
+/** Some files outside packages/core are read by its Rust code. */
 test("a change to a file that a Rust crate reads runs the core's jobs", async () => {
   const crates = `${repoRoot}/packages/core/crates`;
   const outside = new Set<string>();

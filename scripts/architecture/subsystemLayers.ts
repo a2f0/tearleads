@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import type { TypeScriptApi } from "../lib/typescriptApi";
 import { clientSdkLayers } from "./clientSdkLayers";
 import { clientSdkSubsystems } from "./clientSdkSubsystems";
 import {
@@ -105,14 +106,16 @@ export function findLayerViolations(params: {
   ];
 }
 
-export async function findSubsystemLayerViolations(): Promise<string[]> {
+export async function findSubsystemLayerViolations(
+  api: TypeScriptApi,
+): Promise<string[]> {
   const files = await listSubsystemFiles(clientSdkSubsystems, () => true);
   const baseline = JSON.parse(
     await readFile(subsystemLayerBaselinePath, "utf8"),
   ) as SubsystemImportBaseline;
   return findLayerViolations({
     baseline,
-    imports: await readImports(files, runtimeModuleSpecifiers),
+    imports: await readImports(api, files, runtimeModuleSpecifiers),
     layers: clientSdkLayers,
     registry: clientSdkSubsystems,
   });
