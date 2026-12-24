@@ -115,7 +115,9 @@ remove them when the stated checks pass without the pin.
   cycles, unknown container types, and wrong change lengths, so the import
   refusals need cases for those before the pin moves. Take 1.21.3 or later in
   one step rather than stopping at 1.20, because each version changes the
-  decoder identity. Move the Rust `loro` crate in the same change.
+  decoder identity. Move the Rust `loro` crate in the same change. A plain
+  `cargo update` moves it and the `loro-*` crates it is built from, so name the
+  crates to update and check that those still read 1.20.0 in `Cargo.lock`.
   The [SDK publish manifest](../packages/client-sdk/scripts/publishManifest.ts)
   publishes the exact version resolved from the declaring catalog; unrelated
   externals retain caret ranges. The
