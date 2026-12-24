@@ -75,13 +75,13 @@ const userFolderNode: ContainerNode = {
   parentId: rootNode.id,
 };
 
-const NODES = [
-  rootNode,
-  contactsNode,
-  trashNode,
-  trashChildNode,
-  userFolderNode,
-];
+// Somebody shared this one for writing. The folder that it is in stays hidden.
+const sharedForWriting: ContainerNode = {
+  ...userFolderNode,
+  effectiveAccessLevel: "write",
+  id: "shared-for-writing",
+  parentId: "hidden-root",
+};
 
 const systemRulesContext = createExplorerContainerRulesContext({
   contactsContainerId: contactsNode.id,
@@ -157,7 +157,14 @@ function ContainerContextMenuVariantHarness(params: {
     containerContextMenuVariant,
     handleContainerContextMenu,
   } = useExplorerContextMenu(
-    params.nodes ?? NODES,
+    params.nodes ?? [
+      rootNode,
+      contactsNode,
+      trashNode,
+      trashChildNode,
+      userFolderNode,
+      sharedForWriting,
+    ],
     () => {},
     params.rulesContext ?? systemRulesContext,
     params.trashContainerId === undefined
@@ -270,12 +277,6 @@ test("container purge gate offers Delete Forever only for a user folder under tr
 });
 
 test("container move-to-trash gate offers Move to Trash only for a normal folder outside trash", () => {
-  const sharedForWriting: ContainerNode = {
-    ...userFolderNode,
-    effectiveAccessLevel: "write",
-    id: "shared-for-writing",
-    parentId: "hidden-root",
-  };
   const expectations: Array<{ label: string; nodeId: string; can: string }> = [
     // A writable, non-system folder under root is the one trashable case.
     { label: "user folder", nodeId: userFolderNode.id, can: "true" },
@@ -287,18 +288,12 @@ test("container move-to-trash gate offers Move to Trash only for a normal folder
     { label: "contacts", nodeId: contactsNode.id, can: "false" },
     // Root cannot be trashed.
     { label: "root", nodeId: rootNode.id, can: "false" },
-    // Moving a folder takes admin access. Somebody else shared this one for writing,
-    // and the folder above it stays hidden.
+    // Moving a folder takes admin access.
     { label: "folder to write in", nodeId: sharedForWriting.id, can: "false" },
   ];
 
   for (const { nodeId, can } of expectations) {
-    const view = render(
-      <ContainerContextMenuVariantHarness
-        nodeId={nodeId}
-        nodes={[...NODES, sharedForWriting]}
-      />,
-    );
+    const view = render(<ContainerContextMenuVariantHarness nodeId={nodeId} />);
     fireEvent.contextMenu(view.getByRole("button", { name: "open" }));
     expect(
       view.getByLabelText("Can move to trash context menu node").textContent,
