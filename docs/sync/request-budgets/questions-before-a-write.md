@@ -56,8 +56,9 @@ under the old key. What it has read stays, and the next write reads the others.
 So the key waits from 45 people on whose devices were not read since the install
 started, or from 23 whom it has never met, and comes with the second write up to
 twice as many. An edit and a file are not limited to 64 requests, and read
-everybody at once. So does a share with somebody whose key is outdated. The key
-of a folder 15 or more levels above always waits for an edit or a file.
+everybody at once. A share with somebody whose key is outdated reads everybody
+too, but it is limited to 64 requests. The key of a folder 15 or more levels
+above always waits for an edit or a file.
 
 The folder names the people it is shared with by name, and groups. Members of a
 group are not asked: a group gets its new key from an administrator's install, on

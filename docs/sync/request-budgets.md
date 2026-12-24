@@ -239,13 +239,10 @@ it was served
 ([`sync_containers_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync_containers_tests.rs)).
 
 Before listings covered documents, every opened document probed once per
-session: the first restart cost 23 requests with two notes and 35 with eight,
-one sync and one document writer-projection read for each extra note. The
-TypeScript runtime then listed every document's head once at each launch, and a
-restart cost up to 8 requests. The Rust engine has no such probe.
+session: the first restart cost 23 requests with two notes and 35 with eight.
+The Rust engine has no such probe.
 
-The document reload probe (retired with the legacy TypeScript SDK
-runtime under `#3840`; its results remain in
+The document reload probe (retired under `#3840`; its results remain in
 [`packages/performance/results/`](../../packages/performance/results/README.md))
 repeated the restart up to a thousand notes to show which terms grew with an
 account's folders or notes.
@@ -267,6 +264,11 @@ Sign-in reads devices (and then keys) only when the answer names an unstored
 state. An unanswered removal or rotation checks devices again at 30s, 60s, up to
 two minutes; a check that finds a new key checks once more on reconnect. Checks
 run as exclusive workflows, so concurrent user writes wait.
+
+Before a write, an install
+[asks the people whom the folder names](request-budgets/questions-before-a-write.md)
+for newer keys: one request each, 16 at most, for the first write on a
+connection, and usually none after it.
 
 ### The daily look at shared organizations
 

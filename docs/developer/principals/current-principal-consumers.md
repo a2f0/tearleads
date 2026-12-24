@@ -29,11 +29,24 @@ It uses a policy that the running sync has verified already. A saved one it uses
 only after a [new check of its
 signatures](principal-history-recovery.md#using-a-saved-history-again). Any
 other it reads from the server, with the organization's policy and
-[Admins](../../glossary/principals.md#organization-admins-group). The policies
-and their checkpoints are stored once the projection that names them has
-verified. The [recovery reuse
-model](../../../formal/tla/container-keying/PrincipalRecoveryReuse.md) covers
-which reuse is safe.
+[Admins](../../glossary/principals.md#organization-admins-group). The [recovery
+reuse model](../../../formal/tla/container-keying/PrincipalRecoveryReuse.md)
+covers which reuse is safe.
+
+Once the projection that names the policies has verified, their checkpoints are
+stored. Sync stores a policy itself only in three cases
+([`step_policy_warmup_pages.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_pages.rs)):
+
+- Reading it took more than two answers of the server.
+- It is an organization's, and a new root folder has to be checked against its
+  founder.
+- It was read to check the signed proof of a deletion, and a signer of that is
+  new to this device.
+
+After a restart, any other policy is read from the server again when it is
+needed, unless something else has saved it: a [history
+read](principal-history-recovery.md#what-is-saved), the registration, the
+creation of the organization, or a change that this device signed.
 
 A caller that holds a verified policy can ask whether it is still the current
 one. An `unchanged` reply counts only if it names exactly the head of the local
@@ -234,8 +247,4 @@ sets these ceilings, which include private current-policy reads:
 | Restore folder | 5 |
 
 The folder workflows, whose heads are all completed locally, permit no public
-history or group-policy reads. Sharing discovery reads across passes would need
-the same organization, dependency, checkpoint and lifetime checks as scoped
-recovery, plus a freshness argument the per-pass read supplies. Document syncs
-that a pass schedules through document stores run in a coordinator drain and
-share its operation, so a drain discovers once rather than once per sync.
+history or group-policy reads.

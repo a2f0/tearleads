@@ -30,7 +30,7 @@ hooks. Four files run at a time, so they are not elapsed time.
 - The cuts in the `speed up` rows that were worth making are done. What is left
   is in the [shared costs](#leads-for-speeding-up-scenarios).
 
-There are 109 test files: 102 scenarios, 6 harness tests, and
+There are 110 test files: 103 scenarios, 6 harness tests, and
 [`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
 The timings table has 61. Newer ones say `not timed` and are not
 counted.

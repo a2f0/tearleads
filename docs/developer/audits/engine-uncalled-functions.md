@@ -288,11 +288,15 @@ or `createOrganization`. The user then sees an error and can try again.
   (`upsert_principal_key_envelope_archive`,
   `select_key_envelope_candidates_for_fingerprint`,
   `retain_principal_policy_bundle`, `find_indexed_bundle_heads`) to open a
-  folder key that was still sealed to one. The engine opens the current group
-  key only
-  ([`policy_snapshot.rs:291`](../../../packages/core/crates/tearleads-engine/src/admin/policy_snapshot.rs)).
+  folder key that was still sealed to one. A group change in the engine opens the
+  current group key only
+  ([`policy_snapshot.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_snapshot.rs)).
+  Sync keeps no archive either, but asks the server for the envelopes of an older
+  state that a projection cites
+  ([`step_policy_warmup_verify.rs`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs)).
   A rotation seals every folder of the group again, so nothing should need an
-  older key. That was not proven. A folder the rotation misses would not open.
+  older key. That was not proven, nor that sync opens every folder that a
+  rotation misses.
 - **A damaged saved policy history.** The old client threw away a saved prefix
   or stage that did not verify (`discard_principal_history_prefix`,
   `discard_principal_history_stage`) and started over. In the engine only the

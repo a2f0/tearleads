@@ -29,7 +29,8 @@ operation domain.
 
 Clients must preserve the authored request while its outcome is unknown. The
 SDK's principal policy journal does this for compound requests, group creation
-and group deletion, which are all that it sends. See [HTTP acceptance
+and group deletion, which are all that it sends, except for a [key
+rotation](#durable-principal-requests). See [HTTP acceptance
 evidence](../../principals/principal-history-acceptance.md) for the complete
 revocation and recovery scenario.
 
@@ -78,9 +79,16 @@ group deletion mutation. The engine undoes what else a step has written when its
 request leaves, and [keeps this
 row](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_rotation_marker.rs),
 so it is there if the app closes before the answer arrives. If the row cannot be
-kept, the request is not sent. A separate signature by the local actor
-authenticates the whole wire body, including ciphertext and envelopes outside
-individual state signatures. Its domain binds the API [identity trust
+kept, the request is not sent.
+
+A [key rotation](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
+(`flushPersonalOrgRotation`) is the exception: its request is not kept on disk.
+If the app closes meanwhile, a later check finds the groups that still have an
+old key.
+
+A separate signature by the local actor authenticates the whole wire body,
+including ciphertext and envelopes outside individual state signatures. Its
+domain binds the API [identity trust
 domain](../client-sdk/trusted-user-identity.md), organization, actor and signing
 fingerprint. The local SQLite executor owns the journal; a captured
 database/session generation guards every write and dispatch. It requires the
