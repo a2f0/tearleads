@@ -263,6 +263,8 @@ export const ORG_MANAGER_LABELS = {
   twoFactorSetUpAction: "Set up two-factor",
   twoFactorStopRequiring: "Stop requiring",
   uninitialized: "Uninitialized",
+  unmadeGroupChange: "A change of a group was not made",
+  unmadeGroupChangesHeading: "Changes that were not made",
   unnamedOrganization: "Untitled organization",
   updated: "Updated",
   usage: "Usage",

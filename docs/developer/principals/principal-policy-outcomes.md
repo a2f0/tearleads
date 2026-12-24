@@ -140,6 +140,9 @@ the record then stays.
   the same notice, and the next change takes that version.
 - The history cannot be read or verified. The record stays.
 
+Org Manager shows the notice above its pages, for the organization that is open,
+and Explorer shows it under Recovery. Dismissing it in one removes it from both.
+
 Any other failure keeps the record, including 429 and the coded rollback 503. A
 rotation that nobody asked for starts again by itself, so it leaves no notice.
 One gap remains if no state has that version yet: a first request that is still
