@@ -1,0 +1,80 @@
+//! What the user takes out of a folder leaves it on the server before the folder goes to
+//! where others can read it. That must hold as well when the first of the two moves fails.
+
+use super::*;
+
+#[test]
+fn a_folder_is_not_moved_on_before_what_was_taken_out_of_it_has_left() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let (host, state) = (&device.host, &mut device.state);
+    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
+    let _ = device.sync();
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_eq!(device.sync(), ["move"]);
+
+    device.move_folder_to(OUTER, ARCHIVE);
+    device.move_folder_to(INNER, ARCHIVE);
+    let order = device.changes_in_order();
+    // The third one has nothing to do with the first, so it does not wait.
+    let expected = [(INNER, ARCHIVE), (CTR_ID, ARCHIVE), (OUTER, ARCHIVE)];
+    assert_eq!(order, pairs(&expected));
+}
+
+#[test]
+fn nor_is_a_folder_further_up_that_was_left_by_two_moves() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let (host, state) = (&device.host, &mut device.state);
+    upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
+    upsert_synced_ctr(host, state, OUTER, Some(INNER), "Outer", None);
+    let _ = device.sync();
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_eq!(device.sync(), ["move"]);
+
+    // On this device Shared is in neither of them any more.
+    device.move_folder_to(OUTER, ROOT_ID);
+    device.move_folder_to(INNER, ARCHIVE);
+    let order = device.changes_in_order();
+    let expected = [(CTR_ID, ARCHIVE), (OUTER, ROOT_ID), (INNER, ARCHIVE)];
+    assert_eq!(order, pairs(&expected));
+}
+
+#[test]
+fn nor_while_the_new_folder_for_what_leaves_it_cannot_be_created() {
+    let mut device = Device::new();
+    device.put_folder_into_outer();
+    let _ = device.sync();
+    let new = device.create_folder_in(ROOT_ID);
+    assert_eq!(device.sync(), ["create folder"]);
+
+    device.move_folder_to(CTR_ID, &new);
+    device.move_folder_to(OUTER, ARCHIVE);
+    let next = device.next_change().unwrap();
+    assert_eq!((next.0, next.1), (LocalIntentLane::ContainerCreate, new));
+}
+
+/// The last two moves wait for the two before them, and these for the last two. That ends
+/// with the change that failed.
+#[test]
+fn folders_that_exchange_what_is_in_them_can_still_both_be_moved() {
+    let mut device = Device::with_outer_and_inner();
+    let (host, state) = (&device.host, &mut device.state);
+    let below = [
+        "20000000-0000-4000-8000-00000000007a",
+        "20000000-0000-4000-8000-00000000007b",
+    ];
+    upsert_synced_ctr(host, state, below[0], Some(OUTER), "First", None);
+    upsert_synced_ctr(host, state, below[1], Some(INNER), "Second", None);
+    let _ = device.sync();
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_eq!(device.sync(), ["move"]);
+
+    device.move_folder_to(below[0], INNER);
+    device.move_folder_to(below[1], OUTER);
+    device.move_folder_to(OUTER, ARCHIVE);
+    device.move_folder_to(INNER, ARCHIVE);
+    let order = device.changes_in_order();
+    assert_eq!(order[0], pairs(&[(CTR_ID, ARCHIVE)])[0]);
+    assert_eq!(order.len(), 5);
+}

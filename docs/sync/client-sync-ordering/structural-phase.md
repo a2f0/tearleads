@@ -72,10 +72,18 @@ lane, so a server in trouble gets no more requests however much waits. The
 failure can still belong to one folder, move, or new note. So the next try goes
 to a change that has not failed yet, and those that have take turns
 ([`sync_failed_tries.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_failed_tries.rs)).
-What depends on the failed change still waits, because that is read from the
-stored state and not from the order. The device keeps this in memory only. The
-write queue shows the error and the time of the last try, and the change stays
-"Queued", because nothing was refused.
+What is put into something new or moved still waits for it, because that is read
+from the stored state and not from the order. The device keeps this in memory
+only. The write queue shows the error and the time of the last try, and the
+change stays "Queued", because nothing was refused.
+
+One thing does depend on the order. Somebody can take a folder out of another
+one and then move that one to where more people read. Sent the other way round,
+these people would get both. So while a folder's creation or move is tried again,
+a folder is not moved before the older moves that take something out of it, or
+out of a folder below it, on the server. Without a failure this rule does not
+hold a move back: two folders that exchange what is in them, and are then both
+moved, would wait for each other for good.
 
 Remote container hydration is read/discovery work, not a sync lane. It can prime
 local state and schedule the structural lane, but must not write document

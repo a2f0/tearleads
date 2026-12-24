@@ -282,6 +282,38 @@ pub fn move_waits_for_target<S: StoragePort + ?Sized>(
     waits_for_move(storage, "SELECT ?2", own, ids)
 }
 
+/// Every folder that the server may have `container_id` in, directly or further up.
+///
+/// A folder whose move is not settled counts where it was taken from. A cancelled move may
+/// have gone through, so that its target counts as well.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn folders_around_on_server<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<StringSet, RepoError> {
+    let sql = format!(
+        r#"WITH RECURSIVE around(id) AS (
+             SELECT ?1
+             UNION
+             SELECT COALESCE(NULLIF(m.source_container_id, ''), c.parent_id)
+             FROM "containers" c JOIN around a ON c.id = a.id
+             LEFT JOIN "local_intents" m ON m.subject_id = c.id
+               AND m.lane = 'container.move' AND m.sync_status <> 'synced'
+             UNION
+             SELECT m.target_container_id FROM "local_intents" m
+             JOIN around a ON m.subject_id = a.id
+             WHERE m.lane = 'container.move' AND m.sync_status <> 'synced'
+               AND m.hold_kind = '{CANCELLED_HOLD_KIND}'
+           )
+           SELECT id FROM around WHERE id IS NOT NULL AND id <> ?1"#
+    );
+    let found = exec_sql(storage, &sql, vec![SqlValue::Text(container_id.to_owned())])?;
+    let rows = found.rows.iter();
+    rows.map(|row| req_text(row, "containers", "id")).collect()
+}
+
 /// An active `document.link` holds nothing, whether it waits or was refused. It only gives
 /// the document a further folder; one that also takes it out of a folder is a `document.move`.
 /// The document keeps its readers, so nothing is written for others than it has. A cancelled

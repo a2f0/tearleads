@@ -419,3 +419,20 @@ fn the_write_queue_shows_a_failed_file() {
         [None, Some(busy_at_seven())]
     );
 }
+
+#[test]
+fn a_note_that_the_user_asks_for_does_not_wait_for_its_turn() {
+    let mut device = Device::new();
+    device.write_note(FIRST);
+    device.write_note(SECOND);
+    for note in [FIRST, SECOND] {
+        let sent = device.next_try();
+        assert_eq!(sent.object_id, derive_stable_document_id(note));
+        device.fail(&sent);
+    }
+    let sync = device.state.sync.as_mut().unwrap();
+    sync.wake_item_for_manual_retry(&device.host, SECOND)
+        .unwrap();
+    let sent = device.next_try();
+    assert_eq!(sent.object_id, derive_stable_document_id(SECOND));
+}

@@ -6,6 +6,10 @@
 //! Nothing of this is stored: after a start, every change is tried again anyway.
 
 use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
@@ -64,6 +68,29 @@ impl FailedTries {
                 },
             );
         }
+    }
+
+    /// The user asks for this note or folder now, so that it does not wait for its turn.
+    pub(crate) fn forget_item<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        id: &str,
+        server_id: Option<&str>,
+    ) -> Result<(), RepoError> {
+        let _ = self.0.remove(&note_key(id));
+        for (lane, subject_id) in [
+            (LocalIntentLane::ContainerCreate, Some(id)),
+            (LocalIntentLane::ContainerMove, Some(id)),
+            (LocalIntentLane::DocumentPlacement, Some(id)),
+            (LocalIntentLane::DocumentPlacement, server_id),
+        ] {
+            if let Some(subject_id) = subject_id
+                && let Some(intent) = get_local_intent(storage, lane, subject_id)?
+            {
+                let _ = self.0.remove(&intent.id);
+            }
+        }
+        Ok(())
     }
 
     /// The change was answered, or its refusal is stored with it.
