@@ -2,6 +2,7 @@
 //! `deleteGroup`, `addUserToGroup`, `removeUserFromGroup`, `setGrant`,
 //! `revokeGrant`).
 
+#[cfg(test)]
 use serde_json::Value;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
