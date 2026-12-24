@@ -209,6 +209,7 @@ where
         } else {
             resolve_local_move_target(tx, local_id, container_id, &birth_linked_ids, matched_prior)?
         };
+        live.restored_from_backup = false;
         live.document_id = Some(document_id.to_owned());
         live.access_epoch = access_epoch;
         live.access_state_hash.clone_from(&access_hash);

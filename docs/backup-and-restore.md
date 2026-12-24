@@ -224,8 +224,9 @@ documents against retained `document_purge_checkpoints` (detaching
 already-purged documents read-only into Recovery as `remotely_purged`) and marks
 the remaining documents with `restored_from_backup = 1` so a first
 online sync preserves copies of documents purged since the backup was taken
-instead of silently wiping them, clearing the flag as soon as a living document
-syncs cleanly. The same transaction gives every restored record a new [peer id
+instead of silently wiping them. A new note loses the flag when the server has
+created it or knows it already. The others keep it until they are purged. The
+same transaction gives every restored record a new [peer id
 salt](sync/peer-ownership.md), because the device may have sent edits since the
 backup that the restored history does not know. If that transaction fails,
 SQLite rolls it back and the SDK attempts to undo each attachment write. Only

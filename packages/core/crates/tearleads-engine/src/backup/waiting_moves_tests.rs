@@ -1,7 +1,7 @@
 //! What a restore does with the moves and links that wait in the file.
 #![allow(clippy::unwrap_used)]
 
-use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::containers::{get_container, list_all_containers};
 use tearleads_client::repos::documents::{
     get_document_projection, list_document_container_links, replace_document_container_links,
     upsert_document_projection,
@@ -12,6 +12,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use super::super::database::exec_plain;
 use super::super::prepared_file::PreparedFile;
+use crate::editing::document_relink_intent::mark_parked_placement_reconciled;
 use crate::editing::{
     CreateChildContainerInput, DOCUMENTS_APP_KIND, RelinkDocumentInput, cancel_container_move,
     create_child_container, move_container, relink_document,
@@ -162,6 +163,38 @@ fn a_note_goes_back_to_its_folders() {
         assert_eq!(shown.container_id.as_deref(), Some("private"), "{name}");
         assert_eq!(shown.updated_at, NOW, "{name}");
     }
+}
+
+/// Somebody else had moved the note to the same folder, so it does not go back.
+#[test]
+fn a_note_stays_in_the_folders_that_the_server_had_already() {
+    let dir = TempTestDir::new("backup-note-stays");
+    let mut device = open_device(&dir, "device.db");
+    put_note_into_shared(&mut device, Some("private"));
+    let moves = list_all_local_intents(&mut device, usize::MAX).unwrap();
+    mark_parked_placement_reconciled(&mut device, &moves[0].id, NOW).unwrap();
+    let file = PreparedFile::of(&mut device);
+
+    // The user loses nothing with this move.
+    assert_eq!(restore(&file, &mut device), 0);
+    assert_eq!(waiting(&mut device), []);
+    let folders = list_document_container_links(&mut device, "doc-note").unwrap();
+    assert_eq!(folders, ["shared"]);
+}
+
+/// The restore goes on without the old places.
+#[test]
+fn a_folder_that_cannot_be_read_does_not_stop_a_restore() {
+    let dir = TempTestDir::new("backup-unreadable-folder");
+    let mut device = open_device(&dir, "device.db");
+    move_folder(&mut device, "private", "shared");
+    let damage = "UPDATE containers SET effective_access_level=x'00' WHERE id='other'";
+    let _ = exec_plain(&mut device, damage).unwrap();
+    assert!(list_all_containers(&mut device).is_err());
+    let file = PreparedFile::of(&mut device);
+
+    assert_eq!(restore(&file, &mut device), 1);
+    assert_eq!(waiting(&mut device), []);
 }
 
 /// Such a move is dropped too, and leaves the others their old places.

@@ -170,13 +170,11 @@ const DOCUMENT_HISTORY_UPDATES: TableDefinition = TableDefinition {
 ///   compare version coverage without loading content. Empty string when the
 ///   document has never hydrated content, which readers treat as "no deferred
 ///   tail claimable".
-/// - `restored_from_backup`: `1` for remote-backed documents just restored from a
-///   `.tbu` local backup until the first verified live discovery or document
-///   sync confirms the document still exists on the server (clearing it to `0`).
-///   While `1`, a verified remote purge detaches the restored copy read-only
-///   into Recovery (`remotely_purged`) instead of wiping it. A new note out of a
-///   backup has it as well: if the server knows the note already, it stays there
-///   where the server has it.
+/// - `restored_from_backup`: `1` for documents restored from a `.tbu` local
+///   backup. While `1`, a verified remote purge detaches the restored copy
+///   read-only into Recovery (`remotely_purged`) instead of wiping it, and clears
+///   it to `0`. On a new note, the answer to its creation clears it: if the server
+///   knows the note already, it stays there where the server has it.
 /// - `sync_failure_code`: Closed `SyncRefusalCode` of the recorded failure, or
 ///   null when it has none. `remotely_purged` marks a copy with unsynced edits
 ///   that a verified remote purge moved into Recovery; it is terminal: no

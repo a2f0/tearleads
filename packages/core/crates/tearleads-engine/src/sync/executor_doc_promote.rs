@@ -449,6 +449,7 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
             }],
             now_iso,
         )?;
+        live.restored_from_backup = false;
         live.document_id = Some(document_id.to_owned());
         live.access_epoch = 1;
         live.access_state_hash = Some(manifest_hash.to_owned());
