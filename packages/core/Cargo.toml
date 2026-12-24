@@ -91,6 +91,14 @@ exit = "deny"
 mem_forget = "deny"
 module_name_repetitions = "allow"
 
+# Tests spend most of their time in cryptography. Our other crates stay
+# unoptimized, because CI compiles them again on every run.
+[profile.test.package."*"]
+opt-level = 3
+
+[profile.test.package.tearleads-core]
+opt-level = 3
+
 [profile.release]
 opt-level = "z"
 lto = true
