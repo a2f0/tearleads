@@ -16,7 +16,8 @@ use crate::test_support::TestRng;
 use super::content_key_signer_fixture::DOC;
 use super::coordinator_types::classify_sync_error;
 use super::mutations::ContainerShareRecipient;
-use super::purge_world::{ALICE_, CAROL_, DAVE_, ROOT, TRASH, World};
+use super::purge_world::{ALICE_, CAROL_, DAVE_, Person, ROOT, TRASH, World};
+use super::purge_world_people::carol_adds_dave;
 use super::step_doc_purge_kept_tests::{Kept, deleted_in, forget, stays};
 use super::step_projection_checkpoints::record_keying_security_incident;
 
@@ -232,34 +233,68 @@ fn a_second_history_of_a_signers_devices_deletes_nothing_and_is_recorded_once() 
         assert!(!same_list.has_note(), "{operation}");
 
         let mut world = deleted_by_dave(is_shared_after);
-        let other_list = DAVE_.user.with_another_list(&mut TestRng(98));
-        world.people.register_user(&other_list);
-        let refusal = world.ask_for_proof().unwrap_err();
-        assert!(world.has_note(), "{operation}");
-        assert_eq!(
-            classify_sync_error(&refusal),
-            Some(SyncRefusalCode::RemoteNotFoundUncoded),
-            "{operation}: {refusal:?}"
-        );
-        // The sync of the document records how it ended, unless a read has done that.
-        record_keying_security_incident(
-            &mut world.db,
-            Some(ORIGIN),
-            "document.sync",
-            "document",
-            Some(DOC),
-            None,
-            &refusal,
-            NOW_ISO,
-        );
-        let incidents = list_security_incidents(&mut world.db, 10).unwrap();
-        let [incident] = incidents.as_slice() else {
-            panic!("{operation}: {incidents:?}");
-        };
-        let recorded = (incident.code.as_str(), incident.operation.as_str());
-        assert_eq!(recorded, ("equivocation", operation));
-        let about = (incident.object_kind.as_str(), incident.object_id.as_deref());
-        assert_eq!(about, (subject.0, Some(subject.1)));
-        assert_eq!(incident.occurrence_count, 1, "{operation}");
+        keeps_the_note_if_devices_are_forked(&mut world, &DAVE_, operation, subject);
     }
+}
+
+/// The server shows another list of the devices of `person` than before.
+fn keeps_the_note_if_devices_are_forked(
+    world: &mut World,
+    person: &Person,
+    operation: &str,
+    subject: (&str, &str),
+) {
+    let other_list = person.user.with_another_list(&mut TestRng(98));
+    world.people.register_user(&other_list);
+    let refusal = world.ask_for_proof().unwrap_err();
+    assert!(world.has_note(), "{operation}");
+    assert_eq!(
+        classify_sync_error(&refusal),
+        Some(SyncRefusalCode::RemoteNotFoundUncoded),
+        "{operation}: {refusal:?}"
+    );
+    // The sync of the document records how it ended, unless a read has done that.
+    record_keying_security_incident(
+        &mut world.db,
+        Some(ORIGIN),
+        "document.sync",
+        "document",
+        Some(DOC),
+        None,
+        &refusal,
+        NOW_ISO,
+    );
+    let incidents = list_security_incidents(&mut world.db, 10).unwrap();
+    let [incident] = incidents.as_slice() else {
+        panic!("{operation}: {incidents:?}");
+    };
+    let recorded = (incident.code.as_str(), incident.operation.as_str());
+    assert_eq!(recorded, ("equivocation", operation));
+    let about = (incident.object_kind.as_str(), incident.object_id.as_deref());
+    assert_eq!(about, (subject.0, Some(subject.1)));
+    assert_eq!(incident.occurrence_count, 1, "{operation}");
+}
+
+/// The folder is shared with a group, and Carol signed the group's policy. This device meets
+/// the other list of her devices while it reads the folder, before it can check the deletion.
+#[test]
+fn a_second_history_of_who_signed_a_groups_policy_is_recorded() {
+    let changed_by_carol = || {
+        let mut world = World::new();
+        world.trust(&CAROL_);
+        carol_adds_dave(&mut world.people);
+        world.move_note(&ALICE_, TRASH);
+        world.delete_note(&ALICE_);
+        world.rekey(TRASH);
+        world.sync_note();
+        world.restart();
+        world
+    };
+    let mut same_list = changed_by_carol();
+    same_list.ask_for_proof().unwrap();
+    assert!(!same_list.has_note());
+
+    let mut world = changed_by_carol();
+    let carol = ("user", CAROL_.user.user_id);
+    keeps_the_note_if_devices_are_forked(&mut world, &CAROL_, "container.recipient.verify", carol);
 }

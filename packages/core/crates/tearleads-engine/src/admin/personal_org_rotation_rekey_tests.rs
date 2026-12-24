@@ -120,7 +120,7 @@ fn a_member_with_a_second_history_of_devices_gets_no_key() {
         let members = [EVE.to_owned()];
         let refused =
             ensure_member_targets_resolved(&mut db, &mut client, &mut trust, &members, NOW_ISO);
-        let Err(SyncError::Keying(KeyingRefusal { kind, message })) = refused else {
+        let Err(SyncError::Keying(KeyingRefusal { kind, message, .. })) = refused else {
             panic!("{refused:?}");
         };
         let code = if is_withheld {
