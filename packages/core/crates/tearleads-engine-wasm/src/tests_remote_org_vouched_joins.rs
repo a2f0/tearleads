@@ -28,7 +28,7 @@ impl Installs {
     }
 
     /// For what an incident was recorded.
-    fn incidents(&self) -> Vec<String> {
+    fn reported(&self) -> Vec<String> {
         let storage = &mut HostStoragePort::new(&self.device.host);
         let incidents = list_security_incidents(storage, 10).unwrap();
         incidents.into_iter().map(|it| it.operation).collect()
@@ -43,7 +43,7 @@ fn a_member_whom_the_others_vouch_for_joins_a_group() {
     assert_eq!(commit["memberPolicy"], Value::Null, "{commit}");
     let given = &commit["groupPolicy"]["memberEnvelopes"][0];
     assert_eq!(given["userId"], BOB_ID, "{commit}");
-    assert_eq!(installs.incidents(), [""; 0]);
+    assert_eq!(installs.reported(), [""; 0]);
 }
 
 /// Bob gave Alice his identity link. He joins Members with the same change, whose key goes to
@@ -113,6 +113,6 @@ fn nobody_joins_a_group_of_another_name() {
         let mut installs = Installs::new(Some("active"));
         let answer = installs.join((group, chosen));
         assert_eq!(answer["data"]["outcome"], "other_group_name", "{answer}");
-        assert_eq!(installs.incidents(), ["organization.group.add_user"]);
+        assert_eq!(installs.reported(), ["organization.group.add_user"]);
     }
 }
