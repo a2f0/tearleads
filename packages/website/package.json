@@ -10,7 +10,7 @@
     "predev": "agent-tool --repo ../.. images build website && sh scripts/linkScreenshots.sh && agent-tool --repo ../.. screenshots build website",
     "dev": "astro dev",
     "prebuild": "agent-tool --repo ../.. images build website && sh scripts/linkScreenshots.sh && agent-tool --repo ../.. screenshots build website",
-    "build": "astro build",
+    "build": "NODE_ENV=production astro build",
     "preview": "astro preview",
     "generate:diagrams": "bun scripts/syncDocsDiagrams.ts",
     "lint:diagrams": "bun scripts/syncDocsDiagrams.ts --check",

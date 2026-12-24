@@ -6,6 +6,9 @@ import { releaseNotice } from "./config";
 import { legalDetails } from "./legal";
 
 const website = resolve(import.meta.dir, "..");
+const manifest: { scripts: { build: string } } = await Bun.file(
+  resolve(website, "package.json"),
+).json();
 
 beforeAll(() => {
   // Direct Astro builds skip prebuild; stage its required manifest even on CI
@@ -32,8 +35,9 @@ for (const [environment, supportSetting] of [
     const output = await mkdtemp(resolve(tmpdir(), "tearleads-legal-build-"));
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      // Build what deploys, whatever NODE_ENV the test runner set.
-      NODE_ENV: "production",
+      // Publication must not depend on an inherited NODE_ENV.
+      NODE_ENV: "test",
+      PATH: `${resolve(website, "node_modules/.bin")}:${process.env.PATH}`,
       PUBLIC_STRIPE_CUSTOMER_PORTAL_URL:
         "https://billing.stripe.com/p/login/test",
       ASTRO_TELEMETRY_DISABLED: "1",
@@ -43,12 +47,8 @@ for (const [environment, supportSetting] of [
     if (environment === undefined) delete env.PUBLIC_ENVIRONMENT;
     else env.PUBLIC_ENVIRONMENT = environment;
     const child = Bun.spawn(
-      [
-        resolve(website, "node_modules/.bin/astro"),
-        "build",
-        "--outDir",
-        output,
-      ],
+      // The package script itself, without the image steps of its prebuild.
+      ["sh", "-c", `${manifest.scripts.build} --outDir "$1"`, "sh", output],
       { cwd: website, env, stdout: "pipe", stderr: "pipe" },
     );
     try {

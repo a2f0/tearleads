@@ -61,7 +61,7 @@ case "$MODE" in
     fi
     # The normal prebuild validates existing shared screenshot provenance. It
     # fails on stale/incomplete/dirty captures; do not run a capture here.
-    NODE_ENV=production bun run --cwd "$REPO_ROOT/packages/website" build
+    bun run --cwd "$REPO_ROOT/packages/website" build
     ;;
   web)
     export NODE_ENV=production APP_WEB_TIER="$TIER"
