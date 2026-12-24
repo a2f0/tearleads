@@ -103,12 +103,14 @@ test("every device of an organization opens the one profile", async () => {
     ),
   ).toEqual([]);
 
-  // Nobody tells the phone to look for it.
+  // The phone lists a second organization by name.
   const second = await laptop.sdk.session.createOrganization({
     organizationProfileName: "Second",
   });
   if (!second) throw laptop.failure("could not found the organization");
+  const tree = await phone.tree();
   await until(async () => {
+    await tree.refresh();
     const known = await listEngineLocalOrganizations(phone.engine);
     return known.some(
       ({ name, organizationId }) =>

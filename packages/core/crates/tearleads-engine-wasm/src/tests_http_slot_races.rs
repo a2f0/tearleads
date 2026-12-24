@@ -200,7 +200,7 @@ fn a_renewal_waits_only_until_held_reads_are_answered() {
     assert_eq!(next["activeForegroundWorkflowIds"], json!([]));
 }
 
-pub(crate) fn read_model_page(organization_id: &str) -> Value {
+fn read_model_page(organization_id: &str) -> Value {
     json!({
         "version": 6,
         "organizationId": organization_id,

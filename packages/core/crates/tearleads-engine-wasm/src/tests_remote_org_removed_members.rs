@@ -175,7 +175,7 @@ impl Installs {
     fn serve(&mut self, mut next: Value) -> Value {
         while next["activeHttpRequestIds"] != json!([]) {
             let (id, _, url, body) = first_http(&next);
-            if url.ends_with("/policy-commit") || url.contains("/share") {
+            if url.contains("/policy-commit") || url.contains("/share") {
                 (self.sent, self.sent_to) = (id, url);
                 return body;
             }

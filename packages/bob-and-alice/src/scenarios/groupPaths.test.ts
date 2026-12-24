@@ -51,13 +51,9 @@ test("a member keeps access while any of its groups still grants it", async () =
   const old = await world.createDocument(alice, folder, "no longer needed");
   await moveDocument(world, phone, old, folder, trash);
   await expectAccess(world, old);
-  const { nodes } = (await phone.tree()).getSnapshot();
-  const ofAlice = nodes.filter(
-    ({ organizationId }) => organizationId === laptop.organizationId,
-  );
-  expect(ofAlice.map(({ id }) => id).sort()).toEqual(
-    [folder.id, trash.id].sort(),
-  );
+  const seen = (await phone.tree()).getSnapshot().nodes.map(({ id }) => id);
+  expect(seen).toEqual(expect.arrayContaining([folder.id, trash.id]));
+  expect(seen).not.toContain(world.root(alice).id);
 
   const epochs = [await world.keyEpoch(alice, folder)];
   await world.removeFromGroup(alice, readers, bob);
@@ -82,6 +78,7 @@ test("a member keeps access while any of its groups still grants it", async () =
   const before = await world.keyEpoch(alice, root);
   await world.removeFromGroup(alice, readers, carol);
   const fresh = await world.newDevice(alice);
+  await fresh.holdFolder(root.id);
   const later = await fresh.sdk.organizations.createGroup("Later");
   expect(later.name).toBe("Later");
   expect(await world.keyEpoch(alice, root)).toBeGreaterThan(before);

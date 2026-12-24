@@ -145,11 +145,15 @@ impl Device {
         };
         device.reconnect();
         seed_synced_note(&device.host, &mut device.state, NOTE, "first");
-        let session =
-            json!({ "appKind": "documents", "localId": NOTE, "runtimePeerSeed": RUNTIME_SEED });
-        let _ = device.call("openDocumentSession", &session);
-        device.run();
+        device.open(NOTE);
         device
+    }
+
+    fn open(&mut self, local_id: &str) {
+        let session =
+            json!({ "appKind": "documents", "localId": local_id, "runtimePeerSeed": RUNTIME_SEED });
+        let _ = self.call("openDocumentSession", &session);
+        self.run();
     }
 
     fn call(&mut self, method: &str, params: &Value) -> Value {
@@ -223,7 +227,7 @@ impl Device {
             path if path.starts_with("/auth/device-states/") => {
                 self.bob.server.handle("GET", path, &Value::Null)
             }
-            path if path.ends_with(&format!("/{DOC_ID}/sync")) => {
+            path if path.ends_with("/sync") => {
                 let updates = body["outgoingUpdates"].as_array().unwrap().iter();
                 let stored = updates.map(|update| update["id"].as_str().unwrap().to_owned());
                 (200, empty_sync_ok_response(&stored.collect::<Vec<_>>()))
@@ -338,6 +342,7 @@ fn a_new_note_is_made_once_however_often_it_is_edited() {
     let before = device.requests.len();
     let _ = device.write(Write::NewNote);
     let note = format!("text {}", device.notes_made);
+    device.open(&note);
     for text in ["more", "and more"] {
         device.edit(&note, text);
     }

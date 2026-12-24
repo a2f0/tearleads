@@ -26,6 +26,7 @@ use crate::tests_live_sync::{ORG_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
+use crate::tests_moved_note_place::nothing_listed;
 use crate::tests_mutations::{ROOT_ID, upsert_root};
 use crate::tests_proto_dispatch::call_proto;
 use crate::tests_remote_mutations_fixtures::build_doc_create_ack;
@@ -350,7 +351,13 @@ fn a_folder_made_while_its_organization_is_paused_is_sent_afterwards() {
     assert!(matches!(device.next_intent(), SelectedIntent::None));
 
     device.pause(false);
-    assert_eq!(device.next_try().object_id, folder);
+    let mut sent = device.next_try();
+    // It looks first for what others have made meanwhile.
+    while sent.object_id.ends_with("/query") {
+        device.answer(sent.request_id, 200, &nothing_listed(&sent.body));
+        sent = device.next_try();
+    }
+    assert_eq!(sent.object_id, folder);
 }
 
 /// Each of them is sent by a lane of its own, whose failure is shown.
