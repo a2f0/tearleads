@@ -111,7 +111,9 @@ fn the_admin_who_deleted_the_folder_may_be_new_to_this_device() {
         if is_kept {
             shared.close_home();
         }
-        let asked = shared.groups.ask("addUserToGroup", &add_bob());
+        // Alice is in Members already. To let anybody else in, she would need Carol's key.
+        let herself = shared.groups.fx.alice.as_new_member(USER_ID);
+        let asked = shared.groups.ask("addUserToGroup", &herself);
         let change = shared.next_change(asked);
         let policy = &shared.accept(&change, &[])["groupPolicy"];
         assert_eq!(rewritten_by(policy), 0);
@@ -122,7 +124,8 @@ fn the_admin_who_deleted_the_folder_may_be_new_to_this_device() {
         assert_eq!(shared.incidents(), 0);
 
         // The next change knows her. If it asked again, the server would have no answer.
-        let asked = shared.groups.ask("removeUserFromGroup", &remove_bob());
+        let herself = json!({ "userId": USER_ID });
+        let asked = shared.groups.ask("removeUserFromGroup", &herself);
         let _ = shared.next_change(asked);
     }
 }

@@ -54,7 +54,7 @@ impl SharedFolder {
         copy.is_some()
     }
 
-    pub(super) fn ask_for_grant(&mut self, group_id: &str, level: &str) -> Change {
+    fn ask_for_grant(&mut self, group_id: &str, level: &str) -> Change {
         let grant = json!({
             "groupId": group_id, "containerId": CONTAINER_ID, "accessLevel": level,
         });
