@@ -73,7 +73,21 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [changes, core-wasm, lint, models, build, test, e2e, postgres-concurrency, windows, core, core-bindings, native, proofs, terraform]
+    needs:
+      - changes
+      - core-wasm
+      - lint
+      - models
+      - build
+      - test
+      - e2e
+      - postgres-concurrency
+      - windows
+      - core
+      - core-bindings
+      - native
+      - proofs
+      - terraform
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -269,8 +283,12 @@ jobs:
           - { suite: app 2/3, filter: app, args: --shard=2/3 }
           - { suite: app 3/3, filter: app, args: --shard=3/3 }
           - { suite: client-sdk, filter: "@tearleads/client-sdk" }
-          - { suite: bob-and-alice 1/2, filter: "@tearleads/bob-and-alice", args: --shard=1/2 }
-          - { suite: bob-and-alice 2/2, filter: "@tearleads/bob-and-alice", args: --shard=2/2 }
+          - suite: bob-and-alice 1/2
+            filter: "@tearleads/bob-and-alice"
+            args: --shard=1/2
+          - suite: bob-and-alice 2/2
+            filter: "@tearleads/bob-and-alice"
+            args: --shard=2/2
           - { suite: chaos-monkey, filter: "@tearleads/chaos-monkey" }
 
     steps:
@@ -461,27 +479,9 @@ jobs:
         run: bun run check:protocol-proofs
 
   terraform:
-    name: Terraform lint
-    runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.terraform == 'true'
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Terraform tooling
-        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
-        with:
-          version: 2026.12.16
-          install_args: terraform tflint
-          cache: true
-
-      - name: Init TFLint plugins
-        run: tflint --init
-
-      - name: Lint Terraform
-        run: ./scripts/checks/checkTerraform.sh
+    uses: ./.github/workflows/terraform.yml
 
   core:
     needs: changes

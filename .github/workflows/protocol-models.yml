@@ -37,7 +37,9 @@ jobs:
           - { check: check:protocol-models, shard: 1/3, parallelism: 2 }
           - { check: check:protocol-models, shard: 2/3, parallelism: 2 }
           - { check: check:protocol-models, shard: 3/3, parallelism: 2 }
-          - { check: check:protocol-negative-controls, shard: "", parallelism: 4 }
+          - check: check:protocol-negative-controls
+            shard: ""
+            parallelism: 4
 
     steps:
       - name: Checkout

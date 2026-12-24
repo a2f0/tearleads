@@ -60,7 +60,7 @@ test("a restored phone syncs its folders without calling them unavailable", asyn
     const record = { seen: false };
     Reflect.set(window, "folderUnavailableRecord", record);
     new MutationObserver(() => {
-      if (!record.seen && document.body?.innerText.includes(text)) {
+      if (!record.seen && document.body?.textContent.includes(text)) {
         record.seen = true;
       }
     }).observe(document, {

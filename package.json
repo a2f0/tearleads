@@ -186,7 +186,7 @@
   },
   "devDependencies": {
     "@a2f0/agent-tool": "0.1.109",
-    "@biomejs/biome": "2.5.15",
+    "@biomejs/biome": "2.6.12",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
     "@ls-lint/ls-lint": "2.3.2",

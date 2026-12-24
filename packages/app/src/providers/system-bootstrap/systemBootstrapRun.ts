@@ -39,9 +39,7 @@ export interface SystemBootstrapResult {
  * contact still to be written).
  */
 export type SystemBootstrapRunOutcome =
-  | "complete"
-  | "incomplete"
-  | "account-unknown";
+  "complete" | "incomplete" | "account-unknown";
 
 export interface SystemBootstrapRunInput {
   readonly appData: RuntimeSnapshot;

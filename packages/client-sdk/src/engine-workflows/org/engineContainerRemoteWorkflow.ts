@@ -23,10 +23,7 @@ type ContainerDeletePurgeWorkflowResult = Extract<
 >;
 
 export type ContainerDeletePurgeOperation =
-  | "deleteContainer"
-  | "emptyTrash"
-  | "purgeContainer"
-  | "purgeDocument";
+  "deleteContainer" | "emptyTrash" | "purgeContainer" | "purgeDocument";
 
 export function runEngineRemoteContainerMutation(
   client: EngineClient,

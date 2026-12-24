@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -37,6 +37,13 @@
     "enabled": true,
     "indentStyle": "space",
     "indentWidth": 2
+  },
+  // Markdownlint checks Markdown. Biome's formatter would also rewrite the
+  // skills that agent-tool manages.
+  "markdown": {
+    "formatter": {
+      "enabled": false
+    }
   },
   "linter": {
     "enabled": true,

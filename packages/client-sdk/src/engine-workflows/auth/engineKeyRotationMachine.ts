@@ -12,10 +12,7 @@ export interface KeyRotationConnection {
  * `interrupted` that the sign-in it ran for ended first.
  */
 export type KeyRotationOutcome =
-  | "checked"
-  | "failed"
-  | "interrupted"
-  | "skipped";
+  "checked" | "failed" | "interrupted" | "skipped";
 
 export interface KeyRotationTiming {
   /** How long a new connection is left to the first sync. */
