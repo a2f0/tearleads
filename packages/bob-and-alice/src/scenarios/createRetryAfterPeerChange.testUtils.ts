@@ -253,13 +253,19 @@ async function discoverFolders(
   }
 }
 
-/** The answers to the listings of `folder` that `device` was served. */
-function servedListings(device: Device, folder: Folder): string[] {
+/** What `device` was served for `folder` after its first `since` requests. */
+function servedListings(
+  device: Device,
+  folder: Folder,
+  since: number,
+): string[] {
   return device.transport.history
+    .slice(since)
     .filter(
-      ({ body, method, path, responseBody }) =>
+      ({ body, method, path, responseBody, status }) =>
         method === "POST" &&
         path === "/containers/documents/query" &&
+        status === 200 &&
         responseBody !== undefined &&
         JSON.stringify(body ?? null).includes(folder.id),
     )
@@ -269,13 +275,15 @@ function servedListings(device: Device, folder: Folder): string[] {
 /**
  * Has `device` list `folders` while its create is held at the network, by its
  * reconciler or else by its tree. Returns once it was served what it needs to
- * see the committed `document`. The tree's own promises settle only after the
- * create is released, since they wait for the sync to go quiet.
+ * see the committed `document`: its first `since` requests are from before the
+ * restart. The tree's own promises settle only after the create is released,
+ * since they wait for the sync to go quiet.
  */
 async function listWhileHeld(
   device: Device,
   folders: readonly Folder[],
   document: SharedDocument,
+  since: number,
   backgroundListing: boolean,
 ): Promise<{ readonly settled: Promise<unknown> }> {
   let settled: Promise<unknown> = Promise.resolve();
@@ -290,7 +298,9 @@ async function listWhileHeld(
     );
   }
   await until(() => {
-    const listings = folders.map((folder) => servedListings(device, folder));
+    const listings = folders.map((folder) =>
+      servedListings(device, folder, since),
+    );
     return (
       (backgroundListing || listings.every((served) => served.length > 0)) &&
       listings.flat().some((served) => served.includes(document.documentId))
@@ -325,6 +335,7 @@ export async function retryLostCreate(
   backgroundListing = false,
 ): Promise<RetriedCreate> {
   lost.reconnect();
+  const since = lost.device.transport.history.length;
   const device = await world.restartDevice(actor, lost.device);
   const retry = discoverFirst
     ? device.transport.hold("before-request", isDocumentCreate)
@@ -346,6 +357,7 @@ export async function retryLostCreate(
       device,
       discoverFirst,
       lost.document,
+      since,
       backgroundListing,
     );
     retry.release();
