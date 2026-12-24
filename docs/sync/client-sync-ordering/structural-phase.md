@@ -84,7 +84,8 @@ server still has something in it, or below it, that this device has moved out.
 This follows from the stored moves, and from neither their order nor what
 failed before (`sync_move_order.rs`, and `move_leavers.rs` for what is stored).
 Notes are moved after all folders that can go, and so before a folder that is
-kept back for them.
+kept back for them. A note that a listing hides in a folder does not count as
+being in there, because the user does not see it when they move that folder.
 
 Two things keep no folder back. One is a move that is not tried again until the
 user does something, or that waits for one like that: it was denied, needs

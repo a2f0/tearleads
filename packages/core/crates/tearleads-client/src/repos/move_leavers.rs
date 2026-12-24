@@ -1,6 +1,7 @@
 //! What has to leave a folder on the server before that folder is moved on.
 
 use super::intents::CANCELLED_HOLD_KIND;
+use super::tombstone_holds::shown_links_sql;
 use super::{RepoError, exec_sql, opt_text, req_text};
 use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
@@ -42,7 +43,8 @@ pub fn folder_and_above<S: StoragePort + ?Sized>(
 /// that the folders which it was asked for count as well.
 ///
 /// A row under the local ID of a note counts for nothing: saving writes it, and a move of a
-/// note that the server has leaves it behind.
+/// note that the server has leaves it behind. Nor does a folder in which a listing hides the
+/// note: the user moves a folder by what it shows, so the note has left it for them.
 ///
 /// Notes are left out if only the user can end what they wait for: the server refused them
 /// for good, or their new place is one that the user has to confirm.
@@ -56,6 +58,7 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
 ) -> Result<Vec<(String, Leaver)>, RepoError> {
+    let shown = shown_links_sql();
     let sql = format!(
         r#"WITH RECURSIVE moves AS (
              SELECT id AS intent, subject_id AS id, NULLIF(source_container_id, '') AS source,
@@ -87,7 +90,7 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
              SELECT intent, id FROM moves
              UNION
              SELECT n.intent, p.container_id FROM notes n
-             JOIN "document_container_projection" p ON p.document_id = n.id
+             JOIN {shown} p ON p.document_id = n.id
              UNION
              SELECT n.intent, p.container_id FROM notes n
              JOIN "document_projection" p ON p.local_id = n.local_id

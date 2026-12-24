@@ -2,7 +2,11 @@
 //! goes to where others can read it, although notes are moved after folders.
 
 use super::*;
+use crate::tests_remote_auth_ops::call_raw;
 use tearleads_client::repos::move_leavers::{Leaver, folders_with_leavers};
+use tearleads_client::repos::tombstone_holds::{
+    ContainerDocumentTombstoneHold, save_tombstone_hold,
+};
 
 const OTHER_NOTE: &str = "other-note";
 const OTHER_DOC: &str = "30000000-0000-4000-8000-000000000001";
@@ -27,13 +31,18 @@ impl Device {
         self.host.advance_ms(1);
     }
 
-    /// The server has the note in `folder` as well, and the user takes it out of there.
-    fn take_note_out_of_second(&mut self, folder: &str) {
+    /// The server has the note in `folder` as well.
+    fn note_is_also_in(&mut self, folder: &str) {
         let linked = json!({ "localId": NOTE, "addContainerIds": [folder] });
         let _ = self.call("relinkDocument", &linked);
         let mut storage = HostStoragePort::new(&self.host);
         let lane = LocalIntentLane::DocumentPlacement;
         assert!(delete_local_intent_by_lane_subject(&mut storage, lane, DOC_ID).unwrap());
+    }
+
+    /// The server has the note in `folder` as well, and the user takes it out of there.
+    fn take_note_out_of_second(&mut self, folder: &str) {
+        self.note_is_also_in(folder);
         let unlinked = json!({ "localId": NOTE, "removeContainerIds": [folder] });
         let _ = self.call("relinkDocument", &unlinked);
     }
@@ -88,6 +97,38 @@ fn a_note_that_stays_in_the_folder_keeps_nothing_back() {
     let _ = device.call("relinkDocument", &added);
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.next_change().unwrap().1, CTR_ID);
+}
+
+/// A listing says that the note is gone from the folder below, so that the user does not
+/// see it there any more. No signed head has confirmed that.
+#[test]
+fn a_note_that_is_hidden_in_a_folder_below_does_not_stay_in_the_folder() {
+    for hidden in [false, true] {
+        let mut device = Device::with_outer_and_inner();
+        let (host, state) = (&device.host, &mut device.state);
+        upsert_synced_ctr(host, state, IN_OUTER, Some(CTR_ID), "Below", None);
+        device.note_is_also_in(IN_OUTER);
+        let hold = ContainerDocumentTombstoneHold {
+            document_id: DOC_ID.to_owned(),
+            container_id: IN_OUTER.to_owned(),
+            tombstoned_at: "2026-04-08T00:00:00.000Z".to_owned(),
+            attempts: 1,
+            hidden,
+            updated_at: "2026-04-08T00:00:00.000Z".to_owned(),
+        };
+        save_tombstone_hold(&mut HostStoragePort::new(&device.host), &hold).unwrap();
+        let moved = json!({
+            "localId": NOTE, "addContainerIds": [INNER], "removeContainerIds": [CTR_ID],
+        });
+        assert_eq!(device.call("relinkDocument", &moved)["changed"], true);
+        device.move_folder_to(CTR_ID, ARCHIVE);
+        let expected = if hidden { DOC_ID } else { CTR_ID };
+        assert_eq!(
+            device.next_change().unwrap().1,
+            expected,
+            "hidden: {hidden}"
+        );
+    }
 }
 
 /// Shared takes the note out of Outer, whichever folder in Shared the note is in.
@@ -155,6 +196,34 @@ fn nor_for_one_whose_new_folder_waits_for_the_user() {
         device.take_note(NOTE, from, to);
         assert_eq!(device.next_change().unwrap().1, CTR_ID, "{to}");
     }
+}
+
+/// The new folder can only be deleted after the note was taken out of it.
+#[test]
+fn a_note_does_not_wait_for_a_new_folder_that_is_deleted_again() {
+    let mut device = Device::with_outer_and_inner();
+    let new = device.create_folder_in(OUTER);
+    let both = json!({
+        "localId": NOTE, "addContainerIds": [INNER, new], "removeContainerIds": [CTR_ID],
+    });
+    let _ = device.call("relinkDocument", &both);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    let deletion = json!({ "containerId": new });
+    let refused = call_raw(
+        &device.host,
+        &mut device.state,
+        "deleteContainer",
+        &deletion,
+    );
+    assert!(refused.to_string().contains("is not empty"), "{refused}");
+    let _ = device.call(
+        "relinkDocument",
+        &json!({ "localId": NOTE, "removeContainerIds": [new] }),
+    );
+    let _ = device.call("deleteContainer", &deletion);
+    let order = device.changes_in_order();
+    let subjects: Vec<_> = order.iter().map(|(what, _)| what.as_str()).collect();
+    assert_eq!(subjects, [DOC_ID, CTR_ID]);
 }
 
 /// The server may have the note in the folder that it was meant for at first.
