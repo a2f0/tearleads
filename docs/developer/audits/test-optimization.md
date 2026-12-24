@@ -37,10 +37,14 @@ identify leads, not elapsed time. The known expensive files are:
   (which replaced the retired TypeScript SDK suites
   `syncRepairLimits.test.ts`, `projectionAuthorityPageBudget.test.ts`, and
   `syncContainerRekeyPrefix.test.ts`).
-- **App**: the `DualPaneProvider.*.test.tsx` files under
-  [`src/shell/pane/tests`](../../../packages/app/src/shell/pane/tests/), led by
-  `sharing`, `groups`, `miniAppWrites`, `currentPrincipalRecovery`, and
-  `attribution`.
+- **App**: `IdentityAutopilot.unfinishedInstall` (90 s) and
+  `IdentityAutopilot.unknownDevice` (60 s) under
+  [`src/identity`](../../../packages/app/src/identity/),
+  `NotesApp.arrivedNote` (69 s) and `NotesApp.blankNote` (48 s) under
+  [`src/mini-apps/notes`](../../../packages/app/src/mini-apps/notes/), and the
+  `DualPaneProvider.*.test.tsx` files under
+  [`src/shell/pane/tests`](../../../packages/app/src/shell/pane/tests/), the
+  slowest of which takes 38 s.
 
 Some of that cost is deliberate:
 
@@ -259,9 +263,11 @@ mean to change, since each refresh moves files between shards.
 
 The app, API, client SDK, and bob-and-alice tables come from three runs on
 `main` (51535272509, 51599222836, and 51588683646), the nightly one among them.
-Four bob-and-alice files changed or were added right after. Their times come from
-the runs of those pull requests (51603735123 and 51599608381). Costed by those
-tables, the round-robin and timed cuts give these shard case sums:
+Four bob-and-alice files changed or were added right after, so their times come
+from the runs of those pull requests: `sharedRotationManyFolders` and
+`trashPurgeLeftovers` from 51603735123, `restoredBackupKeepsReaders` and
+`restoredBackupSendsNoMoves` from 51599608381. Costed by those tables, the
+round-robin and timed cuts give these shard case sums:
 
 | Suite | Round-robin (s) | Timed (s) |
 | --- | --- | --- |
