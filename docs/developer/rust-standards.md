@@ -16,7 +16,7 @@ Protobuf core under [`packages/core`](../../packages/core/).
   prebuilt WASM bundle via
   [use-core-wasm](../../.github/actions/use-core-wasm/action.yml) without
   installing Rust. Full Rust formatting, Clippy, Cargo advisory, Protobuf, and
-  Rust unit-test checks run in the conditional `core` job
+  Rust unit-test checks run in the parts of the conditional `core` job
   ([core.yml](../../.github/workflows/core.yml)) whenever
   [core](../../packages/core/), the
   [Lean vector fixture](../../formal/lean/README.md#vectors) its tests replay,

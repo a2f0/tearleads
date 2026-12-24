@@ -4,6 +4,21 @@ import { resolve } from "node:path";
 const FORBIDDEN_OSS_PATTERN = /stripe|revenuecat|billing/i;
 const MIN_ASCII_RUN = 4;
 const MAX_REPORTED_MATCHES = 20;
+/** The crates that open-source builds contain. */
+const OSS_CRATES = [
+  "tearleads-proto",
+  "tearleads-client",
+  "tearleads-ffi",
+  "tearleads-engine",
+  "tearleads-engine-wasm",
+  "tearleads-native",
+  "tearleads-host",
+  "tearleads-cli",
+  "tearleads-sim",
+  "tearleads-fuzz",
+];
+/** Its tests take as long as those of all the others, so CI runs them apart. */
+const ENGINE_CRATE = "tearleads-engine";
 
 export interface ForbiddenOssMatch {
   readonly offset: number;
@@ -111,38 +126,20 @@ function verifyArtifacts(artifacts: readonly string[]): void {
   }
 }
 
-function main(): void {
-  const pkgRoot = resolve(import.meta.dir, "..");
-  const { CARGO_TARGET_DIR } = process.env;
-  const targetDir = CARGO_TARGET_DIR
-    ? resolve(CARGO_TARGET_DIR)
-    : resolve(pkgRoot, "target");
-
+function testCrates(pkgRoot: string, crates: readonly string[]): void {
   runCargo(pkgRoot, [
     "test",
     "--locked",
     "--no-default-features",
-    "-p",
-    "tearleads-proto",
-    "-p",
-    "tearleads-client",
-    "-p",
-    "tearleads-ffi",
-    "-p",
-    "tearleads-engine",
-    "-p",
-    "tearleads-engine-wasm",
-    "-p",
-    "tearleads-native",
-    "-p",
-    "tearleads-host",
-    "-p",
-    "tearleads-cli",
-    "-p",
-    "tearleads-sim",
-    "-p",
-    "tearleads-fuzz",
+    ...crates.flatMap((name) => ["-p", name]),
   ]);
+}
+
+function checkArtifacts(pkgRoot: string): void {
+  const { CARGO_TARGET_DIR } = process.env;
+  const targetDir = CARGO_TARGET_DIR
+    ? resolve(CARGO_TARGET_DIR)
+    : resolve(pkgRoot, "target");
 
   runCargo(pkgRoot, [
     "build",
@@ -191,6 +188,33 @@ function main(): void {
   ]);
 }
 
+/** The parts that CI runs side by side. Together they are the whole check. */
+const PARTS = new Map<string, (pkgRoot: string) => void>([
+  ["engine-tests", (pkgRoot) => testCrates(pkgRoot, [ENGINE_CRATE])],
+  [
+    "other-tests",
+    (pkgRoot) =>
+      testCrates(
+        pkgRoot,
+        OSS_CRATES.filter((name) => name !== ENGINE_CRATE),
+      ),
+  ],
+  ["artifacts", checkArtifacts],
+]);
+
+function main(names: readonly string[]): void {
+  const pkgRoot = resolve(import.meta.dir, "..");
+  for (const name of names.length > 0 ? names : PARTS.keys()) {
+    const check = PARTS.get(name);
+    if (!check) {
+      throw new Error(
+        `Unknown part ${name}. Known: ${[...PARTS.keys()].join(", ")}`,
+      );
+    }
+    check(pkgRoot);
+  }
+}
+
 if (import.meta.main) {
-  main();
+  main(process.argv.slice(2));
 }
