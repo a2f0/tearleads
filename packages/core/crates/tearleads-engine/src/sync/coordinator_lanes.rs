@@ -41,6 +41,8 @@ pub enum SyncLaneKind {
     /// Structural lane that reads the signed state of every removed folder that
     /// a listing has named again (`container_restorations`).
     ContainerRestorations,
+    /// Reads the signed heads of notes that a listing says have left a folder.
+    HeldPlacements,
     /// Structural local-intent replay lane (`container.create`, `container.move`, `document.placement`).
     LocalIntents,
     /// Document pull/push/tail-settlement lane (`app_kind = "documents"`).
@@ -102,6 +104,7 @@ impl SyncLaneKind {
             } => Some(id.as_str()),
             Self::ContainerParent { parent_id: None }
             | Self::ContainerRestorations
+            | Self::HeldPlacements
             | Self::LocalIntents
             | Self::DocumentSync { .. }
             | Self::AttachmentSync { .. } => None,
@@ -118,6 +121,7 @@ impl SyncLaneKind {
             } => format!("struct:parent:{pid}"),
             Self::ContainerDocuments { container_id } => format!("struct:docs:{container_id}"),
             Self::ContainerRestorations => "struct:restorations".to_owned(),
+            Self::HeldPlacements => "held:placements".to_owned(),
             Self::LocalIntents => "struct:intents".to_owned(),
             Self::DocumentSync { document_id, .. } => format!("doc:{document_id}"),
             // A listing can give two folders one name document, and each needs
@@ -138,9 +142,9 @@ impl SyncLaneKind {
             | Self::ContainerDocuments { .. }
             | Self::ContainerRestorations
             | Self::LocalIntents => SyncLanePhase::Structural,
-            Self::DocumentSync { .. } | Self::MetadataDocumentSync { .. } => {
-                SyncLanePhase::Document
-            }
+            Self::DocumentSync { .. }
+            | Self::MetadataDocumentSync { .. }
+            | Self::HeldPlacements => SyncLanePhase::Document,
             Self::AttachmentSync { .. } => SyncLanePhase::Blob,
         }
     }
@@ -149,7 +153,8 @@ impl SyncLaneKind {
     #[must_use]
     pub const fn default_priority(&self) -> f64 {
         match self {
-            Self::ContainerParent { parent_id: Some(_) } => 1.0,
+            // A note that syncs anyway settles its own places.
+            Self::ContainerParent { parent_id: Some(_) } | Self::HeldPlacements => 1.0,
             Self::ContainerRestorations => 1.5,
             Self::ContainerDocuments { .. } => 2.0,
             Self::LocalIntents => 2.5,

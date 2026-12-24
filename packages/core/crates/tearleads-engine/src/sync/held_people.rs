@@ -141,3 +141,7 @@ impl StoredPeople {
         self.0.iter().try_for_each(|person| person.register(exec))
     }
 }
+
+#[cfg(test)]
+#[path = "held_people_tests.rs"]
+mod tests;

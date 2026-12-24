@@ -17,21 +17,21 @@ use crate::sync_device_chain_tests::{
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
-use super::SyncError;
-use super::device_chain::FetchedDeviceChainPages;
-use super::held_people::HeldPeople;
-use super::held_people_fixtures::{FOLDER, public_folder, rekeyed_by, shared_by, two_danas};
-use super::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
-use super::named_identity::UnstoredIdentity;
-use super::served_organization_tests::{DOCUMENT, document_in};
-use super::step_recipient_refresh_fixtures::{Folder, stop};
-use super::step_recipient_refresh_identity_tests::{
+use super::HeldPeople;
+use crate::sync::SyncError;
+use crate::sync::device_chain::FetchedDeviceChainPages;
+use crate::sync::held_people_fixtures::{FOLDER, public_folder, rekeyed_by, shared_by, two_danas};
+use crate::sync::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
+use crate::sync::named_identity::UnstoredIdentity;
+use crate::sync::served_organization_tests::{DOCUMENT, document_in};
+use crate::sync::step_recipient_refresh_fixtures::{Folder, stop};
+use crate::sync::step_recipient_refresh_identity_tests::{
     Here, above_and_below_before, above_and_below_of, identity, introduce, introduce_signer,
     root_key_of,
 };
-use super::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
-use super::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
-use super::vouched_users::check_named_devices;
+use crate::sync::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
+use crate::sync::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
+use crate::sync::vouched_users::check_named_devices;
 
 /// The signature is valid, but this device has verified another state of the folder.
 #[test]

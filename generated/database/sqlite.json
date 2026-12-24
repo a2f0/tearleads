@@ -307,7 +307,7 @@
       "name": "container_document_tombstone_holds",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
-      "description": "Listing tombstones held back for lack of signed evidence.\n\nA container listing names `(documentId, containerId)` pairs the server says\nare no longer linked. The pair is only removed from\n`documentContainerProjection` once the document's verified head link-set\nmanifest omits the container. While that evidence is unavailable (the head\ncannot be fetched, or the requester no longer reads the document) the pair\nis held here instead: the row stays, the placement is hidden from container\nviews, and the next discovery of the container retries verification. A\nverified head that still links the container clears `hidden`, but retains the\nretry because that head may lag the listing. A later head that omits it applies\nthe removal. All hidden placements remain available through orphan recovery.\n\nIndexes:\n- `(documentId, containerId)` is the primary key: one hold per placement.",
+      "description": "Listing tombstones held back for lack of signed evidence.\n\nA container listing names `(documentId, containerId)` pairs the server says\nare no longer linked. The pair is only removed from\n`documentContainerProjection` once the document's verified head link-set\nmanifest omits the container. While that evidence is unavailable (the head\ncannot be fetched, or the requester no longer reads the document) the pair\nis held here instead: the row stays, the placement is hidden from container\nviews, and the sync lane `held:placements` reads the head again, up to eight\ntimes. A verified head that still links the container clears `hidden`, but\nretains the retry because that head may lag the listing. A later head that\nomits it applies the removal. All hidden placements remain available through\norphan recovery.\n\nIndexes:\n- `(documentId, containerId)` is the primary key: one hold per placement.",
       "columns": [
         {
           "name": "document_id",
@@ -337,7 +337,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Server timestamp carried by the tombstone."
+          "description": "Server timestamp carried by the tombstone. Empty if there is\nnone, and a listing names the document in a container without a link."
         },
         {
           "name": "attempts",

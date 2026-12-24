@@ -5,6 +5,9 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::SqlValue;
+use tearleads_client::repos::document_discovery::{
+    DocumentListingRevalidation, request_document_listing_revalidations,
+};
 use tearleads_client::repos::documents::{
     get_document_projection, list_document_container_links, replace_document_container_links,
     update_document_projection_container,
@@ -18,12 +21,15 @@ use crate::host_bridge::HostStoragePort;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
-use crate::tests_intent_replay_holds::assert_no_placement_intent;
+use crate::tests_intent_replay_holds::{
+    MOVE_DOC_ID, MOVE_F1, MOVE_F2, assert_no_placement_intent, deliver_container_batch,
+};
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
 use crate::tests_mutations::ROOT_ID;
+use crate::tests_placement_cache_reconcile::setup_warm_cache_move_f1_to_f2;
 use crate::tests_query_ops::exec_sql;
 
 const NOTE: &str = "moved-note";
@@ -337,4 +343,37 @@ fn such_an_entry_does_not_pull_back_a_note_that_somebody_else_moved() {
     assert_no_placement_intent(&device.host, DOC_ID);
     assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
     assert_eq!(device.linked_to(), [ARCHIVE]);
+}
+
+/// The answer to each request runs a move again from its start. It must then go by the
+/// head that it has signed for, although a listing has named a newer one meanwhile.
+#[test]
+fn a_listing_does_not_break_off_an_own_move_that_is_on_its_way() {
+    let (host, mut state, home, next) =
+        setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000074");
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (read, ..) = find_http_effect(&step).unwrap();
+    let step = deliver_container_batch(&host, &mut state, read, &next, MOVE_F2);
+    let (link, ..) = find_http_effect(&step).unwrap();
+    let owed = DocumentListingRevalidation {
+        local_id: "doc-pl".to_owned(),
+        document_id: MOVE_DOC_ID.to_owned(),
+        advertised_update_count: 0,
+        advertised_access_epoch: 9,
+        revision: "9:0".to_owned(),
+        requested_at: "2026-04-07T00:00:00.000Z".to_owned(),
+    };
+    let mut storage = HostStoragePort::new(&host);
+    request_document_listing_revalidations(&mut storage, &[owed]).unwrap();
+    let step = deliver_http_json(&host, &mut state, link, 200, &json!({ "ok": true }));
+    let (read, _, url, _) = find_http_effect(&step).unwrap();
+    assert!(
+        url.contains("/containers/writer-projections/query"),
+        "{url}"
+    );
+    let step = deliver_container_batch(&host, &mut state, read, &home, MOVE_F1);
+    let (unlink, _, url, _) = find_http_effect(&step).unwrap();
+    assert!(url.ends_with("/unlink"), "{url}");
+    let _ = deliver_http_json(&host, &mut state, unlink, 200, &json!({ "ok": true }));
+    assert_no_placement_intent(&host, MOVE_DOC_ID);
 }

@@ -2,6 +2,7 @@
 //! using deterministic `derive_stable_document_id`, and what a listing does with them.
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, clear_document_create_targets, find_document_by_server_id,
     get_document, get_document_projection, list_document_create_targets,
@@ -26,6 +27,7 @@ use super::executor_doc_adopt_move::{
 };
 use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_trust::fetch_and_verify_document_projection;
+use super::held_placements::shows_listed_head;
 use super::http::SyncHttpClient;
 use super::listing_reads::owe_first_document_read;
 use super::projections_citations::HeldProjectionCitations;
@@ -278,9 +280,9 @@ fn is_awaited_by_pending_create<S: StoragePort + ?Sized>(
 
 pub(super) struct ListedDocument {
     pub(super) record: Box<DocumentRecord>,
-    /// The listing is not older than the record, so its folders count.
+    /// The listing is not older than the record, so it waits for a queued move.
     pub(super) is_current: bool,
-    /// The listing shows another access state than the record held before it.
+    /// The listing names another head than the one that the record shows.
     pub(super) state_changed: bool,
 }
 
@@ -302,10 +304,12 @@ pub(super) enum ResolvedDiscoveredDoc {
     Ignore,
 }
 
-/// Resolves the upserted `DocumentRecord` and whether to refresh links for a
-/// discovered document summary on `container_id`, leaving one that matches a
-/// local-only document (by `recovery_document_id` or
+/// Resolves the row for a document summary on `container_id`, leaving one that
+/// matches a local-only document (by `recovery_document_id` or
 /// `derive_stable_document_id(local_id)`) to the retry of its create.
+///
+/// The summary is unsigned, so a known document keeps its epoch, head and access
+/// level until its signed head is read.
 pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
@@ -315,17 +319,8 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<ResolvedDiscoveredDoc, RepoError> {
     if let Some(mut doc) = find_document_by_server_id(tx, app_kind, &item.id)? {
-        let state_changed = doc
-            .access_state_hash
-            .as_ref()
-            .is_some_and(|held| *held != item.current_access_state_hash);
+        let state_changed = !shows_listed_head(tx, &doc, item)?;
         let is_current = item.current_access_epoch >= doc.access_epoch;
-        if is_current {
-            doc.access_epoch = item.current_access_epoch;
-            doc.access_state_hash = Some(item.current_access_state_hash.clone());
-            doc.effective_access_level
-                .clone_from(&item.effective_access_level);
-        }
         now_iso.clone_into(&mut doc.updated_at);
         return Ok(ResolvedDiscoveredDoc::Upsert(ListedDocument {
             record: Box::new(doc),
@@ -339,11 +334,13 @@ pub(super) fn resolve_discovered_doc_record<S: StoragePort + ?Sized>(
     if get_document(tx, app_kind, &item.id)?.is_some() {
         return Ok(ResolvedDiscoveredDoc::Ignore);
     }
+    let folder = get_container(tx, container_id)?;
+    let level = folder.map_or_else(|| "read".to_owned(), |row| row.effective_access_level);
     Ok(ResolvedDiscoveredDoc::Upsert(ListedDocument::first(
         Box::new(build_discovered_document_record(
             app_kind,
-            item.id.clone(),
             item,
+            level,
             new_row_salt,
             now_iso,
         )),

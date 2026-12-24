@@ -20,6 +20,8 @@ use crate::tests_live_sync_fixtures::build_doc_projection_for_container;
 mod confirm;
 #[path = "tests_text_places_edges.rs"]
 mod edges;
+#[path = "tests_text_places_hidden.rs"]
+mod hidden;
 
 const SHARED_ID: &str = "20000000-0000-4000-8000-0000000000bb";
 const PLANS_ID: &str = "20000000-0000-4000-8000-0000000000dd";

@@ -18,6 +18,7 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, PLACEMENT_RECONCILED_HOLD_KIND,
 };
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -34,6 +35,7 @@ use crate::sync::executor_doc_adopt_tests::{
     setup_adopted_move, setup_adopted_move_with_links, setup_unsent_moved_doc,
     sorted_intent_targets,
 };
+use crate::sync::listed_epoch_tests::read_listed_head;
 use crate::sync::listing_reads::owe_first_document_read;
 use crate::test_support::TestRng;
 
@@ -85,6 +87,14 @@ fn unreconciled_parked_move_keeps_targets_across_source_tombstone_and_cancels_cl
             &mut outcome,
         )
         .unwrap()
+    );
+    // The note stays where the user put it, and owes a read that settles the move. One
+    // that is on its way already may do so without an answer to the tombstone.
+    assert_eq!(outcome.discovered_document_ids, ["doc-tomb-park"]);
+    assert_eq!(outcome.unplaced_document_ids, ["doc-tomb-park"]);
+    assert_eq!(
+        list_shown_document_container_links(&mut conn, "doc-tomb-park").unwrap(),
+        ["archive"]
     );
     assert_eq!(
         sorted_intent_targets(&mut conn, "intent-tomb-park"),
@@ -143,7 +153,7 @@ fn assert_waits_for_a_read(conn: &mut impl StoragePort, document_id: &str) {
 fn reconciled_parked_move_dismiss_preserves_peer_head_without_relinking_source() {
     let mut conn = setup_adopted_move("local-peer-head", "doc-peer-head", "intent-peer-head");
     park_move_as_denied(&mut conn, "doc-peer-head");
-    apply_single_listed_doc(&mut conn, "other", "doc-peer-head", &["other"]);
+    read_listed_head(&mut conn, "other", "doc-peer-head", &["other"]);
     conn.exec(&SqlQuery {
         sql: r#"UPDATE "documents" SET effective_access_level = 'read' WHERE local_id = 'local-peer-head'"#
             .to_owned(),
@@ -190,7 +200,7 @@ fn reconciled_parked_move_recomputes_access_from_head_not_source_or_target() {
     set_container_access(&mut conn, "archive", "admin");
     set_container_access(&mut conn, "other", "read");
     park_move_as_denied(&mut conn, "doc-acc-1");
-    apply_single_listed_doc(&mut conn, "other", "doc-acc-1", &["other"]);
+    read_listed_head(&mut conn, "other", "doc-acc-1", &["other"]);
     let intent = get_local_intent(&mut conn, LocalIntentLane::DocumentPlacement, "doc-acc-1")
         .unwrap()
         .unwrap();
@@ -213,7 +223,7 @@ fn reconciled_parked_move_recomputes_access_from_head_not_source_or_target() {
     set_container_access(&mut conn2, "drafts", "read");
     set_container_access(&mut conn2, "archive", "admin");
     park_move_as_denied(&mut conn2, "doc-acc-2");
-    apply_single_listed_doc(&mut conn2, "archive", "doc-acc-2", &["drafts", "archive"]);
+    read_listed_head(&mut conn2, "archive", "doc-acc-2", &["drafts", "archive"]);
     let _ =
         recompute_documents_effective_access_for_server_ids(&mut conn2, &["doc-acc-2"]).unwrap();
     assert_eq!(
@@ -259,7 +269,7 @@ fn pure_cancel_inverts_link_only_keep_unlink_and_post_reconciled_link_without_st
     // 3. A new link created after a reconciled refusal must NOT inherit the old source_container_id.
     let mut conn3 = setup_adopted_move("local-new-link", "doc-new-link", "intent-old");
     park_move_as_denied(&mut conn3, "doc-new-link");
-    apply_single_listed_doc(&mut conn3, "other", "doc-new-link", &["other"]);
+    read_listed_head(&mut conn3, "other", "doc-new-link", &["other"]);
     let mut rng = TestRng(12);
     let linked = relink_document(
         &mut conn3,
@@ -359,7 +369,7 @@ fn pure_cancel_validates_missing_container_and_purge_checkpoint_except_when_reco
     // 3. Reconciled parked move dismissal STILL succeeds even after old source folder is deleted.
     let mut conn3 = setup_adopted_move("local-rec-del", "doc-rec-del", "intent-rd");
     park_move_as_denied(&mut conn3, "doc-rec-del");
-    apply_single_listed_doc(&mut conn3, "other", "doc-rec-del", &["other"]);
+    read_listed_head(&mut conn3, "other", "doc-rec-del", &["other"]);
     let _ = conn3
         .exec(&SqlQuery {
             sql: r#"DELETE FROM "containers" WHERE id = 'drafts'"#.to_owned(),

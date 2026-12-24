@@ -5,8 +5,74 @@ use tearleads_client::ports::StringSet;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::quarantine_containers_discovery_preserving;
 use tearleads_client::repos::intent_ops::discard_blocked_local_container_create;
+use tearleads_client::repos::tombstone_holds::{
+    ContainerDocumentTombstoneHold, save_tombstone_hold,
+};
+use tearleads_client::repos::typed_places::choose_shown_folders;
 
 use super::*;
+
+/// The note `note-h` with the server's id `doc-h`, linked under the id `linked_by` to the
+/// folder `private` and to `shared`, where a listing hides it if `hidden`.
+fn note_in_shared(linked_by: &str, hidden: bool) -> NativeSqliteConnection {
+    let mut conn = open_with_folders(&[("private", None), ("shared", None)]);
+    insert_doc_in(&mut conn, "note-h", &[]);
+    let of_server = "UPDATE documents SET document_id='doc-h' WHERE local_id='note-h'";
+    let _ = conn
+        .exec(&SqlQuery {
+            sql: of_server.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    replace_document_container_links(&mut conn, linked_by, &["private", "shared"], NOW).unwrap();
+    let hold = ContainerDocumentTombstoneHold {
+        document_id: "doc-h".to_owned(),
+        container_id: "shared".to_owned(),
+        tombstoned_at: NOW.to_owned(),
+        attempts: 0,
+        hidden,
+        updated_at: NOW.to_owned(),
+    };
+    save_tombstone_hold(&mut conn, &hold).unwrap();
+    conn
+}
+
+/// Whether text in `note-h` has to wait before Eve can read it in `shared`.
+fn waits_for_eve(conn: &mut NativeSqliteConnection) -> bool {
+    let signed = signed_entry("shared", "shared//", &["user:alice", "user:eve"]);
+    waits_for_place(conn, DOCS, "note-h", &signed, "alice").unwrap()
+}
+
+/// Neither what is typed nor what is dismissed there says that the user agrees with the
+/// people of a folder that does not show the note.
+#[test]
+fn a_folder_that_hides_a_note_is_no_place_that_the_user_saw() {
+    type Record = fn(&mut NativeSqliteConnection);
+    let records: [Record; 2] = [
+        |conn| keep_typed_places(conn, DOCS, "note-h").unwrap(),
+        |conn| choose_shown_folders(conn, "note-h").unwrap(),
+    ];
+    for linked_by in ["doc-h", "note-h"] {
+        for record in records {
+            for hidden in [true, false] {
+                let mut conn = note_in_shared(linked_by, hidden);
+                record(&mut conn);
+                assert_eq!(waits_for_eve(&mut conn), hidden, "{linked_by}");
+            }
+        }
+    }
+}
+
+/// The user has typed for the private folder alone, and now puts the note into the other.
+#[test]
+fn a_note_that_is_put_into_a_folder_that_hides_it_may_go_there() {
+    let mut conn = note_in_shared("doc-h", true);
+    keep_typed_places(&mut conn, DOCS, "note-h").unwrap();
+    choose_folders(&mut conn, "note-h", &["private"]).unwrap();
+    assert!(waits_for_eve(&mut conn));
+    choose_folders(&mut conn, "note-h", &["private", "shared"]).unwrap();
+    assert!(!waits_for_eve(&mut conn));
+}
 
 #[test]
 fn unsigned_discovery_quarantine_preserves_signed_places_for_remaining_children() {

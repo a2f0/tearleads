@@ -41,7 +41,7 @@ afterwards. **Read** means it comes from the code alone.
 
 | # | Lost | Evidence | Owner |
 | --- | --- | --- | --- |
-| 1 | Checking folder listings against the signed head | Run | B12, design approved; Team A for the purge, in `fix/purge-placement-check` |
+| 1 | Checking folder listings against the signed head | Run | Fixed by B12; Team A for the purge, in `fix/purge-placement-check` |
 | 2 | Key rotation after a device removal | Run, see the sign-in audit | Fixed by B7b, [#4134](https://github.com/a2f0/tearleads/pull/4134) for the personal organization; shared ones by a daily look |
 | 3 | Changing a group after its folder was deleted | Run | Fixed by Team A, `fix/deleted-folders-on-folder-keys` |
 | 4 | Remembering a listed edit, or a folder's name, across a restart | Run, folder names read | Fixed by B15, [#4129](https://github.com/a2f0/tearleads/pull/4129) |
@@ -82,13 +82,10 @@ The server's list of a folder's documents is not signed. Before, the client
 treated it as a hint: it fetched the document's signed head before it took a
 document out of a folder, and held back a removal it could not prove.
 
-Now the engine applies the list as it is. `apply_document_lane_tombstones`
-([`containers_docs.rs:199`](../../../packages/core/crates/tearleads-engine/src/sync/containers_docs.rs))
-unlinks every document the page says was removed, and
-`reconcile_discovered_item_links` (`:240`) replaces a document's folders with
-the ones the page names. The functions that hold back a removal were ported
-([`container_reconcile.rs:103`](../../../packages/core/crates/tearleads-client/src/repos/container_reconcile.rs)),
-but only tests call them.
+After the cutover the engine applied the list as it was. One function unlinked
+every document the page said was removed, and another replaced a document's
+folders with the ones the page named. The functions that hold back a removal had
+been ported, but only tests called them.
 
 In the run, one altered page made a document vanish from its folder, or show up
 in a shared one. The device recorded no security incident. Honest listings and
@@ -117,12 +114,13 @@ What a dishonest server gains:
   was sent. The note moved to Recovery, the edit stayed queued, and it was sent
   as soon as uploads worked, also after a restart.
 
-[Document links](../client-sdk/document-links.md) and
-[orphan recovery](../../sync/orphan-and-container-recovery.md) still promise the
-old check.
-
-**Fix:** treat a removal or a changed folder list as a request to read the
-document's signed head, and change the links only from that.
+**Fixed:** a removal or a changed folder list is a request to read the document's
+signed head, and only that changes the links and the access level
+([document links](../client-sdk/document-links.md#what-a-folder-listing-can-change),
+[`held_placements.rs`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements.rs)).
+A false removal can still hide a document in a folder until its head is read, and
+put it in Recovery if no other folder shows it. The access level of the folder
+itself still comes from an unsigned listing (row 15).
 
 ### 2. Nothing rotates keys after a device removal
 

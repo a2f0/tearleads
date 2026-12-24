@@ -29,7 +29,8 @@ operation domain.
 
 Clients must preserve the authored request while its outcome is unknown. The
 SDK's principal policy journal does this for compound requests, group creation
-and group deletion, which are all that it sends. See [HTTP acceptance
+and group deletion, which are all that it sends, except for a [key
+rotation](#durable-principal-requests). See [HTTP acceptance
 evidence](../../principals/principal-history-acceptance.md) for the complete
 revocation and recovery scenario.
 

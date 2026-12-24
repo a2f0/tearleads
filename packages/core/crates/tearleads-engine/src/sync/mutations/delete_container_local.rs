@@ -11,6 +11,7 @@ use tearleads_client::repos::documents::delete_document_local_records;
 use tearleads_client::repos::listed_places::list_folders_in_doubt;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::delete_container_search_entry;
+use tearleads_client::repos::tombstone_holds::shown_links_sql;
 use tearleads_client::repos::unused_files::delete_synced_document_records;
 use tearleads_core::canonical::StringSet;
 
@@ -136,6 +137,8 @@ pub fn collect_subtree_containers_leaf_first<S: StoragePort + ?Sized>(
     Ok((root, leaf_first))
 }
 
+/// The documents that this device shows in `scope_container_ids`, which is what the user
+/// can have chosen there. One that a listing hides in all of them is not among them.
 pub(super) fn collect_documents_in_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope_container_ids: &StringSet,
@@ -145,19 +148,15 @@ pub(super) fn collect_documents_in_containers<S: StoragePort + ?Sized>(
     }
     let mut found: tearleads_core::canonical::StringMap<Option<String>> =
         tearleads_core::canonical::StringMap::new();
+    let sql = format!(
+        r#"SELECT d.local_id, d.document_id FROM "document_projection" d
+           WHERE d.container_id = ?1 OR d.document_id IN (
+             SELECT shown.document_id FROM {} shown WHERE shown.container_id = ?1)"#,
+        shown_links_sql()
+    );
     for cid in scope_container_ids {
         let res = storage.exec(&SqlQuery {
-            sql: r#"SELECT DISTINCT d.local_id, d.document_id
-                    FROM "document_projection" d
-                    WHERE d.container_id = ?1
-                       OR (
-                         d.document_id IS NOT NULL
-                         AND EXISTS (
-                           SELECT 1 FROM "document_container_projection" l
-                           WHERE l.document_id = d.document_id AND l.container_id = ?1
-                         )
-                       )"#
-            .to_owned(),
+            sql: sql.clone(),
             bindings: vec![SqlValue::Text(cid.clone())],
         })?;
         for row in &res.rows {
@@ -247,7 +246,11 @@ pub fn ensure_container_locally_empty<S: StoragePort + ?Sized>(
     Ok(container)
 }
 
-/// Names what `container_id` still holds on this device, if anything.
+/// Names what this device still shows in `container_id`, if anything.
+///
+/// A document that a listing hides there does not count. Its head may be out of reach for
+/// ever, and the folder could then never go. The server refuses to delete one that has a
+/// document in it, and if it deletes it all the same, the document stays in Recovery.
 pub(in crate::sync) fn local_container_content<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,

@@ -22,7 +22,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use super::cancelled_moves::try_cancel_document_placement_intent;
 use super::document_relink_intent::{
     DocumentPlacementIntentWrite, ParkedPlacementState, classify_parked_placement_state,
-    clear_parked_document_placement_intent, load_relink_doc_and_links, resolve_relink_primary,
+    clear_parked_document_placement_intent, load_placed_document, resolve_relink_primary,
     write_document_placement_intent, write_relink_projections,
 };
 
@@ -67,8 +67,15 @@ pub struct RelinkDocumentResult {
     pub intent_enqueued: bool,
 }
 
+/// Which folders the document is in after `input`, which are new, and which it leaves.
+///
+/// It is shown in `current`. The user does not see it in the `hidden` ones, so they
+/// matter only to a move that leaves nothing else: a replacement, or one out of
+/// Recovery, after which the user expects it in the target alone. A page that still
+/// shows one of them can name it as well.
 fn resolve_target_sets(
     current: &StringSet,
+    hidden: &StringSet,
     input: &RelinkDocumentInput<'_>,
 ) -> (StringSet, StringSet, StringSet) {
     let mut adds = StringSet::new();
@@ -106,8 +113,16 @@ fn resolve_target_sets(
         }
         set
     };
+    let leaves_all = input.replace_linked_containers
+        || (current.is_empty() && input.target_container_id.is_some());
+    let left_hidden = hidden
+        .iter()
+        .filter(|folder| leaves_all || removes.contains(folder));
     let to_link = StringSet::from_iter(next.difference(current).cloned());
-    let to_unlink = StringSet::from_iter(current.difference(&next).cloned());
+    let mut to_unlink = StringSet::from_iter(current.iter().chain(left_hidden).cloned());
+    for folder in &next {
+        to_unlink.remove(folder);
+    }
     (next, to_link, to_unlink)
 }
 
@@ -391,20 +406,21 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             input.now_iso,
         );
     }
-    let (doc_row, proj, current_links) =
-        load_relink_doc_and_links(storage, input.local_id, input.document_id)?;
-    ensure_writable_relink_doc(storage, &doc_row)?;
-    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
+    let placed = load_placed_document(storage, input.local_id, input.document_id)?;
+    let doc_row = &placed.row;
+    ensure_writable_relink_doc(storage, doc_row)?;
+    let existing_primary = placed.primary();
 
-    let (next_links, to_link, to_unlink) = resolve_target_sets(&current_links, input);
+    let (next_links, to_link, to_unlink) =
+        resolve_target_sets(&placed.shown, &placed.hidden, input);
     validate_next_links(doc_row.document_id.is_some(), &next_links)?;
 
     let (expected_org, target_records) = validate_relink_targets(
         storage,
-        &current_links,
+        &placed.shown,
         &next_links,
         &to_link,
-        proj.as_ref().and_then(|p| p.organization_id.clone()),
+        placed.organization_id().map(str::to_owned),
         doc_row.document_id.is_some(),
     )?;
     let primary_container_id =
@@ -420,8 +436,8 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
             None => false,
         };
         return Ok(RelinkDocumentResult {
-            local_id: doc_row.local_id,
-            document_id: doc_row.document_id,
+            local_id: placed.row.local_id,
+            document_id: placed.row.document_id,
             primary_container_id,
             linked_container_ids: next_links.into_iter().collect(),
             changed: cleared_parked,
@@ -430,22 +446,23 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     }
 
     let next_intent_id = random_uuid_v4(rng)?;
-    let next_links_vec: Vec<String> = next_links.iter().cloned().collect();
-    let next_link_refs: Vec<&str> = next_links_vec.iter().map(String::as_str).collect();
+    let stays_hidden = placed.hidden.difference(&to_unlink);
+    let all_links = StringSet::from_iter(next_links.iter().chain(stays_hidden).cloned());
     let intent_enqueued = run_in_savepoint(storage, "relink_document", |tx| {
-        write_relink_projections(
+        let _ = write_relink_projections(
             tx,
             &doc_row.local_id,
             doc_row.document_id.as_deref(),
             &primary_container_id,
             expected_org.as_deref(),
-            &next_link_refs,
+            &all_links,
+            &next_links,
             input.now_iso,
         )?;
         let Some(ref server_doc_id) = doc_row.document_id else {
             clear_foreign_create_failure_on_move(
                 tx,
-                &doc_row,
+                doc_row,
                 links_changed || primary_changed,
                 input.now_iso,
             )?;
@@ -473,10 +490,10 @@ pub fn relink_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     })?;
 
     Ok(RelinkDocumentResult {
-        local_id: doc_row.local_id,
-        document_id: doc_row.document_id,
+        local_id: placed.row.local_id,
+        document_id: placed.row.document_id,
         primary_container_id,
-        linked_container_ids: next_links_vec,
+        linked_container_ids: next_links.into_iter().collect(),
         changed: true,
         intent_enqueued,
     })

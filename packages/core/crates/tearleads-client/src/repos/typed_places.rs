@@ -15,7 +15,10 @@ use super::{RepoError, exec_sql, opt_text_bind, run_in_savepoint};
 
 const DOCUMENTS: &str = "documents";
 
-const SHOWN_FOLDERS: &str = "SELECT k,l,l FROM w WHERE k='container-metadata' UNION SELECT w.k,w.l,p.container_id FROM w JOIN document_projection p ON p.local_id=w.l WHERE w.k<>'container-metadata' UNION SELECT w.k,w.l,x.container_id FROM w JOIN documents d ON d.app_kind=w.k AND d.local_id=w.l JOIN document_container_projection x ON x.document_id IN (d.local_id,d.document_id) WHERE w.k<>'container-metadata'";
+/// The folders that show a document to the user, who agrees with no other one. The first
+/// folder is never one that hides it. A link row can be stored under either id of the
+/// document, and a hold only under the one of the server.
+const SHOWN_FOLDERS: &str = "SELECT k,l,l FROM w WHERE k='container-metadata' UNION SELECT w.k,w.l,p.container_id FROM w JOIN document_projection p ON p.local_id=w.l WHERE w.k<>'container-metadata' UNION SELECT w.k,w.l,x.container_id FROM w JOIN documents d ON d.app_kind=w.k AND d.local_id=w.l JOIN document_container_projection x ON x.document_id IN (d.local_id,d.document_id) WHERE w.k<>'container-metadata' AND NOT EXISTS(SELECT 1 FROM container_document_tombstone_holds h WHERE h.document_id=d.document_id AND h.container_id=x.container_id AND h.hidden=1 AND h.tombstoned_at<>'')";
 
 const SHOWN_PLACES_CTE: &str = "par(id,pid,m) AS (SELECT id,parent_id,0 FROM containers WHERE instr(id,'/')=0 AND (parent_id IS NULL OR instr(parent_id,'/')=0) UNION ALL SELECT id,parent_id,1 FROM container_signed_places WHERE instr(id,'/')=0 AND (parent_id IS NULL OR instr(parent_id,'/')=0)),a(k,l,o,i,p,d,m) AS (SELECT k,l,i,i,i||'/',1,0 FROM own WHERE i<>'' AND instr(i,'/')=0 UNION ALL SELECT a.k,a.l,a.o,n.pid,a.p||coalesce(n.pid,'')||'/',a.d+1,n.m FROM a JOIN par n ON n.id=a.i WHERE a.d<101 AND (n.pid IS NULL OR instr('/'||a.p,'/'||n.pid||'/')=0) AND (a.m=n.m OR (a.m=0 AND n.m=1 AND NOT EXISTS(SELECT 1 FROM containers c WHERE c.id=a.i)))) SELECT ";
 

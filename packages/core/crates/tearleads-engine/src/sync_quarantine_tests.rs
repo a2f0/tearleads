@@ -325,7 +325,7 @@ fn document_lane_never_resurrects_terminally_purged_document() {
     )
     .unwrap();
     assert_eq!(live_out.discovered_document_ids, vec!["doc-alive"]);
-    assert_eq!(live_out.unlinked_document_ids, Vec::<String>::new());
+    assert_eq!(live_out.unplaced_document_ids, Vec::<String>::new());
     assert!(
         find_document_by_server_id(&mut db, "notes", "doc-purged")
             .unwrap()

@@ -242,14 +242,13 @@ Before listings covered documents, every opened document probed once per
 session: the first restart cost 23 requests with two notes and 35 with eight.
 The Rust engine has no such probe.
 
-The old document reload probe (retired under `#3840`; its results remain in
+The document reload probe (retired under `#3840`; its results remain in
 [`packages/performance/results/`](../../packages/performance/results/README.md))
 repeated the restart up to a thousand notes to show which terms grew with an
 account's folders or notes.
 
 Each canary also rejects data mutations and non-200 responses, checks for
 delayed follow-up traffic before other UI actions, and tears down the pane.
-These are baselines, not claimed optimizations or outage/retry limits.
 
 ## Checks for stale keys
 
@@ -290,6 +289,11 @@ request](../principals/organization-memberships.md#asking-to-leave) costs nothin
 more. An open one costs its check, once per Members head: the reads of the
 verified Members history, the member's identity if this device has not pinned it,
 and one `GET /auth/device-states/:userId` if a device signed the request.
+
+## Notes that leave a folder
+
+[One head query](request-budgets/notes-that-leave-a-folder.md) serves up to 32
+notes.
 
 ## Design decisions
 

@@ -136,8 +136,8 @@ impl WasmSyncRuntime {
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.start_document_lane(host, now_ms, admitted, container_id, effects)
             }
-            SyncLaneKind::ContainerRestorations => {
-                self.start_container_restorations(host, now_ms, admitted, effects)
+            SyncLaneKind::ContainerRestorations | SyncLaneKind::HeldPlacements => {
+                self.start_signed_read(host, now_ms, admitted, effects)
             }
             SyncLaneKind::LocalIntents => {
                 self.start_local_intents_lane(host, now_ms, admitted, effects)

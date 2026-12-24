@@ -221,3 +221,7 @@ pub(super) fn settle_listed_document_read<S: StoragePort + ?Sized>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "listing_reads_tests.rs"]
+mod tests;

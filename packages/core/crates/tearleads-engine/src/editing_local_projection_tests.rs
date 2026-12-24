@@ -1,11 +1,14 @@
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, upsert_document,
-    upsert_document_projection,
+    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, get_document_projection,
+    replace_document_container_links, upsert_document, upsert_document_projection,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, list_queued_history_updates, save_history_checkpoint_cas,
+};
+use tearleads_client::repos::tombstone_holds::{
+    ContainerDocumentTombstoneHold, save_tombstone_hold,
 };
 use tearleads_core::canonical::StringSet;
 
@@ -264,6 +267,38 @@ fn verify_growth_and_primary_doc(
     Ok(())
 }
 
+/// A note in `c-dormant`. A listing has hidden it in the next folder that it is linked to.
+fn add_note_of_lost_folder(
+    conn: &mut tearleads_sqlite::NativeSqliteConnection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let at = "2026-04-01T00:00:00Z";
+    let links = ["c-dormant", "c-hidden", "c-live"];
+    replace_document_container_links(conn, "srv-note", &links, at)?;
+    save_tombstone_hold(
+        conn,
+        &ContainerDocumentTombstoneHold {
+            document_id: "srv-note".to_owned(),
+            container_id: "c-hidden".to_owned(),
+            tombstoned_at: at.to_owned(),
+            attempts: 0,
+            hidden: true,
+            updated_at: at.to_owned(),
+        },
+    )?;
+    let note = DocumentProjectionRecord {
+        local_id: "doc-note".to_owned(),
+        document_id: Some("srv-note".to_owned()),
+        container_id: Some("c-dormant".to_owned()),
+        organization_id: Some("org-1".to_owned()),
+        document_kind: "note".to_owned(),
+        icon: None,
+        title: "Note".to_owned(),
+        updated_at: at.to_owned(),
+    };
+    upsert_document_projection(conn, &note, "", None)?;
+    Ok(())
+}
+
 #[test]
 fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -319,6 +354,7 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
         },
         None,
     )?;
+    add_note_of_lost_folder(&mut conn)?;
     let folders = list_recovery_folders(&mut conn, Some("org-1"), None)?;
     assert_eq!(folders.len(), 1);
     let f = folders.first().ok_or("missing recovery folder")?;
@@ -343,6 +379,8 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
         list_recovery_folders(&mut conn, Some("org-1"), None)?,
         Vec::new()
     );
+    let folder = get_document_projection(&mut conn, "doc-note")?.and_then(|note| note.container_id);
+    assert_eq!(folder.as_deref(), Some("c-live"));
     Ok(())
 }
 

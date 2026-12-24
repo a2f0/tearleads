@@ -5,25 +5,16 @@ use tearleads_core::canonical::StringMap;
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::containers::get_container_tombstone;
-use tearleads_client::repos::documents::{
-    find_document_by_server_id, get_document_projection, list_document_container_links,
-    replace_document_container_links, unlink_document_container,
-    update_document_projection_container, upsert_document,
-};
+use tearleads_client::repos::documents::upsert_document;
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, is_full_rescan_revalidation,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
-
-use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for_doc;
 
 use super::SyncError;
 use super::containers::ContainerLanePageStep;
-use super::containers_types::{
-    DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, iso_timestamp_is_strictly_newer,
-};
+use super::containers_types::{DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES};
 use super::containers_wire::{
     ContainerDocumentLaneRequest, ContainerDocumentLaneResult, ContainerDocumentSummaryWire,
     ContainerDocumentTombstoneWire, DEFAULT_CONTAINER_READ_LANE_LIMIT,
@@ -32,9 +23,9 @@ use super::containers_wire::{
 use super::document_write::random_uuid_v4;
 use super::executor_doc_adopt::{ResolvedDiscoveredDoc, resolve_discovered_doc_record};
 use super::executor_doc_adopt_move::{
-    finish_document_lane_page_state, has_cancelled_placement_intent,
-    has_replayable_placement_intent,
+    finish_document_lane_page_state, has_replayable_placement_intent,
 };
+use super::held_placements::{hold_listed_tombstones, show_listed_placement};
 use super::http::SyncHttpClient;
 use super::listing_reads::owe_listed_document_read;
 
@@ -206,79 +197,6 @@ fn validate_document_lane_entries(
     Ok(())
 }
 
-fn apply_document_lane_tombstones<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    app_kind: &str,
-    tombstones: &[ContainerDocumentTombstoneWire],
-    item_updated_at_by_id: &StringMap<&str>,
-    now_iso: &str,
-) -> Result<(Vec<String>, bool), RepoError> {
-    let mut unlinked = Vec::new();
-    let mut skipped_for_placement = false;
-    // Commit-ordered unlink tombstones on the requested lane keep live items
-    // on earlier or equal normalized UTC instants (`documentDiscoveryInputs.ts`).
-    for tomb in tombstones {
-        if item_updated_at_by_id
-            .get(tomb.document_id.as_str())
-            .is_some_and(|&item_ts| !iso_timestamp_is_strictly_newer(&tomb.updated_at, item_ts))
-        {
-            continue;
-        }
-        if has_replayable_placement_intent(tx, &tomb.document_id)? {
-            skipped_for_placement = true;
-            continue;
-        }
-        if has_cancelled_placement_intent(tx, &tomb.document_id)? {
-            continue;
-        }
-        if let Some(doc) = find_document_by_server_id(tx, app_kind, &tomb.document_id)? {
-            unlink_document_container(tx, &tomb.document_id, &tomb.container_id)?;
-            let remaining = list_document_container_links(tx, &tomb.document_id)?;
-            let next_primary = remaining.first().map(String::as_str);
-            if let Some(proj) = get_document_projection(tx, &doc.local_id)?
-                && proj.container_id.as_deref() == Some(tomb.container_id.as_str())
-            {
-                update_document_projection_container(tx, &doc.local_id, next_primary, now_iso)?;
-            }
-            unlinked.push(tomb.document_id.clone());
-        }
-    }
-    if !unlinked.is_empty() {
-        let doc_refs: Vec<&str> = unlinked.iter().map(String::as_str).collect();
-        let _ = recompute_documents_effective_access_for_server_ids(tx, &doc_refs)?;
-    }
-    Ok((unlinked, skipped_for_placement))
-}
-
-fn reconcile_discovered_item_links<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    container_id: &str,
-    local_id: &str,
-    item: &ContainerDocumentSummaryWire,
-    now_iso: &str,
-) -> Result<(), RepoError> {
-    if has_cancelled_placement_intent(tx, &item.id)? {
-        return Ok(());
-    }
-    let link_refs: Vec<&str> = item
-        .linked_container_ids
-        .iter()
-        .map(String::as_str)
-        .collect();
-    replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
-    mark_parked_placement_reconciled_for_doc(tx, &item.id, now_iso)?;
-    if let Some(proj) = get_document_projection(tx, local_id)? {
-        let proj_still_linked = proj
-            .container_id
-            .as_deref()
-            .is_some_and(|cid| item.linked_container_ids.iter().any(|l| l == cid));
-        if !proj_still_linked {
-            update_document_projection_container(tx, local_id, Some(container_id), now_iso)?;
-        }
-    }
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
@@ -299,7 +217,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Si
     // it is gone, so a new row never goes on under that number.
     let new_row_salt = random_uuid_v4(rng)?;
     let mut page_discovered = Vec::new();
-    let mut page_unlinked = Vec::new();
+    let mut page_unplaced = Vec::new();
     let mut settled = false;
     let mut skipped_for_placement = outcome.skipped_for_placement;
     let mut wake_local_intents = outcome.wake_local_intents;
@@ -336,35 +254,24 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Si
             };
             let record = &listed.record;
             let _ = upsert_document(tx, record)?;
-            if listed.is_current {
-                if has_replayable_placement_intent(tx, &item.id)? {
-                    skipped_for_placement = true;
-                    if record.local_id != item.id {
-                        wake_local_intents = true;
-                    }
-                } else {
-                    reconcile_discovered_item_links(
-                        tx,
-                        container_id,
-                        &record.local_id,
-                        item,
-                        now_iso,
-                    )?;
+            if listed.is_current && has_replayable_placement_intent(tx, &item.id)? {
+                skipped_for_placement = true;
+                if record.local_id != item.id {
+                    wake_local_intents = true;
                 }
+            }
+            if show_listed_placement(tx, container_id, &listed, item, now_iso)? {
+                page_unplaced.push(item.id.clone());
             }
             if owe_listed_document_read(tx, app_kind, &listed, item, now_iso)? {
                 page_discovered.push(item.id.clone());
             }
         }
-        let (tomb_unlinked, tomb_skipped) = apply_document_lane_tombstones(
-            tx,
-            app_kind,
-            tombstones,
-            &item_updated_at_by_id,
-            now_iso,
-        )?;
-        page_unlinked.extend(tomb_unlinked);
-        skipped_for_placement |= tomb_skipped;
+        let held =
+            hold_listed_tombstones(tx, app_kind, tombstones, &item_updated_at_by_id, now_iso)?;
+        page_discovered.extend(held.owed);
+        page_unplaced.extend(held.held);
+        skipped_for_placement |= held.skipped_for_placement;
         settled = finish_document_lane_page_state(
             tx,
             container_id,
@@ -379,7 +286,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Si
 
     if applied {
         outcome.discovered_document_ids.extend(page_discovered);
-        outcome.unlinked_document_ids.extend(page_unlinked);
+        outcome.unplaced_document_ids.extend(page_unplaced);
         outcome.skipped_for_placement = skipped_for_placement;
         outcome.wake_local_intents = wake_local_intents;
         if settle_revision.is_some() {
@@ -431,7 +338,7 @@ where
 }
 
 /// Crawls one container's document listing lane to exhaustion from its persisted
-/// watermark, upserting discovered document heads, applying unlink tombstones,
+/// watermark, noting which documents owe a read, hiding those with a tombstone,
 /// advancing the lane watermark, and settling `revalidation_revision` via CAS
 /// upon completion (`DiscoveryLaneResumption.tla`: `SettledLaneIsApplied`).
 ///
@@ -456,8 +363,41 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let mut outcome = DocumentLaneCrawlOutcome::default();
+    crawl_document_lane_pages(
+        storage,
+        rng,
+        client,
+        container_id,
+        app_kind,
+        revalidation_revision,
+        now_iso,
+        &mut outcome,
+    )?;
+    Ok(outcome)
+}
+
+/// The same for a caller that needs what the pages before a failure did: the
+/// watermark is past them, so the next crawl does not see them again.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn crawl_document_lane_pages<S, R, H, K>(
+    storage: &mut S,
+    rng: &mut R,
+    client: &mut SyncHttpClient<'_, H, K>,
+    container_id: &str,
+    app_kind: &str,
+    revalidation_revision: Option<&str>,
+    now_iso: &str,
+    outcome: &mut DocumentLaneCrawlOutcome,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     if get_container_tombstone(storage, container_id)?.is_some_and(|t| !t.cleared) {
-        return Ok(DocumentLaneCrawlOutcome::default());
+        return Ok(());
     }
     let lane_key = ContainerSyncLane::Documents(container_id.to_owned());
     let mut watermark = if is_full_rescan_revalidation(revalidation_revision) {
@@ -469,7 +409,6 @@ where
         })
     };
     let lane_id = format!("docs:{container_id}");
-    let mut outcome = DocumentLaneCrawlOutcome::default();
 
     for _ in 0..MAX_LANE_CRAWL_PAGES {
         let step = step_container_document_lane_page(
@@ -482,10 +421,10 @@ where
             watermark.as_ref(),
             revalidation_revision,
             now_iso,
-            &mut outcome,
+            outcome,
         )?;
         if !step.has_more {
-            return Ok(outcome);
+            return Ok(());
         }
         watermark = step.next_watermark;
     }

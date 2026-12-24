@@ -9,7 +9,7 @@
 use std::{fmt, vec};
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::container_restorations::{
     ContainerRestoration, count_container_restoration_try, list_owed_container_restorations,
     settle_container_restoration,
@@ -17,8 +17,7 @@ use tearleads_client::repos::container_restorations::{
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::container_restore_answer::{
-    AskedFolder, Failure, FailureKind, answer_about, is_http_answer_failure,
-    is_local_database_error, subject_of,
+    Asked, Failure, FailureKind, Queried, SharedReads, answer_about, is_local_database_error,
 };
 pub use super::container_restore_answer::{ContainerRestorationOutcome, RestorationResult};
 use super::containers_fence::listed_container;
@@ -35,7 +34,8 @@ use crate::sync::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshSt
 
 /// Folders that one run reads, which is what one projection query may name.
 const MAX_FOLDERS_PER_RUN: usize = 32;
-const FOLDER_QUERY: &str = "/containers/writer-projections/query";
+
+type AskedFolder = Asked<ContainerRestoration>;
 
 enum RestorationPhase {
     Start,
@@ -74,18 +74,12 @@ pub struct ContainerRestorationStep {
     phase: RestorationPhase,
     /// Folders to verify, each with its own part of the answer.
     answered: vec::IntoIter<(AskedFolder, HttpResponse)>,
-    warmed_users: StringSet,
-    /// What the server did not hand out in this run.
-    unread: StringMap<Failure>,
+    reads: SharedReads,
     /// The groups that this run asked for, and whether it holds their current state
     /// now. The server refused the others.
     groups_read: StringMap<bool>,
     /// Folders to ask for once more.
     overtaken: Vec<ContainerRestoration>,
-    /// The executor's trust epoch when the run last returned.
-    left_at: u64,
-    /// Whether another operation has committed something since the query was sent.
-    is_overtaken: bool,
     outcome: ContainerRestorationOutcome,
 }
 
@@ -107,12 +101,9 @@ impl ContainerRestorationStep {
             revalidation_revision,
             phase: RestorationPhase::Start,
             answered: Vec::new().into_iter(),
-            warmed_users: StringSet::new(),
-            unread: StringMap::new(),
+            reads: SharedReads::default(),
             groups_read: StringMap::new(),
             overtaken: Vec::new(),
-            left_at: 0,
-            is_overtaken: false,
             outcome: ContainerRestorationOutcome::default(),
         }
     }
@@ -132,9 +123,9 @@ impl ContainerRestorationStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<ContainerRestorationOutcome>, SyncError> {
-        self.is_overtaken |= deps.exec.trust_commit_epoch() != self.left_at;
+        self.reads.resume(deps.exec.trust_commit_epoch());
         let progress = self.advance(deps, incoming);
-        self.left_at = deps.exec.trust_commit_epoch();
+        self.reads.leave(deps.exec.trust_commit_epoch());
         progress
     }
 
@@ -164,7 +155,10 @@ impl ContainerRestorationStep {
                         return Ok(SyncStepProgress::Done(self.take_outcome()));
                     };
                     let epoch = deps.exec.trust_commit_epoch();
-                    folder.read.rollback.judge_from(epoch, self.is_overtaken);
+                    folder
+                        .read
+                        .rollback
+                        .judge_from(epoch, self.reads.is_overtaken);
                     incoming = Some(Ok(answer));
                     self.phase = RestorationPhase::Verify {
                         folder: Box::new(folder),
@@ -172,14 +166,14 @@ impl ContainerRestorationStep {
                     };
                 }
                 RestorationPhase::Verify { mut folder, asking } => {
-                    match folder.step(deps, incoming.take(), &mut self.warmed_users) {
+                    match folder.step(deps, incoming.take(), &mut self.reads.warmed_users) {
                         Ok(SyncStepProgress::NeedHttp(request))
-                            if request.url.ends_with(FOLDER_QUERY) =>
+                            if Queried::Folders.is_asked_by(&request) =>
                         {
                             self.ask_again(deps, *folder)?;
                         }
                         Ok(SyncStepProgress::NeedHttp(request)) => {
-                            match self.check_request(&request) {
+                            match self.reads.check_request(&request) {
                                 Err(failure) => self.leave_owed(deps, &folder.owed, failure)?,
                                 Ok(subject) => {
                                     self.phase = RestorationPhase::Verify {
@@ -234,35 +228,22 @@ impl ContainerRestorationStep {
         Ok(batch)
     }
 
-    /// The query of a run, and the one for what was overtaken in it. It names no
-    /// held bundles, so each part of the answer is complete.
+    /// The query of a run, and the one for what was overtaken in it.
     fn ask_for_folders<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         batch: Vec<ContainerRestoration>,
         is_repeat: bool,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        if batch.is_empty() {
-            return Ok(None);
-        }
-        let ids = Vec::from_iter(batch.iter().map(|owed| owed.container_id.as_str()));
-        let body = crate::json_obj! { "containerIds": ids };
-        let request =
-            deps.env
-                .build_json_request(HttpMethod::Post, FOLDER_QUERY, Some(&body), true)?;
-        let mut asked = Vec::with_capacity(batch.len());
-        for owed in batch {
-            // What was read before the removal says nothing about the time after it.
-            asked.push(AskedFolder::start(
-                owed,
-                is_repeat,
-                deps,
-                &mut self.warmed_users,
-            )?);
-        }
-        self.is_overtaken = false;
-        self.phase = RestorationPhase::AwaitFolders(asked);
-        Ok(Some(request))
+        let batch = batch.into_iter();
+        let batch = batch
+            .map(|owed| (owed.container_id.clone(), owed))
+            .collect();
+        let query = self.reads.ask(deps, Queried::Folders, batch, is_repeat)?;
+        Ok(query.map(|(request, asked)| {
+            self.phase = RestorationPhase::AwaitFolders(asked);
+            request
+        }))
     }
 
     fn take_answer<P: StepPorts>(
@@ -283,7 +264,7 @@ impl ContainerRestorationStep {
         };
         let mut answered = Vec::new();
         for folder in asked {
-            match answer_about(&answer, &folder.owed.container_id) {
+            match answer_about(&answer, Queried::Folders, &folder.owed.container_id) {
                 Ok(part) => answered.push((folder, part)),
                 Err(SyncError::HttpStatus {
                     status: 403 | 404, ..
@@ -316,17 +297,6 @@ impl ContainerRestorationStep {
         self.leave_owed(deps, &folder.owed, Failure::overtaken())
     }
 
-    /// Returns the subject to record while `request` is in flight, or `Err` with
-    /// the cached failure if this run already failed to read that subject.
-    fn check_request(&mut self, request: &HttpRequest) -> Result<String, Failure> {
-        let subject = subject_of(&request.url);
-        if let Some(failure) = self.unread.get(subject).cloned() {
-            self.warmed_users.clear();
-            return Err(failure);
-        }
-        Ok(subject.to_owned())
-    }
-
     /// Notes that a folder could not be read or verified.
     fn fail<P: StepPorts>(
         &mut self,
@@ -335,25 +305,8 @@ impl ContainerRestorationStep {
         asking: Option<String>,
         err: &SyncError,
     ) -> Result<(), SyncError> {
-        let failure = self.remember(asking, err);
+        let failure = self.reads.remember(asking, err);
         self.leave_owed(deps, owed, failure)
-    }
-
-    /// What `err` means, also for the next folder that needs the same answer.
-    fn remember(&mut self, asking: Option<String>, err: &SyncError) -> Failure {
-        let failure = Failure::of(err);
-        // Only an HTTP/transport failure of the in-flight request applies to the
-        // next folder needing that same subject; later verification errors (such
-        // as `RecipientBehind` after a 200 OK) are about this folder alone.
-        if is_http_answer_failure(err)
-            && let Some(subject) = asking
-        {
-            let _ = self.unread.insert(subject, failure.clone());
-            // A signer whose keys did not arrive is not known, or the next folder
-            // would look as if nobody had signed it.
-            self.warmed_users.clear();
-        }
-        failure
     }
 
     fn leave_owed<P: StepPorts>(
@@ -378,7 +331,7 @@ impl ContainerRestorationStep {
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let failure = match reading.read.step(deps, incoming) {
-            Ok(SyncStepProgress::NeedHttp(request)) => match self.check_request(&request) {
+            Ok(SyncStepProgress::NeedHttp(request)) => match self.reads.check_request(&request) {
                 Err(failure) => Some(failure),
                 Ok(subject) => {
                     self.phase = RestorationPhase::ReadGroup {
@@ -390,7 +343,7 @@ impl ContainerRestorationStep {
             },
             Ok(SyncStepProgress::Done(())) => None,
             Err(err) if is_local_database_error(&err) => return Err(err),
-            Err(err) => Some(self.remember(asking, &err)),
+            Err(err) => Some(self.reads.remember(asking, &err)),
         };
         let is_current = match failure {
             None => true,

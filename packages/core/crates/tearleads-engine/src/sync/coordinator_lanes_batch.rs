@@ -180,6 +180,7 @@ impl SyncLaneScheduler {
                 | SyncLaneKind::ContainerParent { .. }
                 | SyncLaneKind::ContainerDocuments { .. }
                 | SyncLaneKind::ContainerRestorations
+                | SyncLaneKind::HeldPlacements
                 | SyncLaneKind::LocalIntents
                 | SyncLaneKind::AttachmentSync { .. } => continue,
             };

@@ -282,7 +282,8 @@ pub(super) fn has_cancelled_placement_intent<S: StoragePort + ?Sized>(
 
 /// The folder that shows a document once `signed`, the folders of its verified head, are
 /// read. It stays in the folder that shows it while it is in there, or while a move made
-/// on this device is still to be sent.
+/// on this device is still to be sent. If a listing has hidden the document in the one
+/// that this gives, another is stored.
 pub(super) fn folder_shown_after_read<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,

@@ -1,5 +1,5 @@
-//! High-level container/document/purge workflow methods and [`SyncLaneExecutor`]
-//! trait implementation for [`super::executor::DefaultSyncLaneExecutor`].
+//! High-level container/document/purge workflow methods of
+//! [`super::executor::DefaultSyncLaneExecutor`].
 
 use loro::LoroDoc;
 use serde_json::Value;
@@ -8,16 +8,12 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use crate::blobs::BlobStorePort;
 
 use super::SyncError;
-use super::container_restorations::{ContainerRestorationOutcome, ContainerRestorationStep};
-use super::coordinator_types::SyncLaneExecutor;
 use super::document_sync_types::DocumentWriteAuthorizationEvidence;
 use super::executor::{
     CreatedDocumentResult, DefaultSyncLaneExecutor, LocalDocumentPromoteOutcome,
     VerifiedContainerProjection,
 };
-use super::executor_attach::execute_attachment_sync;
 use super::executor_authz::build_current_document_authorization;
-use super::executor_doc::execute_document_sync;
 use super::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
 use super::executor_doc_ops::create_document_in_container;
 use super::executor_doc_promote::promote_local_document_in_container;
@@ -26,7 +22,7 @@ use super::executor_doc_purge::{
 };
 use super::executor_keys::verify_and_unwrap_container_impl;
 use super::executor_trust::fetch_and_verify_document_projection;
-use super::false_deletions::{DeletionCheckOutcome, DoubtfulCheckTarget, run_doubtful_check};
+use super::false_deletions::DeletionCheckOutcome;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::CommittedDocumentPurge;
@@ -209,9 +205,10 @@ impl DefaultSyncLaneExecutor {
     }
 
     /// Reads the document's verified head and, only if it is still where it is
-    /// `expected`, signs and submits `POST /documents/{document_id}/purge` and
-    /// commits the returned terminal purge proof in SQLite. A note that is held for
-    /// somebody else's document is freed from it and kept.
+    /// `expected` and still shown there, signs and submits
+    /// `POST /documents/{document_id}/purge` and commits the returned terminal purge
+    /// proof in SQLite. A note that is held for somebody else's document is freed from
+    /// it and kept.
     ///
     /// # Errors
     /// Returns [`SyncError`] on projection verification, HTTP, signature, or SQLite failure.
@@ -245,6 +242,8 @@ impl DefaultSyncLaneExecutor {
         if is_freed_before_purge(self, storage, rng, client, note, &head, now_iso)? {
             return Ok(DocumentPurgeOutcome::Kept);
         }
+        let shown_now = (client.requests_sent(), local_id, document_id);
+        let expected = expected.of_document_at(storage, shown_now)?;
         submit_and_commit_document_purge(
             self,
             storage,
@@ -254,7 +253,7 @@ impl DefaultSyncLaneExecutor {
             local_id,
             document_id,
             &head,
-            expected,
+            &expected,
             now_iso,
         )
     }
@@ -393,105 +392,5 @@ impl DefaultSyncLaneExecutor {
             |deps, incoming| machine.step(deps, incoming),
         )?;
         Ok(machine.take_completed_downloads())
-    }
-}
-
-impl<S, H, B, C, K, R> SyncLaneExecutor<S, H, B, C, K, R> for DefaultSyncLaneExecutor
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    fn sync_document(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        document_id: &str,
-        now_iso: &str,
-    ) -> Result<(), SyncError> {
-        execute_document_sync(
-            self,
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-            app_kind,
-            local_id,
-            document_id,
-            now_iso,
-        )
-    }
-
-    fn check_doubtful_deletions(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        target: DoubtfulCheckTarget<'_>,
-    ) -> Result<(), SyncError> {
-        run_doubtful_check(self, storage, client, crypto, rng, held_citations, target)
-    }
-
-    fn restore_containers(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        step: &mut ContainerRestorationStep,
-        now_iso: &str,
-    ) -> Result<ContainerRestorationOutcome, SyncError> {
-        run_step_machine_blocking(
-            self,
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-            now_iso,
-            |deps, incoming| step.step(deps, incoming),
-        )
-    }
-
-    fn invalidate_projection_caches(&mut self) {
-        self.clear_prefetched_doc_caches();
-    }
-
-    fn sync_attachments(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        blob_store: &mut B,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        local_id: &str,
-        document_id: &str,
-        now_iso: &str,
-    ) -> Result<(), SyncError> {
-        execute_attachment_sync(
-            self,
-            storage,
-            client,
-            blob_store,
-            crypto,
-            rng,
-            held_citations,
-            local_id,
-            document_id,
-            now_iso,
-        )
     }
 }

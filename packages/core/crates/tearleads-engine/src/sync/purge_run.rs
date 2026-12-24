@@ -9,6 +9,7 @@ use tearleads_client::repos::documents::{
     DocumentProjectionRecord, get_document_projection, list_document_container_links,
 };
 use tearleads_client::repos::listed_places::list_folders_in_doubt;
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
@@ -43,9 +44,10 @@ pub(super) struct ShownDocument {
     pub(super) document_id: Option<String>,
     /// Where it is, or the folder that decides for that one if it was never sent.
     pub(super) folder: Option<String>,
-    /// It is in none of the folders that are left to delete from.
+    /// None of the folders that are left to delete from shows it.
     pub(super) is_taken_out: bool,
-    /// It is in a folder outside the selection, perhaps besides one inside.
+    /// It is in a folder outside the selection, perhaps besides one inside. One that a
+    /// listing hides it in counts as well: in doubt, nothing is purged.
     pub(super) is_elsewhere: bool,
     pub(super) has_several_links: bool,
 }
@@ -201,12 +203,15 @@ impl ShownDocument {
         expected: Arc<ExpectedPurgePlacement>,
     ) -> Result<Self, SyncError> {
         let document_id = row.document_id.filter(|id| !id.is_empty());
-        let links = match &document_id {
-            Some(id) => list_document_container_links(storage, id)?,
-            None => Vec::new(),
+        let (links, shown) = match &document_id {
+            Some(id) => (
+                list_document_container_links(storage, id)?,
+                list_shown_document_container_links(storage, id)?,
+            ),
+            None => (Vec::new(), Vec::new()),
         };
         let is_inside = |folder: &String| expected.folders().contains(folder);
-        let is_taken_out = !row.container_id.iter().chain(&links).any(is_inside);
+        let is_taken_out = !row.container_id.iter().chain(&shown).any(is_inside);
         let folder = match row.container_id {
             Some(folder) if document_id.is_none() => {
                 Some(expected.nearest_sent_folder(storage, folder)?)

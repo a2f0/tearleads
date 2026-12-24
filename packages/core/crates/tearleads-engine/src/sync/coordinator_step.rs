@@ -180,6 +180,7 @@ impl SyncEngine {
             SyncLaneKind::ContainerParent { .. }
             | SyncLaneKind::ContainerDocuments { .. }
             | SyncLaneKind::ContainerRestorations
+            | SyncLaneKind::HeldPlacements
             | SyncLaneKind::LocalIntents
             | SyncLaneKind::MetadataDocumentSync { .. } => true,
         });

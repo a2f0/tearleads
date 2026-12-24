@@ -28,6 +28,7 @@ use tearleads_client::repos::refuted_container_roles::{
     save_refuted_container_role,
 };
 use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sync_watermark};
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
@@ -35,7 +36,7 @@ use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
 use crate::editing::document_relink_intent::{
-    fallback_primary_container, invert_placement_intent_links, load_relink_doc_and_links,
+    fallback_primary_container, invert_placement_intent_links, load_placed_document,
     mark_parked_placement_reconciled, request_revalidation_for_unreconciled_parked_move,
     write_relink_projections,
 };
@@ -242,13 +243,14 @@ fn withdraw_move<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), RepoError> {
     let parked = park_refuted_intent(tx, LocalIntentLane::DocumentPlacement, intent, now_iso)?;
-    let (document, projection, links) =
-        match load_relink_doc_and_links(tx, intent.local_id.as_deref(), Some(&intent.subject_id)) {
-            Ok(loaded) => loaded,
-            Err(EditingError::DocumentNotFound(_)) => return Ok(()),
-            Err(EditingError::Repo(err)) => return Err(err),
-            Err(other) => return Err(RepoError::InvalidInput(other.to_string())),
-        };
+    let subject = Some(intent.subject_id.as_str());
+    let placed = match load_placed_document(tx, intent.local_id.as_deref(), subject) {
+        Ok(placed) => placed,
+        Err(EditingError::DocumentNotFound(_)) => return Ok(()),
+        Err(EditingError::Repo(err)) => return Err(err),
+        Err(other) => return Err(RepoError::InvalidInput(other.to_string())),
+    };
+    let links = placed.links();
     let has_keep_for_refuted = list_intent_link_targets(tx, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default()
@@ -264,19 +266,15 @@ fn withdraw_move<S: StoragePort + ?Sized>(
     if !can_go_back {
         return request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso);
     }
-    let primary = projection
-        .as_ref()
-        .and_then(|row| row.container_id.as_deref());
-    let next_links: Vec<&str> = restored.iter().map(String::as_str).collect();
-    write_relink_projections(
+    let source = intent.source_container_id.as_deref();
+    let _ = write_relink_projections(
         tx,
-        &document.local_id,
-        Some(&intent.subject_id),
-        &fallback_primary_container(intent.source_container_id.as_deref(), primary, &restored),
-        projection
-            .as_ref()
-            .and_then(|row| row.organization_id.as_deref()),
-        &next_links,
+        &placed.row.local_id,
+        subject,
+        &fallback_primary_container(source, placed.primary(), &restored),
+        placed.organization_id(),
+        &restored,
+        &StringSet::new(),
         now_iso,
     )?;
     mark_parked_placement_reconciled(tx, &intent.id, now_iso)?;
