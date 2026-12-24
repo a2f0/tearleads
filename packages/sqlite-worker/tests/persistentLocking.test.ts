@@ -248,12 +248,13 @@ test("a commit keeps the journal file instead of creating and deleting it", asyn
       truncate: 0,
       write: 7,
     });
-    // Per statement SQLite also re-reads the first page, and the pool names a
-    // slot for the journal, closes it, and clears the slot again.
+    // Per statement SQLite also re-reads the first page, twice since
+    // SQLite3MC 2.8.0, and the pool names a slot for the journal, closes it,
+    // and clears the slot again.
     expect(perStatementCalls).toEqual({
       flush: 6,
       getSize: 1,
-      read: 3,
+      read: 4,
       truncate: 1,
       write: 14,
     });

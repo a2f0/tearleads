@@ -2297,9 +2297,9 @@ dependencies = [
 
 [[package]]
 name = "sqlite3mc-src"
-version = "207.1.0+sqlite3mc-2.7.1-sqlite-3.54.1"
+version = "208.0.0+sqlite3mc-2.8.0-sqlite-3.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cd0a167580dee96e15ecb53f14ee555fa29ecb391042e7e3fca86af43d6ceaa"
+checksum = "f66b8c77e5e072e11de15aabd96ca0569f57dd0f405cb12a63460f7e695d503d"
 
 [[package]]
 name = "stable_deref_trait"

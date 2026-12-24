@@ -1,4 +1,6 @@
-# Encrypted database compatibility fixture
+# Encrypted database compatibility fixtures
+
+## SQLite3MC 2.5.1
 
 [`cipher251.json`](cipher251.json) is a base64 OPFS snapshot produced by the
 official
@@ -32,7 +34,22 @@ persisted bytes through the current
 production loader, rejects a wrong key, reads the original row, updates it, and
 reopens it without resetting storage. Integrity checks run before and after.
 
-Keep these bytes when upgrading the runtime. Regenerating the fixture with a
+## SQLite3MC 2.6.1
+
+[`cipher261.json`](cipher261.json) is the same kind of snapshot, produced by the
+official
+[SQLite3MC 2.6.1 / SQLite 3.54.0 wasm archive](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.6.1),
+whose SHA256 is
+`aba121490fd6123bcbef8404ee26df9b26c0301063781e2aa31f05aed6f48384`; its
+`sqlite3.wasm` SHA256 is
+`0b5a4bfff35f1ec87bf6f68ea293f425b86cbd661b77628a955cb827c9fbf524`. The
+production loader created `/upgrade-2.6.1.db` with the same passphrase,
+statements, and page size.
+
+## Upgrading
+
+Keep these bytes when upgrading the runtime. Regenerating a fixture with a
 newer runtime would stop testing backward compatibility. If an intended
-format migration is required, add explicit migration coverage and retain this
-fixture as its input.
+format migration is required, add explicit migration coverage and retain these
+fixtures as its input. Before an upgrade, capture a fixture from the version being
+replaced.

@@ -112,7 +112,7 @@ fn native_sqlite3mc_opens_and_appends_database_written_by_wasm_261() {
 
         conn.exec_json(
             "INSERT INTO notes (id, body) VALUES (?, ?)",
-            Some(&json!([2, "appended-by-native-sqlite3mc-2.7.1"])),
+            Some(&json!([2, "appended-by-native-sqlite3mc-2.8.0"])),
             RowMode::Array,
         )
         .unwrap();
@@ -130,7 +130,7 @@ fn native_sqlite3mc_opens_and_appends_database_written_by_wasm_261() {
                 .unwrap(),
             vec![
                 json!({ "id": 1, "body": "written-by-wasm-sqlite3mc-2.6.1" }),
-                json!({ "id": 2, "body": "appended-by-native-sqlite3mc-2.7.1" }),
+                json!({ "id": 2, "body": "appended-by-native-sqlite3mc-2.8.0" }),
             ]
         );
         assert_eq!(
