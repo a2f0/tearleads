@@ -93,6 +93,10 @@ It uses a saved policy only after it has checked the signatures of the whole
 chain again. It reads a long history on from the states that are saved, and
 checks the result as a whole too.
 
+Sync stores the checkpoint of every policy that it has read, but [not every
+policy](current-principal-consumers.md#groups-that-sync-reads). So a checkpoint
+can be ahead of the saved policy. The newer policy is then read from the server.
+
 ## What protects it
 
 The saved history has no key of its own. It is protected as the rest of the

@@ -232,21 +232,17 @@ acknowledgement is owed. If the attempt ends without an acknowledgement, the
 first crawl lists, and so it does if the acknowledgement is lost before its
 own crawl lists: that crawl cannot run again until a new acknowledgement. It
 waits without holding the store's hydration slot, so a refresh or a write's
-follow-up crawl made meanwhile lists at once. Before, a reconnect listed the
-tree twice. A crawl costs one request for every 32
-lanes; a lane with more children than its share of the 500-row page, 15 in a
-full batch, continues in a later request, beside the lanes of the children it
-was served
+follow-up crawl made meanwhile lists at once. A crawl costs one request for
+every 32 lanes; a lane with more children than its share of the 500-row page, 15
+in a full batch, continues in a later request, beside the lanes of the children
+it was served
 ([`sync_containers_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync_containers_tests.rs)).
 
 Before listings covered documents, every opened document probed once per
-session: the first restart cost 23 requests with two notes and 35 with eight,
-one sync and one document writer-projection read for each extra note. The
-TypeScript runtime then listed every document's head once at each launch, and a
-restart cost up to 8 requests. The Rust engine has no such probe.
+session: the first restart cost 23 requests with two notes and 35 with eight.
+The Rust engine has no such probe.
 
-The historical document reload probe (retired with the legacy TypeScript SDK
-runtime under `#3840`; historical results remain in
+The old document reload probe (retired under `#3840`; its results remain in
 [`packages/performance/results/`](../../packages/performance/results/README.md))
 repeated the restart up to a thousand notes to show which terms grew with an
 account's folders or notes.
@@ -269,6 +265,11 @@ Sign-in reads devices (and then keys) only when the answer names an unstored
 state. An unanswered removal or rotation checks devices again at 30s, 60s, up to
 two minutes; a check that finds a new key checks once more on reconnect. Checks
 run as exclusive workflows, so concurrent user writes wait.
+
+Before a write, an install
+[asks the people whom the folder names](request-budgets/questions-before-a-write.md)
+for newer keys: one request each, 16 at most, for the first write on a
+connection, and usually none after it.
 
 ### The daily look at shared organizations
 
