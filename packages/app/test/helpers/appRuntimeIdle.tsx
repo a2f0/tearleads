@@ -135,10 +135,10 @@ async function waitForObservedEnginesToSettle(
 }
 
 /**
- * Returns a function that tells for how long no request and no sync work has
- * been seen, or null while there is some.
+ * Returns a function that tells whether no request and no sync work has been
+ * seen for `quietMs`.
  */
-function observeAppTestRuntimeQuiet(): () => number | null {
+function observeAppTestRuntimeQuiet(quietMs: number): () => boolean {
   let lastCompletedRequestCount =
     getProxiedApiNetworkActivitySnapshot().completedRequestCount;
   let quietStartedAt = Date.now();
@@ -149,11 +149,11 @@ function observeAppTestRuntimeQuiet(): () => number | null {
       activity.completedRequestCount === lastCompletedRequestCount &&
       !hasObservedEnginePendingWork()
     ) {
-      return Date.now() - quietStartedAt;
+      return Date.now() - quietStartedAt >= quietMs;
     }
     lastCompletedRequestCount = activity.completedRequestCount;
     quietStartedAt = Date.now();
-    return null;
+    return false;
   };
 }
 
@@ -163,10 +163,10 @@ async function waitForAppTestRuntimeFinalDrain(input: {
   quietMs: number;
 }): Promise<boolean> {
   const { deadline, intervalMs, quietMs } = input;
-  const quietFor = observeAppTestRuntimeQuiet();
+  const isQuiet = observeAppTestRuntimeQuiet(quietMs);
 
   while (Date.now() <= deadline) {
-    if ((quietFor() ?? -1) >= quietMs) return true;
+    if (isQuiet()) return true;
     await delay(intervalMs);
   }
 
@@ -183,8 +183,7 @@ export async function waitForAppTestRuntimeQuiet(input: {
   readonly timeoutMs: number;
 }): Promise<boolean> {
   const deadline = Date.now() + input.timeoutMs;
-  const quietFor = observeAppTestRuntimeQuiet();
-  const isQuiet = () => (quietFor() ?? -1) >= input.quietMs;
+  const isQuiet = observeAppTestRuntimeQuiet(input.quietMs);
   while (Date.now() <= deadline) {
     await act(async () => {
       const sliceEnd = Date.now() + APP_TEST_RUNTIME_QUIET_SLICE_MS;

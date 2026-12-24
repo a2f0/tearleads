@@ -334,8 +334,11 @@ export function expectLifecycleReads(
   ).toEqual([]);
 }
 
-/** How long `waitForLifecycleQuiet` waits before it fails. */
-const LIFECYCLE_QUIET_TIMEOUT_MS = 60_000;
+/**
+ * How long `waitForLifecycleQuiet` waits before it fails. Most of its tests
+ * have 60 seconds for everything, and it has to fail before they do.
+ */
+const LIFECYCLE_QUIET_TIMEOUT_MS = 30_000;
 
 /**
  * Waits until the runtime is settled and no request has completed for the
@@ -349,11 +352,14 @@ export async function waitForLifecycleQuiet() {
     timeoutMs: LIFECYCLE_QUIET_TIMEOUT_MS,
   });
   if (isQuiet) return;
-  // Name what kept arriving, so a failure is not a bare test timeout.
-  const sent = listProxiedApiRequests()
+  // Name what kept arriving, so a failure is not a bare test timeout. What was
+  // still running is in the log.
+  const answered = listProxiedApiRequests()
     .slice(start)
     .map((request) => `${request.method} ${requestPath(request.url)}`);
-  throw new Error(`The runtime did not become quiet. Sent: ${sent.join(", ")}`);
+  throw new Error(
+    `The runtime did not become quiet, see "App runtime settle timed out" in the log. Answered meanwhile: ${answered.join(", ")}`,
+  );
 }
 
 /** Detect a measurement that stopped before delayed follow-up work began. */
