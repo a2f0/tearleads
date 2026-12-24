@@ -1,2 +1,4 @@
 [serve.static]
 env = "BUN_PUBLIC_*"
+# The browsers that scripts/buildApp.ts compiles CSS for.
+cssTarget = ["chrome80", "firefox78", "safari14"]

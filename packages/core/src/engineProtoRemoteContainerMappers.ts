@@ -4,12 +4,11 @@ import {
   type ProtoInit,
   runRemoteWorkflowBuilder,
 } from "./engineProtoRemoteMappers";
-import { encodeCredentialBundleFields } from "./engineProtoSyncMappers";
+import { encodeAuthorCredentials } from "./engineProtoSyncMappers";
 import type { EngineRemoteContainerMutationInput } from "./engineRemoteWorkflowTypes";
 import {
   RemoteContainerMutationOperation,
   type RemoteContainerMutationRequestSchema,
-  RemoteShareRecipientKind,
 } from "./generated/tearleads/engine/v1/remote_pb";
 
 type ContainerMutationReqInit = ProtoInit<
@@ -49,49 +48,28 @@ export function buildRemoteContainerMutationRequest(
       target.localId = payload.localId;
       return;
     }
-    applyContainerCredOps(target, payload, secrets);
+    applyFolderAccess(target, payload, secrets);
   });
 }
 
-function applyContainerCredOps(
+function applyFolderAccess(
   req: ContainerMutationReqInit,
-  input: Exclude<
+  input: Extract<
     EngineRemoteContainerMutationInput,
-    {
-      readonly operation:
-        | "verifyDocumentHistory"
-        | "recoverDetachedAttachments";
-    }
+    { readonly operation: "revoke" | "share" }
   >,
   secrets: Uint8Array[],
 ): void {
-  Object.assign(req, encodeCredentialBundleFields(input, secrets));
+  req.author = encodeAuthorCredentials(input.author, secrets);
+  req.containerId = input.containerId;
+  req.subjectId = input.subjectId;
   switch (input.operation) {
     case "revoke":
       req.operation = RemoteContainerMutationOperation.REVOKE;
-      req.containerId = input.containerId;
-      req.subjectId = input.subjectId;
       return;
     case "share":
       req.operation = RemoteContainerMutationOperation.SHARE;
-      req.containerId = input.containerId;
-      if (input.projection === undefined) {
-        req.recipient = {
-          accessLevel: input.recipient.accessLevel,
-          kind: RemoteShareRecipientKind.USER,
-          subjectId: input.recipient.userId,
-        };
-        return;
-      }
-      req.projectionJson = JSON.stringify(input.projection);
-      req.recipient = {
-        accessLevel: input.recipient.accessLevel,
-        kind: RemoteShareRecipientKind.GROUP,
-        subjectId: input.recipient.principalId,
-      };
-      if (input.readModelCursor != null) {
-        req.readModelCursor = input.readModelCursor;
-      }
+      req.accessLevel = input.accessLevel;
       return;
     default:
       assertNeverOperation("remoteContainerMutation operation", input);

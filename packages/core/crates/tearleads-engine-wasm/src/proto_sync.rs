@@ -32,7 +32,7 @@ pub(crate) use crate::proto_sync_helpers::{
     SYNC_LIFECYCLE_SLICES, decode_http_response_proto, encode_current_status,
     finalize_sync_delta_slices, finalize_sync_workflow_slices, handle_clear_remote_sync_state,
     init_sync_runtime_core, request_crawl_core, require_sync, require_sync_started,
-    set_sync_session_core, split_sync,
+    set_sync_session_core, split_sync, status_after_change,
 };
 use crate::proto_sync_status::encode_sync_status_proto;
 use crate::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
@@ -48,7 +48,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             .to_owned();
         let user_id = require_non_empty(&request.user_id, "userId")?.to_owned();
         let device_id = require_non_empty(&request.device_id, "deviceId")?.to_owned();
-        let rt = init_sync_runtime_core(
+        let _ = init_sync_runtime_core(
             self.state,
             SyncEngineConfig {
                 api_origin,
@@ -57,8 +57,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 device_id,
             },
         );
-        let status = Some(encode_sync_status_proto(rt, &[], None));
-        self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
+        let status = status_after_change(self.state)?;
         Ok(SyncInitResponse { status })
     }
 
@@ -75,7 +74,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 issued_at_ms: t.issued_at_ms,
             }),
         };
-        let rt = set_sync_session_core(
+        let _ = set_sync_session_core(
             self.host,
             self.state,
             SessionContext {
@@ -86,8 +85,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             },
         )
         .map_err(EngineProtoError::from_cmd_err)?;
-        let status = Some(encode_sync_status_proto(rt, &[], None));
-        self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
+        let status = status_after_change(self.state)?;
         Ok(SyncSetSessionResponse { status })
     }
 
@@ -108,7 +106,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             .map(str::to_owned);
         let retry_item_id =
             validate_opt_non_empty(request.retry_item_id.as_deref(), "retryItemId")?;
-        let rt = request_crawl_core(
+        let _ = request_crawl_core(
             self.host,
             self.state,
             parent_id,
@@ -117,8 +115,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
             retry_item_id,
         )
         .map_err(EngineProtoError::from_cmd_err)?;
-        let status = Some(encode_sync_status_proto(rt, &[], None));
-        self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
+        let status = status_after_change(self.state)?;
         Ok(SyncRequestCrawlResponse { status })
     }
 
@@ -156,8 +153,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         } else {
             rt.request_document_sync(local_id, document_id);
         }
-        let status = Some(encode_sync_status_proto(rt, &[], None));
-        self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
+        let status = status_after_change(self.state)?;
         Ok(SyncRequestDocumentSyncResponse { status })
     }
 
@@ -167,10 +163,8 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
     ) -> Result<SyncRequestAttachmentSyncResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?.to_owned();
         let document_id = require_non_empty(&request.document_id, "documentId")?.to_owned();
-        let rt = require_sync(self.state)?;
-        rt.retry_attachment_sync(local_id, document_id);
-        let status = Some(encode_sync_status_proto(rt, &[], None));
-        self.state.bump_slices(SYNC_LIFECYCLE_SLICES);
+        require_sync(self.state)?.retry_attachment_sync(local_id, document_id);
+        let status = status_after_change(self.state)?;
         Ok(SyncRequestAttachmentSyncResponse { status })
     }
 

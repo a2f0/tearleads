@@ -1,24 +1,24 @@
 //! Giving a person access to a folder. The page names only the two, and the engine reads who
 //! the person is and the folder, as both are now.
 
+use tearleads_engine::sync::mutations::CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED;
+
 use super::*;
+use crate::tests_remote_mutations_fixtures::build_share_ack;
 
 impl Groups {
-    /// Asks for the container to be shared with a person, as the page does. Alice signs that,
-    /// unless `author` says who does.
-    pub(in super::super) fn ask_share(
-        &mut self,
-        recipient: &Value,
-        author: Option<&Value>,
-    ) -> Value {
+    /// Asks for a person to get or lose the container, as the page does. Alice signs that,
+    /// unless `change` names somebody else.
+    pub(in super::super) fn ask_access(&mut self, operation: &str, change: &Value) -> Value {
         let alice = live_actor(&self.fx.alice, ORG_ID);
-        let own = &alice.credentials_json("seed")["author"];
-        let params = json!({
-            "operation": "share",
-            "author": author.unwrap_or(own),
+        let mut params = json!({
+            "operation": operation,
+            "author": alice.credentials_json("seed")["author"],
             "containerId": CONTAINER_ID,
-            "recipient": recipient,
         });
+        for (field, value) in change.as_object().unwrap() {
+            params[field] = value.clone();
+        }
         let method = "remoteContainerMutation";
         call_ok(&self.host, &mut self.state, method, &params)
     }
@@ -26,7 +26,7 @@ impl Groups {
     /// Asks for the container to be shared with Bob as `change` says, and answers what the
     /// engine reads first.
     pub(super) fn share_with_bob(&mut self, folder: &Value, change: &Value) -> Value {
-        let asked = self.ask_share(&change["recipient"], change.get("author"));
+        let asked = self.ask_access("share", change);
         self.serve_bob_and(folder, asked)
     }
 
@@ -77,7 +77,7 @@ impl Groups {
 }
 
 fn with_bob(access_level: &str) -> Value {
-    json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": access_level } })
+    json!({ "subjectId": BOB_ID, "accessLevel": access_level })
 }
 
 /// The request that `step` sends to share the container.
@@ -153,10 +153,70 @@ fn a_share_starts_over_from_the_folder_that_somebody_else_changed() {
     assert_eq!(result["data"]["outcome"], "already_so", "{done}");
 }
 
+/// The states of folders that the engine would name to the server instead of asking for them.
+fn known_states(shared: &mut Shared) -> &mut StringMap<Value> {
+    let sync = shared.groups.state.sync.as_mut().unwrap();
+    &mut sync.engine.held_citations_mut().bundles
+}
+
+/// What a share reads counts for the others only once it is done, and what sync learned in the
+/// meantime stays. Nor does a new token of the session stop it.
+#[test]
+fn a_share_that_is_sent_again_keeps_what_was_learned_in_the_meantime() {
+    let [forgotten, learned] = ["f", "e"].map(|digit| digit.repeat(64));
+    let state_of = |hash: &String| json!({ "manifestHash": hash });
+    let mut shared = Shared::new();
+    let folder = shared.projection.clone();
+    let _ = known_states(&mut shared).insert(forgotten.clone(), state_of(&forgotten));
+    let asked = shared.groups.ask_access("share", &with_bob("read"));
+    let workflow = first_http(&asked).0;
+    let asked = shared.groups.serve_bob_and(&folder, asked);
+    let (id, first) = share_in(&asked);
+
+    let _ = known_states(&mut shared).insert(learned.clone(), state_of(&learned));
+    let Groups { host, state, .. } = &mut shared.groups;
+    let session = json!({
+        "userId": USER_ID,
+        "token": "tok-new",
+        "issuedAtMs": 1_775_044_800_500_u64,
+        "loginWsTicket": { "ticket": "ws-2", "issuedAtMs": 1_775_044_800_500_u64 },
+    });
+    let _ = call_ok(host, state, "syncSetSession", &session);
+    let stale = json!({ "error": "stale", "code": CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED });
+    let read_again = deliver_json(host, state, id, 409, &stale);
+    let without = json!({
+        "bundles": {},
+        "omittedBundles": [forgotten],
+        "policyEvidenceByOrganization": {},
+        "results": [{ "containerId": CONTAINER_ID, "projection": { "bad": true } }],
+    });
+    let in_full = shared.serve(&without, &read_again);
+    assert!(known_states(&mut shared).contains_key(&forgotten));
+    let again = shared.serve(&served(&folder), &in_full);
+    let (id, second) = share_in(&again);
+    assert_ne!(
+        first["wraps"], second["wraps"],
+        "sealed with the same numbers"
+    );
+    assert!(known_states(&mut shared).contains_key(&forgotten));
+
+    let before = &folder["path"][0]["state"];
+    let ack = build_share_ack(&second, before);
+    let Groups { host, state, .. } = &mut shared.groups;
+    let done = deliver_json(host, state, id, 200, &ack);
+    let result = &done["lastWorkflowResult"];
+    assert_eq!(result["ok"], true, "{done}");
+    assert_eq!(result["requestId"], workflow);
+    let epoch = before["epoch"].as_u64().unwrap() + 1;
+    assert_eq!(result["data"]["ack"]["manifestEpoch"], epoch);
+    assert!(!known_states(&mut shared).contains_key(&forgotten));
+    assert!(known_states(&mut shared).contains_key(&learned));
+}
+
 /// Nothing can be read before live sync has started.
 #[test]
 fn a_share_needs_live_sync() {
-    let mut groups = Groups::new();
+    let mut groups = Groups::signed_out();
     let folder = create(&[&groups.container])["metadataProjection"].clone();
     let refused = groups.share_with_bob(&folder, &with_bob("read"));
     assert_eq!(refused["activeHttpRequestIds"], json!([]), "{refused}");

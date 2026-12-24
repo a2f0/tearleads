@@ -2,25 +2,22 @@ import type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
 } from "@tearleads/core/engine-wasm";
-import { PendingPrincipalMutationError } from "../../data/principals/principalMutationJournalRecord";
-import type { EngineClient } from "../../engine";
 import {
+  GroupShareNameMismatchError,
+  PendingPrincipalMutationError,
+} from "../../data/principals/principalMutationJournalRecord";
+import type { EngineClient } from "../../engine";
+import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
+import {
+  EngineRemoteWorkflowError,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
-import {
-  buildSignerPublicKeysForRemat,
-  mapRematUserTargets,
-  resolveUncachedGrantUserTargets,
-} from "./engineOrgContainerRemat";
+import { throwUnlessVouchedFor } from "./engineContainerShareHelpers";
 import {
   assertJournalCommitted,
   type OrgMutationEnv,
 } from "./engineOrgMutationEnv";
-import {
-  type LoadedOrgAndAdminsBundles,
-  loadRemainingGroupPolicies,
-} from "./engineOrgPolicyLoading";
 import {
   type EngineGroupHead,
   parseEngineGroupHead,
@@ -36,15 +33,15 @@ interface CommittedGroupChange {
 const PENDING_JOURNAL_CONFLICT_MARKER =
   "pending principal mutation journal already exists";
 
-/** Sends one group change, which the engine authors, signs and submits. */
-export async function submitEngineGroupCommit(
+type GroupCommitInput = EngineRemoteGroupCommitBaseInput &
+  EngineRemoteGroupCommitChange;
+
+async function runGroupCommit(
   client: EngineClient,
-  input: EngineRemoteGroupCommitBaseInput & EngineRemoteGroupCommitChange,
-  failureMessage: string,
-): Promise<CommittedGroupChange> {
-  let outcome: Readonly<Record<string, unknown>>;
+  input: GroupCommitInput,
+): Promise<Readonly<Record<string, unknown>>> {
   try {
-    outcome = await runEngineRemoteOrgWorkflow(client, input);
+    return await runEngineRemoteOrgWorkflow(client, input);
   } catch (error) {
     if (
       error instanceof Error &&
@@ -54,6 +51,12 @@ export async function submitEngineGroupCommit(
     }
     throw error;
   }
+}
+
+function readCommitted(
+  outcome: Readonly<Record<string, unknown>>,
+  failureMessage: string,
+): CommittedGroupChange {
   const response = assertJournalCommitted(outcome, failureMessage);
   const groupHead = readRecordField(outcome, "groupHead");
   return {
@@ -63,40 +66,84 @@ export async function submitEngineGroupCommit(
   };
 }
 
-/**
- * Commits one change to a group, building on the policies in `orgContext`.
- *
- * The engine builds on the policies it has verified and cached. A commit that
- * rewrites containers reads every group in the directory, since any of them may
- * hold a grant to one, so `loadedGroupIds` names those already loaded.
- */
-export async function commitEngineGroupChange(input: {
-  readonly change: EngineRemoteGroupCommitChange;
-  readonly env: OrgMutationEnv;
-  readonly failureMessage: string;
-  readonly groupId: string;
-  readonly loadedGroupIds: ReadonlyArray<string>;
-  readonly orgContext: LoadedOrgAndAdminsBundles;
-  readonly rewritesContainers: boolean;
-}): Promise<CommittedGroupChange> {
-  const { env, groupId, orgContext } = input;
-  if (input.rewritesContainers) {
-    await loadRemainingGroupPolicies(env, orgContext, input.loadedGroupIds);
-    await resolveUncachedGrantUserTargets(env);
+/** One run reads about 40 groups or 20 people, so this is enough for some thousands. */
+const MAX_RUNS = 100;
+const MAX_DIVERGED_RUNS = 3;
+
+/** Throws if the engine sent nothing because the change is not what the user meant. */
+function throwIfRefused(
+  input: GroupCommitInput,
+  outcome: Readonly<Record<string, unknown>>,
+): void {
+  if (input.operation === "addUserToGroup") {
+    throwUnlessVouchedFor(outcome, input.userId);
   }
-  return submitEngineGroupCommit(
+  const answer = readRecordField(outcome, "outcome");
+  if (answer === "other_group_name") {
+    throw new GroupShareNameMismatchError(
+      "The signed name of the group is not the one that was chosen",
+    );
+  }
+  if (answer === "name_in_use") {
+    throw new Error(
+      "Another signed group in this organization already carries this name",
+    );
+  }
+}
+
+/**
+ * Makes one group change that the engine plans itself: it reads the policies and the
+ * people, and starts over if somebody else was faster. It takes several runs if there are
+ * many groups or people. Returns null if there was nothing left to change.
+ *
+ * Throws `GroupShareNameMismatchError` if the group is not called what the user chose it by,
+ * and `UnverifiedUserIdentityError` if nobody vouches for whoever is to join it.
+ */
+export async function runEngineGroupChange(
+  client: EngineClient,
+  input: GroupCommitInput,
+  failureMessage: string,
+): Promise<CommittedGroupChange | null> {
+  let diverged = 0;
+  for (let run = 0; run < MAX_RUNS; run += 1) {
+    let outcome: Readonly<Record<string, unknown>>;
+    try {
+      outcome = await runGroupCommit(client, input);
+    } catch (error) {
+      // Live sync has learned something in the middle of the run. Nothing was sent yet.
+      const isDiverged =
+        error instanceof EngineRemoteWorkflowError &&
+        error.errorCode === "replay_diverged";
+      if (!isDiverged || diverged >= MAX_DIVERGED_RUNS) throw error;
+      diverged += 1;
+      continue;
+    }
+    throwIfRefused(input, outcome);
+    const answer = readRecordField(outcome, "outcome");
+    if (answer === "already_so") return null;
+    if (answer !== "continue") return readCommitted(outcome, failureMessage);
+  }
+  throw new Error(failureMessage);
+}
+
+/** Makes one group change in the open organization, as `runEngineGroupChange` does. */
+export async function changeEngineGroup(
+  env: Pick<
+    OrgMutationEnv,
+    "client" | "credentials" | "journalScope" | "readModelCursor"
+  >,
+  change: EngineRemoteGroupCommitChange & { readonly groupId: string },
+  failureMessage: string,
+): Promise<CommittedGroupChange | null> {
+  await installMissingSyncCredentials(env.client, env.credentials);
+  return runEngineGroupChange(
     env.client,
     {
-      ...input.change,
+      ...change,
       author: env.credentials.author,
-      callerKeys: env.callerKeys,
-      groupId,
-      organizationStateHash: orgContext.orgBundle.currentState.stateHash,
       ...(env.readModelCursor ? { readModelCursor: env.readModelCursor } : {}),
       scope: env.journalScope,
-      signerPublicKeys: buildSignerPublicKeysForRemat(env, orgContext.signers),
-      userTargets: mapRematUserTargets(env.targetCache.values()),
     },
-    input.failureMessage,
+    failureMessage,
   );
 }

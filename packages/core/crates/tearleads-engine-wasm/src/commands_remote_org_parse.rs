@@ -9,7 +9,6 @@ use serde_json::Value;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 #[cfg(test)]
 use tearleads_core::hash::sha256_bytes;
-use tearleads_engine::admin::org_leave::OrganizationLeaveMembersHead;
 #[cfg(test)]
 use tearleads_engine::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
 #[cfg(test)]
@@ -23,9 +22,7 @@ use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
 #[cfg(test)]
-use crate::commands_remote_org_groups_parse::{
-    parse_group_commit_spec, parse_owned_signer, req_obj_field, req_u64_field,
-};
+use crate::commands_remote_org_groups_parse::{parse_group_commit_spec, parse_owned_signer};
 #[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 #[cfg(test)]
@@ -33,14 +30,8 @@ use crate::remote_tape::req_b64_bytes;
 
 pub(crate) enum LeaveOrgPayload {
     Withdraw,
-    Sign {
-        members_head: OrganizationLeaveMembersHead,
-        signer: OwnedPrincipalSigner,
-    },
-    SignWithEnrolledDevice {
-        members_head: OrganizationLeaveMembersHead,
-        user_id: String,
-    },
+    Sign { signer: OwnedPrincipalSigner },
+    SignWithEnrolledDevice { user_id: String },
 }
 
 #[cfg(test)]
@@ -245,22 +236,12 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
     let payload = if opt_bool(params, "withdraw", false)? {
         LeaveOrgPayload::Withdraw
     } else {
-        let mh = req_obj_field(params, "membersHead")?;
-        let members_head = OrganizationLeaveMembersHead {
-            principal_id: req_str(mh, "principalId")?.to_owned(),
-            version: req_u64_field(mh, "version")?,
-            key_epoch: req_u64_field(mh, "keyEpoch")?,
-            state_hash: req_str(mh, "stateHash")?.to_owned(),
-            key_fingerprint: req_str(mh, "keyFingerprint")?.to_owned(),
-        };
         if params.get("actor").is_some() {
             LeaveOrgPayload::SignWithEnrolledDevice {
-                members_head,
                 user_id: req_str(params, "userId")?.to_owned(),
             }
         } else {
             LeaveOrgPayload::Sign {
-                members_head,
                 signer: parse_owned_signer(params)?,
             }
         }

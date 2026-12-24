@@ -1,143 +1,85 @@
-import type { EngineRemoteGroupCommitChange } from "@tearleads/core/engine-wasm";
 import { PrincipalPolicyMutationResponseSchema } from "@tearleads/validators/response";
 import type { OrganizationGroupMutationResult } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { readRecordField } from "../engineRemoteWorkflow";
-import { verifyEngineRosterRecipient } from "./engineContainerShareHelpers";
-import { commitEngineGroupChange } from "./engineOrgGroupCommit";
+import { changeEngineGroup } from "./engineOrgGroupCommit";
 import {
-  type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,
-  resolveTargetsForUsers,
 } from "./engineOrgMutationEnv";
-import {
-  type LoadedOrgAndAdminsBundles,
-  loadGroupPolicyBundle,
-  loadOrgAndAdminsBundles,
-  verifyExpectedGroupName,
-} from "./engineOrgPolicyLoading";
 
-async function commitMembershipChange(input: {
-  readonly change: EngineRemoteGroupCommitChange;
-  readonly env: OrgMutationEnv;
+interface GroupMembershipInput {
+  readonly apiBaseUrl: string;
+  readonly client: EngineClient;
+  /** The name by which the user chose the group. */
+  readonly expectedGroupName: string;
   readonly groupId: string;
-  readonly loadedGroupIds: ReadonlyArray<string>;
-  readonly orgContext: LoadedOrgAndAdminsBundles;
-  readonly rewritesContainers: boolean;
-}): Promise<OrganizationGroupMutationResult> {
-  const { env } = input;
-  const { readModelApplied, response } = await commitEngineGroupChange({
-    ...input,
-    failureMessage: "Group membership update failed",
-  });
+  readonly tearleads: Tearleads;
+}
+
+/**
+ * Changes who is in a group. The engine reads the group and everybody who gets a key, and
+ * changes nothing if the group is not called `expectedGroupName`.
+ */
+async function changeMembership(
+  input: GroupMembershipInput,
+  change: {
+    readonly operation: "addUserToGroup" | "removeUserFromGroup";
+    readonly userId: string;
+  },
+): Promise<OrganizationGroupMutationResult> {
+  const env = await prepareOrgMutationEnv(
+    input.client,
+    input.tearleads,
+    input.apiBaseUrl,
+  );
+  const changed = await changeEngineGroup(
+    env,
+    {
+      ...change,
+      chosenGroupName: input.expectedGroupName,
+      groupId: input.groupId,
+    },
+    "Group membership update failed",
+  );
   return {
-    directoryAndGroups: await reconcileAfterOrgMutation(env, readModelApplied),
-    receipt: PrincipalPolicyMutationResponseSchema.parse(
-      readRecordField(response, "groupPolicy"),
+    directoryAndGroups: await reconcileAfterOrgMutation(
+      env,
+      changed?.readModelApplied === true,
     ),
+    receipt: changed
+      ? PrincipalPolicyMutationResponseSchema.parse(
+          readRecordField(changed.response, "groupPolicy"),
+        )
+      : null,
   };
 }
 
-export async function addEngineUserToGroup(input: {
-  readonly apiBaseUrl: string;
-  readonly client: EngineClient;
-  readonly expectedGroupName: string;
-  readonly groupId: string;
+/**
+ * Lets a person into a group, and into the organization if need be. The engine refuses
+ * anybody whom this user has not verified, and for whom no member vouches.
+ */
+export async function addEngineUserToGroup({
+  targetUserId,
+  ...input
+}: GroupMembershipInput & {
   readonly targetUserId: string;
-  readonly tearleads: Tearleads;
 }): Promise<OrganizationGroupMutationResult> {
-  const { expectedGroupName, groupId, targetUserId } = input;
-  const env = await prepareOrgMutationEnv(
-    input.client,
-    input.tearleads,
-    input.apiBaseUrl,
-  );
-  if (targetUserId !== env.userId) {
-    await verifyEngineRosterRecipient({
-      client: env.client,
-      membersGroupId: env.readModel.state?.memberGroupId,
-      membersStateHash: env.readModel.state?.memberGroupStateHash,
-      organizationId: env.organizationId,
-      userId: targetUserId,
-    });
-  }
-  const orgContext = await loadOrgAndAdminsBundles(env);
-  const { adminsBundle, descriptor } = orgContext;
-  const groupBundle = await loadGroupPolicyBundle(env, orgContext, groupId);
-  await verifyExpectedGroupName(env, groupBundle, expectedGroupName);
-  const membersBundle =
-    groupId === descriptor.memberGroupId
-      ? groupBundle
-      : await loadGroupPolicyBundle(env, orgContext, descriptor.memberGroupId);
-  // The engine enrols a user who is not in Members yet with the same commit.
-  const changedBundles = membersBundle.currentProjection.some(
-    (m) => m.userId === targetUserId,
-  )
-    ? [groupBundle]
-    : [groupBundle, membersBundle];
-  await resolveTargetsForUsers(env, [
-    ...adminsBundle.currentProjection.map((m) => m.userId),
-    ...changedBundles.flatMap((b) => b.currentProjection.map((m) => m.userId)),
-    targetUserId,
-  ]);
-  const targetUser = env.targetCache.get(targetUserId);
-  if (!targetUser) {
-    throw new Error("Group target identity is unavailable");
-  }
-  return commitMembershipChange({
-    change: {
-      identityBundleFingerprint: targetUser.identityBundleFingerprint,
-      operation: "addUserToGroup",
-      userId: targetUserId,
-    },
-    env,
-    groupId,
-    loadedGroupIds: [
-      groupId,
-      descriptor.adminGroupId,
-      descriptor.memberGroupId,
-    ],
-    orgContext,
-    rewritesContainers: changedBundles.some((b) => b.currentGrants.length > 0),
+  return changeMembership(input, {
+    operation: "addUserToGroup",
+    userId: targetUserId,
   });
 }
 
-export async function removeEngineUserFromGroup(input: {
-  readonly apiBaseUrl: string;
-  readonly client: EngineClient;
-  readonly expectedGroupName: string;
-  readonly groupId: string;
+export async function removeEngineUserFromGroup({
+  removedUserId,
+  ...input
+}: GroupMembershipInput & {
   readonly removedUserId: string;
-  readonly tearleads: Tearleads;
 }): Promise<OrganizationGroupMutationResult> {
-  const { expectedGroupName, groupId, removedUserId } = input;
-  const env = await prepareOrgMutationEnv(
-    input.client,
-    input.tearleads,
-    input.apiBaseUrl,
-  );
-  const orgContext = await loadOrgAndAdminsBundles(env);
-  const { adminsBundle, descriptor } = orgContext;
-  const groupBundle = await loadGroupPolicyBundle(env, orgContext, groupId);
-  await verifyExpectedGroupName(env, groupBundle, expectedGroupName);
-  // Someone who leaves another group may still be an admin, who holds the
-  // directory's key.
-  const nextAdmins =
-    groupId === descriptor.adminGroupId ? [] : adminsBundle.currentProjection;
-  await resolveTargetsForUsers(env, [
-    ...groupBundle.currentProjection
-      .map((m) => m.userId)
-      .filter((userId) => userId !== removedUserId),
-    ...nextAdmins.map((m) => m.userId),
-  ]);
-  return commitMembershipChange({
-    change: { operation: "removeUserFromGroup", userId: removedUserId },
-    env,
-    groupId,
-    loadedGroupIds: [groupId, descriptor.adminGroupId],
-    orgContext,
-    rewritesContainers: groupBundle.currentGrants.length > 0,
+  return changeMembership(input, {
+    operation: "removeUserFromGroup",
+    userId: removedUserId,
   });
 }

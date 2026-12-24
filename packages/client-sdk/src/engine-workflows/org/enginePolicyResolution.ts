@@ -1,226 +1,21 @@
 import type { EngineRemotePolicyHistorySignerInput } from "@tearleads/core/engine-wasm";
-import { computeUserIdentityBundleFingerprint } from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
 import type { EngineClient } from "../../engine";
-import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
-  isPlainRecord,
   readNonEmptyString,
   readRecordField,
-  runEngineRemoteAuthWorkflow,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 
-export type { EngineVerifiedGroupHistoricalHead } from "./enginePolicyHistoryHelpers";
 export {
-  extractEngineExternalAuthorityHistoricalHeads,
-  getEngineBundleHistoricalHeads,
   loadEnginePrincipalPolicyBundle,
   loadEnginePrincipalPolicyHistory,
 } from "./enginePolicyHistoryHelpers";
 
-export type {
-  EngineOrgAuthorityDescriptor,
-  EngineOrgMetadataContainer,
-} from "./enginePolicyMetadata";
+export type { EngineOrgMetadataContainer } from "./enginePolicyMetadata";
 export {
-  canonicalGroupNameKey,
   loadEngineOrgMetadataContainer,
   openEngineGroupName,
-  parseEngineOrgAuthorityDescriptor,
 } from "./enginePolicyMetadata";
-
-export interface EngineVerifiedDeviceSigner {
-  readonly deviceId: string;
-  readonly signingKeyFingerprint: string;
-  readonly signingPublicKeyBase64: string;
-}
-
-export interface EngineResolvedUserTarget {
-  readonly deviceSigners: ReadonlyArray<EngineVerifiedDeviceSigner>;
-  readonly encapsulationKeyFingerprint: string;
-  readonly encapsulationPublicKeyBase64: string;
-  readonly identityBundleFingerprint: string;
-  readonly keyFingerprint: string;
-  readonly publicKeyBase64: string;
-  readonly signingKeyFingerprint: string;
-  readonly signingPublicKeyBase64: string;
-  readonly userDeviceStateHash: string;
-  readonly userId: string;
-  readonly userKeyEpoch: number;
-}
-
-function parseDeviceSigners(
-  data: Readonly<Record<string, unknown>>,
-): EngineVerifiedDeviceSigner[] {
-  const raw = readRecordField(data, "deviceSigners");
-  if (!Array.isArray(raw)) return [];
-  const out: EngineVerifiedDeviceSigner[] = [];
-  for (const item of raw) {
-    if (!isPlainRecord(item)) continue;
-    const deviceId = readNonEmptyString(readRecordField(item, "deviceId"));
-    const signingKeyFingerprint = readNonEmptyString(
-      readRecordField(item, "signingKeyFingerprint"),
-    );
-    const signingPublicKeyBase64 = readNonEmptyString(
-      readRecordField(item, "signingPublicKeyBase64"),
-    );
-    if (deviceId && signingKeyFingerprint && signingPublicKeyBase64) {
-      out.push({ deviceId, signingKeyFingerprint, signingPublicKeyBase64 });
-    }
-  }
-  return out;
-}
-
-function parseImportedUserKeys(
-  imported: Readonly<Record<string, unknown>>,
-  expectedSigningKeyFingerprint?: string | null | undefined,
-): {
-  readonly encapsulationKeyFingerprint: string;
-  readonly encapsulationPublicKeyBase64: string;
-  readonly signingKeyFingerprint: string;
-  readonly signingPublicKeyBase64: string;
-} | null {
-  const signingKeyFingerprint = readNonEmptyString(
-    readRecordField(imported, "signingKeyFingerprint"),
-  );
-  const signingPublicKeyBase64 = readNonEmptyString(
-    readRecordField(imported, "signingPublicKey"),
-  );
-  const encapsulationPublicKeyBase64 = readNonEmptyString(
-    readRecordField(imported, "encapsulationPublicKey"),
-  );
-  const encapsulationKeyFingerprint = readNonEmptyString(
-    readRecordField(imported, "encapsulationKeyFingerprint"),
-  );
-  if (
-    !signingKeyFingerprint ||
-    !signingPublicKeyBase64 ||
-    !encapsulationPublicKeyBase64 ||
-    !encapsulationKeyFingerprint
-  ) {
-    return null;
-  }
-  if (
-    expectedSigningKeyFingerprint &&
-    signingKeyFingerprint !== expectedSigningKeyFingerprint
-  ) {
-    return null;
-  }
-  return {
-    encapsulationKeyFingerprint,
-    encapsulationPublicKeyBase64,
-    signingKeyFingerprint,
-    signingPublicKeyBase64,
-  };
-}
-
-function parseVerifiedDeviceHead(
-  deviceState: Readonly<Record<string, unknown>>,
-): {
-  readonly deviceSigners: EngineVerifiedDeviceSigner[];
-  readonly keyFingerprint: string;
-  readonly publicKeyBase64: string;
-  readonly userDeviceStateHash: string;
-  readonly userKeyEpoch: number;
-} | null {
-  if (readRecordField(deviceState, "present") !== true) return null;
-  const userDeviceStateHash = readNonEmptyString(
-    readRecordField(deviceState, "headStateHash"),
-  );
-  const rawEpoch = readRecordField(deviceState, "headKeyEpoch");
-  const userKeyEpoch =
-    typeof rawEpoch === "number" &&
-    Number.isSafeInteger(rawEpoch) &&
-    rawEpoch >= 1
-      ? rawEpoch
-      : null;
-  const publicKeyBase64 = readNonEmptyString(
-    readRecordField(deviceState, "headUserEncryptionPublicKey"),
-  );
-  const keyFingerprint = readNonEmptyString(
-    readRecordField(deviceState, "headUserEncryptionKeyFingerprint"),
-  );
-  if (
-    !userDeviceStateHash ||
-    userKeyEpoch === null ||
-    !publicKeyBase64 ||
-    !keyFingerprint
-  ) {
-    return null;
-  }
-  return {
-    deviceSigners: parseDeviceSigners(deviceState),
-    keyFingerprint,
-    publicKeyBase64,
-    userDeviceStateHash,
-    userKeyEpoch,
-  };
-}
-
-/**
- * Whom to wrap a key for. `null` if the engine does not know them and no signed
- * policy of `organizationId` says who they are: it does not take the word of the
- * server or of another organization for it.
- */
-export async function resolveEngineUserEncryptionTarget(input: {
-  readonly apiBaseUrl?: string | undefined;
-  readonly cache?: Map<string, EngineResolvedUserTarget> | undefined;
-  readonly client: EngineClient;
-  readonly expectedSigningKeyFingerprint?: string | null | undefined;
-  readonly organizationId: string;
-  readonly useCachedPin?: boolean | undefined;
-  readonly userId: string;
-}): Promise<EngineResolvedUserTarget | null> {
-  const cached = input.cache?.get(input.userId);
-  if (cached) return cached;
-  const trustDomain = input.apiBaseUrl
-    ? resolveCanonicalApiOrigin(input.apiBaseUrl)
-    : null;
-  if (input.apiBaseUrl !== undefined && !trustDomain) return null;
-  const imported = await runEngineRemoteOrgWorkflow(input.client, {
-    ...(input.expectedSigningKeyFingerprint
-      ? { expectedSigningKeyFingerprint: input.expectedSigningKeyFingerprint }
-      : {}),
-    operation: "importVerifiedUser",
-    organizationId: input.organizationId,
-    provenance: "observed",
-    useCachedPin: input.useCachedPin ?? true,
-    userId: input.userId,
-  });
-  const importedKeys = parseImportedUserKeys(
-    imported,
-    input.expectedSigningKeyFingerprint,
-  );
-  if (!importedKeys) return null;
-  const deviceState = await runEngineRemoteAuthWorkflow(input.client, {
-    operation: "deviceStateRead",
-    rootRecoveryPublicKeyBase64: importedKeys.encapsulationPublicKeyBase64,
-    rootSigningPublicKeyBase64: importedKeys.signingPublicKeyBase64,
-    ...(input.useCachedPin !== false ? { useCachedEnrollment: true } : {}),
-    userId: input.userId,
-  });
-  const deviceHead = parseVerifiedDeviceHead(deviceState);
-  if (!deviceHead) return null;
-  const identityBundleFingerprint = trustDomain
-    ? await computeUserIdentityBundleFingerprint({
-        encapsulationPublicKey: base64ToBytes(
-          importedKeys.encapsulationPublicKeyBase64,
-        ),
-        identityTrustDomain: trustDomain,
-        signingPublicKey: base64ToBytes(importedKeys.signingPublicKeyBase64),
-        userId: input.userId,
-      })
-    : "";
-  const resolved: EngineResolvedUserTarget = {
-    ...importedKeys,
-    ...deviceHead,
-    identityBundleFingerprint,
-    userId: input.userId,
-  };
-  input.cache?.set(input.userId, resolved);
-  return resolved;
-}
 
 export interface EngineCollectedPolicySigner
   extends EngineRemotePolicyHistorySignerInput {
@@ -233,29 +28,6 @@ type PushPolicySigner = (
   signingPublicKeyBase64: string,
   deviceId?: string | undefined,
 ) => void;
-
-function addResolvedTargetSigners(
-  resolvedTargets: ReadonlyMap<string, EngineResolvedUserTarget> | undefined,
-  push: PushPolicySigner,
-): void {
-  if (!resolvedTargets) return;
-  for (const target of resolvedTargets.values()) {
-    push(
-      target.userId,
-      target.signingKeyFingerprint,
-      target.signingPublicKeyBase64,
-      "root",
-    );
-    for (const dev of target.deviceSigners) {
-      push(
-        target.userId,
-        dev.signingKeyFingerprint,
-        dev.signingPublicKeyBase64,
-        dev.deviceId,
-      );
-    }
-  }
-}
 
 async function importCallerRootPolicySigner(
   client: EngineClient,
@@ -303,9 +75,6 @@ export async function collectEnginePolicySigners(input: {
     readonly userId: string;
   };
   readonly client: EngineClient;
-  readonly resolvedTargets?:
-    | ReadonlyMap<string, EngineResolvedUserTarget>
-    | undefined;
 }): Promise<ReadonlyArray<EngineCollectedPolicySigner>> {
   const indexByKey = new Map<string, number>();
   const signers: EngineCollectedPolicySigner[] = [];
@@ -347,11 +116,7 @@ export async function collectEnginePolicySigners(input: {
       input.callerDeviceSigner.publicKeyBase64,
     );
   }
-  addResolvedTargetSigners(input.resolvedTargets, push);
-  if (
-    !input.callerRootSigner.signingPublicKeyBase64 &&
-    !input.resolvedTargets?.has(input.callerRootSigner.userId)
-  ) {
+  if (!input.callerRootSigner.signingPublicKeyBase64) {
     await importCallerRootPolicySigner(
       input.client,
       input.callerRootSigner,

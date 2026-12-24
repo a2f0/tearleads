@@ -96,10 +96,10 @@ function projectionToStateMembers(
  * the one sent to the server), and every other default-ignorable code point
  * (Hangul fillers, variation selectors), which render as nothing and would
  * let one name pass for another. A group name is an identifier here, so this
- * deliberately refuses ZWJ emoji sequences as well. One predicate serves the
- * signing-time and the share-time refusal so the two cannot drift.
+ * deliberately refuses ZWJ emoji sequences as well. The engine refuses the same
+ * code points when it opens a signed name (`is_forbidden_group_name_char`).
  */
-export function hasForbiddenGroupNameCharacter(name: string): boolean {
+function hasForbiddenGroupNameCharacter(name: string): boolean {
   return /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u.test(name);
 }
 

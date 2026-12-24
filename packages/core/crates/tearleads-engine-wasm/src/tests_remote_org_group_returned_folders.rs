@@ -133,7 +133,7 @@ impl SharedFolder {
     /// Asks for the group's folder to be shared with Bob.
     fn ask_to_share_with_bob(&mut self) -> Change {
         let with_bob = json!({
-            "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" },
+            "subjectId": BOB_ID, "accessLevel": "read",
         });
         let folder = self.folder.clone();
         let asked = self.groups.ask_container("share", &folder, &with_bob);
@@ -193,8 +193,7 @@ fn a_folder_is_not_shared_under_its_old_key_after_a_restart() {
     let mut shared = SharedFolder::back();
     pin_identity(&shared.groups.host, USER_ID, &shared.groups.fx.alice);
     shared.groups.sign_in();
-    let with_bob =
-        json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
+    let with_bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
     let folder = shared.folder.clone();
     let asked = shared.groups.ask_container("share", &folder, &with_bob);
     let new_key = shared.next_change(asked);

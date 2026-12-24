@@ -208,12 +208,12 @@ fn a_name_waits_while_the_stored_group_and_organization_differ() {
 
 /// Alice reaches both folders through Admins alone. One is her own, and its first
 /// state is valid only because Admins has her. Bob made the other, below a folder of
-/// hers. Sharing one with a person or a group must not fail until the first sync.
+/// hers. Sharing one with a person must not fail until the first sync.
 #[test]
 fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
     let mut groups = Groups::live();
     let _ = groups.create();
-    let [admins, team] = [ADMIN_GRP, GROUP_ID].map(|id| cached_group(&groups.host, id));
+    let admins = cached_group(&groups.host, ADMIN_GRP);
     let mut bob = live_actor(&groups.fx.bob, ORG_ID);
     BOB_ID.clone_into(&mut bob.author.signer_user_id);
     BOB_ID.clone_into(&mut bob.target.user_id);
@@ -231,28 +231,7 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
     let bobs = build(CONTAINER_ID, parent, &bob.author, &and_bob);
     let folders = [vec![&own], vec![&above, &bobs]];
     let folders = folders.map(|path| create(&path)["metadataProjection"].clone());
-    let with_team = json!({
-        "recipient": { "kind": "group", "principalId": GROUP_ID, "accessLevel": "read" },
-        "groupPolicies": [{
-            "principalId": team.principal_id,
-            "version": team.version,
-            "keyEpoch": team.key_epoch,
-            "stateHash": team.state_hash,
-            "keyFingerprint": team.key_fingerprint,
-            "encapsulationPublicKeyBase64": team.encapsulation_public_key_b64,
-            "memberUserIds": team.member_user_ids,
-        }],
-    });
-    let with_bob =
-        json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
-    let signers = [(USER_ID, &alice), (BOB_ID, &bob)].map(|(user_id, actor)| {
-        json!({
-            "userId": user_id,
-            "deviceId": actor.author.signer_device_id,
-            "keyFingerprint": actor.signer_fp,
-            "publicKeyBase64": encode_canonical_base64(&actor.author.signer_public_key),
-        })
-    });
+    let with_bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
 
     let mut other = downloaded(&groups);
     let server = downloaded(&groups).host;
@@ -260,20 +239,17 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
         pin_identity(&device.host, USER_ID, &device.fx.alice);
         pin_identity(&device.host, BOB_ID, &device.fx.bob);
         for folder in &folders {
-            for mut share in [with_bob.clone(), with_team.clone()] {
-                share["signerPublicKeys"] = json!(signers);
-                device.state = start_app(&device.host, USER_ID, true);
-                device.install_credentials();
-                let mut asked = device.ask_container("share", folder, &share);
-                // The folder names policies that this device may have to read first.
-                while !first_http(&asked).2.ends_with("/share") {
-                    let before = asked["activeHttpRequestIds"].clone();
-                    asked = device.serve_policies(&server, asked).0;
-                    asked = device.serve_bob_and(folder, asked);
-                    assert_ne!(asked["activeHttpRequestIds"], before, "{asked}");
-                }
-                assert_eq!(first_http(&asked).1, "POST");
+            device.state = start_app(&device.host, USER_ID, true);
+            device.install_credentials();
+            let mut asked = device.ask_container("share", folder, &with_bob);
+            // The folder names policies that this device may have to read first.
+            while !first_http(&asked).2.ends_with("/share") {
+                let before = asked["activeHttpRequestIds"].clone();
+                asked = device.serve_policies(&server, asked).0;
+                asked = device.serve_bob_and(folder, asked);
+                assert_ne!(asked["activeHttpRequestIds"], before, "{asked}");
             }
+            assert_eq!(first_http(&asked).1, "POST");
         }
     }
 }
@@ -281,7 +257,7 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
 /// Earlier versions stored policies that nobody in the organization had signed.
 #[test]
 fn a_stored_group_counts_only_if_the_organization_names_its_state() {
-    let mut groups = Groups::live();
+    let mut groups = Groups::new();
     let _ = groups.create();
     let actor = live_actor(&groups.fx.alice, ORG_ID);
     let folder = groups.shared_with(&cached_group(&groups.host, MEMBER_GRP), &actor);

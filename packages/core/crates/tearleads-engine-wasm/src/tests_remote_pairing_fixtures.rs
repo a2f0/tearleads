@@ -216,6 +216,8 @@ pub(crate) struct MockAuthServer {
     pub(crate) installs: u64,
     pub(crate) links: Vec<Value>,
     pub(crate) head: Option<Value>,
+    /// The policy of the one organization that it has, if any.
+    pub(crate) organization_policy: Option<Value>,
     /// Bodies of the leave requests that were filed.
     pub(crate) leave_requests: Vec<Value>,
     key_envelopes: Value,
@@ -394,6 +396,9 @@ impl MockAuthServer {
         url: &str,
         body: &Value,
     ) -> Option<(u16, Value)> {
+        if method == "GET" && url.contains("/principals/organization/") {
+            return self.organization_policy.clone().map(|policy| (200, policy));
+        }
         if method != "PUT" || !url.ends_with("/leave-request") {
             return None;
         }

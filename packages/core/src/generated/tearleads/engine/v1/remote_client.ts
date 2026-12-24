@@ -36,61 +36,9 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("author.organization id", request?.author?.organizationId);
       assertWellFormedString("author.signer user id", request?.author?.signerUserId);
       assertWellFormedString("author.signer device id", request?.author?.signerDeviceId);
-      for (const item of request?.userTargets ?? []) {
-        assertWellFormedString("user targets.user id", item?.userId);
-      }
-      for (const item of request?.userTargets ?? []) {
-        assertWellFormedString("user targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.userTargets ?? []) {
-        assertWellFormedString("user targets.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        assertWellFormedString("group policies.principal id", item?.principalId);
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        assertWellFormedString("group policies.state hash", item?.stateHash);
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        assertWellFormedString("group policies.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        for (const item1 of item?.memberUserIds ?? []) {
-          assertWellFormedString("group policies.member user ids", item1);
-        }
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          assertWellFormedString("group policies.historical heads.state hash", item1?.stateHash);
-        }
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          assertWellFormedString("group policies.historical heads.key fingerprint", item1?.keyFingerprint);
-        }
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          for (const item2 of item1?.memberUserIds ?? []) {
-            assertWellFormedString("group policies.historical heads.member user ids", item2);
-          }
-        }
-      }
-      for (const item of request?.signerPublicKeys ?? []) {
-        assertWellFormedString("signer public keys.user id", item?.userId);
-      }
-      for (const item of request?.signerPublicKeys ?? []) {
-        assertWellFormedString("signer public keys.device id", item?.deviceId);
-      }
-      for (const item of request?.signerPublicKeys ?? []) {
-        assertWellFormedString("signer public keys.key fingerprint", item?.keyFingerprint);
-      }
-      assertWellFormedString("projection json", request?.projectionJson);
       assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("recipient.subject id", request?.recipient?.subjectId);
-      assertWellFormedString("recipient.access level", request?.recipient?.accessLevel);
-      assertWellFormedString("read model cursor", request?.readModelCursor);
       assertWellFormedString("subject id", request?.subjectId);
+      assertWellFormedString("access level", request?.accessLevel);
       assertWellFormedString("local id", request?.localId);
       assertWellFormedString("document id", request?.documentId);
       assertWellFormedString("app kind", request?.appKind);
@@ -170,10 +118,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       for (const item of request?.systemContainers ?? []) {
         assertWellFormedString("system containers.icon", item?.icon);
       }
-      assertWellFormedString("members head.principal type", request?.membersHead?.principalType);
-      assertWellFormedString("members head.principal id", request?.membersHead?.principalId);
-      assertWellFormedString("members head.state hash", request?.membersHead?.stateHash);
-      assertWellFormedString("members head.key fingerprint", request?.membersHead?.keyFingerprint);
       assertWellFormedString("signer.user id", request?.signer?.userId);
       assertWellFormedString("signer.device id", request?.signer?.deviceId);
       assertWellFormedString("profile document id", request?.profileDocumentId);
@@ -200,34 +144,14 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("group commit.scope.device signer.fingerprint", request?.groupCommit?.scope?.deviceSigner?.fingerprint);
       assertWellFormedString("group commit.group id", request?.groupCommit?.groupId);
       assertWellFormedString("group commit.read model cursor", request?.groupCommit?.readModelCursor);
-      assertWellFormedString("group commit.organization state hash", request?.groupCommit?.organizationStateHash);
       assertWellFormedString("group commit.author.organization id", request?.groupCommit?.author?.organizationId);
       assertWellFormedString("group commit.author.signer user id", request?.groupCommit?.author?.signerUserId);
       assertWellFormedString("group commit.author.signer device id", request?.groupCommit?.author?.signerDeviceId);
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.user id", item?.userId);
-      }
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.user id", item?.userId);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.device id", item?.deviceId);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.key fingerprint", item?.keyFingerprint);
-      }
       assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
-      assertWellFormedString("group commit.identity bundle fingerprint", request?.groupCommit?.identityBundleFingerprint);
       assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
-      assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
+      assertWellFormedString("group commit.chosen group name", request?.groupCommit?.chosenGroupName);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     remoteRootAdmin(request) {
@@ -299,61 +223,9 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("author.organization id", request?.author?.organizationId);
       assertWellFormedString("author.signer user id", request?.author?.signerUserId);
       assertWellFormedString("author.signer device id", request?.author?.signerDeviceId);
-      for (const item of request?.userTargets ?? []) {
-        assertWellFormedString("user targets.user id", item?.userId);
-      }
-      for (const item of request?.userTargets ?? []) {
-        assertWellFormedString("user targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.userTargets ?? []) {
-        assertWellFormedString("user targets.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        assertWellFormedString("group policies.principal id", item?.principalId);
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        assertWellFormedString("group policies.state hash", item?.stateHash);
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        assertWellFormedString("group policies.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        for (const item1 of item?.memberUserIds ?? []) {
-          assertWellFormedString("group policies.member user ids", item1);
-        }
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          assertWellFormedString("group policies.historical heads.state hash", item1?.stateHash);
-        }
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          assertWellFormedString("group policies.historical heads.key fingerprint", item1?.keyFingerprint);
-        }
-      }
-      for (const item of request?.groupPolicies ?? []) {
-        for (const item1 of item?.historicalHeads ?? []) {
-          for (const item2 of item1?.memberUserIds ?? []) {
-            assertWellFormedString("group policies.historical heads.member user ids", item2);
-          }
-        }
-      }
-      for (const item of request?.signerPublicKeys ?? []) {
-        assertWellFormedString("signer public keys.user id", item?.userId);
-      }
-      for (const item of request?.signerPublicKeys ?? []) {
-        assertWellFormedString("signer public keys.device id", item?.deviceId);
-      }
-      for (const item of request?.signerPublicKeys ?? []) {
-        assertWellFormedString("signer public keys.key fingerprint", item?.keyFingerprint);
-      }
-      assertWellFormedString("projection json", request?.projectionJson);
       assertWellFormedString("container id", request?.containerId);
-      assertWellFormedString("recipient.subject id", request?.recipient?.subjectId);
-      assertWellFormedString("recipient.access level", request?.recipient?.accessLevel);
-      assertWellFormedString("read model cursor", request?.readModelCursor);
       assertWellFormedString("subject id", request?.subjectId);
+      assertWellFormedString("access level", request?.accessLevel);
       assertWellFormedString("local id", request?.localId);
       assertWellFormedString("document id", request?.documentId);
       assertWellFormedString("app kind", request?.appKind);
@@ -433,10 +305,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       for (const item of request?.systemContainers ?? []) {
         assertWellFormedString("system containers.icon", item?.icon);
       }
-      assertWellFormedString("members head.principal type", request?.membersHead?.principalType);
-      assertWellFormedString("members head.principal id", request?.membersHead?.principalId);
-      assertWellFormedString("members head.state hash", request?.membersHead?.stateHash);
-      assertWellFormedString("members head.key fingerprint", request?.membersHead?.keyFingerprint);
       assertWellFormedString("signer.user id", request?.signer?.userId);
       assertWellFormedString("signer.device id", request?.signer?.deviceId);
       assertWellFormedString("profile document id", request?.profileDocumentId);
@@ -463,34 +331,14 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("group commit.scope.device signer.fingerprint", request?.groupCommit?.scope?.deviceSigner?.fingerprint);
       assertWellFormedString("group commit.group id", request?.groupCommit?.groupId);
       assertWellFormedString("group commit.read model cursor", request?.groupCommit?.readModelCursor);
-      assertWellFormedString("group commit.organization state hash", request?.groupCommit?.organizationStateHash);
       assertWellFormedString("group commit.author.organization id", request?.groupCommit?.author?.organizationId);
       assertWellFormedString("group commit.author.signer user id", request?.groupCommit?.author?.signerUserId);
       assertWellFormedString("group commit.author.signer device id", request?.groupCommit?.author?.signerDeviceId);
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.user id", item?.userId);
-      }
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.user id", item?.userId);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.device id", item?.deviceId);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.key fingerprint", item?.keyFingerprint);
-      }
       assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
-      assertWellFormedString("group commit.identity bundle fingerprint", request?.groupCommit?.identityBundleFingerprint);
       assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
-      assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
+      assertWellFormedString("group commit.chosen group name", request?.groupCommit?.chosenGroupName);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     async remoteRootAdmin(request) {

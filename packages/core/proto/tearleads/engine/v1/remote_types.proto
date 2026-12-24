@@ -104,43 +104,26 @@ message RemotePrincipalSigner {
   bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
 }
 
-message RemotePrincipalHeadRef {
-  // `"group"` or `"organization"` when encoding a full `PrincipalHeadRef`;
-  // omitted for `LeaveOrganization.members_head`.
-  optional string principal_type = 1 [(tearleads.core.v1.require_well_formed) = true];
-  string principal_id = 2 [(tearleads.core.v1.require_well_formed) = true];
-  uint64 version = 3;
-  uint64 key_epoch = 4;
-  string state_hash = 5 [(tearleads.core.v1.require_well_formed) = true];
-  string key_fingerprint = 6 [(tearleads.core.v1.require_well_formed) = true];
-}
-
 message RemotePolicyHistorySigner {
   string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
   bytes signing_public_key = 2;
   optional string signing_key_fingerprint = 3 [(tearleads.core.v1.require_well_formed) = true];
 }
 
-// One change to an organization group, named by what the user asked for. The
-// engine reads the current policies from its verified cache, then authors and
-// signs every policy and container mutation the change takes.
+// One change to an organization group, named by what the user asked for. The engine reads
+// the policies and the keys of the people itself, then authors and signs every policy and
+// container mutation the change takes.
 message RemoteGroupCommit {
-  reserved 9;
-  reserved "payload_ciphertext";
+  reserved 4, 6 to 9, 11, 15;
+  reserved "organization_state_hash", "caller_keys", "user_targets", "signer_public_keys";
+  reserved "payload_ciphertext", "identity_bundle_fingerprint", "metadata_projection_json";
   PolicyJournalScope scope = 1;
   string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   optional string read_model_cursor = 3 [(tearleads.core.v1.require_well_formed) = true];
-  // The organization policy to build on, as `loadPolicyHistory` verified it.
-  string organization_state_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
   // Signs the policies, the container mutations and the journal entry.
   SyncAuthorCredentials author = 5;
-  optional SyncCallerUnwrapKeys caller_keys = 6;
-  repeated SyncUserEncryptionTarget user_targets = 7;
-  repeated SyncTrustedSignerPublicKey signer_public_keys = 8;
   // `addUserToGroup` and `removeUserFromGroup`.
   optional string user_id = 10 [(tearleads.core.v1.require_well_formed) = true];
-  // `addUserToGroup`.
-  optional string identity_bundle_fingerprint = 11 [(tearleads.core.v1.require_well_formed) = true];
   // `setGrant` and `revokeGrant`.
   optional string container_id = 12 [(tearleads.core.v1.require_well_formed) = true];
   // `setGrant`.
@@ -151,16 +134,13 @@ message RemoteGroupCommit {
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  // `createGroup`: opaque server-signed ContainerWriterProjectionResponse JSON
-  // object of that container, which the engine verifies (zeroized on drop).
-  optional string metadata_projection_json = 15 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
+  // `addUserToGroup`, `removeUserFromGroup` and `setGrant`: the name by which the user
+  // chose the group. Nothing is changed if the signed name is another one.
+  optional string chosen_group_name = 16 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteOrgWorkflowRequest {
-  reserved 1, 14 to 16, 24, 28 to 46, 53, 54, 56 to 58, 65 to 67, 77, 78;
+  reserved 1, 14 to 16, 24, 25, 28 to 46, 53, 54, 56 to 58, 65 to 67, 77, 78;
   reserved "params_json", "journal", "request_json", "name", "payload_ciphertext", "initial_projection";
   reserved "member_targets", "initial_grants", "external_authority_head", "organization_policy_json";
   reserved "current", "target_member", "target_encryption", "signer_encryption_secret_key";
@@ -169,7 +149,7 @@ message RemoteOrgWorkflowRequest {
   reserved "expected_encapsulation_public_key", "caller_keys";
   reserved "external_authority_json", "authority_group_id", "authority_state_hash";
   reserved "expected_references", "root_container_id", "request_body_json", "creation_intent";
-  reserved "leave_request_json", "grant", "known_current_state_json", "stage_id";
+  reserved "leave_request_json", "grant", "known_current_state_json", "stage_id", "members_head";
   RemoteOrgWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -195,7 +175,6 @@ message RemoteOrgWorkflowRequest {
   repeated RemoteProvisionedSystemContainer system_containers = 22;
   // `leaveOrganization` / `updateOrganizationMembership` fields.
   bool withdraw = 23;
-  optional RemotePrincipalHeadRef members_head = 25;
   // The root key, which the page holds. `leaveOrganization` takes `actor`
   // instead where the enrolled device signs with the key that the engine holds.
   optional RemotePrincipalSigner signer = 26;

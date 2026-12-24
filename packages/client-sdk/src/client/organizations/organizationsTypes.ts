@@ -98,14 +98,16 @@ export interface OrganizationGroupMutationResult {
     | OrganizationDirectoryAndGroups
     | null
     | undefined;
-  readonly receipt: OrganizationGroupMutationReceipt;
+  /** What the server has stored, or `null` if there was nothing left to change. */
+  readonly receipt: OrganizationGroupMutationReceipt | null;
 }
 
 export interface OrganizationGroupDeleteResult {
   readonly deleted: true;
   readonly groupId: string;
   readonly organizationId: string;
-  readonly organizationPolicy: PrincipalPolicyMutationResponse;
+  /** What the server has stored, or `null` if the group was gone already. */
+  readonly organizationPolicy: PrincipalPolicyMutationResponse | null;
 }
 
 export interface Organizations {
@@ -221,7 +223,7 @@ export interface Organizations {
   removeUserFromGroup: (
     input: RemoveOrganizationGroupUserInput,
   ) => Promise<OrganizationGroupMutationResult>;
-  /** Resolves to null if a user had no access to the folder by name any more. */
+  /** Resolves to null if the user or group had no access to the folder any more. */
   revokeGrant: (
     grant: OrganizationGrantRef,
   ) => Promise<

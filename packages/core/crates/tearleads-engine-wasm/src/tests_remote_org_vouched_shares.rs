@@ -11,13 +11,13 @@ impl Installs {
     /// Asks for Alice's folder to be shared with Bob.
     fn ask_to_share(&mut self) -> Value {
         self.device.sign_in();
-        let bob = json!({ "kind": "user", "userId": BOB_ID, "accessLevel": "read" });
-        self.device.ask_share(&bob, None)
+        let bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
+        self.device.ask_access("share", &bob)
     }
 
-    /// What is answered if nobody is to get the folder, and which incidents are recorded.
-    fn refused_share(&mut self) -> (Value, Vec<(String, String)>) {
-        let asked = self.ask_to_share();
+    /// The answer to a change that the engine does not send, as nobody has said who Bob is,
+    /// and which incidents are recorded.
+    pub(super) fn refused(&mut self, asked: Value) -> (Value, Vec<(String, String)>) {
         let result = self.serve(asked);
         assert_eq!(result["ok"], true, "{result}");
         let storage = &mut HostStoragePort::new(&self.device.host);
@@ -50,13 +50,15 @@ fn a_member_whom_the_others_vouch_for_gets_a_folder() {
     let wraps = share["wraps"].as_array().unwrap();
     let to_bob = wraps.iter().find(|wrap| wrap["recipientId"] == BOB_ID);
     let key = &to_bob.unwrap()["recipientKeyFingerprint"];
-    assert_eq!(*key, installs.bobs_key["keyFingerprint"]);
+    let of_bob = hex_lower(&sha256_bytes(&installs.bobs_keys.encap_key));
+    assert_eq!(*key, of_bob);
 }
 
 #[test]
 fn nobody_vouches_for_a_stranger() {
     let mut installs = Installs::new(None);
-    let (answer, incidents) = installs.refused_share();
+    let asked = installs.ask_to_share();
+    let (answer, incidents) = installs.refused(asked);
     assert_eq!(answer, json!({ "status": "unvouched" }));
     assert_eq!(incidents, []);
 }
@@ -66,7 +68,8 @@ fn nobody_vouches_for_a_stranger() {
 fn made_up_keys_get_no_folder_and_are_recorded() {
     let mut installs = Installs::new(Some("active"));
     installs.posing = Some(gen_keys(0xe1));
-    let (answer, incidents) = installs.refused_share();
+    let asked = installs.ask_to_share();
+    let (answer, incidents) = installs.refused(asked);
     assert_eq!(answer["status"], "refused", "{answer}");
     let code = answer["code"].as_str().unwrap().to_owned();
     assert!(!answer["error"].as_str().unwrap().is_empty(), "{answer}");

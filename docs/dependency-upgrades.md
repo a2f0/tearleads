@@ -78,7 +78,7 @@ remove them when the stated checks pass without the pin.
   [`dependencyCruise.test.ts`](../scripts/architecture/dependencyCruise.test.ts)
   passes that way. Do not use its `swc` parser instead: it misses type-only
   edges that the rules check.
-- MSW stays on 2.15.0: 3.0.3 bypasses request handlers under pinned Bun 1.4.3.
+- MSW stays on 2.15.0: 3.0.13 bypasses request handlers under pinned Bun 1.5.0.
   Revisit when MSW/Bun changes, proving interception and strict unhandled-request
   rejection under the pinned Bun runtime, not only Node.
 - Loro is pinned to the exact version 1.19.1. History identity, the void

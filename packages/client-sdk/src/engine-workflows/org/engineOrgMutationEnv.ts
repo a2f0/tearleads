@@ -1,10 +1,7 @@
 import type {
-  EngineOrgReadModelResult,
   EnginePolicyJournalScope,
-  EngineRemoteContainerMutationBaseInput,
   EngineRemotePolicyHistorySignerInput,
 } from "@tearleads/core/engine-wasm";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type { OrganizationDirectoryAndGroups } from "../../client";
 import {
   PendingPrincipalMutationError,
@@ -27,31 +24,19 @@ import {
 } from "../engineRemoteWorkflow";
 import { showEngineDirectoryAndGroups } from "./engineGroupNames";
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
-import { type EngineOrgSigner, policyJournalScopeOf } from "./engineOrgSigner";
+import { policyJournalScopeOf } from "./engineOrgSigner";
 import {
   resolvePolicyReader,
   resolvePolicyReaderSigners,
 } from "./enginePolicyReader";
-import {
-  type EngineResolvedUserTarget,
-  resolveEngineUserEncryptionTarget,
-} from "./enginePolicyResolution";
 
 export interface OrgMutationEnv {
   readonly apiBaseUrl: string;
-  readonly callerKeys: NonNullable<
-    EngineRemoteContainerMutationBaseInput["callerKeys"]
-  >;
   readonly client: EngineClient;
   readonly credentials: SyncInstallCredentialsPayload;
   readonly journalScope: EnginePolicyJournalScope;
   readonly organizationId: string;
-  readonly readModel: EngineOrgReadModelResult;
   readonly readModelCursor: string | undefined;
-  readonly rootSigningFingerprint: string;
-  readonly rootSigningPublicKeyBase64: string | null;
-  readonly signer: EngineOrgSigner;
-  readonly targetCache: Map<string, EngineResolvedUserTarget>;
   readonly tearleads: Tearleads;
   readonly userId: string;
 }
@@ -89,8 +74,7 @@ export async function findOrSyncOrgReadModel(
 /**
  * Finds out what became of the change that is saved under `scope`, so that the next one
  * can be made: the same request goes out again, and the organization's signed history
- * settles it if the server refuses it. Returns whether there was one. The policies of its
- * group may be newer than the ones that the caller has loaded.
+ * settles it if the server refuses it.
  */
 export async function settleSavedGroupChange(
   client: EngineClient,
@@ -101,13 +85,13 @@ export async function settleSavedGroupChange(
   readSigners: () => Promise<
     ReadonlyArray<EngineRemotePolicyHistorySignerInput>
   >,
-): Promise<boolean> {
+): Promise<void> {
   const saved = await client.dispatch({
     method: "getPolicyJournalStatus",
     ...journal,
   });
   if (saved.kind !== "policyJournalStatus" || saved.status.status === "empty") {
-    return false;
+    return;
   }
   try {
     const outcome = await runEngineRemoteOrgWorkflow(client, {
@@ -115,7 +99,7 @@ export async function settleSavedGroupChange(
       ...journal,
       signers: await readSigners(),
     });
-    if (readRecordField(outcome, "outcome") !== "outcome_unknown") return true;
+    if (readRecordField(outcome, "outcome") !== "outcome_unknown") return;
     throw new Error(
       readNonEmptyString(readRecordField(outcome, "error")) ??
         "The server gave no answer",
@@ -135,8 +119,7 @@ export async function prepareOrgMutationEnv(
   if (!reader || !identityTrustDomain) {
     throw new Error("Organization signing context is unavailable");
   }
-  const { organizationId, rootSigningFingerprint, runtime, signer, userId } =
-    reader;
+  const { organizationId, runtime, signer, userId } = reader;
   await ensureAuthenticatedEngineSyncSession(client, apiBaseUrl, tearleads);
   const credentials = await buildSyncCredentialsPayload({
     encryptionKeys: resolveEncryptionSecretKeys(runtime.crypto),
@@ -168,62 +151,14 @@ export async function prepareOrgMutationEnv(
     readModel.state?.cursor ?? readModel.appliedCursor ?? undefined;
   return {
     apiBaseUrl,
-    callerKeys: credentials.callerKeys ?? {},
     client,
     credentials,
     journalScope,
     organizationId,
-    readModel,
     readModelCursor,
-    rootSigningFingerprint,
-    rootSigningPublicKeyBase64: runtime.crypto.signingKeyPair
-      ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
-      : null,
-    signer,
-    targetCache: new Map(),
     tearleads,
     userId,
   };
-}
-
-/**
- * Whom to wrap a key for. People whom a folder is shared with are `"known"` or left
- * out: the engine reads the others itself, by what the folder names of them.
- */
-export async function resolveTargetsForUsers(
-  env: OrgMutationEnv,
-  userIds: ReadonlyArray<string>,
-  wanted: "all" | "known" = "all",
-): Promise<EngineResolvedUserTarget[]> {
-  const dirFpByUser = new Map<string, string | null>(
-    env.readModel.directoryUsers.map((u) => [
-      u.userId,
-      u.signingKeyFingerprint,
-    ]),
-  );
-  const unique = [...new Set(userIds)];
-  const out: EngineResolvedUserTarget[] = [];
-  for (const uid of unique) {
-    const expectedFp =
-      uid === env.userId
-        ? env.rootSigningFingerprint
-        : (dirFpByUser.get(uid) ?? null);
-    const resolved = await resolveEngineUserEncryptionTarget({
-      apiBaseUrl: env.apiBaseUrl,
-      cache: env.targetCache,
-      client: env.client,
-      expectedSigningKeyFingerprint: expectedFp,
-      organizationId: env.organizationId,
-      useCachedPin: true,
-      userId: uid,
-    });
-    if (!resolved) {
-      if (wanted === "known") continue;
-      throw new Error(`User encryption target is unavailable for ${uid}`);
-    }
-    out.push(resolved);
-  }
-  return out;
 }
 
 export function assertJournalCommitted(

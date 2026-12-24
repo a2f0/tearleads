@@ -75,7 +75,7 @@ nobody can read.
 Group membership add/remove inputs require `expectedGroupName`, captured from
 the label the user selected. The engine verifies the signed policy name before
 recipient resolution or key use
-([`engineOrgPolicyLoading.ts`](../../../../packages/client-sdk/src/engine-workflows/org/engineOrgPolicyLoading.ts),
+([`commands_remote_org_group_access.rs`](../../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_group_access.rs),
 [`group_metadata.rs`](../../../../packages/core/crates/tearleads-engine/src/admin/group_metadata.rs)).
 A mismatch fails closed and is reported as a
 [security incident](../../../security-guarantees/identity-and-policy.md#local-security-incident-detection).
@@ -235,6 +235,12 @@ times if somebody else changed the folder in the meantime. If the user has this
 access already, or none by name any more, nothing is sent and `revokeGrant`
 resolves to `null`
 ([`current_folder.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/current_folder.rs)).
+The same goes for taking a folder away from a group. That changes the group's
+signed policy and gives the group a new key, so the engine first reads the
+organization's policies and whoever in the group it does not know
+([`commands_remote_org_group_basis.rs`](../../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_group_basis.rs)).
+For many groups or people it does so in several runs, and the SDK asks again
+until it is done.
 The engine signs with the keys of live sync. If that has not started yet, the SDK
 gives them to the engine first
 ([`engineLiveSyncCredentials.ts`](../../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)).
