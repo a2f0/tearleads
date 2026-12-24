@@ -44,6 +44,21 @@ fn may_be_outdated(err: &SyncError) -> bool {
         )
 }
 
+impl BundleTargetKind {
+    /// The organization and the principal of the policy.
+    pub(super) fn policy(&self) -> (String, String) {
+        let (organization_id, principal_id) = match self {
+            Self::Referenced(target) => (&target.organization_id, &target.head.principal_id),
+            Self::Organization { organization_id } => (organization_id, organization_id),
+            Self::Admins {
+                directory,
+                organization_id,
+            } => (organization_id, &directory.admins_head().principal_id),
+        };
+        (organization_id.clone(), principal_id.clone())
+    }
+}
+
 impl GroupPolicyWarmupStep {
     /// Records `err` as an incident of the policy that was being verified.
     ///
@@ -67,8 +82,9 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    /// Records `err` as an incident of the policy being verified, falling back to
-    /// `fallback_organization_id` when verification failed while warming its signers.
+    /// Records `err` as an incident of the policy being verified, or of
+    /// `fallback_organization_id` if none was: an answer could not be read as a policy, or the
+    /// user's own keys were being read.
     pub(super) fn record_refusal_for_organization<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,

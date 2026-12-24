@@ -80,6 +80,9 @@ pub struct KeyingRefusal {
     pub kind: KeyingRefusalKind,
     /// The error's message, exactly as the TypeScript verifier worded it.
     pub message: String,
+    /// The user whose devices the refusal is about, if it is about anybody's. Only the engine
+    /// says so: no TypeScript error has it.
+    pub devices_of: Option<Box<str>>,
 }
 
 impl KeyingRefusal {
@@ -89,6 +92,7 @@ impl KeyingRefusal {
         Self {
             kind: KeyingRefusalKind::Verification(code),
             message: message.into(),
+            devices_of: None,
         }
     }
 
@@ -98,6 +102,7 @@ impl KeyingRefusal {
         Self {
             kind: KeyingRefusalKind::Error,
             message: message.into(),
+            devices_of: None,
         }
     }
 
@@ -110,6 +115,7 @@ impl KeyingRefusal {
         Self {
             kind: KeyingRefusalKind::PrincipalPolicyValidation(code),
             message: message.into(),
+            devices_of: None,
         }
     }
 

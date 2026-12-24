@@ -4,13 +4,12 @@
 //! write-ahead `principal_mutation_journal`.
 
 use serde_json::Value;
-use tearleads_client::repos::group_names::{UnreadGroupName, save_group_name};
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::admin::group_commit::{
     AuthoredGroupCommit, GroupCommitChange, GroupCommitInput, author_group_commit,
     directory_group_policies,
 };
-use tearleads_engine::admin::group_metadata::{seal_group_name, trimmed_group_name};
+use tearleads_engine::admin::group_metadata::seal_group_name;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::metadata_container::current_metadata_container;
 use tearleads_engine::admin::org_read_model::{
@@ -31,7 +30,7 @@ use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 use crate::commands_remote_containers::{
     current_user_targets, merge_caller_keys, merge_signer_public_keys,
 };
-use crate::commands_remote_org_group_keys::adopt_committed_groups;
+use crate::commands_remote_org_group_keys::{adopt_committed_groups, keep_new_group_name};
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::encode_sync_error_payload;
@@ -127,15 +126,7 @@ fn finish_commit<H: EngineHostCallbacks>(
         response,
         now_iso,
     );
-    if let (RequestedGroupChange::Create { name, .. }, Some(head)) = (&spec.change, group_head) {
-        // Nobody has to read it back.
-        let group = UnreadGroupName {
-            group_id: spec.group_id.clone(),
-            state_hash: head.state_hash.clone(),
-        };
-        let name = trimmed_group_name(name);
-        save_group_name(storage, &scope.organization_id, &group, Some(name))?;
-    }
+    keep_new_group_name(storage, spec, group_head);
     Ok((
         tearleads_engine::json_obj! {
             "outcome": "committed",

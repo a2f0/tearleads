@@ -4,7 +4,8 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
-use tearleads_core::keying::KeyingVerificationCode;
+use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use crate::admin_group_commit_fixtures::{ORG, SIGNED_AT};
 use crate::sync_container_query_helpers::{encode_container_query_response, share_container_to};
@@ -24,6 +25,7 @@ use crate::sync::held_people_fixtures::{FOLDER, public_folder, rekeyed_by, share
 use crate::sync::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::served_organization_tests::{DOCUMENT, document_in};
+use crate::sync::step_projection_checkpoints::record_keying_security_incident;
 use crate::sync::step_recipient_refresh_fixtures::{Folder, stop};
 use crate::sync::step_recipient_refresh_identity_tests::{
     Here, above_and_below_before, above_and_below_of, identity, introduce, introduce_signer,
@@ -31,7 +33,7 @@ use crate::sync::step_recipient_refresh_identity_tests::{
 };
 use crate::sync::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use crate::sync::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
-use crate::sync::vouched_users::check_named_devices;
+use crate::sync::vouched_users::{check_named_devices, of_devices};
 
 /// The signature is valid, but this device has verified another state of the folder.
 #[test]
@@ -335,4 +337,48 @@ fn devices_that_were_read_further_meanwhile_stay() {
         .unwrap();
     let target = lane.user_targets().get(dana.user_id).unwrap();
     assert_eq!(target.user_device_state_hash, dana.hash2);
+}
+
+/// Whoever handles a refusal of somebody's devices may know only what it was doing itself. All
+/// of them add to the one incident of that person.
+#[test]
+fn a_refusal_of_devices_is_recorded_under_their_user() {
+    let mut here = Here::new();
+    let storage = &mut here.org.storage;
+    let dana = build_device_chain_fixture();
+    let served = identity(dana.user_id, &dana.root_sign_pk, &dana.root_rec_pk);
+    let origin = "https://api.example";
+    let mut person = UnstoredIdentity::served(origin, dana.user_id, &served, SIGNED_AT).unwrap();
+    person
+        .add_devices(FetchedDeviceChainPages {
+            links: vec![dana.link1.clone()],
+            server_head_version: None,
+            server_head_hash: None,
+        })
+        .unwrap();
+    let not_named = check_named_devices(&person.histories, dana.user_id, &["f".repeat(64)]);
+    let refusal = KeyingRefusal::verification(KeyingVerificationCode::HashMismatch, "forked");
+    let marked = of_devices(dana.user_id, SyncError::Keying(refusal));
+    // Whoever marks it again does not know better.
+    let marked = of_devices("somebody-else", marked);
+    for err in [not_named.err().unwrap(), marked] {
+        record_keying_security_incident(
+            storage,
+            Some(origin),
+            "document.sync",
+            "document",
+            Some(DOCUMENT),
+            None,
+            &err,
+            SIGNED_AT,
+        );
+    }
+    let incidents = list_security_incidents(storage, 10).unwrap();
+    let [incident] = incidents.as_slice() else {
+        panic!("{incidents:?}");
+    };
+    assert_eq!(incident.operation, "container.recipient.verify");
+    let about = (incident.object_kind.as_str(), incident.object_id.as_deref());
+    assert_eq!(about, ("user", Some(dana.user_id)));
+    assert_eq!(incident.occurrence_count, 2);
 }
