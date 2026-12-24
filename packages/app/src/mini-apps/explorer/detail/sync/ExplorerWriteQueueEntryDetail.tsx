@@ -17,6 +17,7 @@ import {
 import {
   formatHeldPlacePath,
   getBlockedReasonLabel,
+  getLeaverReason,
   getObjectTypeLabel,
   getOperationError,
   getOperationLabel,
@@ -144,6 +145,8 @@ function getWriteQueueEntryReasons(params: {
     ...getWriteQueueEntryBlockedReasons(params.item),
     ...getWriteQueueEntryErrorReasons(params.item),
   ];
+  const leaverReason = getLeaverReason(params.item);
+  if (leaverReason !== null) reasons.push(leaverReason);
   if (reasons.length === 0) {
     reasons.push(getWriteQueueEntryWaitingReason(params.item, params.snapshot));
   }

@@ -57,6 +57,7 @@ const REFUSED_NOTE_MOVE: LocalIntent = {
   lastAttemptedAt: null,
   lastError: MOVE_ERROR,
   lastTry: null,
+  leaver: null,
   localId: "note",
   organizationId: "org",
   sourceContainerId: "drafts",

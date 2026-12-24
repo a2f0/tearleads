@@ -18,7 +18,12 @@ async function writeExecutable(path: string, source: string) {
 // the given A lookup on (0: never), with curl and sleep recorded, not run.
 // The zone's first nsFailures NS lookups fail as an unreachable resolver's
 // do: exit 9, with the diagnostic on stdout.
-async function verify(publishedFromLookup: number, nsFailures = 0) {
+// trailing is how many more addresses follow the first in a published answer.
+async function verify(
+  publishedFromLookup: number,
+  nsFailures = 0,
+  trailing = 0,
+) {
   const root = await mkdtemp(resolve(tmpdir(), "tearleads-api-verify-"));
   const log = resolve(root, "calls.log");
   try {
@@ -47,6 +52,7 @@ async function verify(publishedFromLookup: number, nsFailures = 0) {
         '    lookups=$(grep -c "^dig|+short A " "$VERIFY_TEST_LOG")',
         '    if [ "$VERIFY_TEST_PUBLISHED_FROM" -gt 0 ] && [ "$lookups" -ge "$VERIFY_TEST_PUBLISHED_FROM" ]; then',
         `      printf 'fixture-target.fixture.test.\\n${address}\\n'`,
+        '      yes 192.0.2.8 | head -n "$VERIFY_TEST_TRAILING"',
         "    fi",
         "    ;;",
         "  *) exit 9 ;;",
@@ -64,6 +70,7 @@ async function verify(publishedFromLookup: number, nsFailures = 0) {
         VERIFY_TEST_LOG: log,
         VERIFY_TEST_PUBLISHED_FROM: String(publishedFromLookup),
         VERIFY_TEST_NS_FAILURES: String(nsFailures),
+        VERIFY_TEST_TRAILING: String(trailing),
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -136,4 +143,12 @@ test("verification retries an NS lookup whose reply was dropped", async () => {
   expect(result.calls.filter((call) => call.startsWith("curl"))).toHaveLength(
     1,
   );
+});
+
+test("verification takes the first address of an answer longer than a pipe holds", async () => {
+  const result = await verify(1, 0, 20_000);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const curl = result.calls.filter((call) => call.startsWith("curl"));
+  expect(curl).toHaveLength(1);
+  expect(curl[0]).toContain(`--resolve ${hostname}:443:${address} `);
 });

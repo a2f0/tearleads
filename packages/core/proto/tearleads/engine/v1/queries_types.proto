@@ -47,6 +47,15 @@ message PendingAttachmentUploadItem {
   optional FailedTry last_try = 13;
 }
 
+// Something that has to leave a folder on the server before that folder is moved.
+message PendingLeaver {
+  // Its name on this device, if there is one.
+  optional string name = 1 [(tearleads.core.v1.zeroize) = true];
+  bool is_folder = 2;
+  // How many more have to leave.
+  uint64 others = 3;
+}
+
 // Unsent work waiting for confirmation of a changed verified signed folder path.
 message PendingHeldPlace {
   string app_kind = 1;

@@ -75,16 +75,16 @@ jobs:
           persist-credentials: false
 
       - name: Set up Bun
-        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
-          version: 2026.11.8
+          version: 2026.12.16
           install_args: bun
           cache: false
 
       # Trusted publishing needs npm 11.5.1 or later; Node 24.22.2 ships 11.19.1.
       # No registry-url: its .npmrc would point npm at an empty NODE_AUTH_TOKEN.
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false

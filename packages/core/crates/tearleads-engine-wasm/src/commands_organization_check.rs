@@ -44,6 +44,14 @@ impl OrganizationCheck {
             Self::GroupNames { .. } => "principal.policy.recover",
         }
     }
+
+    /// What it is called while its request is in flight.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::LeaveRequests => "checkLeaveRequests",
+            Self::GroupNames { .. } => "readGroupNames",
+        }
+    }
 }
 
 /// What is to be checked for the user who is signed in.
@@ -100,6 +108,12 @@ pub(crate) struct OrganizationCheckOpState {
     pub(crate) request_id: u64,
     request_digest: [u8; 32],
     run: OrganizationCheckRun,
+}
+
+impl OrganizationCheckOpState {
+    pub(crate) const fn operation_name(&self) -> &'static str {
+        self.run.check.name()
+    }
 }
 
 impl fmt::Debug for OrganizationCheckOpState {
@@ -193,7 +207,7 @@ impl WasmSyncRuntime {
             if run.settled > 0 {
                 self.check_again(run);
             } else {
-                self.finish_names(&run, None);
+                self.finish_names(&run, None, host.now_ms());
             }
             return;
         }
@@ -257,15 +271,17 @@ impl WasmSyncRuntime {
                 }
                 self.record_check_refusal(&mut storage, run, object_id, err, effects);
             }
-            self.finish_names(run, report.names.as_ref());
+            self.finish_names(run, report.names.as_ref(), host.now_ms());
             return None;
         }
     }
 
-    fn finish_names(&mut self, run: &OrganizationCheckRun, found: Option<&NamesPass>) {
+    /// Ends a pass over the names. What it missed waits from `now_ms` on, as the pass itself
+    /// may have waited long for an answer.
+    fn finish_names(&mut self, run: &OrganizationCheckRun, found: Option<&NamesPass>, now_ms: u64) {
         if let OrganizationCheck::GroupNames { pass } = run.check {
             let names = &mut self.checks.group_names;
-            names.finish(&run.organization_id, pass, found, run.now_ms);
+            names.finish(&run.organization_id, pass, found, now_ms);
         }
     }
 
