@@ -157,19 +157,24 @@ without re-triage.
   `minimatch.escape`. Do not accept untrusted patterns through either path.
   Remove when the owners support minimatch >=11.0.8; keep their current major
   API constraints until then.
-- **`ws@8.21.0`, high,
-  [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).**
-  Path: `wrangler@4.123.0` → `miniflare@5.20260811.1-alpha`, which pins it. Only
-  local development and tests run Miniflare; deployed Workers do not contain
-  it. A peer has to flood the socket with pings, and here the peers are this
-  machine's own browser, tests, and Workers runtime. Do not expose a
-  Miniflare port to another machine. Remove with the Wrangler upgrade.
+- **`ws@8.21.0` and `8.22.0`, high,
+  [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr),
+  fixed in 8.23.0.** Paths: `wrangler@4.123.0` →
+  `miniflare@5.20260811.1-alpha`, which pins 8.21.0, and the test DOM
+  `happy-dom@21.0.4`, which has 8.22.0. Only local development and tests run
+  them; deployed Workers and the published packages contain neither. A peer has
+  to flood the socket with pings, and here the peers are this machine's own
+  browser, tests, and Workers runtime. Do not expose a Miniflare port to another
+  machine. Remove the first path when Miniflare pins 8.23.0 or later. The second
+  is inside happy-dom's `^8.21.0` range, but Bun resolves a refresh to
+  Miniflare's 8.21.0, so it goes at the same time.
 - **`domutils@3.2.2`, high and moderate, fixed after 4.0.2, and
   `css-what@7.0.0`, moderate, fixed in 8.1.0.**
-  Path: `astro@7.5.3` → `svgo@4.1.0` → `css-select@6.0.0`. Astro loads SVGO only
-  when `svgoOptimizer` is configured, and the
-  [website config](../../../packages/website/astro.config.ts) does not use it.
-  Re-triage before turning it on. Remove when SVGO adopts css-select 7.
+  Path: `astro@7.5.3` → `svgo@4.1.0` → `css-select@6.0.0`; SVGO also uses
+  css-what directly. Astro loads SVGO only when `svgoOptimizer` is configured,
+  and the [website config](../../../packages/website/astro.config.ts) does not use
+  it. Re-triage before turning it on. Remove when SVGO resolves css-what 8.1.0
+  or later and a domutils release after 4.0.2.
   The domutils advisories are
   [GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf),
   [GHSA-5pwf-qwq7-cwxj](https://github.com/advisories/GHSA-5pwf-qwq7-cwxj),
