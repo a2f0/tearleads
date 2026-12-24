@@ -3907,7 +3907,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "`1` for remote-backed documents just restored from a\n`.tbu` local backup until the first verified live discovery or document\nsync confirms the document still exists on the server (clearing it to `0`).\nWhile `1`, a verified remote purge detaches the restored copy read-only\ninto Recovery (`remotely_purged`) instead of wiping it. A new note out of a\nbackup has it as well: if the server knows the note already, it stays there\nwhere the server has it."
+          "description": "`1` for documents restored from a `.tbu` local\nbackup. While `1`, a verified remote purge detaches the restored copy\nread-only into Recovery (`remotely_purged`) instead of wiping it, and clears\nit to `0`. On a new note, the answer to its creation clears it: if the server\nknows the note already, it stays there where the server has it."
         },
         {
           "name": "sync_failure_code",
