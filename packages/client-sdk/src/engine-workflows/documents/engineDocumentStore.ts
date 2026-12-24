@@ -165,8 +165,9 @@ function createWriteQueue(
 ): <T>(work: () => Promise<T>) => Promise<T> {
   const count = (change: 1 | -1) => {
     state.queuedWriteCount += change;
-    // One that is not stored is reported while something is written into it.
-    if (state.engineSession === null) refreshEngineUnsavedDocuments(client);
+    // One that is not stored is reported while something is written into it, and is
+    // blank again if that fails.
+    if (state.engineSession === null) lifecycle.emit();
   };
   return (work) => {
     count(1);
@@ -324,7 +325,7 @@ export function getOrCreateEngineDocumentStore(
     joinOpen(next) {
       const { status } = state.sessionState;
       if (status === "idle" || status === "unstored") {
-        applyJoiningOpenOptions(state.config, next);
+        applyJoiningOpenOptions(state, next);
       }
     },
     retainSession() {

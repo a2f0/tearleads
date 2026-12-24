@@ -120,6 +120,10 @@ test.each(["attach", "replace"] as const)(
     };
     const file = { bytes: broken, mimeType: "text/plain", name: "a.txt" };
     const reported = () => readEngineUnstoredDocuments(engine.client);
+    const seen: boolean[] = [];
+    store.subscribe(() => {
+      seen.push(isOpenEngineDocumentBlank(engine.client, NOTE));
+    });
     const write =
       change === "attach"
         ? store.attachFiles([file])
@@ -131,7 +135,9 @@ test.each(["attach", "replace"] as const)(
     expect(reported()).toEqual([]);
     expect(engine.disk.size).toBe(0);
     expect(engine.openings).toEqual([false]);
-    expect(isOpenEngineDocumentBlank(engine.client, NOTE)).toBe(true);
+    // Whoever watches it hears both.
+    expect(seen).toContain(false);
+    expect(seen.at(-1)).toBe(true);
   },
 );
 
@@ -415,20 +421,27 @@ test("a document deleted while it is open is not created by typing", async () =>
   });
 });
 
-test("a document deleted after it was closed is not created by typing", async () => {
-  const { engine, release, store } = await openBlank();
-  // A listener keeps the store when its session is closed.
-  store.subscribe(() => undefined);
-  await store.setText("Milk.");
-  release();
-  await turns();
-  engine.disk.delete(NOTE);
-  store.retainSession();
-  await turns();
-  await store.setText("Milk. Bread.").catch(() => undefined);
-  expect(engine.disk.size).toBe(0);
-  expect(store.getSnapshot().text).toBe("Milk. Bread.");
-});
+test.each([FIRST_WRITE, {}])(
+  "a document deleted after it was closed is not created again: %j",
+  async (first) => {
+    const engine = new ReplaceableEngine();
+    const store = storeOf(engine, first);
+    // A listener keeps the store when its session is closed.
+    store.subscribe(() => undefined);
+    const release = store.retainSession();
+    await turns();
+    await store.setText("Milk.");
+    release();
+    await turns();
+    engine.disk.delete(NOTE);
+    store.joinOpen(FIRST_WRITE);
+    store.retainSession();
+    await turns();
+    await store.setText("Milk. Bread.").catch(() => undefined);
+    expect(engine.disk.size).toBe(0);
+    expect(store.getSnapshot().text).toBe("Milk. Bread.");
+  },
+);
 
 test("only a document that is known to be unstored is created", () => {
   const create = { requestId: 7, type: "create-requested" } as const;
