@@ -51,13 +51,19 @@ impl std::fmt::Debug for DeviceChainReadStep {
 }
 
 /// What to record of `err`, the end of a read of the devices of `user_id`, if the server
-/// showed a second history of them. The read itself reports that as a storage error.
-pub(super) fn second_history_of(user_id: &str, err: &SyncError) -> Option<SyncError> {
+/// showed a second history of them, or none although this device has verified one. The read
+/// itself reports that as a storage error.
+pub(super) fn false_history_of(user_id: &str, err: &SyncError) -> Option<SyncError> {
     match err {
-        SyncError::Repo(forked @ RepoError::EquivocationDetected { scope, .. })
-            if scope.starts_with("user_device_chain:") =>
-        {
-            let refusal = as_contradiction(forked.clone().into());
+        SyncError::Repo(
+            shown @ (RepoError::EquivocationDetected { scope, .. }
+            | RepoError::RollbackDetected {
+                scope,
+                candidate_version: 0,
+                ..
+            }),
+        ) if scope.starts_with("user_device_chain:") => {
+            let refusal = as_contradiction(shown.clone().into());
             Some(of_devices(user_id, refusal))
         }
         _ => None,
@@ -122,10 +128,19 @@ impl DeviceChainReadStep {
     }
 
     /// What to record of `err`, the end of this read, if the server showed a second history
-    /// of the user's devices.
+    /// of the user's devices, or withheld the one that this device has verified.
     #[must_use]
-    pub fn second_history(&self, err: &SyncError) -> Option<SyncError> {
-        second_history_of(&self.user_id, err)
+    pub fn false_history(&self, err: &SyncError) -> Option<SyncError> {
+        false_history_of(&self.user_id, err)
+    }
+
+    /// The error if the server shows no devices, although this device has verified some.
+    fn withheld(&self, api_origin: &str, verified: &UserDeviceChainCheckpoint) -> SyncError {
+        SyncError::Repo(RepoError::RollbackDetected {
+            scope: format!("user_device_chain:{api_origin}/{}", self.user_id),
+            stored_version: verified.version,
+            candidate_version: 0,
+        })
     }
 
     fn load_checkpoint<S: StoragePort + ?Sized>(
@@ -158,13 +173,8 @@ impl DeviceChainReadStep {
         fetched: &FetchedDeviceChainPages,
     ) -> Result<Option<VerifiedDeviceChainSnapshot>, SyncError> {
         if fetched.links.is_empty() {
-            if let Some(cp) = checkpoint {
-                return Err(RepoError::RollbackDetected {
-                    scope: format!("user_device_chain:{api_origin}/{}", self.user_id),
-                    stored_version: cp.version,
-                    candidate_version: 0,
-                }
-                .into());
+            if let Some(verified) = checkpoint {
+                return Err(self.withheld(api_origin, verified));
             }
             if fetched.server_head_version.is_some() || fetched.server_head_hash.is_some() {
                 return Err(SyncError::protocol(
@@ -257,6 +267,12 @@ impl VerifiedReadStep for DeviceChainReadStep {
             let checkpoint = self.load_checkpoint(storage, api_origin)?;
             return Ok(VerifiedReadProgress::Get(self.begin(checkpoint)));
         };
+        if let Some(Err(SyncError::HttpStatus { status: 404, .. })) = incoming
+            && let Some(verified) = &checkpoint
+            && pager.is_at_first_page()
+        {
+            return Err(self.withheld(api_origin, verified));
+        }
         let resp = take_read_response(incoming)?;
         check_head_user(&resp, &self.user_id)?;
         if !pager.add_page(&resp)? {

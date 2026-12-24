@@ -76,7 +76,7 @@ function installCli(repo: string, cli = STUB): void {
 }
 
 interface Result {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
 }

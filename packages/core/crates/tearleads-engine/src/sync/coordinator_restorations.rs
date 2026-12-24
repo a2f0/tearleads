@@ -7,7 +7,6 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::documents::find_document_by_server_id;
-use tearleads_client::sync::lane::SyncLaneRun;
 
 use crate::blobs::BlobStorePort;
 
@@ -94,34 +93,31 @@ impl SyncEngine {
         }
     }
 
-    /// Clears local backoff on lanes of folders that `ContainerRestorationStep`
-    /// just verified and restored, and marks each restored folder so its next
-    /// completed document-lane crawl wakes backed-off documents and attachments
-    /// once without loosening exponential backoff for persistent failures.
+    /// Wakes the lanes of folders that `ContainerRestorationStep` just verified
+    /// and restored, and marks each restored folder so its next completed
+    /// document-lane crawl wakes its documents and attachments once without
+    /// loosening exponential backoff for persistent failures.
     pub fn wake_restored_container_lanes(&mut self, listed: &ParentLaneCrawlOutcome) {
         for cid in &listed.hydrated_container_ids {
-            self.clear_container_lane_backoffs(cid);
+            self.wake_container_lanes(cid);
             let _ = self.restored_document_lane_ids.insert(cid.clone());
         }
         for (cid, meta_id) in &listed.metadata_sync_container_ids {
-            self.scheduler
-                .clear_backoff(&format!("meta:{cid}:{meta_id}"));
+            self.wake_lane(&format!("meta:{cid}:{meta_id}"));
         }
     }
 
-    fn clear_container_lane_backoffs(&mut self, container_id: &str) {
-        let keys: Vec<String> = self
-            .scheduler
-            .lanes
-            .iter()
-            .filter(|(_, lane)| {
-                matches!(lane.run, SyncLaneRun::BackingOff { .. })
-                    && lane.kind.target_container_id() == Some(container_id)
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
-        for key in keys {
-            self.scheduler.clear_backoff(&key);
+    fn wake_lane(&mut self, key: &str) {
+        if let Some(lane) = self.scheduler.lanes.get_mut(key) {
+            lane.wake();
+        }
+    }
+
+    fn wake_container_lanes(&mut self, container_id: &str) {
+        for lane in self.scheduler.lanes.values_mut_unordered() {
+            if lane.kind.target_container_id() == Some(container_id) {
+                lane.wake();
+            }
         }
     }
 
@@ -170,13 +166,12 @@ impl SyncEngine {
     }
 
     fn clear_doc_and_blob_backoff_if_warranted(&mut self, doc_id: &str, was_restored: bool) {
-        let doc_key = format!("doc:{doc_id}");
-        let blob_key = format!("blob:{doc_id}");
-        if was_restored || self.lane_failed_with_access_loss(&doc_key) {
-            self.scheduler.clear_backoff(&doc_key);
-        }
-        if was_restored || self.lane_failed_with_access_loss(&blob_key) {
-            self.scheduler.clear_backoff(&blob_key);
+        for key in [format!("doc:{doc_id}"), format!("blob:{doc_id}")] {
+            if was_restored {
+                self.wake_lane(&key);
+            } else if self.lane_failed_with_access_loss(&key) {
+                self.scheduler.clear_backoff(&key);
+            }
         }
     }
 
