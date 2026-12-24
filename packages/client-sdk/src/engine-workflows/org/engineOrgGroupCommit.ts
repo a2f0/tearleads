@@ -66,7 +66,7 @@ function readCommitted(
   };
 }
 
-/** One run reads about 40 people, so this is enough for a group of thousands. */
+/** One run reads about 40 groups or 20 people, so this is enough for some thousands. */
 const MAX_RUNS = 100;
 const MAX_DIVERGED_RUNS = 3;
 
@@ -94,7 +94,7 @@ function throwIfRefused(
 /**
  * Makes one group change that the engine plans itself: it reads the policies and the
  * people, and starts over if somebody else was faster. It takes several runs if there are
- * many people. Returns null if there was nothing left to change.
+ * many groups or people. Returns null if there was nothing left to change.
  *
  * Throws `GroupShareNameMismatchError` if the group is not called what the user chose it by,
  * and `UnverifiedUserIdentityError` if nobody vouches for whoever is to join it.

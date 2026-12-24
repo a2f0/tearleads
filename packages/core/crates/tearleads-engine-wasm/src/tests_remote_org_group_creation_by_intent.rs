@@ -38,6 +38,8 @@ impl SharedFolder {
             let answer = if url.ends_with("/writer-projections/query") {
                 folders.extend(body["containerIds"].as_array().unwrap().clone());
                 self.read(&body["containerIds"])
+            } else if let Some(known) = self.about_deleter(&url) {
+                known
             } else if method == "GET" {
                 policy_of(&self.groups.host, url.rsplit('/').nth(1).unwrap())
             } else {
@@ -97,6 +99,22 @@ fn made_by_another_admin(shared: &mut SharedFolder, name: &str) -> Change {
     let theirs = requested(&step);
     let _ = shared.refuse(&theirs, 403, Some("forbidden"));
     theirs
+}
+
+/// All of them are read, as the new name has to differ from theirs. That takes a run of its own.
+#[test]
+fn a_group_is_named_after_many_others_were_read() {
+    let mut shared = with_the_names_folder();
+    shared.add_unread_groups(20);
+    let (folders, done) = shared.create_plainly(NEW_ID, "Team 7");
+    let data = &done["lastWorkflowResult"]["data"];
+    assert_eq!(data["outcome"], "continue", "{done}");
+    assert!(folders.is_empty(), "{folders:?}");
+    assert_eq!(shared.known_of_deleter.len(), 0);
+
+    let (_, done) = shared.create_plainly(NEW_ID, "Team 7");
+    let data = &done["lastWorkflowResult"]["data"];
+    assert_eq!(data["outcome"], "name_in_use", "{done}");
 }
 
 #[test]
