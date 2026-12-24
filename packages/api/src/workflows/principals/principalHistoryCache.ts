@@ -157,8 +157,9 @@ function storedProgressKey(input: Selection): string {
 }
 
 /**
- * Read the stored hints these lookups will want in one statement, so each
- * finds its own already read. Only a transaction keeps hints it has read.
+ * Read the stored hints these lookups, of distinct scopes, will want in one
+ * statement, so each finds its own already read. Only a transaction keeps
+ * hints it has read.
  */
 export async function prefetchBufferedPrincipalHistoryProgress(
   executor: DatabaseSession,

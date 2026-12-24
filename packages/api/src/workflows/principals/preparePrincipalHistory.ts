@@ -21,7 +21,6 @@ import type {
 } from "./principalHistoryPreparationRequest";
 import { principalHistoryProtection } from "./principalHistoryProtection";
 import {
-  type PrincipalHistoryReads,
   principalHistoryError,
   principalHistoryHead,
   principalHistorySigner,
@@ -32,6 +31,7 @@ import {
   selectStoredPrincipalHistoryReferences,
 } from "./principalHistoryReferences";
 import {
+  type PrincipalHistoryReads,
   resumeStoredPrincipalHistory,
   saveStoredPrincipalHistory,
 } from "./principalHistoryResume";

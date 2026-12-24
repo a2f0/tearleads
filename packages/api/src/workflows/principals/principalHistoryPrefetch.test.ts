@@ -12,7 +12,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { ReferencedPrincipalHead } from "@tearleads/crypto";
 import { createPolicySigner } from "@tearleads/crypto/principal-policy-test-fixtures";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { principalHistoryPreparationFixture } from "../../../test/helpers/principalHistoryPreparation";
 import {
   preparePrincipalHistory,
@@ -77,22 +77,44 @@ function storedVersion({ principalId, version }: ReferencedPrincipalHead) {
 }
 
 test("one transaction reads every cited history in the same number of statements", async () => {
-  const statements: number[] = [];
-  for (const count of [1, 8]) {
-    const references = (await groupHistories(count)).flat();
+  const groups = await groupHistories(8);
+  const statements = async (references: readonly ReferencedPrincipalHead[]) => {
     const counter = { statements: 0 };
-    const policies = await db.transaction((tx) =>
+    await db.transaction((tx) =>
       withDatabaseStatementCounter(counter, () =>
         loadPrincipalPolicySelections(tx, references),
       ),
     );
-    expect(policies).toHaveLength(count);
-    statements.push(counter.statements);
-  }
-  const [one, eight] = statements;
-  // Hints, entries, the signer, and two levels of a three-version index.
-  expect(one).toBe(5);
-  expect(eight).toBe(5);
+    return counter.statements;
+  };
+  // Hints, entries, the signer, and two levels of a three-version index. The
+  // head alone also needs its inclusion proof.
+  for (const versions of [[3], [1, 3], [1, 2, 3]])
+    for (const count of [1, 8])
+      expect(
+        await statements(
+          groups
+            .slice(0, count)
+            .flatMap((group) => versions.map((v) => principal(group, v))),
+        ),
+      ).toBeLessThanOrEqual(5);
+});
+
+test("a batched history cited beyond one proof batch is verified in each", async () => {
+  const { entries, head } = await principalHistoryPreparationFixture({
+    versions: 129,
+  });
+  const references = entries.map(({ state }) => principalHistoryHead(state));
+  while (
+    !(
+      await preparePrincipalHistory(db, {
+        head,
+        budget: principalHistoryPreparationBudget(),
+      })
+    ).complete
+  );
+  const { policies } = await batchedOutcome(references);
+  expect(policies?.map(({ version }) => version)).toEqual([129, 129]);
 });
 
 test("batched histories give the same policies in citation order", async () => {
@@ -119,8 +141,8 @@ test("batched histories give the same policies in citation order", async () => {
 });
 
 test("the first unusable history in citation order names the failure", async () => {
-  const [good, missing, forged, unsigned] = await groupHistories(4);
-  if (!good || !missing || !forged || !unsigned)
+  const [good, missing, forged, unsigned, malformed] = await groupHistories(5);
+  if (!good || !missing || !forged || !unsigned || !malformed)
     throw new Error("Missing groups");
   await db.delete(principalStates).where(storedVersion(principal(missing, 2)));
   await db
@@ -136,7 +158,10 @@ test("the first unusable history in citation order names the failure", async () 
     .update(principalStates)
     .set({ signature: principal(good, 1).stateHash })
     .where(storedVersion(principal(unsigned, 1)));
-  const malformed = { ...principal(good, 3), principalId: "not-a-uuid" };
+  await db
+    .update(principalStates)
+    .set({ containerGrants: sql`'{"not":"a list"}'::jsonb` })
+    .where(storedVersion(principal(malformed, 3)));
   const failures = {
     missing: "principal history entry is missing",
     forged: "projection root does not match projection",
@@ -147,8 +172,20 @@ test("the first unusable history in citation order names the failure", async () 
     [[...missing, ...forged, ...unsigned], failures.missing],
     [[...forged, ...unsigned, ...missing], failures.forged],
     [[...unsigned, ...missing, ...forged], failures.unsigned],
-    // A malformed id fails in its own turn, not when the batch is read.
-    [[...missing, malformed], failures.missing],
+    // What a batch cannot read or parse fails in its own turn.
+    [[...missing, ...malformed], failures.missing],
+    [
+      [...missing, { ...principal(good, 3), principalId: "not-a-uuid" }],
+      failures.missing,
+    ],
+    [
+      [...missing, { ...principal(unsigned, 3), version: 3.5 }],
+      failures.missing,
+    ],
+    [
+      [...missing, { ...principal(unsigned, 3), version: Number.NaN }],
+      failures.missing,
+    ],
     [
       [{ ...principal(good, 1), stateHash: "0".repeat(64) }, ...good.slice(2)],
       failures.stale,

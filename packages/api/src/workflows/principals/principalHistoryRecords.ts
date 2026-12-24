@@ -73,21 +73,13 @@ function toPrincipalHistoryEntry(
 
 /**
  * Stored entries one call read up front for several principals. They are as
- * unverified as any other read, and never kept beyond that call.
+ * unverified as any other read, parsed where each is used, and never kept
+ * beyond that call.
  */
 export type PrefetchedPrincipalHistoryEntries = ReadonlyMap<
   string,
-  PrincipalPolicyStateChainEntry
+  () => PrincipalPolicyStateChainEntry
 >;
-
-/**
- * What one verification call hands to, or takes from, its entry reads. Never
- * both: a prefetched entry carries no payload or envelopes for `artifactRead`.
- */
-export interface PrincipalHistoryReads {
-  readonly artifactRead?: PrincipalPolicyArtifactRead;
-  readonly entries?: PrefetchedPrincipalHistoryEntries;
-}
 
 function entryKey(key: PrincipalHistoryEntryKey): string {
   return JSON.stringify([key.principalType, key.principalId, key.version]);
@@ -102,9 +94,9 @@ export async function prefetchPrincipalHistoryEntries(
     ...distinct.values(),
   ]);
   return new Map(
-    entries.map((entry) => [
-      entryKey(entry.state),
-      toPrincipalHistoryEntry(entry),
+    entries.map(({ key, parse }) => [
+      entryKey(key),
+      () => toPrincipalHistoryEntry(parse()),
     ]),
   );
 }
@@ -147,7 +139,7 @@ export async function readPrincipalHistoryEntries(
     const entry = prefetched?.get(
       entryKey({ principalType, principalId, version }),
     );
-    if (entry) found.set(version, entry);
+    if (entry) found.set(version, entry());
     else missing.push(version);
   }
   const entries = await readPrincipalHistoryEntriesAtVersions(executor, {
@@ -201,11 +193,14 @@ export async function assertPrincipalHistoryEntryUnchanged(
   expected: PrincipalPolicyStateChainEntry,
   kind: PrincipalHistoryVerificationKind,
   signers: SignerCache,
-  reads: PrincipalHistoryReads,
+  reads: {
+    readonly artifactRead?: PrincipalPolicyArtifactRead | undefined;
+    readonly entries?: PrefetchedPrincipalHistoryEntries | undefined;
+  },
 ): Promise<void> {
   const { principalType, principalId, version } = expected.state;
   const stored =
-    reads.entries?.get(entryKey({ principalType, principalId, version })) ??
+    reads.entries?.get(entryKey({ principalType, principalId, version }))?.() ??
     (await readPrincipalHistoryEntry(
       executor,
       expected.state,

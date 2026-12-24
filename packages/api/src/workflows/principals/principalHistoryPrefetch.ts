@@ -2,13 +2,11 @@ import {
   type DatabaseSession,
   isDatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import {
-  type PrincipalPolicyHistoryInput,
-  type ReferencedPrincipalHead,
-  restorePrincipalPolicyHistoryVerifier,
+import type {
+  PrincipalPolicyHistoryInput,
+  ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import { isUuidV4String } from "@tearleads/validators/util";
-import type { PrincipalHistoryEntryKey } from "../../access/read/principalHistoryProgress";
 import { beginPrincipalHistoryVerification } from "../../utils/principalHistoryWork";
 import {
   prefetchBufferedPrincipalHistoryProgress,
@@ -19,42 +17,24 @@ import {
   readPrincipalHistoryProofNodes,
 } from "./principalHistoryProofNodes";
 import { principalHistoryProtection } from "./principalHistoryProtection";
+import { prefetchPrincipalHistoryEntries } from "./principalHistoryRecords";
 import {
   type PrincipalHistoryReads,
-  prefetchPrincipalHistoryEntries,
-  principalHistoryHead,
-} from "./principalHistoryRecords";
+  type RestoredPrincipalHistory,
+  restoreStoredPrincipalHistory,
+  type SavedPrincipalHistory,
+} from "./principalHistoryResume";
 
-type Protection = ReturnType<typeof principalHistoryProtection>;
-type SavedProgress = NonNullable<
-  Awaited<ReturnType<typeof selectBufferedPrincipalHistoryProgress>>
->;
-
-/** The saved prefix's index, or null when it does not cover the head. */
-async function savedProofTree(
-  input: PrincipalPolicyHistoryInput,
-  local: Protection,
-  saved: SavedProgress,
-  versions: readonly number[],
-): Promise<PrincipalHistoryProofTree | null> {
-  const restored = await restorePrincipalPolicyHistoryVerifier(
-    input,
-    saved.progress,
-    local.protection,
+/** PostgreSQL refuses other values, which would fail the whole batch. */
+function isReadable({ principalId, version }: ReferencedPrincipalHead) {
+  return (
+    isUuidV4String(principalId) && Number.isSafeInteger(version) && version > 0
   );
-  if (!restored.ok) return null;
-  const finished = restored.value.finish(principalHistoryHead(saved));
-  if (!finished.ok) return null;
-  return {
-    rootHash: finished.value.indexRootHash,
-    treeSize: finished.value.currentEntry.state.version,
-    versions,
-  };
 }
 
 /**
- * Read what verifying these principals' saved histories needs, in a number of
- * statements that does not grow with the number of principals. This decides
+ * Read what verifying these distinct principals' saved histories needs, in a
+ * number of statements that does not grow with each principal. This decides
  * and refuses nothing: each history is still verified alone and in order,
  * reads for itself whatever is absent here, and raises its own errors.
  *
@@ -68,33 +48,36 @@ export async function prefetchPrincipalHistories(
     readonly grouped: readonly ReferencedPrincipalHead[];
   }[],
 ): Promise<PrincipalHistoryReads> {
-  if (!isDatabaseTransaction(executor)) return {};
+  const readable = selections.filter(({ grouped }) =>
+    grouped.every(isReadable),
+  );
+  if (readable.length === 0 || !isDatabaseTransaction(executor)) return {};
   beginPrincipalHistoryVerification();
-  const requests = selections
-    // PostgreSQL refuses a malformed id. Leave that to the id's own turn.
-    .filter(({ head }) => isUuidV4String(head.principalId))
-    .map(({ head, grouped }) => {
-      const input: PrincipalPolicyHistoryInput = {
-        principalType: head.principalType,
-        principalId: head.principalId,
-        retainedReferences: [],
-      };
-      const local = principalHistoryProtection(input, "policy");
-      return {
-        input,
-        local,
-        lookup: { ...local.scope, throughVersion: head.version },
-        cited: grouped
-          .map(({ version }) => version)
-          .filter((version) => version !== head.version),
-      };
-    });
+  const requests = readable.map(({ head, grouped }) => {
+    const input: PrincipalPolicyHistoryInput = {
+      principalType: head.principalType,
+      principalId: head.principalId,
+      retainedReferences: [],
+    };
+    const local = principalHistoryProtection(input, "policy");
+    return {
+      input,
+      local,
+      lookup: { ...local.scope, throughVersion: head.version },
+      cited: grouped.map(({ principalType, principalId, version }) => ({
+        principalType,
+        principalId,
+        version,
+      })),
+    };
+  });
   try {
     await prefetchBufferedPrincipalHistoryProgress(
       executor,
       requests.map(({ lookup }) => lookup),
     );
-    const keys: PrincipalHistoryEntryKey[] = [];
+    const restored = new Map<SavedPrincipalHistory, RestoredPrincipalHistory>();
+    const keys: (typeof requests)[number]["cited"] = [];
     const trees: PrincipalHistoryProofTree[] = [];
     for (const { input, local, lookup, cited } of requests) {
       const saved = await selectBufferedPrincipalHistoryProgress(
@@ -103,16 +86,20 @@ export async function prefetchPrincipalHistories(
       );
       // Unprepared history is walked entry by entry, or refused.
       if (saved?.version !== lookup.throughVersion) continue;
-      const { principalType, principalId } = input;
-      for (const version of [saved.version, ...cited])
-        keys.push({ principalType, principalId, version });
-      if (cited.length === 0) continue;
-      const tree = await savedProofTree(input, local, saved, cited);
-      if (tree) trees.push(tree);
+      const usable = await restoreStoredPrincipalHistory(input, saved, local);
+      if (!usable) continue;
+      restored.set(saved, usable);
+      keys.push(...cited);
+      trees.push({
+        rootHash: usable.history.indexRootHash,
+        treeSize: usable.history.currentEntry.state.version,
+        versions: cited.map(({ version }) => version),
+      });
     }
     // These stay in the transaction's node cache.
     await readPrincipalHistoryProofNodes(executor, trees);
-    return { entries: await prefetchPrincipalHistoryEntries(executor, keys) };
+    const entries = await prefetchPrincipalHistoryEntries(executor, keys);
+    return { entries, restored };
   } finally {
     for (const { local } of requests) local.protection.localKey.fill(0);
   }

@@ -10,7 +10,7 @@ import {
   principalHistoryExecutionBudget,
   requirePrincipalHistoryContinuation,
 } from "./principalHistoryExecution";
-import type { PrincipalHistoryReads } from "./principalHistoryRecords";
+import type { PrincipalHistoryReads } from "./principalHistoryResume";
 
 /** Reuse a verified prefix or yield to preparation outside the transaction. */
 export async function getVerifiedPrincipalHistory(

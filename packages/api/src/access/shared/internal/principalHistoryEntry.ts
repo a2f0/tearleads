@@ -288,9 +288,15 @@ function resolveCachedEntryArtifacts(
   );
 }
 
-function entriesFromRows(
+/** An entry's key, and its parsing, which refuses a malformed row. */
+interface EntryRead {
+  readonly key: EntryScope;
+  readonly parse: () => StoredPrincipalStateChainEntry;
+}
+
+function entryReads(
   rows: Awaited<ReturnType<typeof buildEntryRead>>,
-): StoredPrincipalStateChainEntry[] {
+): EntryRead[] {
   const members = Map.groupBy(
     rows.filter((row) => row.kind === "member"),
     principalStateReferenceKey,
@@ -298,11 +304,14 @@ function entriesFromRows(
   return rows
     .filter((row) => row.kind === "state")
     .map((state) => ({
-      state: toStoredPrincipalState(state),
-      grants: readStoredPrincipalContainerGrants(state.containerGrants),
-      projection: (members.get(principalStateReferenceKey(state)) ?? [])
-        .map(toStoredProjectionMember)
-        .sort((a, b) => compareCanonicalStrings(a.userId, b.userId)),
+      key: state,
+      parse: () => ({
+        state: toStoredPrincipalState(state),
+        grants: readStoredPrincipalContainerGrants(state.containerGrants),
+        projection: (members.get(principalStateReferenceKey(state)) ?? [])
+          .map(toStoredProjectionMember)
+          .sort((a, b) => compareCanonicalStrings(a.userId, b.userId)),
+      }),
     }));
 }
 
@@ -377,22 +386,23 @@ export async function readPrincipalHistoryEntryRows(
       artifactRead.artifacts = resolved;
     }
   }
-  return entriesFromRows(rows);
+  return entryReads(rows).map(({ parse }) => parse());
 }
 
 /**
  * Read these exact entries, of any principals, in one statement for each 100
- * keys. Rows are unverified, and a missing entry is absent from the result.
+ * keys. Rows are unverified, a missing entry is absent from the result, and a
+ * malformed one is refused only when its own caller parses it.
  */
 export async function readPrincipalHistoryEntryBatch(
   executor: DatabaseSession,
   keys: readonly EntryScope[],
-): Promise<StoredPrincipalStateChainEntry[]> {
-  const entries: StoredPrincipalStateChainEntry[] = [];
+): Promise<EntryRead[]> {
+  const entries: EntryRead[] = [];
   for (let start = 0; start < keys.length; start += ENTRY_BATCH_SIZE) {
     const batch = keys.slice(start, start + ENTRY_BATCH_SIZE);
     entries.push(
-      ...entriesFromRows(
+      ...entryReads(
         await buildEntryRead(executor, or(...batch.map(entryFilter))),
       ),
     );
