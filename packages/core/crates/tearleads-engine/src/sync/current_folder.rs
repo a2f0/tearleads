@@ -94,7 +94,7 @@ where
     ) -> Result<UserEncryptionTarget, SyncError> {
         self.read_person(user_id, now_iso)?;
         let held = self.exec.user_targets().get(user_id).cloned();
-        held.ok_or_else(|| SyncError::protocol(format!("no key of user '{user_id}' is known")))
+        held.ok_or_else(|| SyncError::Protocol(format!("no key of user '{user_id}' is known")))
     }
 }
 

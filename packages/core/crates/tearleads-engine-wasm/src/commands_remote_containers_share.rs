@@ -135,7 +135,7 @@ fn recipient_of<'a>(
     op: &'a ContainerMutationOp,
     ctx: &'a ContainerMutationContext<'_>,
 ) -> Result<(&'a str, ContainerShareRecipient<'a>, Option<&'a str>), SyncError> {
-    let missing = |what: &str, id: &str| SyncError::protocol(format!("missing {what} for '{id}'"));
+    let missing = |what: &str, id: &str| SyncError::Protocol(format!("missing {what} for '{id}'"));
     match op {
         ContainerMutationOp::ShareWithPerson {
             container_id,
