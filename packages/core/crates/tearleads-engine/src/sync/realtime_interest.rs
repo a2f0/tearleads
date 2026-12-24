@@ -81,6 +81,20 @@ pub enum RealtimeConnectionState {
 }
 
 impl RealtimeConnectionState {
+    /// Whether a socket belongs to this state, so that a close can be about it. A
+    /// socket that was closed on purpose can report that late, while the ticket
+    /// for the next one is on its way.
+    #[must_use]
+    pub const fn has_socket(&self) -> bool {
+        match self {
+            Self::Connecting { .. }
+            | Self::AwaitingTree { .. }
+            | Self::DeclaringInitial { .. }
+            | Self::Acknowledged { .. } => true,
+            Self::Disconnected { .. } | Self::Closed => false,
+        }
+    }
+
     pub(super) const fn clear_reconnect_backoff(&mut self) {
         if let Self::Disconnected {
             next_reconnect_at_ms,

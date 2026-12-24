@@ -210,7 +210,7 @@ impl WasmSyncRuntime {
             DriverEvent::WsStateChanged(WebSocketState::Closed),
             &mut effects,
         );
-        if !self.online {
+        if !self.online || !self.engine.realtime().connection_state().has_socket() {
             return effects;
         }
         self.engine.on_ws_close(now_ms);
