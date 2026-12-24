@@ -392,19 +392,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         ],
         [
           {
-            operation: "verifyRosterRecipient",
-            organizationId: ORG_ID,
-            signers: [{ signingPublicKeyBase64: SIG_PUB_B64, userId: USER_ID }],
-            userId: USER_ID,
-          },
-          {
-            kind: "http",
-            method: "GET",
-            path: `/auth/user-identity/${USER_ID}`,
-          },
-        ],
-        [
-          {
             operation: "flushPersonalOrgRotation",
             organizationId: ORG_ID,
             rootRecoveryPublicKeyBase64: KEM_PUB_B64,

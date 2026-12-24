@@ -111,7 +111,6 @@ export const ENGINE_WORKFLOW_POLICIES: {
     updateOrgProfile: "exclusive",
     updateOrganizationMembership: "exclusive",
     updateRosterEntry: "exclusive",
-    verifyRosterRecipient: "concurrent",
   },
   remoteRootAdmin: {
     getIdentity: "concurrent",

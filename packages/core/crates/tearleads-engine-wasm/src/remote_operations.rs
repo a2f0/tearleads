@@ -136,7 +136,6 @@ remote_operations! {
         LoadPolicyHistory = "loadPolicyHistory" => READ_AND_STORE,
         LoadPolicyHistoryPage = "loadPolicyHistoryPage" => READ_AND_STORE,
         ImportVerifiedUser = "importVerifiedUser" => READ_AND_STORE,
-        VerifyRosterRecipient = "verifyRosterRecipient" => READ_AND_STORE,
         FlushPersonalOrgRotation = "flushPersonalOrgRotation" => EXCLUSIVE,
     }
 }
@@ -258,7 +257,6 @@ impl OrgWorkflowSpec {
             Self::LoadPolicyHistory { .. } => OrgOperation::LoadPolicyHistory,
             Self::LoadPolicyHistoryPage(_) => OrgOperation::LoadPolicyHistoryPage,
             Self::ImportVerifiedUser { .. } => OrgOperation::ImportVerifiedUser,
-            Self::VerifyRosterRecipient(_) => OrgOperation::VerifyRosterRecipient,
             Self::FlushPersonalOrgRotation(_) => OrgOperation::FlushPersonalOrgRotation,
         }
     }

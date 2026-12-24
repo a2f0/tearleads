@@ -27,7 +27,6 @@ use crate::commands_remote::RemoteTapeRawOutput;
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
 use crate::commands_remote_org::OrgWorkflowSpec;
-use crate::commands_remote_org_admission::encode_roster_refusal;
 use crate::commands_remote_tape_step::record_workflow_keying_incident;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_secrets::{RemoteResultMeta, encode_step_limit_result};
@@ -439,12 +438,6 @@ fn evaluate<H: EngineHostCallbacks>(
         return RemoteStepOutcome::Yield(request);
     }
     let overtaken = |err: &SyncError| input.overtaken && is_rollback_refusal(err);
-    let result = result.or_else(|err| {
-        let refusal = (!overtaken(&err) && is_roster_check(&st.spec))
-            .then(|| encode_roster_refusal(&err))
-            .flatten();
-        refusal.ok_or(err)
-    });
     match result {
         Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
             ok: true,
@@ -462,12 +455,4 @@ fn evaluate<H: EngineHostCallbacks>(
             }
         }
     }
-}
-
-fn is_roster_check(spec: &RemoteTapeSpec) -> bool {
-    matches!(
-        spec,
-        RemoteTapeSpec::OrgWorkflow(spec)
-            if matches!(**spec, OrgWorkflowSpec::VerifyRosterRecipient(_))
-    )
 }

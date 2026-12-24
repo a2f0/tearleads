@@ -26,7 +26,6 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use crate::commands_leave_request_check::encode_verified_roster_user;
-use crate::commands_remote_org_admission::exec_verify_roster_recipient;
 use crate::commands_remote_org_groups::execute_group_commit;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
@@ -294,9 +293,6 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         | OrgWorkflowSpec::ImportVerifiedUser { .. } => Err(SyncError::Protocol(
             "verified reads do not run as replayed workflows".to_owned(),
         )),
-        OrgWorkflowSpec::VerifyRosterRecipient(inner) => {
-            exec_verify_roster_recipient(storage, client, inner, now_iso)
-        }
         OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_settled_personal_org_rotation(
             storage, client, rng, held, executor, inner, now_ms, now_iso,
         ),

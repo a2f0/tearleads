@@ -120,7 +120,6 @@ pub(crate) enum OrgWorkflowSpec {
         use_cached_pin: bool,
         pin_only: bool,
     },
-    VerifyRosterRecipient(Box<VerifyRosterRecipientSpec>),
     FlushPersonalOrgRotation(Box<FlushPersonalOrgRotationSpec>),
 }
 

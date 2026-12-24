@@ -303,13 +303,6 @@ function applyOrgGroupsAndPolicy(
     case "importVerifiedUser":
       applyImportVerifiedUserFields(req, payload);
       return;
-    case "verifyRosterRecipient":
-      req.operation = RemoteOrgWorkflowOperation.VERIFY_ROSTER_RECIPIENT;
-      req.organizationId = payload.organizationId;
-      req.userId = payload.userId;
-      req.policySigners = encodePolicySigners(payload.signers);
-      copyOptStringFields(req, payload, ["membersGroupId", "membersStateHash"]);
-      return;
     case "flushPersonalOrgRotation":
       applyFlushRotationFields(req, payload, secrets);
       return;

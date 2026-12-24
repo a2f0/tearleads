@@ -219,15 +219,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
-      readonly operation: "verifyRosterRecipient";
-      readonly organizationId: string;
-      readonly userId: string;
-      readonly membersGroupId?: string;
-      readonly membersStateHash?: string;
-      readonly signers?: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-      readonly nowIso?: string;
-    }
-  | {
       readonly operation: "flushPersonalOrgRotation";
       readonly organizationId: string;
       readonly userId: string;

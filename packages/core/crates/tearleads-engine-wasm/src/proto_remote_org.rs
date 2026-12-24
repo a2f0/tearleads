@@ -275,21 +275,6 @@ fn decode_org_and_user_ids(
     ))
 }
 
-fn decode_verify_roster_recipient(
-    req: &RemoteOrgWorkflowRequest,
-) -> Result<OrgWorkflowSpec, EngineProtoError> {
-    let (organization_id, user_id) = decode_org_and_user_ids(req)?;
-    Ok(OrgWorkflowSpec::VerifyRosterRecipient(Box::new(
-        VerifyRosterRecipientSpec {
-            organization_id,
-            user_id,
-            members_group_id: opt_string(req.members_group_id.as_deref(), "membersGroupId")?,
-            members_state_hash: opt_string(req.members_state_hash.as_deref(), "membersStateHash")?,
-            signers: decode_policy_signers_proto(&req.policy_signers)?,
-        },
-    )))
-}
-
 fn decode_flush_personal_org_rotation(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
@@ -410,7 +395,6 @@ pub(crate) fn decode_remote_org_workflow_request(
         RemoteOrgWorkflowOperation::LoadPolicyHistory => decode_load_policy_history(req)?,
         RemoteOrgWorkflowOperation::LoadPolicyHistoryPage => decode_load_policy_history_page(req)?,
         RemoteOrgWorkflowOperation::ImportVerifiedUser => decode_import_verified_user(req)?,
-        RemoteOrgWorkflowOperation::VerifyRosterRecipient => decode_verify_roster_recipient(req)?,
         RemoteOrgWorkflowOperation::FlushPersonalOrgRotation => {
             decode_flush_personal_org_rotation(req)?
         }

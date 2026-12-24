@@ -143,7 +143,7 @@ showed five faults:
 - **About 62 members were the limit.** Fixed: a look spans several workflows
   rather than hitting the 64-step cap (`MAX_REMOTE_WORKFLOW_STEPS`).
 - **A member this install never verified stops it.** Fixed for shared
-  organizations, which ask the signed member list (`verifyRosterRecipient`);
+  organizations, which ask the signed member list (`roster_vouching.rs`);
   personal ones still stop (`personal_org_rotation_trust.rs`).
 
 **Fix:** done, apart from the deleted folder; see

@@ -73,8 +73,7 @@
     "syncReadModel": "concurrent",
     "updateOrgProfile": "exclusive",
     "updateOrganizationMembership": "exclusive",
-    "updateRosterEntry": "exclusive",
-    "verifyRosterRecipient": "concurrent"
+    "updateRosterEntry": "exclusive"
   },
   "remoteRootAdmin": {
     "getIdentity": "concurrent",

@@ -116,9 +116,6 @@ pub(crate) fn parse_extended_org_workflow_spec(
         "loadPolicyHistory" => parse_load_policy_history(params),
         "loadPolicyHistoryPage" => parse_load_policy_history_page(params),
         "importVerifiedUser" => parse_import_verified_user(params),
-        "verifyRosterRecipient" => {
-            crate::commands_remote_org_admission::parse_verify_roster_recipient_spec(params)
-        }
         "flushPersonalOrgRotation" => {
             crate::commands_remote_org_admission::parse_flush_personal_org_rotation_spec(params)
         }
