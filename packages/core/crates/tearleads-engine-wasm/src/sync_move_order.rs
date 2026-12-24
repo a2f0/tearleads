@@ -19,6 +19,7 @@
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{
     LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
@@ -83,8 +84,8 @@ struct QueuedMove<'a> {
     folder: &'a str,
     /// It cannot go out now.
     waits: bool,
-    /// It goes out without the user doing anything, if what it needs does.
-    goes_by_itself: bool,
+    /// Something that it waits for ends only when the user does something.
+    waits_for_user: bool,
     /// The moves that its new place waits for.
     needs: Vec<String>,
     /// The moves that take something out of its folder.
@@ -114,7 +115,7 @@ fn keep_back(queue: &[QueuedMove<'_>]) -> StringSet {
     while let Some(queued) = queue.iter().find(|queued| {
         let mut needs = queued.needs.iter();
         !never.contains(queued.folder)
-            && (!queued.goes_by_itself || needs.any(|other| never.contains(other)))
+            && (queued.waits_for_user || needs.any(|other| never.contains(other)))
     }) {
         let _ = never.insert(queued.folder.to_owned());
     }
@@ -151,6 +152,14 @@ fn keep_back(queue: &[QueuedMove<'_>]) -> StringSet {
     }
 }
 
+fn has_unsettled_move<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    folder: &str,
+) -> Result<bool, SyncError> {
+    let intent = get_local_intent(storage, LocalIntentLane::ContainerMove, folder)?;
+    Ok(intent.is_some_and(|i| !matches!(i.sync_status, LocalIntentSyncStatus::Synced)))
+}
+
 fn find_kept_back<S: StoragePort + ?Sized>(
     runtime: &WasmSyncRuntime,
     storage: &mut S,
@@ -168,16 +177,24 @@ fn find_kept_back<S: StoragePort + ?Sized>(
     for intent in moves {
         let folder = intent.subject_id.as_str();
         let waits = has_to_wait(&runtime.engine, storage, intent)?;
-        let mut goes_by_itself = !waits;
         let mut needs = Vec::new();
+        let mut waits_for_creation = false;
+        let mut waits_for_user = false;
         if waits {
             for id in &folder_and_above(storage, &intent.target_container_id)? {
-                goes_by_itself = goes_by_itself || will_be_created(storage, id)?;
+                match will_be_created(storage, id)? {
+                    Some(true) => waits_for_creation = true,
+                    Some(false) => waits_for_user = true,
+                    None => {}
+                }
                 if id != folder && folders.contains(id) {
                     needs.push(id.clone());
+                } else if id != folder && has_unsettled_move(storage, id)? {
+                    waits_for_user = true;
                 }
             }
-            goes_by_itself = goes_by_itself || !needs.is_empty();
+            // Nothing in its new place explains it, such as a bill that is to be paid.
+            waits_for_user = waits_for_user || !waits_for_creation && needs.is_empty();
         }
         let mut leavers = Vec::new();
         // What is taken back goes to where it was.
@@ -189,7 +206,7 @@ fn find_kept_back<S: StoragePort + ?Sized>(
         queue.push(QueuedMove {
             folder,
             waits,
-            goes_by_itself,
+            waits_for_user,
             needs,
             leavers,
         });
