@@ -70,6 +70,10 @@ where
         ids,
         may_be_deleted,
     )?;
+    // First, as a proof can make this device read a newer state of a folder above.
+    for (_, projection) in &served {
+        ctx.accept(storage, projection)?;
+    }
     let sync_client = client.as_sync_client_mut();
     deletions.prove(
         storage,
@@ -81,9 +85,6 @@ where
         groups_now,
         proven,
     )?;
-    for (_, projection) in &served {
-        ctx.accept(storage, projection)?;
-    }
     Ok(collect_btree_map(served))
 }
 

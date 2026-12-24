@@ -245,10 +245,10 @@ fn the_grant_stays_if_the_later_state_cannot_be_read() {
     );
 }
 
-/// The folder has changed twice since. A folder without its whole history is not valid, so
-/// the group does not change at all.
+/// The folder has changed twice since. One without its whole history is not valid, but
+/// nobody could be removed from the group if that stopped the change.
 #[test]
-fn the_change_stops_if_the_server_does_not_show_what_came_in_between() {
+fn the_grant_stays_if_the_server_does_not_show_what_came_in_between() {
     let team = team_of(&[ALICE, CAROL_.user.user_id]);
     let (mut world, proof) = deleted_by_dave_before(|world| {
         world.rekey(TRASH);
@@ -260,10 +260,14 @@ fn the_change_stops_if_the_server_does_not_show_what_came_in_between() {
         level["containerManifestHistory"] = json!([]);
     }
     let _ = world.says.insert(TRASH, Some(gap));
-    let (checked, asked) = check(&mut world, &proof, Some(&team));
-    let err = checked.unwrap_err().to_string();
-    assert!(err.contains("missing container manifest bundle"), "{err}");
-    assert_eq!(asked, [TRASH]);
+    expect(&mut world, &proof, &team, false, &[TRASH]);
+
+    // The server may be able to show it in a moment.
+    let busy = json!({ "refused": 503, "error": "busy", "code": "unavailable" });
+    let _ = world.says.insert(TRASH, Some(busy));
+    let (checked, _) = check(&mut world, &proof, Some(&team));
+    let err = checked.unwrap_err();
+    assert!(err.is_transient_failure(), "{err:?}");
 }
 
 /// Both histories are signed. An honest server never has two.

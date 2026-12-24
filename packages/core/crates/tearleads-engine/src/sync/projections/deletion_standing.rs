@@ -91,10 +91,15 @@ where
     );
     let current = match read {
         Ok(current) => current,
-        // It was deleted as well, or this user may not read it.
-        Err(SyncError::HttpStatus { status: 404, .. }) => return Ok(false),
         Err(err) if is_forbidden_error(&err) => return Ok(false),
-        Err(err) => return Err(err),
+        // A second factor is missing, or somebody has forged something.
+        Err(err @ (SyncError::HttpStatus { status: 403, .. } | SyncError::Keying(_))) => {
+            return Err(err);
+        }
+        Err(err) if err.is_temporary() => return Err(err),
+        // It was deleted as well, or the server does not show all of it. Nobody could be
+        // removed from the group if that stopped the change.
+        Err(_) => return Ok(false),
     };
     match standing.check_older_ancestry(&current) {
         Ok(()) => {}

@@ -148,17 +148,8 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     let client = ports.client.as_sync_client_mut();
     let FoldersRead { served, deletions } =
         query_folders_to_rewrite(ports.storage, client, ports.held, ids, may_be_deleted)?;
-    deletions.prove(
-        ports.storage,
-        client,
-        &PureRustBulkCrypto,
-        ports.rng,
-        ports.held,
-        &inputs.as_ctx(ports.signers),
-        groups_now,
-        proven,
-    )?;
     let raw = collect_btree_map(served);
+    // First, as a proof can make this device read a newer state of a folder above.
     verify_projections_batch(
         ports.storage,
         ports.client,
@@ -169,6 +160,16 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
         inputs.author,
         inputs.group_policies,
         inputs.now_iso,
+    )?;
+    deletions.prove(
+        ports.storage,
+        ports.client.as_sync_client_mut(),
+        &PureRustBulkCrypto,
+        ports.rng,
+        ports.held,
+        &inputs.as_ctx(ports.signers),
+        groups_now,
+        proven,
     )?;
     Ok(raw)
 }
