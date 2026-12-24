@@ -28,6 +28,10 @@ export async function runEngineRefreshRootLane(
   } = options;
   if (signal?.aborted) return false;
   try {
+    // What has reached the engine by now is handled first. After the message that
+    // the connection is open, the engine lists the roots by itself. If that comes
+    // while this refresh runs, they are listed twice.
+    await readEngineSyncStatus(client);
     const begun = await client.dispatch({
       method: "syncRefreshRootLane",
       options: refresh,
