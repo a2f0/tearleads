@@ -218,8 +218,9 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
   });
   const seedPhrase = createIdentitySeedPhrase();
   const rootIdentity = await deriveSeedPhraseRootIdentity(seedPhrase);
+  const expectedRoots: unknown[] = [];
   const harness = createWorkflowTransportHarness({
-    onWorkflow: (_kind, operation) => {
+    onWorkflow: (_kind, operation, input) => {
       switch (operation) {
         case "startDevicePairing":
           return {
@@ -254,6 +255,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
             sensitiveData: { token: "paired-jwt" },
           };
         case "recoverWithSeedPhrase":
+          expectedRoots.push(input.expectedRootFingerprint);
           return {
             data: {
               deviceId: "dev-rec",
@@ -455,7 +457,8 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     expect(tearleads.identity.signingFingerprint).toBe(activeFingerprint);
     expect(tearleads.session.authToken).toBe("paired-jwt");
 
-    expect(tearleads.identity.signingKeyPair).not.toBeNull();
+    // The page holds the private keys of the account until the engine has it.
+    await tearleads.identity.importSeedPhrase(seedPhrase);
     const recovered = await recoverEngineWithSeedPhrase(
       harness.client,
       tearleads,
@@ -465,6 +468,10 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     expect(tearleads.identity.rootIdentity).toEqual(rootIdentity);
     expect(tearleads.identity.signingKeyPair).toBeNull();
     expect(tearleads.identity.encapsulationKeyPair).toBeNull();
+    expect(expectedRoots).toEqual([
+      other.signingFingerprint,
+      rootIdentity.signingFingerprint,
+    ]);
     expect(recovered).toEqual({
       deviceId: "dev-rec",
       removedDeviceCount: 2,

@@ -270,8 +270,9 @@ changing too.
    as it is. The cached identities must carry the fingerprint too, and a link to
    the user's own account needs another source for it: today
    `resolveEngineVerifiedIdentity` answers that case from the page's keys
-   (`engineIdentityLinks.ts:127`). After steps 5 and 6, nothing in
-   `engine-workflows/auth` reaches the page's WASM.
+   (`engineIdentityLinks.ts:127`). After steps 5 and 6, only
+   `deriveSeedPhraseRootIdentity` in `engine-workflows/auth` reaches the page's
+   WASM, until step 7.
 7. **An identity service that needs no open database.** It creates an identity,
    derives one from a phrase, and checks and exports a key package. It needs a
    new service in the engine, an exception in the worker's `requireOpen`, and the
@@ -295,5 +296,5 @@ Step 7 alone lets the unlock paths of root-key identities leave the page's WASM
 file, which is step 8 of the
 [page WASM audit](page-wasm-callers.md#proposed-order-for-b6). The page would
 still hold the keys. Step 9 is what takes them off the page, and it saves no
-download. Steps 5 and 6 remove the two `auth` entries from that audit's
+download. Steps 6 and 7 remove the two `auth` entries from that audit's
 [Phase 4 table](page-wasm-callers.md#phase-4).

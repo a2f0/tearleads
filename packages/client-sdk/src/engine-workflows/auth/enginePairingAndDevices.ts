@@ -364,6 +364,7 @@ export async function recoverEngineWithSeedPhrase(
   options?: RecoverWithSeedPhraseOptions | undefined,
 ): Promise<RecoverWithSeedPhraseOutcome> {
   const { rootIdentity, seedPhrase } = account;
+  const { signingFingerprint } = rootIdentity;
   const identitySnapshot = tearleads.identity.snapshot;
   const sameSignIn = tearleads.session.captureSignIn();
   const claimToken = generateEngineClaimToken();
@@ -374,6 +375,7 @@ export async function recoverEngineWithSeedPhrase(
     data = await runEngineRemoteAuthWorkflow(client, {
       claimToken,
       ...(mappedDescriptor ? { descriptor: mappedDescriptor } : {}),
+      expectedRootFingerprint: signingFingerprint,
       installSession: true,
       ...(options?.label ? { label: options.label } : {}),
       operation: "recoverWithSeedPhrase",
@@ -397,7 +399,6 @@ export async function recoverEngineWithSeedPhrase(
   }
   const deviceId = readNonEmptyString(readRecordField(data, "deviceId"));
   const userId = readNonEmptyString(readRecordField(data, "userId"));
-  const { signingFingerprint } = rootIdentity;
   if (
     readRecordField(data, "status") !== "recovered" ||
     readRecordField(data, "rootSigningKeyFingerprint") !== signingFingerprint ||
