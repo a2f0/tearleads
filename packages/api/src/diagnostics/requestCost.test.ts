@@ -184,6 +184,21 @@ describe("createRequestCostMiddleware", () => {
     }
   });
 
+  test("logs the route that answered when several templates match", async () => {
+    const app = new Hono();
+    app.use("*", createRequestCostMiddleware({ log: true }));
+    app.get("/documents/recent", (c) => c.text("recent"));
+    app.get("/documents/:documentId", (c) => c.text("one"));
+
+    await app.request("/documents/recent");
+    await app.request("/documents/document-secret");
+
+    expect(costLines()).toMatchObject([
+      { route: "/documents/recent", status: 200 },
+      { route: "/documents/{documentId}", status: 200 },
+    ]);
+  });
+
   test("records the error handler's status", async () => {
     const app = new Hono();
     app.use("*", createRequestCostMiddleware({ log: true }));
