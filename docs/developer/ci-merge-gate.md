@@ -40,20 +40,22 @@ entry points. `Lint` passes pull-request names to
 `agent-tool branch check --pre-push` as stdin ref tuples, so the policy also
 applies to pull requests from clones without hooks.
 
-The API, app, client SDK, bob-and-alice, and chaos-monkey suites run in
-`Test (...)` jobs of their own, and `Build and test` runs the remaining package
-tests. chaos-monkey has a runner of its own though it is short, because its four
-scenario workers each run an API and several clients, and beside other packages
-they pushed a near-limit fastlane test past Bun's 5 s timeout. The client SDK
-suite also runs whole: each of its two shards finished in under a minute, most
-of it setup, so a second runner bought nothing. The API, app, and bob-and-alice
-suites split into Bun shards (`--shard=1/3` and so on);
+The API, app, client SDK, bob-and-alice, and chaos-monkey suites run in `Test
+(...)` jobs of their own, and `Build and test` runs the remaining package tests.
+It also runs the soft-reset fixtures, which `Lint` skips
+(`CI_DEFER_SOFT_RESET_TESTS=1`) because they took a third of it. chaos-monkey
+has a runner of its own though it is short, because its four scenario workers
+each run an API and several clients, and beside other packages they pushed a
+near-limit fastlane test past Bun's 5 s timeout. The client SDK suite also runs
+whole: each of its two shards finished in under a minute, most of it setup, so a
+second runner bought nothing. The API, app, and bob-and-alice suites split into
+Bun shards (`--shard=1/3` and so on);
 [`ciPolicy.test.ts`](../../scripts/checks/staticAnalysis/ciPolicy.test.ts)
 checks that every sharded suite's shards are all present, that a suite's shards
 share their other arguments, and that each sharded suite's `test` script passes
 `--timings` with a committed table, so its shards split by measured per-file
-durations rather than by file count; see
-[balancing shards by measured time](audits/test-optimization.md#balance-shards-by-measured-time).
+durations rather than by file count; see [balancing shards by measured
+time](audits/test-optimization.md#balance-shards-by-measured-time).
 The gate requires both jobs, so the suites need no ruleset entries. Turbo
 hashes each shard's arguments, so shards cache independently. Turbo serves
 cached results from the GitHub Actions cache: a pull request reads entries
