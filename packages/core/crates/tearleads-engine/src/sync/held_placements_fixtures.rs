@@ -14,7 +14,6 @@ use tearleads_client::repos::tombstone_holds::{
     list_shown_document_container_links, list_tombstone_holds_of_document,
 };
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
-use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -30,7 +29,7 @@ use crate::sync::containers_types::{
     ContainerDocumentSummaryWire, ContainerDocumentTombstoneWire, DocumentLaneCrawlOutcome,
     SyncWatermarkWire,
 };
-use crate::sync::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
+use crate::sync::document_link_set::DocumentLinkSetOp;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::executor_doc_adopt_tests::seed_projection;
 use crate::sync::invented_signer_batch_tests::answer_for;
@@ -40,7 +39,6 @@ use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection_checkpoints::advance_document_manifest_checkpoint;
 use crate::sync::step_repair_stale_tests::lane_of;
-use crate::sync_container_query_helpers::encode_document_query_response;
 use crate::sync_container_stale_projection_helpers::World;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, RecordedRequest, SplitMixRng, authed_mock_client, status_resp,
@@ -219,41 +217,6 @@ impl Device {
         note_known_holds(&mut head, &known);
         let (local, id) = (&note.local_id, &note.id);
         let _ = settle_document_by_verified_head(db, KIND, local, id, &head, &now).unwrap();
-    }
-
-    /// Alice's other device puts the note into `folder`, or takes it out.
-    pub(super) fn relinked(&self, note: &mut Note, op: DocumentLinkSetOp, folder: &str) {
-        let mut db = NativeSqliteConnection::open_memory().unwrap();
-        ensure_full_database_schema(&mut db, 1_000).unwrap();
-        let mut peer = lane_of(&self.world.alice);
-        let head = note.head().clone();
-        peer.prime_verified_doc_projection(note.id.clone(), head.clone());
-        for plan in [&self.world.root, &self.world.other] {
-            let folder = plan.writer_projection.clone();
-            let id = folder["containerId"].as_str().unwrap().to_owned();
-            peer.prime_verified_container_projection(id, folder);
-        }
-        let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
-            if request.url.ends_with("/documents/writer-projections/query") {
-                return encode_document_query_response(&head);
-            }
-            status_resp(200, &json!([]))
-        });
-        let _ = mutate_document_link_set(
-            &mut peer,
-            &mut db,
-            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0x9EE5 + note.heads.len() as u64),
-            &mut HeldProjectionCitations::default(),
-            &note.id,
-            folder,
-            op,
-            &after(0),
-        )
-        .unwrap();
-        let next = peer.cached_document_projection(&mut db, &note.id).unwrap();
-        note.heads.push(next.unwrap());
     }
 
     /// The user moves the note to [`OTHER`], which waits to be sent.

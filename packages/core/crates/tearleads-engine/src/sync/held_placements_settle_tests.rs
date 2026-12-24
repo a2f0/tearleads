@@ -84,8 +84,7 @@ fn listing_an_own_link_and_an_own_unlink_asks_for_nothing() {
     let mut device = Device::new();
     let mut note = device.note("doc-1");
     for (op, folder, expected) in [(Link, OTHER, &[OTHER, HOME][..]), (Unlink, HOME, &[OTHER])] {
-        device.relinked(&mut note, op, folder);
-        store_own(&mut device, &note, note.head()).unwrap();
+        device.relinks(&mut note, op, folder);
         assert_eq!(device.links(&note), expected, "{op:?}");
         let head = Note::hash_of(note.head());
         assert_eq!(verified(&mut device, &note), [head], "{op:?}");
@@ -118,8 +117,7 @@ fn an_own_link_without_its_checkpoint_costs_one_read() {
 fn an_older_head_cannot_take_an_own_link_back() {
     let mut device = Device::new();
     let mut note = device.note("doc-1");
-    device.relinked(&mut note, Link, OTHER);
-    store_own(&mut device, &note, note.head()).unwrap();
+    device.relinks(&mut note, Link, OTHER);
     // A read that began before the change comes back with the head from then.
     device.settle(&note, &note.heads[0]);
     assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
@@ -163,8 +161,7 @@ fn an_own_change_ends_what_a_tombstone_hid() {
     let mut note = device.note("doc-1");
     let _ = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
     assert_eq!(device.shown(&note), shown(&[], None));
-    device.relinked(&mut note, Link, OTHER);
-    store_own(&mut device, &note, note.head()).unwrap();
+    device.relinks(&mut note, Link, OTHER);
     assert_eq!(device.evidence(&note), []);
     assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(OTHER)));
 }
@@ -177,8 +174,7 @@ fn a_part_of_an_own_move_leaves_the_note_where_the_user_put_it() {
     let _ = device.list(HOME, &[], &[note.tombstone(HOME, 1)]);
     let (db, goal) = (&mut device.world.db, Some("ctr-goal"));
     update_document_projection_container(db, &note.local_id, goal, &after(0)).unwrap();
-    device.relinked(&mut note, Link, OTHER);
-    store_own(&mut device, &note, note.head()).unwrap();
+    device.relinks(&mut note, Link, OTHER);
     assert_eq!(device.shown(&note), shown(&[OTHER, HOME], goal));
 }
 
@@ -285,8 +281,7 @@ fn an_own_change_does_not_answer_a_tombstone_that_came_after_its_start() {
     let mut note = device.note("doc-1");
     let tomb = [note.tombstone(HOME, 1)];
     let _ = list_into(&mut device.world.db, HOME, &[], &tomb, 1);
-    device.relinked(&mut note, Link, OTHER);
-    store_own(&mut device, &note, note.head()).unwrap();
+    device.relinks(&mut note, Link, OTHER);
     let hidden = Hidden { attempts: 0 };
     assert_eq!(device.evidence(&note), [(HOME.to_owned(), hidden)]);
     assert_eq!(device.shown(&note).folders, [OTHER]);
@@ -308,8 +303,7 @@ fn an_own_change_answers_a_claim_that_came_after_its_start() {
     let mut device = Device::new();
     let mut note = device.note("doc-1");
     claim(&mut device, &note, 1);
-    device.relinked(&mut note, Link, OTHER);
-    store_own(&mut device, &note, note.head()).unwrap();
+    device.relinks(&mut note, Link, OTHER);
     assert_eq!(device.shown(&note), shown(&[OTHER, HOME], Some(HOME)));
     assert_eq!(device.evidence(&note), []);
 }

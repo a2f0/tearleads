@@ -17,7 +17,7 @@ use super::document_link_set_bundle::{
 };
 pub use super::document_link_set_helpers::replay_document_placement_intent;
 use super::document_link_set_helpers::{
-    persist_link_set_local_ack, prepare_blob_rewraps, target_wrap_from_container_projection,
+    prepare_blob_rewraps, target_wrap_from_container_projection,
 };
 use super::document_link_set_load::{
     LinkSetAttempts, assert_folders_not_overtaken, authorizing_path_refs_for_link_set,
@@ -29,8 +29,8 @@ use super::document_stale_heal_support::VerifiedDocWrapTarget;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::folder_key_currency::assert_linked_folder_keys_current;
+use super::held_placements::store_own_link_set;
 use super::http::SyncHttpClient;
-use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
@@ -289,15 +289,16 @@ where
     R: RngPort + ?Sized,
 {
     let _ = ports.client.post_json(path, Some(&sub.req_body), true)?;
-    persist_link_set_local_ack(
+    store_own_link_set(
         ports.storage,
         "documents",
         document_id,
         &sub.next_linked_ids,
-        &sub.next_manifest_hash,
-        ManifestEpoch::of_projection(&sub.primed_projection)?,
+        &sub.primed_projection,
         now_iso,
     )?;
+    // A read that is on its way can bring the head from before, which is no rollback.
+    ports.exec.note_trust_commit();
     ports
         .exec
         .prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);

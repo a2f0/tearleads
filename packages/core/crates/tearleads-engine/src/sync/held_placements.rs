@@ -5,6 +5,9 @@
 //! a note, gives a right to it, or takes one away. A note that no folder shows
 //! meanwhile is in Recovery.
 
+#[cfg(test)]
+#[path = "held_placements_change_fixture.rs"]
+mod change_fixture;
 #[path = "coordinator_held_placements.rs"]
 mod coordinator_held_placements;
 #[path = "held_placements_evidence.rs"]
@@ -42,10 +45,9 @@ pub(crate) use known::note_known_holds;
 pub(super) use known::{KNOWN_HOLDS, is_hidden_since, list_holds_known_to};
 pub(super) use listing::{hold_listed_tombstones, show_listed_placement, shows_listed_head};
 pub use places::asks_when_opened;
-pub use settle::store_own_link_set;
 pub(super) use settle::{
     cached_head_for_sync, decide_places_by_head, forget_deleted_note, is_held_head_current,
-    owes_newer_head,
+    owes_newer_head, store_own_link_set,
 };
 pub(crate) use settle::{make_way_for_own_move, settle_document_by_verified_head};
 pub use step_held_placements::{HeldPlacementOutcome, HeldPlacementStep};

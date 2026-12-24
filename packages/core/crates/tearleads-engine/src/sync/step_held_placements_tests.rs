@@ -12,12 +12,12 @@ use tearleads_client::repos::tombstone_holds::{
 };
 use tearleads_core::canonical::StringSet;
 
+use super::change_fixture::send_change;
 use super::evidence::PlacementEvidence::{Disputed, Hidden};
 use super::fixtures::{
     Device, HOME, NONE, Note, OTHER, after, answers, heads_of, list_into, refuses, shown,
 };
 use super::step_held_placements::HeldPlacementStep;
-use super::store_own_link_set;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
 use crate::sync::projections_citations::HeldProjectionCitations;
@@ -253,17 +253,14 @@ fn a_head_that_proves_nothing_counts_as_a_refusal() {
 #[test]
 fn an_own_link_made_during_the_read_survives_it() {
     let (mut device, mut note) = hidden();
-    device.relinked(&mut note, Link, OTHER);
-    let older = answers(vec![(note.id.clone(), Ok(note.heads[0].clone()))]);
+    let folders = device.folders();
+    let older = answers(vec![(note.id.clone(), Ok(note.head().clone()))]);
     let steps = Cell::new(0);
     let run = device.run_beside(&StringSet::new(), 0, older, |db, lane| {
         steps.set(steps.get() + 1);
         // The first step has sent the query, and the second one takes the answer.
         if steps.get() == 2 {
-            let linked = [HOME, OTHER].map(str::to_owned);
-            let head = note.head();
-            store_own_link_set(db, "documents", &note.id, &linked, head, &after(0)).unwrap();
-            lane.note_trust_commit();
+            send_change(lane, db, &folders, &mut note, Link, OTHER);
         }
     });
     assert_eq!(run.asked(), [["doc-1"], ["doc-1"]]);
