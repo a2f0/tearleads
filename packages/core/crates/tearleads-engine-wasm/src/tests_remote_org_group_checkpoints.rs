@@ -57,9 +57,6 @@ fn no_key_is_wrapped_for_a_container_older_than_the_one_verified() {
         let ack = build_share_ack(&body["groupPolicy"]["containerMutations"][0], before);
         let granted = answer_grant(&mut groups, id, &body, &json!([ack]));
         assert_eq!(granted["data"]["outcome"], "committed", "{granted}");
-        groups.directory_hash = compute_authored_policy_head(&body["organizationPolicy"])
-            .unwrap()
-            .state_hash;
 
         let (error, incidents) = groups.refusal_of_the_first_state(operation, &change);
         assert!(

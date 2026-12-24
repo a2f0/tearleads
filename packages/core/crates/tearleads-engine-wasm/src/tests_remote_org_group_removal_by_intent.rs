@@ -12,7 +12,6 @@ const NAME: &str = "Family Care";
 fn remove_from(group_id: &str, user_id: &str, chosen: &str) -> Value {
     json!({
         "groupId": group_id, "userId": user_id, "chosenGroupName": chosen,
-        "organizationStateHash": null, "userTargets": [], "signerPublicKeys": [],
     })
 }
 
@@ -20,13 +19,13 @@ impl SharedFolder {
     /// Asks for a removal by intent, up to the change that the engine sends.
     fn remove_plainly(&mut self, group_id: &str, user_id: &str, chosen: &str) -> Change {
         let removal = remove_from(group_id, user_id, chosen);
-        let asked = self.groups.ask("removeUserFromGroup", &removal);
+        let asked = self.groups.ask_plainly("removeUserFromGroup", &removal);
         self.next_change(asked)
     }
 
     /// Asks for a removal by intent for which the engine sends nothing.
     fn remove_without_a_change(&mut self, removal: &Value) -> Value {
-        let asked = self.groups.ask("removeUserFromGroup", removal);
+        let asked = self.groups.ask_plainly("removeUserFromGroup", removal);
         self.finish(asked)
     }
 }

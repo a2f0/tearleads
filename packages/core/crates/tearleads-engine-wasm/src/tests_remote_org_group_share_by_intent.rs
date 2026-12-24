@@ -12,8 +12,7 @@ const FALSE_ADMINS: &str = "77777777-7777-4777-8777-777777777777";
 fn share_with(group_id: &str, container_id: &str, chosen: &str) -> Value {
     json!({
         "groupId": group_id, "containerId": container_id, "accessLevel": "write",
-        "chosenGroupName": chosen, "organizationStateHash": null,
-        "userTargets": [], "signerPublicKeys": [],
+        "chosenGroupName": chosen,
     })
 }
 
@@ -21,13 +20,13 @@ impl SharedFolder {
     /// Asks for a share by intent, up to the change that the engine sends.
     fn share_plainly(&mut self, group_id: &str, chosen: &str) -> Change {
         let share = share_with(group_id, OTHER_ID, chosen);
-        let asked = self.groups.ask("setGrant", &share);
+        let asked = self.groups.ask_plainly("setGrant", &share);
         self.next_change(asked)
     }
 
     /// Asks for a share by intent for which the engine sends nothing.
     fn share_without_a_change(&mut self, share: &Value) -> Value {
-        let asked = self.groups.ask("setGrant", share);
+        let asked = self.groups.ask_plainly("setGrant", share);
         self.finish(asked)
     }
 }
@@ -111,7 +110,7 @@ fn a_group_that_is_only_called_admins_gets_nothing() {
         let mut create = create(&[&shared.groups.folder]);
         create["groupId"] = json!(FALSE_ADMINS);
         create["name"] = json!(name);
-        let (id, _, _, body) = first_http(&shared.groups.ask("createGroup", &create));
+        let (id, _, _, body) = first_http(&shared.groups.ask_plainly("createGroup", &create));
         let kept = json!({ "error": "kept what it was sent", "code": "forbidden" });
         let Groups { host, state, .. } = &mut shared.groups;
         let _ = deliver_json(host, state, id, 403, &kept);

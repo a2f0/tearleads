@@ -281,7 +281,7 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
 /// Earlier versions stored policies that nobody in the organization had signed.
 #[test]
 fn a_stored_group_counts_only_if_the_organization_names_its_state() {
-    let mut groups = Groups::live();
+    let mut groups = Groups::new();
     let _ = groups.create();
     let actor = live_actor(&groups.fx.alice, ORG_ID);
     let folder = groups.shared_with(&cached_group(&groups.host, MEMBER_GRP), &actor);

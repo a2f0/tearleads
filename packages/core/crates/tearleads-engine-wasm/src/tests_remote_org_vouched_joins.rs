@@ -6,8 +6,8 @@ use tearleads_client::repos::incidents::list_security_incidents;
 
 use super::*;
 
-const CUSTOM: (&str, &str) = (GROUP_ID, "Family Care");
-const MEMBERS: (&str, &str) = (MEMBER_GRP, "Members");
+pub(super) const CUSTOM: (&str, &str) = (GROUP_ID, "Family Care");
+pub(super) const MEMBERS: (&str, &str) = (MEMBER_GRP, "Members");
 
 impl Installs {
     /// Asks for Bob to join `group`, which the user chose by the name `chosen`. The page has
@@ -16,13 +16,12 @@ impl Installs {
         self.device.sign_in();
         let joining = json!({
             "groupId": group, "userId": BOB_ID, "chosenGroupName": chosen,
-            "organizationStateHash": null, "userTargets": [], "signerPublicKeys": [],
         });
-        self.device.ask("addUserToGroup", &joining)
+        self.device.ask_plainly("addUserToGroup", &joining)
     }
 
     /// The change that lets Bob in, or why there is none.
-    fn join(&mut self, group: (&str, &str)) -> Value {
+    pub(super) fn join(&mut self, group: (&str, &str)) -> Value {
         let asked = self.ask_to_join(group);
         self.serve(asked)
     }
@@ -44,17 +43,6 @@ fn a_member_whom_the_others_vouch_for_joins_a_group() {
     let given = &commit["groupPolicy"]["memberEnvelopes"][0];
     assert_eq!(given["userId"], BOB_ID, "{commit}");
     assert_eq!(installs.reported(), [""; 0]);
-}
-
-/// Bob gave Alice his identity link. He joins Members with the same change, whose key goes to
-/// everybody in it.
-#[test]
-fn somebody_new_joins_the_organization_with_the_group() {
-    let mut installs = Installs::new(None);
-    installs.link_bob();
-    let commit = installs.join(CUSTOM);
-    assert_eq!(members(&commit, "groupPolicy"), [BOB_ID]);
-    assert_eq!(members(&commit, "memberPolicy"), [BOB_ID, USER_ID]);
 }
 
 #[test]
@@ -81,23 +69,6 @@ fn made_up_keys_join_no_group_and_are_recorded() {
         incidents,
         [(code, "organization.group.add_user".to_owned())]
     );
-}
-
-/// Another admin has removed Bob, and this device still lists him.
-#[test]
-fn a_removed_member_does_not_come_back_by_intent() {
-    for group in [CUSTOM, MEMBERS] {
-        let mut installs = Installs::new(Some("active"));
-        installs.link_bob();
-        installs.remove_bob();
-        let answer = installs.join(group);
-        let data = &answer["data"];
-        assert_eq!(data["outcome"], "initial_refusal", "{answer}");
-        let error = data["error"].as_str().unwrap();
-        assert!(error.contains("members have changed"), "{error}");
-        let listed = installs.listed().map(OrgDirectoryUserStatus::as_str);
-        assert_eq!(listed, Some("disabled"));
-    }
 }
 
 #[test]

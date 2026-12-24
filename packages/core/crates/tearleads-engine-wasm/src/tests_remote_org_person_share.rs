@@ -156,7 +156,7 @@ fn a_share_starts_over_from_the_folder_that_somebody_else_changed() {
 /// Nothing can be read before live sync has started.
 #[test]
 fn a_share_needs_live_sync() {
-    let mut groups = Groups::new();
+    let mut groups = Groups::signed_out();
     let folder = create(&[&groups.container])["metadataProjection"].clone();
     let refused = groups.share_with_bob(&folder, &with_bob("read"));
     assert_eq!(refused["activeHttpRequestIds"], json!([]), "{refused}");

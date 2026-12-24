@@ -2,6 +2,7 @@
 //! is saved before it is sent, so the app can send it again and learn what became of it.
 
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
+use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_client::repos::local_sync_notices::list_local_sync_notices;
 use tearleads_client::repos::principal_policy::{
     PrincipalMutationJournalRow, claim_principal_mutation_journal,
@@ -256,9 +257,17 @@ fn a_change_that_cannot_go_on_stays_saved_unless_it_was_refused() {
     for (status, kept) in [(200, 1), (503, 1), (404, 1), (408, 1), (429, 1), (409, 0)] {
         let (mut groups, _) = after(1);
         let (id, ..) = ask_for(&mut groups, "addUserToGroup", &add_bob());
-        let forget =
-            format!("DELETE FROM principal_policy_bundles WHERE principal_id = '{GROUP_ID}';");
-        run_sql(&groups.host, &forget);
+        let newer = "c".repeat(64);
+        let _ = advance_principal_policy_checkpoint(
+            &mut HostStoragePort::new(&groups.host),
+            "group",
+            GROUP_ID,
+            ORG_ID,
+            9,
+            &newer,
+            NOW_ISO,
+        )
+        .unwrap();
         let Groups { host, state, .. } = &mut groups;
         let done = deliver_json(host, state, id, status, &json!({ "error": "no" }));
         let code = done["lastWorkflowResult"]["errorCode"].as_str().unwrap();
@@ -279,8 +288,6 @@ fn a_late_answer_does_not_put_an_older_state_back() {
     let unanswered = saved_rows(&groups).remove(0);
     let answer = receipts(&body);
     let _ = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
-    let removed = compute_authored_policy_head(&body["organizationPolicy"]);
-    groups.directory_hash = removed.unwrap().state_hash;
     let _ = groups.commit("addUserToGroup", &add_bob());
 
     // As on an install that never got the first answer, and has read the newest state from
