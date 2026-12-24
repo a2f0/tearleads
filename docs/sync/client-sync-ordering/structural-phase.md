@@ -77,23 +77,29 @@ from the stored state and not from the order. The device keeps this in memory
 only. The write queue shows the error and the time of the last try, and the
 change stays "Queued", because nothing was refused.
 
-One thing does depend on the order. Somebody can take a folder out of another
-one and then have that one moved to where more people read. Sent the other way
-round, these people would get both. So a folder is not moved while the server
-still has a folder in it, or below it, that this device has moved out. This
-follows from the stored moves, and from neither their order nor what failed
-before (`sync_move_order.rs`).
+One thing does depend on the order. Somebody can take a folder or a note out of
+a folder and then have that one moved to where more people read. Sent the other
+way round, these people would get both. So a folder is not moved while the
+server still has something in it, or below it, that this device has moved out.
+This follows from the stored moves, and from neither their order nor what
+failed before (`sync_move_order.rs`, and `move_leavers.rs` for what is stored).
+Notes are moved after all folders that can go, and so before a folder that is
+kept back for them. A note that a listing hides in a folder does not count as
+being in there, because the user does not see it when they move that folder.
 
-Two things keep no folder back. One is a move that only the user can end: it
-was refused for good ([row 38](../edge-cases/scenarios.md)), or it waits for
-one that was. A move that is tried again after a pause does keep the folder
-back. The other is a circle: two folders that exchange what is in them, and are
-then both moved, wait for each other. The first of them that can go out opens
-it, and what it still has in it goes along.
+Two things keep no folder back. One is a move that is not tried again until the
+user does something, or that waits for one like that: it was denied, needs
+two-factor authentication or a payment, or its new place is one that the user
+has to confirm. A move that the server refused and that is tried again after a
+pause ([row 38](../edge-cases/scenarios.md)) does keep the folder back, until
+it goes through or the user takes it back. The other is a circle: two folders
+that exchange what is in them, and are then both moved, wait for each other.
+The first of them that can go out opens it, and what it still has in it goes
+along.
 
-Notes are not covered. They are moved after all folders, so a note that was
-taken out of a folder is still in it when the folder is moved, and whoever
-reads the folder in its new place gets the note as well.
+A new note is not covered if the answer to its creation was lost and it was
+then moved. The server may have it in its first folder, and the device does not
+know.
 
 Remote container hydration is read/discovery work, not a sync lane. It can prime
 local state and schedule the structural lane, but must not write document

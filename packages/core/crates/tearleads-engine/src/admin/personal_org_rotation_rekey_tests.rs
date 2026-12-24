@@ -28,7 +28,9 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use super::http::AdminHttpClient;
 use super::personal_org_rotation_rekey::{RekeyPlanState, plan_rekeys_for_ids};
-use super::personal_org_rotation_trust::{ResolvedRotationTrust, ensure_member_targets_resolved};
+use super::personal_org_rotation_trust::{
+    ResolvedRotationTrust, ensure_member_targets_resolved, read_device_chain,
+};
 
 /// The group may open the root and the folder at the bottom. The one between them
 /// has no grant, so the server does not name it.
@@ -89,11 +91,32 @@ fn a_folder_between_two_granted_ones_gets_a_new_key_too() {
     assert_eq!(opened_with(&sent, &[(&pair.secret_key, &fingerprint)]), 0);
 }
 
+const CLOCK: FixedClock = FixedClock(1_775_100_000_000);
+
+fn signed_in(server: &mut MockRosterHttp) -> AdminHttpClient<'_, MockRosterHttp, FixedClock> {
+    let mut client = AdminHttpClient::new(ORIGIN, server, &CLOCK).unwrap();
+    client
+        .set_session(SessionContext {
+            user_id: ALICE.to_owned(),
+            token: "tok".to_owned(),
+            issued_at_ms: CLOCK.0,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    client
+}
+
 /// This device has seen other devices of Eve than the server shows, or the server shows none.
 /// No key is made for her then, and the error names her.
 #[test]
 fn a_member_with_a_second_history_of_devices_gets_no_key() {
-    for is_withheld in [false, true] {
+    let nothing = serde_json::json!({ "head": null, "links": [] });
+    for (withheld, code) in [
+        (None, KeyingVerificationCode::Equivocation),
+        (Some(Some(nothing)), KeyingVerificationCode::Rollback),
+        // The server says that it has never heard of them.
+        (Some(None), KeyingVerificationCode::Rollback),
+    ] {
         let eve = RosterUser::create(&mut TestRng(63), EVE);
         let mut server = MockRosterHttp::new();
         server.register_user(&eve);
@@ -102,31 +125,19 @@ fn a_member_with_a_second_history_of_devices_gets_no_key() {
         let pin = eve.pin(IdentityPinProvenance::Link);
         let _ = upsert_trusted_user_identity_pin(&mut db, &pin).unwrap();
         has_seen_other_devices(&mut db, EVE);
-        if is_withheld {
-            let nothing = serde_json::json!({ "head": null, "links": [] });
-            let _ = server.device_states.insert(EVE.to_owned(), nothing);
+        if let Some(answer) = withheld {
+            let _ = server.device_states.remove(EVE);
+            server
+                .device_states
+                .extend(answer.map(|answer| (EVE.to_owned(), answer)));
         }
-        let clock = FixedClock(1_775_100_000_000);
-        let mut client = AdminHttpClient::new(ORIGIN, &mut server, &clock).unwrap();
-        client
-            .set_session(SessionContext {
-                user_id: ALICE.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
-            .unwrap();
+        let mut client = signed_in(&mut server);
         let mut trust = ResolvedRotationTrust::new();
         let members = [EVE.to_owned()];
         let refused =
             ensure_member_targets_resolved(&mut db, &mut client, &mut trust, &members, NOW_ISO);
         let Err(SyncError::Keying(KeyingRefusal { kind, message })) = refused else {
             panic!("{refused:?}");
-        };
-        let code = if is_withheld {
-            KeyingVerificationCode::Rollback
-        } else {
-            KeyingVerificationCode::Equivocation
         };
         assert_eq!(kind, KeyingRefusalKind::Verification(code), "{message}");
         assert!(
@@ -135,6 +146,27 @@ fn a_member_with_a_second_history_of_devices_gets_no_key() {
         );
         assert!(trust.member_targets.is_empty());
     }
+}
+
+/// The app gives the root keys of the user who rotates. If this device has pinned others, that
+/// is a fault here, and nothing that the server said.
+#[test]
+fn other_root_keys_than_the_pinned_ones_are_no_refusal_of_the_server() {
+    let eve = RosterUser::create(&mut TestRng(63), EVE);
+    let other = RosterUser::create(&mut TestRng(64), EVE).root;
+    let mut server = MockRosterHttp::new();
+    server.register_user(&eve);
+    let dir = TempTestDir::new("rotation-other-root");
+    let mut db = open_chacha_db(&dir, "engine.db", 0x13);
+    let pin = eve.pin(IdentityPinProvenance::Link);
+    let _ = upsert_trusted_user_identity_pin(&mut db, &pin).unwrap();
+    let mut client = signed_in(&mut server);
+    let (signing, recovery) = (&other.signing_public_key, &other.recovery_public_key);
+    let read = read_device_chain(&mut db, &mut client, EVE, signing, recovery, NOW_ISO);
+    let Err(SyncError::Protocol(why)) = read else {
+        panic!("the keys were taken, or the server was blamed");
+    };
+    assert!(why.contains("trusted_user_identity_pins"), "{why}");
 }
 
 fn sync_same_epoch_v2(
