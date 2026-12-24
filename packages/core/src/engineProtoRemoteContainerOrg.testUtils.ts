@@ -31,7 +31,7 @@ const kem = pqc.mlKem1024Keygen({ seed: new Uint8Array(64).fill(6) });
 export const SIG_PUB_B64 = encodeBase64(DSA_KEYS.publicKey);
 const SIG_SEC_B64 = encodeBase64(DSA_KEYS.secretKey);
 export const KEM_PUB_B64 = encodeBase64(kem.publicKey);
-export const KEK_B64 = encodeBase64(new Uint8Array(32).fill(0x77));
+const KEK_B64 = encodeBase64(new Uint8Array(32).fill(0x77));
 
 export const BASE_CREDS: EngineRemoteContainerMutationBaseInput = {
   author: {
