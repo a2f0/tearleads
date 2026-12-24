@@ -130,18 +130,13 @@ fn a_withheld_history_that_the_page_reads_is_an_incident() {
         for withheld in [&nothing, &unknown] {
             let mut carol = Carol::new();
             let mut groups = Groups::live();
-            let newest = &carol.newest.device_hash;
-            groups.follow_devices_to(carol.version, CAROL_ID, &carol.root, newest);
+            groups.follow_devices_to(carol.version, CAROL_ID, &carol.root, &carol.newest_hash);
             let server = &mut carol.server;
             let result =
                 read_by_the_page(server, &mut groups, &carol.root, operation, Some(withheld));
             assert_eq!(result["ok"], false, "{result}");
-            assert_eq!(
-                incidents_of_people(&groups),
-                [("rollback".to_owned(), Some(CAROL_ID.to_owned()), 1)],
-                "{operation}: {}",
-                withheld.0
-            );
+            let recorded = about_carol("rollback", 1);
+            assert_eq!(incidents(&groups), recorded, "{operation}: {}", withheld.0);
         }
     }
 }
