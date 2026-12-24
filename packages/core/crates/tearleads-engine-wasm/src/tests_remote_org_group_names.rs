@@ -11,7 +11,7 @@ use tearleads_engine::admin::policy_snapshot::{group_policy_ref, load_cached_gro
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    build_container_rekey_plan, build_container_share_plan,
+    UserEncryptionTarget, build_container_rekey_plan, build_container_share_plan,
 };
 
 use super::*;

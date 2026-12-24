@@ -6,10 +6,10 @@ use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
 use tearleads_client::repos::refused_roots::ROOT_REFUSED;
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode as Code};
 
-use super::FolderDeletions;
+use super::{FolderDeletions, ProvenDeletions};
 use crate::admin_roster_vouching_fixtures::{ALICE, CAROL, EVE, MEMBER_GRP as TEAM, ORG_ID as ORG};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -52,11 +52,11 @@ fn check(
     used: UsedHeldCitations,
     again: Option<&Value>,
 ) -> (Result<(), SyncError>, Vec<String>) {
-    let mut proven = StringSet::new();
+    let mut proven = ProvenDeletions::default();
     let again = again.map(|proof| encode_deletions(&[proof]));
     let (checked, asked) = check_unless_proven(world, &[proof], used, again.as_ref(), &mut proven);
     let id = proof["containerId"].as_str().unwrap();
-    assert_eq!(proven.contains(id), checked.is_ok());
+    assert_eq!(proven.has(id), checked.is_ok());
     (checked, asked)
 }
 
@@ -67,7 +67,7 @@ fn check_unless_proven(
     proofs: &[&Value],
     used: UsedHeldCitations,
     again: Option<&HttpResponse>,
-    proven: &mut StringSet,
+    proven: &mut ProvenDeletions,
 ) -> (Result<(), SyncError>, Vec<String>) {
     let id_of = |proof: &Value| proof["containerId"].as_str().unwrap().to_owned();
     let last = id_of(proofs.last().unwrap());
@@ -92,6 +92,7 @@ fn check_unless_proven(
         &mut SplitMixRng(0xDE2),
         &mut HeldProjectionCitations::default(),
         &ctx,
+        None,
         proven,
     );
     let asked = http.requests.into_iter().map(|request| request.url);
@@ -323,7 +324,7 @@ fn a_proof_that_rests_on_what_this_device_had_is_asked_for_again() {
 fn a_folder_is_proven_gone_once_in_a_change() {
     let mut world = World::new();
     let mut proof = deleted_by(&world, &ALICE_, &world.folder(SUB));
-    let (mut proven, unused) = (StringSet::new(), UsedHeldCitations::default);
+    let (mut proven, unused) = (ProvenDeletions::default(), UsedHeldCitations::default);
     let (checked, _) = check_unless_proven(&mut world, &[&proof], unused(), None, &mut proven);
     checked.unwrap();
     forge_signature(&mut proof["deletion"]["event"]["event"]);
@@ -341,10 +342,10 @@ fn refuses_again(answer: impl FnOnce(&World, &Value) -> HttpResponse) -> SyncErr
     forge_signature(&mut damaged["path"][0]["event"]["event"]);
     let held = used(genuine["path"][0]["manifestHash"].as_str().unwrap());
     let again = answer(&world, &genuine);
-    let mut proven = StringSet::new();
+    let mut proven = ProvenDeletions::default();
     let (checked, _) =
         check_unless_proven(&mut world, &[&damaged], held, Some(&again), &mut proven);
-    assert!(!proven.contains(SUB));
+    assert!(!proven.has(SUB));
     checked.unwrap_err()
 }
 
@@ -385,11 +386,11 @@ fn two_folders_of_one_change_may_have_been_deleted_by_different_people() {
     let mut world = World::new();
     let by_carol = deleted_by(&world, &CAROL_, &world.folder(SUB));
     let by_alice = deleted_by(&world, &ALICE_, &world.folder(OLD));
-    let (mut proven, unused) = (StringSet::new(), UsedHeldCitations::default());
+    let (mut proven, unused) = (ProvenDeletions::default(), UsedHeldCitations::default());
     let proofs = [&by_carol, &by_alice];
     let (checked, _) = check_unless_proven(&mut world, &proofs, unused, None, &mut proven);
     checked.unwrap();
-    assert!(proven.contains(SUB) && proven.contains(OLD));
+    assert!(proven.has(SUB) && proven.has(OLD));
     assert_eq!(incidents(&mut world), [""; 0]);
 }
 
@@ -403,13 +404,13 @@ fn a_proof_for_an_older_state_is_reported_also_after_a_valid_one() {
     world.read_folder(SUB).unwrap();
     let newer = encode_deletions(&[&deleted_by(&world, &ALICE_, &world.folder(SUB))]);
     let valid = deleted_by(&world, &CAROL_, &world.folder(OLD));
-    let (mut proven, unused) = (StringSet::new(), UsedHeldCitations::default());
+    let (mut proven, unused) = (ProvenDeletions::default(), UsedHeldCitations::default());
     let proofs = [&valid, &older];
     let (checked, asked) =
         check_unless_proven(&mut world, &proofs, unused, Some(&newer), &mut proven);
     let _ = checked.unwrap_err();
     assert!(!asked.iter().any(|url| url.ends_with(QUERY)), "{asked:?}");
-    assert!(proven.contains(OLD) && !proven.contains(SUB));
+    assert!(proven.has(OLD) && !proven.has(SUB));
     assert_eq!(
         incidents(&mut world),
         ["rollback container.deletion.verify"]

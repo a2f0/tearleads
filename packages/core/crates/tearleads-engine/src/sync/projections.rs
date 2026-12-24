@@ -26,6 +26,7 @@ use super::{SyncError, validate_path_segment};
 
 /// The signed proofs that containers were deleted.
 pub mod deletion;
+mod deletion_standing;
 
 /// Asks for the proof of every container that was deleted.
 pub(super) const INCLUDE_DELETION_PROOFS: &str = "includeDeletionProofs";
