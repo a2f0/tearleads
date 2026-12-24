@@ -31,9 +31,9 @@ describe("engineContainerShareWorkflow", () => {
     expect(await shareWithBob(harness.client, alice.runtime, "write")).toBe(
       true,
     );
-    const reads = ["getDeviceEnrollment", "syncStatus"];
     const asked = harness.commands.filter(
-      (command) => !reads.includes(command.method),
+      ({ method }) =>
+        method !== "getDeviceEnrollment" && method !== "syncInstallCredentials",
     );
     // The page names the device. Its key stays in the engine.
     expect(asked).toEqual([
@@ -58,24 +58,31 @@ describe("engineContainerShareWorkflow", () => {
     ]);
   });
 
-  test("shareWithUser gives the engine its keys if live sync has not done so", async () => {
-    const alice = await createAuthorRuntime("user-alice");
-    for (const credentialsInstalled of [false, true]) {
-      const harness = createShareWorkflowHarness({
-        containerId: "folder-1",
-        credentialsInstalled,
-        onWorkflow: () => ({ data: { ack: {} }, ok: true }),
-      });
-      await shareWithBob(harness.client, alice.runtime);
-      const changes = harness.commands
-        .map((command) => command.method)
-        .filter((it) => it !== "getDeviceEnrollment" && it !== "syncStatus");
-      expect(changes).toEqual(
-        credentialsInstalled
-          ? ["remoteContainerMutation"]
-          : ["syncInstallCredentials", "remoteContainerMutation"],
-      );
-    }
+  // Live sync goes on with these keys, and it is for the organization that the user is in.
+  test("shareWithUser first gives the engine the keys that it lacks, for the open organization", async () => {
+    const { runtime } = await createAuthorRuntime("user-alice");
+    const harness = createShareWorkflowHarness({
+      containerId: "folder-1",
+      onWorkflow: () => ({ data: { ack: {} }, ok: true }),
+    });
+    await shareWithBob(harness.client, {
+      ...runtime,
+      auth: { ...runtime.auth, organizationId: "org-open" },
+    });
+    const [first, second] = harness.commands.filter(
+      ({ method }) => method !== "getDeviceEnrollment",
+    );
+    expect(first).toMatchObject({
+      credentials: {
+        author: { organizationId: "org-open" },
+        onlyIfMissing: true,
+      },
+      method: "syncInstallCredentials",
+    });
+    expect(second).toMatchObject({
+      input: { author: { organizationId: "org-1" } },
+      method: "remoteContainerMutation",
+    });
   });
 
   test("shareWithUser says whom nobody vouches for, and why somebody was refused", async () => {
@@ -99,6 +106,7 @@ describe("engineContainerShareWorkflow", () => {
       }),
     ).rejects.toThrow(/substituted recipient identity/);
     expect(await shareAnswered({ outcome: "already_so" })).toBe(true);
+    await expect(shareAnswered({})).rejects.toThrow(/did not say/);
   });
 
   test("shareWithGroup verifies group name, uses root policy signer on enrolled device, skips unpinned users, and parses policy head", async () => {

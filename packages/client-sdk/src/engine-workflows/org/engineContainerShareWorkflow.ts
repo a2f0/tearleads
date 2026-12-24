@@ -11,6 +11,7 @@ import {
   resolveCanonicalApiOrigin,
 } from "../engineLiveSyncCredentials";
 import {
+  isPlainRecord,
   readNonEmptyString,
   readRecordField,
   runEngineRemoteOrgWorkflow,
@@ -169,14 +170,24 @@ export async function runEngineShareContainerWithUser(input: {
   const { accessLevel, client, containerId, userId } = input;
   const ctx = await resolveShareAuthorContext(input);
   if (!ctx) return false;
-  await installMissingSyncCredentials(client, ctx.credentials);
+  const { author } = ctx.credentials;
+  const organizationId =
+    input.runtime.auth.organizationId ?? author.organizationId;
+  await installMissingSyncCredentials(client, {
+    ...ctx.credentials,
+    author: { ...author, organizationId },
+  });
   const answer = await runEngineRemoteContainerMutation(client, {
-    author: ctx.credentials.author,
+    author,
     containerId,
     operation: "share",
     recipient: { accessLevel, kind: "user", userId },
   });
   throwUnlessVouchedFor(answer, userId);
+  const isShared =
+    readRecordField(answer, "outcome") === "already_so" ||
+    isPlainRecord(readRecordField(answer, "ack"));
+  if (!isShared) throw new Error("The engine did not say that it shared");
   return true;
 }
 

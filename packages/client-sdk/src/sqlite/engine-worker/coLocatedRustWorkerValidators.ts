@@ -104,6 +104,7 @@ function isValidSyncCredentials(credentials: unknown): boolean {
   const groupPolicies = prop(credentials, "groupPolicies");
   const signerPublicKeys = prop(credentials, "signerPublicKeys");
   return (
+    isOptionalBoolean(prop(credentials, "onlyIfMissing")) &&
     (callerKeys === undefined || isPlainRecord(callerKeys)) &&
     (knownKeks === undefined || isPlainRecord(knownKeks)) &&
     (userTargets === undefined || Array.isArray(userTargets)) &&

@@ -103,31 +103,35 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
         return Err(SyncError::protocol("expected a share with a person"));
     };
     let person = ports.newest_key_of(user_id, now_iso)?;
-    ports.change_current_folder(container_id, now_iso, |ports, folder| {
-        if access_by_name(folder, user_id) == Some(access_level) {
-            return Ok(already_so());
-        }
-        let user = ports.exec.user_targets().get(user_id).cloned();
-        let user = user.as_ref().unwrap_or(&person);
-        let renewed =
-            match ports.folder_for_share(container_id, folder, user, access_level, now_iso)? {
-                FolderForShare::Renewed(folder) => Some(folder),
-                FolderForShare::AsGiven { refusal } => {
-                    refused.set(refusal);
-                    None
-                }
-            };
-        attempt_container_mutation(
-            ports.storage,
-            ports.client,
-            ports.rng,
-            ports.held,
-            Some(&mut *ports.exec),
-            spec,
-            renewed.as_ref().unwrap_or(folder),
-            now_iso,
-        )
-    })
+    let (answer, mut slices) =
+        ports.change_current_folder(container_id, now_iso, |ports, folder| {
+            if access_by_name(folder, user_id) == Some(access_level) {
+                return Ok(already_so());
+            }
+            let user = ports.exec.user_targets().get(user_id).cloned();
+            let user = user.as_ref().unwrap_or(&person);
+            let renewed =
+                match ports.folder_for_share(container_id, folder, user, access_level, now_iso)? {
+                    FolderForShare::Renewed(folder) => Some(folder),
+                    FolderForShare::AsGiven { refusal } => {
+                        refused.set(refusal);
+                        None
+                    }
+                };
+            attempt_container_mutation(
+                ports.storage,
+                ports.client,
+                ports.rng,
+                ports.held,
+                Some(&mut *ports.exec),
+                spec,
+                renewed.as_ref().unwrap_or(folder),
+                now_iso,
+            )
+        })?;
+    // The device may have stored who the person is on the way.
+    slices.push("contacts");
+    Ok((answer, slices))
 }
 
 /// Whom a share gives the folder to, and what the answer goes on from.

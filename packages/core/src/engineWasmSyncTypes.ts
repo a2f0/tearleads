@@ -36,6 +36,8 @@ export interface EngineWasmSyncCredentialsInput
     EngineRemoteContainerMutationBaseInput,
     "claimToken" | "nowIso"
   > {
+  /** Leaves the credentials alone that are installed already. */
+  readonly onlyIfMissing?: boolean;
   readonly runtimePeerSeed?: string;
 }
 
