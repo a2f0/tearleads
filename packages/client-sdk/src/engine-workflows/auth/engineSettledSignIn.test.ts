@@ -207,7 +207,7 @@ test("a sign-in that the user left adds no device", async () => {
 });
 
 test("a sign-in right after one that the user left adds the device", async () => {
-  let next: Promise<boolean> | null = null;
+  const next: Array<Promise<boolean>> = [];
   let again: (() => Promise<void>) | null = null;
   const { engine, signIn, tearleads } = await install([], {
     onCommand: async (method) => {
@@ -219,13 +219,13 @@ test("a sign-in right after one that the user left adds the device", async () =>
   });
   again = async () => {
     tearleads.session.logout();
-    next = signIn();
+    next.push(signIn());
     // The second one waits for the enrollment of the first.
     while (engine.signInKeys.length < 2) await pause(1);
     await pause(5);
   };
   expect(await signIn()).toBe(false);
-  expect(await next).toBe(true);
+  expect(await Promise.all(next)).toEqual([true]);
   expect(engine.enrollCalls).toBe(1);
   expect(engine.enrollmentStatus).toBe("enrolled");
   expect(tearleads.session.authToken).toBe("tok-2");
