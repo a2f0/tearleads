@@ -1,6 +1,5 @@
-//! What a group change builds on. The page either names the state of the organization that it
-//! has read, or leaves the reading to the engine, which then also plans the change again if
-//! somebody else was faster.
+//! What a group change builds on. The engine reads it, and plans the change again if somebody
+//! else was faster.
 
 use serde_json::Value;
 use tearleads_core::canonical::StringSet;
@@ -34,12 +33,10 @@ type Answer = (Value, Vec<&'static str>);
 
 /// Where a run stands with what its change builds on.
 pub(crate) enum ChangeBasis {
-    /// To be read by the engine. So many times, somebody else was faster.
+    /// To be read. So many times, somebody else was faster.
     Unread { conflicts: u8 },
-    /// The state of the organization, as the engine has read it.
+    /// The state of the organization, as it was read.
     Read { state_hash: String, conflicts: u8 },
-    /// The state of the organization that the page named.
-    Given { state_hash: String },
 }
 
 /// What is there after [`ChangeBasis::settle`].
@@ -84,19 +81,12 @@ fn who_gets_a_key(
 }
 
 impl ChangeBasis {
-    pub(crate) fn of(spec: &GroupCommitSpec) -> Self {
-        match &spec.organization_state_hash {
-            Some(state_hash) => Self::Given {
-                state_hash: state_hash.clone(),
-            },
-            None => Self::Unread { conflicts: 0 },
-        }
-    }
+    pub(crate) const NOTHING_READ: Self = Self::Unread { conflicts: 0 };
 
     /// The state of the organization to build on.
     pub(crate) fn state_hash(&self) -> Result<&str, SyncError> {
         match self {
-            Self::Given { state_hash } | Self::Read { state_hash, .. } => Ok(state_hash),
+            Self::Read { state_hash, .. } => Ok(state_hash),
             Self::Unread { .. } => Err(SyncError::protocol("the organization has not been read")),
         }
     }
@@ -124,7 +114,7 @@ impl ChangeBasis {
         true
     }
 
-    /// Reads what the change builds on, if the engine has to and has not yet.
+    /// Reads what the change builds on, unless that is done.
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(crate) fn settle<H: EngineHostCallbacks>(
@@ -133,15 +123,13 @@ impl ChangeBasis {
         client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
         rng: &mut HostRng<'_, H>,
         held: &mut HeldProjectionCitations,
-        executor: Option<&mut DefaultSyncLaneExecutor>,
+        exec: &mut DefaultSyncLaneExecutor,
         spec: &GroupCommitSpec,
         now_iso: &str,
     ) -> Result<Settled, SyncError> {
         let Self::Unread { conflicts } = *self else {
             return Ok(Settled::Ready);
         };
-        let exec = executor
-            .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
         let organization_id = &spec.scope.organization_id;
         let group_id = &spec.group_id;
         let (organization, group) = match &spec.change {

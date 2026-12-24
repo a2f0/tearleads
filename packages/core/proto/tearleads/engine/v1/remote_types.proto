@@ -124,20 +124,16 @@ message RemotePolicyHistorySigner {
 // One change to an organization group, named by what the user asked for. The
 // engine reads the current policies from its verified cache, then authors and
 // signs every policy and container mutation the change takes.
+// One change to a group. The engine reads the policies and the keys of the people itself.
 message RemoteGroupCommit {
-  reserved 9, 11;
-  reserved "payload_ciphertext", "identity_bundle_fingerprint";
+  reserved 4, 6 to 9, 11, 15;
+  reserved "organization_state_hash", "caller_keys", "user_targets", "signer_public_keys";
+  reserved "payload_ciphertext", "identity_bundle_fingerprint", "metadata_projection_json";
   PolicyJournalScope scope = 1;
   string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   optional string read_model_cursor = 3 [(tearleads.core.v1.require_well_formed) = true];
-  // The organization policy to build on, as `loadPolicyHistory` verified it. Without it
-  // the engine reads the policies and the keys of the people itself.
-  optional string organization_state_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
   // Signs the policies, the container mutations and the journal entry.
   SyncAuthorCredentials author = 5;
-  optional SyncCallerUnwrapKeys caller_keys = 6;
-  repeated SyncUserEncryptionTarget user_targets = 7;
-  repeated SyncTrustedSignerPublicKey signer_public_keys = 8;
   // `addUserToGroup` and `removeUserFromGroup`.
   optional string user_id = 10 [(tearleads.core.v1.require_well_formed) = true];
   // `setGrant` and `revokeGrant`.
@@ -150,16 +146,8 @@ message RemoteGroupCommit {
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  // `createGroup`: opaque server-signed ContainerWriterProjectionResponse JSON
-  // object of that container, which the engine verifies (zeroized on drop). Without it
-  // the engine asks the server for the container.
-  optional string metadata_projection_json = 15 [
-    (tearleads.core.v1.require_well_formed) = true,
-    (tearleads.core.v1.zeroize) = true
-  ];
-  // `addUserToGroup`, `removeUserFromGroup` and `setGrant`, if the engine reads the
-  // policies: the name by which the user chose the group. Nothing is changed if the signed
-  // name is another one.
+  // `addUserToGroup`, `removeUserFromGroup` and `setGrant`: the name by which the user
+  // chose the group. Nothing is changed if the signed name is another one.
   optional string chosen_group_name = 16 [(tearleads.core.v1.require_well_formed) = true];
 }
 
