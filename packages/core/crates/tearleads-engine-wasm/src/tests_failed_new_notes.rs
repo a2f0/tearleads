@@ -455,3 +455,6 @@ fn the_write_queue_shows_at_a_file_that_its_new_note_failed() {
     assert_eq!(name, None);
     assert_eq!(file.unwrap().failed_at_ms, sent.at_ms);
 }
+
+#[path = "tests_failed_beside_listing.rs"]
+mod beside_listing;

@@ -83,7 +83,9 @@ these people would get both. So a folder is not moved while something still has
 to leave it, or a folder below it, on the server, and that older move is stuck:
 it failed, or it waits for a folder whose creation or move is stuck. A move
 that waits for another reason holds nothing back. Two folders that exchange
-what is in them, and are then both moved, would wait for each other for good.
+what is in them, and are then both moved, would wait for each other for good. A
+refused move holds nothing back either, since every change that was not refused
+goes before it ([row 38](../edge-cases/scenarios.md)).
 
 Remote container hydration is read/discovery work, not a sync lane. It can prime
 local state and schedule the structural lane, but must not write document

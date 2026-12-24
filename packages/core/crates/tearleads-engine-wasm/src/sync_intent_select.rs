@@ -407,6 +407,12 @@ impl WasmSyncRuntime {
             _ if followup == ReplayFollowup::AdoptionRefused => {
                 let _ = self.defer_or_schedule_refused_adoption(None, now_ms);
             }
+            // The next run asks for the listing and is then woken by it, also by an empty one.
+            Ok(SelectedIntent::WaitParentListing { .. })
+                if followup != ReplayFollowup::AwaitDocCrawl =>
+            {
+                self.engine.request_local_intents_replay();
+            }
             _ => {}
         }
     }
