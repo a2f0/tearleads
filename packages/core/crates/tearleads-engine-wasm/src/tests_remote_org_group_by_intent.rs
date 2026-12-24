@@ -4,6 +4,7 @@
 use super::by_others::{CAROL_ID, made_on_the_phone, with_carol};
 use super::returned::change_of;
 use super::*;
+use crate::tests_sync_credentials_device::run_sql;
 
 /// What the page asks for. It has read nothing.
 fn revoke_from(group_id: &str, container_id: &str) -> Value {
@@ -252,4 +253,44 @@ fn a_change_of_a_large_group_takes_several_runs() {
 
 fn person(at: u8) -> String {
     format!("55555555-5555-4555-8555-0000000000{at:02}")
+}
+
+impl SharedFolder {
+    /// There are `count` more groups, whose policies this device has not read. The server
+    /// says once what they are.
+    fn add_unread_groups(&mut self, count: u8) {
+        let mut new = create(&[&self.groups.folder]);
+        for at in 0..count {
+            let id = format!("66666666-6666-4666-8666-0000000000{at:02}");
+            new["groupId"] = json!(id);
+            new["name"] = json!(format!("Team {at}"));
+            let _ = self.groups.commit("createGroup", &new);
+            let policy = policy_of(&self.groups.host, &id);
+            let _ = self.known_of_deleter.insert(format!("/{id}/"), policy);
+        }
+        let forget =
+            r#"DELETE FROM "principal_policy_bundles" WHERE principal_id LIKE '66666666-%';"#;
+        run_sql(&self.groups.host, forget);
+    }
+}
+
+/// Reading a group takes a request, and what a run has read is lost if it sends too many.
+#[test]
+fn a_change_in_an_organization_with_many_groups_takes_several_runs() {
+    let mut shared = signed_in();
+    shared.add_unread_groups(58);
+    let mut unread = 58;
+    // The first run stops at its limit. The second one has read too many to go on.
+    for left in [1..58, 0..1] {
+        let asked = shared
+            .groups
+            .ask("revokeGrant", &revoke_from(GROUP_ID, CONTAINER_ID));
+        let done = shared.finish(asked);
+        assert_eq!(done["data"]["outcome"], "continue", "{done}");
+        assert!(shared.known_of_deleter.len() < unread);
+        unread = shared.known_of_deleter.len();
+        assert!(left.contains(&unread), "{unread}");
+    }
+    let commit = shared.revoke_plainly(GROUP_ID);
+    assert_eq!(rewritten_by(&commit.body["groupPolicy"]), 1);
 }
