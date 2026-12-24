@@ -9,7 +9,6 @@ import {
   HEAD,
   HEX64_A,
   HEX64_B,
-  KEK_B64,
   KEM_PUB_B64,
   ORG_ID,
   openAuthedRemoteHost,
@@ -120,29 +119,12 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     expect(request.policySigners).toHaveLength(1);
   });
 
-  test("a group commit carries the change, the author and every key it needs", () => {
+  test("a group commit carries the change and its author, and no key but the author's", () => {
     const { request, secrets } = buildRemoteOrgWorkflowRequest({
       ...GROUP_COMMIT,
-      callerKeys: { userSecretKeysByFingerprint: { [HEX64_A]: KEK_B64 } },
+      chosenGroupName: "Engineering",
       operation: "addUserToGroup",
-      signerPublicKeys: [
-        {
-          deviceId: "root",
-          keyFingerprint: HEX64_A,
-          publicKeyBase64: SIG_PUB_B64,
-          userId: USER_ID,
-        },
-      ],
       userId: OTHER_USER_ID,
-      userTargets: [
-        {
-          keyFingerprint: HEX64_B,
-          publicKeyBase64: KEM_PUB_B64,
-          userDeviceStateHash: HEX64_A,
-          userId: OTHER_USER_ID,
-          userKeyEpoch: 3,
-        },
-      ],
     });
     expect(request.operation).toBe(
       RemoteOrgWorkflowOperation.ADD_USER_TO_GROUP,
@@ -150,15 +132,12 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     expect(request.groupCommit).toMatchObject({
       author: { organizationId: ORG_ID, signerUserId: USER_ID },
       groupId: GROUP_ID,
-      organizationStateHash: HEX64_B,
       readModelCursor: "cur-1",
       scope: { organizationId: ORG_ID, userId: USER_ID },
-      signerPublicKeys: [{ keyFingerprint: HEX64_A, userId: USER_ID }],
       userId: OTHER_USER_ID,
-      userTargets: [{ userId: OTHER_USER_ID, userKeyEpoch: 3 }],
     });
-    // The signing key and the one unwrap key are wiped once encoded.
-    expect(secrets).toHaveLength(2);
+    // The signing key is wiped once encoded.
+    expect(secrets).toHaveLength(1);
   });
 
   test("each group commit sends only the fields its change names", () => {

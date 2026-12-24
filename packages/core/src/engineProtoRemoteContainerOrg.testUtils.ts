@@ -48,7 +48,6 @@ export const BASE_CREDS: EngineRemoteContainerMutationBaseInput = {
 export const GROUP_COMMIT: EngineRemoteGroupCommitBaseInput = {
   author: BASE_CREDS.author,
   groupId: GROUP_ID,
-  organizationStateHash: HEX64_B,
   readModelCursor: "cur-1",
   scope: {
     identityTrustDomain: API_ORIGIN,
