@@ -63,11 +63,8 @@ export interface WorkflowDispatch<
     response: EngineResponse,
   ) => WorkflowStart<TLocal> | null;
   readonly signal?: AbortSignal | undefined;
-  /**
-   * Keeps a workflow from starting once it aborts. Unlike `signal`, it leaves
-   * one that has started alone, and its caller still gets the result.
-   */
-  readonly stopBeforeStart?: AbortSignal | undefined;
+  /** See {@link EngineRemoteWorkflowOptions.mayStart}. */
+  readonly mayStart?: (() => boolean) | undefined;
   readonly timeoutMs?: number | undefined;
 }
 
@@ -108,7 +105,7 @@ async function runWorkflowAttempt<
 ): Promise<WorkflowOutcome<TResult, TLocal>> {
   const { claimToken, client, command, match, operationLabel, signal } = input;
   // Asked again for each attempt, since the workflow may have waited for its turn.
-  if (input.stopBeforeStart?.aborted) {
+  if (input.mayStart?.() === false) {
     throw new WorkflowNotStartedError(operationLabel);
   }
   const consumed = consumedRequestIdsOf(client);

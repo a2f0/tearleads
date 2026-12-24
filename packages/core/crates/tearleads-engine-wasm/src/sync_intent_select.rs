@@ -386,7 +386,9 @@ impl WasmSyncRuntime {
         self.engine
             .request_held_placements(&mut crate::host_bridge::HostStoragePort::new(host));
         match select_next_eligible_intent(self, host) {
-            Ok(SelectedIntent::Run(next)) if followup != ReplayFollowup::AwaitDocCrawl => {
+            Ok(SelectedIntent::Run(next) | SelectedIntent::RunAgain { work: next, .. })
+                if followup != ReplayFollowup::AwaitDocCrawl =>
+            {
                 if !(followup == ReplayFollowup::AdoptionRefused
                     && self.defer_or_schedule_refused_adoption(Some(&next), now_ms))
                 {
@@ -404,6 +406,12 @@ impl WasmSyncRuntime {
             }
             _ if followup == ReplayFollowup::AdoptionRefused => {
                 let _ = self.defer_or_schedule_refused_adoption(None, now_ms);
+            }
+            // The next run asks for the listing and is then woken by it, also by an empty one.
+            Ok(SelectedIntent::WaitParentListing { .. })
+                if followup != ReplayFollowup::AwaitDocCrawl =>
+            {
+                self.engine.request_local_intents_replay();
             }
             _ => {}
         }
@@ -461,13 +469,16 @@ impl WasmSyncRuntime {
         self.clear_refused_move_retry(LocalIntentLane::ContainerMove, id);
         self.clear_refused_move_retry(LocalIntentLane::DocumentPlacement, id);
         let app_kind = self.engine.config().app_kind.as_str();
-        if let Some(doc) =
+        let server_id =
             tearleads_client::repos::documents::get_document(&mut storage, app_kind, id)
                 .map_err(crate::cmd_errors::repo_err)?
-            && let Some(server_id) = doc.document_id.as_deref()
-        {
+                .and_then(|doc| doc.document_id);
+        if let Some(server_id) = server_id.as_deref() {
             self.clear_refused_move_retry(LocalIntentLane::DocumentPlacement, server_id);
         }
+        self.failed_tries
+            .forget_item(&mut storage, id, server_id.as_deref())
+            .map_err(crate::cmd_errors::repo_err)?;
         self.engine.scheduler_mut().clear_backoff("struct:intents");
         self.engine.request_local_intents_replay();
         Ok(())

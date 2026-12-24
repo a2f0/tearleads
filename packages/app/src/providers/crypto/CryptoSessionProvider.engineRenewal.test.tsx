@@ -216,6 +216,7 @@ test("the app retries a transiently failed root-key enrollment when connectivity
       apiBaseUrl: TEST_API_BASE_URL,
       client,
       data: { token: "token", userId: "user-1" },
+      isCurrent: () => true,
       signingFingerprint: tearleads.identity.signingFingerprint,
       tearleads,
     }),
