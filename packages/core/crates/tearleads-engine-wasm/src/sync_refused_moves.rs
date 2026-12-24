@@ -89,7 +89,7 @@ pub(crate) fn clear_refused_move_for_state(
 
 /// Entries that a selection passes over for now, because their last try was refused.
 pub(crate) struct RefusedBefore {
-    now_ms: u64,
+    pub(crate) now_ms: u64,
     pub(crate) next_retry_at: Option<u64>,
     /// The first one whose pause is over. It goes after all that were not refused.
     pub(crate) due_again: Option<LocalIntentRecord>,
@@ -202,6 +202,13 @@ impl WasmSyncRuntime {
     pub(crate) fn clear_refused_move_retry(&mut self, lane: LocalIntentLane, subject_id: &str) {
         self.refused_move_retry_state
             .remove(&move_retry_key(lane, subject_id));
+    }
+
+    /// Whether the last try of `intent` failed, and nothing but its turn is waited for.
+    pub(crate) fn is_tried_again(&self, intent: &LocalIntentRecord, now_ms: u64) -> bool {
+        let paused_until_ms = self.refused_retry_until_ms(intent);
+        self.failed_tries.of_intent(&intent.id).is_some()
+            && paused_until_ms.is_none_or(|until_ms| until_ms <= now_ms)
     }
 
     /// Returns `intent` if it has not failed before, and else keeps it in `later`.

@@ -16,13 +16,10 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::{
-    container_takes_nothing_yet, container_waits_for_move, folder_and_above,
-    folder_and_above_on_server, move_waits_for_target,
+    container_takes_nothing_yet, container_waits_for_move,
 };
-use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -32,6 +29,11 @@ use crate::sync_intent_roots::{ReplayWorkItem, select_listed_root, select_root_w
 use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_refused_moves::RefusedBefore;
 use crate::sync_runtime::WasmSyncRuntime;
+
+#[path = "sync_move_order.rs"]
+mod move_order;
+
+use move_order::select_move_intent;
 
 pub(crate) enum SelectedIntent {
     Run(Box<ReplayWorkItem>),
@@ -154,134 +156,6 @@ fn select_create_intent<S: StoragePort + ?Sized>(
 
 fn run(work: ReplayWorkItem) -> SelectedIntent {
     SelectedIntent::Run(Box::new(work))
-}
-
-/// Folders whose creation or move cannot go through until a change does that has failed.
-///
-/// Somebody can take a folder out of another one and then move that one to where more people
-/// read. Sent the other way round, these people would get both. The order of the moves
-/// prevents it, but a change that failed lets others go first. So a folder is kept back
-/// while something that left it before is stuck.
-///
-/// What waits for another reason keeps nothing back. Two folders that exchange what is in
-/// them, and are then both moved, would wait for each other for good.
-#[derive(Default)]
-struct StuckFolders {
-    ids: StringSet,
-    /// What the server may still have the moved ones among them in.
-    left: StringSet,
-    /// Moves that wait, with their target.
-    waiting: Vec<(String, String)>,
-    /// The same, with all that the target lies in.
-    waiting_for: Vec<(String, StringSet)>,
-}
-
-impl StuckFolders {
-    fn add_moved<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        folder: String,
-    ) -> Result<(), SyncError> {
-        self.left
-            .extend(folder_and_above_on_server(storage, &folder)?);
-        let _ = self.ids.insert(folder);
-        Ok(())
-    }
-
-    fn take_one_that_waits_for_them(&mut self) -> Option<String> {
-        let mut waiting = self.waiting_for.iter();
-        let at = waiting.position(|(_, above)| above.iter().any(|id| self.ids.contains(id)))?;
-        Some(self.waiting_for.swap_remove(at).0)
-    }
-
-    /// Whether something that is stuck has to leave `folder` before that is moved.
-    fn keep_back<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
-        folder: &str,
-    ) -> Result<bool, SyncError> {
-        if self.ids.is_empty() {
-            return Ok(false);
-        }
-        for (moved, target) in self.waiting.drain(..) {
-            let above = folder_and_above(storage, &target)?;
-            self.waiting_for.push((moved, above));
-        }
-        while let Some(moved) = self.take_one_that_waits_for_them() {
-            self.add_moved(storage, moved)?;
-        }
-        Ok(self.left.contains(folder))
-    }
-}
-
-/// The moves that can go out, and those that wait for the creation of their new folder, in
-/// the order in which they were made.
-fn list_moves<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<Vec<LocalIntentRecord>, SyncError> {
-    let mut list = |status| {
-        let lane = LocalIntentLane::ContainerMove;
-        list_local_intents_by_lane_status_bounded(storage, lane, status, MAX_INTENT_SCAN)
-    };
-    let mut moves = list(LocalIntentSyncStatus::Pending)?;
-    if !moves.is_empty() {
-        let blocked = list(LocalIntentSyncStatus::Blocked)?;
-        // One with a reason was refused.
-        moves.extend(blocked.into_iter().filter(|i| i.failure_code.is_none()));
-        moves.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
-    }
-    Ok(moves)
-}
-
-fn select_move_intent<S: StoragePort + ?Sized>(
-    runtime: &WasmSyncRuntime,
-    storage: &mut S,
-    later: &mut RefusedBefore,
-) -> Result<Option<LocalIntentRecord>, SyncError> {
-    let mut stuck = StuckFolders {
-        ids: later.failed_subjects.clone(),
-        ..StuckFolders::default()
-    };
-    for intent in list_moves(storage)? {
-        let folder = intent.subject_id.clone();
-        if matches!(intent.sync_status, LocalIntentSyncStatus::Blocked)
-            || is_move_intent_blocked(&runtime.engine, storage, &intent)?
-        {
-            stuck.waiting.push((folder, intent.target_container_id));
-            continue;
-        }
-        if !stuck.keep_back(storage, &folder)? {
-            if let Some(intent) = runtime.unless_refused_before(intent, later) {
-                return Ok(Some(intent));
-            }
-            if !later.failed_subjects.contains(&folder) {
-                continue;
-            }
-        }
-        stuck.add_moved(storage, folder)?;
-    }
-    Ok(None)
-}
-
-fn is_move_intent_blocked<S: StoragePort + ?Sized>(
-    engine: &SyncEngine,
-    storage: &mut S,
-    intent: &LocalIntentRecord,
-) -> Result<bool, SyncError> {
-    if engine.is_container_org_blocked(storage, &intent.subject_id)?
-        || get_container(storage, &intent.subject_id)?
-            .is_some_and(|ctr| ctr.server_created_at.is_none())
-        || get_container(storage, &intent.target_container_id)?
-            .is_some_and(|dst| engine.is_organization_sync_blocked(&dst.organization_id))
-        || has_unsynced_container_create_intent(storage, &intent.subject_id)?
-    {
-        return Ok(true);
-    }
-    Ok(!tearleads_engine::editing::is_cancelled(intent)
-        && (has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id, "")?
-            || move_waits_for_target(storage, &intent.subject_id, &intent.target_container_id)?
-            || get_container(storage, &intent.target_container_id)?
-                .is_some_and(|dst| dst.server_created_at.is_none())))
 }
 
 fn select_placement_intent<S: StoragePort + ?Sized>(
