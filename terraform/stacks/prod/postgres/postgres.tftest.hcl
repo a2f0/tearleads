@@ -26,6 +26,8 @@ mock_provider "planetscale" {
       database_name   = "postgres"
       username        = "api.fixture-branch"
       password        = "fixture-password"
+      # Stands in for "not configured": any ttl set in api.tf replaces it.
+      ttl = -1
     }
   }
 }
@@ -37,6 +39,7 @@ override_resource {
     access_host_url = "fixture.pg.psdb.cloud"
     username        = "migration.fixture-branch"
     password        = "fixture-migration-password"
+    ttl             = -1
   }
 }
 
@@ -150,7 +153,8 @@ run "api_connection_uses_persistent_branch" {
       planetscale_postgres_branch_role.runtime.organization == data.planetscale_postgres_branch.main.organization &&
       planetscale_postgres_branch_role.runtime.database == data.planetscale_postgres_branch.main.database &&
       planetscale_postgres_branch_role.runtime.branch == data.planetscale_postgres_branch.main.name &&
-      planetscale_postgres_branch_role.runtime.ttl == 0 &&
+      planetscale_postgres_branch_role.runtime.ttl == -1 &&
+      planetscale_postgres_branch_role.migrations.ttl == -1 &&
       toset(planetscale_postgres_branch_role.runtime.inherited_roles) == toset(["pg_read_all_data", "pg_write_all_data"]) &&
       toset(planetscale_postgres_branch_role.migrations.inherited_roles) == toset(["postgres"])
     )
