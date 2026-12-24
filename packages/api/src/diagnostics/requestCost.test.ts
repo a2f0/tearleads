@@ -187,6 +187,7 @@ describe("createRequestCostMiddleware", () => {
   test("logs the route that answered when several templates match", async () => {
     const app = new Hono();
     app.use("*", createRequestCostMiddleware({ log: true }));
+    app.use("/documents/*", (_c, next) => next());
     app.get("/documents/recent", (c) => c.text("recent"));
     app.get("/documents/:documentId", (c) => c.text("one"));
 
