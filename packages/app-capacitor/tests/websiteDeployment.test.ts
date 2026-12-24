@@ -67,6 +67,7 @@ async function runWebsite(
         '[ "$CLOUDFLARE_API_TOKEN" = fixture-token ] || exit 11',
         '[ "$CLOUDFLARE_ACCOUNT_ID" = fixture-account ] || exit 12',
         'printf "bun|%s|%s|%s\\n" "$*" "$PUBLIC_ENVIRONMENT" "$PUBLIC_STRIPE_CUSTOMER_PORTAL_URL" >> "$WEBSITE_TEST_LOG"',
+        'case "$*:$NODE_ENV" in "run build:production") ;; "run build:"*) exit 13 ;; esac',
         'case "$WEBSITE_TEST_FAILURE:$*" in "build:run build"|"upload:run deploy:assets"*) exit 8 ;; esac',
       ].join("\n"),
     );
@@ -96,6 +97,8 @@ async function runWebsite(
           TEARLEADS_TEARDOWN_TIER: teardownAuthorization,
           TF_VAR_cloudflare_api_token: "fixture-token",
           TF_VAR_cloudflare_account_id: "fixture-account",
+          // The build must not depend on an inherited NODE_ENV.
+          NODE_ENV: "test",
           PUBLIC_ENVIRONMENT: "",
           PUBLIC_STRIPE_CUSTOMER_PORTAL_URL:
             "https://billing.stripe.com/p/login/live_fixture",

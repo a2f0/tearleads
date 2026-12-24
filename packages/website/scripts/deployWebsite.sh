@@ -38,7 +38,8 @@ else
 fi
 
 cd "$REPO_ROOT/packages/website"
-bun run build
+# An inherited NODE_ENV would make a development build without click tracking.
+NODE_ENV=production bun run build
 bun run deploy:assets --env "$TIER" "${WRANGLER_ARGS[@]+"${WRANGLER_ARGS[@]}"}"
 if [[ "$SKIP_TERRAFORM" == false ]]; then
   "$REPO_ROOT/terraform/scripts/run-website-stack.sh" "$TIER" "${TERRAFORM_ARGS[@]}"
