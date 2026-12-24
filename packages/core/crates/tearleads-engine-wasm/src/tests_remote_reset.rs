@@ -5,6 +5,7 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
+use tearleads_client::repos::org_anchors::{OrganizationFounderPin, pin_organization_founder};
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
 use tearleads_core::keying::base64::encode_canonical_base64;
 
@@ -44,6 +45,47 @@ pub(crate) fn enroll_test_device<H: crate::host_bridge::EngineHostCallbacks>(
         false,
     )
     .unwrap();
+}
+
+/// As the engine does once it has verified who signed a replacement.
+pub(crate) fn pin_founder<H: crate::host_bridge::EngineHostCallbacks>(
+    host: &H,
+    organization_id: &str,
+    user_id: &str,
+) {
+    let pin = OrganizationFounderPin {
+        organization_id: organization_id.to_owned(),
+        user_id: user_id.to_owned(),
+        signing_key_fingerprint: "b".repeat(64),
+        genesis_state_hash: "c".repeat(64),
+    };
+    let _ = pin_organization_founder(&mut HostStoragePort::new(host), &pin).unwrap();
+}
+
+#[test]
+fn local_data_moves_only_to_a_replacement_that_the_user_is_known_to_have_founded() {
+    for founder in [None, Some("another-user")] {
+        let (host, mut state) = setup_sync(true);
+        let root = json!({
+            "id": OLD_ROOT, "organizationId": OLD_ORG, "displayName": "Old Root",
+        });
+        let _ = call_ok(&host, &mut state, "upsertContainer", &root);
+        enroll_test_device(&host, USER_ID, &[0x42_u8; 32]);
+        if let Some(founder) = founder {
+            pin_founder(&host, NEW_ORG, founder);
+        }
+        let reset = json!({
+            "organizationId": OLD_ORG,
+            "replacement": {
+                "organizationId": NEW_ORG, "rootContainerId": NEW_ROOT, "userId": USER_ID,
+            },
+        });
+        let refused = call_raw(&host, &mut state, "clearRemoteSyncState", &reset);
+        assert_eq!(refused["code"], "replacement_unverified", "{founder:?}");
+        let kept = json!({ "id": OLD_ROOT });
+        let kept = call_ok(&host, &mut state, "getContainer", &kept);
+        assert_eq!(kept["container"]["organizationId"], OLD_ORG, "{kept}");
+    }
 }
 
 #[test]
@@ -95,6 +137,7 @@ fn clear_remote_sync_state_fails_closed_without_enrollment_and_rebinds_when_enro
     // 2) Enroll device with a 32-byte key_epoch_secrets[0] and retry replacement reset.
     let epoch_secret = [0x42_u8; 32];
     enroll_test_device(&host, USER_ID, &epoch_secret);
+    pin_founder(&host, NEW_ORG, USER_ID);
 
     let before_revs = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
     let res = call_ok(

@@ -3,6 +3,7 @@ import type {
   PendingWriteQueueOperation,
 } from "@tearleads/client-sdk";
 import { EXPLORER_LABELS } from "../../labels";
+import { getOperationError } from "./writeQueueItems";
 
 function formatValue(value: string | null): string {
   return value !== null && value.trim().length > 0 ? value : "-";
@@ -22,8 +23,9 @@ function formatOperation(
   if (operation.refusalCode !== null) {
     lines.push(`  Refusal Code: ${operation.refusalCode}`);
   }
-  if (operation.lastError !== null) {
-    lines.push(`  Last Error: ${operation.lastError}`);
+  const error = getOperationError(operation);
+  if (error !== null) {
+    lines.push(`  Last Error: ${error}`);
   }
   if (operation.lastAttemptedAt !== null) {
     lines.push(`  Last Attempted: ${operation.lastAttemptedAt}`);

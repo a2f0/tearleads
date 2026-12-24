@@ -365,6 +365,7 @@ fn clear_remote_sync_state_replacement_creates_replacement_root_and_resets_org()
         updated_at: "2026-12-16T00:00:00.000Z".to_owned(),
     };
     save_user_device_enrollment(&mut HostStoragePort::new(&h.host), &enrollment, false)?;
+    crate::tests_remote_reset::pin_founder(&h.host, new_org, user_id);
 
     let res: ClearRemoteSyncStateResponse = h.call(&sync_rpc("ClearRemoteSyncState"), &req)?;
     assert_eq!(res.reset_container_count, 1);

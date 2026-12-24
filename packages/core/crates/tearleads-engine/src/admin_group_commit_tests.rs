@@ -44,7 +44,7 @@ fn grant(container_id: &str) -> GroupCommitChange {
 const OTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
 
 /// Bob is in Team and Members, and both groups open the container.
-fn granted_organization() -> Organization {
+pub(crate) fn granted_organization() -> Organization {
     let mut org = Organization::new();
     for (step, group_id, change) in [
         ("create", TEAM, create()),
@@ -271,13 +271,6 @@ fn refuses_a_change_that_does_not_apply_to_the_group() {
         (unknown, bob.clone(), "not in the organization directory"),
         (TEAM, bob, "already a group member"),
         (TEAM, remove(CAROL), "not a group member"),
-        (
-            TEAM,
-            GroupCommitChange::RevokeGrant {
-                container_id: OTHER_CONTAINER.to_owned(),
-            },
-            "no grant to that container",
-        ),
         (ADMINS, remove(ALICE), "last group admin"),
         (ADMINS, GroupCommitChange::Delete, "must include Admins"),
         (MEMBERS, GroupCommitChange::Delete, "must include Admins"),

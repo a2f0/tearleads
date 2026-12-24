@@ -14,6 +14,7 @@ use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
+use crate::sync_intent_select::{SelectedIntent, select_next_eligible_intent};
 use crate::sync_refuted_roles::release_held_for_folder;
 use crate::sync_root_membership::{ParentLaneAdmittedEntry, ParentLaneSlotKind};
 use crate::sync_root_refresh::{RootListingRefreshEvent, RootListingRefreshState};
@@ -310,8 +311,8 @@ impl WasmSyncRuntime {
 
     fn has_runnable_intent<H: EngineHostCallbacks>(&self, host: &H) -> bool {
         matches!(
-            crate::sync_intent_select::select_next_eligible_intent(self, host),
-            Ok(crate::sync_intent_select::SelectedIntent::Run(_))
+            select_next_eligible_intent(self, host),
+            Ok(SelectedIntent::Run(_) | SelectedIntent::RunAgain { .. })
         )
     }
 

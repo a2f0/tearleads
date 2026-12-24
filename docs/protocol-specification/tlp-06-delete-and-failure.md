@@ -87,16 +87,33 @@ hash is no longer current. It keeps the event as the proof of the deletion; see
 
 ### Deleted Folders In A Group Change (`TLP-06-R06`)
 
-A group's signed policy keeps the grant of a deleted folder. A client that changes
-the group **MUST** ask for the [signed
+A group's signed policy still grants a folder after it was deleted. A client that
+changes the group **MUST** ask for the [signed
 deletion](../keying-design/signed-container-deletion.md) of each granted folder
 that the server reports as `404 container_not_found`:
 
 | Proof | Normative Client Action |
 | --- | --- |
-| Valid: the signer was an admin of the folder through the signed path, which has the last state of the folder that the client has verified or a later one | Leave the folder out of the change, keep its grant, and tell the user if the group gets a new key: the folder keeps the old one. A later state of a folder above it **MUST NOT** stop the change |
+| Valid: the signer was an admin of the folder through the signed path, which has the last state of the folder that the client has verified or a later one | Leave the folder out of the change. A later state of a folder above it **MUST NOT** stop the change, unless it does not follow from the one in the proof |
 | Missing, malformed, or without the states that connect its path | Stop the change. Nothing shows a false signature, so a security incident is not required |
 | Not signed by an admin of the folder, from another organization than the group's, for an older state of the folder, or with a state of a folder on its path that is not older than the one the client has verified and does not follow from it | Stop the change and record a security incident |
+
+If the group gets a new key, the client drops the grant of a folder that it left
+out, but only if all of this holds for the signer:
+
+- They are in the Members group of the organization.
+- They are an admin of the folder through the signed path, with each group on it
+  at its state in the current directory of the organization.
+- If the client has verified a later state of a folder above, they are an admin
+  through the present states of these folders as well.
+
+The current directory is the one before the change. If one of these does not
+hold, or the client cannot tell, it **MUST** keep the grant and tell the user,
+because the folder keeps its old key.
+
+A change without a new key keeps every grant. If somebody joins the Members group
+in the same change, Members keeps its grants, also with a new key: the next key
+change of its own drops them.
 
 Accepting a proof **MUST NOT** advance the checkpoint of a folder. The policies
 of the groups that its path names are stored as for a folder that is still there.

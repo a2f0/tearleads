@@ -146,6 +146,7 @@ test("Node pins and suite wiring invalidate Turbo and CI inputs", async () => {
     "$TURBO_ROOT$/packages/core/crates/tearleads-engine-wasm/workflow-policies.json",
   ]);
   expect(ciScopes([".nvmrc"])).toEqual({
+    bindings: true,
     core: true,
     native: true,
     proofs: true,

@@ -218,6 +218,7 @@ test("pending writes, recovery summary, favorites projection, security incidents
                 containerId: "c-1",
                 documentId: "doc-remote-1",
                 documentKind: "note",
+                lastTry: null,
                 localId: "doc-1",
                 newestCreatedAt: "2026-01-01T00:00:00Z",
                 oldestCreatedAt: "2026-01-01T00:00:00Z",

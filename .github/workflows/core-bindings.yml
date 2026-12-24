@@ -1,0 +1,76 @@
+name: Core bindings and live API
+
+# The tests of the core's TypeScript bindings, then test:rust-live-api. It boots
+# @tearleads/api (Hono, PGlite, WebSocket) and runs the Rust (tearleads-native,
+# tearleads-host, tearleads-cli) and TypeScript Protobuf live suites against it.
+# Both use the WASM and the native library that core-wasm.yml has built.
+on:
+  workflow_call:
+    inputs:
+      force:
+        description: Execute checks without reading Turbo cache entries
+        type: boolean
+        default: false
+      core_wasm_artifact:
+        description: Optional prebuilt @tearleads/core WASM artifact uploaded by caller CI
+        type: string
+        default: ""
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-bindings-${{ github.run_id }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  core-wasm:
+    if: inputs.core_wasm_artifact == ''
+    uses: ./.github/workflows/core-wasm.yml
+    with:
+      force: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
+
+  test:
+    name: Test core bindings and live API
+    needs: core-wasm
+    if: "!cancelled() && (needs.core-wasm.result == 'success' || needs.core-wasm.result == 'skipped')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust tooling
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          version: 2026.11.8
+          install_args: bun rust
+          cache: true
+
+      # "Test other Rust crates" in core.yml builds the same dependencies in the
+      # same profile, and saves them.
+      - name: Restore Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "packages/core -> target"
+          shared-key: core-test
+          save-if: false
+          cache-bin: false
+
+      - name: Install dependencies
+        run: sh scripts/lib/installDependencies.sh
+
+      - name: Restore @tearleads/core WASM
+        uses: ./.github/actions/use-core-wasm
+        with:
+          artifact: ${{ inputs.core_wasm_artifact || 'tearleads-core-wasm' }}
+
+      - name: Test the bindings
+        run: bun run --cwd packages/core test:ts
+
+      - name: Test against a live API
+        env:
+          TEARLEADS_CORE_REQUIRE_NATIVE: "1"
+        run: bun run test:rust-live-api

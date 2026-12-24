@@ -36,7 +36,7 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 
 | Step | Callers | Does a secret leave the worker? | Engine RPC |
 | --- | --- | --- | --- |
-| Derives both root key pairs from the seed phrase after a recovery, keeps the public halves and zeroes the rest ([`enginePairingAndDevices.ts:414`](../../../packages/client-sdk/src/engine-workflows/auth/enginePairingAndDevices.ts)) | `runRustEngineSeedPhraseRecovery`, from [`useDevicePairingAndRecoveryActions.ts:327`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no, the page has the phrase already | `recoverWithSeedPhrase` derives the same keys. Not needed: the caller passes `rootIdentity`, which holds both public keys |
+| Derives both root key pairs from the seed phrase before a recovery, keeps the public halves and zeroes the rest (`deriveSeedPhraseRootIdentity` in [`engineSeedRecoveryOrchestrator.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineSeedRecoveryOrchestrator.ts)) | [`useDevicePairingAndRecoveryActions.ts`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no, the page has the phrase already | None. The fingerprint names the account's local database, so it is needed before the engine can open that. Step 7 below would move it |
 | Hashes an identity bundle again after the engine has checked it ([`engineIdentityLinks.ts:99`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)) | `useIdentityLinks.ts:82` | no, public keys only | `importVerifiedUser` compares `expectedBundleFingerprint` before it stores the pin |
 | Hashes an identity bundle to write a link for another user (`engineIdentityLinks.ts:215`) | `useIdentityLinks.ts:30` | no | `importVerifiedUser` would have to return the bundle fingerprint |
 
@@ -52,7 +52,7 @@ zero afterwards.
 | Root signing key | `login` while the install is not enrolled | [`engineAuthLoginHelpers.ts:182`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts) |
 | Root signing key | `twoFactorSetup`, `twoFactorEnable`, always | [`engineTwoFactorWorkflow.ts:170` and `:214`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) |
 | Root recovery key | `listDevices`, whenever the identity holds it, even on an enrolled install | [`engineDevicesAndTwoFactor.ts:70`](../../../packages/client-sdk/src/engine-workflows/auth/engineDevicesAndTwoFactor.ts) |
-| Seed phrase | `recoverWithSeedPhrase` | `enginePairingAndDevices.ts:378` |
+| Seed phrase | `recoverWithSeedPhrase` | `recoverEngineWithSeedPhrase` (`enginePairingAndDevices.ts`) |
 | Root signing key | Outside the two folders: `syncInstallCredentials` while the install is not enrolled (the engine refuses it after a removal), and organization changes always | `resolveSignerMaterial` ([`engineLiveSyncCredentials.ts:89`](../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)) |
 | Root recovery key | Outside the two folders: `syncInstallCredentials` and organization changes, whenever the identity holds it | `resolveEncryptionSecretKeys` (`engineLiveSyncCredentials.ts:128`) |
 
@@ -260,17 +260,19 @@ changing too.
    [gap 4](#4-paired-installs-cannot-change-an-organization).
 3. **Refuse an empty chain** in enrollment and recovery. Done (B7c).
 4. **Document the fresh-install limit** for a user's own devices. Done (B7c).
-5. **Drop the second derivation in recovery.** Pass `rootIdentity` through. SDK
-   only. The second PR of this step is done: every device change uses the
-   enrolled device when there is one, and no root key after a removal. The engine
+5. **Drop the second derivation in recovery.** Done: the caller passes
+   `rootIdentity` through. The second PR of this step is done too: every device
+   change uses the enrolled device when there is one, and no root key after a
+   removal. The engine
    [decides that](../user-device-pairing.md#changing-the-users-devices).
 6. **Drop the second bundle check**, and let `importVerifiedUser` return the
    bundle fingerprint for a new link. Its answer is JSON, so `remote.proto` stays
    as it is. The cached identities must carry the fingerprint too, and a link to
    the user's own account needs another source for it: today
    `resolveEngineVerifiedIdentity` answers that case from the page's keys
-   (`engineIdentityLinks.ts:127`). After steps 5 and 6, nothing in
-   `engine-workflows/auth` reaches the page's WASM.
+   (`engineIdentityLinks.ts:127`). After steps 5 and 6, only
+   `deriveSeedPhraseRootIdentity` in `engine-workflows/auth` reaches the page's
+   WASM, until step 7.
 7. **An identity service that needs no open database.** It creates an identity,
    derives one from a phrase, and checks and exports a key package. It needs a
    new service in the engine, an exception in the worker's `requireOpen`, and the
@@ -294,5 +296,5 @@ Step 7 alone lets the unlock paths of root-key identities leave the page's WASM
 file, which is step 8 of the
 [page WASM audit](page-wasm-callers.md#proposed-order-for-b6). The page would
 still hold the keys. Step 9 is what takes them off the page, and it saves no
-download. Steps 5 and 6 remove the two `auth` entries from that audit's
+download. Steps 6 and 7 remove the two `auth` entries from that audit's
 [Phase 4 table](page-wasm-callers.md#phase-4).
