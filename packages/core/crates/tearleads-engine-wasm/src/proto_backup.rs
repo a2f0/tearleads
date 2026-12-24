@@ -180,7 +180,7 @@ fn finalize_restore(
     state: &mut WasmEngineState,
     restored: RestoreLocalBackupResult,
 ) -> FinalizedRestore {
-    state.editing_sessions.clear();
+    state.note_restore();
     state.bump_slices(&SliceId::ALL);
     FinalizedRestore {
         table_count: restored.manifest.summary.table_count,

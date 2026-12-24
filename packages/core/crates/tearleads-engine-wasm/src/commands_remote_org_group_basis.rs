@@ -21,9 +21,13 @@ use crate::sync_effects::StepHttpPort;
 /// of its folders in the meantime.
 const MAX_CONFLICTS: u8 = 3;
 
-/// A run reads nobody else after this many requests. One run may send 64, and the folders of
-/// the group need some of them.
-const REQUESTS_FOR_PEOPLE: usize = 40;
+/// A run reads no other group and nobody else after this many requests. One run may send 64,
+/// and the folders of the group need some of them.
+const REQUESTS_FOR_READS: usize = 40;
+
+/// If a run had to read more people than this, another one makes the change. Reading somebody
+/// takes two requests.
+const FEW_PEOPLE: usize = 6;
 
 type Answer = (Value, Vec<&'static str>);
 
@@ -43,6 +47,12 @@ pub(crate) enum Settled {
     Ready,
     /// There is nothing to author in this run, and this is what the page hears.
     Answered(Answer),
+}
+
+/// The page asks again. What this run has read is kept, so the next one gets further.
+fn in_another_run() -> Settled {
+    let answer = tearleads_engine::json_obj! { "outcome": "continue" };
+    Settled::Answered((answer, Vec::new()))
 }
 
 impl ChangeBasis {
@@ -114,7 +124,17 @@ impl ChangeBasis {
                 }
             }
             _ => {
-                let now = read_group_now(storage, client, organization_id, group_id, now_iso)?;
+                let Some(now) = read_group_now(
+                    storage,
+                    client,
+                    organization_id,
+                    group_id,
+                    REQUESTS_FOR_READS,
+                    now_iso,
+                )?
+                else {
+                    return Ok(in_another_run());
+                };
                 (now.organization, Some(now.folders))
             }
         };
@@ -136,13 +156,15 @@ impl ChangeBasis {
                 return Ok(Settled::Answered(already_so()));
             }
         }
-        for user_id in ports.people_without_key(&organization.people)? {
-            if ports.client.requests_sent() >= REQUESTS_FOR_PEOPLE {
-                // The session keeps those that were read, so the next run gets further.
-                let answer = tearleads_engine::json_obj! { "outcome": "continue" };
-                return Ok(Settled::Answered((answer, Vec::new())));
+        let people = ports.people_without_key(&organization.people)?;
+        for user_id in &people {
+            if ports.client.requests_sent() >= REQUESTS_FOR_READS {
+                return Ok(in_another_run());
             }
-            let _ = ports.newest_key_of(&user_id, now_iso)?;
+            let _ = ports.newest_key_of(user_id, now_iso)?;
+        }
+        if people.len() > FEW_PEOPLE {
+            return Ok(in_another_run());
         }
         *self = Self::Read {
             state_hash: organization.state_hash,

@@ -34,11 +34,6 @@ service ClientBackupService {
   // returning declared column names for table statements.
   rpc ValidateBackupCreateStatement(ValidateBackupCreateStatementRequest) returns (ValidateBackupCreateStatementResponse);
 
-  // Merges live and restored SQLite index definitions so live security-anchor
-  // tables keep their live indexes while non-anchor and lazy tables adopt the
-  // restored indexes.
-  rpc MergeSecurityAnchorIndexes(MergeSecurityAnchorIndexesRequest) returns (MergeSecurityAnchorIndexesResponse);
-
   // Monotonically merges one of the 7 security-anchor backup tables.
   rpc MergeSecurityAnchorTable(MergeSecurityAnchorTableRequest) returns (MergeSecurityAnchorTableResponse);
 
@@ -167,22 +162,6 @@ message BackupTableMessage {
   string sql = 2;
   repeated string columns = 3;
   repeated BackupSqlRowMessage rows = 4;
-}
-
-message BackupIndexMessage {
-  string name = 1;
-  string sql = 2;
-  string table_name = 3;
-}
-
-message MergeSecurityAnchorIndexesRequest {
-  repeated BackupIndexMessage current = 1;
-  repeated string current_table_names = 2;
-  repeated BackupIndexMessage restored = 3;
-}
-
-message MergeSecurityAnchorIndexesResponse {
-  repeated BackupIndexMessage indexes = 1;
 }
 
 message DocumentPurgeConflictInfo {

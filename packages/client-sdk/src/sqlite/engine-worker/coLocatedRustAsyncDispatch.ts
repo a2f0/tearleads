@@ -122,14 +122,15 @@ async function dispatchCoreCommand(
           command.password,
         ),
       };
-    case "restoreBackup":
-      return {
-        kind: "backupRestored",
-        result: await engine.restoreBackup(
-          command.archiveBytes,
-          command.options,
-        ),
-      };
+    case "restoreBackup": {
+      const result = await engine.restoreBackup(
+        command.archiveBytes,
+        command.options,
+      );
+      // As after a restore in parts.
+      await sync.kickAfterWrite();
+      return { kind: "backupRestored", result };
+    }
   }
 }
 
