@@ -95,7 +95,7 @@ fn an_admin_leaves_admins_without_being_read() {
 
 #[test]
 fn whoever_stays_and_is_new_to_this_device_gets_the_new_key() {
-    let bob = gen_keys(0x91).group_member(BOB_ID, "member");
+    let bob = bobs_keys().group_member(BOB_ID, "member");
     let (mut shared, _) = with_carol_and(&[bob]);
     shared.groups.sign_in();
     let commit = shared.remove_plainly(MEMBER_GRP, BOB_ID, "Members");

@@ -67,11 +67,17 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     fixture_with(host, &[])
 }
 
+/// Bob's keys, with the devices that the server lists for him.
+fn bobs_keys() -> TestKeys {
+    let mut bob = gen_keys(0x91);
+    bob.device_hash = bob.first_device(BOB_ID, bob.epoch_secret[0]).1;
+    bob
+}
+
 /// `colleagues` are in Members beside Alice.
 fn fixture_with(host: &NativeCallbackHost, colleagues: &[GroupMember]) -> GroupFixture {
     let alice = gen_keys(0x81);
-    let mut bob = gen_keys(0x91);
-    bob.device_hash = bob.first_device(BOB_ID, bob.epoch_secret[0]).1;
+    let bob = bobs_keys();
     let mut rng = HostRng::new(host);
     alice.verify_as(host, USER_ID);
     bob.verify_as(host, BOB_ID);
