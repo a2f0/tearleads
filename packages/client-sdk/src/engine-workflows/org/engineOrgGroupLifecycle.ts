@@ -6,6 +6,7 @@ import type {
 } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
 import {
   isPlainRecord,
   readNonEmptyString,
@@ -13,7 +14,10 @@ import {
 } from "../engineRemoteWorkflow";
 import { isOutdatedOrganizationError } from "../engineRemoteWorkflowError";
 import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
-import { commitEngineGroupChange } from "./engineOrgGroupCommit";
+import {
+  commitEngineGroupChange,
+  runEngineGroupChange,
+} from "./engineOrgGroupCommit";
 import {
   type OrgMutationEnv,
   prepareOrgMutationEnv,
@@ -169,6 +173,7 @@ export async function createEngineOrganizationGroup(input: {
   };
 }
 
+/** The engine reads the directory and signs. The page only names the group. */
 export async function deleteEngineOrganizationGroup(input: {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
@@ -180,24 +185,27 @@ export async function deleteEngineOrganizationGroup(input: {
     input.tearleads,
     input.apiBaseUrl,
   );
-  const orgContext = await loadOrgAndAdminsBundles(env);
-  await resolveAdminTargets(env, orgContext);
-  const { readModelApplied, response } = await commitEngineGroupChange({
-    change: { operation: "deleteGroup" },
-    env,
-    failureMessage: "Group could not be deleted",
-    groupId: input.groupId,
-    loadedGroupIds: [],
-    orgContext,
-    rewritesContainers: false,
-  });
-  await reconcileAfterOrgMutation(env, readModelApplied);
+  await installMissingSyncCredentials(env.client, env.credentials);
+  const committed = await runEngineGroupChange(
+    env.client,
+    {
+      author: env.credentials.author,
+      groupId: input.groupId,
+      operation: "deleteGroup",
+      ...(env.readModelCursor ? { readModelCursor: env.readModelCursor } : {}),
+      scope: env.journalScope,
+    },
+    "Group could not be deleted",
+  );
+  await reconcileAfterOrgMutation(env, committed?.readModelApplied === true);
   return {
     deleted: true,
     groupId: input.groupId,
     organizationId: env.organizationId,
-    organizationPolicy: PrincipalPolicyMutationResponseSchema.parse(
-      readRecordField(response, "organizationPolicy"),
-    ),
+    organizationPolicy: committed
+      ? PrincipalPolicyMutationResponseSchema.parse(
+          readRecordField(committed.response, "organizationPolicy"),
+        )
+      : null,
   };
 }

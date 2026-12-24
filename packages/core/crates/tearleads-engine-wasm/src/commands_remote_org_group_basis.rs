@@ -3,7 +3,7 @@
 //! somebody else was faster.
 
 use serde_json::Value;
-use tearleads_engine::admin::group_change_reads::read_organization_now;
+use tearleads_engine::admin::group_change_reads::{read_directory_of, read_group_now};
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -105,7 +105,19 @@ impl ChangeBasis {
         let exec = executor
             .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
         let organization_id = &spec.scope.organization_id;
-        let now = read_organization_now(storage, client, organization_id, &spec.group_id, now_iso)?;
+        let group_id = &spec.group_id;
+        let (organization, folders) = match &spec.change {
+            RequestedGroupChange::Edit(GroupCommitChange::Delete) => {
+                match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
+                    Some(organization) => (organization, None),
+                    None => return Ok(Settled::Answered(already_so())),
+                }
+            }
+            _ => {
+                let now = read_group_now(storage, client, organization_id, group_id, now_iso)?;
+                (now.organization, Some(now.folders))
+            }
+        };
         let mut ports = MutationPorts {
             exec,
             storage,
@@ -116,15 +128,15 @@ impl ChangeBasis {
         };
         if let RequestedGroupChange::Edit(GroupCommitChange::RevokeGrant { container_id }) =
             &spec.change
-            && !now.folders.contains(container_id)
+            && folders.is_some_and(|folders| !folders.contains(container_id))
         {
             // A folder can name a group whose policy does not list it any more.
             let folder = ports.current_folder(container_id, now_iso)?;
-            if access_by_name(&folder, "group", &spec.group_id).is_none() {
+            if access_by_name(&folder, "group", group_id).is_none() {
                 return Ok(Settled::Answered(already_so()));
             }
         }
-        for user_id in ports.people_without_key(&now.people)? {
+        for user_id in ports.people_without_key(&organization.people)? {
             if ports.client.requests_sent() >= REQUESTS_FOR_PEOPLE {
                 // The session keeps those that were read, so the next run gets further.
                 let answer = tearleads_engine::json_obj! { "outcome": "continue" };
@@ -132,9 +144,8 @@ impl ChangeBasis {
             }
             let _ = ports.newest_key_of(&user_id, now_iso)?;
         }
-        let state_hash = now.state_hash;
         *self = Self::Read {
-            state_hash,
+            state_hash: organization.state_hash,
             conflicts,
         };
         Ok(Settled::Ready)
