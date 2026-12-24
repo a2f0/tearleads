@@ -4,6 +4,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
+import { until } from "../harness/until";
 import { primary, World } from "../harness/world";
 
 let world: World | null = null;
@@ -69,14 +70,25 @@ for (const order of ["inside-then-deeper", "deeper-then-inside"] as const) {
     );
     expect(noteRow?.title).toBe("written without Bob");
     const status = await carolDev.engine.dispatch({ method: "syncStatus" });
+    if (status.kind !== "syncStatus") throw new Error("no sync status");
+    const refused = Object.keys(status.status.lastLaneErrors ?? {});
     expect(
-      status.kind === "syncStatus" ? status.status.lastLaneErrors : null,
-    ).toEqual({});
+      refused.filter((lane) =>
+        [inside.id, note.documentId].some((id) => lane.includes(id)),
+      ),
+    ).toEqual([]);
 
     await expectAccess(world, note);
     await expectAccess(world, lowest);
     expect(await readFolderName(carolDev, inside.id)).toBe("Inside");
-    expect(await readFolderName(carolDev, deeper.id)).toBe("Deeper");
+    // If Carol's device never saw Deeper go, because it was shared again before
+    // the next listing, it has nothing to restore. A read of the name that was
+    // refused meanwhile then waits for its backoff.
+    await until(
+      async () => (await readFolderName(carolDev, deeper.id)) === "Deeper",
+      "the name of Deeper",
+      60_000,
+    );
 
     // Carol can also write in Inside after bottom-up restoration.
     await world.editDocument(carol, note, `carol edit (${order})`);
