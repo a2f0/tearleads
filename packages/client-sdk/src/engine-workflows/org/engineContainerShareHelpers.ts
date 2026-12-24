@@ -38,13 +38,11 @@ import {
 export async function loadContainerProjection(
   client: EngineClient,
   containerId: string,
-  bypassCache = false,
 ): Promise<Readonly<Record<string, unknown>> | null> {
   const projections = await runEngineSyncQueryContainerProjections(
     client,
     [containerId],
     false,
-    bypassCache ? { bypassCache: true } : undefined,
   );
   const entry = projections.find(
     (item) => item.containerId === containerId && item.kind === "projection",
