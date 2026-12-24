@@ -3,13 +3,14 @@ import { expect, test } from "./appTest";
 import { openWindowedDesktop } from "./windowedDesktop";
 
 /*
- * A file document's image preview, measured in a real engine. Its fit is pure
+ * A file document's media preview, measured in a real engine. Its fit is pure
  * layout — a media element sized by the frame around it and letterboxed with
  * `object-fit` — so happy-dom, which runs no layout at all, can only assert the
  * class names that ask for it. What broke before was the geometry: percentage
  * heights resolved against an indefinite parent, the image kept its intrinsic
- * height, and a tall picture was clipped by the frame it overflowed. Only a
- * browser can catch that, so these assert boxes rather than markup.
+ * height, and a tall picture was clipped by the frame it overflowed; an audio
+ * player given `height: auto` was laid out at zero height and never seen. Only
+ * a browser can catch that, so these assert boxes rather than markup.
  */
 
 // A deliberately tall picture (1:3.3): under the old rules its rendered height
@@ -18,6 +19,26 @@ const TALL_IMAGE = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="
   <rect width="300" height="1000" fill="#f5c518"/>
   <rect x="10" y="10" width="280" height="980" fill="none" stroke="#0d6b32" stroke-width="20"/>
 </svg>`;
+
+// Ten seconds of silence: 8-bit mono PCM, whose silent sample is 0x80.
+function silentWav(): Buffer {
+  const sampleRate = 8000;
+  const dataLength = sampleRate * 10;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + dataLength, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate, 28);
+  header.writeUInt16LE(1, 32);
+  header.writeUInt16LE(8, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(dataLength, 40);
+  return Buffer.concat([header, Buffer.alloc(dataLength, 0x80)]);
+}
 
 // The desktop shell opens on an empty desktop; Explorer is launched from the
 // footer menu as a window, then maximized so the pane is the whole viewport.
@@ -35,9 +56,9 @@ async function openExplorerWindow(page: Page): Promise<Locator> {
   return window;
 }
 
-async function openUploadedImage(
+async function openUploadedFile(
   page: Page,
-  fileName: string,
+  file: { buffer: Buffer; mimeType: string; name: string },
 ): Promise<Locator> {
   const window = await openExplorerWindow(page);
 
@@ -45,20 +66,24 @@ async function openUploadedImage(
   await expect(upload).toBeEnabled({ timeout: 30_000 });
   const chooser = page.waitForEvent("filechooser");
   await upload.click();
-  await (await chooser).setFiles({
-    buffer: Buffer.from(TALL_IMAGE),
-    mimeType: "image/svg+xml",
-    name: fileName,
-  });
+  await (await chooser).setFiles(file);
 
   const row = window
-    .locator(".explorer-item-row-button", { hasText: fileName })
+    .locator(".explorer-item-row-button", { hasText: file.name })
     .first();
   // Inside the suite's 30s per-test budget: a longer wait here could never be
   // reached, it would only be the test timeout that reported the failure.
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.click();
   return window;
+}
+
+function openUploadedImage(page: Page, name: string): Promise<Locator> {
+  return openUploadedFile(page, {
+    buffer: Buffer.from(TALL_IMAGE),
+    mimeType: "image/svg+xml",
+    name,
+  });
 }
 
 test("a tall image preview fits its frame instead of being cropped", async ({
@@ -115,4 +140,28 @@ test("the preview takes the pane's spare height, leaving none below the metadata
     bodyBox.y + bodyBox.height - (metadataBox.y + metadataBox.height);
   expect(spareBelowMetadata).toBeGreaterThanOrEqual(0);
   expect(spareBelowMetadata).toBeLessThan(48);
+});
+
+test("a sound opened in Explorer shows a player that plays it", async ({
+  page,
+}) => {
+  const window = await openUploadedFile(page, {
+    buffer: silentWav(),
+    mimeType: "audio/wav",
+    name: "harbor-bell.wav",
+  });
+
+  const audio = window.getByLabel("harbor-bell.wav", { exact: true });
+  await expect(audio).toBeVisible({ timeout: 20_000 });
+  // The controls stay disabled until the browser knows the sound's length.
+  await expect(audio).toHaveJSProperty("duration", 10);
+
+  const box = await audio.boundingBox();
+  if (!box) {
+    throw new Error("Expected the audio player to be laid out.");
+  }
+  // The browser draws its own controls, out of a locator's reach: Play leads
+  // the row, inset by about half the row's height.
+  await audio.click({ position: { x: box.height / 2, y: box.height / 2 } });
+  await expect(audio).toHaveJSProperty("paused", false);
 });

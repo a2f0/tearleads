@@ -68,8 +68,10 @@
    to the frame's content box on both axes and `object-fit: contain` letterboxes
    the pixels inside it, so the whole image is visible at its own aspect ratio.
    Percentage heights would resolve against an indefinite parent and hand the
-   image its intrinsic height, which is what used to crop tall images. */
-.file-document-media-preview {
+   image its intrinsic height, which is what used to crop tall images. An audio
+   player is left out: it has no picture to grow, and `height: auto` would undo
+   the height Chromium gives its controls, laying the player out at zero. */
+.file-document-media-preview:not(.media-preview--audio) {
   display: block;
   flex: 1;
   align-self: stretch;
@@ -96,15 +98,7 @@
   cursor: zoom-in;
 }
 
-/* An audio player has no picture to grow: it keeps its natural height and the
-   frame shrink-wraps it (see `.file-document-preview--inline`). */
-.file-document-media-preview.media-preview--audio {
-  flex: 0 0 auto;
-  align-self: center;
-  width: min(100%, 36rem);
-  height: auto;
-}
-
+/* An audio player's panel: the frame shrink-wraps the browser's controls. */
 .file-document-preview--inline {
   flex: 0 0 auto;
   min-height: 0;
@@ -112,8 +106,7 @@
 
 .file-document-preview--inline .file-document-preview-frame {
   flex: 0 0 auto;
-  /* Browsers that render the audio transport at zero height (and the moment
-     before the element has one) would otherwise collapse the frame to a sliver. */
+  /* Holds the frame open while the sound loads. */
   min-height: var(--control-height);
   padding: var(--space-md);
 }
