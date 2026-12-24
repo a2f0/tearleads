@@ -1,15 +1,15 @@
 {
   "version": 1,
   "files": {
-    "src/scenarios/sharedRotationManyFolders.test.ts": 69494,
-    "src/scenarios/trashPurgeLeftovers.test.ts": 142022,
     "src/scenarios/failedFolderChange.test.ts": 147179,
     "src/scenarios/hiddenFolderSharing.test.ts": 142735,
+    "src/scenarios/trashPurgeLeftovers.test.ts": 142022,
     "src/scenarios/moveSharedElsewhere.test.ts": 114531,
     "src/scenarios/createRetryAfterPeerChange.test.ts": 112667,
     "src/scenarios/groupShrinkCarry.test.ts": 92759,
     "src/scenarios/linkedFolderCatchUp.test.ts": 82642,
     "src/scenarios/rosterVouchedShare.test.ts": 74556,
+    "src/scenarios/sharedRotationManyFolders.test.ts": 69494,
     "src/scenarios/writeAccessRecovery.test.ts": 68109,
     "src/scenarios/createRetryAfterFolderChange.test.ts": 63217,
     "src/scenarios/manyRotations.test.ts": 62178,
@@ -42,6 +42,7 @@
     "src/scenarios/concurrentShareAndRevoke.test.ts": 30382,
     "src/scenarios/multiLinkDocument.test.ts": 29454,
     "src/scenarios/groupPaths.test.ts": 29256,
+    "src/scenarios/restoredBackupKeepsReaders.test.ts": 29036,
     "src/scenarios/attachmentAccess.test.ts": 28480,
     "src/scenarios/falseTrashListing.test.ts": 28348,
     "src/scenarios/deviceFirstCatchUp.test.ts": 28304,
@@ -76,6 +77,7 @@
     "src/scenarios/deviceSignedPolicy.test.ts": 12370,
     "src/scenarios/offlineRevocation.test.ts": 11893,
     "src/scenarios/falseSpanMetadata.test.ts": 11865,
+    "src/scenarios/restoredBackupSendsNoMoves.test.ts": 11108,
     "src/scenarios/peerOwnershipRebase.test.ts": 10914,
     "src/scenarios/falseSpanMetadataRotation.test.ts": 10874,
     "src/scenarios/allVoidUnlink.test.ts": 10867,
@@ -110,8 +112,6 @@
     "src/bobAndAlice.test.ts": 87,
     "src/harness/apiServer.test.ts": 2,
     "src/harness/accessModel.test.ts": 1,
-    "src/harness/versionVectors.test.ts": 1,
-    "src/scenarios/restoredBackupKeepsReaders.test.ts": 29036,
-    "src/scenarios/restoredBackupSendsNoMoves.test.ts": 11108
+    "src/harness/versionVectors.test.ts": 1
   }
 }
