@@ -1,0 +1,229 @@
+import type { OrganizationPolicyGroupChange } from "@tearleads/client-sdk";
+import {
+  MiniAppCopyValue,
+  MiniAppDetailModal,
+  MiniAppInfoSection,
+  MiniAppStatus,
+} from "../../../components/mini-app/MiniAppLayout";
+import {
+  MiniAppKeyValueList,
+  MiniAppKeyValueRow,
+} from "../../../components/mini-app/MiniAppTable";
+import { formatMiniAppDateTimeSeconds } from "../../../utils/formatMiniAppDate";
+import { compactFingerprint } from "../display";
+import { getOrgManagerPolicyRoleLabel, ORG_MANAGER_LABELS } from "../labels";
+import {
+  describeUnnamedChange,
+  getPolicyGrantTransition,
+  getPolicyGroupChanges,
+  getPolicyGroupName,
+  getPolicyMembershipChanges,
+  getPolicyUserIdentityLabel,
+  getPolicyUserLabel,
+  isPolicyKeyRotated,
+  type PolicyHistoryNames,
+  type PolicyHistoryRow,
+  type PolicyMemberChange,
+} from "./policyHistoryEntries";
+import {
+  getPolicyGroupChangeLabel,
+  getPolicyTransitionLabel,
+  getPolicyVersionLabel,
+  POLICY_HISTORY_LABELS,
+} from "./policyHistoryLabels";
+
+const MEMBER_CHANGE_LABELS = {
+  added: POLICY_HISTORY_LABELS.added,
+  removed: POLICY_HISTORY_LABELS.removed,
+  role_changed: POLICY_HISTORY_LABELS.roleChanged,
+} satisfies Record<PolicyMemberChange["changeType"], string>;
+
+function getMemberRole(change: PolicyMemberChange): string | null {
+  return change.changeType === "role_changed"
+    ? getPolicyTransitionLabel(
+        getOrgManagerPolicyRoleLabel(change.previousRole),
+        getOrgManagerPolicyRoleLabel(change.nextRole),
+      )
+    : (change.nextRole ?? change.previousRole);
+}
+
+function MemberChangeRow({
+  change,
+  names,
+}: {
+  change: PolicyMemberChange;
+  names: PolicyHistoryNames;
+}) {
+  const role = getMemberRole(change);
+  const label = getPolicyUserIdentityLabel(change.userId, names);
+  return (
+    <MiniAppKeyValueRow
+      label={MEMBER_CHANGE_LABELS[change.changeType]}
+      title={change.userId}
+    >
+      {role ? `${label}, ${role}` : label}
+    </MiniAppKeyValueRow>
+  );
+}
+
+function GroupChangeSection({
+  change,
+  names,
+}: {
+  change: OrganizationPolicyGroupChange;
+  names: PolicyHistoryNames;
+}) {
+  const members = change.changes ?? [];
+  const grants = change.grantChanges ?? [];
+  const rotated = isPolicyKeyRotated(change);
+
+  return (
+    <MiniAppInfoSection
+      heading={getPolicyGroupChangeLabel(
+        change.changeType,
+        getPolicyGroupName(change.groupId, names),
+      )}
+      title={change.groupId}
+    >
+      {change.changes === null ? (
+        <MiniAppStatus>{POLICY_HISTORY_LABELS.groupDetailsGone}</MiniAppStatus>
+      ) : null}
+      {members.length > 0 || grants.length > 0 || rotated ? (
+        <MiniAppKeyValueList>
+          {members.map((member) => (
+            <MemberChangeRow
+              change={member}
+              key={`${member.userId}:${member.changeType}`}
+              names={names}
+            />
+          ))}
+          {grants.map((grant) => (
+            <MiniAppKeyValueRow
+              key={grant.containerId}
+              label={POLICY_HISTORY_LABELS.folderAccess}
+            >
+              <div>{getPolicyGrantTransition(grant)}</div>
+              <MiniAppCopyValue
+                display={compactFingerprint(grant.containerId)}
+                label={POLICY_HISTORY_LABELS.folderId}
+                value={grant.containerId}
+              />
+            </MiniAppKeyValueRow>
+          ))}
+          {rotated && change.previousKeyEpoch !== null ? (
+            <MiniAppKeyValueRow label={POLICY_HISTORY_LABELS.keyRotated}>
+              {getPolicyTransitionLabel(
+                change.previousKeyEpoch,
+                change.keyEpoch,
+              )}
+            </MiniAppKeyValueRow>
+          ) : null}
+        </MiniAppKeyValueList>
+      ) : null}
+    </MiniAppInfoSection>
+  );
+}
+
+function PolicyChangeSections({
+  names,
+  row,
+}: {
+  names: PolicyHistoryNames;
+  row: PolicyHistoryRow;
+}) {
+  const membership = getPolicyMembershipChanges(row.entry);
+  const groupChanges = getPolicyGroupChanges(row.entry);
+  const groups = groupChanges?.changes ?? [];
+
+  if (membership.length === 0 && groups.length === 0) {
+    return <MiniAppStatus>{describeUnnamedChange(row)}</MiniAppStatus>;
+  }
+
+  return (
+    <>
+      {groups.map((change) => (
+        <GroupChangeSection
+          change={change}
+          key={change.groupId}
+          names={names}
+        />
+      ))}
+      {membership.length > 0 ? (
+        <MiniAppInfoSection heading={POLICY_HISTORY_LABELS.membership}>
+          <MiniAppKeyValueList>
+            {membership.map((change) => (
+              <MemberChangeRow
+                change={change}
+                key={`${change.userId}:${change.changeType}`}
+                names={names}
+              />
+            ))}
+          </MiniAppKeyValueList>
+        </MiniAppInfoSection>
+      ) : null}
+      {groupChanges?.changes === null ? (
+        <MiniAppStatus>
+          {POLICY_HISTORY_LABELS.groupDetailsUnavailable}
+        </MiniAppStatus>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * One version in full: who signed it and when, every change it made, and the
+ * ids that identify it, which the list has no room for.
+ */
+export function PolicyHistoryDetail({
+  names,
+  onClose,
+  row,
+}: {
+  names: PolicyHistoryNames;
+  onClose: () => void;
+  row: PolicyHistoryRow;
+}) {
+  const { entry, previousKeyEpoch } = row;
+  const signatureIds = [
+    { label: ORG_MANAGER_LABELS.userId, value: entry.signerUserId },
+    {
+      label: ORG_MANAGER_LABELS.signingKey,
+      value: entry.signerUserKeyFingerprint,
+    },
+    { label: POLICY_HISTORY_LABELS.stateHash, value: entry.stateHash },
+  ];
+
+  return (
+    <MiniAppDetailModal
+      onClose={onClose}
+      title={getPolicyVersionLabel(entry.version)}
+    >
+      <MiniAppKeyValueList>
+        <MiniAppKeyValueRow
+          label={POLICY_HISTORY_LABELS.signedAt}
+          title={entry.signedAt}
+        >
+          {formatMiniAppDateTimeSeconds(entry.signedAt)}
+        </MiniAppKeyValueRow>
+        <MiniAppKeyValueRow label={POLICY_HISTORY_LABELS.signedBy}>
+          {getPolicyUserLabel(entry.signerUserId, names)}
+        </MiniAppKeyValueRow>
+        <MiniAppKeyValueRow label={POLICY_HISTORY_LABELS.keyEpoch}>
+          {previousKeyEpoch !== null && previousKeyEpoch !== entry.keyEpoch
+            ? getPolicyTransitionLabel(previousKeyEpoch, entry.keyEpoch)
+            : entry.keyEpoch}
+        </MiniAppKeyValueRow>
+      </MiniAppKeyValueList>
+      <PolicyChangeSections names={names} row={row} />
+      <MiniAppInfoSection heading={POLICY_HISTORY_LABELS.signature}>
+        <MiniAppKeyValueList>
+          {signatureIds.map(({ label, value }) => (
+            <MiniAppKeyValueRow key={label} label={label}>
+              <MiniAppCopyValue display={value} label={label} value={value} />
+            </MiniAppKeyValueRow>
+          ))}
+        </MiniAppKeyValueList>
+      </MiniAppInfoSection>
+    </MiniAppDetailModal>
+  );
+}

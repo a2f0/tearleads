@@ -101,8 +101,7 @@
   max-width: var(--form-measure);
 }
 
-.org-manager-roster-metadata,
-.org-manager-policy-history {
+.org-manager-roster-metadata {
   display: grid;
   gap: var(--list-gap);
 }
@@ -177,19 +176,13 @@
   max-width: var(--form-measure);
 }
 
-.org-manager-roster-row .mini-app-row-stack,
-.org-manager-policy-history-row .mini-app-row-stack {
+.org-manager-roster-row .mini-app-row-stack {
   flex: 1 1 auto;
   min-width: 0;
 }
 
 .org-manager-roster-row strong,
-.org-manager-roster-row .mini-app-row-text,
-.org-manager-policy-history-row .mini-app-row-text,
-.org-manager-policy-history-heading strong,
-.org-manager-policy-change-principal-name,
-.org-manager-policy-change-role,
-.org-manager-policy-change-status {
+.org-manager-roster-row .mini-app-row-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -204,71 +197,14 @@
   width: 100%;
 }
 
-.org-manager-policy-history-row {
-  align-items: flex-start;
-  justify-content: stretch;
-}
-
-.org-manager-policy-history-heading {
+/* A version's first change truncates; the count of the others never does. */
+.org-manager-policy-summary {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--space-sm);
   min-width: 0;
 }
 
-.org-manager-policy-change-list {
-  display: grid;
-  gap: var(--list-gap);
-  min-width: 0;
-}
-
-.org-manager-policy-change {
-  display: grid;
-  grid-template-columns: minmax(5.75rem, max-content) minmax(0, 1fr) max-content;
-  align-items: baseline;
-  gap: var(--space-sm);
-  min-width: 0;
-  padding: var(--space-2xs) 0;
-}
-
-.org-manager-policy-change--empty {
-  display: block;
-}
-
-.org-manager-policy-change-status,
-.org-manager-policy-change-role,
-.org-manager-policy-history-epoch {
-  font-size: var(--font-size-sm);
-}
-
-.org-manager-policy-change-status {
-  font-weight: 700;
-}
-
-.org-manager-policy-change-principal {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-xs);
-  min-width: 0;
-}
-
-.org-manager-policy-change-role,
-.org-manager-policy-history-epoch {
-  opacity: var(--opacity-muted);
-}
-
-.org-manager-policy-change-principal-name {
-  min-width: 0;
-}
-
-@media (max-width: 759px) {
-  .org-manager-policy-change {
-    grid-template-columns: 1fr;
-    gap: var(--space-2xs);
-  }
-
-  .org-manager-policy-change-principal {
-    flex-wrap: wrap;
-  }
+.org-manager-policy-summary-more {
+  flex: none;
 }

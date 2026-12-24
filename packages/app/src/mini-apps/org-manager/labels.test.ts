@@ -4,14 +4,7 @@ import {
   getOrgManagerBillingStatusLabel,
   getOrgManagerEpochLabel,
   getOrgManagerMemberCountLabel,
-  getOrgManagerPolicyAddedLabel,
-  getOrgManagerPolicyChangeTypeLabel,
-  getOrgManagerPolicyRemovedLabel,
-  getOrgManagerPolicyRoleChangedLabel,
   getOrgManagerPolicyRoleLabel,
-  getOrgManagerPolicyRoleTransitionLabel,
-  getOrgManagerPolicySignatureLabel,
-  getOrgManagerPolicyVersionLabel,
   getOrgManagerSeatsInUseLabel,
   getOrgManagerSeatsLabel,
   getOrgManagerTrialDaysLabel,
@@ -29,26 +22,8 @@ test("org manager labels format variable display text", () => {
   expect(getOrgManagerSeatsLabel(2)).toBe("2 licensed seats");
   expect(getOrgManagerSeatsInUseLabel(1, 5)).toBe("1 of 5 seats in use");
   expect(getOrgManagerEpochLabel(3)).toBe("Epoch 3");
-  expect(getOrgManagerPolicyAddedLabel("Alice", "admin")).toBe(
-    "Alice added as admin",
-  );
-  expect(getOrgManagerPolicyAddedLabel("Alice", null)).toBe("Alice added");
-  expect(getOrgManagerPolicyRemovedLabel("Alice")).toBe("Alice removed");
-  expect(getOrgManagerPolicyChangeTypeLabel("role_changed")).toBe(
-    "Role changed",
-  );
-  expect(getOrgManagerPolicyRoleChangedLabel("Alice", "member", "admin")).toBe(
-    "Alice changed from member to admin",
-  );
   expect(getOrgManagerPolicyRoleLabel(null)).toBe("none");
   expect(getOrgManagerPolicyRoleLabel("member")).toBe("member");
-  expect(getOrgManagerPolicyRoleTransitionLabel("member", "admin")).toBe(
-    "member -> admin",
-  );
-  expect(getOrgManagerPolicySignatureLabel("May 20", "abc123")).toBe(
-    "May 20 - signed by abc123",
-  );
-  expect(getOrgManagerPolicyVersionLabel(4)).toBe("Version 4");
 });
 
 test("billing status and trial labels format correctly", () => {

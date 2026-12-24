@@ -30,6 +30,7 @@ const ORGANIZATION_DETAIL_TABS: ReadonlyArray<
 export function OrganizationView({
   directory,
   groups,
+  memberGroupId,
   organizationId,
   pending,
   policyHistory,
@@ -39,6 +40,7 @@ export function OrganizationView({
 }: {
   directory: OrganizationDirectory | null;
   groups: readonly OrganizationGroupSummary[];
+  memberGroupId: string | null;
   organizationId: string;
   // The directory (which the profile editor derives `canEdit` from) has not
   // settled yet.
@@ -106,6 +108,7 @@ export function OrganizationView({
             groups={groups}
             history={policyHistory}
             loadMore={loadMoreHistory}
+            memberGroupId={memberGroupId}
             pending={policyHistoryPending}
             profileDisplayNamesByUserId={profileDisplayNamesByUserId}
           />

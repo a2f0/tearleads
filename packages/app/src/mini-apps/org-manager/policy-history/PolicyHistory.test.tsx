@@ -1,31 +1,58 @@
 import { afterEach, expect, test } from "bun:test";
-import type { OrganizationPolicyHistory } from "@tearleads/client-sdk";
-import { cleanup, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  within,
+} from "@testing-library/react";
+import {
+  getFoldedSecondaryTexts,
+  mockPhoneRoutedLayout,
+} from "../../../../test/helpers/compactTableFold";
+import {
+  getPolicyVersionDialog,
+  getPolicyVersionRow,
+  listPolicyVersions,
+} from "../../../../test/helpers/org-manager/policyHistoryTable";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { PolicyHistorySection } from "./PolicyHistory";
+import {
+  ALICE_ADDED,
+  groupChange,
+  NAMES,
+  organizationEntry,
+  organizationHistory,
+} from "./policyHistory.testFixtures";
+import { POLICY_HISTORY_LABELS } from "./policyHistoryLabels";
+
+type SectionProps = Parameters<typeof PolicyHistorySection>[0];
 
 afterEach(cleanup);
 
-const EMPTY_HISTORY: OrganizationPolicyHistory = {
-  entries: [],
-  nextBeforeVersion: null,
-  organizationId: "org-a",
-  principalId: "org-a",
-  principalType: "organization",
-};
+function section(overrides: Partial<SectionProps> = {}) {
+  return <PolicyHistorySection {...NAMES} history={null} {...overrides} />;
+}
 
-function renderSection(
-  overrides: Partial<Parameters<typeof PolicyHistorySection>[0]> = {},
-) {
-  return render(
-    <PolicyHistorySection directory={null} history={null} {...overrides} />,
-  );
+function openVersion(
+  view: ReturnType<typeof render>,
+  version: number,
+): HTMLElement {
+  fireEvent.click(getPolicyVersionRow(view.container, version));
+  return getPolicyVersionDialog(view.container, version);
+}
+
+/** The detail's `label` values, in order. */
+function detailValues(dialog: HTMLElement, label: string): string[] {
+  return within(dialog)
+    .queryAllByText(label, { selector: "dt" })
+    .map((term) => term.nextElementSibling?.textContent ?? "");
 }
 
 test("history that has not been fetched yet reads as loading", () => {
   // Policy history arrives on its own refresh, after the section first paints.
   // Without a pending signal every visit flashed "unavailable" first.
-  const view = renderSection({ pending: true });
+  const view = render(section({ pending: true }));
 
   expect(view.getByText(ORG_MANAGER_LABELS.loadingPolicyHistory)).toBeTruthy();
   expect(
@@ -34,7 +61,7 @@ test("history that has not been fetched yet reads as loading", () => {
 });
 
 test("a settled absent history reports itself as unavailable", () => {
-  const view = renderSection({ pending: false });
+  const view = render(section());
 
   expect(
     view.getByText(ORG_MANAGER_LABELS.policyHistoryUnavailable),
@@ -42,197 +69,171 @@ test("a settled absent history reports itself as unavailable", () => {
 });
 
 test("a settled empty history is not an unavailable one", () => {
-  const view = renderSection({ history: EMPTY_HISTORY, pending: false });
+  const view = render(section({ history: organizationHistory() }));
 
   expect(view.getByText(ORG_MANAGER_LABELS.noPolicyHistory)).toBeTruthy();
 });
 
-const historyWithAddition: OrganizationPolicyHistory = {
-  ...EMPTY_HISTORY,
-  entries: [
-    {
-      changes: [],
-      createdAt: "2026-09-24T12:00:00Z",
-      signedAt: "2026-09-24T12:00:00Z",
-      keyEpoch: 3,
-      memberCount: 1,
-      signerUserId: "admin-user",
-      signerUserKeyFingerprint: "fingerprint",
-      stateHash: "history-head",
-      version: 3,
-      groupChanges: [
-        {
-          groupId: "support-group",
-          changeType: "updated",
-          previousVersion: 1,
-          version: 2,
-          previousKeyEpoch: 1,
-          keyEpoch: 1,
-          changes: [
-            {
-              changeType: "added",
-              userId: "member-user",
-              previousRole: null,
-              nextRole: "member",
-            },
-          ],
-          grantChanges: [],
-        },
-      ],
-    },
-  ],
-};
-
-const ALICE = new Map([["member-user", "Alice"]]);
-
-/** The fixture's one entry and its one changed group. */
-function fixtureEntry() {
-  const entry = historyWithAddition.entries[0];
-  const group = entry?.groupChanges?.[0];
-  const member = group?.changes?.[0];
-  if (!entry || !group || !member) throw new Error("Expected group fixture");
-  return { entry, group, member };
-}
-
-/** The fixture with `fields` in place of its entry's own. */
-const historyWith = (
-  fields: Partial<ReturnType<typeof fixtureEntry>["entry"]>,
-) => ({
-  ...historyWithAddition,
-  entries: [{ ...fixtureEntry().entry, ...fields }],
-});
-
-test("organization history shows group details and resolves current roster names", () => {
-  const groups = [
-    {
-      groupId: "support-group",
-      organizationId: "org-a",
-      name: "Support",
-      nameUnreadable: false,
-      createdAt: "2026-09-24T12:00:00Z",
-      isBuiltin: false,
-      currentState: null,
-    },
-  ];
-  const view = renderSection({
-    history: historyWithAddition,
-    groups,
-    profileDisplayNamesByUserId: new Map([["member-user", "Alice"]]),
-  });
-  expect(view.getByText("Group updated: Support")).toBeTruthy();
-  expect(view.getByText(/Alice/)).toBeTruthy();
-  expect(view.queryByText(ORG_MANAGER_LABELS.noMembershipChanges)).toBeNull();
-  view.rerender(
-    <PolicyHistorySection
-      directory={null}
-      history={historyWithAddition}
-      groups={groups}
-      profileDisplayNamesByUserId={new Map([["member-user", "Alicia"]])}
-    />,
-  );
-  expect(view.getByText(/Alicia/)).toBeTruthy();
-  expect(view.queryByText(/Alice/)).toBeNull();
-});
-
-test("unavailable group evidence is explicit and unresolved names use identifiers", () => {
-  const view = renderSection({ history: historyWithAddition });
-  expect(view.getByTitle("support-group")).toBeTruthy();
-  expect(view.getByTitle("member-user")).toBeTruthy();
-  cleanup();
-  const missing = renderSection({
-    history: historyWith({ groupChanges: null }),
-  });
-  expect(
-    missing.getByText(ORG_MANAGER_LABELS.policyGroupDetailsUnavailable),
-  ).toBeTruthy();
-  expect(
-    missing.queryByText(ORG_MANAGER_LABELS.noMembershipChanges),
-  ).toBeNull();
-});
-
-test("a deleted group without details leaves the others as they are", () => {
-  const { group } = fixtureEntry();
-  const withheld = { ...group, changes: null, grantChanges: null };
-  const view = renderSection({
-    history: historyWith({
-      groupChanges: [{ ...withheld, groupId: "deleted-group" }, group],
-    }),
-    profileDisplayNamesByUserId: ALICE,
-  });
-  expect(view.getByTitle("deleted-group")).toBeTruthy();
-  expect(
-    view.getAllByText(ORG_MANAGER_LABELS.policyGroupDetailsGone),
-  ).toHaveLength(1);
-  expect(view.getByTitle("support-group")).toBeTruthy();
-  expect(view.getByText(/Alice/)).toBeTruthy();
-  expect(
-    view.queryByText(ORG_MANAGER_LABELS.policyGroupDetailsUnavailable),
-  ).toBeNull();
-});
-
-test("group detail hides exact mirrored changes while retaining other organization changes", () => {
-  const { member } = fixtureEntry();
-  const view = renderSection({
-    history: historyWith({
-      changes: [
-        member,
-        { ...member, userId: "another-admin", nextRole: "admin" },
-      ],
-    }),
-    profileDisplayNamesByUserId: new Map([
-      ["member-user", "Alice"],
-      ["another-admin", "Bob"],
-    ]),
-  });
-  expect(view.getAllByText(/Alice/)).toHaveLength(1);
-  expect(view.getByText(/Bob/)).toBeTruthy();
-});
-
-test("history renders deletion, grant changes, key rotation, and policy-only updates", () => {
-  const entry = historyWithAddition.entries[0];
-  const group = entry?.groupChanges?.[0];
-  if (!entry || !group) throw new Error("Expected group fixture");
-  const view = renderSection({
-    history: {
-      ...historyWithAddition,
-      entries: [
-        {
-          ...entry,
+test("a row names the first change and counts the rest, which its detail lists", () => {
+  const view = render(
+    section({
+      history: organizationHistory(
+        organizationEntry(3, {
           groupChanges: [
-            { ...group, changeType: "deleted", changes: [] },
-            {
-              ...group,
-              groupId: "rotated-group",
-              keyEpoch: 2,
+            groupChange(),
+            groupChange({
               changes: [],
               grantChanges: [
                 {
-                  containerId: "container-added",
-                  previousAccess: null,
-                  nextAccess: "read",
-                },
-                {
-                  containerId: "container-upgraded",
-                  previousAccess: "read",
+                  containerId: "shared-folder",
                   nextAccess: "write",
-                },
-                {
-                  containerId: "container-removed",
-                  previousAccess: "write",
-                  nextAccess: null,
+                  previousAccess: null,
                 },
               ],
-            },
+              groupId: "other-group",
+              keyEpoch: 2,
+            }),
           ],
-        },
-        { ...entry, stateHash: "policy-only", version: 4, groupChanges: [] },
-      ],
-    },
-  });
-  expect(view.getByText(/Group deleted:/)).toBeTruthy();
-  expect(view.getByText("Group key rotated: 1 → 2")).toBeTruthy();
-  expect(view.getByText(/None → read/)).toBeTruthy();
-  expect(view.getByText(/read → write/)).toBeTruthy();
-  expect(view.getByText(/write → None/)).toBeTruthy();
-  expect(view.getByText(ORG_MANAGER_LABELS.policyUpdated)).toBeTruthy();
+        }),
+        organizationEntry(2),
+      ),
+    }),
+  );
+  const row = within(getPolicyVersionRow(view.container, 3));
+
+  expect(listPolicyVersions(view.container)).toEqual([3, 2]);
+  expect(row.getByText("Support: Alice added")).toBeTruthy();
+  expect(row.getByText("+1 more")).toBeTruthy();
+  expect(row.getByText("Ada").getAttribute("title")).toBe("admin-user");
+  expect(
+    within(getPolicyVersionRow(view.container, 2)).queryByText(/more$/u),
+  ).toBeNull();
+
+  const dialog = openVersion(view, 3);
+  expect(within(dialog).getByText("Group updated: Support")).toBeTruthy();
+  expect(within(dialog).getByText("Group updated: other-group")).toBeTruthy();
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.added)).toEqual([
+    "Alice (member-user), member",
+  ]);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.folderAccess)).toEqual([
+    "None → Writeshared-folder",
+  ]);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.keyRotated)).toEqual([
+    "1 → 2",
+  ]);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.signedBy)).toEqual(["Ada"]);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.stateHash)).toEqual([
+    "state-3",
+  ]);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(view.queryByRole("dialog")).toBeNull();
+});
+
+test("a version opens from the keyboard, and closing it returns to its row", () => {
+  const view = render(
+    section({
+      history: organizationHistory(organizationEntry(2), organizationEntry(1)),
+    }),
+  );
+  const row = getPolicyVersionRow(view.container, 2);
+  act(() => row.focus());
+  fireEvent.keyDown(row, { key: "Enter" });
+  expect(getPolicyVersionDialog(view.container, 2)).toBeTruthy();
+
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(row);
+});
+
+test("an open version follows names that arrive late", () => {
+  const history = organizationHistory(organizationEntry(2));
+  const view = render(
+    section({ history, profileDisplayNamesByUserId: new Map() }),
+  );
+  expect(view.getByText("Support: member-user added")).toBeTruthy();
+  const dialog = openVersion(view, 2);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.added)).toEqual([
+    "member-user, member",
+  ]);
+
+  view.rerender(section({ history }));
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.added)).toEqual([
+    "Alice (member-user), member",
+  ]);
+});
+
+test("a refresh that drops the open version closes it for good", () => {
+  const both = organizationHistory(organizationEntry(2), organizationEntry(1));
+  const view = render(section({ history: both }));
+  openVersion(view, 1);
+
+  view.rerender(
+    section({ history: organizationHistory(organizationEntry(2)) }),
+  );
+  expect(view.queryByRole("dialog")).toBeNull();
+
+  view.rerender(section({ history: both }));
+  expect(view.queryByRole("dialog")).toBeNull();
+});
+
+test("a detail reports missing group evidence beside the changes it has", () => {
+  const view = render(
+    section({
+      history: organizationHistory(
+        organizationEntry(3, { changes: [ALICE_ADDED], groupChanges: null }),
+        organizationEntry(2, {
+          groupChanges: [
+            groupChange({
+              changes: null,
+              changeType: "deleted",
+              grantChanges: null,
+              groupId: "deleted-group",
+            }),
+            groupChange(),
+          ],
+        }),
+      ),
+    }),
+  );
+
+  const unread = openVersion(view, 3);
+  expect(
+    within(unread).getByText(POLICY_HISTORY_LABELS.groupDetailsUnavailable),
+  ).toBeTruthy();
+  expect(detailValues(unread, POLICY_HISTORY_LABELS.added)).toHaveLength(1);
+  fireEvent.click(within(unread).getByRole("button", { name: "Close" }));
+
+  const deleted = openVersion(view, 2);
+  expect(
+    within(deleted).getAllByText(POLICY_HISTORY_LABELS.groupDetailsGone),
+  ).toHaveLength(1);
+  expect(detailValues(deleted, POLICY_HISTORY_LABELS.added)).toHaveLength(1);
+});
+
+test("a phone folds the signer and date under the change, and keeps the count", () => {
+  const restoreLayout = mockPhoneRoutedLayout();
+  try {
+    const view = render(
+      section({
+        history: organizationHistory(
+          organizationEntry(2, {
+            groupChanges: [
+              groupChange(),
+              groupChange({ changeType: "created", groupId: "new-group" }),
+            ],
+          }),
+        ),
+      }),
+    );
+
+    expect(view.getByText("Support: Alice added")).toBeTruthy();
+    expect(view.getByText("+1 more")).toBeTruthy();
+    expect(getFoldedSecondaryTexts(view.getByRole("table"))).toEqual([
+      ["Signed by: Ada", "Date: Sep 24, 2026"],
+    ]);
+  } finally {
+    cleanup();
+    restoreLayout();
+  }
 });

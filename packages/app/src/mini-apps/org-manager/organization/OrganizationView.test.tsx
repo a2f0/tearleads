@@ -66,6 +66,7 @@ function organizationViewElement(
       <OrganizationView
         directory={null}
         groups={[]}
+        memberGroupId={null}
         organizationId="organization-1"
         pending={true}
         policyHistory={null}
