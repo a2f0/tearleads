@@ -264,9 +264,11 @@ for (const screen of SCREENS) {
       const file = openedFile(mimeType, AUTOMATIC_BLOB_PREVIEW_MAX_BYTES + 1);
       const view = open(screen, file);
 
-      await waitFor(() =>
-        expect(view.queryAllByText(screen.tooLarge).length).toBeGreaterThan(0),
-      );
+      // A file document shows its details at once, so wait out any load too.
+      await waitFor(() => {
+        expect(view.queryAllByText(screen.tooLarge).length).toBeGreaterThan(0);
+        expect(view.queryAllByText(/^Loading/)).toEqual([]);
+      });
       expect(shownKinds(screen)).toEqual([]);
       expect(reads).toBe(0);
     },
