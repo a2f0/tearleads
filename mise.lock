@@ -179,31 +179,26 @@ specifiers = ["4.35.0"]
 
 [tools."github:leanprover/lean4"."platforms.linux-x64"]
 checksum = "sha256:7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
-checksum_source = "mise-versions"
 url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst"
 url_api = "https://api.github.com/repos/leanprover/lean4/releases/assets/634574462"
 
 [tools."github:leanprover/lean4"."platforms.linux-x64-baseline"]
 checksum = "sha256:7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
-checksum_source = "mise-versions"
 url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst"
 url_api = "https://api.github.com/repos/leanprover/lean4/releases/assets/634574462"
 
 [tools."github:leanprover/lean4"."platforms.linux-x64-musl"]
 checksum = "sha256:7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
-checksum_source = "mise-versions"
 url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst"
 url_api = "https://api.github.com/repos/leanprover/lean4/releases/assets/634574462"
 
 [tools."github:leanprover/lean4"."platforms.linux-x64-musl-baseline"]
 checksum = "sha256:7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
-checksum_source = "mise-versions"
 url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst"
 url_api = "https://api.github.com/repos/leanprover/lean4/releases/assets/634574462"
 
 [tools."github:leanprover/lean4"."platforms.macos-arm64"]
 checksum = "sha256:c0c6f34f35ba1dcc5c4a5fd106fefab9eb5e8469712624dd2c868d51b63177c2"
-checksum_source = "mise-versions"
 url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-darwin_aarch64.tar.zst"
 url_api = "https://api.github.com/repos/leanprover/lean4/releases/assets/634574458"
 
@@ -341,20 +336,17 @@ backend = "core:ruby"
 specifiers = ["4.0.10"]
 
 [tools.ruby.options]
-compile = "false"
-precompiled_url = "jdx/ruby"
+compile = "true"
 ruby_build_repo = "https://github.com/rbenv/ruby-build.git"
 ruby_install = "false"
 
 [tools.ruby."platforms.linux-x64"]
-checksum = "sha256:d3d209d2369105c59423c838e9c9942e65ebf491ba4a4f8da5dfaea6c2fce5c2"
-url = "https://github.com/jdx/ruby/releases/download/4.0.10-2/ruby-4.0.10.x86_64_linux.tar.gz"
-provenance = "github-attestations"
+checksum = "sha256:b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1"
+url = "https://cache.ruby-lang.org/pub/ruby/4.0/ruby-4.0.10.tar.gz"
 
 [tools.ruby."platforms.linux-x64-baseline"]
-checksum = "sha256:d3d209d2369105c59423c838e9c9942e65ebf491ba4a4f8da5dfaea6c2fce5c2"
-url = "https://github.com/jdx/ruby/releases/download/4.0.10-2/ruby-4.0.10.x86_64_linux.tar.gz"
-provenance = "github-attestations"
+checksum = "sha256:b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1"
+url = "https://cache.ruby-lang.org/pub/ruby/4.0/ruby-4.0.10.tar.gz"
 
 [tools.ruby."platforms.linux-x64-musl"]
 checksum = "sha256:b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1"
@@ -365,9 +357,8 @@ checksum = "sha256:b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed
 url = "https://cache.ruby-lang.org/pub/ruby/4.0/ruby-4.0.10.tar.gz"
 
 [tools.ruby."platforms.macos-arm64"]
-checksum = "sha256:e25646145e6502c64a6c95531e2e04ad0e75b0a1aa0efa444ba741a7601b0dab"
-url = "https://github.com/jdx/ruby/releases/download/4.0.10-2/ruby-4.0.10.macos.tar.gz"
-provenance = "github-attestations"
+checksum = "sha256:b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1"
+url = "https://cache.ruby-lang.org/pub/ruby/4.0/ruby-4.0.10.tar.gz"
 
 [[tools.rust]]
 version = "1.99.1"
