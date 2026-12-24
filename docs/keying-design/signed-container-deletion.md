@@ -141,6 +141,8 @@ The first row needs all of this:
   state of a deleted group still lists its members. So a signer who has left
   such a group since falls into the second row, also if no folder on the path
   has changed. That includes a group with a grant on the deleted folder itself.
+  The current directory is the one before this change: if the change removes the
+  signer from the group, they still count, and the grant goes.
 - If the device has verified a newer state of a folder above the deleted one,
   the signer is still an admin there. A checkpoint holds only the hash of a
   state and not who has access. So the device reads the lowest of these folders

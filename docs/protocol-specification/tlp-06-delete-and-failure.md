@@ -99,14 +99,21 @@ that the server reports as `404 container_not_found`:
 | Not signed by an admin of the folder, from another organization than the group's, for an older state of the folder, or with a state of a folder on its path that is not older than the one the client has verified and does not follow from it | Stop the change and record a security incident |
 
 If the group gets a new key, the client drops the grant of a folder that it left
-out, but only if the signer is still in the organization and an admin there:
-through the signed path with
-each group at its state in the current directory of the organization, and through
-the present states of the folders above if the client has verified later ones. If
-the signer is not, or the client cannot tell, it **MUST** keep the grant and tell
-the user, because the folder keeps its old key. A change without a new key keeps
-every grant. If somebody joins the Members group in the same change, Members
-keeps its grants, also with a new key: the next key change of its own drops them.
+out, but only if all of this holds for the signer:
+
+- They are in the Members group of the organization.
+- They are an admin of the folder through the signed path, with each group on it
+  at its state in the current directory of the organization.
+- If the client has verified a later state of a folder above, they are an admin
+  through the present states of these folders as well.
+
+The current directory is the one before the change. If one of these does not
+hold, or the client cannot tell, it **MUST** keep the grant and tell the user,
+because the folder keeps its old key.
+
+A change without a new key keeps every grant. If somebody joins the Members group
+in the same change, Members keeps its grants, also with a new key: the next key
+change of its own drops them.
 
 Accepting a proof **MUST NOT** advance the checkpoint of a folder. The policies
 of the groups that its path names are stored as for a folder that is still there.

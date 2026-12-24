@@ -45,8 +45,10 @@ test("a group goes on changing after two of its folders were deleted", async () 
   await laptop.idle();
   await deleteFolder(firstDevice(dave), gone);
   await deleteFolder(firstDevice(erin), archive);
+  // She is still in the group until this change is made.
   await world.removeFromGroup(alice, office, erin);
-  await (await leftOutNotices(laptop)).dismissAll();
+  expect(await readGrantedFolderIds(laptop, office.id)).toEqual([]);
+  expect((await leftOutNotices(laptop)).messages).toEqual([]);
 
   await world.addToGroup(alice, team, carol);
   await world.shareWithGroup(alice, later, team, "write");
