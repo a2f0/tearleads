@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
 use super::executor_trust::fetch_and_verify_container_projection;
@@ -10,6 +11,7 @@ use super::mutations::{
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
     CODE_CONTAINER_MUTATION_STATE_STALE, UserEncryptionTarget,
 };
+use super::recipient_checkpoints::RecipientCheckpoints;
 use super::step_recipient_refresh::MutationPorts;
 use super::verified_read::as_contradiction;
 use super::vouched_users::of_devices;
@@ -20,7 +22,8 @@ const MAX_CONFLICTS: u8 = 3;
 /// Whether the server refused a change, and made none, because the folder is another one by
 /// now than the change was signed for. A revoke brings the keys for the folders below that the
 /// server asks for. If it asks again, those have changed in between.
-fn is_overtaken(err: &SyncError) -> bool {
+#[must_use]
+pub fn is_overtaken(err: &SyncError) -> bool {
     [
         CODE_CONTAINER_MUTATION_STATE_STALE,
         CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
@@ -30,15 +33,20 @@ fn is_overtaken(err: &SyncError) -> bool {
     .any(|code| err.is_conflict_with_code(code))
 }
 
-/// The access that `user_id` has to the verified folder of `projection` by name. They may
-/// have some through a group or a folder above as well, which does not count here.
+/// The access that a user or a group has to the verified folder of `projection` by name. They
+/// may have some through another group or a folder above as well, which does not count here.
 #[must_use]
-pub fn access_by_name<'p>(projection: &'p Value, user_id: &str) -> Option<&'p str> {
+pub fn access_by_name<'p>(
+    projection: &'p Value,
+    subject_type: &str,
+    subject_id: &str,
+) -> Option<&'p str> {
     let folder = path_states(projection).last()?;
     let mut grants = folder.get("directGrants")?.as_array()?.iter();
     grants.find_map(|grant| {
         let field = |name| grant.get(name).and_then(Value::as_str);
-        let is_theirs = field("subjectType") == Some("user") && field("subjectId") == Some(user_id);
+        let is_theirs =
+            field("subjectType") == Some(subject_type) && field("subjectId") == Some(subject_id);
         is_theirs.then(|| field("accessLevel"))?
     })
 }
@@ -51,6 +59,26 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    /// The folder `container_id` as the server has it now, verified with its signers and
+    /// groups. This asks the server each time.
+    ///
+    /// # Errors
+    /// Returns the error of the read.
+    pub fn current_folder(
+        &mut self,
+        container_id: &str,
+        now_iso: &str,
+    ) -> Result<Value, SyncError> {
+        fetch_and_verify_container_projection(
+            self.exec,
+            self.storage,
+            self.client,
+            self.held,
+            container_id,
+            now_iso,
+        )
+    }
+
     /// Runs `change` with the folder `container_id` as the server has it now, verified with
     /// its signers and groups. Reads it anew and runs `change` again if somebody else was
     /// faster, or if a person or group in it is out of date.
@@ -66,15 +94,7 @@ where
         let mut conflicts = 0;
         loop {
             let done = self.retry_with_current(now_iso, |ports| {
-                // This asks the server each time.
-                let folder = fetch_and_verify_container_projection(
-                    ports.exec,
-                    ports.storage,
-                    ports.client,
-                    ports.held,
-                    container_id,
-                    now_iso,
-                )?;
+                let folder = ports.current_folder(container_id, now_iso)?;
                 change(ports, &folder)
             });
             match done {
@@ -82,6 +102,23 @@ where
                 done => return done,
             }
         }
+    }
+
+    /// Those of `people` of whom this session holds no key, or an older one than this device
+    /// has verified.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if storage cannot be read.
+    pub fn people_without_key(&mut self, people: &StringSet) -> Result<Vec<String>, SyncError> {
+        let checkpoints = RecipientCheckpoints::load(self.storage)?;
+        let held = self.exec.user_targets();
+        let has_key = |id: &str| {
+            let key = held.get(id);
+            key.is_some_and(|key| checkpoints.check_target(key).is_ok())
+        };
+        Ok(Vec::from_iter(
+            people.iter().filter(|id| !has_key(id)).cloned(),
+        ))
     }
 
     /// The key of a person as the server has it now, checked against what this device knows of

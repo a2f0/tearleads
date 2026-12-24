@@ -10,7 +10,6 @@ use super::personal_org_rotation_trust::{
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_types::OrganizationAuthorityDescriptor;
-use super::shared_org_rotation::RotationRun;
 use crate::sync::SyncError;
 
 pub(super) struct LoadedOrganization {
@@ -83,9 +82,10 @@ pub(super) fn load_group<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     trust: &ResolvedRotationTrust,
-    run: &RotationRun<'_>,
     organization: &LoadedOrganization,
     group_id: &str,
+    now_iso: &str,
+    now_epoch_ms: i64,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -99,11 +99,11 @@ where
         storage,
         client,
         trust,
-        run.organization_id,
+        &organization.summary.head.principal_id,
         group_id,
         find_group_head_hash(&organization.descriptor, group_id),
         Some(&organization.admins_authority),
-        run.now_iso,
-        run.now_epoch_ms,
+        now_iso,
+        now_epoch_ms,
     )
 }

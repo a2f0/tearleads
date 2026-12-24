@@ -1,0 +1,247 @@
+//! A folder is taken away from a group by a request that names only the two. The engine reads
+//! the policies and the people itself, and starts over if somebody else was faster.
+
+use super::by_others::{CAROL_ID, made_on_the_phone, with_carol};
+use super::returned::change_of;
+use super::*;
+
+/// What the page asks for. It has read nothing.
+fn revoke_from(group_id: &str, container_id: &str) -> Value {
+    json!({
+        "groupId": group_id, "containerId": container_id, "organizationStateHash": null,
+        "userTargets": [], "signerPublicKeys": [],
+    })
+}
+
+impl SharedFolder {
+    /// Asks for a revoke by intent, up to the change that the engine sends.
+    fn revoke_plainly(&mut self, group_id: &str) -> Change {
+        let asked = self
+            .groups
+            .ask("revokeGrant", &revoke_from(group_id, CONTAINER_ID));
+        self.next_change(asked)
+    }
+
+    /// Answers what the engine reads from `step` on until it is done.
+    fn finish(&mut self, mut step: Value) -> Value {
+        while step["activeHttpRequestIds"] != json!([]) {
+            let (id, method, url, body) = first_http(&step);
+            let is_read = method == "GET" || url.ends_with("/writer-projections/query");
+            assert!(is_read, "{url}");
+            let answer = if method != "GET" {
+                self.read(&body["containerIds"])
+            } else if let Some(known) = self.about_deleter(&url) {
+                known
+            } else {
+                policy_of(&self.groups.host, url.rsplit('/').nth(1).unwrap())
+            };
+            step = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, &answer);
+        }
+        step["lastWorkflowResult"].clone()
+    }
+
+    fn refuse(&mut self, change: &Change, status: u16, code: Option<&str>) -> Value {
+        let mut refusal = json!({ "error": "somebody was faster" });
+        if let Some(code) = code {
+            refusal["code"] = json!(code);
+        }
+        let Groups { host, state, .. } = &mut self.groups;
+        deliver_json(host, state, change.id, status, &refusal)
+    }
+
+    /// Shares the folder with Members as well.
+    fn share_with_members(&mut self) {
+        let grant = json!({
+            "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
+        });
+        let asked = self.groups.ask("setGrant", &grant);
+        let commit = self.next_change(asked);
+        let [before, _] = self.states();
+        let _ = self.accept(&commit, &[&before]);
+        let _ = self.change_folder(change_of(CONTAINER_ID, &commit, "groupPolicy"));
+    }
+}
+
+/// A signed-in device and the group that has the folder.
+fn signed_in() -> SharedFolder {
+    let mut shared = SharedFolder::new();
+    shared.groups.sign_in();
+    shared
+}
+
+#[test]
+fn a_group_loses_a_folder_without_anything_from_the_page() {
+    let mut shared = signed_in();
+    let commit = shared.revoke_plainly(GROUP_ID);
+    let policy = &commit.body["groupPolicy"];
+    assert_eq!(policy["grants"], json!([]));
+    assert_eq!(rewritten_by(policy), 1);
+    let change = change_of(CONTAINER_ID, &commit, "groupPolicy").clone();
+    assert_eq!(change["event"]["eventType"], "container.revoke");
+    let [before, _] = shared.states();
+    let _ = shared.accept(&commit, &[&before]);
+    let _ = shared.change_folder(&change);
+
+    // Asked again, it finds that the group has lost the folder.
+    let asked = shared
+        .groups
+        .ask("revokeGrant", &revoke_from(GROUP_ID, CONTAINER_ID));
+    let done = shared.finish(asked);
+    assert_eq!(done["data"]["outcome"], "already_so", "{done}");
+}
+
+/// The policy of the group does not list the folder any more, but the folder names the group.
+#[test]
+fn a_group_loses_a_folder_that_only_names_the_group() {
+    let mut shared = signed_in();
+    let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+    let commit = shared.revoke_plainly(GROUP_ID);
+    assert_eq!(rewritten_by(&commit.body["groupPolicy"]), 1);
+}
+
+#[test]
+fn a_change_starts_over_when_somebody_else_was_faster() {
+    for code in [None, Some("container_mutation_state_stale")] {
+        let mut shared = signed_in();
+        let first = shared.revoke_plainly(GROUP_ID);
+        let next = shared.refuse(&first, 409, code);
+        let second = shared.next_change(next);
+        assert_ne!(second.id, first.id);
+        let [before, _] = shared.states();
+        let _ = shared.accept(&second, &[&before]);
+    }
+}
+
+#[test]
+fn a_change_gives_up_after_the_third_conflict() {
+    let mut shared = signed_in();
+    let mut change = shared.revoke_plainly(GROUP_ID);
+    for _ in 0..3 {
+        let next = shared.refuse(&change, 409, None);
+        change = shared.next_change(next);
+    }
+    let done = shared.refuse(&change, 409, None);
+    let data = &done["lastWorkflowResult"]["data"];
+    assert_eq!(data["outcome"], "initial_refusal", "{done}");
+    assert_eq!(done["activeHttpRequestIds"], json!([]));
+}
+
+/// Another try cannot help here.
+#[test]
+fn a_refusal_that_is_no_conflict_ends_the_change() {
+    for (status, code) in [
+        (403, Some("forbidden")),
+        (409, Some("container_path_too_deep")),
+    ] {
+        let mut shared = signed_in();
+        let change = shared.revoke_plainly(GROUP_ID);
+        let done = shared.refuse(&change, status, code);
+        let data = &done["lastWorkflowResult"]["data"];
+        assert_eq!(data["outcome"], "initial_refusal", "{done}");
+    }
+}
+
+/// The page names the state that it has shown the admin, so the engine keeps to it.
+#[test]
+fn a_change_of_a_named_state_does_not_start_over() {
+    let mut shared = signed_in();
+    let change = json!({ "containerId": CONTAINER_ID });
+    let asked = shared.groups.ask("revokeGrant", &change);
+    let commit = shared.next_change(asked);
+    let done = shared.refuse(&commit, 409, None);
+    let data = &done["lastWorkflowResult"]["data"];
+    assert_eq!(data["outcome"], "initial_refusal", "{done}");
+}
+
+/// Whom the new key of `change` is wrapped for.
+fn recipients(change: &Change) -> Vec<String> {
+    let wrapped = change.body["groupPolicy"]["memberEnvelopes"].as_array();
+    let ids = wrapped.unwrap().iter().map(|it| it["userId"].as_str());
+    let mut ids: Vec<String> = ids.map(|id| id.unwrap().to_owned()).collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn a_member_whom_this_device_has_not_met_gets_the_new_key() {
+    let (mut shared, _) = with_carol();
+    shared.groups.sign_in();
+    shared.share_with_members();
+    let commit = shared.revoke_plainly(MEMBER_GRP);
+    assert!(recipients(&commit).contains(&CAROL_ID.to_owned()));
+    // Both answers were read.
+    assert_eq!(shared.known_of_deleter.len(), 0);
+    assert_eq!(shared.incidents(), 0);
+}
+
+/// The signed list of Members says who Carol is. A server that names somebody else's keys as
+/// hers would read the folders of the group from then on.
+#[test]
+fn a_member_gets_no_key_under_another_identity_than_the_group_names() {
+    let (mut shared, _) = with_carol();
+    shared.groups.sign_in();
+    shared.share_with_members();
+    let mallory = gen_keys(0xD1);
+    let (devices, _) = mallory.first_device(CAROL_ID, 0xD9);
+    shared.known_of_deleter = BTreeMap::from([
+        (
+            format!("/auth/user-identity/{CAROL_ID}"),
+            mallory.identity(CAROL_ID),
+        ),
+        (format!("/auth/device-states/{CAROL_ID}"), devices),
+    ]);
+    let asked = shared
+        .groups
+        .ask("revokeGrant", &revoke_from(MEMBER_GRP, CONTAINER_ID));
+    let done = shared.finish(asked);
+    assert_eq!(done["ok"], false, "{done}");
+}
+
+/// Reading somebody takes two requests, and a run may send only so many.
+#[test]
+fn a_change_of_a_large_group_takes_several_runs() {
+    let people: Vec<(String, TestKeys)> = (0..24_u8)
+        .map(|at| {
+            let mut keys = gen_keys(0xA0 + at);
+            keys.device_hash = keys.first_device(&person(at), 0xA0 + at).1;
+            (person(at), keys)
+        })
+        .collect();
+    let listed: Vec<GroupMember> = people
+        .iter()
+        .map(|(id, keys)| keys.group_member(id, "member"))
+        .collect();
+    let known: Vec<(&str, &TestKeys)> = people
+        .iter()
+        .map(|(id, keys)| (id.as_str(), keys))
+        .collect();
+    let mut shared = SharedFolder::of(made_on_the_phone(&listed, &known));
+    shared.groups.sign_in();
+    shared.share_with_members();
+    for (at, (id, keys)) in (0..24_u8).zip(&people) {
+        let about = [
+            ("user-identity", keys.identity(id)),
+            ("device-states", keys.first_device(id, 0xA0 + at).0),
+        ];
+        for (kind, answer) in about {
+            let _ = shared
+                .known_of_deleter
+                .insert(format!("/auth/{kind}/{id}"), answer);
+        }
+    }
+    let revoke = revoke_from(MEMBER_GRP, CONTAINER_ID);
+    let asked = shared.groups.ask("revokeGrant", &revoke);
+    let done = shared.finish(asked);
+    assert_eq!(done["data"]["outcome"], "continue", "{done}");
+    let unread = shared.known_of_deleter.len();
+    assert!((1..24).contains(&unread), "{unread}");
+
+    // The server answers about each of them only once.
+    let commit = shared.revoke_plainly(MEMBER_GRP);
+    assert_eq!(recipients(&commit).len(), 25);
+    assert_eq!(shared.known_of_deleter.len(), 0);
+}
+
+fn person(at: u8) -> String {
+    format!("55555555-5555-4555-8555-0000000000{at:02}")
+}

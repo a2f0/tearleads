@@ -64,11 +64,11 @@ pub(crate) struct GroupFixture {
 }
 
 pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
-    fixture_with(host, None)
+    fixture_with(host, &[])
 }
 
-/// `colleague` is in Members beside Alice.
-fn fixture_with(host: &NativeCallbackHost, colleague: Option<&GroupMember>) -> GroupFixture {
+/// `colleagues` are in Members beside Alice.
+fn fixture_with(host: &NativeCallbackHost, colleagues: &[GroupMember]) -> GroupFixture {
     let alice = gen_keys(0x81);
     let mut bob = gen_keys(0x91);
     bob.device_hash = bob.first_device(BOB_ID, bob.epoch_secret[0]).1;
@@ -85,8 +85,8 @@ fn fixture_with(host: &NativeCallbackHost, colleague: Option<&GroupMember>) -> G
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {
-        let colleague = colleague.filter(|_| gid == MEMBER_GRP).cloned();
-        let people = std::iter::once((alice_proj.clone(), alice_tgt.clone())).chain(colleague);
+        let colleagues = colleagues.iter().filter(|_| gid == MEMBER_GRP).cloned();
+        let people = std::iter::once((alice_proj.clone(), alice_tgt.clone())).chain(colleagues);
         let (entries, targets): (Vec<_>, Vec<_>) = people.unzip();
         build_initial_group_policy(
             rng,
