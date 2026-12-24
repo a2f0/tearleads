@@ -181,8 +181,11 @@ Four more rules:
 - **A folder that comes back** gets a new key before anything is written there,
   and is reported. If the group has given up its grant, the folder still names the
   group, and the server refuses other changes of the group until an admin shares
-  the folder with it again or takes the folder away from it. Only a dishonest
-  server, or one that lost its latest data, shows such a folder again.
+  the folder with it again or takes the folder away from it. The change carries
+  only the folder that it is about. So if several such folders of one group are
+  back at once, the server refuses this for each of them, and an admin has to
+  delete all but one again first. Only a dishonest server, or one that lost its
+  latest data, shows such a folder again.
 
 The check for folders that the server still serves inside a deleted one stays. A
 signature shows that an admin wanted the folder gone, not that it was empty.
