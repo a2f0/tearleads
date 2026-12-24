@@ -155,7 +155,8 @@ fn sends_files_of(app: &ProtoHarness, document_id: &str) -> bool {
 #[test]
 fn a_file_that_waits_in_the_backup_is_sent_after_a_restore() {
     let mut app = signed_in();
-    let keys = live_actor(&gen_keys(0x81), ORG_ID).credentials_json("seed");
+    let mut keys = live_actor(&gen_keys(0x81), ORG_ID).credentials_json("seed");
+    keys["author"]["signerDeviceId"] = json!("dev-1");
     let _ = call_ok(&app.host, &mut app.state, "syncInstallCredentials", &keys);
     let _ = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
     seed_doc_row(&app.host, "note-1", "doc-1", "vv-1");
