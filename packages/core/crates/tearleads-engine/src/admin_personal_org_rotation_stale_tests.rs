@@ -2,6 +2,7 @@
 //! group may open a new key. It must not do that from an older state of one.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use serde_json::json;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
     advance_principal_policy_checkpoint,
@@ -26,11 +27,13 @@ use crate::sync::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{SyncError, hex_lower};
 use crate::sync_container_query_helpers::share_container_to;
-use crate::sync_container_stale_projection_helpers::assert_refused;
+use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
+use crate::sync_folder_deletion_helpers::sign_deletion;
 use crate::test_support::{FixedClock, TestRng};
 
 const CONTAINER_ID: &str = "55555555-5555-4555-8555-555555555555";
+const HOME_ID: &str = "66666666-6666-4666-8666-666666666666";
 
 /// Alice, whose device `mat` makes containers that she holds a grant to.
 fn container_owner(rng: &mut TestRng, mat: &mut DeviceActorMaterial) -> UserActor {
@@ -231,7 +234,8 @@ fn a_rotation_leaves_out_a_deleted_container_and_reports_one_that_is_back() {
         setup_with_admin_grants(&mut rng, &[grant]);
     let mut mat = build_user_keys_map(&mut db);
     let alice = container_owner(&mut rng, &mut mat);
-    let made = make_root_plan(&mut rng, ORG_ID, CONTAINER_ID, &alice).writer_projection;
+    let home = make_root_plan(&mut rng, ORG_ID, HOME_ID, &alice).writer_projection;
+    let made = folder_in(&mut rng, &home, CONTAINER_ID, &alice);
     let admins = ContainerShareRecipient::Group {
         policy: &first_admins(&http),
         access_level: "admin",
@@ -239,13 +243,31 @@ fn a_rotation_leaves_out_a_deleted_container_and_reports_one_that_is_back() {
     let (shared, _) = share_container_to(&mut SplitMixRng(9), &made, &alice, &admins, NOW_ISO);
 
     let mut held = HeldProjectionCitations::default();
+    // Whoever had the removed device would keep the key of a folder that is still there.
+    let rotated = run_flush(&mut db, &mut http, &mut rng, &mut held, &mat.actor(&root));
+    let unproven = rotated.unwrap_err().to_string();
+    assert!(
+        unproven.contains("does not show who deleted it"),
+        "{unproven}"
+    );
+    assert_eq!(http.commit_count, 0);
+
+    let proof = sign_deletion(&mut SplitMixRng(10), &shared, &alice.author);
+    http.deletion = proof.clone();
+    http.deletion["deletion"]["event"]["event"]["signedAt"] = json!(NOW_ISO);
+    let rotated = run_flush(&mut db, &mut http, &mut rng, &mut held, &mat.actor(&root));
+    assert!(matches!(rotated, Err(SyncError::Keying(_))), "{rotated:?}");
+    assert_eq!(http.commit_count, 0);
+    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
+
+    http.deletion = proof;
     let rotated = run_flush(&mut db, &mut http, &mut rng, &mut held, &mat.actor(&root));
     assert_eq!(http.commit_count, 2, "{rotated:?}");
     rotated.unwrap();
     let admins = http.admins_entries.last().unwrap();
     assert_eq!(admins.0["keyEpoch"], 2);
     assert_eq!(admins.2[0]["containerId"], CONTAINER_ID);
-    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 0);
+    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
 
     http.container = shared;
     let other = build_user_keys_map(&mut db3).device_id;
@@ -259,5 +281,5 @@ fn a_rotation_leaves_out_a_deleted_container_and_reports_one_that_is_back() {
     // once it has committed the first group.
     let rotated = run_flush(&mut db, &mut http, &mut rng, &mut held, &mat.actor(&root));
     assert_eq!(http.commit_count, 3, "{rotated:?}");
-    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
+    assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 2);
 }

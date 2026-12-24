@@ -31,7 +31,7 @@ pub(super) struct Person {
 }
 
 impl Person {
-    fn new(seed: u8, user_id: &'static str) -> Self {
+    pub(super) fn new(seed: u8, user_id: &'static str) -> Self {
         let user = RosterUser::create(&mut TestRng(seed), user_id);
         let target = UserEncryptionTarget {
             user_id: user_id.to_owned(),

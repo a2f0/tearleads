@@ -172,14 +172,14 @@ key and bring it back afterwards. The table is still there
 (`is_principal_grant_retired`,
 [`org_anchors.rs:102`](../../../packages/core/crates/tearleads-client/src/repos/org_anchors.rs)).
 
-**Fixed:** the engine skips a folder that the server reports as deleted, and
+**Fixed:** the engine skips a folder if the server shows who deleted it, and
 tells the user which. It does not look the folder up in that table, whose writer
 records revoked grants of folders that still exist. It compares keys instead: a
 folder whose key is older than its group's gets a new one before a device writes
 to it, and the device records a security incident
 ([`stale_levels.rs`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/stale_levels.rs)).
 What a dishonest server can still do is in
-[Security boundaries](../../security-guarantees/boundaries.md#a-deleted-folder-is-the-servers-word).
+[Security boundaries](../../security-guarantees/boundaries.md#deleting-a-folder-takes-an-admins-signature).
 
 ### 4. An edit listed before a restart is never read
 

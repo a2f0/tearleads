@@ -52,6 +52,7 @@ pub(in crate::sync) fn list_holds_known_to<S: StoragePort + ?Sized>(
             extra_ids,
         } => (primary_id, extra_ids.as_slice()),
         ProjectionTarget::Container(_)
+        | ProjectionTarget::DeletedContainer(_)
         | ProjectionTarget::ContainerBatch { .. }
         | ProjectionTarget::ContainerMetadata { .. } => return Ok(Vec::new()),
     };

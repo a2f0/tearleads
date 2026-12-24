@@ -349,6 +349,9 @@ pub enum DecodedContainerProjectionItem {
         container_id: String,
         /// Structured failure details.
         failure: ProjectionBatchFailure,
+        /// The proof that the container was deleted, if the query asked for it and the
+        /// server has one. Nothing has verified it.
+        deletion: Option<Value>,
     },
 }
 

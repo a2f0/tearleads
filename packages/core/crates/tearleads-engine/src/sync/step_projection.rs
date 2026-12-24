@@ -5,6 +5,7 @@
 
 use std::fmt;
 use tearleads_core::canonical::StringSet;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
@@ -13,12 +14,10 @@ use tearleads_client::repos::tombstone_holds::ContainerDocumentTombstoneHold;
 use super::SyncError;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principals::StagedGroupPolicyWarmup;
-use super::executor_trust::{
-    cache_verified_container_projection, cache_verified_document_projection,
-    used_citations_non_empty,
-};
+use super::executor_trust::used_citations_non_empty;
 use super::held_people::HeldPeople;
-use super::held_placements::{list_holds_known_to, note_known_holds};
+use super::held_placements::list_holds_known_to;
+use super::projections::deletion::DeletedFolder;
 use super::projections::evict_cited_or_clear;
 use super::projections_citations::UsedHeldCitations;
 use super::step_http::{
@@ -26,14 +25,14 @@ use super::step_http::{
     require_incoming_response,
 };
 use super::step_policy_warmup::GroupPolicyWarmupStep;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
-
 use super::step_projection_codec::{
     build_projection_query_body, decode_projection_query_result,
     verify_and_filter_staged_batch_with_signatures,
 };
 pub(super) use super::step_projection_signers::record_projection_incident;
-use super::step_projection_signers::{accept_and_commit_projection, read_missing_signers};
+use super::step_projection_signers::{
+    accept_and_commit_projection, cache_accepted_projections, read_missing_signers,
+};
 use super::verified_read::RollbackCheck;
 
 /// Target of [`FetchVerifiedProjectionStep`].
@@ -45,6 +44,8 @@ pub(super) enum ProjectionTarget {
         extra_ids: Vec<String>,
     },
     Container(String),
+    /// The proof that this folder was deleted.
+    DeletedContainer(DeletedFolder),
     ContainerBatch {
         primary_id: String,
         extra_ids: Vec<String>,
@@ -58,6 +59,11 @@ pub(super) enum ProjectionTarget {
 
 enum ProjectionStepPhase {
     StartQuery,
+    /// The answer came with others.
+    Answered {
+        projection: Value,
+        used: UsedHeldCitations,
+    },
     AwaitQuery {
         body: Map<String, Value>,
         has_citations: bool,
@@ -141,6 +147,19 @@ impl FetchVerifiedProjectionStep {
     #[must_use]
     pub(super) fn container(container_id: impl Into<String>) -> Self {
         Self::new(ProjectionTarget::Container(container_id.into()))
+    }
+
+    /// Verifies `projection`, the proof that `folder` was deleted, which the server sent with
+    /// other folders. Asks for it again if what this device had of it is not valid.
+    #[must_use]
+    pub(super) fn deletion(
+        folder: DeletedFolder,
+        projection: Value,
+        used: UsedHeldCitations,
+    ) -> Self {
+        let mut step = Self::new(ProjectionTarget::DeletedContainer(folder));
+        step.phase = ProjectionStepPhase::Answered { projection, used };
+        step
     }
 
     #[must_use]
@@ -233,6 +252,9 @@ impl FetchVerifiedProjectionStep {
                     let req = self.start_query_request(deps)?;
                     return Ok(SyncStepProgress::NeedHttp(req));
                 }
+                ProjectionStepPhase::Answered { projection, used } => {
+                    self.read_signers(deps, projection, Vec::new(), used, warmed_users)?;
+                }
                 ProjectionStepPhase::AwaitQuery {
                     body,
                     has_citations,
@@ -297,11 +319,7 @@ impl FetchVerifiedProjectionStep {
                                     && used_citations_non_empty(&used_citations)
                                     && !is_checkpoint_conflict(&err) =>
                             {
-                                deps.held_citations.evict_used(&used_citations);
-                                // Whoever could not be read is asked for again as well.
-                                warmed_users.clear();
-                                self.attempt = 1;
-                                self.phase = ProjectionStepPhase::StartQuery;
+                                self.ask_again(deps, &used_citations, warmed_users);
                             }
                             Err(err) => {
                                 self.refetch_or_record(
@@ -315,11 +333,7 @@ impl FetchVerifiedProjectionStep {
                         }
                     }
                     Err(_) if self.attempt == 0 && used_citations_non_empty(&used_citations) => {
-                        deps.held_citations.evict_used(&used_citations);
-                        // Whoever could not be read is asked for again as well.
-                        warmed_users.clear();
-                        self.attempt = 1;
-                        self.phase = ProjectionStepPhase::StartQuery;
+                        self.ask_again(deps, &used_citations, warmed_users);
                     }
                     Err(err) => self
                         .refetch_unless_final(err, true, warmed_users)
@@ -327,6 +341,18 @@ impl FetchVerifiedProjectionStep {
                 },
             }
         }
+    }
+
+    fn ask_again<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        used_citations: &UsedHeldCitations,
+        warmed_users: &mut StringSet,
+    ) {
+        deps.held_citations.evict_used(used_citations);
+        warmed_users.clear(); // Whoever could not be read is asked for again as well.
+        self.attempt = 1;
+        self.phase = ProjectionStepPhase::StartQuery;
     }
 
     #[inline(never)]
@@ -363,32 +389,16 @@ impl FetchVerifiedProjectionStep {
         let resp = decode_step_json_response(raw)?;
         match decode_projection_query_result(&self.target, &resp, deps.held_citations) {
             Ok((projection, extras, used_citations)) => {
-                let mut warmup = read_missing_signers(deps, &projection, &extras, warmed_users)?;
-                if warmup.is_empty() {
-                    let held = warmup.take_held();
-                    self.enter_policy_warmup(deps, projection, extras, used_citations, held)?;
-                } else {
-                    self.phase = ProjectionStepPhase::WarmProjectionPeers {
-                        projection,
-                        extras,
-                        used_citations,
-                        warmup,
-                    };
-                }
+                self.read_signers(deps, projection, extras, used_citations, warmed_users)?;
                 Ok(None)
             }
             Err(_) if has_citations && !is_decode_retry => {
                 evict_cited_or_clear(&resp, deps.held_citations);
                 let _ = body.remove("knownCitations");
-                let endpoint = match &self.target {
-                    ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
-                        "/documents/writer-projections/query"
-                    }
-                    ProjectionTarget::Container(_)
-                    | ProjectionTarget::ContainerBatch { .. }
-                    | ProjectionTarget::ContainerMetadata { .. } => {
-                        "/containers/writer-projections/query"
-                    }
+                let endpoint = if body.contains_key("documentIds") {
+                    "/documents/writer-projections/query"
+                } else {
+                    "/containers/writer-projections/query"
                 };
                 let body_val = Value::Object(body.clone());
                 let req = deps.env.build_json_request(
@@ -413,6 +423,28 @@ impl FetchVerifiedProjectionStep {
             }
             Err(err) => Err(err),
         }
+    }
+
+    fn read_signers<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        projection: Value,
+        extras: Vec<(String, Value)>,
+        used_citations: UsedHeldCitations,
+        warmed_users: &StringSet,
+    ) -> Result<(), SyncError> {
+        let mut warmup = read_missing_signers(deps, &projection, &extras, warmed_users)?;
+        if warmup.is_empty() {
+            let held = warmup.take_held();
+            return self.enter_policy_warmup(deps, projection, extras, used_citations, held);
+        }
+        self.phase = ProjectionStepPhase::WarmProjectionPeers {
+            projection,
+            extras,
+            used_citations,
+            warmup,
+        };
+        Ok(())
     }
 
     fn enter_policy_warmup<P: StepPorts>(
@@ -458,41 +490,11 @@ impl FetchVerifiedProjectionStep {
             &held.signers(deps.exec.signer_public_keys()),
             &merged_groups,
         )?;
-        let mut verified_extras =
+        let verified_extras =
             accept_and_commit_projection(deps, &target, projection, verified, staged, held)?;
         self.verified_extra_ids = verified_extras.iter().map(|(eid, _)| eid.clone()).collect();
-        note_known_holds(projection, &self.known_holds);
-        for (_, extra) in &mut verified_extras {
-            note_known_holds(extra, &self.known_holds);
-        }
-        match &*target {
-            ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => {
-                cache_verified_document_projection(deps.held_citations, projection);
-                for (eid, eproj) in verified_extras {
-                    cache_verified_document_projection(deps.held_citations, &eproj);
-                    deps.exec.insert_prefetched_doc_projection(eid, eproj);
-                }
-            }
-            ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
-                cache_verified_container_projection(deps.held_citations, projection);
-                for (eid, eproj) in verified_extras {
-                    cache_verified_container_projection(deps.held_citations, &eproj);
-                    deps.exec.prime_verified_container_projection(eid, eproj);
-                }
-            }
-            ProjectionTarget::ContainerMetadata { .. } => {
-                cache_verified_document_projection(deps.held_citations, projection);
-                for (eid, eproj) in verified_extras {
-                    if eproj.get("documentManifest").is_some() {
-                        cache_verified_document_projection(deps.held_citations, &eproj);
-                        deps.exec.insert_prefetched_doc_projection(eid, eproj);
-                    } else {
-                        cache_verified_container_projection(deps.held_citations, &eproj);
-                        deps.exec.prime_verified_container_projection(eid, eproj);
-                    }
-                }
-            }
-        }
+        let known = &self.known_holds;
+        cache_accepted_projections(deps, &target, projection, verified_extras, known);
         Ok(())
     }
 }

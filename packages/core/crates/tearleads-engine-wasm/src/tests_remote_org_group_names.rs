@@ -25,6 +25,10 @@ pub(super) const FOLDER_ID: &str = "66666666-6666-4666-8666-666666666666";
 const OTHER_ORG: &str = "other-org";
 const NOT_METADATA: &str = "only for the organization's metadata container";
 
+pub(super) fn head_json(policy: &Value) -> Value {
+    compute_authored_policy_head(policy).unwrap().to_json()
+}
+
 /// The newest policy of a group that this device has verified.
 pub(super) fn cached_group(host: &NativeCallbackHost, group_id: &str) -> GroupPrincipalPolicyRef {
     let mut storage = HostStoragePort::new(host);
@@ -36,18 +40,33 @@ pub(super) fn cached_group(host: &NativeCallbackHost, group_id: &str) -> GroupPr
 }
 
 impl Groups {
+    /// The container, after the folder that it is in.
+    pub(super) fn path(&self) -> Vec<&ContainerFixture> {
+        self.home.iter().chain([&self.container]).collect()
+    }
+
     /// Alice's container, shared with `group`.
     pub(super) fn shared_with(&self, group: &GroupPrincipalPolicyRef, actor: &LiveActor) -> Value {
-        let projection = create(&[&self.container])["metadataProjection"].clone();
+        let projection = create(&self.path())["metadataProjection"].clone();
         let recipient = ContainerShareRecipient::Group {
             policy: group,
             access_level: "write",
         };
+        self.shared_further(&projection, &recipient, actor)
+    }
+
+    /// The container of `projection` once `actor` has shared it with `recipient`.
+    pub(super) fn shared_further(
+        &self,
+        projection: &Value,
+        recipient: &ContainerShareRecipient<'_>,
+        actor: &LiveActor,
+    ) -> Value {
         let plan = build_container_share_plan(
             &PureRustBulkCrypto,
             &mut HostRng::new(&self.host),
-            &projection,
-            &recipient,
+            projection,
+            recipient,
             &actor.author,
             &keys_of(actor),
             &StringMap::new(),
@@ -56,7 +75,7 @@ impl Groups {
             NOW_ISO,
         )
         .unwrap();
-        speculative_share_projection(&projection, &plan.head).unwrap()
+        speculative_share_projection(projection, &plan.head).unwrap()
     }
 
     /// The container of `projection` with a new key, given to `group` as it is now.

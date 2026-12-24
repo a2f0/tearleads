@@ -250,6 +250,7 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
                 &mut HeldProjectionCitations::default(),
                 &ids,
                 &may_be_deleted,
+                &mut StringSet::new(),
                 &ctx,
                 &before_policies,
                 &mut served,

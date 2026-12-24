@@ -42,7 +42,7 @@ mod names;
 mod names_readers;
 #[path = "tests_remote_org_group_recipients.rs"]
 mod recipients;
-use names::{FOLDER_ID, create};
+use names::{FOLDER_ID, create, head_json};
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -235,8 +235,9 @@ struct Groups {
     state: WasmEngineState,
     fx: GroupFixture,
     directory_hash: String,
-    /// A container that only Alice holds a grant to.
+    /// A container that only Alice holds a grant to, and the folder it is in, if any.
     container: ContainerFixture,
+    home: Option<ContainerFixture>,
     /// The metadata container, whose key seals group names.
     folder: ContainerFixture,
 }
@@ -260,6 +261,7 @@ impl Groups {
             fx,
             directory_hash,
             container,
+            home: None,
             folder,
         }
     }
@@ -309,7 +311,7 @@ impl Groups {
     /// Asks for a change, and answers the engine when it reads the container.
     fn ask_for_grant(&mut self) -> Value {
         let (id, ..) = first_http(&self.ask("setGrant", &write_grant()));
-        let answer = projection_batch(ORG_ID, &[&self.container]);
+        let answer = projection_batch(ORG_ID, &self.path());
         deliver_json(&self.host, &mut self.state, id, 200, &answer)
     }
 
@@ -399,10 +401,6 @@ fn group_changes_are_authored_from_the_cached_policies() {
     let group_url = format!("{collection}/{GROUP_ID}");
     assert!(deleted.url.ends_with(&group_url), "{}", deleted.url);
     assert_eq!(deleted.data["groupHead"], Value::Null);
-}
-
-fn head_json(policy: &Value) -> Value {
-    compute_authored_policy_head(policy).unwrap().to_json()
 }
 
 #[test]

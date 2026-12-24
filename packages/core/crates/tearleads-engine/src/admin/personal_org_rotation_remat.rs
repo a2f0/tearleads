@@ -263,7 +263,18 @@ where
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
     let granted = StringSet::from_iter(ids.iter().cloned());
-    let mut served = fetch_verified_projections(storage, client, held, &ids, &granted, &ctx)?;
+    let mut proven = StringSet::new();
+    let mut served = fetch_verified_projections(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        &ids,
+        &granted,
+        &mut proven,
+        &ctx,
+    )?;
     let mut before_policies = group_policies.clone();
     let _ = before_policies.insert(
         target_policy_before.principal_id.clone(),
@@ -278,6 +289,7 @@ where
         held,
         &ids,
         &granted,
+        &mut proven,
         &ctx,
         &before_policies,
         &mut served,
@@ -408,8 +420,17 @@ where
                     return Err(error);
                 }
                 let none = StringSet::new();
-                let fetched =
-                    fetch_verified_projections(storage, client, held, &missing, &none, ctx)?;
+                let fetched = fetch_verified_projections(
+                    storage,
+                    client,
+                    crypto,
+                    rng,
+                    held,
+                    &missing,
+                    &none,
+                    &mut StringSet::new(),
+                    ctx,
+                )?;
                 plan_state.projections_by_id.extend(fetched);
                 plan_rekeys_for_ids(storage, crypto, rng, ctx, &missing, plan_state)?;
                 round += 1;

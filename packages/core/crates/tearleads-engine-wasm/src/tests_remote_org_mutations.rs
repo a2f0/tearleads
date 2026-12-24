@@ -26,6 +26,9 @@ use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
 use crate::tests_remote_org_history_page::hold_directory_with;
 
+#[path = "tests_remote_org_served_people.rs"]
+mod served_people;
+
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const OLD_ORG_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const NEW_ORG_ID: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";

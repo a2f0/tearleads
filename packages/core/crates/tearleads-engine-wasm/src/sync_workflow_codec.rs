@@ -94,6 +94,8 @@ pub(crate) fn encode_projection_item(item: DecodedContainerProjectionItem) -> Va
         DecodedContainerProjectionItem::Failure {
             container_id,
             failure,
+            // The page asks for no proof of a deletion.
+            deletion: _,
         } => json_obj! {
             "kind": "failure",
             "containerId": container_id,

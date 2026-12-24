@@ -1,11 +1,13 @@
 //! The folders that a change to a group has to rewrite, some of which may be gone.
 //!
-//! Deleting a folder is not a signed event, and the signed policy of a group keeps
-//! the grant of a deleted folder for good. A change to the group has to leave such a
-//! folder out, or nobody could be removed from the group any more.
+//! The signed policy of a group keeps the grant of a deleted folder. A change to the
+//! group has to leave such a folder out, or nobody could be removed from the group any
+//! more.
 //!
-//! That a folder was deleted is only the server's word. This takes it for the one
-//! answer that says so, and not if the server contradicts itself. A folder that was
+//! The server has to show who deleted the folder. If it does not, the change stops:
+//! otherwise it alone could keep a folder under the key that a removed member has. A
+//! signature shows that an admin wanted the folder gone and not that it was empty, so
+//! the change stops as well if the server still has a folder in it. A folder that was
 //! left out keeps the old key of the group: should it come back, it gets a new one
 //! before this device seals anything for it (`sync::folder_group_keys`).
 
@@ -24,7 +26,8 @@ use crate::sync::mutations::{
     ContainerMutationContext, GroupPrincipalPolicyRef, ancestor_projection, is_forbidden_error,
     path_container_ids, projection_with_current_ancestors,
 };
-use crate::sync::projections::query_container_writer_projections;
+use crate::sync::projections::deletion::{FolderDeletions, missing_deletion_proof};
+use crate::sync::projections::{query_container_writer_projections, query_containers_or_deletions};
 use crate::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations, ProjectionBatchFailure,
 };
@@ -35,32 +38,42 @@ pub(super) fn says_deleted(failure: &ProjectionBatchFailure) -> bool {
     failure.status == 404 && failure.code.as_deref() == Some("container_not_found")
 }
 
+/// What the server has of the folders that a change rewrites. Nothing has verified it.
+#[derive(Debug, Default)]
+pub struct FoldersRead {
+    /// The folders that are there, each with its ID.
+    pub served: Vec<(String, Value)>,
+    /// The proofs that the others were deleted.
+    pub deletions: FolderDeletions,
+}
+
 /// Reads the folders `ids`. Nothing has verified the answers.
 ///
-/// Leaves out a folder of `may_be_deleted` that the server says was deleted. Those
-/// are folders that a verified policy of the group grants.
+/// Only a folder of `may_be_deleted` may be gone. Those are folders that a verified
+/// policy of the group grants.
 ///
 /// # Errors
-/// Returns [`SyncError`] if any other folder cannot be read, or if the server serves
-/// a folder that lies in one it says was deleted: only an empty folder is deleted.
+/// Returns [`SyncError`] if any other folder cannot be read, if the server does not
+/// show who deleted one, or if it serves a folder that lies in one it says was deleted:
+/// only an empty folder is deleted.
 pub fn query_folders_to_rewrite<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     ids: &[String],
     may_be_deleted: &StringSet,
-) -> Result<Vec<(String, Value)>, SyncError>
+) -> Result<FoldersRead, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(FoldersRead::default());
     }
-    let batch = query_container_writer_projections(client, ids, false, held)?;
+    let batch = query_containers_or_deletions(client, ids, held)?;
     let mut served = Vec::with_capacity(batch.results.len());
-    let mut deleted = StringSet::new();
+    let (mut deleted, mut proofs) = (StringSet::new(), Vec::new());
     for item in batch.results {
         match item {
             DecodedContainerProjectionItem::Projection {
@@ -71,16 +84,20 @@ where
             DecodedContainerProjectionItem::Failure {
                 container_id,
                 failure,
+                deletion,
             } => {
                 if !says_deleted(&failure) || !may_be_deleted.contains(&container_id) {
                     return Err(failure.into());
                 }
-                let _ = deleted.insert(container_id);
+                let proof = deletion.ok_or_else(|| missing_deletion_proof(&container_id))?;
+                let _ = deleted.insert(container_id.clone());
+                proofs.push((container_id, proof));
             }
         }
     }
+    let deletions = FolderDeletions::new(proofs, batch.used_citations);
     if deleted.is_empty() {
-        return Ok(served);
+        return Ok(FoldersRead { served, deletions });
     }
     for (_, projection) in &served {
         assert_not_inside(projection, &deleted)?;
@@ -97,7 +114,7 @@ where
             }
         }
     }
-    Ok(served)
+    Ok(FoldersRead { served, deletions })
 }
 
 /// Nothing has verified `projection`. That does no harm: all it can do here is stop

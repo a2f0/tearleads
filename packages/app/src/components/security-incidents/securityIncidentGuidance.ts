@@ -138,6 +138,10 @@ function refusedData(
 const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
   new Map(
     Object.entries<SecurityIncidentGuidance>({
+      "container.deletion.verify": refusedData(
+        "False deletion refused",
+        "The server says that this folder was deleted, but its proof is not valid. This device did not accept it, so the change that it was making to a group was not made.",
+      ),
       "document.deletion": refusedData(
         "False deletion refused",
         "The server says that this document was deleted, but its proof contradicts what this device has verified. This device keeps its copy. You can still read and edit it here, but it no longer syncs.",

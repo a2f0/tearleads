@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::tombstone_holds::ContainerDocumentTombstoneHold;
 use tearleads_core::canonical::StringSet;
 
 use super::executor::DefaultSyncLaneExecutor;
@@ -10,12 +11,17 @@ use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_
 use super::executor_principals::{
     StagedGroupPolicyWarmup, apply_warmed_group_policies, persist_warmed_group_policies,
 };
+use super::executor_trust::{
+    cache_verified_container_projection, cache_verified_document_projection,
+};
 use super::held_people::{HeldPeople, StoredPeople};
+use super::held_placements::note_known_holds;
+use super::projections::deletion::DeletedFolder;
 use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::ProjectionTarget;
 use super::step_projection_checkpoints::record_keying_security_incident;
-use super::step_projection_codec::VerifiedServedBatch;
+use super::step_projection_codec::{VerifiedServedBatch, is_served_document};
 use super::vouched_users::{VouchedUsers, accept_served};
 use super::{SyncError, WriterKeyMap};
 
@@ -89,6 +95,41 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
         })?;
     apply_accepted_trust(deps.exec, staged, &stored_policy, &stored)?;
     Ok(accepted)
+}
+
+/// Keeps what was accepted for `target`, so that nobody asks for it again soon, and notes
+/// which of the `known` holds it answers. A folder that is gone is asked for only when one
+/// of its groups changes.
+pub(super) fn cache_accepted_projections<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    target: &ProjectionTarget,
+    projection: &mut Value,
+    extras: Vec<(String, Value)>,
+    known: &[ContainerDocumentTombstoneHold],
+) {
+    note_known_holds(projection, known);
+    let (held, exec) = (&mut *deps.held_citations, &mut *deps.exec);
+    match target {
+        ProjectionTarget::DeletedContainer(_) => {}
+        ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
+            cache_verified_container_projection(held, projection);
+        }
+        ProjectionTarget::Document(_)
+        | ProjectionTarget::DocumentBatch { .. }
+        | ProjectionTarget::ContainerMetadata { .. } => {
+            cache_verified_document_projection(held, projection);
+        }
+    }
+    for (id, mut extra) in extras {
+        note_known_holds(&mut extra, known);
+        if is_served_document(target, true, &extra) {
+            cache_verified_document_projection(held, &extra);
+            exec.insert_prefetched_doc_projection(id, extra);
+        } else {
+            cache_verified_container_projection(held, &extra);
+            exec.prime_verified_container_projection(id, extra);
+        }
+    }
 }
 
 /// Applies accepted group policies and registers newly stored signers after
@@ -191,6 +232,9 @@ pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
         | ProjectionTarget::ContainerMetadata {
             container_id: id, ..
         } => ("container.destination.verify", "container", id),
+        ProjectionTarget::DeletedContainer(DeletedFolder { id, .. }) => {
+            ("container.deletion.verify", "container", id)
+        }
         ProjectionTarget::Document(id) | ProjectionTarget::DocumentBatch { primary_id: id, .. } => {
             ("document.sync", "document", id)
         }

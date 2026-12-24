@@ -24,6 +24,11 @@ use super::projections_wire::{
 };
 use super::{SyncError, validate_path_segment};
 
+/// The signed proofs that containers were deleted.
+pub mod deletion;
+
+/// Asks for the proof of every container that was deleted.
+pub(super) const INCLUDE_DELETION_PROOFS: &str = "includeDeletionProofs";
 /// Maximum pages fetched from `/kek-log` or `/dek-log` (`65536 / 256 = 256`).
 pub const MAX_KEY_LOG_PAGES: usize = 256;
 /// Maximum epochs allowed per KEK/DEK log page.
@@ -51,6 +56,37 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let extra = include_metadata_document.then_some("includeMetadataDocument");
+    query_containers(client, container_ids, extra, held)
+}
+
+/// As [`query_container_writer_projections`], and asks for the proof of every container
+/// that was deleted.
+///
+/// # Errors
+/// As [`query_container_writer_projections`].
+pub fn query_containers_or_deletions<H, K>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    container_ids: &[String],
+    held: &mut HeldProjectionCitations,
+) -> Result<DecodedContainerProjectionBatch, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    query_containers(client, container_ids, Some(INCLUDE_DELETION_PROOFS), held)
+}
+
+fn query_containers<H, K>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    container_ids: &[String],
+    extra: Option<&str>,
+    held: &mut HeldProjectionCitations,
+) -> Result<DecodedContainerProjectionBatch, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let unique = deduplicate_non_empty(container_ids, "containerIds")?;
     let mut all = Vec::with_capacity(unique.len());
     let mut used = UsedHeldCitations::default();
@@ -60,8 +96,8 @@ where
             "containerIds".to_owned(),
             Value::Array(chunk.iter().cloned().map(Value::String).collect()),
         );
-        if include_metadata_document {
-            body.insert("includeMetadataDocument".to_owned(), Value::Bool(true));
+        if let Some(extra) = extra {
+            body.insert(extra.to_owned(), Value::Bool(true));
         }
         let citations = held.to_request_json();
         let has_citations = citations.is_some();

@@ -2,47 +2,15 @@
 //! device still lists them. The page checks who they are by the list that it has. Only
 //! then it loads the newest policies, and adds the person to a group.
 
-use tearleads_client::ports::{PortError, RngPort};
 use tearleads_client::repos::org_read_model::{
     OrgDirectoryUserStatus, load_org_directory_users, load_org_read_model_state,
     purge_org_read_model_projection,
 };
-use tearleads_engine::auth::device_enrollment::{RootKeyMaterial, author_genesis_device_state};
 
 use super::*;
 
 #[path = "tests_remote_org_invented_members.rs"]
 mod invented_members;
-
-/// Repeats one byte, so that a chain of devices starts with the key in [`TestKeys`].
-struct Same(u8);
-
-impl RngPort for Same {
-    fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), PortError> {
-        dest.fill(self.0);
-        Ok(())
-    }
-}
-
-/// The devices of whoever has `keys`, as the server lists them, and the hash of their
-/// state. The first device keeps `epoch_secret`.
-fn first_device(keys: &TestKeys, epoch_secret: u8) -> (Value, String) {
-    let root = RootKeyMaterial {
-        signing_public_key: keys.verify_key.clone(),
-        signing_secret_key: Zeroizing::new(keys.sign_key.clone()),
-        recovery_public_key: keys.encap_key.clone(),
-        recovery_secret_key: Zeroizing::new(keys.decap_key.clone()),
-    };
-    let rng = &mut Same(epoch_secret);
-    let crypto = &PureRustBulkCrypto;
-    let first = author_genesis_device_state(crypto, rng, BOB_ID, &root, None, None, NOW_ISO);
-    let first = first.unwrap().bundle;
-    let listed = json!({
-        "head": { "userId": BOB_ID, "version": 1, "stateHash": first.state_hash },
-        "links": [first.bundle_json["link"]],
-    });
-    (listed, first.state_hash)
-}
 
 /// Alice's device, and the server with what another admin has done since.
 struct Installs {
@@ -73,7 +41,7 @@ impl Installs {
         server.host.start_rng_at(3_000_000);
         let bob = &mut server.fx.bob;
         let mut keys = gen_keys(0x99);
-        let (bobs_devices, device_hash) = first_device(bob, keys.epoch_secret[0]);
+        let (bobs_devices, device_hash) = bob.first_device(BOB_ID, keys.epoch_secret[0]);
         bob.device_hash.clone_from(&device_hash);
         keys.device_hash.clone_from(&device_hash);
         bob.verify_as(&server.host, BOB_ID);
@@ -207,16 +175,9 @@ impl Installs {
             }
             let is_list = url.contains("/read-model");
             let answer = if url.contains("/auth/user-identity/") {
-                let bob = self.served_bob();
-                json!({
-                    "userId": BOB_ID,
-                    "signingPublicKey": encode_canonical_base64(&bob.verify_key),
-                    "signingKeyFingerprint": bob.signing_fp,
-                    "encapsulationPublicKey": encode_canonical_base64(&bob.encap_key),
-                    "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&bob.encap_key)),
-                })
+                self.served_bob().identity(BOB_ID)
             } else if url.contains("/auth/device-states/") {
-                let made_up = |keys| first_device(keys, 0xe5).0;
+                let made_up = |keys: &TestKeys| keys.first_device(BOB_ID, 0xe5).0;
                 self.posing
                     .as_ref()
                     .map_or_else(|| self.bobs_devices.clone(), made_up)

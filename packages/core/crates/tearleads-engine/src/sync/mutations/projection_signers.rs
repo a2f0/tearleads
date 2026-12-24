@@ -12,6 +12,7 @@ use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::VerificationMemo;
 use super::projection_verify::verify_container_writer_projection_with_memo;
+use super::projection_verify_deletion::verify_container_deletion;
 use super::projection_verify_doc::verify_document_writer_projection_with_memo;
 use super::projection_verify_doc_key::cited_folder_hashes;
 
@@ -61,6 +62,29 @@ impl Signatures {
         Ok(Self {
             folders,
             writers: StringSet::new(),
+        })
+    }
+
+    /// Verifies the proof in `projection` that a folder was deleted. Whoever deleted it is
+    /// one of [`Self::signers`].
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if it is not valid.
+    pub(in crate::sync) fn of_deletion(
+        projection: &Value,
+        signer_public_keys: &WriterKeyMap,
+        group_policies: &StringMap<GroupPrincipalPolicyRef>,
+    ) -> Result<Self, SyncError> {
+        let mut folders = VerificationMemo::new();
+        let signer = verify_container_deletion(
+            projection,
+            signer_public_keys,
+            group_policies,
+            &mut folders,
+        )?;
+        Ok(Self {
+            folders,
+            writers: StringSet::from([signer]),
         })
     }
 

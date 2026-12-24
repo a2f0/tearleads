@@ -84,6 +84,9 @@ fn collect_projection_signer_users_inner(
     if let Some(m) = projection.get("documentManifest") {
         collect_bundle_event_signer(m, signers, device_only, out);
     }
+    if let Some(deletion) = projection.get("deletion") {
+        collect_bundle_event_signer(deletion, signers, device_only, out);
+    }
     if let Some(signed_bundle) = projection
         .get("contentKeyBundle")
         .and_then(|b| b.get("signedBundle"))

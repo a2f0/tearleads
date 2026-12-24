@@ -5,21 +5,25 @@ Part of the [keying design](../keying-design.md).
 **Status: implemented in part**
 ([#4202](https://github.com/a2f0/tearleads/issues/4202)). The client signs each
 deletion of a folder, and the API accepts no other. It checks, keeps and serves
-the signed event. No client asks for that proof yet when it gives a group a new
-key. The rules below were checked with the TLA+ model
+the signed event. A client that changes a group leaves a folder out only with a
+valid proof. It does not drop the grant of such a folder yet: every valid proof
+is treated as in the second row of [the table
+below](#what-the-client-does-with-it). It also does not read yet how a folder
+above the deleted one came from the state in the proof to a later one that the
+device has verified. The rules below were checked with the TLA+ model
 [SignedContainerDeletion](../../formal/tla/container-keying/SignedContainerDeletion.md)
 first.
 
 ## Why
 
-Whether a folder was deleted is [only the server's
-word](../security-guarantees/boundaries.md#a-deleted-folder-is-the-servers-word).
-A group that gets a new key leaves out every granted folder that the server
-reports as gone. So a dishonest server alone can keep a live folder under the
-key that a removed member has. It can also delete an empty folder although no
-admin asked for it. And since nothing signed says that the folder is gone, its
-grant stays in the group's signed policy for good, and every later key change
-asks for it again.
+Without a signature, only the server says whether a folder was deleted. A group
+that gets a new key has to leave out every granted folder that is gone. So a
+dishonest server alone could keep a live folder under the key that a removed
+member has. It could also delete an empty folder although no admin asked for it.
+And if nothing signed says that the folder is gone, its grant stays in the group's
+signed policy for good, and every later key change asks for it again. What is left
+of this is in the [security
+boundaries](../security-guarantees/boundaries.md#deleting-a-folder-takes-an-admins-signature).
 
 What this design does not improve: a server can also withhold the new state of a
 group from a device, and that has the same effect. Only
@@ -118,6 +122,8 @@ gone, the proof decides:
 | Missing, invalid, or for an older state of the folder than the device has verified | The change stops | Kept |
 
 An invalid proof and one for an older state are recorded as a security incident.
+One that is malformed or incomplete only stops the change, like a folder that the
+server serves that way.
 
 A valid proof also belongs where the group is. Its path lies in the group's
 organization. If the device has no checkpoint of the root folder, the
@@ -202,9 +208,9 @@ Each step is a pull request of its own and leaves `main` working.
 3. The API: the signed route beside the unsigned one, and the proof in the
    projection query.
 4. The client engine signs deletions, and the unsigned route goes away.
-5. The client engine demands the proof in key changes and drops old grants. This
-   is the step that needs the reset. It updates TLP-06, the security boundary
-   and the model's seams.
+5. The client engine demands the proof in key changes, and then drops old grants.
+   These are two pull requests. The first is the step that needs the reset. It
+   updates TLP-06, the security boundary and the model's seams.
 
 What a peer does with a tombstone does not change. It hides the folder, deletes
 no local work, and shows the folder again after a verified read. A proof would

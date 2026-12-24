@@ -269,7 +269,7 @@ impl ProjectionTarget {
         );
         let alone = match self {
             _ if !is_of_answer => return false,
-            Self::Document(_) | Self::Container(_) => return false,
+            Self::Document(_) | Self::Container(_) | Self::DeletedContainer(_) => return false,
             Self::DocumentBatch { primary_id, .. } => Self::Document(std::mem::take(primary_id)),
             Self::ContainerBatch { primary_id, .. } => Self::Container(std::mem::take(primary_id)),
             Self::ContainerMetadata {

@@ -67,6 +67,18 @@ test("a refused deletion says that the copy stays, whatever its code", () => {
   }
 });
 
+test("a refused deletion of a folder names the change that was stopped", () => {
+  for (const code of ["object_mismatch", "rollback"] as const) {
+    const guidance = getSecurityIncidentGuidance({
+      code,
+      operation: "container.deletion.verify",
+    });
+    expect(guidance.recovery).toBe("report");
+    expect(guidance.explanation).toContain("folder");
+    expect(guidance.explanation).toContain("was not made");
+  }
+});
+
 test("a folder that the founder did not make is named as that", () => {
   const guidance = getSecurityIncidentGuidance({
     code: "signer_mismatch",

@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_engine::admin::granted_folders::query_folders_to_rewrite;
+use tearleads_core::canonical::{StringMap, StringSet, collect_btree_map};
+use tearleads_engine::admin::granted_folders::{FoldersRead, query_folders_to_rewrite};
 use tearleads_engine::admin::group_commit::MemberEnrolment;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -86,32 +86,6 @@ pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
 }
 
-/// Reads the folders `ids` without verifying them, leaving out any folder in
-/// `may_be_deleted` that the server says was deleted. See [`query_folders_to_rewrite`].
-fn fetch_raw_projections_batch<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    held: &mut HeldProjectionCitations,
-    ids: &[String],
-    may_be_deleted: &StringSet,
-) -> Result<BTreeMap<String, Value>, SyncError> {
-    if ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let raw_projs = query_folders_to_rewrite(
-        storage,
-        client.as_sync_client_mut(),
-        held,
-        ids,
-        may_be_deleted,
-    )?;
-    let mut out = BTreeMap::new();
-    for (container_id, projection) in raw_projs {
-        let _ = out.insert(container_id, projection);
-    }
-    Ok(out)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn verify_projections_batch<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -158,33 +132,40 @@ fn verify_projections_batch<H: EngineHostCallbacks>(
     Ok(())
 }
 
-/// Reads the folders `ids` and verifies them, except one of `may_be_deleted` that the
-/// server says was deleted. See [`query_folders_to_rewrite`].
-#[allow(clippy::too_many_arguments)]
+/// Reads the folders `ids` and verifies them. Leaves out one of `may_be_deleted` that was
+/// deleted, and adds it to `proven` once the proof is verified. See
+/// [`query_folders_to_rewrite`].
 #[inline(never)]
 pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    held: &mut HeldProjectionCitations,
+    ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
+    inputs: &RematMutationInputs<'_>,
     ids: &[String],
     may_be_deleted: &StringSet,
-    signers: &mut WriterKeyMap,
-    warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
-    author: &ContainerMutationAuthor,
-    group_policies: &StringMap<GroupPrincipalPolicyRef>,
-    now_iso: &str,
+    proven: &mut StringSet,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
-    let raw = fetch_raw_projections_batch(storage, client, held, ids, may_be_deleted)?;
-    verify_projections_batch(
-        storage,
+    let client = ports.client.as_sync_client_mut();
+    let FoldersRead { served, deletions } =
+        query_folders_to_rewrite(ports.storage, client, ports.held, ids, may_be_deleted)?;
+    deletions.prove(
+        ports.storage,
         client,
+        &PureRustBulkCrypto,
+        ports.rng,
+        ports.held,
+        &inputs.as_ctx(ports.signers),
+        proven,
+    )?;
+    let raw = collect_btree_map(served);
+    verify_projections_batch(
+        ports.storage,
+        ports.client,
         ids,
         &raw,
-        signers,
-        warmed_chains,
-        author,
-        group_policies,
-        now_iso,
+        ports.signers,
+        ports.warmed_chains,
+        inputs.author,
+        inputs.group_policies,
+        inputs.now_iso,
     )?;
     Ok(raw)
 }
@@ -401,13 +382,11 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
     }
     // Fetch raw projections and validate known cross-org conflicts and placement under
     // planned rotations before warming signers, verifying signatures, or emitting SignersUnread.
-    let fetched = fetch_raw_projections_batch(
-        ports.storage,
-        ports.client,
-        ports.held,
-        &to_fetch,
-        &StringSet::new(),
-    )?;
+    let client = ports.client.as_sync_client_mut();
+    let none_deleted = StringSet::new();
+    let read =
+        query_folders_to_rewrite(ports.storage, client, ports.held, &to_fetch, &none_deleted)?;
+    let fetched = collect_btree_map(read.served);
     let mut served_list = Vec::with_capacity(to_fetch.len());
     for cid in &to_fetch {
         let served = fetched.get(cid).ok_or_else(|| {

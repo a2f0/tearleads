@@ -306,6 +306,7 @@ pub(super) fn extract_container_projection_item(
             DecodedContainerProjectionItem::Failure {
                 container_id: cid,
                 failure,
+                ..
             } if cid == container_id => {
                 return Err(failure.into());
             }

@@ -12,6 +12,8 @@ use super::executor_trust::{extract_container_projection_item, extract_document_
 use super::group_owners::check_group_owners;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::projection_signers::Signatures;
+use super::projections::INCLUDE_DELETION_PROOFS;
+use super::projections::deletion::{DeletedFolder, extract_deletion};
 use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, ProjectionBatchFailure,
     UsedHeldCitations,
@@ -54,7 +56,8 @@ pub(super) fn build_projection_query_body(
             }
             ("/documents/writer-projections/query", "documentIds", ids)
         }
-        ProjectionTarget::Container(cid) => {
+        ProjectionTarget::Container(cid)
+        | ProjectionTarget::DeletedContainer(DeletedFolder { id: cid, .. }) => {
             if cid.is_empty() {
                 return Err(SyncError::protocol("containerIds contains empty ID"));
             }
@@ -102,6 +105,9 @@ pub(super) fn build_projection_query_body(
     body.insert(field.to_owned(), Value::Array(id_values));
     if matches!(target, ProjectionTarget::ContainerMetadata { .. }) {
         body.insert("includeMetadataDocument".to_owned(), Value::Bool(true));
+    }
+    if matches!(target, ProjectionTarget::DeletedContainer(_)) {
+        body.insert(INCLUDE_DELETION_PROOFS.to_owned(), Value::Bool(true));
     }
     let citations = held.to_request_json();
     let has_citations = citations.is_some();
@@ -186,6 +192,7 @@ fn decode_container_batch_result(
             DecodedContainerProjectionItem::Failure {
                 container_id,
                 failure,
+                ..
             } if container_id == primary_id => return Err(batch_failure_to_sync_error(failure)),
             DecodedContainerProjectionItem::Projection {
                 container_id,
@@ -262,6 +269,7 @@ fn decode_container_metadata_result(
             DecodedContainerProjectionItem::Failure {
                 container_id: cid,
                 failure,
+                ..
             } if cid == container_id => return Err(batch_failure_to_sync_error(failure)),
             DecodedContainerProjectionItem::Failure { .. } => {}
             DecodedContainerProjectionItem::Projection {
@@ -346,6 +354,12 @@ pub(super) fn decode_projection_query_result(
             let proj = extract_container_projection_item(batch.results, cid)?;
             Ok((proj, Vec::new(), batch.used_citations))
         }
+        ProjectionTarget::DeletedContainer(DeletedFolder { id: cid, .. }) => {
+            let ids = [cid.clone()];
+            let batch = decode_container_writer_projections_batch(resp, &ids, held)?;
+            let proof = extract_deletion(batch.results, cid)?;
+            Ok((proof, Vec::new(), batch.used_citations))
+        }
         ProjectionTarget::ContainerBatch {
             primary_id,
             extra_ids,
@@ -393,7 +407,9 @@ pub(super) fn is_served_document(
 ) -> bool {
     match target {
         ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => true,
-        ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => false,
+        ProjectionTarget::Container(_)
+        | ProjectionTarget::DeletedContainer(_)
+        | ProjectionTarget::ContainerBatch { .. } => false,
         ProjectionTarget::ContainerMetadata { .. } => {
             !is_extra || projection.get("documentManifest").is_some()
         }
@@ -414,6 +430,8 @@ fn verify_served(
 ) -> Result<Signatures, SyncError> {
     if is_served_document(target, is_extra, projection) {
         Signatures::of_document(projection, signers, groups)
+    } else if matches!(target, ProjectionTarget::DeletedContainer(_)) {
+        Signatures::of_deletion(projection, signers, groups)
     } else {
         Signatures::of_container(projection, signers, groups)
     }

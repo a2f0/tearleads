@@ -85,6 +85,22 @@ access through that path, and answer `409 container_mutation_state_stale` if a
 hash is no longer current. It keeps the event as the proof of the deletion; see
 [signed folder deletion](../keying-design/signed-container-deletion.md).
 
+### Deleted Folders In A Group Change (`TLP-06-R06`)
+
+A group's signed policy keeps the grant of a deleted folder. A client that changes
+the group **MUST** ask for the [signed
+deletion](../keying-design/signed-container-deletion.md) of each granted folder
+that the server reports as `404 container_not_found`:
+
+| Proof | Normative Client Action |
+| --- | --- |
+| Valid: the signer was an admin of the folder through the signed path, which has the last state of the folder that the client has verified or a later one | Leave the folder out of the change, keep its grant, and tell the user. A later state of a folder above it **MUST NOT** stop the change |
+| Missing, malformed, or without the states that connect its path | Stop the change. Nothing shows a false signature, so a security incident is not required |
+| Not signed by an admin of the folder, from another organization than the group's, for an older state of the folder, or with a state of a folder on its path that is not older than the one the client has verified and does not follow from it | Stop the change and record a security incident |
+
+Accepting a proof **MUST NOT** advance a checkpoint. A client **MUST** also stop
+the change if the server still serves a folder inside the deleted one.
+
 ## Failure Semantics
 
 The protocol is strictly [fail-closed](../glossary/access.md#fail-closed).
