@@ -301,6 +301,22 @@ fn record_purge_conflict_incident<S: StoragePort + ?Sized>(
     }
 }
 
+/// Records the refused purge conflict, and returns the error that reports it.
+fn purge_conflict_error<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    conflict: DocumentPurgeConflict,
+    options: &RestoreLocalBackupOptions<'_>,
+    blob_rollback_errors: Vec<String>,
+) -> EngineBackupError {
+    let incident_recording =
+        record_purge_conflict_incident(storage, &conflict, options.trust_domain, options.now_iso);
+    EngineBackupError::PurgeConflict(Box::new(BackupPurgeConflictReport {
+        conflict,
+        incident_recording,
+        blob_rollback_errors,
+    }))
+}
+
 /// Streams, authenticates, and validates a `.tbu` v19 archive from
 /// `archive_source`, preflights all 7 monotonic security anchors before
 /// touching storage, streams restored attachment blobs via
@@ -337,19 +353,12 @@ where
 
     if let Err(err) = preflight_security_anchors(storage, &decoded.tables, now_ms as f64) {
         if let EngineBackupError::Validation(BackupError::PurgeConflict(conflict)) = err {
-            let incident_recording = record_purge_conflict_incident(
+            return Err(purge_conflict_error(
                 storage,
-                &conflict,
-                options.trust_domain,
-                options.now_iso,
-            );
-            return Err(EngineBackupError::PurgeConflict(Box::new(
-                BackupPurgeConflictReport {
-                    conflict: *conflict,
-                    incident_recording,
-                    blob_rollback_errors: Vec::new(),
-                },
-            )));
+                *conflict,
+                options,
+                Vec::new(),
+            ));
         }
         return Err(err);
     }
@@ -414,19 +423,12 @@ where
         Err(err) => {
             let blob_rollback_errors = rollback_blob_writes(blob_store, &undo);
             if let EngineBackupError::Validation(BackupError::PurgeConflict(conflict)) = err {
-                let incident_recording = record_purge_conflict_incident(
+                return Err(purge_conflict_error(
                     storage,
-                    &conflict,
-                    options.trust_domain,
-                    options.now_iso,
-                );
-                return Err(EngineBackupError::PurgeConflict(Box::new(
-                    BackupPurgeConflictReport {
-                        conflict: *conflict,
-                        incident_recording,
-                        blob_rollback_errors,
-                    },
-                )));
+                    *conflict,
+                    options,
+                    blob_rollback_errors,
+                ));
             }
             if !blob_rollback_errors.is_empty() {
                 return Err(EngineBackupError::InvalidArchive(format!(
