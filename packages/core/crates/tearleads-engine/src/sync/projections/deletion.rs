@@ -82,20 +82,24 @@ pub(in crate::sync) fn decode_deletion(
 ///
 /// # Errors
 /// Returns the server's refusal if it does not say that the folder is gone, or
-/// [`SyncError::Protocol`] if it does not show who deleted it.
+/// [`SyncError::Protocol`] if it serves the folder or does not show who deleted it.
 pub(in crate::sync) fn extract_deletion(
     results: Vec<DecodedContainerProjectionItem>,
     container_id: &str,
 ) -> Result<Value, SyncError> {
     for item in results {
-        if let DecodedContainerProjectionItem::Failure {
-            failure, deletion, ..
-        } = item
-        {
-            if !failure.says_deleted() {
+        match item {
+            DecodedContainerProjectionItem::Projection { .. } => {
+                return Err(SyncError::Protocol(format!(
+                    "the server said that folder {container_id} was deleted, and now serves it"
+                )));
+            }
+            DecodedContainerProjectionItem::Failure { failure, .. } if !failure.says_deleted() => {
                 return Err(failure.into());
             }
-            return deletion.ok_or_else(|| missing_deletion_proof(container_id));
+            DecodedContainerProjectionItem::Failure { deletion, .. } => {
+                return deletion.ok_or_else(|| missing_deletion_proof(container_id));
+            }
         }
     }
     Err(missing_deletion_proof(container_id))

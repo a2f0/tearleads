@@ -19,6 +19,7 @@ use crate::sync::purge_world::{
     ALICE_, CAROL_, DAVE_, EVE_, OLD, Person, ROOT, SUB, TRASH, World, forge_signature,
 };
 use crate::sync::purge_world_people::remove_carol;
+use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
@@ -331,32 +332,50 @@ fn a_folder_is_proven_gone_once_in_a_change() {
     assert_eq!(asked, [""; 0]);
 }
 
-/// A folder that is served, or refused for another reason, was not deleted. The server may
-/// not prove the opposite in the same answer.
+/// This device asks for the proof of [`SUB`] once more, and the server sends what `answer`
+/// makes of a genuine one. That does not prove the folder gone.
+fn refuses_again(answer: impl FnOnce(&World, &Value) -> HttpResponse) -> SyncError {
+    let mut world = World::new();
+    let genuine = deleted_by(&world, &ALICE_, &world.folder(SUB));
+    let mut damaged = genuine.clone();
+    forge_signature(&mut damaged["path"][0]["event"]["event"]);
+    let held = used(genuine["path"][0]["manifestHash"].as_str().unwrap());
+    let again = Some(answer(&world, &genuine));
+    let mut proven = StringSet::new();
+    let (checked, _) = check_unless_proven(&mut world, &[&damaged], held, again, &mut proven);
+    assert!(!proven.contains(SUB));
+    checked.unwrap_err()
+}
+
+#[test]
+fn a_folder_that_is_served_when_its_proof_is_asked_for_again_was_not_deleted() {
+    let err = refuses_again(|world, _| encode_container_query_response(&[&world.folder(SUB)]));
+    let SyncError::Protocol(message) = &err else {
+        panic!("{err:?}");
+    };
+    assert!(message.contains("now serves it"), "{message}");
+}
+
+/// Nor was one that is refused for another reason. The server may not prove the opposite in
+/// the same answer.
 #[test]
 fn a_proof_that_is_asked_for_again_comes_only_with_the_answer_that_the_folder_is_gone() {
     for (status, code) in [(403, "forbidden"), (404, "not_found"), (409, "conflict")] {
-        let mut world = World::new();
-        let genuine = deleted_by(&world, &ALICE_, &world.folder(SUB));
-        let mut damaged = genuine.clone();
-        forge_signature(&mut damaged["path"][0]["event"]["event"]);
-        let held = used(genuine["path"][0]["manifestHash"].as_str().unwrap());
-        let mut again = encode_deletions(&[&genuine]);
-        let mut body: Value = serde_json::from_slice(&again.body).unwrap();
-        body["results"][0]["failure"]["status"] = json!(status);
-        body["results"][0]["failure"]["code"] = json!(code);
-        again.body = serde_json::to_vec(&body).unwrap();
-        let mut proven = StringSet::new();
-        let (checked, _) =
-            check_unless_proven(&mut world, &[&damaged], held, Some(again), &mut proven);
-        let Err(SyncError::HttpStatus {
+        let err = refuses_again(|_, genuine| {
+            let mut again = encode_deletions(&[genuine]);
+            let mut body: Value = serde_json::from_slice(&again.body).unwrap();
+            body["results"][0]["failure"]["status"] = json!(status);
+            body["results"][0]["failure"]["code"] = json!(code);
+            again.body = serde_json::to_vec(&body).unwrap();
+            again
+        });
+        let SyncError::HttpStatus {
             status: refused, ..
-        }) = checked
+        } = err
         else {
-            panic!("{code}: {checked:?}");
+            panic!("{code}: {err:?}");
         };
         assert_eq!(refused, status);
-        assert!(!proven.contains(SUB));
     }
 }
 
