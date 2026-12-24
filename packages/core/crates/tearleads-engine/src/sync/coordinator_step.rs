@@ -98,13 +98,16 @@ impl SyncEngine {
         self.clear_lane_failure(key);
     }
 
-    /// Settles a lane whose run failed with `err`, backing it off for a retry.
+    /// Settles a lane whose run failed with `err`, backing it off for a retry. If the lane was
+    /// woken in the meantime, neither `err` nor an earlier failure is true any more.
     pub fn settle_failed_lane(&mut self, key: &str, token: u64, now_ms: u64, err: &SyncError) {
+        if !self.scheduler.settle_failure(key, token, now_ms, true) {
+            return self.clear_lane_failure(key);
+        }
         self.record_lane_failure(key, err);
         if let Some(failure) = self.lane_failures.get_mut(key) {
             failure.failed_at_ms = Some(now_ms);
         }
-        self.scheduler.settle_failure(key, token, now_ms, true);
     }
 
     /// Marks realtime container interest for resync and records the failure.

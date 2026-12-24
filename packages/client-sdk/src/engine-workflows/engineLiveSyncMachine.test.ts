@@ -33,7 +33,7 @@ function follow() {
   };
   send({ target: PHONE, type: "inputs-changed" });
   const { generation } = state;
-  send({ generation, type: "start-succeeded" });
+  send({ generation, online: true, type: "start-succeeded" });
   const fail = (credentialsFingerprint = "keys-a", isDeviceRemoved = false) => {
     const next = transitionEngineLiveSyncState(state, {
       baseRetryDelayMs: 10,

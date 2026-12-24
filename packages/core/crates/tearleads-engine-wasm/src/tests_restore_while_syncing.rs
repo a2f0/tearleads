@@ -13,6 +13,8 @@ use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_root_membership::step_until_parent_lanes_request;
+use crate::tests_sync_credentials_device::run_sql;
+use crate::tests_wave8b_runtime::seed_doc_row;
 
 const LISTING: &str = "/containers/parent-lanes/query";
 const MEMBERSHIPS: &str = "/organization-memberships";
@@ -138,6 +140,30 @@ fn the_engine_lists_everything_again_after_a_restore() {
     assert!(held_folder_states(&mut app).bundles.is_empty());
     let (_, url, _) = step_until_parent_lanes_request(&app.host, &mut app.state);
     assert!(url.ends_with(LISTING), "{url}");
+}
+
+/// Whether sync is going to send the files of the note.
+fn sends_files_of(app: &ProtoHarness, document_id: &str) -> bool {
+    let sync = app.state.sync.as_ref().unwrap();
+    let queued = format!("{:?}", sync.engine.scheduler());
+    queued.contains(&format!("\"blob:{document_id}\""))
+}
+
+/// Sync runs already, so no start of it looks for what waits.
+#[test]
+fn a_file_that_waits_in_the_backup_is_sent_after_a_restore() {
+    let mut app = signed_in();
+    let _ = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
+    seed_doc_row(&app.host, "note-1", "doc-1", "vv-1");
+    let waiting = r#"INSERT INTO "document_pending_attachments"
+        (local_id, slot_id, name, storage_key, byte_length, content_sha256, created_at)
+        VALUES ('note-1', 'slot-1', 'photo.png', 'blob-1', 3, 'aa', '2026-12-20T00:00:00.000Z')"#;
+    run_sql(&app.host, waiting);
+    let _ = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
+    assert!(!sends_files_of(&app, "doc-1"));
+
+    restore_own_backup(&mut app);
+    assert!(sends_files_of(&app, "doc-1"));
 }
 
 /// The file says of each organization whether it is paused, and so does the server, which

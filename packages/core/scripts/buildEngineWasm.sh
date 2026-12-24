@@ -75,8 +75,10 @@ build_engine() {
   # LLVM's blocks and branches stay as they are above. `--rereloop` builds each
   # function's control flow again from its basic blocks, which `--flatten` lays
   # open, and drops blocks and jumps that say the same twice. The first round
-  # saves ~9 KB of gzip and the second ~4 KB; a third saves nothing. It needs
-  # code that is small already: in place of the pass above, it adds ~8 KB.
+  # saves ~9 KB of gzip and the second ~4 KB; a third saves nothing. Of that,
+  # ~3 KB come from the second `-Oz`: it finds more in code that the first has
+  # tidied. The rounds need code that is small already: in place of the pass
+  # above, they add ~8 KB.
   for _ in 1 2; do
     wasm-opt \
       --flatten \
