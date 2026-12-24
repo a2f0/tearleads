@@ -3,7 +3,7 @@
 use serde_json::Value;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::current_folder::is_shared_by_name;
+use tearleads_engine::sync::current_folder::access_by_name;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerRotationAck, revoke_container,
 };
@@ -14,6 +14,12 @@ use crate::commands_remote_containers::{
 };
 use crate::commands_remote_containers_parse::{ContainerMutationOp, ContainerMutationSpec};
 use crate::host_bridge::EngineHostCallbacks;
+
+/// The answer if the folder is already as the user wants it.
+pub(crate) fn already_so() -> (Value, Vec<&'static str>) {
+    let answer = tearleads_engine::json_obj! { "outcome": "already_so" };
+    (answer, MUTATION_SLICES.to_vec())
+}
 
 /// Takes away the access that a person has to a folder by name, as the folder is now. If
 /// they have none, nothing is sent and the answer says so.
@@ -30,9 +36,8 @@ pub(crate) fn revoke_person<H: EngineHostCallbacks>(
         return Err(SyncError::protocol("expected revoke container op"));
     };
     ports.change_current_folder(container_id, now_iso, |ports, folder| {
-        if !is_shared_by_name(folder, user_id) {
-            let already_so = tearleads_engine::json_obj! { "outcome": "already_so" };
-            return Ok((already_so, MUTATION_SLICES.to_vec()));
+        if access_by_name(folder, user_id).is_none() {
+            return Ok(already_so());
         }
         attempt_container_mutation(
             ports.storage,

@@ -175,6 +175,12 @@ export function createShareWorkflowHarness(input: {
           kind: "deviceEnrollment",
         };
       }
+      if (cmd.method === "syncInstallCredentials") {
+        return {
+          kind: "syncStatus",
+          status: makeBaseSyncStatus({ credentialsInstalled: true }),
+        };
+      }
       if (input.onExtraCommand) return input.onExtraCommand(cmd);
       if (cmd.method === "getOrgReadModel") {
         return makeOrgReadModelResult({
@@ -186,39 +192,6 @@ export function createShareWorkflowHarness(input: {
     onWorkflow: input.onWorkflow,
   });
   return harness;
-}
-
-export async function createTestUserKeys() {
-  const signing = generateSigningSeedAndKeyPair();
-  const rootKem = generateKemSeedAndKeyPair();
-  const epochKem = generateKemSeedAndKeyPair();
-  const signingFp = await toFingerprint(signing.signingPublicKey);
-  return {
-    epochKemFp: await toFingerprint(epochKem.publicKey),
-    epochKemPkB64: bytesToBase64(epochKem.publicKey),
-    importData: {
-      encapsulationKeyFingerprint: await toFingerprint(rootKem.publicKey),
-      encapsulationPublicKey: bytesToBase64(rootKem.publicKey),
-      signingKeyFingerprint: signingFp,
-      signingPublicKey: bytesToBase64(signing.signingPublicKey),
-    },
-    signingFp,
-  };
-}
-
-export function makeDeviceStateData(
-  epoch: number,
-  stateHash: string,
-  kemFp: string,
-  kemPkB64: string,
-) {
-  return {
-    headKeyEpoch: epoch,
-    headStateHash: stateHash,
-    headUserEncryptionKeyFingerprint: kemFp,
-    headUserEncryptionPublicKey: kemPkB64,
-    present: true,
-  };
 }
 
 export function shareWithBob(

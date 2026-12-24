@@ -95,6 +95,16 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         &mut self,
         request: SyncInstallCredentialsRequest,
     ) -> Result<SyncInstallCredentialsResponse, Self::Error> {
+        let is_installed = || {
+            self.state
+                .sync
+                .as_ref()
+                .is_some_and(|it| it.executor.is_some())
+        };
+        if request.only_if_missing && is_installed() {
+            let status = encode_current_status(self.state, &[], None)?;
+            return Ok(SyncInstallCredentialsResponse { status });
+        }
         let input = decode_install_credentials_request(&request)?;
         let effects = install_credentials_core(self.host, self.state, input)
             .map_err(EngineProtoError::from_cmd_err)?;

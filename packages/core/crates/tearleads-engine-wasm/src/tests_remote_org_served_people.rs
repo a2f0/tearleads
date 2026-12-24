@@ -24,8 +24,8 @@ impl TestKeys {
         let root = RootKeyMaterial {
             signing_public_key: self.verify_key.clone(),
             signing_secret_key: Zeroizing::new(self.sign_key.clone()),
-            recovery_public_key: self.encap_key.clone(),
-            recovery_secret_key: Zeroizing::new(self.decap_key.clone()),
+            recovery_public_key: self.recovery_key.clone(),
+            recovery_secret_key: Zeroizing::default(),
         };
         let rng = &mut Same(epoch_secret);
         let crypto = &PureRustBulkCrypto;
@@ -44,8 +44,8 @@ impl TestKeys {
             "userId": user_id,
             "signingPublicKey": encode_canonical_base64(&self.verify_key),
             "signingKeyFingerprint": self.signing_fp,
-            "encapsulationPublicKey": encode_canonical_base64(&self.encap_key),
-            "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&self.encap_key)),
+            "encapsulationPublicKey": encode_canonical_base64(&self.recovery_key),
+            "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&self.recovery_key)),
         })
     }
 }

@@ -285,3 +285,18 @@ export function resolveLiveSyncSigner(
   const explicit = resolveSignerMaterial(crypto, signingFingerprint);
   return explicit ? { ...explicit, mode: "explicit" } : null;
 }
+
+/**
+ * Gives the engine the keys that it signs a change of the user with, if it has none yet.
+ * Live sync does that itself, but only shortly after it has started, and goes on with
+ * these until then. So they have to name the organization that the user is in.
+ */
+export async function installMissingSyncCredentials(
+  client: EngineClient,
+  credentials: SyncInstallCredentialsPayload,
+): Promise<void> {
+  await client.dispatch({
+    credentials: { ...credentials, onlyIfMissing: true },
+    method: "syncInstallCredentials",
+  });
+}
