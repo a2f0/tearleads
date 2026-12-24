@@ -468,6 +468,11 @@ impl SyncEngine {
         Ok(true)
     }
 
+    /// The rows of the pauses were replaced. Nothing syncs until they are read again.
+    pub fn forget_organization_pauses(&mut self) {
+        self.pause_gate.forget();
+    }
+
     pub(super) fn pause_gate_fast_path(&self) -> Option<bool> {
         (!matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read))
             .then_some(true)

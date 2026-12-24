@@ -32,7 +32,7 @@ unrelated lock entries, and require the matching CI platform's locked install.
 A passing macOS model check does not prove Linux's lock is complete.
 
 Astro's CLI uses Node even when Bun starts the website tests. Keep a supported
-Node on `PATH` for local website builds; Astro 7.4.5 requires at least 22.23.4.
+Node on `PATH` for local website builds; Astro 7.5.3 requires at least 22.23.4.
 The CI build lane selects Node 24.22.2 LTS explicitly and includes its version
 in `CI_TOOLCHAIN`, so a runner's ambient Node cannot determine or cache those
 build results. The nightly `Uncached tests` workflow reuses that lane.

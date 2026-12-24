@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { BuildBackupChunkAadResponse, DeriveBackupChunkIvResponse, EncodeBackupChunkHeaderResponse, EncodeBackupFileHeaderResponse, MergeSecurityAnchorIndexesResponse, MergeSecurityAnchorTableResponse, ParseBackupChunkHeaderResponse, ParseBackupFileHeaderResponse, ValidateBackupCreateStatementResponse, ValidateSecurityIncidentIdentityResponse } from "./backup_pb";
-import { BuildBackupChunkAadRequestSchema, BuildBackupChunkAadResponseSchema, DeriveBackupChunkIvRequestSchema, DeriveBackupChunkIvResponseSchema, EncodeBackupChunkHeaderRequestSchema, EncodeBackupChunkHeaderResponseSchema, EncodeBackupFileHeaderRequestSchema, EncodeBackupFileHeaderResponseSchema, MergeSecurityAnchorIndexesRequestSchema, MergeSecurityAnchorIndexesResponseSchema, MergeSecurityAnchorTableRequestSchema, MergeSecurityAnchorTableResponseSchema, ParseBackupChunkHeaderRequestSchema, ParseBackupChunkHeaderResponseSchema, ParseBackupFileHeaderRequestSchema, ParseBackupFileHeaderResponseSchema, ValidateBackupCreateStatementRequestSchema, ValidateBackupCreateStatementResponseSchema, ValidateSecurityIncidentIdentityRequestSchema, ValidateSecurityIncidentIdentityResponseSchema } from "./backup_pb";
+import type { BuildBackupChunkAadResponse, DeriveBackupChunkIvResponse, EncodeBackupChunkHeaderResponse, EncodeBackupFileHeaderResponse, MergeSecurityAnchorTableResponse, ParseBackupChunkHeaderResponse, ParseBackupFileHeaderResponse, ValidateBackupCreateStatementResponse, ValidateSecurityIncidentIdentityResponse } from "./backup_pb";
+import { BuildBackupChunkAadRequestSchema, BuildBackupChunkAadResponseSchema, DeriveBackupChunkIvRequestSchema, DeriveBackupChunkIvResponseSchema, EncodeBackupChunkHeaderRequestSchema, EncodeBackupChunkHeaderResponseSchema, EncodeBackupFileHeaderRequestSchema, EncodeBackupFileHeaderResponseSchema, MergeSecurityAnchorTableRequestSchema, MergeSecurityAnchorTableResponseSchema, ParseBackupChunkHeaderRequestSchema, ParseBackupChunkHeaderResponseSchema, ParseBackupFileHeaderRequestSchema, ParseBackupFileHeaderResponseSchema, ValidateBackupCreateStatementRequestSchema, ValidateBackupCreateStatementResponseSchema, ValidateSecurityIncidentIdentityRequestSchema, ValidateSecurityIncidentIdentityResponseSchema } from "./backup_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -26,7 +26,6 @@ export interface ClientBackupServiceClient {
   readonly deriveBackupChunkIv: (request?: MessageInitShape<typeof DeriveBackupChunkIvRequestSchema>) => DeriveBackupChunkIvResponse;
   readonly buildBackupChunkAad: (request?: MessageInitShape<typeof BuildBackupChunkAadRequestSchema>) => BuildBackupChunkAadResponse;
   readonly validateBackupCreateStatement: (request?: MessageInitShape<typeof ValidateBackupCreateStatementRequestSchema>) => ValidateBackupCreateStatementResponse;
-  readonly mergeSecurityAnchorIndexes: (request?: MessageInitShape<typeof MergeSecurityAnchorIndexesRequestSchema>) => MergeSecurityAnchorIndexesResponse;
   readonly mergeSecurityAnchorTable: (request?: MessageInitShape<typeof MergeSecurityAnchorTableRequestSchema>) => MergeSecurityAnchorTableResponse;
   readonly validateSecurityIncidentIdentity: (request?: MessageInitShape<typeof ValidateSecurityIncidentIdentityRequestSchema>) => ValidateSecurityIncidentIdentityResponse;
 }
@@ -53,9 +52,6 @@ export function createClientBackupServiceClient(transport: CoreWasmTransport): C
     },
     validateBackupCreateStatement(request) {
       return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/ValidateBackupCreateStatement", ValidateBackupCreateStatementRequestSchema, ValidateBackupCreateStatementResponseSchema, request);
-    },
-    mergeSecurityAnchorIndexes(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/MergeSecurityAnchorIndexes", MergeSecurityAnchorIndexesRequestSchema, MergeSecurityAnchorIndexesResponseSchema, request);
     },
     mergeSecurityAnchorTable(request) {
       return callCoreRpc(transport, "tearleads.client.v1.ClientBackupService/MergeSecurityAnchorTable", MergeSecurityAnchorTableRequestSchema, MergeSecurityAnchorTableResponseSchema, request);
