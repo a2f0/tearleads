@@ -75,6 +75,7 @@ impl EngineProtoError {
             | "sync_not_authenticated"
             | "sync_credentials_missing"
             | "enrollment_required"
+            | "replacement_unverified"
             | "device_removed"
             | "blob_key_not_installed"
             | "equivocation_detected"
