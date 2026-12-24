@@ -61,4 +61,6 @@ test("the drift check needs a saved plan, not the state or nothing", () => {
 test("the drift check needs a stack that a soft reset covers", () => {
   expect(check(["website"], planWith()).exitCode).toBe(2);
   expect(check([], planWith()).exitCode).toBe(2);
+  // The plan comes on standard input, not as a path.
+  expect(check(["postgres", "plan.json"], planWith()).exitCode).toBe(2);
 });

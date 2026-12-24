@@ -2,8 +2,8 @@ import { validateResourceDrift } from "./softResetDrift";
 
 // Reads `terraform show -json <plan>` and asks whether a soft reset would accept
 // the drift in it. It contacts nothing and prints no values from the plan.
-const stack = process.argv[2];
-if (stack !== "postgres" && stack !== "storage") {
+const [stack, ...extra] = process.argv.slice(2);
+if ((stack !== "postgres" && stack !== "storage") || extra.length > 0) {
   console.error("Usage: checkDrift.ts <postgres|storage> < plan.json");
   process.exit(2);
 }
