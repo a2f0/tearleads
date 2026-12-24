@@ -165,6 +165,24 @@ fn a_note_goes_back_to_its_folders() {
     }
 }
 
+/// The file need not have the folder that the note was in. The note is then shown where the
+/// file has it.
+#[test]
+fn a_note_does_not_go_back_to_a_folder_that_the_file_does_not_have() {
+    let dir = TempTestDir::new("backup-note-folder-gone");
+    let mut device = open_device(&dir, "device.db");
+    put_note_into_shared(&mut device, Some("private"));
+    let _ = exec_plain(&mut device, "DELETE FROM containers WHERE id='private'").unwrap();
+    let file = PreparedFile::of(&mut device);
+
+    assert_eq!(restore(&file, &mut device), 1);
+    assert_eq!(waiting(&mut device), []);
+    let folders = list_document_container_links(&mut device, "doc-note").unwrap();
+    assert_eq!(folders, ["shared"]);
+    let shown = get_document_projection(&mut device, "note").unwrap();
+    assert_eq!(shown.unwrap().container_id.as_deref(), Some("shared"));
+}
+
 /// Somebody else had moved the note to the same folder, so it does not go back.
 #[test]
 fn a_note_stays_in_the_folders_that_the_server_had_already() {

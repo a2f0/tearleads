@@ -183,7 +183,8 @@ describe("createCoLocatedRustWorkerCommandRunner", () => {
     expect(sent.map(({ method }) => method)).toEqual(["rawProto"]);
   });
 
-  // Each leaves no entry to send, but what waited for the move can go out now.
+  // None leaves an entry to send. What waited for a move can go out now, and what a backup
+  // replaced has to be read again.
   test.each([
     [
       "a cancelled folder move",
@@ -202,6 +203,16 @@ describe("createCoLocatedRustWorkerCommandRunner", () => {
         params: { localId: "doc-1", targetContainerId: "ctr-1" },
       },
       pbVarintField(5, 1),
+    ],
+    [
+      "a restored backup",
+      { archiveBytes: new Uint8Array(1), method: "restoreBackup" },
+      [],
+    ],
+    [
+      "a backup restored in parts",
+      { method: "finishBackupRestore", sessionId: "restore-1" },
+      [],
     ],
   ] as const)("steps sync after %s", async (_, command, answer) => {
     const { runner, sent } = runnerAnswering((request) =>

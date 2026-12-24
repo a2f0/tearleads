@@ -7,7 +7,7 @@
 
 use tearleads_client::ports::{SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::container_hierarchy::{is_ancestor_or_self, set_container_parent};
-use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, list_all_containers};
 use tearleads_client::repos::documents::{
     replace_document_container_links, update_document_projection_container,
 };
@@ -136,7 +136,10 @@ fn show_note_in_old_folders<S: StoragePort + ?Sized>(
     let Some(shown) = &placed.projection else {
         return Ok(());
     };
-    let old = invert_placement_intent_links(storage, intent, &placed.links()).unwrap_or_default();
+    let links = placed.links();
+    let mut old = invert_placement_intent_links(storage, intent, &links).unwrap_or_default();
+    // The file need not have every folder that a move names. One that cannot be read is there.
+    old.retain(|folder| !matches!(get_container(storage, folder), Ok(None)));
     if old.is_empty() {
         return Ok(());
     }
