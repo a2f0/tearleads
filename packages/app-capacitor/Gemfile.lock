@@ -209,7 +209,7 @@ GEM
       logger
       prism (>= 1.6.0)
       tsort
-    rdoc (8.1.0)
+    rdoc (8.2.0)
       erb
       prism (>= 1.6.0)
       rbs (>= 4.0.0)
@@ -239,7 +239,7 @@ GEM
       parser (>= 3.3.7.2)
       prism (~> 1.7)
     ruby-progressbar (1.13.0)
-    rubyzip (3.7.0)
+    rubyzip (3.9.0)
     security (0.4.0)
     signet (0.22.2)
       addressable (~> 2.8)
