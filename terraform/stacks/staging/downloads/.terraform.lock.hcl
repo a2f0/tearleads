@@ -3,7 +3,7 @@
 
 provider "registry.terraform.io/cloudflare/cloudflare" {
   version     = "5.30.0"
-  constraints = "~> 5.30"
+  constraints = "~> 5.24, ~> 5.30"
   hashes = [
     "h1:NxMn7OFjTtzHfywm9ApG7ihXGUWTvHyYUlE7TfSDHbs=",
     "h1:vSJ8bXDo/TK1f7h+KN9rJ3E8drnKezOM0OQdgu17mkc=",
