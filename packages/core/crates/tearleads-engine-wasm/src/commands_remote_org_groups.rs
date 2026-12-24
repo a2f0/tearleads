@@ -35,9 +35,7 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 
-use crate::commands_remote_containers::{
-    current_user_targets, merge_caller_keys, merge_signer_public_keys,
-};
+use crate::commands_remote_containers::{current_user_targets, merge_caller_keys};
 use crate::commands_remote_org_group_keys::{adopt_committed_groups, open_container_keys};
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
@@ -179,8 +177,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         organization_state_hash,
         caller_keys,
     )?;
-    let mut signers =
-        merge_signer_public_keys(&spec.signer_public_keys, Some(exec.signer_public_keys()));
+    let mut signers = exec.signer_public_keys().clone();
     let client = client.as_sync_client_mut();
     let found = find_metadata_container(storage, client, held, &directory)?;
     let container = current_metadata_container(

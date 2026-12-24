@@ -20,6 +20,7 @@ mod vouched_shares;
 struct Installs {
     device: Groups,
     server: Groups,
+    bobs_keys: TestKeys,
     /// What the server lists of Bob's devices.
     bobs_devices: Value,
     /// Whose keys and devices the server passes off as Bob's.
@@ -58,6 +59,7 @@ impl Installs {
         let mut installs = Self {
             device: Groups::new(),
             server,
+            bobs_keys: keys,
             bobs_devices,
             posing: None,
             status: None,
