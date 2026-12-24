@@ -105,6 +105,15 @@ pub(in crate::sync) fn extract_deletion(
     }
 }
 
+/// The groups of an organization, each in the state that its current directory names.
+#[derive(Debug, Clone, Copy)]
+pub struct GroupsNow<'a> {
+    /// The groups by their ID.
+    pub policies: &'a StringMap<GroupPrincipalPolicyRef>,
+    /// The ID of the Members group, which everybody in the organization is in.
+    pub members_id: &'a str,
+}
+
 /// The folders whose deletion one change of a group has seen proven.
 #[derive(Debug, Default)]
 pub struct ProvenDeletions {
@@ -144,8 +153,7 @@ impl FolderDeletions {
     /// The folders have to be in the organization that the author of `ctx` changes. Reads
     /// whoever this device does not know yet.
     ///
-    /// `groups_now` holds each group of the organization in the state that its current
-    /// directory names. Without it, no grant is to be dropped: that takes a new group key.
+    /// Without `groups_now`, no grant is to be dropped: that takes a new group key.
     ///
     /// # Errors
     /// Returns [`SyncError::Keying`] if a proof is not valid or contradicts what this
@@ -160,7 +168,7 @@ impl FolderDeletions {
         rng: &mut R,
         held: &mut HeldProjectionCitations,
         ctx: &ContainerMutationContext<'_>,
-        groups_now: Option<&StringMap<GroupPrincipalPolicyRef>>,
+        groups_now: Option<GroupsNow<'_>>,
         proven: &mut ProvenDeletions,
     ) -> Result<(), SyncError>
     where

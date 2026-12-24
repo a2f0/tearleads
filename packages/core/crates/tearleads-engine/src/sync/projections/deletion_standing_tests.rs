@@ -16,7 +16,7 @@ use crate::admin_roster_vouching_fixtures::{ALICE, MEMBER_GRP as TEAM};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
-use crate::sync::projections::deletion::{FolderDeletions, ProvenDeletions};
+use crate::sync::projections::deletion::{FolderDeletions, GroupsNow, ProvenDeletions};
 use crate::sync::projections_citations::UsedHeldCitations;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::purge_world::{ALICE_, CAROL_, DAVE_, OLD, Person, ROOT, SUB, TRASH, World};
@@ -29,6 +29,7 @@ use crate::sync_folder_deletion_helpers::sign_deletion;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::FixedClock;
 
+const MEMBERS: &str = "members";
 const QUERY: &str = "/containers/writer-projections/query";
 
 fn deleted_by(world: &World, person: &Person) -> Value {
@@ -39,13 +40,20 @@ fn deleted_by(world: &World, person: &Person) -> Value {
     proof
 }
 
-/// The organization's directory names the team as it is, with these members.
+/// The organization's directory names the team as it is, with these members. Everybody is
+/// still in the organization.
 fn team_of(members: &[&str]) -> StringMap<GroupPrincipalPolicyRef> {
     let (_, mut team) = people_and_team();
     team.version += 1;
     team.state_hash = "7".repeat(64);
     team.member_user_ids = members.iter().map(|&id| id.to_owned()).collect();
-    StringMap::from([(TEAM.to_owned(), team)])
+    let everybody = [&ALICE_, &CAROL_, &DAVE_].map(|it| it.user.user_id.to_owned());
+    let all = GroupPrincipalPolicyRef {
+        principal_id: MEMBERS.to_owned(),
+        member_user_ids: everybody.to_vec(),
+        ..team.clone()
+    };
+    StringMap::from([(TEAM.to_owned(), team), (MEMBERS.to_owned(), all)])
 }
 
 /// A change that gives the group a new key checks `proof`, with `groups` as they are now.
@@ -95,7 +103,10 @@ fn check(
         &mut SplitMixRng(0xDE2),
         &mut HeldProjectionCitations::default(),
         &ctx,
-        groups,
+        groups.map(|policies| GroupsNow {
+            policies,
+            members_id: MEMBERS,
+        }),
         &mut proven,
     );
     drop(http);
@@ -171,7 +182,23 @@ fn the_grant_stays_if_the_signer_has_left_the_group_that_made_them_an_admin() {
     let proof = deleted_by(&world, &CAROL_);
     expect(&mut world, &proof, &team_of(&[ALICE]), false, &[]);
     // The last state of a deleted group still lists its members.
-    expect(&mut world, &proof, &StringMap::new(), false, &[]);
+    let mut without_team = team_of(&[]);
+    let _ = without_team.remove(TEAM);
+    expect(&mut world, &proof, &without_team, false, &[]);
+}
+
+/// The folder was shared with Dave himself. It is gone, so nobody can take him off it.
+#[test]
+fn the_grant_stays_if_the_signer_has_left_the_organization() {
+    let (mut world, proof) = deleted_by_dave_before(|_| {});
+    let mut groups = team_of(&[ALICE, CAROL_.user.user_id]);
+    expect(&mut world, &proof, &groups, true, &[]);
+    let mut members = groups.get(MEMBERS).unwrap().clone();
+    members
+        .member_user_ids
+        .retain(|id| id != DAVE_.user.user_id);
+    let _ = groups.insert(MEMBERS.to_owned(), members);
+    expect(&mut world, &proof, &groups, false, &[]);
 }
 
 /// Dave deleted the folder as an admin of the one above it, which has a later state now.

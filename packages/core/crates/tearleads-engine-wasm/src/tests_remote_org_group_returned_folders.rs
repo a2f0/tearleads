@@ -6,7 +6,8 @@ use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::policy_snapshot::{load_cached_group_policy, opened_group_keys};
 use tearleads_engine::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::mutations::ContainerShareRecipient;
+use tearleads_engine::sync::mutations::{ContainerShareRecipient, UserEncryptionTarget};
+use zeroize::Zeroizing;
 
 use super::super::names::keys_of;
 use super::super::recipients::{cited, pin_identity};

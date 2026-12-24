@@ -124,9 +124,6 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
     renewed: &mut StringSet,
     proven: &mut ProvenDeletions,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
-    // A group gives up a grant only with a new key.
-    let rotates = containers.key_rotated;
-    let groups_now = rotates.then_some(&containers.groups_before_commit);
     let mut read = |ports: &mut RematClientPorts<'_, '_, '_, '_, H>| {
         let may_be_deleted = &containers.may_be_deleted;
         fetch_verified_projections_batch(
@@ -134,7 +131,7 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
             inputs,
             container_ids,
             may_be_deleted,
-            groups_now,
+            containers.groups_now(),
             proven,
         )
     };

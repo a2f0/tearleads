@@ -54,20 +54,35 @@ impl SharedFolder {
     }
 }
 
-/// Carol was made an admin of the folder, and has deleted it.
+/// The groups that Alice made on her phone, with `colleague` in Members, whom only the phone
+/// has met as the holder of `keys`.
+fn made_on_the_phone(colleague: &GroupMember, keys: &TestKeys) -> Groups {
+    let phone = setup_sync(true).0;
+    keys.verify_as(&phone, CAROL_ID);
+    let fx = fixture_with(&phone, Some(colleague));
+    let (host, state) = setup_sync(true);
+    fx.alice.verify_as(&host, USER_ID);
+    fx.bob.verify_as(&host, BOB_ID);
+    Groups::with(host, state, fx)
+}
+
+/// Carol is in the organization. She was made an admin of the folder, and has deleted it.
 fn deleted_by_carol() -> SharedFolder {
-    let mut shared = SharedFolder::new();
     // She signs with one key, and what is sealed for her opens with that of her device.
-    let (root, device) = (gen_keys(0xC1), gen_keys(0xC9));
+    let (mut root, device) = (gen_keys(0xC1), gen_keys(0xC9));
     let (devices, device_hash) = root.first_device(CAROL_ID, device.epoch_secret[0]);
     let identity = root.identity(CAROL_ID);
+    root.device_hash.clone_from(&device_hash);
     let keys = TestKeys {
-        verify_key: root.verify_key,
-        sign_key: root.sign_key,
-        signing_fp: root.signing_fp,
+        verify_key: root.verify_key.clone(),
+        sign_key: root.sign_key.clone(),
+        signing_fp: root.signing_fp.clone(),
         device_hash,
         ..device
     };
+    let (entry, _) = root.group_member(CAROL_ID, "member");
+    let (_, target) = keys.group_member(CAROL_ID, "member");
+    let mut shared = SharedFolder::of(made_on_the_phone(&(entry, target), &root));
     let mut carol = live_actor(&keys, ORG_ID);
     CAROL_ID.clone_into(&mut carol.author.signer_user_id);
     CAROL_ID.clone_into(&mut carol.target.user_id);

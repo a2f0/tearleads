@@ -36,7 +36,7 @@ use crate::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, GroupPrincipalPolicyRef,
     MAX_ROTATION_CONTAINER_REKEYS, parse_descendant_rekeys_required,
 };
-use crate::sync::projections::deletion::ProvenDeletions;
+use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::extract_member_identities;
 use crate::sync::{SyncError, hex_lower};
@@ -250,6 +250,7 @@ pub(super) fn commit_rotated_group_with_rekeys<S, H, K, R, C>(
     caller_keys: &CallerUnwrapKeys,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     target_policy_before: &GroupPrincipalPolicyRef,
+    members_id: &str,
     trust: &ResolvedRotationTrust,
     now_iso: &str,
     effects: &mut PersonalOrgRotationEffects,
@@ -275,10 +276,12 @@ where
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
     let granted = StringSet::from_iter(ids.iter().cloned());
     let mut before_policies = group_policies.clone();
-    let _ = before_policies.insert(
-        target_policy_before.principal_id.clone(),
-        target_policy_before.clone(),
-    );
+    let target = target_policy_before.clone();
+    let _ = before_policies.insert(target.principal_id.clone(), target);
+    let before = GroupsNow {
+        policies: &before_policies,
+        members_id,
+    };
     let mut proven = ProvenDeletions::default();
     let mut served = fetch_verified_projections(
         storage,
@@ -288,7 +291,7 @@ where
         held,
         &ids,
         &granted,
-        Some(&before_policies),
+        Some(before),
         &mut proven,
         &ctx,
     )?;
@@ -303,7 +306,7 @@ where
         &granted,
         &mut proven,
         &ctx,
-        &before_policies,
+        before,
         &mut served,
         &mut temp_keks,
         &mut effects.evicted_container_ids,

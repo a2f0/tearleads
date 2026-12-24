@@ -99,7 +99,8 @@ that the server reports as `404 container_not_found`:
 | Not signed by an admin of the folder, from another organization than the group's, for an older state of the folder, or with a state of a folder on its path that is not older than the one the client has verified and does not follow from it | Stop the change and record a security incident |
 
 If the group gets a new key, the client drops the grant of a folder that it left
-out, but only if the signer is still an admin there: through the signed path with
+out, but only if the signer is still in the organization and an admin there:
+through the signed path with
 each group at its state in the current directory of the organization, and through
 the present states of the folders above if the client has verified later ones. If
 the signer is not, or the client cannot tell, it **MUST** keep the grant and tell

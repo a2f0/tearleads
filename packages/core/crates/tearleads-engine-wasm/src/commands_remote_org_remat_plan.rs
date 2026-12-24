@@ -19,7 +19,7 @@ use tearleads_engine::sync::mutations::{
     is_missing_projection_signer, place_served_descendant, rebase_on_deepest_ancestor,
     speculative_projection_from_rotation_plan,
 };
-use tearleads_engine::sync::projections::deletion::ProvenDeletions;
+use tearleads_engine::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
@@ -142,7 +142,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     inputs: &RematMutationInputs<'_>,
     ids: &[String],
     may_be_deleted: &StringSet,
-    groups_now: Option<&StringMap<GroupPrincipalPolicyRef>>,
+    groups_now: Option<GroupsNow<'_>>,
     proven: &mut ProvenDeletions,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
     let client = ports.client.as_sync_client_mut();

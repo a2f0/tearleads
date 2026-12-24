@@ -25,10 +25,10 @@ use super::policy_snapshot::{build_group_policy_ref, parse_snapshot_from_summary
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerMutationPlanHead, ContainerRotationPlanInput,
-    GroupPrincipalPolicyRef, build_container_rekey_plan, outdated_folder_above, path_container_ids,
+    build_container_rekey_plan, outdated_folder_above, path_container_ids,
     rebase_on_deepest_ancestor,
 };
-use crate::sync::projections::deletion::ProvenDeletions;
+use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -52,7 +52,7 @@ pub(super) fn fetch_verified_projections<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     ids: &[String],
     may_be_deleted: &StringSet,
-    groups_now: Option<&StringMap<GroupPrincipalPolicyRef>>,
+    groups_now: Option<GroupsNow<'_>>,
     proven: &mut ProvenDeletions,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<BTreeMap<String, Value>, SyncError>
@@ -90,7 +90,7 @@ where
 /// Renews any accessible ancestor above the granted folders in `served` that still cites
 /// an older key of another group, before the granted folders wrap their new keys under it.
 ///
-/// Only groups as they stand before this commit (`before_policies`) are used. If this user
+/// Only groups as they stand before this commit (`before`) are used. If this user
 /// may not give the ancestor a new key, the rotation goes on without it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn renew_returned_ancestors<S, H, K, R, C>(
@@ -103,7 +103,7 @@ pub(super) fn renew_returned_ancestors<S, H, K, R, C>(
     may_be_deleted: &StringSet,
     proven: &mut ProvenDeletions,
     ctx: &ContainerMutationContext<'_>,
-    before_policies: &StringMap<GroupPrincipalPolicyRef>,
+    before: GroupsNow<'_>,
     served: &mut BTreeMap<String, Value>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
     evicted: &mut StringSet,
@@ -116,7 +116,7 @@ where
     C: BulkCryptoPort + ?Sized,
 {
     let before_ctx = ContainerMutationContext {
-        group_policies: before_policies,
+        group_policies: before.policies,
         ..*ctx
     };
     for id in ids {
@@ -149,7 +149,7 @@ where
             held,
             ids,
             may_be_deleted,
-            Some(before_policies),
+            Some(before),
             proven,
             ctx,
         )?;
@@ -395,6 +395,7 @@ where
             &caller_keys,
             &group_policies,
             &target_policy_before,
+            &descriptor.member_group_id,
             trust,
             now_iso,
             effects,

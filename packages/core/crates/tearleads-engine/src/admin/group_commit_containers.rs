@@ -17,6 +17,7 @@ use super::policy_snapshot::{
 };
 use crate::sync::SyncError;
 use crate::sync::mutations::{CallerUnwrapKeys, GroupPrincipalPolicyRef};
+use crate::sync::projections::deletion::GroupsNow;
 use crate::sync::recipient_checkpoints::extract_member_identities;
 
 /// The Members enrolment that a commit carries beside its group.
@@ -52,7 +53,9 @@ pub struct GrantedContainers {
     /// Every group in the directory as it stands after the commit.
     pub group_policies: StringMap<GroupPrincipalPolicyRef>,
     /// Every group in the directory as it stands before the commit.
-    pub groups_before_commit: StringMap<GroupPrincipalPolicyRef>,
+    groups_before_commit: StringMap<GroupPrincipalPolicyRef>,
+    /// The ID of the Members group.
+    members_id: String,
     /// The caller's keys together with each group key they open.
     pub caller_keys: CallerUnwrapKeys,
 }
@@ -64,6 +67,16 @@ pub(super) struct GroupSuccessor {
 }
 
 impl GrantedContainers {
+    /// What decides whether the group gives up the grant of a deleted container, or `None`
+    /// if it keeps its key: it can do so only with a new one.
+    #[must_use]
+    pub fn groups_now(&self) -> Option<GroupsNow<'_>> {
+        self.key_rotated.then_some(GroupsNow {
+            policies: &self.groups_before_commit,
+            members_id: &self.members_id,
+        })
+    }
+
     /// Whether the first change that the commit makes to the folder gives it a new key.
     /// The enrolment is applied first. Taking a folder away from the group always changes
     /// the group's key.
@@ -167,6 +180,7 @@ pub(super) fn granted_containers<S: StoragePort + ?Sized>(
     }
     Ok(Some(GrantedContainers {
         groups_before_commit,
+        members_id: descriptor.member_group_id.clone(),
         grants,
         key_rotated: group.key_rotated(),
         revoked_container_id: match change {

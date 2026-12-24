@@ -130,6 +130,10 @@ folder that is new to the device.
 
 The first row needs all of this:
 
+- The signer is in the Members group of the organization as the current directory
+  names it. Whoever was given the folder in person is still listed in its last
+  state after they have left, because nobody can take them off a folder that is
+  gone.
 - The signer is an admin through the path with each of its groups read at the
   state that the current directory of the organization names, and not at the one
   that the path cites. The device has verified that directory to change the

@@ -60,7 +60,10 @@ struct Change {
 
 impl SharedFolder {
     fn new() -> Self {
-        let mut groups = Groups::new();
+        Self::of(Groups::new())
+    }
+
+    fn of(mut groups: Groups) -> Self {
         let actor = live_actor(&groups.fx.alice, ORG_ID);
         let home = container(&groups.host, HOME_ID, None, None, &actor);
         let parent = Some((HOME_ID, &home));

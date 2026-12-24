@@ -9,15 +9,15 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use super::deletion::{DeletedFolder, refusal};
+use super::deletion::{DeletedFolder, GroupsNow, refusal};
 use crate::sync::SyncError;
 use crate::sync::container_path_access::container_path_allows_admin;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{GroupPrincipalPolicyRef, is_forbidden_error};
+use crate::sync::mutations::is_forbidden_error;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::purge_path::{compare_path, path_of};
 use crate::sync::purge_standing::identity_of;
@@ -27,9 +27,10 @@ use crate::sync::step_projection_signers::record_projection_incident;
 
 /// Whether the signer of the verified `proof` is an admin through its path as it is now.
 ///
-/// `groups_now` holds each group of the organization in the state that its current
-/// directory names. If this device has verified a later state of a folder above the deleted
-/// one, reads the lowest of these once. If that does not settle it, the answer is no.
+/// They have to be in the organization as well: nobody can take a person off a folder that
+/// is gone, so its last state still lists one who has left since. If this device has
+/// verified a later state of a folder above the deleted one, reads the lowest of these
+/// once. If that does not settle it, the answer is no.
 ///
 /// # Errors
 /// Returns [`SyncError::Keying`] if that folder is not valid, or if its history leads to
@@ -46,7 +47,7 @@ pub(super) fn signer_is_still_admin<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     folder: &DeletedFolder,
     proof: &Value,
-    groups_now: &StringMap<GroupPrincipalPolicyRef>,
+    groups_now: GroupsNow<'_>,
     now_iso: &str,
 ) -> Result<bool, SyncError>
 where
@@ -60,6 +61,10 @@ where
     let Some(signer) = signer.and_then(Value::as_str) else {
         return Ok(false);
     };
+    let members = groups_now.policies.get(groups_now.members_id);
+    if !members.is_some_and(|group| group.member_user_ids.iter().any(|id| id == signer)) {
+        return Ok(false);
+    }
     let path = path_of(proof);
     let standing = match compare_path(storage, path, &folder.organization_id) {
         Ok(standing) => standing,
@@ -128,18 +133,14 @@ fn knows_a_folder_of<S: StoragePort + ?Sized>(
 
 /// Whether `path` lets `signer` administer its last folder, with every group on it in its
 /// state in `groups_now`. A group that is not in there gives nobody access.
-fn allows_now(
-    path: &[Value],
-    signer: &str,
-    groups_now: &StringMap<GroupPrincipalPolicyRef>,
-) -> Result<bool, SyncError> {
+fn allows_now(path: &[Value], signer: &str, groups_now: GroupsNow<'_>) -> Result<bool, SyncError> {
     let mut path = path.to_vec();
     for state in path.iter_mut().filter_map(|it| it.get_mut("state")) {
         let heads = state.get_mut("referencedPrincipalHeads");
         if let Some(heads) = heads.and_then(Value::as_array_mut) {
             heads.retain_mut(|head| {
                 let id = head.get("principalId").and_then(Value::as_str);
-                let Some(group) = id.and_then(|id| groups_now.get(id)) else {
+                let Some(group) = id.and_then(|id| groups_now.policies.get(id)) else {
                     return false;
                 };
                 *head = group.referenced_principal_head_json();
@@ -147,7 +148,7 @@ fn allows_now(
             });
         }
     }
-    container_path_allows_admin(&path, signer, groups_now)
+    container_path_allows_admin(&path, signer, groups_now.policies)
 }
 
 #[cfg(test)]
