@@ -32,6 +32,7 @@ const successful = () => ({
   changes: {
     result: "success",
     outputs: {
+      bindings: "false",
       core: "false",
       native: "false",
       proofs: "false",
@@ -47,15 +48,22 @@ const successful = () => ({
   "postgres-concurrency": { result: "success" },
   windows: { result: "success" },
   core: { result: "skipped" },
+  "core-bindings": { result: "skipped" },
   native: { result: "skipped" },
   proofs: { result: "skipped" },
   terraform: { result: "skipped" },
 });
 
 test("required core, native, Lean proof, and Terraform jobs must succeed, never skip", () => {
-  for (const job of ["core", "native", "proofs", "terraform"]) {
+  for (const [job, output = job] of [
+    ["core"],
+    ["core-bindings", "bindings"],
+    ["native"],
+    ["proofs"],
+    ["terraform"],
+  ] as const) {
     const needs = successful();
-    needs.changes.outputs = { ...needs.changes.outputs, [job]: "true" };
+    needs.changes.outputs = { ...needs.changes.outputs, [output]: "true" };
     expect(() => assertCiSuccess(needs)).toThrow(
       new RegExp(`^${job}: expected (?:success|skipped)[.,]`, "m"),
     );
@@ -124,18 +132,25 @@ test("requires every applicable check and permits only explicitly irrelevant ski
 
 test("selects native, proof, and infrastructure checks without skipping their dependencies", () => {
   expect(ciScopes(["docs/example.md"])).toEqual({
+    bindings: false,
     core: false,
     native: false,
     proofs: false,
     terraform: false,
   });
-  // The core's tests replay the Lean vectors and run the Rust live-API parity
-  // suite, so changes to core, Lean vectors, the API/SDK parity dependencies,
-  // or the parity runner all trigger the core job.
+  // The core's tests replay the Lean vectors and read the schema reference.
+  for (const [path, bindings] of [
+    ["packages/core/crates/tearleads-core/src/lib.rs", true],
+    ["packages/core/crates/tearleads-core/src/transparency/verify.rs", true],
+    ["formal/lean/vectors/transparency.json", false],
+    ["generated/database/sqlite.json", false],
+  ] as const) {
+    expect(ciScopes([path])).toMatchObject({ bindings, core: true });
+  }
+  // The live-API suites run the built core against the API and the SDK, so a
+  // change to those, to what they are made of, or to the runner runs the suites.
+  // It leaves the Rust crates as they are.
   for (const path of [
-    "packages/core/crates/tearleads-core/src/lib.rs",
-    "packages/core/crates/tearleads-core/src/transparency/verify.rs",
-    "formal/lean/vectors/transparency.json",
     "packages/api/src/routes/documents/sync.ts",
     "packages/api/test/helpers/rustLiveApiParityServer.ts",
     "packages/api-shared/src/schema.ts",
@@ -145,7 +160,7 @@ test("selects native, proof, and infrastructure checks without skipping their de
     "packages/test-utils/src/index.ts",
     "scripts/testing/runRustLiveApiParity.ts",
   ]) {
-    expect(ciScopes([path]).core).toBe(true);
+    expect(ciScopes([path])).toMatchObject({ bindings: true, core: false });
   }
   expect(
     ciScopes(["formal/lean/Tearleads/Transparency/Verify.lean"]).core,
@@ -202,6 +217,7 @@ test("selects native, proof, and infrastructure checks without skipping their de
     "scripts/checks/ciPolicy.ts",
   ]) {
     expect(ciScopes([path])).toEqual({
+      bindings: true,
       core: true,
       native: true,
       proofs: true,
@@ -341,7 +357,14 @@ test("the required gate always evaluates all jobs and platform workflows are cal
   // The push gate runs no tests, so the browser suite runs only here.
   expect(e2e?.if).toBeUndefined();
   expect(windows?.if).toBeUndefined();
-  for (const job of ["core-wasm", "core", "windows", "native", "models"]) {
+  for (const job of [
+    "core-wasm",
+    "core",
+    "core-bindings",
+    "windows",
+    "native",
+    "models",
+  ]) {
     const path = ci.jobs[job]?.uses;
     expect(path).toBeDefined();
     const platform = Bun.YAML.parse(
