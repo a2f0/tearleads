@@ -12,7 +12,7 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin_group_commit_fixtures::{
-    ADMINS, Authoring, BOB, CAROL, ORG, Organization, SIGNED_AT, TEAM, no_caller_keys, targets_of,
+    ADMINS, Authoring, BOB, CAROL, ORG, Organization, SIGNED_AT, TEAM, no_caller_keys,
 };
 use crate::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
@@ -269,11 +269,10 @@ fn a_signer_of_a_group_is_asked_for_again_with_the_folder() {
         let commit = org.author(step, group, &change).unwrap();
         org.apply(&commit);
     }
-    let targets = targets_of(&[&org.alice, &org.bob, &org.carol]);
     let commit = org.author_as("remove", TEAM, &remove(CAROL), |org| Authoring {
         signer: &org.bob,
-        targets,
         caller_keys: no_caller_keys(),
+        ..org.alice_authors()
     });
     org.apply(&commit.unwrap());
     let (policy, served) = (team_of(&mut org), policies_served(&mut org));
@@ -331,19 +330,18 @@ fn a_pinned_signer_whose_device_chain_fails_is_left_out() {
 
         let step = FetchVerifiedProjectionStep::container_batch(OTHER, vec![FOLDER.into()]);
         let err = here.read_while(step, None, answer).unwrap_err();
-        assert!(match err {
-            SyncError::Repo(RepoError::RollbackDetected { .. }) => is_rollback,
-            SyncError::Keying(refusal) => {
-                !is_rollback
-                    && refusal.kind
-                        == KeyingRefusalKind::Verification(KeyingVerificationCode::Equivocation)
-            }
-            other => panic!("unexpected refusal: {other:?}"),
-        });
-        if !is_rollback {
-            let codes = Vec::from_iter(here.incidents().into_iter().map(|it| it.0));
-            assert_eq!(codes, ["equivocation"]);
-        }
+        let code = if is_rollback {
+            KeyingVerificationCode::Rollback
+        } else {
+            KeyingVerificationCode::Equivocation
+        };
+        assert!(
+            matches!(&err, SyncError::Keying(refusal)
+                if refusal.kind == KeyingRefusalKind::Verification(code)),
+            "{err:?}"
+        );
+        let codes = Vec::from_iter(here.incidents().into_iter().map(|it| it.0));
+        assert_eq!(codes, [code.as_str()]);
     }
 
     let mut ctr = ProjectionTarget::ContainerBatch {

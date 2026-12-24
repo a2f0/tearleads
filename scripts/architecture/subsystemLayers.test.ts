@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
+import { withTypeScript } from "../lib/typescriptApi";
 import { clientSdkLayers } from "./clientSdkLayers";
 import { clientSdkSubsystems } from "./clientSdkSubsystems";
-import { runtimeModuleSpecifiers } from "./subsystemImports";
+import {
+  allModuleSpecifiers,
+  runtimeModuleSpecifiers,
+} from "./subsystemImports";
 import { findLayerViolations } from "./subsystemLayers";
 import type { Subsystem } from "./subsystemTypes";
 
@@ -93,7 +97,7 @@ test("the layers name every subsystem exactly once", () => {
   ]);
 });
 
-test("the runtime import reader skips type-only forms", () => {
+test("the runtime import reader skips type-only forms", async () => {
   const source = [
     'import type { A } from "./typeOnly";',
     'import { type B, type C } from "./allTypeNamed";',
@@ -109,7 +113,9 @@ test("the runtime import reader skips type-only forms", () => {
     'const l = await import("./dynamic");',
   ].join("\n");
 
-  expect(runtimeModuleSpecifiers(source)).toEqual([
+  expect(
+    await withTypeScript((api) => runtimeModuleSpecifiers(api, source)),
+  ).toEqual([
     "./mixed",
     "./default",
     "./namespace",
@@ -129,4 +135,29 @@ test("the client SDK layers name every client SDK subsystem exactly once", () =>
       registry: clientSdkSubsystems,
     }),
   ).toEqual([]);
+});
+
+test("all specifiers include type-only, required, and augmented modules", async () => {
+  const source = [
+    'import type { A } from "./typeOnly";',
+    'export * from "./reexported";',
+    'import legacy = require("./importRequire");',
+    'const common = require("./required");',
+    "type B = import(`./importType`).B;",
+    'void import("./dynamic");',
+    'declare module "./augmented" {}',
+  ].join("\n");
+  expect(
+    await withTypeScript((api) =>
+      allModuleSpecifiers(api, source, "fixture.ts"),
+    ),
+  ).toEqual([
+    "./typeOnly",
+    "./reexported",
+    "./importRequire",
+    "./required",
+    "./importType",
+    "./dynamic",
+    "./augmented",
+  ]);
 });

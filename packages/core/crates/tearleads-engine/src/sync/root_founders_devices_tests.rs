@@ -8,9 +8,19 @@ use crate::sync::organization_admins_folder_fixtures::founded_with;
 use super::*;
 
 /// Carol made every folder with her root key, and signed the policy of [`ORG_ID`] with a
-/// device. This device has seen other devices of hers than the server shows.
+/// device. This device has seen other devices of hers than the server shows, which may say
+/// that she has none.
 #[test]
 fn a_second_history_refuses_only_the_folders_of_the_organization_that_it_signed() {
+    for (is_withheld, code) in [
+        (false, KeyingVerificationCode::Equivocation),
+        (true, KeyingVerificationCode::Rollback),
+    ] {
+        refuses_only_what_carols_device_signed(is_withheld, code);
+    }
+}
+
+fn refuses_only_what_carols_device_signed(is_withheld: bool, code: KeyingVerificationCode) {
     let mut device = Device::new("founder-devices");
     let carol = &device.people[1];
     let mut rng = TestRng(92);
@@ -29,6 +39,9 @@ fn a_second_history_refuses_only_the_folders_of_the_organization_that_it_signed(
 
     let _ = upsert_trusted_user_identity_pin(&mut device.db, &pin).unwrap();
     has_seen_other_devices(&mut device.db, CAROL);
+    if is_withheld {
+        let _ = device.server.device_states.remove(CAROL).unwrap();
+    }
 
     device
         .read(&[&own, &work, &club], Policies::Served)
@@ -37,10 +50,13 @@ fn a_second_history_refuses_only_the_folders_of_the_organization_that_it_signed(
     assert!(!device.knows(ORG_ID, WORK));
 
     let read = device.read(&[&work, &club], Policies::Served);
-    assert_refused("devices", read, KeyingVerificationCode::Equivocation);
+    assert_refused("devices", read, code);
     assert!(!device.knows(ORG_ID, WORK));
     let incidents = list_security_incidents(&mut device.db, 10).unwrap();
-    let mut codes: Vec<String> = incidents.into_iter().map(|it| it.code).collect();
-    codes.dedup();
-    assert_eq!(codes, ["equivocation"]);
+    let mut seen: Vec<_> = incidents
+        .into_iter()
+        .map(|it| (it.code, it.object_id))
+        .collect();
+    seen.dedup();
+    assert_eq!(seen, [(code.as_str().to_owned(), Some(CAROL.to_owned()))]);
 }

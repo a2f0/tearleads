@@ -1,4 +1,11 @@
-import * as ts from "typescript";
+import * as ts from "typescript/ast";
+import {
+  type Checker,
+  type Symbol as CheckerSymbol,
+  type Program,
+  SymbolFlags,
+  TypeFlags,
+} from "typescript/async";
 
 // Schema modules declare tables or gather them into table lists; they are the
 // SQLite Runtime's catalog, not users of another subsystem's data.
@@ -7,8 +14,8 @@ const schemaDirectoryPattern = /\/sqlite\/schema\//;
 function isExported(statement: ts.Statement): boolean {
   return (
     ts.canHaveModifiers(statement) &&
-    (ts
-      .getModifiers(statement)
+    (statement
+      .getModifiers()
       ?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ??
       false)
   );
@@ -53,7 +60,7 @@ function unwrap(expression: ts.Expression): ts.Expression {
     ts.isAsExpression(expression) ||
     ts.isSatisfiesExpression(expression) ||
     ts.isNonNullExpression(expression) ||
-    ts.isTypeAssertionExpression(expression)
+    ts.isTypeAssertion(expression)
   ) {
     return unwrap(expression.expression);
   }
@@ -62,11 +69,12 @@ function unwrap(expression: ts.Expression): ts.Expression {
 
 /** The literal key a property or binding name names, if any. */
 export function literalKey(
-  node: ts.PropertyName | ts.BindingName,
+  node: ts.PropertyName | ts.BindingName | undefined,
 ): string | undefined {
+  if (node === undefined) return undefined;
   if (
     ts.isIdentifier(node) ||
-    ts.isStringLiteralLike(node) ||
+    ts.isStringLiteralLikeNode(node) ||
     ts.isNumericLiteral(node)
   ) {
     return node.text;
@@ -78,7 +86,8 @@ export function literalKey(
 
 /** The literal key an element access or computed name indexes by, if any. */
 export function elementKey(expression: ts.Expression): string | undefined {
-  return ts.isStringLiteralLike(expression) || ts.isNumericLiteral(expression)
+  return ts.isStringLiteralLikeNode(expression) ||
+    ts.isNumericLiteral(expression)
     ? expression.text
     : undefined;
 }
@@ -96,48 +105,49 @@ export interface TableCatalog {
  * Resolves symbols to the `sqliteTable` declarations they stand for, with the
  * type checker: imports, re-exports, aliases, scopes, and cycles resolve the
  * way the compiler resolves them. Every step resolves a symbol at most once,
- * so a chain of any length resolves and a cycle resolves to nothing.
+ * so a chain of any length resolves and a cycle resolves to nothing. Await one
+ * call before the next: a symbol still being resolved reads as a cycle.
  */
 export class TableResolver {
-  private readonly memo = new Map<ts.Symbol, string | null>();
-  private readonly relationalMemo = new Map<ts.Symbol, boolean>();
+  private readonly memo = new Map<CheckerSymbol, string | null>();
+  private readonly relationalMemo = new Map<CheckerSymbol, boolean>();
 
   constructor(
-    private readonly checker: ts.TypeChecker,
-    private readonly tableBySymbol: ReadonlyMap<ts.Symbol, string>,
+    private readonly checker: Checker,
+    private readonly tableBySymbol: ReadonlyMap<CheckerSymbol, string>,
   ) {}
 
   /** The table a symbol stands for, through aliases and properties. */
-  symbol(symbol: ts.Symbol | undefined): string | undefined {
+  async symbol(symbol: CheckerSymbol | undefined): Promise<string | undefined> {
     if (symbol === undefined) return undefined;
-    const target = this.target(symbol);
+    const target = await this.target(symbol);
     const table = this.tableBySymbol.get(target);
     if (table !== undefined) return table;
     if (this.memo.has(target)) return this.memo.get(target) ?? undefined;
     this.memo.set(target, null);
-    const resolved = this.declaration(
-      target.valueDeclaration ?? target.declarations?.[0],
-    );
+    const handle = target.valueDeclaration ?? target.declarations[0];
+    const resolved = await this.declaration(await handle?.resolve());
     this.memo.set(target, resolved ?? null);
     return resolved;
   }
 
   /** The table a property of an expression's or pattern's type holds. */
-  property(
+  async property(
     owner: ts.Expression | ts.BindingPattern,
     key: string,
-  ): string | undefined {
-    return this.symbol(this.checker.getTypeAtLocation(owner).getProperty(key));
+  ): Promise<string | undefined> {
+    const type = await this.checker.getTypeAtLocation(owner);
+    return this.symbol(await type.getProperty(key));
   }
 
   /** The table an expression evaluates to, through aliases and properties. */
-  expression(expression: ts.Expression): string | undefined {
+  async expression(expression: ts.Expression): Promise<string | undefined> {
     const node = unwrap(expression);
     if (ts.isIdentifier(node)) {
-      return this.symbol(this.checker.getSymbolAtLocation(node));
+      return this.symbol(await this.checker.getSymbolAtLocation(node));
     }
     if (ts.isPropertyAccessExpression(node)) {
-      return this.symbol(this.checker.getSymbolAtLocation(node.name));
+      return this.symbol(await this.checker.getSymbolAtLocation(node.name));
     }
     if (!ts.isElementAccessExpression(node)) return undefined;
     const key = elementKey(node.argumentExpression);
@@ -145,32 +155,34 @@ export class TableResolver {
   }
 
   /** The table a qualified name in a type, `schema.documents`, names. */
-  qualifiedName(name: ts.QualifiedName): string | undefined {
-    return this.symbol(this.checker.getSymbolAtLocation(name.right));
+  async qualifiedName(name: ts.QualifiedName): Promise<string | undefined> {
+    return this.symbol(await this.checker.getSymbolAtLocation(name.right));
   }
 
   /** Whether an expression is Drizzle's relational `db.query`, through aliases. */
-  isRelational(expression: ts.Expression): boolean {
+  async isRelational(expression: ts.Expression): Promise<boolean> {
     const node = unwrap(expression);
     if (ts.isPropertyAccessExpression(node)) return node.name.text === "query";
     if (ts.isElementAccessExpression(node)) {
       return elementKey(node.argumentExpression) === "query";
     }
     const symbol = ts.isIdentifier(node)
-      ? this.checker.getSymbolAtLocation(node)
+      ? await this.checker.getSymbolAtLocation(node)
       : undefined;
     if (symbol === undefined) return false;
-    const target = this.target(symbol);
+    const target = await this.target(symbol);
     const known = this.relationalMemo.get(target);
     if (known !== undefined) return known;
     this.relationalMemo.set(target, false);
-    const relational = this.isRelationalDeclaration(target.valueDeclaration);
+    const relational = await this.isRelationalDeclaration(
+      await target.valueDeclaration?.resolve(),
+    );
     this.relationalMemo.set(target, relational);
     return relational;
   }
 
   /** Whether a pattern destructures Drizzle's relational `db.query`. */
-  isRelationalPattern(pattern: ts.BindingPattern): boolean {
+  async isRelationalPattern(pattern: ts.BindingPattern): Promise<boolean> {
     const holder = pattern.parent;
     if (ts.isBindingElement(holder)) {
       return (
@@ -179,76 +191,81 @@ export class TableResolver {
       );
     }
     return (
-      holder.initializer !== undefined && this.isRelational(holder.initializer)
+      (ts.isVariableDeclaration(holder) || ts.isParameterDeclaration(holder)) &&
+      holder.initializer !== undefined &&
+      (await this.isRelational(holder.initializer))
     );
   }
 
   /** Whether an expression's type is `any` or `unknown`, so any key may exist. */
-  isUntyped(expression: ts.Expression): boolean {
-    return (
-      (this.checker.getTypeAtLocation(expression).flags &
-        (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !==
-      0
-    );
+  async isUntyped(expression: ts.Expression): Promise<boolean> {
+    const type = await this.checker.getTypeAtLocation(expression);
+    return (type.flags & (TypeFlags.Any | TypeFlags.Unknown)) !== 0;
   }
 
   /** The property names of an expression's or pattern's type. */
-  propertyNames(expression: ts.Expression | ts.BindingPattern): string[] {
-    return this.checker
-      .getTypeAtLocation(expression)
-      .getProperties()
-      .map((property) => property.name);
+  async propertyNames(
+    expression: ts.Expression | ts.BindingPattern,
+  ): Promise<string[]> {
+    const type = await this.checker.getTypeAtLocation(expression);
+    return (await type.getProperties()).map((property) => property.name);
   }
 
   /** Every table an expression's type exposes as a property. */
-  typeTables(expression: ts.Expression | ts.BindingPattern): string[] {
-    return [
-      ...new Set(
-        this.checker
-          .getTypeAtLocation(expression)
-          .getProperties()
-          .flatMap((property) => {
-            const table = this.symbol(property);
-            return table === undefined ? [] : [table];
-          }),
-      ),
-    ];
+  async typeTables(
+    expression: ts.Expression | ts.BindingPattern,
+  ): Promise<string[]> {
+    const type = await this.checker.getTypeAtLocation(expression);
+    const tables = new Set<string>();
+    for (const property of await type.getProperties()) {
+      const table = await this.symbol(property);
+      if (table !== undefined) tables.add(table);
+    }
+    return [...tables];
   }
 
-  private target(symbol: ts.Symbol): ts.Symbol {
-    return symbol.flags & ts.SymbolFlags.Alias
+  private async target(symbol: CheckerSymbol): Promise<CheckerSymbol> {
+    return symbol.flags & SymbolFlags.Alias
       ? this.checker.getAliasedSymbol(symbol)
       : symbol;
   }
 
-  private isRelationalDeclaration(
+  private async isRelationalDeclaration(
     declaration: ts.Declaration | undefined,
-  ): boolean {
+  ): Promise<boolean> {
     if (declaration !== undefined && ts.isBindingElement(declaration)) {
-      return declaration.dotDotDotToken
-        ? this.isRelationalPattern(declaration.parent)
-        : literalKey(declaration.propertyName ?? declaration.name) === "query";
+      if (!declaration.dotDotDotToken) {
+        return (
+          literalKey(declaration.propertyName ?? declaration.name) === "query"
+        );
+      }
+      return (
+        ts.isBindingPattern(declaration.parent) &&
+        this.isRelationalPattern(declaration.parent)
+      );
     }
     return (
       declaration !== undefined &&
-      (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) &&
+      (ts.isVariableDeclaration(declaration) ||
+        ts.isParameterDeclaration(declaration)) &&
       declaration.initializer !== undefined &&
-      this.isRelational(declaration.initializer)
+      (await this.isRelational(declaration.initializer))
     );
   }
 
-  private declaration(
+  private async declaration(
     declaration: ts.Declaration | undefined,
-  ): string | undefined {
+  ): Promise<string | undefined> {
     if (declaration === undefined) return undefined;
     if (ts.isShorthandPropertyAssignment(declaration)) {
       return this.symbol(
-        this.checker.getShorthandAssignmentValueSymbol(declaration),
+        await this.checker.getShorthandAssignmentValueSymbol(declaration),
       );
     }
     if (
       ts.isPropertyAssignment(declaration) ||
-      ((ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) &&
+      ((ts.isVariableDeclaration(declaration) ||
+        ts.isParameterDeclaration(declaration)) &&
         ts.isIdentifier(declaration.name))
     ) {
       return declaration.initializer === undefined
@@ -259,26 +276,26 @@ export class TableResolver {
       return undefined;
     }
     const key = literalKey(declaration.propertyName ?? declaration.name);
-    return key === undefined
+    return key === undefined || !ts.isBindingPattern(declaration.parent)
       ? undefined
       : this.property(declaration.parent, key);
   }
 }
 
-function readTableSymbols(
-  checker: ts.TypeChecker,
+async function readTableSymbols(
+  checker: Checker,
   sources: readonly (readonly [string, ts.SourceFile])[],
-): {
+): Promise<{
   declaringFiles: Set<string>;
-  tableBySymbol: Map<ts.Symbol, string>;
+  tableBySymbol: Map<CheckerSymbol, string>;
   tablesBySqlName: Map<string, string>;
-} {
-  const tableBySymbol = new Map<ts.Symbol, string>();
+}> {
+  const tableBySymbol = new Map<CheckerSymbol, string>();
   const tablesBySqlName = new Map<string, string>();
   const declaringFiles = new Set<string>();
   for (const [filePath, source] of sources) {
     for (const { name, sqlName } of declaredTables(source)) {
-      const symbol = checker.getSymbolAtLocation(name);
+      const symbol = await checker.getSymbolAtLocation(name);
       if (symbol !== undefined) tableBySymbol.set(symbol, name.text);
       if (sqlName !== undefined) tablesBySqlName.set(sqlName, name.text);
       declaringFiles.add(filePath);
@@ -310,7 +327,7 @@ function schemaValues(
   const values: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isExpression(node) && isDrizzleSchemaOption(node)) values.push(node);
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   for (const [filePath, source] of sources) {
     visit(source);
@@ -345,12 +362,12 @@ function exportedObjectLiteralNames(source: ts.SourceFile): ts.Node[] {
  * as a schema module namespace keys it, and every key of a schema value. Two
  * schemas may serve different tables under one key, so a key reads them all.
  */
-function readQueryKeys(
-  checker: ts.TypeChecker,
+async function readQueryKeys(
+  checker: Checker,
   schemaNodes: readonly ts.Node[],
   resolver: TableResolver,
   tableNames: Iterable<string>,
-): Map<string, Set<string>> {
+): Promise<Map<string, Set<string>>> {
   const tablesByQueryKey = new Map<string, Set<string>>();
   const serve = (key: string, table: string) =>
     tablesByQueryKey.set(
@@ -359,27 +376,22 @@ function readQueryKeys(
     );
   for (const table of tableNames) serve(table, table);
   for (const node of schemaNodes) {
-    for (const property of checker.getTypeAtLocation(node).getProperties()) {
-      const table = resolver.symbol(property);
+    const type = await checker.getTypeAtLocation(node);
+    for (const property of await type.getProperties()) {
+      const table = await resolver.symbol(property);
       if (table !== undefined) serve(property.name, table);
     }
   }
   return tablesByQueryKey;
 }
 
-export function readTableCatalog(
-  program: ts.Program,
-  files: readonly string[],
-): TableCatalog {
-  const checker = program.getTypeChecker();
-  const sources = files.flatMap((filePath) => {
-    const source = program.getSourceFile(filePath);
-    return source === undefined ? [] : [[filePath, source] as const];
-  });
-  const { declaringFiles, tableBySymbol, tablesBySqlName } = readTableSymbols(
-    checker,
-    sources,
-  );
+export async function readTableCatalog(
+  program: Program,
+  sources: readonly (readonly [string, ts.SourceFile])[],
+): Promise<TableCatalog> {
+  const { checker } = program.getProject();
+  const { declaringFiles, tableBySymbol, tablesBySqlName } =
+    await readTableSymbols(checker, sources);
   const isSchemaModule = (filePath: string) =>
     declaringFiles.has(filePath) || schemaDirectoryPattern.test(filePath);
   const resolver = new TableResolver(checker, tableBySymbol);
@@ -387,7 +399,7 @@ export function readTableCatalog(
     declaredTables: [...new Set(tableBySymbol.values())],
     isSchemaModule,
     resolver,
-    tablesByQueryKey: readQueryKeys(
+    tablesByQueryKey: await readQueryKeys(
       checker,
       schemaValues(sources, isSchemaModule),
       resolver,

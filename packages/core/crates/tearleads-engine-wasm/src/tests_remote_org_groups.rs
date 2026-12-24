@@ -10,18 +10,17 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::admin::policy_mutations::{
-    InitialGroupPolicyInput, InitialOrgPolicyInput, PrincipalGrantEntry, PrincipalSigner,
-    build_initial_group_policy, build_initial_organization_policy, compute_authored_policy_head,
+    InitialGroupPolicyInput, InitialOrgPolicyInput, MemberEncryptionTarget, PrincipalGrantEntry,
+    PrincipalProjectionEntry, PrincipalSigner, build_initial_group_policy,
+    build_initial_organization_policy, compute_authored_policy_head,
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
-use tearleads_engine::sync::mutations::{ContainerMutationAuthor, UserEncryptionTarget};
 use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     decode_container_writer_projections_batch,
 };
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use zeroize::Zeroizing;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
@@ -30,6 +29,7 @@ use crate::tests_child_projection_fixtures::{build_container_fixture_impl, proje
 use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_mutations_fixtures::build_share_ack;
+use crate::tests_remote_org_identities::live_actor;
 use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
 
 #[path = "tests_remote_org_group_checkpoints.rs"]
@@ -53,6 +53,8 @@ const BOB_ID: &str = "44444444-4444-4444-8444-444444444444";
 const CONTAINER_ID: &str = "55555555-5555-4555-8555-555555555555";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 
+type GroupMember = (PrincipalProjectionEntry, MemberEncryptionTarget);
+
 pub(crate) struct GroupFixture {
     pub(crate) members: SignedPrincipalPolicyOutput,
     pub(crate) alice: TestKeys,
@@ -62,6 +64,11 @@ pub(crate) struct GroupFixture {
 }
 
 pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
+    fixture_with(host, None)
+}
+
+/// `colleague` is in Members beside Alice.
+fn fixture_with(host: &NativeCallbackHost, colleague: Option<&GroupMember>) -> GroupFixture {
     let alice = gen_keys(0x81);
     let bob = gen_keys(0x91);
     let mut rng = HostRng::new(host);
@@ -77,14 +84,17 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     };
     let (alice_proj, alice_tgt) = alice.group_member(USER_ID, "admin");
     let make_grp = |rng: &mut HostRng<'_, NativeCallbackHost>, gid: &str, grants: &[_]| {
+        let colleague = colleague.filter(|_| gid == MEMBER_GRP).cloned();
+        let people = std::iter::once((alice_proj.clone(), alice_tgt.clone())).chain(colleague);
+        let (entries, targets): (Vec<_>, Vec<_>) = people.unzip();
         build_initial_group_policy(
             rng,
             &signer,
             &InitialGroupPolicyInput {
                 group_id: gid,
                 payload_ciphertext: "ct-sys",
-                initial_projection: std::slice::from_ref(&alice_proj),
-                initial_member_targets: std::slice::from_ref(&alice_tgt),
+                initial_projection: &entries,
+                initial_member_targets: &targets,
                 initial_grants: grants,
                 external_authority: None,
                 signed_at: NOW_ISO,
@@ -182,28 +192,6 @@ fn target_json(user_id: &str, keys: &TestKeys) -> Value {
     })
 }
 
-/// `keys`, signing as Alice for `organization_id` and reading with Alice's key.
-fn live_actor(keys: &TestKeys, organization_id: &str) -> LiveActor {
-    LiveActor {
-        author: ContainerMutationAuthor {
-            organization_id: organization_id.to_owned(),
-            signer_user_id: USER_ID.to_owned(),
-            signer_device_id: format!("signing-key:{}", keys.signing_fp),
-            signer_public_key: keys.verify_key.clone(),
-            signer_secret_key: Zeroizing::new(keys.sign_key.clone()),
-        },
-        target: UserEncryptionTarget {
-            user_id: USER_ID.to_owned(),
-            user_device_state_hash: keys.device_hash.clone(),
-            user_key_epoch: 1,
-            key_fingerprint: hex_lower(&sha256_bytes(&keys.encap_key)),
-            public_key: keys.encap_key.clone(),
-        },
-        kem_sk: Zeroizing::new(keys.decap_key.clone()),
-        signer_fp: keys.signing_fp.clone(),
-    }
-}
-
 fn metadata_slot(organization_id: &str) -> String {
     derive_organization_metadata_container_system_slot(organization_id).unwrap()
 }
@@ -246,6 +234,10 @@ impl Groups {
     fn new() -> Self {
         let (host, state) = setup_sync(true);
         let fx = build_fixture(&host);
+        Self::with(host, state, fx)
+    }
+
+    fn with(host: NativeCallbackHost, state: WasmEngineState, fx: GroupFixture) -> Self {
         for policy in [&fx.admins, &fx.members.request_json, &fx.directory] {
             cache_policy(&host, policy);
         }

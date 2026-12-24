@@ -16,8 +16,9 @@ fixture](audits/test-optimization.md#balance-shards-by-measured-time) runs
 
 [CI's](ci-merge-gate.md) `Lint` job runs `check:fast`, the check list in
 [`scripts/checks/fastChecks.sh`](../../scripts/checks/fastChecks.sh); add checks
-there. The two TLC model passes run in CI's `Protocol models (...)` jobs
-instead, and `Lint` skips them.
+there. `Lint` skips two parts of it, which run in jobs of their own: the two TLC
+model passes in `Protocol models (...)`, and the soft-reset fixtures in `Build
+and test`.
 
 The pre-push hook is agent-tool's push gate. The tracked
 [`pre-push`](../../scripts/git/hooks/pre-push) is the exact output of
@@ -47,8 +48,9 @@ dependency-cruiser and type-checks the subsystem table uses, which took about
 subsystem coverage) depend on files a push leaves unchanged, and a cache keyed
 on its inputs would miss on almost every push, since each one carries new
 source or manifests. CI's required `Lint` job runs it through `check:fast`; run
-it yourself after import changes. Every check the gate runs also runs in
-`check:fast`, which
+it yourself after import changes, with
+[Node on `PATH`](verification.md#typescript-compiler). Every check the gate runs
+also runs in `check:fast`, which
 [`pushGate.test.ts`](../../scripts/checks/staticAnalysis/pushGate.test.ts)
 asserts. Each push leaves a report with per-step durations in
 `bun run agent-tool runs list`, and the gate warns when it takes longer than

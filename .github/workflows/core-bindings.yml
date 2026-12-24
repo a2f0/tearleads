@@ -7,10 +7,6 @@ name: Core bindings and live API
 on:
   workflow_call:
     inputs:
-      force:
-        description: Execute checks without reading Turbo cache entries
-        type: boolean
-        default: false
       core_wasm_artifact:
         description: Optional prebuilt @tearleads/core WASM artifact uploaded by caller CI
         type: string
@@ -29,7 +25,7 @@ jobs:
     if: inputs.core_wasm_artifact == ''
     uses: ./.github/workflows/core-wasm.yml
     with:
-      force: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
+      force: ${{ github.event_name == 'workflow_dispatch' }}
 
   test:
     name: Test core bindings and live API

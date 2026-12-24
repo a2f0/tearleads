@@ -59,6 +59,7 @@ fn author(
             user_targets: &targets.into_iter().collect(),
             caller_keys: &unwrap_keys(&team.alice),
             signed_at: NOW_ISO,
+            without_grant: &tearleads_core::canonical::StringSet::new(),
         },
     )
 }

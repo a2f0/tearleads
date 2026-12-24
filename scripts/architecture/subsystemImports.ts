@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join, normalize } from "node:path";
-import * as ts from "typescript";
-import { listProductionSourceFiles } from "./checkFactories";
+import * as ts from "typescript/ast";
+import { parseSourceFile, type TypeScriptApi } from "../lib/typescriptApi";
+import {
+  listProductionSourceFiles,
+  moduleSpecifierFromNode,
+} from "./checkFactories";
 import { registeredSubsystemSourcePaths } from "./subsystems";
 import type { Subsystem } from "./subsystemTypes";
 
@@ -62,11 +66,48 @@ export async function listSubsystemFiles(
   });
 }
 
+function isModuleFile(node: ts.Node): boolean {
+  return ts.isSourceFile(node) && node.externalModuleIndicator !== undefined;
+}
+
+/**
+ * The specifier `require("…")`, `import x = require("…")`, or a
+ * `declare module "…"` augmentation names, if any.
+ */
+function otherSpecifierOf(node: ts.Node): string | undefined {
+  const argument =
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === "require"
+      ? node.arguments[0]
+      : ts.isExternalModuleReference(node)
+        ? node.expression
+        : ts.isModuleDeclaration(node) && isModuleFile(node.parent)
+          ? node.name
+          : undefined;
+  return argument !== undefined && ts.isStringLiteralLikeNode(argument)
+    ? argument.text
+    : undefined;
+}
+
 /** Every module specifier in `source`, type-only imports included. */
-export function allModuleSpecifiers(source: string): string[] {
-  return ts
-    .preProcessFile(source, true, true)
-    .importedFiles.map(({ fileName }) => fileName);
+export async function allModuleSpecifiers(
+  api: TypeScriptApi,
+  source: string,
+  fileName: string,
+): Promise<string[]> {
+  const sourceFile = await parseSourceFile(api, fileName, source);
+  const specifiers: string[] = [];
+  const visit = (node: ts.Node): void => {
+    const specifier =
+      moduleSpecifierFromNode(node)?.text ?? otherSpecifierOf(node);
+    if (specifier !== undefined) {
+      specifiers.push(specifier);
+    }
+    node.forEachChild(visit);
+  };
+  visit(sourceFile);
+  return specifiers;
 }
 
 function isTypeOnlyImport(node: ts.ImportDeclaration): boolean {
@@ -74,7 +115,7 @@ function isTypeOnlyImport(node: ts.ImportDeclaration): boolean {
   if (clause === undefined) {
     return false;
   }
-  if (clause.isTypeOnly) {
+  if (clause.phaseModifier === ts.SyntaxKind.TypeKeyword) {
     return true;
   }
   const bindings = clause.namedBindings;
@@ -114,7 +155,7 @@ function runtimeSpecifierOf(node: ts.Node): string | undefined {
     node.expression.kind === ts.SyntaxKind.ImportKeyword
   ) {
     const [argument] = node.arguments;
-    return argument !== undefined && ts.isStringLiteralLike(argument)
+    return argument !== undefined && ts.isStringLiteralLikeNode(argument)
       ? argument.text
       : undefined;
   }
@@ -126,33 +167,35 @@ function runtimeSpecifierOf(node: ts.Node): string | undefined {
  * imports and `export … from`. `import type`, imports whose named bindings
  * are all `type`, `export type … from`, and `import("…")` types are skipped.
  */
-export function runtimeModuleSpecifiers(
+export async function runtimeModuleSpecifiers(
+  api: TypeScriptApi,
   source: string,
   fileName = "source.ts",
-): string[] {
-  const sourceFile = ts.createSourceFile(
-    fileName,
-    source,
-    ts.ScriptTarget.Latest,
-    false,
-    fileName.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
+): Promise<string[]> {
+  const sourceFile = await parseSourceFile(api, fileName, source);
   const specifiers: string[] = [];
   const visit = (node: ts.Node): void => {
     const specifier = runtimeSpecifierOf(node);
     if (specifier !== undefined) {
       specifiers.push(specifier);
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(sourceFile);
   return specifiers;
 }
 
+type ModuleSpecifierReader = (
+  api: TypeScriptApi,
+  source: string,
+  fileName: string,
+) => Promise<readonly string[]>;
+
 /** Relative imports between production files, read with `specifiersOf`. */
 export async function readImports(
+  api: TypeScriptApi,
   files: readonly string[],
-  specifiersOf: (source: string, fileName: string) => readonly string[],
+  specifiersOf: ModuleSpecifierReader,
 ): Promise<SubsystemImport[]> {
   const knownFiles = new Set(files);
   const importers = files.filter(
@@ -161,7 +204,8 @@ export async function readImports(
   const perFile = await Promise.all(
     importers.map(async (from) => {
       const source = await readFile(from, "utf8");
-      return specifiersOf(source, from).flatMap((specifier) => {
+      const specifiers = await specifiersOf(api, source, from);
+      return specifiers.flatMap((specifier) => {
         const to = resolveRelativeImport(from, specifier, knownFiles);
         return to === undefined || testSupportFilePattern.test(to)
           ? []

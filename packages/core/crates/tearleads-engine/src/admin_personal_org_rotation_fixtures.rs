@@ -153,10 +153,10 @@ impl HttpPort for StatefulPersonalOrgHttp {
             if !self.container.is_null() {
                 return Ok(encode_container_query_response(&[&self.container]));
             }
-            if !self.deletion.is_null() {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if self.deletion["containerId"] == body["containerIds"][0] {
                 return Ok(encode_deletions(&[&self.deletion]));
             }
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
             let failure = json!({
                 "status": 404, "code": "container_not_found", "error": "deleted",
             });

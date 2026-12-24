@@ -109,9 +109,16 @@ jobs:
           install_args: bun java shellcheck github:oasdiff/oasdiff github:tlaplus/tlaplus
           cache: true
 
+      # lint:architecture parses the dependency graph in Node.
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
       # turbo.json hashes CI_TOOLCHAIN; Turbo does not hash the runtime itself.
       - name: Key the Turbo cache to this runtime
-        run: echo "CI_TOOLCHAIN=bun-$(bun --version)-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
+        run: echo "CI_TOOLCHAIN=bun-$(bun --version)-node-$(node --version)-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
 
       - name: Serve the Turbo remote cache from the Actions cache
         uses: rharkor/caching-for-turbo@760158c05c47e7a764f78e9a22ca3b5a6ed8c52e # v2.5.2
@@ -147,10 +154,12 @@ jobs:
           printf 'HEAD %s refs/heads/%s %040d\n' "$GITHUB_SHA" "$BRANCH_NAME" 0 |
             bun run agent-tool branch check --pre-push
 
-      # The two pure TLC passes run in the `models` job instead.
+      # The two pure TLC passes run in the `models` job instead, and the
+      # soft-reset fixtures in `build`.
       - name: Run lint checks
         env:
           CI_DEFER_PROTOCOL_MODELS: "1"
+          CI_DEFER_SOFT_RESET_TESTS: "1"
           OPENAPI_BASE_REF: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
         run: bun run check:fast
 
@@ -227,6 +236,9 @@ jobs:
 
       - name: Build web application
         run: bun run --cwd packages/app-web build
+
+      - name: Test the soft reset
+        run: bun run test:soft-reset
 
   # One runner per long suite: sharing two Turbo slots serialized them into a
   # 40-55 minute job. The API, app, and bob-and-alice suites split further into
@@ -481,5 +493,4 @@ jobs:
     if: needs.changes.outputs.bindings == 'true'
     uses: ./.github/workflows/core-bindings.yml
     with:
-      force: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
       core_wasm_artifact: tearleads-core-wasm

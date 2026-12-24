@@ -25,7 +25,6 @@ use super::step_http::{
     require_incoming_response,
 };
 use super::step_projection_checkpoints::record_keying_security_incident;
-use super::verified_read::is_rollback_refusal;
 use super::vouched_users::{check_named_devices, of_devices};
 use super::{SyncError, validate_path_segment};
 
@@ -231,13 +230,11 @@ impl PeerChainWarmupStep {
     ) -> Result<Option<HttpRequest>, SyncError> {
         let named = self.named_states.get(&state.user_id);
         let read = state.chain.step_with_deps(deps, incoming);
-        match read.map_err(|err| {
-            // Another operation may have read them further meanwhile.
-            if named.is_some() && !is_rollback_refusal(&err) {
-                record_refusal(deps, &state.user_id, err)
-            } else {
-                err
-            }
+        match read.map_err(|err| match named {
+            // An answer that is only older is no refusal: another operation may have read on.
+            Some(_) => record_refusal(deps, &state.user_id, err),
+            // Whoever reads what they have signed records it.
+            None => of_devices(&state.user_id, err),
         })? {
             ChainSyncProgress::NeedHttp(req) => {
                 self.phase = PeerWarmupPhase::SyncDeviceChain(state);

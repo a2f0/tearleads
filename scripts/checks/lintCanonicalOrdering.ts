@@ -1,10 +1,14 @@
 import { checkArguments } from "../lib/checkRoot";
+import { withTypeScript } from "../lib/typescriptApi";
 import {
   canonicalOrderingRoots,
   scanCanonicalOrdering,
 } from "./canonicalOrdering";
 
-const violations = scanCanonicalOrdering(checkArguments().root);
+const { root } = checkArguments();
+const violations = await withTypeScript((api) =>
+  scanCanonicalOrdering(api, root),
+);
 
 if (violations.length > 0) {
   console.error(

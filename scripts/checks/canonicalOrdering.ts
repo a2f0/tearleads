@@ -1,6 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import * as ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSourceFile, type TypeScriptApi } from "../lib/typescriptApi";
 
 /**
  * Hash-adjacent source roots. Everything sorted under these paths feeds a
@@ -64,16 +66,12 @@ function isIntlCollator(node: ts.Node): node is ts.PropertyAccessExpression {
   );
 }
 
-export function collectCanonicalOrderingViolations(
+export async function collectCanonicalOrderingViolations(
+  api: TypeScriptApi,
   filePath: string,
   sourceText: string,
-): CanonicalOrderingViolation[] {
-  const sourceFile = ts.createSourceFile(
-    filePath,
-    sourceText,
-    ts.ScriptTarget.Latest,
-    true,
-  );
+): Promise<CanonicalOrderingViolation[]> {
+  const sourceFile = await parseSourceFile(api, filePath, sourceText);
   const violations: CanonicalOrderingViolation[] = [];
   const visit = (node: ts.Node): void => {
     if (isLocaleCompareWithoutLocale(node) || isIntlCollator(node)) {
@@ -87,22 +85,28 @@ export function collectCanonicalOrderingViolations(
         text: node.getText(sourceFile),
       });
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(sourceFile);
   return violations;
 }
 
-export function scanCanonicalOrdering(
+export async function scanCanonicalOrdering(
+  api: TypeScriptApi,
   cwd: string,
   roots: readonly string[] = canonicalOrderingRoots,
-): CanonicalOrderingViolation[] {
-  return roots.flatMap((root) =>
-    listCanonicalOrderingSources(join(cwd, root)).flatMap((filePath) =>
+): Promise<CanonicalOrderingViolation[]> {
+  const filePaths = roots.flatMap((root) =>
+    listCanonicalOrderingSources(join(cwd, root)),
+  );
+  const violations = await Promise.all(
+    filePaths.map(async (filePath) =>
       collectCanonicalOrderingViolations(
+        api,
         relative(cwd, filePath).replace(/\\/g, "/"),
-        readFileSync(filePath, "utf8"),
+        await readFile(filePath, "utf8"),
       ),
     ),
   );
+  return violations.flat();
 }
