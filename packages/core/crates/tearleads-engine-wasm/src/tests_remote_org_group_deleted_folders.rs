@@ -49,6 +49,8 @@ struct SharedFolder {
     refusal: Option<(u16, &'static str)>,
     /// Who deletes the folder. This device has met Alice only.
     deleter: LiveActor,
+    /// Has the policies that the server shows, if they are not the ones of this device.
+    server: Option<NativeCallbackHost>,
     /// The server's answers about the deleter, by the path that they are read at.
     known_of_deleter: BTreeMap<String, Value>,
 }
@@ -114,6 +116,7 @@ impl SharedFolder {
             other,
             refusal: None,
             deleter: actor,
+            server: None,
             known_of_deleter: BTreeMap::new(),
         }
     }
@@ -235,7 +238,8 @@ impl SharedFolder {
             } else if let Some(known) = self.about_deleter(&url) {
                 known
             } else if method == "GET" {
-                policy_of(&self.groups.host, url.rsplit('/').nth(1).unwrap())
+                let server = self.server.as_ref().unwrap_or(&self.groups.host);
+                policy_of(server, url.rsplit('/').nth(1).unwrap())
             } else {
                 break;
             };

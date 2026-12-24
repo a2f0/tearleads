@@ -1,7 +1,15 @@
 //! A group gets a folder by a request that names the two, and the name by which the user
 //! chose the group.
 
+use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_engine::admin::group_commit::{
+    GroupCommitChange, GroupCommitInput, author_group_commit,
+};
+use tearleads_engine::admin::group_metadata::{GroupMetadataKey, encrypt_group_metadata};
+use tearleads_engine::blobs::PureRustBulkCrypto;
+
 use super::*;
+use crate::tests_child_projection_fixtures::ROOT_CONTAINER_KEK;
 
 /// The signed name of the group.
 const NAME: &str = "Family Care";
@@ -22,6 +30,48 @@ impl SharedFolder {
         let share = share_with(group_id, OTHER_ID, chosen);
         let asked = self.groups.ask_plainly("setGrant", &share);
         self.next_change(asked)
+    }
+
+    /// Another admin's app makes the group [`FALSE_ADMINS`], and calls it `name`.
+    fn has_a_false_group(&self, name: &str) {
+        let Groups {
+            host, fx, folder, ..
+        } = &self.groups;
+        let rng = &mut HostRng::new(host);
+        let key = GroupMetadataKey {
+            organization_id: ORG_ID,
+            container_id: FOLDER_ID,
+            container_key_epoch_id: &folder.key_epoch_id,
+            key_material: &ROOT_CONTAINER_KEK,
+        };
+        let sealed = encrypt_group_metadata(&PureRustBulkCrypto, rng, &key, FALSE_ADMINS, name);
+        let change = GroupCommitChange::Create {
+            payload_ciphertext: sealed.unwrap(),
+        };
+        let alice = live_actor(&fx.alice, ORG_ID);
+        let mut storage = HostStoragePort::new(host);
+        let signer = PrincipalSigner {
+            user_id: USER_ID,
+            device_id: "root",
+            signing_public_key: &fx.alice.verify_key,
+            signing_secret_key: &fx.alice.sign_key,
+            checkpoints: RecipientCheckpoints::load_with_identities(&mut storage).unwrap(),
+        };
+        let directory = policy_of(host, ORG_ID)["currentState"]["stateHash"].clone();
+        let input = GroupCommitInput {
+            without_grant: &StringSet::new(),
+            organization_id: ORG_ID,
+            organization_state_hash: directory.as_str().unwrap(),
+            group_id: FALSE_ADMINS,
+            change: &change,
+            user_targets: &StringMap::from([(USER_ID.to_owned(), alice.target.clone())]),
+            caller_keys: &names::keys_of(&alice),
+            signed_at: NOW_ISO,
+        };
+        let commit = author_group_commit(&mut storage, rng, &signer, &input).unwrap();
+        for policy in ["initialGroupPolicy", "organizationPolicy"] {
+            cache_policy(host, &commit.mutation.request()[policy]);
+        }
     }
 
     /// Asks for a share by intent for which the engine sends nothing.
@@ -102,20 +152,13 @@ fn a_group_of_another_name_gets_nothing_and_the_user_is_told() {
     }
 }
 
-/// The list of the server can call a group whatever it wants, and so can whoever made it.
+/// The list of the server can call a group whatever it wants, and so can whoever made it: the
+/// engine creates no group of such a name, but another app might.
 #[test]
 fn a_group_that_is_only_called_admins_gets_nothing() {
     for name in ["Admins", "ADMINS", "members"] {
         let mut shared = signed_in();
-        let mut create = create(&[&shared.groups.folder]);
-        create["groupId"] = json!(FALSE_ADMINS);
-        create["name"] = json!(name);
-        let (id, _, _, body) = first_http(&shared.groups.ask_plainly("createGroup", &create));
-        let kept = json!({ "error": "kept what it was sent", "code": "forbidden" });
-        let Groups { host, state, .. } = &mut shared.groups;
-        let _ = deliver_json(host, state, id, 403, &kept);
-        cache_policy(host, &body["initialGroupPolicy"]);
-        cache_policy(host, &body["organizationPolicy"]);
+        shared.has_a_false_group(name);
         let done = shared.share_without_a_change(&share_with(FALSE_ADMINS, OTHER_ID, name));
         assert_eq!(
             done["data"]["outcome"], "other_group_name",
