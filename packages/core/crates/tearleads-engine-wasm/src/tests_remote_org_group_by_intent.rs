@@ -6,6 +6,8 @@ use super::returned::change_of;
 use super::*;
 use crate::tests_sync_credentials_device::run_sql;
 
+#[path = "tests_remote_org_group_creation_by_intent.rs"]
+mod creation;
 #[path = "tests_remote_org_group_removal_by_intent.rs"]
 mod removal;
 #[path = "tests_remote_org_group_share_by_intent.rs"]

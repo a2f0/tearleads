@@ -298,8 +298,7 @@ export type RemoteGroupCommit = Message<"tearleads.engine.v1.RemoteGroupCommit">
 
   /**
    * The organization policy to build on, as `loadPolicyHistory` verified it. Without it
-   * the engine reads the policies and the keys of the people itself (all but
-   * `createGroup`).
+   * the engine reads the policies and the keys of the people itself.
    *
    * @generated from field: optional string organization_state_hash = 4;
    */
@@ -358,7 +357,8 @@ export type RemoteGroupCommit = Message<"tearleads.engine.v1.RemoteGroupCommit">
 
   /**
    * `createGroup`: opaque server-signed ContainerWriterProjectionResponse JSON
-   * object of that container, which the engine verifies (zeroized on drop).
+   * object of that container, which the engine verifies (zeroized on drop). Without it
+   * the engine asks the server for the container.
    *
    * @generated from field: optional string metadata_projection_json = 15;
    */

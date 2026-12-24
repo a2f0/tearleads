@@ -60,6 +60,26 @@ struct Change {
     body: Value,
 }
 
+/// This device holds the folder `id`, which is called "Taxes".
+fn store_folder(host: &NativeCallbackHost, id: &str, parent_id: Option<&str>, slot: Option<&str>) {
+    let row = ContainerRecord {
+        id: id.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        parent_id: parent_id.map(str::to_owned),
+        metadata_document_id: Some("metadata".to_owned()),
+        system_slot: slot.map(str::to_owned),
+        display_name: Some("Taxes".to_owned()),
+        icon: None,
+        effective_access_level: "admin".to_owned(),
+        root_lane_member: false,
+        local_created_at: NOW_ISO.to_owned(),
+        local_updated_at: NOW_ISO.to_owned(),
+        server_created_at: Some(NOW_ISO.to_owned()),
+        server_updated_at: Some(NOW_ISO.to_owned()),
+    };
+    upsert_container(&mut HostStoragePort::new(host), &row).unwrap();
+}
+
 impl SharedFolder {
     fn new() -> Self {
         Self::of(Groups::new())
@@ -79,23 +99,7 @@ impl SharedFolder {
         cache_policy(&groups.host, &commit["organizationPolicy"]);
         let folder = groups.shared_with(&cached_group(&groups.host, GROUP_ID), &actor);
         let other = container(&groups.host, OTHER_ID, None, None, &actor);
-        let mut storage = HostStoragePort::new(&groups.host);
-        let row = ContainerRecord {
-            id: CONTAINER_ID.to_owned(),
-            organization_id: ORG_ID.to_owned(),
-            parent_id: Some(HOME_ID.to_owned()),
-            metadata_document_id: Some("metadata".to_owned()),
-            system_slot: None,
-            display_name: Some("Taxes".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: false,
-            local_created_at: NOW_ISO.to_owned(),
-            local_updated_at: NOW_ISO.to_owned(),
-            server_created_at: Some(NOW_ISO.to_owned()),
-            server_updated_at: Some(NOW_ISO.to_owned()),
-        };
-        upsert_container(&mut storage, &row).unwrap();
+        store_folder(&groups.host, CONTAINER_ID, Some(HOME_ID), None);
         let mut shared = Self {
             groups,
             folder,

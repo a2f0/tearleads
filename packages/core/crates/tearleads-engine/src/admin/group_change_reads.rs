@@ -61,10 +61,55 @@ fn now(organization: LoadedOrganization) -> OrganizationNow {
     }
 }
 
+/// Reads and verifies the policies of an organization and of all its groups. A group that
+/// has not changed since it was read costs no request.
+fn load_all<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    organization_id: &str,
+    now_iso: &str,
+) -> Result<(LoadedOrganization, Vec<VerifiedPrincipalHistorySummary>), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let (trust, now_ms) = (by_signed_lists(), epoch_ms(client));
+    let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
+        .map_err(|refused| refused.error)?;
+    let mut groups = Vec::with_capacity(loaded.descriptor.group_heads.len());
+    for head in &loaded.descriptor.group_heads {
+        let id = &head.principal_id;
+        groups.push(load_group(
+            storage, client, &trust, &loaded, id, now_iso, now_ms,
+        )?);
+    }
+    Ok((loaded, groups))
+}
+
+/// Reads and verifies what a new group builds on: the policies of the organization and of
+/// all its groups, as the name of the new one has to differ from theirs.
+///
+/// # Errors
+/// Returns the error of a read.
+pub fn read_directory_with_groups<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    organization_id: &str,
+    now_iso: &str,
+) -> Result<OrganizationNow, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    load_all(storage, client, organization_id, now_iso).map(|(loaded, _)| now(loaded))
+}
+
 /// Reads and verifies the policies of an organization and of all its groups, as any of them
 /// may have a folder that the change rewrites.
 /// [`author_group_commit`](super::group_commit::author_group_commit) finds them in the cache
-/// afterwards. A group that has not changed since it was read costs no request.
+/// afterwards.
 ///
 /// # Errors
 /// Returns the error of a read, or [`SyncError::Protocol`] if the organization has no such
@@ -81,14 +126,11 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let (trust, now_ms) = (by_signed_lists(), epoch_ms(client));
-    let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
-        .map_err(|refused| refused.error)?;
+    let (loaded, groups) = load_all(storage, client, organization_id, now_iso)?;
     let mut in_group = None;
     let mut people = StringSet::new();
-    for head in &loaded.descriptor.group_heads {
-        let id = &head.principal_id;
-        let group = load_group(storage, client, &trust, &loaded, id, now_iso, now_ms)?;
+    for group in groups {
+        let id = &group.head.principal_id;
         if *id == loaded.descriptor.member_group_id {
             people = StringSet::from_iter(group.member_user_ids.iter().cloned());
         }

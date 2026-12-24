@@ -2,9 +2,8 @@ import { PrincipalPolicyMutationResponseSchema } from "@tearleads/validators/res
 import type { OrganizationGroupMutationResult } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
 import { readRecordField } from "../engineRemoteWorkflow";
-import { runEngineGroupChange } from "./engineOrgGroupCommit";
+import { changeEngineGroup } from "./engineOrgGroupCommit";
 import {
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,
@@ -35,16 +34,12 @@ async function changeMembership(
     input.tearleads,
     input.apiBaseUrl,
   );
-  await installMissingSyncCredentials(env.client, env.credentials);
-  const changed = await runEngineGroupChange(
-    env.client,
+  const changed = await changeEngineGroup(
+    env,
     {
       ...change,
-      author: env.credentials.author,
       chosenGroupName: input.expectedGroupName,
       groupId: input.groupId,
-      ...(env.readModelCursor ? { readModelCursor: env.readModelCursor } : {}),
-      scope: env.journalScope,
     },
     "Group membership update failed",
   );

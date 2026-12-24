@@ -49,10 +49,11 @@ impl OwnedPrincipalSigner {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum RequestedGroupChange {
     /// A new group, whose name is still to be sealed with the current key of the
-    /// organization's metadata container, as the server described it.
+    /// organization's metadata container. The engine asks the server for the container if
+    /// the page has not brought it.
     Create {
         name: Zeroizing<String>,
-        metadata_projection: Value,
+        metadata_projection: Option<Value>,
     },
     /// A new member, under the identity that this device has verified.
     AddUser { user_id: String },
@@ -125,7 +126,7 @@ pub(crate) fn parse_group_commit_spec(
     let change = match operation {
         "createGroup" => RequestedGroupChange::Create {
             name: Zeroizing::new(text("name")?),
-            metadata_projection: req_obj_field(params, "metadataProjection")?.clone(),
+            metadata_projection: params.get("metadataProjection").cloned(),
         },
         "deleteGroup" => RequestedGroupChange::Edit(GroupCommitChange::Delete),
         "addUserToGroup" => RequestedGroupChange::AddUser {

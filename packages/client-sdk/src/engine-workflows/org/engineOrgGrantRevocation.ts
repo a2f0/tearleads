@@ -12,7 +12,7 @@ import {
   readRecordField,
 } from "../engineRemoteWorkflow";
 import { runEngineRemoteContainerMutation } from "./engineContainerRemoteWorkflow";
-import { runEngineGroupChange } from "./engineOrgGroupCommit";
+import { changeEngineGroup } from "./engineOrgGroupCommit";
 import {
   type OrgMutationEnv,
   prepareOrgMutationEnv,
@@ -91,17 +91,9 @@ async function revokeEngineGroupContainerGrant(input: {
   readonly groupId: string;
 }): ReturnType<Organizations["revokeGrant"]> {
   const { containerId, env, groupId } = input;
-  await installMissingSyncCredentials(env.client, env.credentials);
-  const committed = await runEngineGroupChange(
-    env.client,
-    {
-      author: env.credentials.author,
-      containerId,
-      groupId,
-      operation: "revokeGrant",
-      ...(env.readModelCursor ? { readModelCursor: env.readModelCursor } : {}),
-      scope: env.journalScope,
-    },
+  const committed = await changeEngineGroup(
+    env,
+    { containerId, groupId, operation: "revokeGrant" },
     "Container grant revocation failed",
   );
   await reconcileAfterGrantRevocation(

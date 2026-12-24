@@ -4,7 +4,9 @@
 
 use serde_json::Value;
 use tearleads_core::canonical::StringSet;
-use tearleads_engine::admin::group_change_reads::{GroupNow, read_directory_of, read_group_now};
+use tearleads_engine::admin::group_change_reads::{
+    GroupNow, read_directory_of, read_directory_with_groups, read_group_now,
+};
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_history_directory::GroupRole;
@@ -148,6 +150,10 @@ impl ChangeBasis {
                     Some(organization) => (organization, None),
                     None => return Ok(Settled::Answered(already_so())),
                 }
+            }
+            RequestedGroupChange::Create { .. } => {
+                let read = read_directory_with_groups(storage, client, organization_id, now_iso)?;
+                (read, None)
             }
             _ => {
                 let group = read_group_now(storage, client, organization_id, group_id, now_iso)?;

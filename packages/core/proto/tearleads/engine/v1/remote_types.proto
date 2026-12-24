@@ -131,8 +131,7 @@ message RemoteGroupCommit {
   string group_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   optional string read_model_cursor = 3 [(tearleads.core.v1.require_well_formed) = true];
   // The organization policy to build on, as `loadPolicyHistory` verified it. Without it
-  // the engine reads the policies and the keys of the people itself (all but
-  // `createGroup`).
+  // the engine reads the policies and the keys of the people itself.
   optional string organization_state_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
   // Signs the policies, the container mutations and the journal entry.
   SyncAuthorCredentials author = 5;
@@ -152,7 +151,8 @@ message RemoteGroupCommit {
     (tearleads.core.v1.zeroize) = true
   ];
   // `createGroup`: opaque server-signed ContainerWriterProjectionResponse JSON
-  // object of that container, which the engine verifies (zeroized on drop).
+  // object of that container, which the engine verifies (zeroized on drop). Without it
+  // the engine asks the server for the container.
   optional string metadata_projection_json = 15 [
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true

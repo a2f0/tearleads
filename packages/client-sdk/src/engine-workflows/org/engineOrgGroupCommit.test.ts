@@ -5,10 +5,7 @@ import {
   PrincipalMutationOutcomeUnknownError,
 } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
-import {
-  runEngineGroupChange,
-  submitEngineGroupCommit,
-} from "./engineOrgGroupCommit";
+import { runEngineGroupChange } from "./engineOrgGroupCommit";
 import { assertJournalCommitted } from "./engineOrgMutationEnv";
 
 /** Answers each run with the next of `results`, and the last one again after that. */
@@ -88,7 +85,7 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
   ).toThrow("403 Forbidden");
 });
 
-test("submitEngineGroupCommit maps Rust pending-journal conflict errors to PendingPrincipalMutationError", async () => {
+test("runEngineGroupChange maps Rust pending-journal conflict errors to PendingPrincipalMutationError", async () => {
   const client = workflowClient({
     error:
       "conflict: pending principal mutation journal already exists for scope-1",
@@ -99,7 +96,7 @@ test("submitEngineGroupCommit maps Rust pending-journal conflict errors to Pendi
     serverMayHaveCommitted: false,
   });
 
-  const caught = await submitEngineGroupCommit(
+  const caught = await runEngineGroupChange(
     client,
     dummyCommitInput,
     "fallback",
@@ -111,7 +108,7 @@ test("submitEngineGroupCommit maps Rust pending-journal conflict errors to Pendi
   ).toContain("pending principal mutation journal already exists");
 });
 
-test("submitEngineGroupCommit maps Rust outcome_unknown payloads to PrincipalMutationOutcomeUnknownError", async () => {
+test("runEngineGroupChange maps Rust outcome_unknown payloads to PrincipalMutationOutcomeUnknownError", async () => {
   const client = workflowClient({
     data: {
       error: "HTTP 503 Service Unavailable",
@@ -126,7 +123,7 @@ test("submitEngineGroupCommit maps Rust outcome_unknown payloads to PrincipalMut
   });
 
   await expect(
-    submitEngineGroupCommit(client, dummyCommitInput, "fallback"),
+    runEngineGroupChange(client, dummyCommitInput, "fallback"),
   ).rejects.toBeInstanceOf(PrincipalMutationOutcomeUnknownError);
 });
 

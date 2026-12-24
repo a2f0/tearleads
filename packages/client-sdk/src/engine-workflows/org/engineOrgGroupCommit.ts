@@ -7,6 +7,7 @@ import {
   PendingPrincipalMutationError,
 } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
+import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
   readRecordField,
@@ -14,18 +15,9 @@ import {
 } from "../engineRemoteWorkflow";
 import { throwUnlessVouchedFor } from "./engineContainerShareHelpers";
 import {
-  buildSignerPublicKeysForRemat,
-  mapRematUserTargets,
-  resolveUncachedGrantUserTargets,
-} from "./engineOrgContainerRemat";
-import {
   assertJournalCommitted,
   type OrgMutationEnv,
 } from "./engineOrgMutationEnv";
-import {
-  type LoadedOrgAndAdminsBundles,
-  loadRemainingGroupPolicies,
-} from "./engineOrgPolicyLoading";
 import {
   type EngineGroupHead,
   parseEngineGroupHead,
@@ -74,15 +66,6 @@ function readCommitted(
   };
 }
 
-/** Sends one group change, which the engine authors, signs and submits. */
-export async function submitEngineGroupCommit(
-  client: EngineClient,
-  input: GroupCommitInput,
-  failureMessage: string,
-): Promise<CommittedGroupChange> {
-  return readCommitted(await runGroupCommit(client, input), failureMessage);
-}
-
 /** One run reads about 40 people, so this is enough for a group of thousands. */
 const MAX_RUNS = 100;
 const MAX_DIVERGED_RUNS = 3;
@@ -95,9 +78,15 @@ function throwIfRefused(
   if (input.operation === "addUserToGroup") {
     throwUnlessVouchedFor(outcome, input.userId);
   }
-  if (readRecordField(outcome, "outcome") === "other_group_name") {
+  const answer = readRecordField(outcome, "outcome");
+  if (answer === "other_group_name") {
     throw new GroupShareNameMismatchError(
       "The signed name of the group is not the one that was chosen",
+    );
+  }
+  if (answer === "name_in_use") {
+    throw new Error(
+      "Another signed group in this organization already carries this name",
     );
   }
 }
@@ -137,40 +126,24 @@ export async function runEngineGroupChange(
   throw new Error(failureMessage);
 }
 
-/**
- * Commits one change to a group, building on the policies in `orgContext`.
- *
- * The engine builds on the policies it has verified and cached. A commit that
- * rewrites containers reads every group in the directory, since any of them may
- * hold a grant to one, so `loadedGroupIds` names those already loaded.
- */
-export async function commitEngineGroupChange(input: {
-  readonly change: EngineRemoteGroupCommitChange;
-  readonly env: OrgMutationEnv;
-  readonly failureMessage: string;
-  readonly groupId: string;
-  readonly loadedGroupIds: ReadonlyArray<string>;
-  readonly orgContext: LoadedOrgAndAdminsBundles;
-  readonly rewritesContainers: boolean;
-}): Promise<CommittedGroupChange> {
-  const { env, groupId, orgContext } = input;
-  if (input.rewritesContainers) {
-    await loadRemainingGroupPolicies(env, orgContext, input.loadedGroupIds);
-    await resolveUncachedGrantUserTargets(env);
-  }
-  return submitEngineGroupCommit(
+/** Makes one group change in the open organization, as `runEngineGroupChange` does. */
+export async function changeEngineGroup(
+  env: Pick<
+    OrgMutationEnv,
+    "client" | "credentials" | "journalScope" | "readModelCursor"
+  >,
+  change: EngineRemoteGroupCommitChange & { readonly groupId: string },
+  failureMessage: string,
+): Promise<CommittedGroupChange | null> {
+  await installMissingSyncCredentials(env.client, env.credentials);
+  return runEngineGroupChange(
     env.client,
     {
-      ...input.change,
+      ...change,
       author: env.credentials.author,
-      callerKeys: env.callerKeys,
-      groupId,
-      organizationStateHash: orgContext.orgBundle.currentState.stateHash,
       ...(env.readModelCursor ? { readModelCursor: env.readModelCursor } : {}),
       scope: env.journalScope,
-      signerPublicKeys: buildSignerPublicKeysForRemat(env, orgContext.signers),
-      userTargets: mapRematUserTargets(env.targetCache.values()),
     },
-    input.failureMessage,
+    failureMessage,
   );
 }

@@ -102,10 +102,7 @@ function encodeGroupCommitChange(
 ): ProtoInit<typeof RemoteGroupCommitSchema> {
   switch (change.operation) {
     case "createGroup":
-      return {
-        metadataProjectionJson: JSON.stringify(change.metadataProjection),
-        name: change.name,
-      };
+      return { name: change.name };
     case "deleteGroup":
       return {};
     case "addUserToGroup":

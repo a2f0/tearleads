@@ -30,10 +30,11 @@ fn decode_change(
         RemoteOrgWorkflowOperation::CreateGroup => {
             return Ok(RequestedGroupChange::Create {
                 name: Zeroizing::new(text(&commit.name, "name")?),
-                metadata_projection: decode_req_json_object(
-                    commit.metadata_projection_json.as_deref(),
-                    "metadataProjectionJson",
-                )?,
+                metadata_projection: commit
+                    .metadata_projection_json
+                    .as_deref()
+                    .map(|json| decode_req_json_object(Some(json), "metadataProjectionJson"))
+                    .transpose()?,
             });
         }
         RemoteOrgWorkflowOperation::DeleteGroup => GroupCommitChange::Delete,

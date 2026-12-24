@@ -28,11 +28,7 @@ import { RemoteOrgWorkflowOperation } from "./generated/tearleads/engine/v1/remo
 const OTHER_USER_ID = "66666666-6666-4666-8666-666666666666";
 
 const GROUP_CHANGES: ReadonlyArray<EngineRemoteGroupCommitChange> = [
-  {
-    metadataProjection: { containerKeks: [] },
-    name: "Family",
-    operation: "createGroup",
-  },
+  { name: "Family", operation: "createGroup" },
   { operation: "deleteGroup" },
   {
     chosenGroupName: "Family",
@@ -180,11 +176,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         ...GROUP_COMMIT,
         ...change,
       });
-      const { operation, ...named } = change;
-      const fields =
-        operation === "createGroup"
-          ? { metadataProjectionJson: '{"containerKeks":[]}', name: "Family" }
-          : named;
+      const { operation: _, ...fields } = change;
       const sent = Object.entries(request.groupCommit ?? {}).filter(([field]) =>
         changeFields.includes(field),
       );

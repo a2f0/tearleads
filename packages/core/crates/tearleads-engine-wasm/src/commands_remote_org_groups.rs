@@ -3,16 +3,21 @@
 //! the policies, plans the containers they change, and submits both through the
 //! write-ahead `principal_mutation_journal`.
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 use tearleads_client::repos::group_names::{UnreadGroupName, save_group_name};
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::admin::group_commit::{
     AuthoredGroupCommit, GroupCommitChange, GroupCommitInput, author_group_commit,
     directory_group_policies,
 };
 use tearleads_engine::admin::group_metadata::{seal_group_name, trimmed_group_name};
+use tearleads_engine::admin::group_name_in_use::is_group_name_in_use;
 use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::admin::metadata_container::current_metadata_container;
+use tearleads_engine::admin::metadata_container::{
+    current_metadata_container, find_metadata_container,
+};
 use tearleads_engine::admin::org_read_model::{
     apply_committed_read_model_delta, reconcile_organization_read_model,
 };
@@ -23,7 +28,9 @@ use tearleads_engine::admin::policy_journal::{
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigner};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
+use tearleads_engine::sync::mutations::{
+    CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
+};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
@@ -31,7 +38,7 @@ use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 use crate::commands_remote_containers::{
     current_user_targets, merge_caller_keys, merge_signer_public_keys,
 };
-use crate::commands_remote_org_group_keys::adopt_committed_groups;
+use crate::commands_remote_org_group_keys::{adopt_committed_groups, open_container_keys};
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::encode_sync_error_payload;
@@ -149,9 +156,9 @@ fn finish_commit<H: EngineHostCallbacks>(
     ))
 }
 
-/// Seals the name of a new group with the current key of the organization's
-/// metadata container. `projection` is that container as the page holds it, which
-/// nothing has verified yet.
+/// Seals the name of a new group with the current key of the organization's metadata
+/// container. `given` is that container as the page holds it, which nothing has verified
+/// yet. Returns `None` if another group has the name already.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn seal_new_group_name<H: EngineHostCallbacks>(
@@ -162,10 +169,10 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     executor: Option<&DefaultSyncLaneExecutor>,
     spec: &GroupCommitSpec,
     organization_state_hash: &str,
-    (name, projection): (&str, &Value),
+    (name, given): (&str, Option<&Value>),
     caller_keys: &mut CallerUnwrapKeys,
     now_iso: &str,
-) -> Result<String, SyncError> {
+) -> Result<Option<String>, SyncError> {
     let organization_id = &spec.scope.organization_id;
     let directory = directory_group_policies(
         storage,
@@ -177,25 +184,88 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
         &spec.signer_public_keys,
         executor.map(DefaultSyncLaneExecutor::signer_public_keys),
     );
+    let client = client.as_sync_client_mut();
+    let found;
+    let container = if let Some(given) = given {
+        given
+    } else {
+        found = find_metadata_container(storage, client, held, &directory)?;
+        &found
+    };
     let container = current_metadata_container(
         storage,
-        client.as_sync_client_mut(),
+        client,
         held,
-        projection,
+        container,
         &directory,
         spec.author.loaded()?,
         &mut signers,
         now_iso,
     )?;
+    let crypto = &PureRustBulkCrypto;
+    let keys = open_container_keys(
+        storage,
+        None,
+        organization_id,
+        &container,
+        caller_keys.clone(),
+    )?;
+    if is_group_name_in_use(storage, crypto, &directory, name, &keys)? {
+        return Ok(None);
+    }
+    let group_id = &spec.group_id;
     seal_group_name(
-        &PureRustBulkCrypto,
+        crypto,
         rng,
         organization_id,
-        &spec.group_id,
+        group_id,
         name,
         &container,
         caller_keys,
     )
+    .map(Some)
+}
+
+/// What the commit changes. Returns `None` if another group has the name of the new one.
+#[allow(clippy::too_many_arguments)]
+fn change_to_author<'a, H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    executor: Option<&DefaultSyncLaneExecutor>,
+    spec: &'a GroupCommitSpec,
+    organization_state_hash: &str,
+    user_targets: &StringMap<UserEncryptionTarget>,
+    caller_keys: &mut CallerUnwrapKeys,
+    now_iso: &str,
+) -> Result<Option<Cow<'a, GroupCommitChange>>, SyncError> {
+    let change = match &spec.change {
+        RequestedGroupChange::Edit(change) => return Ok(Some(Cow::Borrowed(change))),
+        RequestedGroupChange::AddUser { user_id } => joining(storage, spec, user_id, user_targets)?,
+        RequestedGroupChange::Create {
+            name,
+            metadata_projection,
+        } => {
+            let sealed = seal_new_group_name(
+                storage,
+                client,
+                rng,
+                held,
+                executor,
+                spec,
+                organization_state_hash,
+                (name, metadata_projection.as_ref()),
+                caller_keys,
+                now_iso,
+            )?;
+            let Some(payload_ciphertext) = sealed else {
+                return Ok(None);
+            };
+            GroupCommitChange::Create { payload_ciphertext }
+        }
+    };
+    Ok(Some(Cow::Owned(change)))
 }
 
 /// Authors, submits and stores one group commit. If it fails because a user or
@@ -302,33 +372,21 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
     let installed = executor.as_deref();
     let installed = installed.map(DefaultSyncLaneExecutor::caller_keys);
     let mut caller_keys = merge_caller_keys(&spec.caller_keys, installed);
-    let created;
-    let change = match &spec.change {
-        RequestedGroupChange::Edit(change) => change,
-        RequestedGroupChange::AddUser { user_id } => {
-            created = joining(storage, spec, user_id, &user_targets)?;
-            &created
-        }
-        RequestedGroupChange::Create {
-            name,
-            metadata_projection,
-        } => {
-            created = GroupCommitChange::Create {
-                payload_ciphertext: seal_new_group_name(
-                    storage,
-                    client,
-                    rng,
-                    held,
-                    executor.as_deref(),
-                    spec,
-                    organization_state_hash,
-                    (name, metadata_projection),
-                    &mut caller_keys,
-                    now_iso,
-                )?,
-            };
-            &created
-        }
+    let Some(change) = change_to_author(
+        storage,
+        client,
+        rng,
+        held,
+        executor.as_deref(),
+        spec,
+        organization_state_hash,
+        &user_targets,
+        &mut caller_keys,
+        now_iso,
+    )?
+    else {
+        let answer = tearleads_engine::json_obj! { "outcome": "name_in_use" };
+        return Ok(CommitAttempt::Finished((answer, Vec::new())));
     };
     let mut without_grant = StringSet::new();
     let (mutation, group_head, outcome) = loop {
@@ -345,7 +403,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
                 organization_id: &spec.scope.organization_id,
                 organization_state_hash,
                 group_id: &spec.group_id,
-                change,
+                change: &change,
                 user_targets: &user_targets,
                 caller_keys: &caller_keys,
                 signed_at: now_iso,

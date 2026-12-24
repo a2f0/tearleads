@@ -58,13 +58,11 @@ Mutable request and response inputs are copied before verification yields, and a
 expired operation cannot return accepted evidence. A supplied durable pin must
 be covered by this pair; an older pin requires additional verified history.
 
-These preparation helpers do not advance checkpoints. Before a change, the SDK
-asks the engine for the organization's policy, then for Admins and the changed
-group as the signed directory names them
-([`engineOrgPolicyLoading.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgPolicyLoading.ts)).
-To share a folder with a group, to take one away from it, to let a person into a
-group or take one out, or to delete a group, it names only that, and the engine
-reads the policies itself
+These preparation helpers do not advance checkpoints. To change a group, the SDK
+names only the change: a folder to share with it or to take away from it, a
+person to let in or take out, the name of a new group, or a group to delete. The
+engine reads the policies itself, first the organization's, then those of the
+groups as the signed directory names them
 ([`group_change_reads.rs`](../../../packages/core/crates/tearleads-engine/src/admin/group_change_reads.rs)).
 A deletion changes only the directory, so it reads the policies of the
 organization and of Admins, and not the group. A removal reads the keys of
@@ -123,11 +121,24 @@ authenticated authored request.
 
 ## Group creation
 
-Built-in creation recovers current directory and strict Admins authority, checks
-the signing administrator, and compares decrypted signed names for every group
-in that directory. Name encryption reuses the selected authority's metadata-root
-verification. It authors a genuine version-one group and one directory successor,
-then checks the returned target, key fingerprint and exact acknowledgement.
+The SDK names only the new group. The engine recovers the current directory and
+the policies of all groups in it, and checks the signing administrator. It asks
+the server for the organization's metadata container, whose key seals the name,
+and only for a folder that the signed policy of Admins lists. What this device
+stores about folders says merely which of them to ask for
+([`metadata_container.rs`](../../../packages/core/crates/tearleads-engine/src/admin/metadata_container.rs)).
+
+It then opens the signed name of every other group and sends nothing if one of
+them has the wanted name. Upper and lower case, spaces, the composition of
+accents and full-width letters make no difference, and the names of the two
+built-in groups are always taken
+([`group_name_in_use.rs`](../../../packages/core/crates/tearleads-engine/src/admin/group_name_in_use.rs)).
+A name that cannot be opened does not count, as nobody can read it.
+
+The engine authors a genuine version-one group and one directory successor, then
+checks the returned target, key fingerprint and exact acknowledgement. If somebody
+else has changed the organization in the meantime, it starts over with the newer
+directory, which includes the check of the name.
 
 The new group's first state is saved in one step with the directory successor
 that names it. Unknown creation outcomes stay in the journal until an exact
