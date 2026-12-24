@@ -82,8 +82,9 @@ impl GroupPolicyWarmupStep {
         }
     }
 
-    /// Records `err` as an incident of the policy being verified, falling back to
-    /// `fallback_organization_id` when verification failed while warming its signers.
+    /// Records `err` as an incident of the policy being verified, or of
+    /// `fallback_organization_id` if none was: an answer could not be read as a policy, or the
+    /// user's own keys were being read.
     pub(super) fn record_refusal_for_organization<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
