@@ -27,10 +27,12 @@ fn nor_is_a_folder_further_up_that_was_left_by_two_moves() {
     device.put_folder_into_outer();
     let (host, state) = (&device.host, &mut device.state);
     upsert_synced_ctr(host, state, INNER, Some(ROOT_ID), "Inner", None);
-    upsert_synced_ctr(host, state, OUTER, Some(INNER), "Outer", None);
     let _ = device.sync();
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
+    // Not before, since the keys that the server gave for that move say that Outer is in Root.
+    let (host, state) = (&device.host, &mut device.state);
+    upsert_synced_ctr(host, state, OUTER, Some(INNER), "Outer", None);
 
     // On this device Shared is in neither of them any more.
     device.move_folder_to(OUTER, ROOT_ID);

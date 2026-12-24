@@ -214,6 +214,25 @@ impl StuckFolders {
     }
 }
 
+/// The moves that can go out, and those that wait for the creation of their new folder, in
+/// the order in which they were made.
+fn list_moves<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<LocalIntentRecord>, SyncError> {
+    let mut list = |status| {
+        let lane = LocalIntentLane::ContainerMove;
+        list_local_intents_by_lane_status_bounded(storage, lane, status, MAX_INTENT_SCAN)
+    };
+    let mut moves = list(LocalIntentSyncStatus::Pending)?;
+    if !moves.is_empty() {
+        let blocked = list(LocalIntentSyncStatus::Blocked)?;
+        // One with a reason was refused.
+        moves.extend(blocked.into_iter().filter(|i| i.failure_code.is_none()));
+        moves.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
+    }
+    Ok(moves)
+}
+
 fn select_move_intent<S: StoragePort + ?Sized>(
     runtime: &WasmSyncRuntime,
     storage: &mut S,
@@ -223,14 +242,11 @@ fn select_move_intent<S: StoragePort + ?Sized>(
         ids: later.failed_subjects.clone(),
         ..StuckFolders::default()
     };
-    for intent in list_local_intents_by_lane_status_bounded(
-        storage,
-        LocalIntentLane::ContainerMove,
-        LocalIntentSyncStatus::Pending,
-        MAX_INTENT_SCAN,
-    )? {
+    for intent in list_moves(storage)? {
         let folder = intent.subject_id.clone();
-        if is_move_intent_blocked(&runtime.engine, storage, &intent)? {
+        if matches!(intent.sync_status, LocalIntentSyncStatus::Blocked)
+            || is_move_intent_blocked(&runtime.engine, storage, &intent)?
+        {
             stuck.waiting.push((folder, intent.target_container_id));
             continue;
         }
