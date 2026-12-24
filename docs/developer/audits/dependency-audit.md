@@ -60,7 +60,6 @@ as well as the existing lockfile.
 
 | Parent/version | Override | Advisory rationale and validation |
 | --- | --- | --- |
-| `markdownlint@0.42.0` | `re2js: 2.8.7` | Fixes [quadratic lookbehind matching](https://github.com/le0pard/re2js/security/advisories/GHSA-gg6h-894w-4m9c) in the exact-pinned 2.8.6. Use the security patch rather than forcing the later DFA-engine changes; the CLI regressions exercise repeated reversed links, Unicode link whitespace, line-length handling, and TOML options. Remove when Markdownlint selects a fixed release itself. |
 | `miniflare@5.20260811.1-alpha` | `sharp: 0.35.5` | Fixes [librsvg memory corruption](https://github.com/advisories/GHSA-wq5f-xc86-pv6w). Check Wrangler-resolved Sharp's librsvg against the advisory, then exercise native SVG resize and the local Miniflare IMAGES binding with decoded pixel assertions. |
 | `miniflare@5.20260811.1-alpha` | `undici: 7.30.1` | Replaces Miniflare's pinned 7.29.0 for [unbounded decompression](https://github.com/nodejs/undici/security/advisories/GHSA-3xpg-4rpp-hhhm), [WebSocket subprotocol denial of service](https://github.com/nodejs/undici/security/advisories/GHSA-rfgv-xxqx-mfg5), [excessive content-encoding crashes](https://github.com/nodejs/undici/security/advisories/GHSA-xjj6-f33q-929c), [EventSource memory exhaustion](https://github.com/nodejs/undici/security/advisories/GHSA-4qv8-2p9j-2685), and [integrity-token bypass](https://github.com/nodejs/undici/security/advisories/GHSA-f72v-6w45-q472); exercise local Miniflare requests and both Wrangler environment bundles against the retained HTTP API when changing this override. |
 
@@ -70,23 +69,9 @@ Revisit when complete authenticated previews establish resource safety. Local
 Miniflare checks and bundle dry runs do not establish live binding, route,
 migration, or secret-sync safety.
 
-## Markdownlint patch
-
-Markdownlint CLI 0.24.0 parses TOML configuration with Smol-TOML 1.9.1, which
-returns null-prototype objects. Unpatched, Markdownlint 0.42.0 discards those
-nested rule options, silently changing line-length limits and enabling disabled
-rules.
-[`patches/markdownlint@0.42.0.patch`](../../../patches/markdownlint@0.42.0.patch)
-accepts them while handling ordinary objects as before. The CLI regression in
-[`scripts/checks/staticAnalysis/markdownlintToml.test.ts`](../../../scripts/checks/staticAnalysis/markdownlintToml.test.ts)
-fails without the patch; it also checks glob ignores and malformed
-configuration. Remove the patch when upstream preserves null-prototype rule
-options and that regression passes without it. Owner: repository maintainers;
-review by **2027-01-31**.
-
 ## Stripe client and server compatibility
 
-Stripe.js 10 (`@stripe/stripe-js` 10.2.1 is locked) loads the Endive API
+Stripe.js 10 (`@stripe/stripe-js` 10.5.1 is locked) loads the Endive API
 version; see its
 [10.0 release notes](https://github.com/stripe/stripe-js/releases/tag/v10.0.0).
 The [checkout](../billing/stripe-checkout-client.md) does not use the Payment Request
@@ -163,7 +148,7 @@ without re-triage.
   Re-triage before turning it on. Remove when SVGO adopts css-select 7.
 - **`katex@0.16.47`, low,
   [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7).**
-  Path: `markdownlint@0.42.0` → `micromark-extension-math@3.1.0`. Lint reads
+  Path: `markdownlint@0.42.2` → `micromark-extension-math@3.1.0`. Lint reads
   repository Markdown; application rendering does not import this dependency.
   The advisory requires existing prototype pollution. Keep the owner's 0.16
   API constraint; remove when it supports KaTeX >=0.18.2 or drops the renderer.
