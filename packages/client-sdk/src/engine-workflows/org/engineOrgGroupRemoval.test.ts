@@ -1,79 +1,40 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
+import {
+  changeGroupWith,
+  GROUP_CHANGE_AUTHOR,
+  LISTED_AFTER_CHANGE,
+  storedPolicy,
+} from "../../../test/helpers/client/groupChangeTestRun";
 import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
-import type { EngineClient } from "../../engine";
-import type { Tearleads } from "../../Tearleads";
-import * as syncCredentials from "../engineLiveSyncCredentials";
-import * as remoteWorkflow from "../engineRemoteWorkflow";
 import { removeEngineUserFromGroup } from "./engineOrgGroupMembership";
-import * as mutationEnv from "./engineOrgMutationEnv";
 
 afterEach(() => {
   mock.restore();
 });
 
-const AUTHOR = { organizationId: "org-1", signerUserId: "user-alice" };
-const LISTED = { directory: [], groups: [] };
-const GROUP_POLICY = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  head: {
-    keyEpoch: 2,
-    keyFingerprint: "group-fp",
-    principalId: "group-1",
-    principalType: "group" as const,
-    stateHash: "state-hash-3",
-    version: 3,
-  },
-};
-
-/** Removes Bob from a group with an engine that answers `outcome`. */
-async function removeBob(outcome: Readonly<Record<string, unknown>>) {
-  const env = {
-    client: {} as EngineClient,
-    credentials: { author: AUTHOR },
-    journalScope: {},
-    organizationId: "org-1",
-    readModelCursor: "cursor-1",
-  } as unknown as mutationEnv.OrgMutationEnv;
-  spyOn(syncCredentials, "installMissingSyncCredentials").mockResolvedValue();
-  spyOn(mutationEnv, "prepareOrgMutationEnv").mockResolvedValue(env);
-  const reconciled = spyOn(
-    mutationEnv,
-    "reconcileAfterOrgMutation",
-  ).mockResolvedValue(LISTED as never);
-  const asked = spyOn(
-    remoteWorkflow,
-    "runEngineRemoteOrgWorkflow",
-  ).mockResolvedValue(outcome);
-  const result = await removeEngineUserFromGroup({
-    apiBaseUrl: "https://api.example.test",
-    client: env.client,
-    expectedGroupName: "Editors",
-    groupId: "group-1",
-    removedUserId: "user-bob",
-    tearleads: {} as Tearleads,
-  });
-  return {
-    asked: asked.mock.calls.map(([, input]) => input),
-    readModelApplied: reconciled.mock.calls.map(([, applied]) => applied),
-    result,
-  };
-}
+const removeBob = (outcome: Readonly<Record<string, unknown>>) =>
+  changeGroupWith(outcome, (page) =>
+    removeEngineUserFromGroup({
+      ...page,
+      expectedGroupName: "Editors",
+      groupId: "group-1",
+      removedUserId: "user-bob",
+    }),
+  );
 
 test("to remove a person, the page names the person and the group", async () => {
   const { asked, readModelApplied, result } = await removeBob({
     groupHead: null,
     outcome: "committed",
     readModelApplied: true,
-    response: { groupPolicy: GROUP_POLICY },
+    response: { groupPolicy: storedPolicy("group", "group-1") },
   });
   expect(asked).toEqual([
     {
-      author: AUTHOR,
+      ...GROUP_CHANGE_AUTHOR,
       chosenGroupName: "Editors",
       groupId: "group-1",
       operation: "removeUserFromGroup",
-      readModelCursor: "cursor-1",
-      scope: {},
       userId: "user-bob",
     },
   ] as never);
@@ -87,10 +48,8 @@ test("a person who has left already counts as removed", async () => {
   });
   // The list of members on this device may still show them.
   expect(readModelApplied).toEqual([false]);
-  expect(result).toEqual({
-    directoryAndGroups: LISTED,
-    receipt: null,
-  } as never);
+  expect(result.receipt).toBeNull();
+  expect(result.directoryAndGroups).toEqual(LISTED_AFTER_CHANGE as never);
 });
 
 test("nobody is removed from a group of another name", async () => {
