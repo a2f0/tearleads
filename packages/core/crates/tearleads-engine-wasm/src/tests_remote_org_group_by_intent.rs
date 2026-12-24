@@ -336,16 +336,36 @@ fn a_group_that_somebody_else_deleted_first_is_gone() {
     assert_eq!(done["data"]["outcome"], "already_so", "{done}");
 }
 
-/// Somebody else has shared a folder with Members in the meantime.
+/// Somebody else has created a group in the meantime.
 #[test]
 fn a_deletion_starts_over_with_the_newer_directory() {
+    let mut elsewhere = signed_in();
+    elsewhere.add_unread_groups(1);
+    let newer = policy_of(&elsewhere.groups.host, ORG_ID);
+    let theirs = newer["currentState"]["stateHash"].clone();
+
     let mut shared = signed_in();
     let asked = shared.delete_plainly(GROUP_ID);
     let first = shared.next_change(asked);
+    let _ = shared.known_of_deleter.insert(format!("/{ORG_ID}/"), newer);
     let next = shared.refuse(&first, 409, None);
     let second = shared.next_change(next);
     assert_ne!(second.id, first.id);
     assert_eq!(second.url, first.url);
+    let mine = &second.body["organizationPolicy"]["state"];
+    assert_eq!(mine["prevStateHash"], theirs);
+}
+
+/// The server refuses it without a code, such as while a folder is still shared with the
+/// group. Nobody was faster, so it would refuse the next one as well.
+#[test]
+fn a_deletion_is_not_sent_again_if_nobody_was_faster() {
+    let mut shared = signed_in();
+    let asked = shared.delete_plainly(GROUP_ID);
+    let change = shared.next_change(asked);
+    let next = shared.refuse(&change, 409, None);
+    let done = shared.finish(next);
+    assert_eq!(done["data"]["outcome"], "initial_refusal", "{done}");
 }
 
 /// An organization cannot do without them.
