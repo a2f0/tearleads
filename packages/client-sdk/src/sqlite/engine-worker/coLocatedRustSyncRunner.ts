@@ -372,22 +372,22 @@ export class CoLocatedRustSyncEffectRunner {
 
   private connectSocket(url: string, gen: number): void {
     const socketGen = ++this.wsGeneration;
-    this.closeActiveSocket(1000, "reconnect");
-    let socket: CoLocatedSyncWebSocketLike;
-    try {
-      socket = this.createWebSocket(url);
-    } catch {
-      this.emitSyncTrace(WEBSOCKET_OPEN_FAILED_TRACE);
-      void this.deliverCallback(gen, (engine) => engine.syncOnWsClose(1006));
-      return;
-    }
-    this.activeSocket = socket;
     // Asked again when a queued callback runs: a newer socket may have replaced
     // this one by then, and its events must not reach the engine as the new one's.
     const isCurrent = () =>
       this.generation === gen && this.wsGeneration === socketGen;
     const deliver = (fn: SyncCallback) =>
       void this.deliverCallback(gen, fn, isCurrent);
+    this.closeActiveSocket(1000, "reconnect");
+    let socket: CoLocatedSyncWebSocketLike;
+    try {
+      socket = this.createWebSocket(url);
+    } catch {
+      this.emitSyncTrace(WEBSOCKET_OPEN_FAILED_TRACE);
+      deliver((engine) => engine.syncOnWsClose(1006));
+      return;
+    }
+    this.activeSocket = socket;
     socket.addEventListener("open", () => {
       if (!isCurrent()) {
         return;

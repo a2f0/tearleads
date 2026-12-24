@@ -49,6 +49,7 @@ function queuedRunner() {
   const calls: string[] = [];
   const queue: (() => Promise<unknown>)[] = [];
   const sockets: FakeSocket[] = [];
+  let refuseSockets = false;
   const engine = {
     syncOnWsClose: (code?: number) => {
       calls.push(`close ${code}`);
@@ -71,6 +72,7 @@ function queuedRunner() {
     },
     {
       createWebSocket: () => {
+        if (refuseSockets) throw new Error("no more sockets");
         const socket = new FakeSocket();
         sockets.push(socket);
         return socket;
@@ -83,6 +85,9 @@ function queuedRunner() {
       runner.applyStatus(
         statusWith({ type: "connectWebSocket", url: "wss://api.example.test" }),
       ),
+    refuseSockets(refuse: boolean) {
+      refuseSockets = refuse;
+    },
     async runQueue() {
       for (const run of queue.splice(0)) await run();
     },
@@ -110,4 +115,20 @@ test("events of a replaced socket never reach the engine, even if already queued
   socket(1).emit("close", { code: 1006 });
   await runQueue();
   expect(calls).toEqual(["open", "frame new", "close 1006"]);
+});
+
+test("a socket that could not open fails only its own attempt", async () => {
+  const { calls, connect, refuseSockets, runQueue, socket } = queuedRunner();
+  refuseSockets(true);
+  connect();
+  await runQueue();
+  expect(calls).toEqual(["close 1006"]);
+
+  connect();
+  refuseSockets(false);
+  // This attempt replaces the failed one before its failure is delivered.
+  connect();
+  socket(0).emit("open");
+  await runQueue();
+  expect(calls).toEqual(["close 1006", "open"]);
 });
