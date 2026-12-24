@@ -21,6 +21,7 @@ export function storedPolicy(
   principalId: string,
 ) {
   return {
+    containerMutations: [],
     createdAt: "2026-05-20T12:00:00.000Z",
     head: {
       keyEpoch: 1,
