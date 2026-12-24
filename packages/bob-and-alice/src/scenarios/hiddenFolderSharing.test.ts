@@ -161,6 +161,18 @@ test("a group that loses a hidden folder cannot read what is written later", asy
     ["carol"],
   );
   await expectAccess(world, document);
+  // Alice deleted the folder, so the group has given up its grant. The folder still names
+  // the group, and the server takes no other change of the group until that is settled.
+  const dave = await memberOf(world, alice, "dave");
+  await expect(world.addToGroup(alice, team, dave)).rejects.toThrow();
+  const { history } = firstDevice(alice).transport;
+  expect(
+    history.findLast(({ status }) => status === 409)?.responseBody,
+  ).toEqual(
+    expect.objectContaining({
+      error: expect.stringContaining("every stale container grant"),
+    }),
+  );
 
   const current = world;
   const writes = await writesOf(firstDevice(alice), () =>
@@ -171,6 +183,7 @@ test("a group that loses a hidden folder cannot read what is written later", asy
   expect(await world.keyEpoch(alice, folder)).toBe(keyEpoch + 1);
   await world.editDocument(alice, document, "after the group lost it");
   await expectAccess(world, document);
+  await world.addToGroup(alice, team, dave);
 }, 300_000);
 
 // The server takes no change of a folder that cites an older state of any of its

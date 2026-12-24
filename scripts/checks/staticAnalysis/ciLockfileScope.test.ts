@@ -7,8 +7,20 @@ import { fixture } from "./fixture.testUtils";
 
 const repoRoot = resolve(import.meta.dir, "../../..");
 const script = resolve(import.meta.dir, "../ciChanges.ts");
-const none = { core: false, native: false, proofs: false, terraform: false };
-const all = { core: true, native: true, proofs: true, terraform: true };
+const none = {
+  bindings: false,
+  core: false,
+  native: false,
+  proofs: false,
+  terraform: false,
+};
+const all = {
+  bindings: true,
+  core: true,
+  native: true,
+  proofs: true,
+  terraform: true,
+};
 
 interface LockfileOptions {
   version?: string;

@@ -18,6 +18,12 @@ const ABANDONED_SECRET_CLEANUP_TTL_MS = 60_000;
 const MAX_TRACKED_CONSUMED_IDS = 128;
 
 export interface EngineRemoteWorkflowOptions {
+  /**
+   * Asked right before the engine gets the workflow, which may have waited for its
+   * turn. If it says no, the workflow ends with a `WorkflowNotStartedError`. Unlike
+   * `signal`, it leaves one that has started alone, and its caller gets the result.
+   */
+  readonly mayStart?: (() => boolean) | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
 }

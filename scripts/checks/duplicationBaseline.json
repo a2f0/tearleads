@@ -163,7 +163,7 @@
     "packages/core/crates/tearleads-core/src/keying/principal/policy": 263,
     "packages/core/crates/tearleads-engine-wasm/src": 5797,
     "packages/core/crates/tearleads-engine/src": 5107,
-    "packages/core/crates/tearleads-engine/src/admin": 1293,
+    "packages/core/crates/tearleads-engine/src/admin": 1297,
     "packages/core/crates/tearleads-engine/src/auth": 709,
     "packages/core/crates/tearleads-engine/src/backup": 137,
     "packages/core/crates/tearleads-engine/src/blobs": 102,
