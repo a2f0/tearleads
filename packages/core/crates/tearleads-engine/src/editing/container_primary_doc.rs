@@ -3,6 +3,7 @@
 use tearleads_client::ports::{RngPort, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::tombstone_holds::shown_links_sql;
 
 use crate::sync::RecordWriter;
 
@@ -20,7 +21,8 @@ fn is_hydrated_linked_document<S: StoragePort + ?Sized>(
 ) -> Result<bool, RepoError> {
     let rows = query_rows(
         storage,
-        r#"SELECT 1
+        &format!(
+            r#"SELECT 1
            FROM "document_projection" d
            LEFT JOIN "documents" stored
              ON stored.app_kind = 'documents' AND stored.local_id = d.local_id
@@ -28,12 +30,14 @@ fn is_hydrated_linked_document<S: StoragePort + ?Sized>(
              AND (
                d.container_id = ?2
                OR EXISTS (
-                 SELECT 1 FROM "document_container_projection" l
+                 SELECT 1 FROM {} l
                  WHERE l.document_id = d.document_id AND l.container_id = ?2
                )
              )
              AND NOT (stored.document_id IS NOT NULL AND stored.snapshot_end_version = '')
            LIMIT 1"#,
+            shown_links_sql()
+        ),
         vec![
             SqlValue::Text(document_id.to_owned()),
             SqlValue::Text(container_id.to_owned()),

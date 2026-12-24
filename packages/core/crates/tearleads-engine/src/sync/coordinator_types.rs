@@ -16,12 +16,12 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use crate::blobs::BlobStorePort;
 
 use super::SyncError;
-use super::container_restorations::{ContainerRestorationOutcome, ContainerRestorationStep};
 use super::coordinator_lanes::SyncLaneKind;
 use super::http::SyncHttpClient;
 use super::projections_wire::HeldProjectionCitations;
 use super::purge_standing::is_refused_deletion;
 use super::realtime_interest::InterestContainerNode;
+use super::signed_reads::{SignedReadOutcome, SignedReadStep};
 
 /// Closed lifecycle state of one [`super::coordinator::SyncEngine`] instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,23 +144,23 @@ where
         )
     }
 
-    /// Reads the removed folders that a listing has named again. An executor that
-    /// reads no signed states shows none of them.
+    /// Reads the signed state behind a listing. An executor that reads none leaves
+    /// removed folders removed and hidden notes hidden.
     ///
     /// # Errors
     /// Returns [`SyncError`] if the local database fails.
     #[allow(clippy::too_many_arguments)]
-    fn restore_containers(
+    fn read_signed_state(
         &mut self,
         _storage: &mut S,
         _client: &mut SyncHttpClient<'_, H, K>,
         _crypto: &C,
         _rng: &mut R,
         _held_citations: &mut HeldProjectionCitations,
-        _step: &mut ContainerRestorationStep,
+        step: &mut SignedReadStep,
         _now_iso: &str,
-    ) -> Result<ContainerRestorationOutcome, SyncError> {
-        Ok(ContainerRestorationOutcome::default())
+    ) -> Result<SignedReadOutcome, SyncError> {
+        Ok(step.take_outcome())
     }
 
     /// Evicts cached verified projections (e.g. after parent-lane access changes).

@@ -4,6 +4,7 @@
 
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
 
+use super::tombstone_holds::first_folder_sql;
 use super::{RepoError, exec_sql, opt_text_bind, req_text, run_in_savepoint};
 
 /// Summary projection row in `document_projection`.
@@ -66,28 +67,6 @@ pub fn replace_document_container_links<S: StoragePort + ?Sized>(
     })
 }
 
-/// Removes one projected `(document_id, container_id)` link from
-/// `document_container_projection`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn unlink_document_container<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    document_id: &str,
-    container_id: &str,
-) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"DELETE FROM "document_container_projection"
-           WHERE document_id = ?1 AND container_id = ?2"#,
-        vec![
-            SqlValue::Text(document_id.to_owned()),
-            SqlValue::Text(container_id.to_owned()),
-        ],
-    )?;
-    Ok(())
-}
-
 /// Lists container IDs linked to `document_id` in `document_container_projection`
 /// in deterministic ascending order.
 ///
@@ -113,7 +92,8 @@ pub fn list_document_container_links<S: StoragePort + ?Sized>(
 /// Upserts `document_projection` and `document_projection_text` atomically.
 ///
 /// Most writes move only `updated_at`, which one of the summary row's three
-/// indexes holds, so those leave the other two alone.
+/// indexes holds, so those leave the other two alone. A folder that hides the
+/// document is not stored: see [`first_folder_sql`].
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
@@ -124,12 +104,14 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
     attachment_names_json: Option<&str>,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "upsert_doc_projection", |tx| {
+        let folder = first_folder_sql("?2", "?3");
         let mut write = SqlQuery {
-            sql: r#"UPDATE "document_projection" SET updated_at = ?8
+            sql: format!(
+                r#"UPDATE "document_projection" SET updated_at = ?8
                WHERE local_id = ?1
                  AND (document_id, container_id, organization_id, document_kind, icon, title)
-                   IS (?2, ?3, ?4, ?5, ?6, ?7)"#
-                .to_owned(),
+                   IS (?2, {folder}, ?4, ?5, ?6, ?7)"#
+            ),
             bindings: vec![
                 SqlValue::Text(summary.local_id.clone()),
                 opt_text_bind(summary.document_id.as_deref()),
@@ -142,9 +124,10 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
             ],
         };
         if tx.exec(&write)?.rows_affected == 0 {
-            r#"INSERT INTO "document_projection"
+            write.sql = format!(
+                r#"INSERT INTO "document_projection"
                  (local_id, document_id, container_id, organization_id, document_kind, icon, title, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+               VALUES (?1, ?2, {folder}, ?4, ?5, ?6, ?7, ?8)
                ON CONFLICT (local_id) DO UPDATE SET
                  document_id = excluded.document_id,
                  container_id = excluded.container_id,
@@ -153,7 +136,7 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
                  icon = excluded.icon,
                  title = excluded.title,
                  updated_at = excluded.updated_at"#
-                .clone_into(&mut write.sql);
+            );
             let _ = tx.exec(&write)?;
         }
         let _ = exec_sql(
@@ -229,7 +212,8 @@ pub fn delete_document_projection<S: StoragePort + ?Sized>(
     })
 }
 
-/// Upserts a projected contact row in `contact_projection`.
+/// Upserts a projected contact row in `contact_projection`, in the same folder as
+/// [`upsert_document_projection`] does.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -237,12 +221,14 @@ pub fn upsert_contact_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     row: &ContactProjectionRecord,
 ) -> Result<(), RepoError> {
+    let folder = first_folder_sql("?2", "?3");
     let _ = exec_sql(
         storage,
-        r#"INSERT INTO "contact_projection" (
+        &format!(
+            r#"INSERT INTO "contact_projection" (
              local_id, document_id, container_id, first_name, last_name,
              nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+           ) VALUES (?1, ?2, {folder}, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
            ON CONFLICT (local_id) DO UPDATE SET
              document_id = excluded.document_id,
              container_id = excluded.container_id,
@@ -253,7 +239,8 @@ pub fn upsert_contact_projection<S: StoragePort + ?Sized>(
              user_id = excluded.user_id,
              encapsulation_public_key = excluded.encapsulation_public_key,
              is_self = excluded.is_self,
-             updated_at = excluded.updated_at"#,
+             updated_at = excluded.updated_at"#
+        ),
         vec![
             SqlValue::Text(row.local_id.clone()),
             opt_text_bind(row.document_id.as_deref()),
@@ -391,7 +378,8 @@ pub fn list_contact_projections<S: StoragePort + ?Sized>(
 }
 
 /// Updates the primary `container_id` on `document_projection` and
-/// `contact_projection` for `local_id` after container link replacement.
+/// `contact_projection` for `local_id` after container link replacement. One that
+/// hides the document is not stored: see [`first_folder_sql`].
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -401,28 +389,20 @@ pub fn update_document_projection_container<S: StoragePort + ?Sized>(
     container_id: Option<&str>,
     updated_at: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"UPDATE "document_projection"
-           SET container_id = ?2, updated_at = ?3
-           WHERE local_id = ?1"#,
-        vec![
-            SqlValue::Text(local_id.to_owned()),
-            opt_text_bind(container_id),
-            SqlValue::Text(updated_at.to_owned()),
-        ],
-    )?;
-    let _ = exec_sql(
-        storage,
-        r#"UPDATE "contact_projection"
-           SET container_id = ?2, updated_at = ?3
-           WHERE local_id = ?1"#,
-        vec![
-            SqlValue::Text(local_id.to_owned()),
-            opt_text_bind(container_id),
-            SqlValue::Text(updated_at.to_owned()),
-        ],
-    )?;
+    for table in ["document_projection", "contact_projection"] {
+        let folder = first_folder_sql(&format!("{table}.document_id"), "?2");
+        let _ = exec_sql(
+            storage,
+            &format!(
+                "UPDATE {table} SET container_id = {folder}, updated_at = ?3 WHERE local_id = ?1"
+            ),
+            vec![
+                SqlValue::Text(local_id.to_owned()),
+                opt_text_bind(container_id),
+                SqlValue::Text(updated_at.to_owned()),
+            ],
+        )?;
+    }
     Ok(())
 }
 

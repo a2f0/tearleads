@@ -15,19 +15,41 @@ use super::containers_docs::apply_document_lane_page;
 use super::containers_types::DocumentLaneCrawlOutcome;
 use super::containers_wire::ContainerDocumentSummaryWire;
 use super::document_link_set_helpers::persist_link_set_local_ack;
-use super::executor_doc_adopt_tests::{NOW, seed_projection};
+use super::executor_doc_adopt_tests::{NOW, apply_single_listed_doc_with_wm, seed_projection};
 use super::executor_doc_purge::sync_document_access_metadata;
+use super::held_placements::settle_document_by_verified_head;
 use super::manifest_epoch::ManifestEpoch;
-use crate::test_support::{TestRng, seed_container, seed_document_stub};
+use crate::test_support::{TestRng, read_document_head, seed_container, seed_document_stub};
 
 fn head(key_epoch: u32, manifest_epoch: i64, links: &[&str]) -> Value {
     json!({
         "contentKeyBundle": { "contentKeyEpoch": key_epoch },
         "documentManifest": {
             "manifestHash": format!("mh-{manifest_epoch}"),
-            "state": { "epoch": manifest_epoch, "linkedContainerIds": links }
+            "state": {
+                "organizationId": "org-1",
+                "documentId": "doc-1",
+                "epoch": manifest_epoch,
+                "linkedContainerIds": links,
+            }
         }
     })
+}
+
+/// A listing names a head in which the note `document_id` is in `folders`, and the
+/// device reads it. The listing alone moves nothing.
+pub(super) fn read_listed_head(
+    db: &mut NativeSqliteConnection,
+    listed_in: &str,
+    document_id: &str,
+    folders: &[&str],
+) {
+    let before = list_document_container_links(db, document_id).unwrap();
+    let listed = apply_single_listed_doc_with_wm(db, listed_in, document_id, folders, None, None);
+    assert_eq!(listed.discovered_document_ids, [document_id]);
+    let links = list_document_container_links(db, document_id).unwrap();
+    assert_eq!(links, before);
+    read_document_head(db, "documents", document_id, 1, folders);
 }
 
 /// A device whose note finished a sync with one update at `head`.
@@ -114,7 +136,16 @@ fn a_peers_edit_after_a_key_renewal_is_read_from_the_listing() {
 #[test]
 fn a_peers_move_after_several_key_renewals_reaches_the_new_folder() {
     let mut db = synced_device(&head(4, 1, &["shared"]));
-    let _ = list_note(&mut db, "archive", 3, 1, &["archive"]);
+    let asked = list_note(&mut db, "archive", 3, 1, &["archive"]);
+    assert_eq!(asked, ["doc-1"]);
+    assert_eq!(
+        list_document_container_links(&mut db, "doc-1").unwrap(),
+        ["shared"]
+    );
+    let next = head(4, 3, &["archive"]);
+    let is_settled =
+        settle_document_by_verified_head(&mut db, "documents", "loc-1", "doc-1", &next, NOW);
+    assert!(is_settled.unwrap());
     assert_eq!(
         list_document_container_links(&mut db, "doc-1").unwrap(),
         ["archive"]

@@ -8,18 +8,14 @@ use tearleads_client::ports::{
 };
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::sync::lane::SyncLaneRun;
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 
 use crate::blobs::BlobStorePort;
 
-use super::step_container_restore::{
-    ContainerRestorationOutcome, ContainerRestorationStep, RestorationResult,
-};
-use crate::sync::SyncError;
+use super::step_container_restore::{ContainerRestorationOutcome, RestorationResult};
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::coordinator::SyncEngine;
 use crate::sync::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS, SyncLaneKind};
-use crate::sync::coordinator_types::{SyncEngineDeps, SyncLaneExecutor};
+use crate::sync::coordinator_types::SyncEngineDeps;
 
 /// When the next run may start.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -190,13 +186,12 @@ impl SyncEngine {
             .is_some_and(|failure| failure.latest_is_http_access_loss)
     }
 
-    pub(in crate::sync) fn execute_container_restorations<S, H, W, B, C, K, R, E>(
+    /// Requests what the folders of a run owe next.
+    pub(in crate::sync) fn pass_on_restored_containers<S, H, W, B, C, K, R>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
-        executor: &mut E,
-        now_iso: &str,
-    ) -> Result<bool, SyncError>
-    where
+        done: &ContainerRestorationOutcome,
+    ) where
         S: StoragePort + ?Sized,
         H: HttpPort + ?Sized,
         W: WebSocketPort + ?Sized,
@@ -204,51 +199,20 @@ impl SyncEngine {
         C: BulkCryptoPort + ?Sized,
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
-        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
     {
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
-            return Ok(false);
-        }
-        if !self.may_restore_containers(deps.clock.now_ms()) {
-            return Ok(true);
-        }
-        let mut step = ContainerRestorationStep::new(
-            self.paused_organization_ids(),
-            Self::next_revalidation_revision(deps.rng)?,
-        );
-        let mut client = self.http_client(deps.http, deps.clock)?;
-        let read = executor.restore_containers(
-            deps.storage,
-            &mut client,
-            deps.crypto,
-            deps.rng,
-            self.held_citations_mut(),
-            &mut step,
-            now_iso,
-        );
-        // A folder shown before the run was cut short still owes its listings.
-        let (outcome, cut_short) = match read {
-            Ok(outcome) => (outcome, None),
-            Err(err) => (step.take_outcome(), Some(err)),
-        };
-        self.wake_restored_container_lanes(&outcome.listed);
-        self.request_listed_followups(&outcome.listed);
-        if outcome.listed.woken_create_intents {
+        self.wake_restored_container_lanes(&done.listed);
+        self.request_listed_followups(&done.listed);
+        if done.listed.woken_create_intents {
             self.request_local_intents_replay();
         }
-        for (cid, doc_id) in &outcome.listed.metadata_sync_container_ids {
+        for (cid, doc_id) in &done.listed.metadata_sync_container_ids {
             self.request_metadata_document_sync(cid.clone(), doc_id.clone());
         }
-        for cid in &outcome.listed.hydrated_container_ids {
+        for cid in &done.listed.hydrated_container_ids {
             self.request_container_crawl(Some(cid.clone()));
         }
         self.declare_interest(deps);
-        self.record_container_restorations(&outcome, deps.clock.now_ms());
-        match (cut_short, outcome.retry) {
-            (Some(err), _) => Err(err),
-            (None, Some(why)) => Err(SyncError::RestorationDeferred(why)),
-            (None, None) => Ok(!outcome.paused),
-        }
+        self.record_container_restorations(done, deps.clock.now_ms());
     }
 }
 
@@ -299,7 +263,7 @@ mod tests {
             let admitted = engine.scheduler_mut().admit_next(now_ms).unwrap();
             assert!(engine.may_restore_containers(now_ms));
             engine.record_container_restorations(&ContainerRestorationOutcome::default(), now_ms);
-            let err = SyncError::RestorationDeferred("overtaken twice".to_owned());
+            let err = SyncError::ReadDeferred("overtaken twice".to_owned());
             engine.settle_failed_lane(&admitted.key, admitted.token, now_ms, &err);
             engine.request_container_restorations();
             let next_ms = engine.scheduler_mut().next_wakeup_ms().unwrap();

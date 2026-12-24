@@ -6,8 +6,7 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
-    replace_document_container_links, upsert_document,
+    get_document, list_document_container_links, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_engine::blobs::BlobStorePort;
@@ -16,7 +15,7 @@ use tearleads_engine::crdt::document_shape::DocumentAttachment;
 use crate::account_store::NativeAccountStore;
 use crate::targets::TargetName;
 use crate::vfs::{vfs_read_file, vfs_readdir, vfs_stat};
-use crate::vfs_tests::{FP, NOW, seed_container, seed_structured_doc};
+use crate::vfs_tests::{FP, NOW, document_record, seed_container, seed_structured_doc};
 use crate::vfs_write::{vfs_export_tree, vfs_update_note};
 
 #[test]
@@ -214,25 +213,7 @@ fn overwrite_doc_meta(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let _ = upsert_document(
         db,
-        &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: document_id.map(str::to_owned),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: access_level.to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T12:15:00.000Z".to_owned(),
-        },
+        &document_record(local_id, document_id, access_level, String::new()),
     )?;
     Ok(())
 }

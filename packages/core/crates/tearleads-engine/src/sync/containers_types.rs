@@ -301,10 +301,11 @@ pub struct ParentLaneCrawlOutcome {
 /// Summary returned by [`super::containers::crawl_container_document_lane`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DocumentLaneCrawlOutcome {
-    /// Server document IDs discovered or updated.
+    /// Server document IDs that have to sync.
     pub discovered_document_ids: Vec<String>,
-    /// Server document IDs unlinked from this container via tombstone.
-    pub unlinked_document_ids: Vec<String>,
+    /// Server document IDs that a tombstone hides in this container, or that are
+    /// listed here without a link, until their signed heads are read.
+    pub unplaced_document_ids: Vec<String>,
     /// Whether the caller's revalidation revision was settled via CAS.
     pub revalidation_settled: bool,
     /// Non-fatal lane refusal (`403`, `404`, `409`).
@@ -325,20 +326,22 @@ pub struct DocumentLaneCrawlOutcome {
     pub wake_local_intents: bool,
 }
 
+/// The row of a listed document that this device has never read. It claims no
+/// epoch and no head, and `effective_access_level` is that of the folder.
 pub(super) fn build_discovered_document_record(
     app_kind: &str,
-    local_id: String,
     item: &ContainerDocumentSummaryWire,
+    effective_access_level: String,
     peer_salt: &str,
     now_iso: &str,
 ) -> tearleads_client::repos::documents::DocumentRecord {
     tearleads_client::repos::documents::DocumentRecord {
         app_kind: app_kind.to_owned(),
-        local_id,
+        local_id: item.id.clone(),
         document_id: Some(item.id.clone()),
-        access_epoch: item.current_access_epoch,
-        access_state_hash: Some(item.current_access_state_hash.clone()),
-        effective_access_level: item.effective_access_level.clone(),
+        access_epoch: 1,
+        access_state_hash: None,
+        effective_access_level,
         last_commit_lsn: None,
         pending_base_version: None,
         pull_continuation: None,

@@ -28,6 +28,7 @@ use crate::sync::executor_doc_adopt_move::{
     AdoptedLinksSpec, BirthManifestMatch, apply_adopted_links_and_optional_move,
     classify_birth_manifest_match, resolve_local_move_target,
 };
+use crate::sync::listed_epoch_tests::read_listed_head;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 pub(super) const NOW: &str = "2026-06-01T00:00:00.000Z";
@@ -277,7 +278,7 @@ fn denied_placement_intent_does_not_freeze_subsequent_peer_listings() {
     let mut conn = setup_adopted_move("local-denied", "doc-denied", "intent-denied");
     park_move_as_denied(&mut conn, "doc-denied");
 
-    apply_single_listed_doc(&mut conn, "other", "doc-denied", &["other"]);
+    read_listed_head(&mut conn, "other", "doc-denied", &["other"]);
     assert_eq!(
         list_document_container_links(&mut conn, "doc-denied").unwrap(),
         vec!["other".to_owned()]
@@ -287,7 +288,7 @@ fn denied_placement_intent_does_not_freeze_subsequent_peer_listings() {
         .unwrap();
     assert_eq!(proj.container_id.as_deref(), Some("other"));
 
-    // Listing cleared the parked intent's stale targets so a subsequent move
+    // The head cleared the parked intent's stale targets so a subsequent move
     // (other -> drafts) must NOT re-link the previously refused "archive" folder.
     let moved = relink_doc_move(&mut conn, "local-denied", "doc-denied", "other", "drafts");
     assert!(moved.intent_enqueued);

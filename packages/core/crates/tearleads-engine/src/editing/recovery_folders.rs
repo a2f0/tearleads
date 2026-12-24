@@ -6,6 +6,7 @@ use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{TombstoneReason, record_container_tombstone};
 use tearleads_client::repos::documents::delete_document_local_records;
 use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::tombstone_holds::shown_links_sql;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::hash::sha256_bytes;
 
@@ -342,16 +343,17 @@ pub fn discard_recovery_folder<S: StoragePort + ?Sized>(
             bindings: vec![SqlValue::Text(container_id.to_owned())],
         })?;
         let _ = tx.exec(&SqlQuery {
-            sql: r#"UPDATE "document_projection"
+            sql: format!(
+                r#"UPDATE "document_projection"
                     SET container_id = (
-                      SELECT l.container_id FROM "document_container_projection" l
-                      WHERE l.document_id = document_projection.document_id
-                      ORDER BY l.container_id ASC LIMIT 1
+                      SELECT MIN(shown.container_id) FROM {} shown
+                      WHERE shown.document_id = document_projection.document_id
                     ),
                     organization_id = COALESCE(organization_id, ?2),
                     updated_at = ?3
-                    WHERE container_id = ?1"#
-                .to_owned(),
+                    WHERE container_id = ?1"#,
+                shown_links_sql()
+            ),
             bindings: vec![
                 SqlValue::Text(container_id.to_owned()),
                 SqlValue::Text(organization_id.to_owned()),

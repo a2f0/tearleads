@@ -16,6 +16,9 @@ use tearleads_client::repos::intents::{
     PLACEMENT_RECONCILED_HOLD_KIND, upsert_local_intent,
 };
 use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::tombstone_holds::{
+    list_shown_document_container_links, list_tombstone_holds_of_document,
+};
 use tearleads_client::repos::typed_places::{choose_folders, choose_shown_folders};
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, DocumentLaneRevalidation, FULL_RESCAN_REVALIDATION_PREFIX,
@@ -24,6 +27,7 @@ use tearleads_client::repos::watermarks::{
 use tearleads_core::canonical::StringSet;
 
 use super::{DOCUMENTS_APP_KIND, EditingError};
+use crate::sync::held_placements::make_way_for_own_move;
 
 pub(crate) struct DocumentPlacementIntentWrite<'a> {
     pub intent_id: &'a str,
@@ -147,11 +151,38 @@ pub(crate) fn clear_parked_document_placement_intent<S: StoragePort + ?Sized>(
     })
 }
 
-pub(crate) fn load_relink_doc_and_links<S: StoragePort + ?Sized>(
+/// A document and the folders that it is in, as far as this device knows.
+pub(crate) struct PlacedDocument {
+    pub(crate) row: DocumentRecord,
+    pub(crate) projection: Option<DocumentProjectionRecord>,
+    /// The folders that show it.
+    pub(crate) shown: StringSet,
+    /// Those that it is linked to and that a listing hides it in. Its head may still
+    /// name them, and the user may write in it because of them.
+    pub(crate) hidden: StringSet,
+}
+
+impl PlacedDocument {
+    /// The folder that shows it first.
+    pub(crate) fn primary(&self) -> Option<&str> {
+        self.projection.as_ref()?.container_id.as_deref()
+    }
+
+    pub(crate) fn organization_id(&self) -> Option<&str> {
+        self.projection.as_ref()?.organization_id.as_deref()
+    }
+
+    /// Every folder that it is linked to.
+    pub(crate) fn links(&self) -> StringSet {
+        StringSet::from_iter(self.shown.iter().chain(&self.hidden).cloned())
+    }
+}
+
+pub(crate) fn load_placed_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: Option<&str>,
     document_id: Option<&str>,
-) -> Result<(DocumentRecord, Option<DocumentProjectionRecord>, StringSet), EditingError> {
+) -> Result<PlacedDocument, EditingError> {
     let doc_row = match (local_id, document_id) {
         (Some(lid), _) if !lid.is_empty() => get_document(storage, DOCUMENTS_APP_KIND, lid)?,
         (_, Some(did)) if !did.is_empty() => {
@@ -166,30 +197,70 @@ pub(crate) fn load_relink_doc_and_links<S: StoragePort + ?Sized>(
     .ok_or_else(|| {
         EditingError::DocumentNotFound(local_id.or(document_id).unwrap_or("<missing>").to_owned())
     })?;
-    let proj = get_document_projection(storage, &doc_row.local_id)?;
-    let existing_primary = proj.as_ref().and_then(|p| p.container_id.as_deref());
-    let mut current_links: StringSet = match doc_row.document_id.as_deref() {
-        Some(doc_id) => tearleads_core::canonical::StringSet::from_iter(
-            list_document_container_links(storage, doc_id)?,
-        ),
-        None => StringSet::new(),
+    let mut placed = PlacedDocument {
+        projection: get_document_projection(storage, &doc_row.local_id)?,
+        row: doc_row,
+        shown: StringSet::new(),
+        hidden: StringSet::new(),
     };
-    if let Some(primary) = existing_primary.filter(|s| !s.is_empty()) {
-        current_links.insert(primary.to_owned());
+    if let Some(doc_id) = placed.row.document_id.as_deref() {
+        placed.shown = StringSet::from_iter(list_shown_document_container_links(storage, doc_id)?);
+        placed.hidden = StringSet::from_iter(list_document_container_links(storage, doc_id)?);
     }
-    Ok((doc_row, proj, current_links))
+    if let Some(primary) = placed
+        .primary()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+    {
+        placed.shown.insert(primary);
+    }
+    for folder in &placed.shown {
+        placed.hidden.remove(folder);
+    }
+    Ok(placed)
 }
 
+/// Where [`write_relink_projections`] shows a document.
+pub(crate) struct ShownPlaces {
+    /// The first folder, or empty if the document is in Recovery.
+    pub(crate) primary: String,
+    pub(crate) folders: Vec<String>,
+}
+
+/// Links a document to `links` until the server has taken the move over, first to
+/// `primary_container_id` if that shows it.
+///
+/// What a listing said before does not hide it in the folders of `chosen`, which the user
+/// has chosen now, but is still to be answered if the server refuses the move. In others
+/// it stays hidden, and the user is not taken to agree with their readers.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
     server_doc_id: Option<&str>,
     primary_container_id: &str,
     expected_org: Option<&str>,
-    next_link_refs: &[&str],
+    links: &StringSet,
+    chosen: &StringSet,
     now_iso: &str,
-) -> Result<(), RepoError> {
-    choose_folders(tx, local_id, next_link_refs)?;
+) -> Result<ShownPlaces, RepoError> {
+    let holds = match server_doc_id {
+        Some(doc_id) => list_tombstone_holds_of_document(tx, doc_id)?,
+        None => Vec::new(),
+    };
+    let mut shown = links.clone();
+    for hold in holds {
+        if hold.hides_link() && !chosen.contains(&hold.container_id) {
+            shown.remove(&hold.container_id);
+        }
+    }
+    let places = ShownPlaces {
+        primary: fallback_primary_container(Some(primary_container_id), None, &shown),
+        folders: shown.into_iter().collect(),
+    };
+    let primary = Some(&places.primary).filter(|folder| !folder.is_empty());
+    let primary = || primary.map_or(SqlValue::Null, |folder| SqlValue::Text(folder.clone()));
+    choose_folders(tx, local_id, &refs(&places.folders))?;
     let _ = tx.exec(&SqlQuery {
         sql: r#"UPDATE "document_projection"
                 SET container_id = ?2, organization_id = COALESCE(organization_id, ?3), updated_at = ?4
@@ -197,7 +268,7 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
             .to_owned(),
         bindings: vec![
             SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(primary_container_id.to_owned()),
+            primary(),
             expected_org.map_or(SqlValue::Null, |s| SqlValue::Text(s.to_owned())),
             SqlValue::Text(now_iso.to_owned()),
         ],
@@ -209,18 +280,24 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
             .to_owned(),
         bindings: vec![
             SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(primary_container_id.to_owned()),
+            primary(),
             SqlValue::Text(now_iso.to_owned()),
         ],
     })?;
     if let Some(doc_id) = server_doc_id {
-        replace_document_container_links(tx, doc_id, next_link_refs, now_iso)?;
+        let links = Vec::from_iter(links.iter().map(String::as_str));
+        replace_document_container_links(tx, doc_id, &links, now_iso)?;
+        make_way_for_own_move(tx, doc_id, chosen, now_iso)?;
     } else {
         // Clear any legacy local_id-keyed link row written by `saveDocument` so
         // the old container does not linger in `document_container_projection`.
         replace_document_container_links(tx, local_id, &[], now_iso)?;
     }
-    Ok(())
+    Ok(places)
+}
+
+fn refs(ids: &[String]) -> Vec<&str> {
+    ids.iter().map(String::as_str).collect()
 }
 
 pub(crate) fn fallback_primary_container(

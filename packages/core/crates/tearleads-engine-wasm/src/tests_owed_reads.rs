@@ -11,8 +11,7 @@ use tearleads_client::repos::document_discovery::{
     request_document_listing_revalidations,
 };
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, replace_document_container_links, unlink_document_container,
-    upsert_document,
+    DocumentSyncFailure, get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
@@ -85,12 +84,8 @@ fn a_launch_asks_for_an_owed_read_only_if_it_can_succeed() {
     seed_owed(&host, "healthy", false);
     seed_owed(&host, "failed", true);
     seed_owed(&host, "unlinked", false);
-    unlink_document_container(
-        &mut HostStoragePort::new(&host),
-        "doc-unlinked",
-        "folder-unlinked",
-    )
-    .unwrap();
+    replace_document_container_links(&mut HostStoragePort::new(&host), "doc-unlinked", &[], NOW)
+        .unwrap();
 
     let runtime = state.sync.as_mut().unwrap();
     runtime.enqueue_durable_discovery_syncs(&mut HostStoragePort::new(&host));

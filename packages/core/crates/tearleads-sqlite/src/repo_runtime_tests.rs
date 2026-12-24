@@ -233,8 +233,9 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "container_role_claims",
     // repos/refuted_container_roles.rs (1)
     "refuted_container_roles",
-    // repos/container_reconcile.rs + dormant_metadata.rs (4)
+    // repos/tombstone_holds.rs (1)
     "container_document_tombstone_holds",
+    // repos/container_reconcile.rs + dormant_metadata.rs (3)
     "container_metadata_revalidations",
     "dormant_container_metadata",
     "dormant_metadata_sweep_requests",

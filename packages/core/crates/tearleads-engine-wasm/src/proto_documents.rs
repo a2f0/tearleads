@@ -1,7 +1,7 @@
 //! Stateful Protobuf handler implementation for `EngineDocumentService`.
 
-use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::repos::history::list_history_tail_updates_bounded;
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_engine::editing::{
     DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT,
 };
@@ -139,7 +139,7 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
     ) -> Result<ListDocumentContainerLinksResponse, Self::Error> {
         let local_id = require_non_empty(&request.local_id, "localId")?;
         let mut storage = HostStoragePort::new(self.host);
-        let container_ids = list_document_container_links(&mut storage, local_id)
+        let container_ids = list_shown_document_container_links(&mut storage, local_id)
             .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
         Ok(ListDocumentContainerLinksResponse { container_ids })
     }

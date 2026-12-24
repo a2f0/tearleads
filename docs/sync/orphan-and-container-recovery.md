@@ -17,10 +17,12 @@ scoped to the active [organization](../glossary/principals.md#organization):
   documents whose `container_id` is `NULL` with no surviving link in
   `document_container_projection`, whether detached by a container tombstone
   cascade or created locally before receiving a first container.
-- **Tombstone-held placements**: documents whose primary `container_id` and
-  every `document_container_projection` link are hidden under an unsigned
-  `container_document_tombstone_holds` entry while their link rows stay intact
-  awaiting head verification.
+- **Tombstone-held placements**: documents that an unsigned listing says have
+  left every folder they were in. Each `document_container_projection` link is
+  hidden by a `container_document_tombstone_holds` entry and stays intact, and
+  the primary `container_id` is `NULL`, until the
+  [signed head](../developer/client-sdk/document-links.md#a-document-that-a-listing-says-is-gone)
+  decides.
 - **Retained and orphaned folders**: the Recovery collection also surfaces
   dormant retained folder metadata (below), folders with pending or blocked
   moves to absent parents, and local orphan folders.
@@ -124,7 +126,9 @@ it, so one that the server refuses, leaves out, or serves with a broken
 signature keeps none of the others hidden. Each container gets its own answer:
 
 - **Shown:** the fence is lifted, and the lanes below the container are read from
-  the beginning, which brings its children back.
+  the beginning, which brings its children back. A document that this device kept
+  returns once
+  [its signed head names the container](../developer/client-sdk/document-links.md#what-a-folder-listing-can-change).
   Its name and icon are read from the name document that the removal left on this
   device. A newer one that the listing counts is stored as owed and follows.
 - **Refused** (`403`, `404`, or a state without access): the row goes.

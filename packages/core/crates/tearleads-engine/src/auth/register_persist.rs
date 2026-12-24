@@ -366,7 +366,7 @@ fn persist_profile_documents<S: StoragePort + ?Sized>(
         )?;
         replace_document_container_links(
             tx,
-            profile.local_id,
+            &profile.doc.document_id,
             &[profile.doc.container_id.as_str()],
             input.now_iso,
         )?;
