@@ -165,9 +165,10 @@ without re-triage.
   them; deployed Workers and the published packages contain neither. A peer has
   to flood the socket with pings, and here the peers are this machine's own
   browser, tests, and Workers runtime. Do not expose a Miniflare port to another
-  machine. Remove the first path when Miniflare pins 8.23.0 or later. The second
-  is inside happy-dom's `^8.21.0` range, but Bun resolves a refresh to
-  Miniflare's 8.21.0, so it goes at the same time.
+  machine. There is no override: it would need testing against every Miniflare
+  update to cover a local risk. Remove the first path when Miniflare pins 8.23.0
+  or later. The second is inside happy-dom's `^8.21.0` range, but Bun resolves a
+  refresh to Miniflare's 8.21.0, so it goes at the same time.
 - **`domutils@3.2.2`, high and moderate, fixed after 4.0.2, and
   `css-what@7.0.0`, moderate, fixed in 8.1.0.**
   Path: `astro@7.5.3` → `svgo@4.1.0` → `css-select@6.0.0`; SVGO also uses
