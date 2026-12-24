@@ -170,10 +170,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       for (const item of request?.systemContainers ?? []) {
         assertWellFormedString("system containers.icon", item?.icon);
       }
-      assertWellFormedString("members head.principal type", request?.membersHead?.principalType);
-      assertWellFormedString("members head.principal id", request?.membersHead?.principalId);
-      assertWellFormedString("members head.state hash", request?.membersHead?.stateHash);
-      assertWellFormedString("members head.key fingerprint", request?.membersHead?.keyFingerprint);
       assertWellFormedString("signer.user id", request?.signer?.userId);
       assertWellFormedString("signer.device id", request?.signer?.deviceId);
       assertWellFormedString("profile document id", request?.profileDocumentId);
@@ -413,10 +409,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       for (const item of request?.systemContainers ?? []) {
         assertWellFormedString("system containers.icon", item?.icon);
       }
-      assertWellFormedString("members head.principal type", request?.membersHead?.principalType);
-      assertWellFormedString("members head.principal id", request?.membersHead?.principalId);
-      assertWellFormedString("members head.state hash", request?.membersHead?.stateHash);
-      assertWellFormedString("members head.key fingerprint", request?.membersHead?.keyFingerprint);
       assertWellFormedString("signer.user id", request?.signer?.userId);
       assertWellFormedString("signer.device id", request?.signer?.deviceId);
       assertWellFormedString("profile document id", request?.profileDocumentId);

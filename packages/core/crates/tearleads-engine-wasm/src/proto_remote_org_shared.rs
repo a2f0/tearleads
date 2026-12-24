@@ -1,18 +1,14 @@
 //! Shared typed Protobuf decoders for `RemoteOrgWorkflowRequest` sub-messages.
 
 use tearleads_core::hash::sha256_bytes;
-use tearleads_engine::admin::org_leave::OrganizationLeaveMembersHead;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
-use tearleads_proto::engine::v1::{
-    RemotePolicyHistorySigner, RemotePrincipalHeadRef, RemotePrincipalSigner,
-};
+use tearleads_proto::engine::v1::{RemotePolicyHistorySigner, RemotePrincipalSigner};
 use zeroize::Zeroizing;
 
 use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty};
 use crate::proto_remote_auth_shared::{opt_string, require_slice_non_empty};
-use tearleads_engine::sync::is_sha256_hex;
 
 pub(crate) fn decode_principal_signer_proto(
     raw: Option<&RemotePrincipalSigner>,
@@ -29,33 +25,6 @@ pub(crate) fn decode_principal_signer_proto(
             &s.signing_secret_key,
             "signer.signingSecretKey",
         )?),
-    })
-}
-
-pub(crate) fn decode_leave_members_head_proto(
-    raw: Option<&RemotePrincipalHeadRef>,
-) -> Result<OrganizationLeaveMembersHead, EngineProtoError> {
-    let mh =
-        raw.ok_or_else(|| EngineProtoError::invalid_argument("missing required 'membersHead'"))?;
-    if mh.version < 1 || mh.key_epoch < 1 {
-        return Err(EngineProtoError::invalid_argument(
-            "membersHead version and keyEpoch must be >= 1",
-        ));
-    }
-    let state_hash = require_non_empty(&mh.state_hash, "membersHead.stateHash")?.to_owned();
-    let key_fingerprint =
-        require_non_empty(&mh.key_fingerprint, "membersHead.keyFingerprint")?.to_owned();
-    if !is_sha256_hex(&state_hash) || !is_sha256_hex(&key_fingerprint) {
-        return Err(EngineProtoError::invalid_argument(
-            "membersHead stateHash and keyFingerprint must be 64-hex",
-        ));
-    }
-    Ok(OrganizationLeaveMembersHead {
-        principal_id: require_non_empty(&mh.principal_id, "membersHead.principalId")?.to_owned(),
-        version: mh.version,
-        key_epoch: mh.key_epoch,
-        state_hash,
-        key_fingerprint,
     })
 }
 

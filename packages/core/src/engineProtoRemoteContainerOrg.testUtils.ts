@@ -1,7 +1,6 @@
 import { expect } from "bun:test";
 import type {
   EngineRemoteGroupCommitBaseInput,
-  EngineRemotePrincipalHeadRefInput,
   EngineRemotePrincipalSignerInput,
 } from "./engineRemoteOrgWorkflowTypes";
 import type { EngineRemoteContainerMutationBaseInput } from "./engineRemoteWorkflowTypes";
@@ -62,15 +61,6 @@ export const SIGNER: EngineRemotePrincipalSignerInput = {
   signingPublicKeyBase64: SIG_PUB_B64,
   signingSecretKeyBase64: SIG_SEC_B64,
   userId: USER_ID,
-};
-
-export const HEAD: EngineRemotePrincipalHeadRefInput = {
-  keyEpoch: 1,
-  keyFingerprint: HEX64_B,
-  principalId: GROUP_ID,
-  principalType: "group",
-  stateHash: HEX64_A,
-  version: 2,
 };
 
 export type ExpectedRemoteOutcome =

@@ -41,10 +41,15 @@ async function storedLeaveRequest(actor: Device, member: User) {
   return user.leaveRequest;
 }
 
-async function askToLeave(member: User, organizationId: string) {
-  const result = await device(
-    member,
-  ).sdk.organizations.memberships.setLeaveRequested(organizationId, true);
+async function askToLeave(
+  member: User,
+  organizationId: string,
+  from = device(member),
+) {
+  const result = await from.sdk.organizations.memberships.setLeaveRequested(
+    organizationId,
+    true,
+  );
   expect(result.status).toBe("updated");
 }
 
@@ -178,6 +183,19 @@ for (const by of ["nobody", "Carol"] as const) {
     expectNoSecurityIncidents(current);
   }, 300_000);
 }
+
+// Bob's tablet has met nobody: not Alice, who founded the organization, and none
+// of its groups. It reads who may sign for the organization before it asks.
+test("a new device asks to leave an organization", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  await world.addToOrganization(alice, bob);
+  const tablet = await world.newDevice(bob);
+  await askToLeave(bob, device(alice).organizationId, tablet);
+  expect(await shownLeaveRequest(alice, bob)).not.toBeNull();
+  expectNoSecurityIncidents(world);
+}, 300_000);
 
 // The check needs more than the directory. While the server cannot serve Bob's
 // devices, his honest request is not shown, and no result is stored. It appears

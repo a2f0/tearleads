@@ -6,7 +6,6 @@ import {
   type ExpectedRemoteOutcome,
   GROUP_COMMIT,
   GROUP_ID,
-  HEAD,
   HEX64_A,
   HEX64_B,
   KEM_PUB_B64,
@@ -254,7 +253,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         ],
         [
           {
-            membersHead: HEAD,
             operation: "leaveOrganization",
             organizationId: ORG_ID,
             signer: SIGNER,
@@ -275,7 +273,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         [
           {
             actor: { kind: "enrolledDevice" },
-            membersHead: HEAD,
             operation: "leaveOrganization",
             organizationId: ORG_ID,
             userId: USER_ID,

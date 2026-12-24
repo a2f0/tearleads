@@ -24,17 +24,17 @@ use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::find_http_effect;
-use crate::tests_remote_auth_ops::call_ok;
+use crate::tests_remote_auth_ops::{call_ok, first_http};
 use crate::tests_remote_mutations_fixtures::{
     ActorFixture, build_root_projection, build_share_command_params,
 };
+use crate::tests_remote_org_groups::{ORG_ID, known_organization};
 use crate::tests_remote_org_removed_device::go_live;
 use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
 };
 
 const ORIGIN: &str = "https://api.tearleads.test";
-const ORG_ID: &str = "22222222-2222-4222-8222-222222222222";
 const NOW_ISO: &str = "2026-06-01T00:00:00.000Z";
 
 struct Install {
@@ -45,6 +45,10 @@ struct Install {
 impl Install {
     fn enroll(server: &mut MockAuthServer, keys: &RootKeys) -> Self {
         let (host, state) = enroll_root(server, keys);
+        // The first install knows the organization that it is going to leave.
+        if server.organization_policy.is_none() {
+            server.organization_policy = Some(known_organization(&host, ORIGIN));
+        }
         Self { host, state }
     }
 
@@ -104,10 +108,6 @@ impl Install {
                 "organizationId": ORG_ID,
                 "userId": TEST_USER_ID,
                 "actor": { "kind": "enrolledDevice" },
-                "membersHead": {
-                    "principalId": "grp-members", "version": 1, "keyEpoch": 1,
-                    "stateHash": "a".repeat(64), "keyFingerprint": "b".repeat(64),
-                },
                 "nowIso": NOW_ISO,
             }),
         )
@@ -136,9 +136,10 @@ fn the_enrolled_device_signs_at_the_newest_state_of_its_chain() {
     let mut phone = Install::enroll(&mut server, &keys);
 
     let current = phone.ask_to_leave();
-    assert_eq!(
-        current["effects"][0]["method"], "PUT",
-        "a current row needs no other request first: {current}"
+    let (_, _, url, _) = first_http(&current);
+    assert!(
+        url.contains("/principals/organization/"),
+        "a current row needs no list of the devices first: {url}"
     );
     let done = drive_workflow(&phone.host, &mut phone.state, &mut server, current);
     assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");

@@ -5,6 +5,9 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use super::*;
 use crate::tests_live_sync_fixtures::find_http_effect;
 
+#[path = "tests_remote_org_leave.rs"]
+mod leave;
+
 const OTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
 
 /// The first policy of [`OTHER_ORG`], which `founder` signed on another device, as

@@ -45,15 +45,6 @@ export interface EngineRemotePrincipalSignerInput {
   readonly signingSecretKeyBase64: string;
 }
 
-export interface EngineRemotePrincipalHeadRefInput {
-  readonly principalType?: string;
-  readonly principalId: string;
-  readonly version: number;
-  readonly keyEpoch: number;
-  readonly stateHash: string;
-  readonly keyFingerprint: string;
-}
-
 export interface EngineRemotePolicyHistorySignerInput {
   readonly userId: string;
   readonly signingPublicKeyBase64?: string;
@@ -136,14 +127,12 @@ export type EngineRemoteOrgWorkflowInput = {
   | {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
-      readonly membersHead: EngineRemotePrincipalHeadRefInput;
       readonly signer: EngineRemotePrincipalSignerInput;
       readonly nowIso?: string;
     }
   | {
       readonly operation: "leaveOrganization";
       readonly organizationId: string;
-      readonly membersHead: EngineRemotePrincipalHeadRefInput;
       /** The engine signs with the key of the user's enrolled device. */
       readonly actor: { readonly kind: "enrolledDevice" };
       readonly userId: string;
