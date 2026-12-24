@@ -17,17 +17,14 @@ export interface ScreensaverProviderProps {
   gracePeriodMs?: number;
   verifyPin?: ScreensaverPinVerifier | undefined;
 }
-const {
-  context: ScreensaverContext,
-  useOptional: useOptionalScreensaver,
-  useRequired: useScreensaver,
-} = createRequiredContext<ScreensaverControls>(
+const screensaverContext = createRequiredContext<ScreensaverControls>(
   "useScreensaver requires ScreensaverProvider",
 );
 
 // The optional twin lets a control that starts the screensaver hide itself
 // where the host mounted no provider.
-export { useOptionalScreensaver, useScreensaver };
+export const useOptionalScreensaver = screensaverContext.useOptional;
+export const useScreensaver = screensaverContext.useRequired;
 
 export function ScreensaverProvider({
   children,
@@ -43,7 +40,7 @@ export function ScreensaverProvider({
     [start, stop, isActive],
   );
   return (
-    <ScreensaverContext.Provider value={value}>
+    <screensaverContext.context.Provider value={value}>
       {children}
       {isActive && (
         <ScreensaverOverlay
@@ -64,6 +61,6 @@ export function ScreensaverProvider({
           )}
         </ScreensaverOverlay>
       )}
-    </ScreensaverContext.Provider>
+    </screensaverContext.context.Provider>
   );
 }

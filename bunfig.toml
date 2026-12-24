@@ -1,5 +1,9 @@
 [install]
 exact = true
+# dependency-cruiser imports typescript without declaring it. Bun would link
+# either installed version for it, at random; keep both out of the hoisted
+# folder so it finds the root version 6. Patterns match the names in bun.lock.
+hoistPattern = ["!typescript", "!@typescript/native", "!@typescript/old"]
 
 [test]
 preload = ["./test/preload.ts"]

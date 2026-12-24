@@ -27,7 +27,7 @@ export class DocumentKekTargetError extends Error {
   }
 }
 
-interface ResolvedDocumentKekTargets {
+export interface ResolvedDocumentKekTargets {
   /** `[root, ..., containerId]` for each linked container id. */
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
   readonly documentId: string;
