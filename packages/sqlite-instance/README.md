@@ -22,7 +22,7 @@ already in place. Root `bun run build:packages` runs this step. Do not edit
 To upgrade, change the versions and archive hash in the script and in
 [`src/index.ts`](src/index.ts) together, then follow the
 [dependency upgrade guide](../../docs/dependency-upgrades.md): the worker's
-encrypted-database fixture must still open under the new runtime.
+encrypted-database fixtures must still open under the new runtime.
 
 ## Entry points
 
