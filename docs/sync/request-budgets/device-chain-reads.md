@@ -28,3 +28,6 @@ about 13 KB for each device the chain has enrolled. The request count is the
 same either way; the saving is in bytes and in signatures verified. The
 session's own readers of the user's chain (a moved head at sign-in, device
 management, pairing, and the key self-refresh) still read from genesis.
+
+An install also reads the chains of the people whom a folder names,
+[before it writes there](./questions-before-a-write.md).

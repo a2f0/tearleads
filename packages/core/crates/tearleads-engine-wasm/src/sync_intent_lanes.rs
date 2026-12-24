@@ -100,6 +100,7 @@ impl WasmSyncRuntime {
             }
         };
 
+        self.follow_announcements();
         let mut storage = HostStoragePort::new(host);
         let initial_create_adopt_hydrated = match &work {
             ReplayWorkItem::Intent(intent) if intent.lane == LocalIntentLane::ContainerCreate => {
@@ -145,6 +146,7 @@ impl WasmSyncRuntime {
             request_digest: op.pending_request_digest,
             mutating: op.pending_request_mutating,
             response,
+            answered_at_ms: host.now_ms(),
         });
         if op.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
             let err =

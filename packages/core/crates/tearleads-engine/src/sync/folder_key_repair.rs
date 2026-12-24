@@ -32,9 +32,14 @@ where
         projection: Value,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
+        let now_ms = self.client.answered_at_ms();
+        let people = self
+            .exec
+            .people_to_read(self.storage, [&projection], now_ms)?;
         match StaleLevels::of(self.storage, &projection, self.exec.group_policies()) {
             Ok(stale)
-                if stale.container_ids.is_empty()
+                if people.is_empty()
+                    && stale.container_ids.is_empty()
                     && self.exec.folder_keys_owed_to_people(&projection).is_empty() =>
             {
                 return Ok(projection);
@@ -50,7 +55,7 @@ where
         Ok(repaired)
     }
 
-    /// Renews what `step` is for, and returns that.
+    /// Renews what `step` is for, and returns that. What only other people need can wait.
     ///
     /// # Errors
     /// Returns the error of the repair.
@@ -59,17 +64,19 @@ where
         mut step: RepairDocumentAncestorsStep,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
+        step.keys_can_wait = true;
         self.run_repair_step(&mut step, now_iso)
     }
 
-    /// [`Self::run_repair`] for a `step` that is looked at afterwards.
+    /// Runs `step` with what this write has left for keys. One write may need several repairs.
     pub(super) fn run_repair_step(
         &mut self,
         step: &mut RepairDocumentAncestorsStep,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
         let mut warmed_users = StringSet::new();
-        run_step_machine_blocking(
+        step.spent = self.client.spent_on_keys;
+        let repaired = run_step_machine_blocking(
             self.exec,
             self.storage,
             self.client,
@@ -78,6 +85,8 @@ where
             self.held,
             now_iso,
             |deps, incoming| step.step(deps, incoming, &mut warmed_users),
-        )
+        );
+        self.client.spent_on_keys = step.spent;
+        repaired
     }
 }

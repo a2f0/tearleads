@@ -116,6 +116,7 @@ fn replay(lane: LocalIntentLane, has_copy: bool, code: Option<&str>) -> Replayed
     let next = folder_in(&mut TestRng(77), parent, "ctr-next", &world.alice);
     let mut exec = lane_of(&world.alice);
     exec.register_user_target(world.carol.target.clone());
+    exec.has_asked("org-1", ["carol"]);
     if has_copy {
         for (id, folder) in [("ctr-child", &before), ("ctr-next", &next)] {
             exec.prime_verified_container_projection(id.to_owned(), folder.clone());

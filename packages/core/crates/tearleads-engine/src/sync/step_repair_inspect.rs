@@ -9,7 +9,7 @@ use super::mutations::stale_levels::StaleLevels;
 use super::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::FetchVerifiedProjectionStep;
-use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
+use super::step_recipient_refresh::OutdatedRecipients;
 use super::step_repair::{
     RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
@@ -23,6 +23,10 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut target: Box<TargetRepairState>,
     ) -> Result<(), SyncError> {
+        if let Some(person) = self.person_to_ask(deps, [&target.projection])? {
+            self.ask(deps, person, RepairPhase::InspectTarget(target));
+            return Ok(());
+        }
         let groups = deps.exec.group_policies();
         let stale = match StaleLevels::of(deps.storage, &target.projection, groups) {
             Ok(stale) => stale,
@@ -90,10 +94,10 @@ impl RepairDocumentAncestorsStep {
         if !outdated.is_empty() {
             self.rollback.query_sent();
             self.phase = RepairPhase::RefreshRecipients {
+                people: self.people_for_key(deps, (&target, &level), outdated)?,
                 target,
                 level,
                 stale_proj,
-                refresh: RecipientRefreshStep::new(outdated),
             };
             return Ok(None);
         }

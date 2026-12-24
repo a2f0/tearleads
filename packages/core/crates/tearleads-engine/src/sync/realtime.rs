@@ -11,14 +11,14 @@ use tearleads_core::canonical::StringSet;
 use super::SyncError;
 use super::http::SyncHttpClient;
 use super::realtime_hints::apply_server_hint_message;
-use super::realtime_interest::{
-    ContainerDeclKind, PendingDeclarations, ReconnectCrawlTracker, compute_interest_diff,
-    encode_org_decl, parse_ws_text_frame, reconnect_backoff_delay_ms, state_pending_attempts,
-    state_pending_connect_attempt,
-};
 pub use super::realtime_interest::{
-    InterestContainerNode, RealtimeConnectionState, RealtimeEffects, RealtimeOutcomeKind,
-    select_declared_root_ids,
+    AnnouncedOrganization, InterestContainerNode, RealtimeConnectionState, RealtimeEffects,
+    RealtimeOutcomeKind, select_declared_root_ids,
+};
+use super::realtime_interest::{
+    ContainerDeclKind, OrganizationInterest, PendingDeclarations, ReconnectCrawlTracker,
+    compute_interest_diff, encode_org_decl, parse_ws_text_frame, reconnect_backoff_delay_ms,
+    state_pending_attempts, state_pending_connect_attempt,
 };
 use super::ws_codec::{
     MAX_WS_MEMBERSHIPS_REVISION_LEN, WsServerMessage, build_events_ws_url, resolve_ws_ticket,
@@ -33,7 +33,7 @@ pub struct RealtimeController {
     pub(super) reconnect: ReconnectCrawlTracker,
     pub(super) declared_containers: StringSet,
     pub(super) pending_acks: PendingDeclarations,
-    declared_organization_id: Option<String>,
+    pub(super) organization: OrganizationInterest,
     desired_organization_id: Option<String>,
     pub(super) applied_memberships_revision: Option<String>,
     next_attempt_id: u64,
@@ -61,7 +61,7 @@ impl RealtimeController {
             reconnect: ReconnectCrawlTracker::new(),
             declared_containers: StringSet::new(),
             pending_acks: PendingDeclarations::default(),
-            declared_organization_id: None,
+            organization: OrganizationInterest::Undeclared,
             desired_organization_id: None,
             applied_memberships_revision: None,
             next_attempt_id: 1,
@@ -190,7 +190,7 @@ impl RealtimeController {
         self.next_attempt_id = self.next_attempt_id.saturating_add(1);
         self.declared_containers.clear();
         self.pending_acks.clear();
-        self.declared_organization_id = None;
+        self.organization = OrganizationInterest::Undeclared;
         self.state = RealtimeConnectionState::Connecting {
             attempt,
             started_at_ms: now_ms,
@@ -236,7 +236,7 @@ impl RealtimeController {
             self.sync_interest(ws, nodes, true)?;
         }
         if let Some(org_id) = self.desired_organization_id.clone()
-            && self.declared_organization_id.as_deref() != Some(org_id.as_str())
+            && self.organization.organization_id() != Some(org_id.as_str())
         {
             let _ = self.declare_organization(ws, Some(&org_id))?;
         }
@@ -306,7 +306,7 @@ impl RealtimeController {
         let decl_id = self.alloc_declaration_id("org-interest");
         let frame = encode_org_decl(&decl_id, organization_id)?;
         ws.send(WebSocketFrame::Text(frame))?;
-        self.declared_organization_id = organization_id.map(str::to_owned);
+        self.organization = OrganizationInterest::declared(organization_id, &decl_id);
         Ok(Some(decl_id))
     }
 
@@ -323,7 +323,7 @@ impl RealtimeController {
     ) -> Result<Option<String>, SyncError> {
         self.desired_organization_id = organization_id.map(str::to_owned);
         if ws.state() != WebSocketState::Open
-            || self.declared_organization_id.as_deref() == organization_id
+            || self.organization.organization_id() == organization_id
         {
             return Ok(None);
         }
@@ -369,6 +369,7 @@ impl RealtimeController {
             effects.outcome = RealtimeOutcomeKind::DroppedMalformed;
             return Ok(effects);
         };
+        self.note_organization(&msg);
         match msg {
             WsServerMessage::KnownContainersAck {
                 container_ids,
@@ -410,7 +411,7 @@ impl RealtimeController {
         self.declared_containers.clear();
         self.pending_acks.clear();
         self.reconnect.on_socket_close();
-        self.declared_organization_id = None;
+        self.organization = OrganizationInterest::Undeclared;
         self.schedule_reconnect_backoff(now_ms, prev_attempts);
     }
 
@@ -455,7 +456,7 @@ impl RealtimeController {
         self.state = RealtimeConnectionState::Closed;
         self.declared_containers.clear();
         self.pending_acks.clear();
-        self.declared_organization_id = None;
+        self.organization = OrganizationInterest::Undeclared;
         self.applied_memberships_revision = None;
         let _ = self.record_catch_up_event(&CatchUpEvent::Stopped);
         self.reconnect.on_stop();
@@ -475,7 +476,7 @@ impl RealtimeController {
         ws.close(Some(1000), Some("offline"));
         self.declared_containers.clear();
         self.pending_acks.clear();
-        self.declared_organization_id = None;
+        self.organization = OrganizationInterest::Undeclared;
         self.reconnect.on_socket_close();
         self.state = RealtimeConnectionState::Disconnected {
             next_reconnect_at_ms: 0,

@@ -2,7 +2,7 @@
 //! read-model transactional application.
 
 use crate::ports::{SqlValue, StoragePort};
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::org_read_model::{load_org_directory_users, load_org_groups};
 use super::org_read_model_types::{
@@ -11,7 +11,37 @@ use super::org_read_model_types::{
 };
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64_bind, opt_text_bind,
+    req_i64, req_text,
 };
+
+/// The key epochs that the directory of `organization_id` names for those of `user_ids` whom
+/// it lists. The server says them, and nobody signed them.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn load_directory_key_epochs<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    user_ids: &[&str],
+) -> Result<StringMap<i64>, RepoError> {
+    let table = "organization_read_model_directory_users";
+    let mut epochs = StringMap::new();
+    for chunk in user_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+        let users = in_placeholders(2, chunk.len());
+        let mut bindings = vec![SqlValue::Text(organization_id.to_owned())];
+        bindings.extend(chunk.iter().map(|&id| SqlValue::Text(id.to_owned())));
+        let sql = format!(
+            r#"SELECT user_id, user_key_epoch FROM "{table}"
+               WHERE organization_id = ?1 AND user_key_epoch IS NOT NULL
+                 AND user_id IN ({users})"#
+        );
+        for row in &exec_sql(storage, &sql, bindings)?.rows {
+            let user_id = req_text(row, table, "user_id")?;
+            epochs.insert(user_id, req_i64(row, table, "user_key_epoch")?);
+        }
+    }
+    Ok(epochs)
+}
 
 fn validate_directory_users(users: &[OrgDirectoryUserRow]) -> Result<(), RepoError> {
     let mut seen: StringSet = StringSet::new();
@@ -120,8 +150,10 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
                  (organization_id, user_id, sort_order, signing_key_fingerprint,
                   encapsulation_key_fingerprint, is_personal_organization_owner,
                   created_at, status, profile_document_id, joined_at, updated_at,
-                  disabled_at, disabled_by_user_id, leave_request, two_factor_required)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                  disabled_at, disabled_by_user_id, leave_request, two_factor_required,
+                  user_key_epoch)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                       ?16)
                ON CONFLICT (organization_id, user_id) DO UPDATE SET
                  sort_order = excluded.sort_order,
                  signing_key_fingerprint = excluded.signing_key_fingerprint,
@@ -135,7 +167,8 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
                  disabled_at = excluded.disabled_at,
                  disabled_by_user_id = excluded.disabled_by_user_id,
                  leave_request = excluded.leave_request,
-                 two_factor_required = excluded.two_factor_required"#,
+                 two_factor_required = excluded.two_factor_required,
+                 user_key_epoch = excluded.user_key_epoch"#,
             vec![
                 SqlValue::Text(org_id.to_owned()),
                 SqlValue::Text(u.user_id.clone()),
@@ -152,6 +185,7 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
                 opt_text_bind(u.disabled_by_user_id.as_deref()),
                 opt_text_bind(u.leave_request.as_deref()),
                 SqlValue::Integer(i64::from(u.two_factor_required)),
+                opt_i64_bind(u.user_key_epoch),
             ],
         )?;
     }

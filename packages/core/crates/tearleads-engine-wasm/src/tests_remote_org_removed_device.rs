@@ -57,6 +57,17 @@ pub(crate) fn remove_from_a_phone(
     enrollment(&phone)
 }
 
+/// Enrolls a device, and a phone that removes it. Returns the enrollments of both. The phone's
+/// has the key from before the removal and the one since.
+pub(crate) fn enroll_and_remove(
+    server: &mut MockAuthServer,
+    keys: &RootKeys,
+) -> [UserDeviceEnrollment; 2] {
+    let (laptop, _) = enroll_root(server, keys);
+    let phone = remove_from_a_phone(server, keys, &laptop);
+    [enrollment(&laptop), phone]
+}
+
 /// Starts sync on `host` with the keys of its stored enrollment.
 pub(crate) fn go_live(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     start_sync(host, state, TEST_USER_ID, &enrollment(host).device_id, true);

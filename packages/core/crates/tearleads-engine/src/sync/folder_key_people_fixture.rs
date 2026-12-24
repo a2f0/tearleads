@@ -1,6 +1,8 @@
 //! Folders that are shared by name with Carol, who removed a device.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::rc::Rc;
+
 use serde_json::Value;
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
 
@@ -10,10 +12,12 @@ use crate::sync::mutations::{
 use crate::sync_container_query_helpers::{share_container_at, share_container_to};
 use crate::sync_container_stale_projection_helpers::{NOW, folder_in, opened_with};
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_group_policy};
+use crate::sync_device_chain_tests::{DeviceChainFixture, device_chain_fixture_for};
 use crate::test_support::TestRng;
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::people_with_newer_keys::SpentOnKeys;
 use super::fixture::{DOCUMENT, Removed, SUB, devices_of};
 use super::repair_tests::{create_the_note, sync_the_note};
 use super::server_fixture::{Lane, Sent, Server, sync_the_file};
@@ -22,6 +26,15 @@ pub(super) const FOLDER_READ: &str = "/containers/writer-projections/query";
 pub(super) const DOCUMENT_READ: &str = "/documents/writer-projections/query";
 pub(super) const REKEY_ROOT: &str = "/containers/ctr-root/rekey";
 pub(super) const REKEY_SUB: &str = "/containers/ctr-sub/rekey";
+
+/// People whom Alice's device has never met. Reading one takes two requests.
+pub(super) fn strangers(count: u8) -> Vec<Rc<DeviceChainFixture>> {
+    let stranger = |number: u8| {
+        let user_id = format!("77777777-7777-4777-8777-7777777777{number:02}");
+        Rc::new(device_chain_fixture_for(user_id.leak(), 0x60 + 2 * number))
+    };
+    (0..count).map(stranger).collect()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Write {
@@ -85,6 +98,17 @@ impl Shared {
         let alice = &self.case.world.alice;
         let folder = folder_in(&mut TestRng(95), &self.root, id, alice);
         share_container_at(&mut SplitMixRng(0xDA), &folder, alice, &dana, "read", NOW).0
+    }
+
+    /// `folder` shared with this many people more, whom no device of Alice has met.
+    pub(super) fn shared_with_a_crowd(&self, folder: &Value, count: u8) -> Value {
+        let alice = &self.case.world.alice;
+        (0..count).fold(folder.clone(), |folder, number| {
+            let user_id = format!("person-{number}");
+            let person = UserActor::new(&mut TestRng(100 + number), "org-1", &user_id, "dev-p");
+            let rng = &mut SplitMixRng(0xCD00 + u64::from(number));
+            share_container_at(rng, &folder, alice, &person, "read", NOW).0
+        })
     }
 
     /// `SUB` is shared with Carol, and `ROOT` is not.
@@ -152,6 +176,22 @@ impl Shared {
         write: Write,
         times: usize,
     ) -> Sent {
+        self.write_after(
+            exec,
+            server,
+            write,
+            &vec![|_: &mut DefaultSyncLaneExecutor| {}; times],
+        )
+    }
+
+    /// Has `exec` write in `SUB` after each of these `events`.
+    pub(super) fn write_after(
+        &mut self,
+        exec: DefaultSyncLaneExecutor,
+        server: &Server,
+        write: Write,
+        events: &[impl Fn(&mut DefaultSyncLaneExecutor)],
+    ) -> Sent {
         let made = (write != Write::NewNote).then_some(DOCUMENT);
         self.case.write_note(made, SUB);
         let mut blobs = (write == Write::File).then(|| {
@@ -159,18 +199,30 @@ impl Shared {
             self.case.attach_file()
         });
         self.case.run(exec, server, |l: &mut Lane<'_, '_>| {
-            (0..times).try_for_each(|_| match (write, &mut blobs) {
-                (Write::File, Some(blobs)) => match sync_the_file(l, blobs) {
-                    // The server keeps the file, and its answer lacks this.
-                    Err(SyncError::Protocol(why)) if why.contains("bind ack missing") => Ok(()),
-                    other => other,
-                },
-                (Write::Edit, _) => sync_the_note(l),
-                _ => match create_the_note(l, SUB) {
-                    // The server keeps every new note, and answers with an error.
-                    Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
-                    other => other,
-                },
+            events.iter().zip(1..).try_for_each(|(event, number)| {
+                // The app makes a client for each write.
+                l.client.spent_on_keys = SpentOnKeys::default();
+                event(l.exec);
+                match (write, &mut blobs) {
+                    (Write::File, Some(blobs)) => match sync_the_file(l, blobs) {
+                        // The server keeps the file, and its answer lacks this.
+                        Err(SyncError::Protocol(why)) if why.contains("bind ack missing") => Ok(()),
+                        // It takes no file a second time.
+                        Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
+                        other => other,
+                    },
+                    (Write::Edit, _) => {
+                        if number > 1 {
+                            Removed::edit_the_note(l.db, number);
+                        }
+                        sync_the_note(l)
+                    }
+                    _ => match create_the_note(l, SUB) {
+                        // The server keeps every new note, and answers with an error.
+                        Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
+                        other => other,
+                    },
+                }
             })
         })
     }
@@ -195,6 +247,12 @@ impl Sent {
     /// How often `route` was asked.
     pub(super) fn count(&self, route: &str) -> usize {
         self.steps().iter().filter(|step| **step == route).count()
+    }
+
+    /// How many edits each sync has sent.
+    pub(super) fn edits(&self) -> Vec<usize> {
+        let sent = |body: &Value| body["outgoingUpdates"].as_array().map_or(0, Vec::len);
+        self.bodies("/sync").into_iter().map(sent).collect()
     }
 
     /// The write itself was sent, and nothing went wrong.

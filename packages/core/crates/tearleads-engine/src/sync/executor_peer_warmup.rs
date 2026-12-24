@@ -316,7 +316,7 @@ fn sync_device_chain(
 
 /// Records why the devices that the server gave for `user_id` were refused. Whoever records
 /// the error that this returns adds to the same incident.
-fn record_refusal<P: StepPorts>(
+pub(super) fn record_refusal<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     user_id: &str,
     err: SyncError,

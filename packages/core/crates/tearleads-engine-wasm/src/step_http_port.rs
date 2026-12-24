@@ -157,6 +157,18 @@ impl HttpPort for StepHttpPort {
             },
         }
     }
+
+    fn answered_at_ms(&self) -> Option<u64> {
+        let Self::Tape {
+            completed,
+            phase: TapePhase::Replaying { cursor },
+        } = self
+        else {
+            return None;
+        };
+        let last = completed.get(cursor.checked_sub(1)?)?;
+        Some(last.answered_at_ms)
+    }
 }
 
 #[cfg(test)]
@@ -178,6 +190,7 @@ mod tests {
 
     fn answer(request: &HttpRequest, status: u16) -> RecordedHttpStep {
         RecordedHttpStep {
+            answered_at_ms: u64::from(status),
             request_digest: http_request_digest(request),
             mutating: is_mutating_http_request(request),
             response: Ok(HttpResponse {
@@ -199,6 +212,23 @@ mod tests {
         let (answers, wanted) = port.into_answers();
         assert_eq!(answers.len(), 2);
         assert_eq!(wanted, Some(c), "asks for the first one it lacks");
+    }
+
+    /// Each repetition sees the same time at the same step, whenever it runs.
+    #[test]
+    fn a_repeated_answer_brings_its_time() {
+        let [a, b, c] = ["/a", "/b", "/c"].map(|url| request(HttpMethod::Get, url));
+        for answers in [vec![], vec![201], vec![201, 202]] {
+            let recorded = [&a, &b].into_iter().zip(&answers);
+            let recorded = recorded.map(|(asked, status)| answer(asked, *status));
+            let mut port = StepHttpPort::tape(recorded.collect());
+            assert_eq!(port.answered_at_ms(), None);
+            for (asked, status) in [&a, &b].into_iter().zip(&answers) {
+                assert_eq!(port.send(asked).unwrap().status, *status);
+                assert_eq!(port.answered_at_ms(), Some(u64::from(*status)));
+            }
+            assert!(port.send(&c).is_err(), "{answers:?}");
+        }
     }
 
     #[test]

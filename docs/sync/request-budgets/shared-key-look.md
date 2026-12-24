@@ -3,9 +3,11 @@
 Part of the [request budgets](../request-budgets.md#the-daily-look-at-shared-organizations),
 kept apart for that document's size.
 
-The server tells nobody that a member has a new key. So each install of an
-administrator reads the keys of the members itself, in every shared organization
-with other members, and
+The server only
+[hints](../organization-read-model-sync.md#newer-member-keys) that a member has
+a new key, and it could leave the hint out. So each install of an administrator
+reads the keys of the members itself, in every shared organization with other
+members, and
 [gives new keys](../../developer/client-sdk/runtime-behavior.md#shared-organizations)
 to the groups, and then to the folders shared with a member by name, that are
 wrapped for an old one.

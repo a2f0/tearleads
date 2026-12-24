@@ -16,7 +16,7 @@ use super::step_repair::{
     CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
 use super::step_repair_carried::{decode_descendant_batch_response, people_of_descendants};
-use super::step_repair_people::Level;
+use super::step_repair_people::{Level, PeopleForAKey};
 use super::step_repair_targets::{RepairStepError, classify_rekey_error};
 
 impl RepairDocumentAncestorsStep {
@@ -99,16 +99,16 @@ impl RepairDocumentAncestorsStep {
         target: Box<TargetRepairState>,
         level: Level,
         stale_proj: Value,
-        mut refresh: RecipientRefreshStep,
+        mut people: PeopleForAKey,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
-        match refresh.step(deps, incoming) {
+        match people.step(deps, &level, incoming) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = RepairPhase::RefreshRecipients {
                     target,
                     level,
                     stale_proj,
-                    refresh,
+                    people,
                 };
                 Ok(Some(req))
             }
@@ -149,7 +149,9 @@ impl RepairDocumentAncestorsStep {
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         let progress = loop {
             let signers = match &mut reads {
-                CarriedReads::People(people) => break people.step(deps, incoming.take()),
+                CarriedReads::People(people) => {
+                    break people.step(deps, &ctx.level, incoming.take());
+                }
                 CarriedReads::Signers(signers) => signers,
             };
             let warmed = match signers.step(deps, incoming.take()) {
@@ -164,7 +166,10 @@ impl RepairDocumentAncestorsStep {
                 warmed.held,
                 warmed.staged,
             ) {
-                Ok(people) => reads = CarriedReads::People(RecipientRefreshStep::new(people)),
+                Ok(people) => {
+                    let people = self.people_for_key(deps, (&ctx.target, &ctx.level), people)?;
+                    reads = CarriedReads::People(people);
+                }
                 Err(err) => break Err(err),
             }
         };

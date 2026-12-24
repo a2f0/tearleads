@@ -8,7 +8,9 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 use super::super::mutations::UserEncryptionTarget;
 use super::super::mutations::stale_levels::path_states;
-use super::super::people_with_newer_keys::{lowers_access, names_older_key};
+use super::super::people_with_newer_keys::{
+    AskedPeopleEvent, Outcome, lowers_access, names_older_key,
+};
 use super::super::recipient_checkpoints::Recipient;
 use super::super::step_projection_checkpoints::keying_incident_code;
 use super::super::step_recipient_refresh::{MutationPorts, OutdatedRecipients, RecipientReads};
@@ -113,8 +115,15 @@ where
         let held = self.exec.user_targets().get(&user.user_id);
         if held.is_none_or(|held| held.user_key_epoch < user.user_key_epoch) {
             let behind = SyncError::RecipientBehind(Recipient::User(user.user_id.clone()));
+            let now_ms = self.client.answered_at_ms();
+            let asked = &self.exec.asked_people;
+            let question = asked.question(user.user_id.clone(), None, now_ms);
             let _ = self.refresh_named_by(&behind, &mut RecipientReads::default(), now_iso)?;
+            let answered = AskedPeopleEvent::Ended(question, Outcome::Answered);
+            self.exec.change_asked_people(answered);
         }
+        let wanted = AskedPeopleEvent::Wanted(user.user_id.clone());
+        self.exec.change_asked_people(wanted);
         let mut is_last = false;
         loop {
             // The user asks for this one, whatever became of it before.

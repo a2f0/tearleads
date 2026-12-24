@@ -235,6 +235,12 @@ pub trait HttpPort {
     /// Returns [`PortError::Network`] when no response arrived, and
     /// [`PortError::Io`] when the host rejected the response it received.
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError>;
+
+    /// When the last answer arrived, if this port repeats answers from before. The clock of
+    /// whoever repeats their work stands still meanwhile.
+    fn answered_at_ms(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Lifecycle state of a realtime WebSocket connection.

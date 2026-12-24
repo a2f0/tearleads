@@ -13,7 +13,21 @@ use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
+#[cfg(test)]
+#[path = "tests_asked_people.rs"]
+mod tests;
+
 impl WasmSyncRuntime {
+    /// Tells the executor whether the server announces changes now. Only something that is
+    /// about to write starts with this: it may repeat its steps, and has to ask the same people
+    /// each time.
+    pub(crate) fn follow_announcements(&mut self) {
+        let now = self.engine.realtime().announced_organization().cloned();
+        if let Some(executor) = self.executor.as_mut() {
+            executor.follow_announcements(now);
+        }
+    }
+
     pub(crate) fn try_start_realtime_connect(
         &mut self,
         now_ms: u64,

@@ -1,13 +1,24 @@
 //! Additional security regression tests for document purge proof verification:
 //! lineage floor enforcement, cross-org event/path rejection, tampered purge
-//! event incident preservation, and root-pin enforcement.
+//! event incident preservation, root-pin enforcement, and the devices of whoever signed.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::keying::KeyingVerificationCode;
 
+use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORIGIN};
+use crate::sync_container_query_helpers::share_container_to;
+use crate::sync_container_test_helpers::SplitMixRng;
+use crate::test_support::TestRng;
+
+use super::content_key_signer_fixture::DOC;
+use super::coordinator_types::classify_sync_error;
+use super::mutations::ContainerShareRecipient;
 use super::purge_world::{ALICE_, CAROL_, DAVE_, ROOT, TRASH, World};
 use super::step_doc_purge_kept_tests::{Kept, deleted_in, forget, stays};
+use super::step_projection_checkpoints::record_keying_security_incident;
 
 /// A revoked admin cannot delete a note by citing a stale folder state older
 /// than the container head cited by the document's own verified history.
@@ -173,4 +184,78 @@ fn a_history_event_missing_an_ancestor_citation_is_refused_not_deferred() {
         &Kept::Refused(KeyingVerificationCode::MissingDependency),
         "signed event omitting ancestor from dependencyManifestHashes",
     );
+}
+
+/// Dave deletes the note in the Trash and shares the Trash with Carol, and this device reads
+/// the Trash after both. So it knows his devices, and has asked for no proof yet.
+fn deleted_by_dave(is_shared_after: bool) -> World {
+    let mut world = World::new();
+    world.trust(&DAVE_);
+    world.share_trash_with_dave();
+    world.move_note(&ALICE_, TRASH);
+    if is_shared_after {
+        world.delete_note(&DAVE_);
+    }
+    let recipient = ContainerShareRecipient::User {
+        target: &CAROL_.actor.target,
+        access_level: "read",
+    };
+    let trash = world.folder(TRASH);
+    let mut rng = SplitMixRng(0xDA7E);
+    let (shared, _) = share_container_to(&mut rng, &trash, &DAVE_.actor, &recipient, NOW_ISO);
+    world.change(TRASH, &shared);
+    if !is_shared_after {
+        world.delete_note(&DAVE_);
+    }
+    world.sync_note();
+    world.restart();
+    world
+}
+
+/// The server shows another list of Dave's devices than before. One of the two is false, so
+/// nothing that he signed deletes anything. There is one incident for it, wherever this device
+/// comes across the list, and the user reads that the server does not have the note.
+#[test]
+fn a_second_history_of_a_signers_devices_deletes_nothing_and_is_recorded_once() {
+    for (is_shared_after, operation, subject) in [
+        // Nothing but the deletion has to be verified.
+        (false, "document.deletion", ("document", DOC)),
+        // The proof names an older state of the Trash, so this device asks what it is now.
+        (true, "container.destination.verify", ("container", TRASH)),
+    ] {
+        let mut same_list = deleted_by_dave(is_shared_after);
+        same_list.ask_for_proof().unwrap();
+        assert!(!same_list.has_note(), "{operation}");
+
+        let mut world = deleted_by_dave(is_shared_after);
+        let other_list = DAVE_.user.with_another_list(&mut TestRng(98));
+        world.people.register_user(&other_list);
+        let refusal = world.ask_for_proof().unwrap_err();
+        assert!(world.has_note(), "{operation}");
+        assert_eq!(
+            classify_sync_error(&refusal),
+            Some(SyncRefusalCode::RemoteNotFoundUncoded),
+            "{operation}: {refusal:?}"
+        );
+        // The sync of the document records how it ended, unless a read has done that.
+        record_keying_security_incident(
+            &mut world.db,
+            Some(ORIGIN),
+            "document.sync",
+            "document",
+            Some(DOC),
+            None,
+            &refusal,
+            NOW_ISO,
+        );
+        let incidents = list_security_incidents(&mut world.db, 10).unwrap();
+        let [incident] = incidents.as_slice() else {
+            panic!("{operation}: {incidents:?}");
+        };
+        let recorded = (incident.code.as_str(), incident.operation.as_str());
+        assert_eq!(recorded, ("equivocation", operation));
+        let about = (incident.object_kind.as_str(), incident.object_id.as_deref());
+        assert_eq!(about, (subject.0, Some(subject.1)));
+        assert_eq!(incident.occurrence_count, 1, "{operation}");
+    }
 }

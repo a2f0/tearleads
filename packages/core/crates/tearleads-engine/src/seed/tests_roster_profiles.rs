@@ -106,6 +106,7 @@ fn directory_user(user_id: &str, profile_document_id: Option<&str>) -> OrgDirect
         disabled_by_user_id: None,
         leave_request: None,
         two_factor_required: false,
+        user_key_epoch: None,
     }
 }
 
