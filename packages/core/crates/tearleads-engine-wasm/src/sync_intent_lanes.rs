@@ -101,7 +101,6 @@ impl WasmSyncRuntime {
                 return Ok(LaneStartOutcome::Settled);
             }
             SelectedIntent::None => {
-                self.failed_tries.clear();
                 self.engine.settle_lane(&admitted.key, admitted.token);
                 return Ok(LaneStartOutcome::Settled);
             }

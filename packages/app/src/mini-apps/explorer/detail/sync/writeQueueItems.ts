@@ -147,9 +147,14 @@ export function getOperationError(
   return operation.lastError ?? operation.lastTryError ?? null;
 }
 
-/** The first error any of the entry's operations recorded, if one did. */
+/** The entry's first stored error, or else how the first failed try ended. */
 function getWriteQueueItemError(item: PendingWriteQueueItem): string | null {
-  return item.operations.map(getOperationError).find(Boolean) ?? null;
+  const stored = item.operations.find((operation) => operation.lastError);
+  return (
+    stored?.lastError ??
+    item.operations.map(getOperationError).find(Boolean) ??
+    null
+  );
 }
 
 /** The highest-priority typed refusal reason or error explaining why an entry is waiting. */

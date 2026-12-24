@@ -95,7 +95,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_leave_request_checks: StringSet,
     /// Last `trust_epoch()` at which unchecked leave requests were planned.
     pub(crate) leave_check_trust_epoch: Option<u64>,
-    /// Whether network connectivity is enabled for background sync and WebSockets.
+    /// Whether network connectivity is enabled for background sync and realtime.
     pub(crate) online: bool,
     /// Deferred durable discovery recovery waiting for initial WS `known_containers_ack`
     /// (`RestartProbeConvergence.tla`).

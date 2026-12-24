@@ -435,3 +435,21 @@ test.each([
     ).toBeTruthy();
   },
 );
+
+test("a stored error is the reason, before a try that is simply repeated", () => {
+  const view = renderEntry({
+    items: [
+      item({
+        operations: [
+          operation({ kind: "create", lastTryError: "HTTP 500" }),
+          operation({ kind: "update", lastError: "Manifest write rejected" }),
+        ],
+      }),
+    ],
+  });
+  expect(
+    view.getByText(
+      `${EXPLORER_LABELS.writeQueueEntryReasonErrorPrefix} Manifest write rejected`,
+    ),
+  ).toBeTruthy();
+});

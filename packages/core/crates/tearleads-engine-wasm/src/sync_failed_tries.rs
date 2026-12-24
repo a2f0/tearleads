@@ -23,7 +23,8 @@ pub(crate) struct FailedTry {
     pub(crate) failed_at_ms: u64,
 }
 
-/// The failed tries of this session.
+/// The failed tries of this session. One of a change that the user took back stays, and
+/// nothing asks for it any more: an id is never used twice.
 #[derive(Debug, Default)]
 pub(crate) struct FailedTries(StringMap<FailedTry>);
 
@@ -71,18 +72,6 @@ impl FailedTries {
             let _ = self.0.remove(&key);
         }
     }
-
-    /// Nothing waits any more, so what is left belongs to changes that are gone.
-    pub(crate) fn clear(&mut self) {
-        self.0.clear();
-    }
-}
-
-/// Has the write queue read again, which names the last failure.
-pub(crate) fn show_failed_try(effects: &mut Vec<HostEffect>) {
-    effects.push(HostEffect::InvalidateSlices {
-        slice_keys: vec!["sync-queues".to_owned()],
-    });
 }
 
 impl WasmSyncRuntime {
@@ -95,8 +84,22 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         self.failed_tries.note(&op.work, now_ms, err);
-        self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, err);
-        show_failed_try(effects);
+        self.fail_shown_lane(&op.admitted_key, op.admitted_token, now_ms, err, effects);
+    }
+
+    /// Ends a lane's run that failed, and has the write queue read again, which names it.
+    pub(crate) fn fail_shown_lane(
+        &mut self,
+        key: &str,
+        token: u64,
+        now_ms: u64,
+        err: &SyncError,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        self.fail_live_lane(key, token, now_ms, err);
+        effects.push(HostEffect::InvalidateSlices {
+            slice_keys: vec!["sync-queues".to_owned()],
+        });
     }
 
     fn failed_lane(&self, kind: &SyncLaneKind) -> Option<FailedTry> {

@@ -481,3 +481,6 @@ fn a_forged_folder_is_still_an_incident_and_also_the_reason_of_the_move() {
         );
     }
 }
+
+#[path = "tests_refused_then_failed.rs"]
+mod then_failed;

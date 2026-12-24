@@ -5,12 +5,16 @@
 
 use serde_json::{Value, json};
 use tearleads_engine::auth::derive_stable_document_id;
+use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
 use tearleads_proto::engine::v1::{
     FailedTry, ListPendingWritesRequest, ListPendingWritesResponse, LocalIntentSummary,
     PendingQueuedUpdateItem,
 };
 
+use crate::commands_pending_writes::{
+    PendingAttachmentRow, PendingWritesCoreResult, QueuedUpdateRow,
+};
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 use crate::sync_intent_select::{SelectedIntent, select_next_eligible_intent};
@@ -50,6 +54,16 @@ fn boom_at(at_ms: u64) -> FailedTry {
     FailedTry {
         error: "HTTP 500 (None): boom".to_owned(),
         failed_at: format_epoch_ms_iso(at_ms),
+    }
+}
+
+fn busy() -> SyncError {
+    SyncError::HttpStatus {
+        status: 503,
+        code: None,
+        message: "busy".to_owned(),
+        retry_after_ms: None,
+        body: None,
     }
 }
 
@@ -287,13 +301,7 @@ fn the_write_queue_shows_a_failed_update_of_a_note_that_the_server_has() {
     device.answer(sent.request_id, 200, &accepted);
     seed_local_doc(&device.host, &mut device.state, FIRST, "changed");
     let document_id = derive_stable_document_id(FIRST);
-    let err = SyncError::HttpStatus {
-        status: 503,
-        code: None,
-        message: "busy".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    };
+    let err = busy();
     let now_ms = device.host.now_ms();
     let engine = &mut device.state.sync.as_mut().unwrap().engine;
     engine.settle_failed_lane(&format!("doc:{document_id}"), 0, now_ms, &err);
@@ -305,4 +313,109 @@ fn the_write_queue_shows_a_failed_update_of_a_note_that_the_server_has() {
         failed_at: format_epoch_ms_iso(now_ms),
     };
     assert_eq!(row.last_try, Some(last_try));
+}
+
+#[test]
+fn a_change_that_has_to_wait_keeps_how_its_last_try_ended() {
+    let mut device = Device::new();
+    device.write_note(FIRST);
+    let sent = device.next_try();
+    device.fail(&sent);
+    let pause = |device: &mut Device, paused: bool| {
+        let pause = json!({ "organizationId": ORG_ID, "paused": paused });
+        let _ = call_ok(&device.host, &mut device.state, "setOrgSyncPause", &pause);
+    };
+    pause(&mut device, true);
+    device.host.advance_ms(120_000);
+    let sync = device.state.sync.as_ref().unwrap();
+    let selected = select_next_eligible_intent(sync, &device.host).unwrap();
+    assert!(matches!(selected, SelectedIntent::None));
+    let _ = call_ok(&device.host, &mut device.state, "syncStep", &json!({}));
+
+    pause(&mut device, false);
+    let failed = device.queued_note(FIRST).unwrap();
+    assert_eq!(failed.last_try, Some(boom_at(sent.at_ms)));
+}
+
+/// Each of them is sent by a lane of its own, whose failure is shown.
+fn shown_after_a_failure_of(lane: &str) -> [Option<super::FailedTry>; 2] {
+    let mut device = Device::new();
+    let sync = device.state.sync.as_mut().unwrap();
+    sync.engine.settle_failed_lane(lane, 0, 7_000, &busy());
+    let name = QueuedUpdateRow {
+        app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
+        local_id: "folder".to_owned(),
+        document_id: Some("name".to_owned()),
+        container_id: None,
+        organization_id: None,
+        document_kind: None,
+        title: None,
+        oldest_created_at: None,
+        newest_created_at: None,
+        update_count: 1,
+        sync_failure_code: None,
+        sync_failure_message: None,
+        sync_failure_attempted_at: None,
+        last_try: None,
+    };
+    let file = PendingAttachmentRow {
+        local_id: "note".to_owned(),
+        slot_id: "file".to_owned(),
+        name: "photo.png".to_owned(),
+        mime_type: None,
+        byte_length: 1,
+        created_at: format_epoch_ms_iso(1_000),
+        requeued: false,
+        document_id: Some("note-on-server".to_owned()),
+        container_id: None,
+        organization_id: None,
+        title: None,
+        sync_failure_code: None,
+        document_has_sync_failure: false,
+        last_try: None,
+    };
+    let mut writes = PendingWritesCoreResult {
+        queued_updates: vec![name],
+        pending_attachments: vec![file],
+        local_intents: Vec::new(),
+        orphaned_document_count: 0,
+        orphaned_document_ids: Vec::new(),
+        retained_recovery_folder_count: 0,
+        retained_recovery_folder_ids: Vec::new(),
+        total_count: 2,
+        held_places: Vec::new(),
+        intent_organization_ids: std::collections::HashMap::new(),
+        intent_last_tries: std::collections::HashMap::new(),
+    };
+    sync.name_failed_tries(&mut writes);
+    [
+        writes.queued_updates.pop().and_then(|row| row.last_try),
+        writes
+            .pending_attachments
+            .pop()
+            .and_then(|row| row.last_try),
+    ]
+}
+
+fn busy_at_seven() -> super::FailedTry {
+    super::FailedTry {
+        message: busy().to_string(),
+        failed_at_ms: 7_000,
+    }
+}
+
+#[test]
+fn the_write_queue_shows_a_failed_folder_name() {
+    assert_eq!(
+        shown_after_a_failure_of("meta:folder:name"),
+        [Some(busy_at_seven()), None]
+    );
+}
+
+#[test]
+fn the_write_queue_shows_a_failed_file() {
+    assert_eq!(
+        shown_after_a_failure_of("blob:note-on-server"),
+        [None, Some(busy_at_seven())]
+    );
 }

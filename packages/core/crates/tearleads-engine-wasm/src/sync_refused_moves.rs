@@ -201,24 +201,25 @@ impl WasmSyncRuntime {
     }
 
     /// Returns `intent` if it has not failed before, and else keeps it in `later`.
+    ///
+    /// One that was refused once and now fails like others could takes its turn among those.
+    /// Its pause is over and stays so, which would put it before them every time.
     pub(crate) fn unless_refused_before(
         &self,
         intent: LocalIntentRecord,
         later: &mut RefusedBefore,
     ) -> Option<LocalIntentRecord> {
-        let Some(retry_at_ms) = self.refused_retry_until_ms(&intent) else {
-            let Some(failed) = self.failed_tries.of_intent(&intent.id) else {
-                return Some(intent);
-            };
+        let refused_until_ms = self.refused_retry_until_ms(&intent);
+        if let Some(retry_at_ms) = refused_until_ms.filter(|until_ms| later.now_ms < *until_ms) {
+            let next = later.next_retry_at.unwrap_or(retry_at_ms);
+            later.next_retry_at = Some(next.min(retry_at_ms));
+        } else if let Some(failed) = self.failed_tries.of_intent(&intent.id) {
             if later.is_next_failed(failed.failed_at_ms) {
                 let work = ReplayWorkItem::Intent(Box::new(intent));
                 later.failed_first = Some((failed.failed_at_ms, work));
             }
-            return None;
-        };
-        if later.now_ms < retry_at_ms {
-            let next = later.next_retry_at.unwrap_or(retry_at_ms);
-            later.next_retry_at = Some(next.min(retry_at_ms));
+        } else if refused_until_ms.is_none() {
+            return Some(intent);
         } else if later.due_again.is_none() {
             later.due_again = Some(intent);
         }

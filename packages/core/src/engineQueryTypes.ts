@@ -259,8 +259,8 @@ export interface EnginePendingAttachmentUploadItem {
 }
 
 export interface EnginePendingLocalIntentItem extends EngineLocalIntentSummary {
-  /** The organization of the target folder. */
   readonly lastTry: EngineFailedTry | null;
+  /** The organization of the target folder. */
   readonly organizationId: string | null;
 }
 
