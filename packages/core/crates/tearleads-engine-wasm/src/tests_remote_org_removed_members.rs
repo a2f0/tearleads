@@ -11,6 +11,8 @@ use super::*;
 
 #[path = "tests_remote_org_invented_members.rs"]
 mod invented_members;
+#[path = "tests_remote_org_vouched_shares.rs"]
+mod vouched_shares;
 
 /// Alice's device, and the server with what another admin has done since.
 struct Installs {
@@ -27,8 +29,9 @@ struct Installs {
     changes: u32,
     /// Whether the server fails to send the list.
     is_down: bool,
-    /// The last commit that was sent to the server.
+    /// The last change that was sent to the server, and where to.
     sent: u64,
+    sent_to: String,
 }
 
 impl Installs {
@@ -57,6 +60,7 @@ impl Installs {
             changes: 0,
             is_down: false,
             sent: 0,
+            sent_to: String::new(),
         };
         if status.is_some() {
             installs.join_bob();
@@ -165,12 +169,12 @@ impl Installs {
         })
     }
 
-    /// Answers what the device reads. Returns its result, or the commit that it sends.
+    /// Answers what the device reads. Returns its result, or the change that it sends.
     fn serve(&mut self, mut next: Value) -> Value {
         while next["activeHttpRequestIds"] != json!([]) {
             let (id, _, url, body) = first_http(&next);
-            if url.ends_with("/policy-commit") {
-                self.sent = id;
+            if url.ends_with("/policy-commit") || url.contains("/share") {
+                (self.sent, self.sent_to) = (id, url);
                 return body;
             }
             let is_list = url.contains("/read-model");
@@ -183,6 +187,8 @@ impl Installs {
                     .map_or_else(|| self.bobs_devices.clone(), made_up)
             } else if is_list {
                 self.list()
+            } else if url.ends_with("/writer-projections/query") {
+                served(&create(&[&self.device.container])["metadataProjection"])
             } else {
                 let mut ids = [ORG_ID, ADMIN_GRP, MEMBER_GRP, GROUP_ID].into_iter();
                 let asked = ids.find(|id| url.contains(&format!("/{id}/policy")));

@@ -426,6 +426,7 @@ pub(crate) fn served(proj: &Value) -> Value {
     })
 }
 
+/// A share with a group that has Bob's key.
 pub(crate) fn build_share_command_params(
     alice: &ActorFixture,
     bob: &ActorFixture,
@@ -435,7 +436,7 @@ pub(crate) fn build_share_command_params(
         "operation": "share",
         "containerId": "ctr-root",
         "projection": proj,
-        "recipient": { "kind": "user", "userId": "bob", "accessLevel": "write" },
+        "recipient": { "kind": "group", "principalId": "team", "accessLevel": "write" },
         "author": {
             "organizationId": "org-1",
             "signerUserId": alice.target.user_id,
@@ -448,22 +449,22 @@ pub(crate) fn build_share_command_params(
                 alice.target.key_fingerprint.clone(): encode_canonical_base64(&alice.kem_sk),
             },
         },
-        "userTargets": [
-            {
-                "userId": alice.target.user_id,
-                "userDeviceStateHash": alice.target.user_device_state_hash,
-                "userKeyEpoch": 1,
-                "publicKeyBase64": encode_canonical_base64(&alice.target.public_key),
-                "keyFingerprint": alice.target.key_fingerprint,
-            },
-            {
-                "userId": "bob",
-                "userDeviceStateHash": bob.target.user_device_state_hash,
-                "userKeyEpoch": 1,
-                "publicKeyBase64": encode_canonical_base64(&bob.target.public_key),
-                "keyFingerprint": bob.target.key_fingerprint,
-            },
-        ],
+        "userTargets": [{
+            "userId": alice.target.user_id,
+            "userDeviceStateHash": alice.target.user_device_state_hash,
+            "userKeyEpoch": 1,
+            "publicKeyBase64": encode_canonical_base64(&alice.target.public_key),
+            "keyFingerprint": alice.target.key_fingerprint,
+        }],
+        "groupPolicies": [{
+            "principalId": "team",
+            "version": 1,
+            "keyEpoch": 1,
+            "stateHash": "7".repeat(64),
+            "keyFingerprint": bob.target.key_fingerprint,
+            "encapsulationPublicKeyBase64": encode_canonical_base64(&bob.target.public_key),
+            "memberUserIds": ["bob"],
+        }],
         "signerPublicKeys": [{
             "userId": alice.target.user_id,
             "deviceId": "dev-a",

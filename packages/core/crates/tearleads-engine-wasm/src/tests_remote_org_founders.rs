@@ -163,7 +163,7 @@ fn a_share_of_a_folder_that_is_new_here_waits_for_live_sync() {
     let (asked, refused) = colleague.ask("share");
     assert!(asked.is_empty(), "{asked:?}");
     let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
-    assert!(error.contains("is stale"), "{error}");
+    assert!(error.contains("installed sync credentials"), "{error}");
     let mut storage = HostStoragePort::new(&colleague.groups.host);
     assert_eq!(list_security_incidents(&mut storage, 10).unwrap().len(), 0);
 

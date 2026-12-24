@@ -135,6 +135,7 @@ fn recipient_of<'a>(
     op: &'a ContainerMutationOp,
     ctx: &'a ContainerMutationContext<'_>,
 ) -> Result<(&'a str, ContainerShareRecipient<'a>, Option<&'a str>), SyncError> {
+    let missing = |what: &str, id: &str| SyncError::protocol(format!("missing {what} for '{id}'"));
     match op {
         ContainerMutationOp::ShareWithPerson {
             container_id,
@@ -142,9 +143,8 @@ fn recipient_of<'a>(
             access_level,
             read_model_cursor,
         } => {
-            let target = ctx.user_targets.get(user_id).ok_or_else(|| {
-                SyncError::protocol(format!("missing userTarget for '{user_id}'"))
-            })?;
+            let target = ctx.user_targets.get(user_id);
+            let target = target.ok_or_else(|| missing("userTarget", user_id))?;
             let person = ContainerShareRecipient::User {
                 target,
                 access_level,
@@ -158,9 +158,8 @@ fn recipient_of<'a>(
             read_model_cursor,
             ..
         } => {
-            let policy = ctx.group_policies.get(group_id).ok_or_else(|| {
-                SyncError::protocol(format!("missing groupPolicy for '{group_id}'"))
-            })?;
+            let policy = ctx.group_policies.get(group_id);
+            let policy = policy.ok_or_else(|| missing("groupPolicy", group_id))?;
             let group = ContainerShareRecipient::Group {
                 policy,
                 access_level,

@@ -188,39 +188,6 @@ export function createShareWorkflowHarness(input: {
   return harness;
 }
 
-export async function createTestUserKeys() {
-  const signing = generateSigningSeedAndKeyPair();
-  const rootKem = generateKemSeedAndKeyPair();
-  const epochKem = generateKemSeedAndKeyPair();
-  const signingFp = await toFingerprint(signing.signingPublicKey);
-  return {
-    epochKemFp: await toFingerprint(epochKem.publicKey),
-    epochKemPkB64: bytesToBase64(epochKem.publicKey),
-    importData: {
-      encapsulationKeyFingerprint: await toFingerprint(rootKem.publicKey),
-      encapsulationPublicKey: bytesToBase64(rootKem.publicKey),
-      signingKeyFingerprint: signingFp,
-      signingPublicKey: bytesToBase64(signing.signingPublicKey),
-    },
-    signingFp,
-  };
-}
-
-export function makeDeviceStateData(
-  epoch: number,
-  stateHash: string,
-  kemFp: string,
-  kemPkB64: string,
-) {
-  return {
-    headKeyEpoch: epoch,
-    headStateHash: stateHash,
-    headUserEncryptionKeyFingerprint: kemFp,
-    headUserEncryptionPublicKey: kemPkB64,
-    present: true,
-  };
-}
-
 export function shareWithBob(
   client: ReturnType<typeof createShareWorkflowHarness>["client"],
   runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">,

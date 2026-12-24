@@ -63,7 +63,8 @@ pub(crate) struct GroupFixture {
 
 pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     let alice = gen_keys(0x81);
-    let bob = gen_keys(0x91);
+    let mut bob = gen_keys(0x91);
+    bob.device_hash = bob.first_device(BOB_ID, bob.epoch_secret[0]).1;
     let mut rng = HostRng::new(host);
     alice.verify_as(host, USER_ID);
     bob.verify_as(host, BOB_ID);

@@ -13,7 +13,7 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_proto::v1::ErrorCode;
 
-use crate::commands_remote_containers_parse::{ContainerMutationOp, OwnedShareRecipient};
+use crate::commands_remote_containers_parse::{ContainerMutationOp, ContainerMutationSpec};
 use crate::proto_remote_containers::{
     DecodedRemoteContainerMutation, decode_remote_container_mutation_request,
 };
@@ -74,35 +74,57 @@ fn attach_base_container_creds(r: &mut RemoteContainerMutationRequest) {
     r.known_keks = HashMap::from([("ep-1".to_owned(), vec![0xaa; 32])]);
 }
 
+/// What the engine makes of a request to share "c-1" with `subject_id`.
+fn decoded_share(
+    kind: RemoteShareRecipientKind,
+    subject_id: &str,
+    access_level: &str,
+    of_the_page: impl FnOnce(&mut RemoteContainerMutationRequest),
+) -> Box<ContainerMutationSpec> {
+    let request = cm_req(RemoteContainerMutationOperation::Share, |r| {
+        attach_base_container_creds(r);
+        r.container_id = Some("c-1".to_owned());
+        r.recipient = Some(RemoteShareRecipient {
+            kind: kind.into(),
+            subject_id: subject_id.to_owned(),
+            access_level: access_level.to_owned(),
+        });
+        of_the_page(r);
+    });
+    match decode_remote_container_mutation_request(&request).unwrap() {
+        DecodedRemoteContainerMutation::Mutation(spec) => spec,
+        _ => panic!("expected share mutation"),
+    }
+}
+
 #[test]
 fn container_mutation_decoder_preserves_share_fields() {
-    let share = decode_remote_container_mutation_request(&cm_req(
-        RemoteContainerMutationOperation::Share,
-        |r| {
-            attach_base_container_creds(r);
-            r.container_id = Some("c-1".to_owned());
-            r.projection_json = Some("{}".to_owned());
-            r.recipient = Some(RemoteShareRecipient {
-                kind: RemoteShareRecipientKind::Group.into(),
-                subject_id: "grp-1".to_owned(),
-                access_level: "read".to_owned(),
-            });
-            r.read_model_cursor = Some("cur-9".to_owned());
-        },
-    ))
-    .unwrap();
-    let DecodedRemoteContainerMutation::Mutation(spec) = share else {
-        panic!("expected share mutation");
-    };
+    let spec = decoded_share(RemoteShareRecipientKind::Group, "grp-1", "read", |r| {
+        r.projection_json = Some("{}".to_owned());
+        r.read_model_cursor = Some("cur-9".to_owned());
+    });
     assert_eq!(spec.known_keks.get("ep-1").map(|k| k[0]), Some(0xaa));
     assert!(matches!(
         spec.op,
-        ContainerMutationOp::Share {
+        ContainerMutationOp::ShareWithGroup {
             ref container_id,
-            recipient: OwnedShareRecipient::Group { ref principal_id, ref access_level },
+            ref group_id,
+            ref access_level,
             read_model_cursor: Some(ref c),
             ..
-        } if container_id == "c-1" && principal_id == "grp-1" && access_level == "read" && c == "cur-9"
+        } if container_id == "c-1" && group_id == "grp-1" && access_level == "read" && c == "cur-9"
+    ));
+
+    // The engine reads the folder itself, and knows how far it has read the organization.
+    let spec = decoded_share(RemoteShareRecipientKind::User, "u-2", "write", |_| {});
+    assert!(matches!(
+        spec.op,
+        ContainerMutationOp::ShareWithPerson {
+            ref container_id,
+            ref user_id,
+            ref access_level,
+            read_model_cursor: None,
+        } if container_id == "c-1" && user_id == "u-2" && access_level == "write"
     ));
 }
 

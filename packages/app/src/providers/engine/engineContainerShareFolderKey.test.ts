@@ -64,11 +64,12 @@ test("a share without a new folder key is asked for once, and the app learns why
   expect(refused.logged).toEqual([]);
 });
 
-// The engine's words are pinned by its tests in `tests_remote_org_shared_again.rs`.
+// The engine's words are pinned by its tests in `tests_remote_org_person_share.rs` and
+// `tests_remote_org_shared_again.rs`.
 test.each([
   [
     "without live sync",
-    "container folder-1 needs a new key before anything is encrypted for it",
+    "a folder can be read only with installed sync credentials",
   ],
   [
     "after the server took back a history of devices",

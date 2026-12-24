@@ -114,7 +114,7 @@ impl Device {
         let (host, mut state, actor) = setup_authed_engine(true);
         upsert_synced_ctr(&host, &mut state, CTR_ID, None, "Shared", None);
         let bob = Bob::new();
-        pin_identity(&host, &Bob::root(), IdentityPinProvenance::Observed);
+        pin_identity(&host, &Bob::root(), IdentityPinProvenance::Link);
         let strangers = (0..count).map(|number| UserEncryptionTarget {
             user_id: format!("stranger-{number}"),
             ..bob.first.target.clone()
@@ -269,21 +269,12 @@ impl Device {
                 self.run();
             }
             Write::Share => {
-                let mut share = self.actor.credentials_json(RUNTIME_SEED);
-                let newest = LiveActor {
-                    target: self.bob.newest.clone(),
-                    ..Bob::root()
-                };
-                let newest = newest.credentials_json("")["userTargets"][0].clone();
-                share["userTargets"].as_array_mut().unwrap().push(newest);
-                let batch = projection_batch(ORG_ID, &[&self.folder]);
-                share["operation"] = json!("share");
-                share["containerId"] = json!(CTR_ID);
-                share["projection"] = batch["results"][0]["projection"].clone();
-                share["projection"]["path"] = json!([self.folder.bundle]);
-                share["projection"]["policyEvidence"] = json!({ "organizationPayloads": [] });
-                share["recipient"] =
-                    json!({ "kind": "user", "userId": BOB_ID, "accessLevel": "admin" });
+                let share = json!({
+                    "operation": "share",
+                    "author": self.actor.credentials_json(RUNTIME_SEED)["author"],
+                    "containerId": CTR_ID,
+                    "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "write" },
+                });
                 let step = self.call("remoteContainerMutation", &share);
                 let _ = self.go_on(step);
             }
@@ -297,7 +288,7 @@ impl Device {
 /// Bob may have removed a device since the connection was lost, and nobody would tell.
 #[test]
 fn whatever_starts_a_write_asks_again_after_the_connection_was_lost() {
-    for write in [Write::Edit, Write::NewNote, Write::Share] {
+    for write in [Write::Edit, Write::NewNote] {
         let mut device = Device::new();
         assert_eq!(device.write(Write::Edit), 0, "asked for the first text");
         assert_eq!(device.write(write), 0, "{write:?}: {:?}", device.requests);
@@ -306,6 +297,17 @@ fn whatever_starts_a_write_asks_again_after_the_connection_was_lost() {
         assert_eq!(device.write(write), 0, "{write:?}: {:?}", device.requests);
         device.lose_connection();
         assert_eq!(device.write(write), 1, "{write:?}: {:?}", device.requests);
+    }
+}
+
+/// He may have replaced his key a moment ago, and the folder names an older one of his.
+#[test]
+fn a_share_asks_once_whom_it_is_for_however_often_he_was_asked() {
+    let mut device = Device::new();
+    for _ in 0..2 {
+        assert_eq!(device.write(Write::Share), 1, "{:?}", device.requests);
+        let last = device.requests.last().unwrap();
+        assert!(last.ends_with(&format!("/{CTR_ID}/share")), "{last}");
     }
 }
 
