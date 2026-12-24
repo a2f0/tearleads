@@ -116,27 +116,22 @@ impl ChangeBasis {
             .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
         let organization_id = &spec.scope.organization_id;
         let group_id = &spec.group_id;
-        let (organization, folders) = match &spec.change {
-            RequestedGroupChange::Edit(GroupCommitChange::Delete) => {
-                match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
-                    Some(organization) => (organization, None),
-                    None => return Ok(Settled::Answered(already_so())),
-                }
+        let is_deletion = matches!(
+            &spec.change,
+            RequestedGroupChange::Edit(GroupCommitChange::Delete)
+        );
+        let (organization, folders) = if is_deletion {
+            match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
+                Some(organization) => (organization, None),
+                None => return Ok(Settled::Answered(already_so())),
             }
-            _ => {
-                let Some(now) = read_group_now(
-                    storage,
-                    client,
-                    organization_id,
-                    group_id,
-                    REQUESTS_FOR_READS,
-                    now_iso,
-                )?
-                else {
-                    return Ok(in_another_run());
-                };
-                (now.organization, Some(now.folders))
-            }
+        } else {
+            let limit = REQUESTS_FOR_READS;
+            let read = read_group_now(storage, client, organization_id, group_id, limit, now_iso)?;
+            let Some(now) = read else {
+                return Ok(in_another_run());
+            };
+            (now.organization, Some(now.folders))
         };
         let mut ports = MutationPorts {
             exec,
