@@ -34,14 +34,6 @@ export interface Subsystem {
    * imported, as for platform subsystems such as SQLite Runtime.
    */
   readonly surface?: readonly string[];
-  /**
-   * The SQLite tables the subsystem owns, by `sqliteTable` export name. Only
-   * the owner writes them; others read only those in `readableTables` and
-   * otherwise go through the owner's surface. Enforced by
-   * `subsystem-uses-own-tables`, with older uses in `subsystemTableBaseline.json`.
-   */
-  readonly tables?: readonly string[];
-  readonly readableTables?: readonly string[];
 }
 
 /**

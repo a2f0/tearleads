@@ -69,6 +69,8 @@ export function createRendererBuildConfig(
   entrypoint: string,
 ): Bun.BuildConfig {
   return {
+    // Keep in step with packages/app-web/scripts/buildApp.ts.
+    cssTarget: ["chrome80", "firefox78", "safari14"],
     define: createRendererEnvironmentDefines(environment),
     entrypoints: [entrypoint],
     format: "esm",

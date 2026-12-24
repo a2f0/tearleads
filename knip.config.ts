@@ -424,8 +424,8 @@ const productionConfig = {
         "!src/**/*.test.ts",
         "!src/**/*.testUtils.ts",
       ],
-      // Imported only by astro.config.ts, which the production pass does not
-      // trace (see above).
+      // Loaded only by astro.config.ts, which the production pass does not
+      // trace (see above); docLinksPlugin.ts imports only a type.
       ignoreDependencies: [
         "@astrojs/markdown-satteri",
         "@astrojs/react",
