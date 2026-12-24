@@ -114,8 +114,9 @@ A saved policy that does not match its own state counts as none. It is read from
 the server again, and the verified one takes its place
 ([`policy_history_persist.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs)).
 The checkpoint stays, so the server cannot answer with an older policy. Damage in
-the earlier states of a saved policy is not noticed here, only when sync checks
-the chain.
+the earlier states of a saved policy is not repaired: sync refuses the chain of
+a history that takes more than one page, and adds the same saved states to the
+next answer.
 
 **Rebuild Sync State** reads folders and documents again and leaves the saved
 histories alone. Only the

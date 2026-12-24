@@ -301,8 +301,9 @@ or `createOrganization`. The user then sees an error and can try again.
   or stage that did not verify (`discard_principal_history_prefix`,
   `discard_principal_history_stage`) and started over. The engine needs neither:
   it [reads a damaged policy
-  again](../principals/principal-history-recovery.md#what-protects-it), writes the
-  prefix anew with each history that it reads, and saves no stages.
+  again](../principals/principal-history-recovery.md#what-protects-it) unless the
+  damage is in its earlier states, writes the prefix anew with each history that
+  it reads unless a newer one is saved, and saves no stages.
 - **Reusing saved folder evidence after a restart**
   (`list_org_kek_level_headers`, `list_recent_org_manifest_bundles`,
   `drop_held_manifest_bundles_matching_digest`,
