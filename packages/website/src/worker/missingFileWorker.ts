@@ -20,7 +20,13 @@ interface MissingFileWorkerEnv {
 
 export default {
   async fetch(request: Request, env: MissingFileWorkerEnv): Promise<Response> {
-    const response = await env.ASSETS.fetch(request);
+    // A browser that already kept such a 404 asks whether it changed, and "not
+    // modified" would keep it for another year. Ask for the whole answer.
+    const asked = new Headers(request.headers);
+    asked.delete("if-none-match");
+    const response = await env.ASSETS.fetch(
+      new Request(request, { headers: asked }),
+    );
     // A moved page's redirect from `public/_redirects` passes through as it is.
     if (response.status < 400) return response;
     const headers = new Headers(response.headers);

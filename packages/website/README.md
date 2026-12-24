@@ -11,8 +11,8 @@ guidance, see the [legal publication review](./LEGAL_REVIEW.md).
 ## Deployment
 
 The Astro website is built once per environment and served directly by
-Cloudflare Workers Static Assets. It has no server runtime and does not depend
-on the API.
+Cloudflare Workers Static Assets. It does not depend on the API, and its only
+script answers requests for missing files.
 
 | Environment | Worker | Hostname | Terraform state |
 | --- | --- | --- | --- |

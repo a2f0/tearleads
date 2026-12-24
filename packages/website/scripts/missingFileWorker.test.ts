@@ -68,9 +68,11 @@ beforeAll(async () => {
 
 afterAll(async () => {
   server?.kill();
+  const kill = setTimeout(() => server?.kill("SIGKILL"), 3_000);
   await server?.exited;
+  clearTimeout(kill);
   await rm(site, { force: true, recursive: true });
-});
+}, 10_000);
 
 async function get(path: string, headers: Record<string, string>) {
   const response = await fetch(new URL(path, origin), { headers });
@@ -110,6 +112,16 @@ test("a missing file is never stored, however it is requested", async () => {
       });
     }
   }
+});
+
+test("a missing file that a browser kept is not kept for longer", async () => {
+  const etag = (await fetch(new URL("/_astro/gone.js", origin))).headers.get(
+    "etag",
+  );
+  if (etag === null) throw new Error("The 404 page has no ETag to send back");
+  expect(
+    await get("/_astro/gone.js", { ...SUBRESOURCE, "if-none-match": etag }),
+  ).toEqual({ body: "page not found", cacheControl: "no-store", status: 404 });
 });
 
 test("pages are still checked for changes on every visit", async () => {
