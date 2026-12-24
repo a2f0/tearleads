@@ -216,12 +216,13 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
 ) -> CommitResult {
     let mut reads = RecipientReads::default();
     let mut basis = ChangeBasis::of(spec);
+    let mut refusal = Err(SyncError::protocol("nothing was refused"));
     loop {
         let live = executor.as_deref_mut();
-        if let Settled::Answered(answer) =
-            basis.settle(storage, client, rng, held, live, spec, now_iso)?
-        {
-            return Ok(answer);
+        match basis.settle(storage, client, rng, held, live, spec, now_iso)? {
+            Settled::Ready => {}
+            Settled::Answered(answer) => return Ok(answer),
+            Settled::Refused => return refusal,
         }
         let live = executor.as_deref_mut();
         let on = basis.state_hash()?;
@@ -261,8 +262,10 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             held: &mut *held,
         };
         let is_refreshed = ports.refresh_named_by(&err, &mut reads, now_iso)?;
-        if !basis.start_over_after(&err) && !is_refreshed {
-            return report.ok_or(err);
+        let is_tried_again = basis.start_over_after(&err) || is_refreshed;
+        refusal = report.ok_or(err);
+        if !is_tried_again {
+            return refusal;
         }
     }
 }
