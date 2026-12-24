@@ -320,7 +320,7 @@ test("purchaseSync normalizes post-abort preparation failures to cancellation", 
   aborted.abort();
 
   // Abandoned flow: the preparation failure is not a real outcome.
-  expect(
+  await expect(
     purchases.purchaseSync({
       organizationId: "org-9",
       packageId: "monthly",
@@ -329,7 +329,7 @@ test("purchaseSync normalizes post-abort preparation failures to cancellation", 
   ).rejects.toBeInstanceOf(PurchaseCancelledError);
 
   // Live flow: the real error must surface.
-  expect(
+  await expect(
     purchases.purchaseSync({
       organizationId: "org-9",
       packageId: "monthly",

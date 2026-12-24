@@ -76,6 +76,8 @@ pub mod leave_request_checks;
 pub mod listed_places;
 /// Local sync notices, and the folders that a key change left out.
 pub mod local_sync_notices;
+/// What has to leave a folder on the server before that folder is moved on.
+pub mod move_leavers;
 /// Immutable organization founders and terminal principal grant retirements.
 pub mod org_anchors;
 mod org_data_usage;
