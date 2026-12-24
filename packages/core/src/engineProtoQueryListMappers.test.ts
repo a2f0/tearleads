@@ -35,6 +35,26 @@ test("waiting writes keep their organization and their last attempt", () => {
   ]);
 });
 
+test("a folder that is kept back says what has to leave it", () => {
+  const { localIntents } = mapPendingWritesResponse(
+    create(ListPendingWritesResponseSchema, {
+      intentLeavers: {
+        named: { isFolder: true, name: "Budget", others: 2n },
+        unnamed: {},
+      },
+      localIntents: ["named", "unnamed", "free"].map((id) => ({
+        ...intent,
+        id,
+      })),
+    }),
+  );
+  expect(localIntents.map(({ leaver }) => leaver)).toEqual([
+    { isFolder: true, name: "Budget", others: 2 },
+    { isFolder: false, name: null, others: 0 },
+    null,
+  ]);
+});
+
 test("a waiting write says how its last try ended, if one failed", () => {
   const lastTry = { error: "HTTP 500", failedAt: "failed-at" };
   const mapped = mapPendingWritesResponse(

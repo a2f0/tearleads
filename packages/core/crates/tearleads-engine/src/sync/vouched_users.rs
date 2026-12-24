@@ -334,27 +334,27 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
     })
 }
 
-/// Starts the message of a refusal that is recorded under the user whose devices it is about.
-const DEVICES_OF: &str = "the devices served for user ";
-
 /// Marks `err` as a refusal of the devices that the server gave for `user_id`.
 pub(crate) fn of_devices(user_id: &str, err: SyncError) -> SyncError {
     match err {
-        SyncError::Keying(mut refusal) if !refusal.message.starts_with(DEVICES_OF) => {
-            refusal.message = format!("{DEVICES_OF}{user_id} are refused: {}", refusal.message);
+        SyncError::Keying(mut refusal) if refusal.devices_of.is_none() => {
+            refusal.message = format!(
+                "the devices served for user {user_id} are refused: {}",
+                refusal.message
+            );
+            refusal.devices_of = Some(user_id.into());
             SyncError::Keying(refusal)
         }
         err => err,
     }
 }
 
-/// The user whose devices `err` refuses, if [`of_devices`] marked it.
+/// The user whose devices `err` refuses, if it says so.
 pub(super) fn refused_devices(err: &SyncError) -> Option<&str> {
     let SyncError::Keying(refusal) = err else {
         return None;
     };
-    let (user_id, _) = refusal.message.strip_prefix(DEVICES_OF)?.split_once(' ')?;
-    Some(user_id)
+    refusal.devices_of.as_deref()
 }
 
 /// Compares the devices of `user_id` with `named_states`, the ones that folders name. The
@@ -381,8 +381,12 @@ pub(super) fn check_named_devices(
             user_id.to_owned(),
         )));
     }
-    Err(SyncError::Keying(KeyingRefusal::verification(
+    let mut refusal = KeyingRefusal::verification(
         KeyingVerificationCode::HashMismatch,
-        format!("{DEVICES_OF}{user_id} are not the ones that a folder is shared with"),
-    )))
+        format!(
+            "the devices served for user {user_id} are not the ones that a folder is shared with"
+        ),
+    );
+    refusal.devices_of = Some(user_id.into());
+    Err(SyncError::Keying(refusal))
 }

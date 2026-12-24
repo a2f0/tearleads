@@ -58,7 +58,7 @@ pub(super) fn refuse_unknown_newcomer<H: EngineHostCallbacks>(
 }
 
 /// Adds a person under the identity that this device has verified, with the devices whose
-/// key opens the group for them.
+/// key opens the group for them. If this device knows newer ones, those have to be read.
 pub(super) fn joining<S: StoragePort + ?Sized>(
     storage: &mut S,
     spec: &GroupCommitSpec,
@@ -67,9 +67,11 @@ pub(super) fn joining<S: StoragePort + ?Sized>(
 ) -> Result<GroupCommitChange, SyncError> {
     let trust_domain = &spec.scope.identity_trust_domain;
     let known = RecipientCheckpoints::load_with_identities(storage)?;
-    let identity = user_targets
-        .get(user_id)
-        .and_then(|key| known.identity_behind(key, trust_domain));
+    let key = user_targets.get(user_id);
+    if let Some(key) = key {
+        known.check_target(key)?;
+    }
+    let identity = key.and_then(|key| known.identity_behind(key, trust_domain));
     Ok(GroupCommitChange::AddUser {
         user_id: user_id.to_owned(),
         identity_bundle_fingerprint: identity.ok_or_else(|| {

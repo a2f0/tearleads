@@ -19,8 +19,8 @@
     "destroy:assets": "wrangler delete"
   },
   "dependencies": {
-    "@a2f0/agent-tool": "0.1.107",
-    "@a2f0/ct-client": "0.1.6",
+    "@a2f0/agent-tool": "0.1.109",
+    "@a2f0/ct-client": "0.1.8",
     "@astrojs/markdown-satteri": "0.5.1",
     "@astrojs/react": "7.1.11",
     "@phosphor-icons/react": "2.1.10",
