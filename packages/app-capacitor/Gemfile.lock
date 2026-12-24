@@ -39,6 +39,7 @@ GEM
     commander (4.6.0)
       highline (~> 2.0.0)
     csv (3.3.7)
+    date (3.7.1)
     declarative (0.0.20)
     digest-crc (0.7.0)
       rake (>= 12.0.0, < 14.0.0)
@@ -201,6 +202,9 @@ GEM
     prettyprint (0.2.1)
     prism (1.9.0)
     pstore (0.3.0)
+    psych (5.5.5)
+      date
+      stringio
     public_suffix (7.0.5)
     racc (1.8.1)
     rainbow (3.1.1)
@@ -248,6 +252,7 @@ GEM
     simctl (1.6.10)
       CFPropertyList
       naturally
+    stringio (3.2.3)
     terminal-notifier (3.1.0)
     terminal-table (4.0.0)
       unicode-display_width (>= 1.1.1, < 4)
@@ -284,6 +289,7 @@ PLATFORMS
 
 DEPENDENCIES
   fastlane (~> 2.243)
+  psych (~> 5.5, >= 5.5.4)
   rubocop (~> 1.90)
 
 RUBY VERSION
