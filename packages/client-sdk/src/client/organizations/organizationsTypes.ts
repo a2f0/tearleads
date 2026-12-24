@@ -221,8 +221,11 @@ export interface Organizations {
   removeUserFromGroup: (
     input: RemoveOrganizationGroupUserInput,
   ) => Promise<OrganizationGroupMutationResult>;
+  /** Resolves to null if a user had no access to the folder by name any more. */
   revokeGrant: (
     grant: OrganizationGrantRef,
-  ) => Promise<ContainerMutationResponse | OrganizationGroupMutationReceipt>;
+  ) => Promise<
+    ContainerMutationResponse | OrganizationGroupMutationReceipt | null
+  >;
   startTrial: (organizationId?: string) => Promise<OrganizationBilling | null>;
 }

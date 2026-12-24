@@ -47,11 +47,11 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
     expect(() =>
       buildRemoteContainerMutationRequest({
         ...BASE_CREDS,
+        containerId: CONTAINER_ID,
         knownKeks: { "ep-bad": "!!!not-base64!!!" },
-        operation: "revoke",
+        operation: "share",
         projection: {},
-        subjectId: USER_ID,
-        subjectType: "user",
+        recipient: { accessLevel: "read", kind: "user", userId: USER_ID },
       }),
     ).toThrow(/canonical base64/i);
 
@@ -72,11 +72,11 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
 
       const badCmPromise = asyncHost.remoteContainerMutation({
         ...BASE_CREDS,
+        containerId: CONTAINER_ID,
         knownKeks: { "ep-bad": "!!!invalid!!!" },
-        operation: "revoke",
+        operation: "share",
         projection: {},
-        subjectId: USER_ID,
-        subjectType: "user",
+        recipient: { accessLevel: "read", kind: "user", userId: USER_ID },
       });
       expect(badCmPromise).toBeInstanceOf(Promise);
       await expect(badCmPromise).rejects.toThrow(/canonical base64/i);
@@ -107,16 +107,16 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
         ],
         [
           {
-            ...BASE_CREDS,
+            author: BASE_CREDS.author,
+            containerId: CONTAINER_ID,
             operation: "revoke",
-            projection: {},
             subjectId: USER_ID,
-            subjectType: "user",
           },
           {
-            errorIncludes: "projection missing valid path",
-            kind: "local",
-            ok: false,
+            bodyMatch: { containerIds: [CONTAINER_ID] },
+            kind: "http",
+            method: "POST",
+            path: "/containers/writer-projections/query",
           },
         ],
         [

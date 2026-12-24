@@ -90,7 +90,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("recipient.subject id", request?.recipient?.subjectId);
       assertWellFormedString("recipient.access level", request?.recipient?.accessLevel);
       assertWellFormedString("read model cursor", request?.readModelCursor);
-      assertWellFormedString("subject type", request?.subjectType);
       assertWellFormedString("subject id", request?.subjectId);
       assertWellFormedString("local id", request?.localId);
       assertWellFormedString("document id", request?.documentId);
@@ -354,7 +353,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("recipient.subject id", request?.recipient?.subjectId);
       assertWellFormedString("recipient.access level", request?.recipient?.accessLevel);
       assertWellFormedString("read model cursor", request?.readModelCursor);
-      assertWellFormedString("subject type", request?.subjectType);
       assertWellFormedString("subject id", request?.subjectId);
       assertWellFormedString("local id", request?.localId);
       assertWellFormedString("document id", request?.documentId);

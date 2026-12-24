@@ -84,11 +84,11 @@ share, a move, a revoke and a rekey (`child/mutationSubmit.ts:208` in
 
 | Change | Signs the folders below again | Where |
 | --- | --- | --- |
-| Share with a user or a group | Yes | [`commands_remote_containers.rs:398`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers.rs) |
+| Share with a user or a group | Yes | [`commands_remote_containers.rs:384`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers.rs) |
 | Group change | Yes | [`commands_remote_org_remat.rs:208`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat.rs) |
 | Key change of a personal organization | Yes | [`personal_org_rotation_remat.rs:409`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_remat.rs) |
 | Move | No. The app queues a move and sync sends it | [`move_intent_replay.rs:171`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs), then `:213` settles it |
-| Revoke | No. The app asks for it in [`engineOrgGrantRevocation.ts:167`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts) | [`commands_remote_containers_rotate.rs:132`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs) |
+| Revoke | No. The app asks for it in [`engineOrgGrantRevocation.ts:105`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts) | [`commands_remote_containers_rotate.rs:20`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs) |
 | Rekey | No. Sync does it by itself before it sends an edit | [`ancestor_repair.rs:183`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs) |
 
 `commands_remote_containers_rotate.rs` also had a direct move and a direct
