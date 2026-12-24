@@ -1,4 +1,5 @@
 import { requireGitRoot } from "../lib/checkRoot";
+import { withTypeScript } from "../lib/typescriptApi";
 import { findApiClientSurfaceViolations } from "./apiClientSurface";
 import { apiTransportCheck } from "./apiTransport";
 import {
@@ -396,7 +397,7 @@ const architectureChecks: ArchitectureCheck[] = [
   }),
   apiTransportCheck,
   createListCheck({
-    findItems: () => findApiClientSurfaceViolations(),
+    findItems: (api) => findApiClientSurfaceViolations(api),
     formatItem: (violation) => `${violation.path}: ${violation.detail}`,
     message:
       "@tearleads/api-client publishes only its transport surface from its root entry point. Import wire and protocol types from @tearleads/validators or @tearleads/crypto; extend apiClientRootExports in scripts/architecture/apiClientSurface.ts only for the transport itself.",
@@ -421,8 +422,8 @@ const architectureChecks: ArchitectureCheck[] = [
 
 export async function runArchitectureLint(): Promise<number> {
   const dependencyCruiserResult = await runDependencyCruiserCheck();
-  const customResults = await Promise.all(
-    architectureChecks.map((check) => check.run()),
+  const customResults = await withTypeScript((api) =>
+    Promise.all(architectureChecks.map((check) => check.run(api))),
   );
   const checkResults = [
     dependencyCruiserResult,

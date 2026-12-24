@@ -284,7 +284,8 @@ fn record_owner(host: &NativeCallbackHost, organization_id: &str) {
 }
 
 /// Alice signs in on a new device, opens a folder and shares it with Bob. The
-/// answer to the query has nothing about the group that the folder names.
+/// answer to the query has nothing about the group that the folder names, so the share
+/// reads that first.
 #[test]
 fn a_new_device_shares_a_folder_of_a_group_that_it_has_not_read() {
     let elsewhere = Shared::new();
@@ -299,14 +300,17 @@ fn a_new_device_shares_a_folder_of_a_group_that_it_has_not_read() {
     );
     let (id, _, url, _) = first_http(&asked);
     assert!(url.ends_with("/writer-projections/query"), "{url}");
-    let answer = served(&elsewhere.projection);
+    let answer = served(&elsewhere.renewed);
     let found = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
     let folder = &found["lastWorkflowResult"]["results"][0]["projection"];
     assert_eq!(folder["containerId"], CONTAINER_ID, "{found}");
 
     let with_bob =
         json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
-    let next = groups.ask_container("share", folder, &with_bob);
+    let asked = groups.ask_container("share", folder, &with_bob);
+    let (next, read) = groups.serve_policies(&elsewhere.server, asked);
+    assert!(read.contains(&GROUP_ID.to_owned()), "{read:?}");
+    let next = groups.serve_bob_and(folder, next);
     assert_ne!(next["effects"], json!([]), "{next}");
     let (_, _, url, _) = first_http(&next);
     assert!(url.ends_with("/share"), "{url}");

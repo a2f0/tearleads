@@ -159,6 +159,8 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
     expect(startCmd.config.apiOrigin).toBe("https://api.tearleads.com");
     expect(startCmd.config.userId).toBe("user-1");
     expect(startCmd.session?.token).toBe("token-a");
+    // A read may have started this sync without a network.
+    expect(startCmd.online).toBe(true);
   }
 
   const credsCmd = dispatched[1];

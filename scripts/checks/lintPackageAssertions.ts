@@ -1,8 +1,13 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import * as ts from "typescript";
+import * as ts from "typescript/ast";
 import { checkArguments } from "../lib/checkRoot";
+import {
+  parseSourceFile,
+  type TypeScriptApi,
+  withTypeScript,
+} from "../lib/typescriptApi";
 
 const packageRoot = "packages";
 const skippedPackageNames = new Set(["test-utils"]);
@@ -83,14 +88,8 @@ function isConstAssertion(
 
 function collectViolations(
   filePath: string,
-  sourceText: string,
+  sourceFile: ts.SourceFile,
 ): readonly Violation[] {
-  const sourceFile = ts.createSourceFile(
-    filePath,
-    sourceText,
-    ts.ScriptTarget.Latest,
-    true,
-  );
   const violations: Violation[] = [];
 
   function visit(node: ts.Node): void {
@@ -106,7 +105,7 @@ function collectViolations(
       });
     }
 
-    if (ts.isTypeAssertionExpression(node)) {
+    if (ts.isTypeAssertion(node)) {
       const { character, line } = sourceFile.getLineAndCharacterOfPosition(
         node.getStart(sourceFile),
       );
@@ -118,7 +117,7 @@ function collectViolations(
       });
     }
 
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
 
   visit(sourceFile);
@@ -135,7 +134,7 @@ const trustedIdentityBrandGateways = new Set([
 
 function collectTrustedIdentityBoundaryViolations(
   filePath: string,
-  sourceText: string,
+  sourceFile: ts.SourceFile,
 ): readonly Violation[] {
   const normalizedPath = toPosixPath(filePath);
   const isClientSdk = normalizedPath.includes("packages/client-sdk/src/");
@@ -145,12 +144,6 @@ function collectTrustedIdentityBoundaryViolations(
     return [];
   }
 
-  const sourceFile = ts.createSourceFile(
-    filePath,
-    sourceText,
-    ts.ScriptTarget.Latest,
-    true,
-  );
   const violations: Violation[] = [];
   const forbiddenIdentifiers = new Set([
     ...(isClientSdk && !normalizedPath.endsWith(trustedIdentityRawAdapter)
@@ -179,7 +172,7 @@ function collectTrustedIdentityBoundaryViolations(
         text: node.text,
       });
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
 
   visit(sourceFile);
@@ -193,23 +186,29 @@ const sourceFiles = (
     sourceRoots.map((sourceRoot) => listSourceFiles(sourceRoot)),
   )
 ).flat();
-const violations = (
-  await Promise.all(
-    sourceFiles.map(async (filePath) =>
-      collectViolations(filePath, await readFile(filePath, "utf8")),
+
+async function checkSourceFile(api: TypeScriptApi, filePath: string) {
+  const sourceFile = await parseSourceFile(
+    api,
+    filePath,
+    await readFile(filePath, "utf8"),
+  );
+  return {
+    assertions: collectViolations(filePath, sourceFile),
+    trustedIdentity: collectTrustedIdentityBoundaryViolations(
+      filePath,
+      sourceFile,
     ),
-  )
-).flat();
-const trustedIdentityBoundaryViolations = (
-  await Promise.all(
-    sourceFiles.map(async (filePath) =>
-      collectTrustedIdentityBoundaryViolations(
-        filePath,
-        await readFile(filePath, "utf8"),
-      ),
-    ),
-  )
-).flat();
+  };
+}
+
+const results = await withTypeScript((api) =>
+  Promise.all(sourceFiles.map((filePath) => checkSourceFile(api, filePath))),
+);
+const violations = results.flatMap((result) => result.assertions);
+const trustedIdentityBoundaryViolations = results.flatMap(
+  (result) => result.trustedIdentity,
+);
 
 if (violations.length > 0) {
   console.error(

@@ -31,6 +31,12 @@ const WASM_FEATURES = [
   "--enable-bulk-memory-opt",
   "--enable-nontrapping-float-to-int",
 ];
+const SIZE_OPTIONS = [
+  "--low-memory-unused",
+  "--one-caller-inline-max-function-size=10",
+  "--reorder-functions",
+  "--dealign",
+];
 
 function runOrThrow(
   command: string,
@@ -84,6 +90,28 @@ async function rewriteWasm(
   rewrite: (bytes: Uint8Array) => Uint8Array,
 ): Promise<void> {
   await writeFile(path, rewrite(new Uint8Array(await readFile(path))));
+}
+
+/** Builds the control flow again as buildEngineWasm.sh does, keeping the names. */
+function rebuildControlFlow(path: string, rounds: number): void {
+  for (let round = 0; round < rounds; round += 1) {
+    runOrThrow(
+      "wasm-opt",
+      [
+        "--flatten",
+        "--rereloop",
+        "-Oz",
+        "-Oz",
+        ...SIZE_OPTIONS,
+        "--debuginfo",
+        ...WASM_FEATURES,
+        path,
+        "-o",
+        path,
+      ],
+      PKG_ROOT,
+    );
+  }
 }
 
 /** Orders functions as both WASM builds do, keeping their own names. */
@@ -148,11 +176,8 @@ async function buildSymbolizedWasm(
     [
       "-Oz",
       "--converge",
-      "--low-memory-unused",
-      "--one-caller-inline-max-function-size=10",
       "--merge-similar-functions",
-      "--reorder-functions",
-      "--dealign",
+      ...SIZE_OPTIONS,
       "--strip-producers",
       "--debuginfo",
       "--strip-dwarf",
@@ -163,6 +188,7 @@ async function buildSymbolizedWasm(
     ],
     PKG_ROOT,
   );
+  rebuildControlFlow(symbolizedPath, target.reloopRounds);
   await orderFunctions(symbolizedPath);
   const strippedPath = join(workDir, `${stem}.stripped.wasm`);
   runOrThrow(

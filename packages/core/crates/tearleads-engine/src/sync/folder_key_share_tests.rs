@@ -148,6 +148,25 @@ fn a_share_that_hides_nothing_asks_for_no_key() {
     }
 }
 
+/// The server does not know Dana. That answers nothing, so whoever writes in a folder that names
+/// them later asks again, also on the same connection.
+#[test]
+fn a_question_for_somebody_unknown_was_not_answered() {
+    let mut shared = Shared::below();
+    let server = Server::of(&[&shared.root, &shared.sub], None).knowing_nobody();
+    let mut exec = shared.unaware_lane_for(&shared.case.world.alice);
+    exec.has_asked("org-1", []);
+    let sent = shared.case.run(exec, &server, |l| {
+        let mut ports = ports_of(l);
+        assert!(ports.newest_key_of("dana", NOW).is_err());
+        let asked = &ports.exec.asked_people;
+        assert!(asked.is_due("dana", "org-1", None, u64::MAX));
+        Ok(())
+    });
+    assert!(sent.result.is_ok(), "{:?}", sent.result);
+    assert_eq!(sent.steps(), ["/auth/user-identity/dana"]);
+}
+
 /// Somebody who has the folder's key gets another level. The server refuses a second wrap of
 /// it for the same key of theirs.
 #[test]

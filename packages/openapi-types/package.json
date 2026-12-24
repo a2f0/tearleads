@@ -1,0 +1,14 @@
+{
+  "name": "@tearleads/openapi-types",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "openapi-typescript": "catalog:",
+    "typescript": "npm:@typescript/typescript6@6.0.2"
+  }
+}

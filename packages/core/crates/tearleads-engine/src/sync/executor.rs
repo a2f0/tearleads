@@ -48,7 +48,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) signer_public_keys: super::WriterKeyMap,
     pub(super) trusted_chain_histories: StringMap<TrustedUserChainHistory>,
     pub(super) trusted_user_chains: StringMap<UserDeviceChain>,
-    user_targets: StringMap<UserEncryptionTarget>,
+    pub(super) user_targets: StringMap<UserEncryptionTarget>,
     pub(super) group_policies: StringMap<GroupPrincipalPolicyRef>,
     pub(super) known_container_keks: StringMap<Zeroizing<[u8; 32]>>,
     recovered_kek_log_epochs: StringMap<u32>,

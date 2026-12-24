@@ -128,6 +128,8 @@ message SyncInstallCredentialsRequest {
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
+  // Changes nothing if credentials are installed, whoever they are for.
+  bool only_if_missing = 8;
 }
 
 message SyncInstallCredentialsResponse {

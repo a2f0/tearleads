@@ -104,6 +104,7 @@ function isValidSyncCredentials(credentials: unknown): boolean {
   const groupPolicies = prop(credentials, "groupPolicies");
   const signerPublicKeys = prop(credentials, "signerPublicKeys");
   return (
+    isOptionalBoolean(prop(credentials, "onlyIfMissing")) &&
     (callerKeys === undefined || isPlainRecord(callerKeys)) &&
     (knownKeks === undefined || isPlainRecord(knownKeks)) &&
     (userTargets === undefined || Array.isArray(userTargets)) &&
@@ -124,7 +125,8 @@ function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
     !isOptionalNonEmptyString(prop(config, "appKind")) ||
     !isNonEmptyString(configUserId) ||
     !isNonEmptyString(prop(config, "deviceId")) ||
-    !isOptionalBoolean(prop(obj, "initialCrawl"))
+    !isOptionalBoolean(prop(obj, "initialCrawl")) ||
+    !isOptionalBoolean(prop(obj, "online"))
   ) {
     return false;
   }
