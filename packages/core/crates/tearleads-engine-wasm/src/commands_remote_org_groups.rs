@@ -256,6 +256,14 @@ fn change_to_author<'a, H: EngineHostCallbacks>(
     Ok(Some(Cow::Owned(change)))
 }
 
+/// What the page hears if the change takes another run.
+fn ask_again() -> CommitReport {
+    (
+        tearleads_engine::json_obj! { "outcome": "continue" },
+        Vec::new(),
+    )
+}
+
 /// Reads what one group commit builds on, authors, submits and stores it. If it fails because
 /// a user or another group is out of date, reads that one and authors it again: nothing of
 /// the failed attempt was committed. If the members have changed, it reads only who they are
@@ -278,11 +286,14 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
         executor.ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
     let mut reads = RecipientReads::default();
     let mut basis = ChangeBasis::NOTHING_READ;
+    let mut failed = None;
     loop {
-        if let Settled::Answered(answer) =
-            basis.settle(storage, client, rng, held, exec, spec, now_iso)?
-        {
-            return Ok(answer);
+        match basis.settle(storage, client, rng, held, exec, spec, now_iso)? {
+            Settled::Ready => {}
+            Settled::Answered(answer) => return Ok(answer),
+            // The page asks again only if nothing was tried yet. Each run counts its conflicts
+            // from zero, so the change could start over without end.
+            Settled::Unfinished => return failed.unwrap_or_else(|| Ok(ask_again())),
         }
         let on = basis.state_hash()?;
         let (err, report) =
@@ -318,9 +329,12 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             held: &mut *held,
         };
         let is_refreshed = ports.refresh_named_by(&err, &mut reads, now_iso)?;
-        if !basis.start_over_after(&err) && !is_refreshed {
-            return report.ok_or(err);
+        let is_tried_again = basis.start_over_after(&err) || is_refreshed;
+        let refusal = report.ok_or(err);
+        if !is_tried_again {
+            return refusal;
         }
+        failed = Some(refusal);
     }
 }
 

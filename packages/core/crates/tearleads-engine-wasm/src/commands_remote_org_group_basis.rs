@@ -47,8 +47,11 @@ pub(crate) enum ChangeBasis {
 pub(crate) enum Settled {
     /// The change can be authored.
     Ready,
-    /// There is nothing to author in this run, and this is what the page hears.
+    /// There is nothing to author, and this is what the page hears.
     Answered(Answer),
+    /// This run has read as much as it may. What it has read is kept, so another one gets
+    /// further.
+    Unfinished,
 }
 
 /// Everyone whom the change wraps a new key for. Whoever leaves the group is not among them,
@@ -82,12 +85,6 @@ fn who_gets_a_key(
     }
     members.extend(admins);
     members
-}
-
-/// The page asks again. What this run has read is kept, so the next one gets further.
-fn in_another_run() -> Settled {
-    let answer = tearleads_engine::json_obj! { "outcome": "continue" };
-    Settled::Answered((answer, Vec::new()))
 }
 
 impl ChangeBasis {
@@ -154,7 +151,7 @@ impl ChangeBasis {
                 let read =
                     read_directory_with_groups(storage, client, organization_id, limit, now_iso)?;
                 let Some(organization) = read else {
-                    return Ok(in_another_run());
+                    return Ok(Settled::Unfinished);
                 };
                 (organization, None)
             }
@@ -162,7 +159,7 @@ impl ChangeBasis {
                 let read =
                     read_group_now(storage, client, organization_id, group_id, limit, now_iso)?;
                 let Some(group) = read else {
-                    return Ok(in_another_run());
+                    return Ok(Settled::Unfinished);
                 };
                 (group.organization.clone(), Some(group))
             }
@@ -189,12 +186,12 @@ impl ChangeBasis {
         let unread = ports.people_without_key(&people)?;
         for user_id in &unread {
             if ports.client.requests_sent() >= REQUESTS_FOR_READS {
-                return Ok(in_another_run());
+                return Ok(Settled::Unfinished);
             }
             let _ = ports.newest_key_of(user_id, now_iso)?;
         }
         if unread.len() > FEW_PEOPLE {
-            return Ok(in_another_run());
+            return Ok(Settled::Unfinished);
         }
         *self = Self::Read {
             state_hash: organization.state_hash,
