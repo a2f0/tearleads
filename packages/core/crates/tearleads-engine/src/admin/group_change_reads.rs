@@ -86,9 +86,9 @@ where
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut groups = Vec::with_capacity(loaded.descriptor.group_heads.len());
-    let sent = client.requests_sent();
+    let sent = client.as_sync_client().requests_sent();
     for head in &loaded.descriptor.group_heads {
-        if client.requests_sent() >= stop_at {
+        if client.as_sync_client().requests_sent() >= stop_at {
             return Ok(None);
         }
         let id = &head.principal_id;
@@ -96,7 +96,7 @@ where
             storage, client, &trust, &loaded, id, now_iso, now_ms,
         )?);
     }
-    let has_read_many = client.requests_sent() - sent > FEW_REQUESTS;
+    let has_read_many = client.as_sync_client().requests_sent() - sent > FEW_REQUESTS;
     Ok((!has_read_many).then_some((loaded, groups)))
 }
 
