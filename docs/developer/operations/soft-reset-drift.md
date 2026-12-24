@@ -76,6 +76,34 @@ and actions are not exempt. The `after_unknown` rules and
 preflight/destroy/create coverage are the same as the bucket exception above.
 These exceptions do not refresh or apply Terraform state automatically.
 
+## After a provider update
+
+A newer provider can read back fields that the saved state does not hold yet.
+The normal plan shows no changes, but the soft reset sees drift and refuses. No
+exception covers this. The owner records the new fields once per stack with a
+refresh-only plan, which updates the state and cannot change infrastructure:
+
+```sh
+umask 077
+plans=$(mktemp -d)
+bash terraform/scripts/run-postgres-stack.sh prod plan -refresh-only -out="$plans/refresh"
+# Continue only if every listed resource and field is expected.
+bash terraform/scripts/run-postgres-stack.sh prod apply "$plans/refresh"
+```
+
+Then ask the soft reset's own validator, which only reads:
+
+```sh
+bash terraform/scripts/run-postgres-stack.sh prod plan -out="$plans/check"
+terraform -chdir=terraform/stacks/prod/postgres show -json "$plans/check" |
+  bun scripts/deploy/softReset/checkDrift.ts postgres
+rm -r "$plans"
+```
+
+The plan must say "No changes" and the validator must accept. Saved plans hold
+credentials, so keep them in that private folder and remove it. Do the same for
+`storage`.
+
 ## A refused run still needs manual recovery
 
 Follow [timing records and manual recovery](greenfield-reset.md#timing-records-and-manual-recovery).

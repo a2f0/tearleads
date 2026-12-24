@@ -148,10 +148,6 @@ remove them when the stated checks pass without the pin.
   must stay constructive. 4.36.0 adds it to 18 sync theorems and to none of
   Gate F4. Rework the affected proofs rather than widen the pinned output, or
   use a release whose library lemmas no longer need the axiom.
-- Cloudflare stays on 5.24.x in the `storage` stacks and on 5.27.x in
-  `postgres`, and PlanetScale on 1.9.x. Newer versions make `soft-reset prod`
-  refuse until the owner applies both production stacks, so move them together
-  with those applies.
 - LocalStack 4.14.0 supports the local workflow without account credentials.
   Preserve that workflow when considering a newer release.
 - CI uses PostgreSQL 18.6; staging and production each use an independent
