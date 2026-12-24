@@ -60,6 +60,7 @@ fn sample_commit() -> RemoteGroupCommit {
         access_level: Some("write".to_owned()),
         name: Some("Family".to_owned()),
         metadata_projection_json: Some(r#"{"containerKeks":[]}"#.to_owned()),
+        chosen_group_name: Some("Friends".to_owned()),
     }
 }
 
@@ -93,6 +94,7 @@ fn group_commit_decoder_preserves_every_field() {
     assert_eq!(commit.group_id, "grp-1");
     assert_eq!(commit.read_model_cursor.as_deref(), Some("cur-1"));
     assert_eq!(commit.organization_state_hash.as_deref(), Some(HEX64_A));
+    assert_eq!(commit.chosen_group_name.as_deref(), Some("Friends"));
     assert_eq!(commit.author.identity().1, "u-1");
     let keys = &commit.caller_keys.user_secret_keys_by_fingerprint;
     assert_eq!(keys.get(HEX64_B).map(|k| k.to_vec()), Some(vec![7; 4]));

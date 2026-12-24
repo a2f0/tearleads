@@ -42,6 +42,7 @@ const GROUP_CHANGES: ReadonlyArray<EngineRemoteGroupCommitChange> = [
   { operation: "removeUserFromGroup", userId: OTHER_USER_ID },
   {
     accessLevel: "write",
+    chosenGroupName: "Family",
     containerId: CONTAINER_ID,
     operation: "setGrant",
   },

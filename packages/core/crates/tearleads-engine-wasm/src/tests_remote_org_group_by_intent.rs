@@ -4,6 +4,10 @@
 use super::by_others::{CAROL_ID, made_on_the_phone, with_carol};
 use super::returned::change_of;
 use super::*;
+use crate::tests_sync_credentials_device::run_sql;
+
+#[path = "tests_remote_org_group_share_by_intent.rs"]
+mod share;
 
 /// What the page asks for. It has read nothing.
 fn revoke_from(group_id: &str, container_id: &str) -> Value {
@@ -47,6 +51,16 @@ impl SharedFolder {
         }
         let Groups { host, state, .. } = &mut self.groups;
         deliver_json(host, state, change.id, status, &refusal)
+    }
+
+    /// The server says once who `user_id` is, and which devices they have.
+    fn server_knows(&mut self, user_id: &str, keys: &TestKeys) {
+        let (devices, _) = keys.first_device(user_id, keys.epoch_secret[0]);
+        let identity = keys.identity(user_id);
+        for (kind, answer) in [("user-identity", identity), ("device-states", devices)] {
+            let path = format!("/auth/{kind}/{user_id}");
+            let _ = self.known_of_deleter.insert(path, answer);
+        }
     }
 
     /// Shares the folder with Members as well.
@@ -95,6 +109,7 @@ fn a_group_loses_a_folder_without_anything_from_the_page() {
 fn a_group_loses_a_folder_that_only_names_the_group() {
     let mut shared = signed_in();
     let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+    shared.server_knows(BOB_ID, &gen_keys(0x91));
     let commit = shared.revoke_plainly(GROUP_ID);
     assert_eq!(rewritten_by(&commit.body["groupPolicy"]), 1);
 }
@@ -195,6 +210,11 @@ fn a_member_gets_no_key_under_another_identity_than_the_group_names() {
         .ask("revokeGrant", &revoke_from(MEMBER_GRP, CONTAINER_ID));
     let done = shared.finish(asked);
     assert_eq!(done["ok"], false, "{done}");
+    let why = done["error"].as_str().unwrap();
+    assert!(
+        why.contains("not the ones that the signed policy names"),
+        "{why}"
+    );
 }
 
 /// Reading somebody takes two requests, and a run may send only so many.
@@ -203,7 +223,7 @@ fn a_change_of_a_large_group_takes_several_runs() {
     let people: Vec<(String, TestKeys)> = (0..24_u8)
         .map(|at| {
             let mut keys = gen_keys(0xA0 + at);
-            keys.device_hash = keys.first_device(&person(at), 0xA0 + at).1;
+            keys.device_hash = keys.first_device(&person(at), keys.epoch_secret[0]).1;
             (person(at), keys)
         })
         .collect();
@@ -218,16 +238,8 @@ fn a_change_of_a_large_group_takes_several_runs() {
     let mut shared = SharedFolder::of(made_on_the_phone(&listed, &known));
     shared.groups.sign_in();
     shared.share_with_members();
-    for (at, (id, keys)) in (0..24_u8).zip(&people) {
-        let about = [
-            ("user-identity", keys.identity(id)),
-            ("device-states", keys.first_device(id, 0xA0 + at).0),
-        ];
-        for (kind, answer) in about {
-            let _ = shared
-                .known_of_deleter
-                .insert(format!("/auth/{kind}/{id}"), answer);
-        }
+    for (id, keys) in &people {
+        shared.server_knows(id, keys);
     }
     let revoke = revoke_from(MEMBER_GRP, CONTAINER_ID);
     let asked = shared.groups.ask("revokeGrant", &revoke);
@@ -274,7 +286,10 @@ fn a_group_is_deleted_without_being_read() {
     let url = format!("/groups/{GROUP_ID}");
     assert!(change.url.ends_with(&url), "{}", change.url);
     let directory = &change.body["organizationPolicy"];
-    let answer = json!({ "organizationPolicy": receipt(directory) });
+    let answer = json!({
+        "deleted": true, "groupId": GROUP_ID, "organizationId": ORG_ID,
+        "organizationPolicy": receipt(directory),
+    });
     let Groups { host, state, .. } = &mut shared.groups;
     let done = deliver_json(host, state, change.id, 200, &answer);
     let data = &done["lastWorkflowResult"]["data"];
@@ -291,8 +306,11 @@ fn a_group_that_somebody_else_deleted_first_is_gone() {
     let mut shared = signed_in();
     let asked = shared.delete_plainly(GROUP_ID);
     let change = shared.next_change(asked);
-    // The other admin's deletion looks like this one.
-    cache_policy(&shared.groups.host, &change.body["organizationPolicy"]);
+    // The other admin's deletion looks like this one, and so does their device.
+    let elsewhere = signed_in().groups.host;
+    cache_policy(&elsewhere, &change.body["organizationPolicy"]);
+    let newer = policy_of(&elsewhere, ORG_ID);
+    let _ = shared.known_of_deleter.insert(format!("/{ORG_ID}/"), newer);
     let next = shared.refuse(&change, 409, None);
     let done = shared.finish(next);
     assert_eq!(done["data"]["outcome"], "already_so", "{done}");

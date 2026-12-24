@@ -32,10 +32,11 @@ pub(crate) enum ContainerMutationOp {
         /// [`ContainerMutationSpec::keep_read_model_cursor`].
         read_model_cursor: Option<String>,
     },
-    /// Gives a group access to the folder, which the page has read.
+    /// Gives a group access to the folder.
     ShareWithGroup {
         container_id: String,
-        folder: Value,
+        /// The folder, if the page has read it.
+        folder: Option<Value>,
         group_id: String,
         access_level: String,
         read_model_cursor: Option<String>,
@@ -339,7 +340,7 @@ pub(crate) fn parse_container_mutation_spec(
                 },
                 "group" => ContainerMutationOp::ShareWithGroup {
                     container_id,
-                    folder: req_obj_clone(params, "projection")?,
+                    folder: Some(req_obj_clone(params, "projection")?),
                     group_id: req_str(rec, "principalId")?.to_owned(),
                     access_level,
                     read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),

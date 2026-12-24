@@ -90,19 +90,6 @@ export function extractEngineExternalAuthorityHistoricalHeads(
   return out;
 }
 
-/** What the organization's signed policy says a group is. */
-export type EngineGroupRole = "admins" | "custom" | "members";
-
-/** Reads the role from a `loadPolicyHistory` result about a group. */
-export function readEngineGroupRole(
-  history: Readonly<Record<string, unknown>>,
-): EngineGroupRole | null {
-  const role = readRecordField(history, "groupRole");
-  return role === "admins" || role === "custom" || role === "members"
-    ? role
-    : null;
-}
-
 export async function loadEnginePrincipalPolicyHistory(input: {
   readonly client: EngineClient;
   readonly organizationId: string;

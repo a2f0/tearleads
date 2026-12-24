@@ -7,11 +7,12 @@ use tearleads_engine::admin::group_change_reads::{read_directory_of, read_group_
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::current_folder::{access_by_name, is_overtaken};
+use tearleads_engine::sync::current_folder::is_overtaken;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{MutationPorts, SyncError};
 
+use super::access::answer_without_commit;
 use crate::commands_remote_containers_rotate::already_so;
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
@@ -106,7 +107,7 @@ impl ChangeBasis {
             .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
         let organization_id = &spec.scope.organization_id;
         let group_id = &spec.group_id;
-        let (organization, folders) = match &spec.change {
+        let (organization, group) = match &spec.change {
             RequestedGroupChange::Edit(GroupCommitChange::Delete) => {
                 match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
                     Some(organization) => (organization, None),
@@ -114,8 +115,8 @@ impl ChangeBasis {
                 }
             }
             _ => {
-                let now = read_group_now(storage, client, organization_id, group_id, now_iso)?;
-                (now.organization, Some(now.folders))
+                let group = read_group_now(storage, client, organization_id, group_id, now_iso)?;
+                (group.organization.clone(), Some(group))
             }
         };
         let mut ports = MutationPorts {
@@ -126,17 +127,20 @@ impl ChangeBasis {
             rng,
             held,
         };
-        if let RequestedGroupChange::Edit(GroupCommitChange::RevokeGrant { container_id }) =
-            &spec.change
-            && folders.is_some_and(|folders| !folders.contains(container_id))
-        {
-            // A folder can name a group whose policy does not list it any more.
-            let folder = ports.current_folder(container_id, now_iso)?;
-            if access_by_name(&folder, "group", group_id).is_none() {
-                return Ok(Settled::Answered(already_so()));
+        let mut people = organization.admins;
+        if let Some(group) = &group {
+            if let Some(answer) = answer_without_commit(&mut ports, spec, group, now_iso)? {
+                return Ok(Settled::Answered(answer));
+            }
+            if !matches!(
+                spec.change,
+                RequestedGroupChange::Edit(GroupCommitChange::SetGrant(_))
+            ) {
+                // The group may get a new key.
+                people.extend(group.summary.member_user_ids.iter().cloned());
             }
         }
-        for user_id in ports.people_without_key(&organization.people)? {
+        for user_id in ports.people_without_key(&people)? {
             if ports.client.requests_sent() >= REQUESTS_FOR_PEOPLE {
                 // The session keeps those that were read, so the next run gets further.
                 let answer = tearleads_engine::json_obj! { "outcome": "continue" };

@@ -77,7 +77,10 @@ fn decode_share(
         }),
         Ok(RemoteShareRecipientKind::Group) => Ok(ContainerMutationOp::ShareWithGroup {
             container_id,
-            folder: decode_req_json_object(req.projection_json.as_deref(), "projection")?,
+            folder: Some(decode_req_json_object(
+                req.projection_json.as_deref(),
+                "projection",
+            )?),
             group_id: require_non_empty(&recipient.subject_id, "recipient.principalId")?.to_owned(),
             access_level,
             read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,

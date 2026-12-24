@@ -1,4 +1,3 @@
-import { expect } from "bun:test";
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import {
   deriveOrganizationMetadataContainerSystemSlot,
@@ -13,7 +12,6 @@ import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "../../../src/engine";
-import { hasValidExtraMethodPayload } from "../../../src/sqlite/engine-worker/coLocatedRustEngineExtraValidators";
 
 export const ORG_ID = "11111111-2222-4333-8444-555555555555";
 export const FOLDER_ID = "folder-1";
@@ -21,24 +19,10 @@ export const GROUP_ID = "group-1";
 const METADATA_FOLDER_ID = "metadata-folder";
 export const STATE_HASH = "c".repeat(64);
 export const API_BASE_URL = "https://api.tearleads.test/v1/extra";
-const CANONICAL_ORIGIN = "https://api.tearleads.test";
+export const CANONICAL_ORIGIN = "https://api.tearleads.test";
 const METADATA_SLOT = await deriveOrganizationMetadataContainerSystemSlot({
   organizationId: ORG_ID,
 });
-
-type RecordIncidentInput = Extract<
-  EngineClientCommand,
-  { readonly method: "recordSecurityIncident" }
->["input"];
-
-export const EXPECTED_INCIDENT: RecordIncidentInput = {
-  code: "object_mismatch",
-  objectId: FOLDER_ID,
-  objectKind: "container",
-  operation: "container.share.group",
-  organizationId: ORG_ID,
-  trustDomain: CANONICAL_ORIGIN,
-};
 
 const READ_MODEL_STATE = {
   cursor: "cursor-1",
@@ -119,7 +103,7 @@ function makeCurrentBundle(groupKemB64: string, groupKemFp: string) {
   };
 }
 
-function makeSyncStatus(
+export function makeSyncStatus(
   lastWorkflowResult: EngineWasmSyncStatus["lastWorkflowResult"],
   pendingHttpRequestId: number | null,
 ): EngineWasmSyncStatus {
@@ -134,14 +118,11 @@ function makeSyncStatus(
   } as unknown as EngineWasmSyncStatus;
 }
 
-export interface GroupEngineOptions {
+interface GroupEngineOptions {
   readonly groupRole: string | null;
-  readonly hasMetadataContainer?: boolean | undefined;
   /** Whether the organization has been synced. */
   readonly hasReadModel?: boolean | undefined;
-  readonly includeCurrentBundle?: boolean | undefined;
   readonly openGroupNameError?: Error | undefined;
-  readonly recordIncidentError?: Error | undefined;
   readonly signedGroupName?: string | undefined;
 }
 
@@ -150,8 +131,6 @@ export async function createGroupEngine(options: GroupEngineOptions) {
   const groupKem = generateKemSeedAndKeyPair();
   const groupKemB64 = bytesToBase64(groupKem.publicKey);
   const groupKemFp = await toFingerprint(groupKem.publicKey);
-  const commands: EngineClientCommand[] = [];
-  const incidents: RecordIncidentInput[] = [];
   const listeners = new Set<(status: EngineWasmSyncStatus) => void>();
   let requestId = 100;
 
@@ -170,7 +149,6 @@ export async function createGroupEngine(options: GroupEngineOptions) {
     async dispatch(
       command: EngineClientCommand,
     ): Promise<EngineClientCommandResult> {
-      commands.push(command);
       switch (command.method) {
         case "getDeviceEnrollment":
           return { enrollment: null, kind: "deviceEnrollment" };
@@ -206,17 +184,14 @@ export async function createGroupEngine(options: GroupEngineOptions) {
           };
         case "listContainers":
           return {
-            containers:
-              options.hasMetadataContainer === false
-                ? []
-                : [
-                    {
-                      claimedSystemSlot: null,
-                      id: METADATA_FOLDER_ID,
-                      organizationId: ORG_ID,
-                      systemSlot: METADATA_SLOT,
-                    },
-                  ],
+            containers: [
+              {
+                claimedSystemSlot: null,
+                id: METADATA_FOLDER_ID,
+                organizationId: ORG_ID,
+                systemSlot: METADATA_SLOT,
+              },
+            ],
             kind: "containers",
           } as unknown as EngineClientCommandResult;
         case "openGroupName":
@@ -225,22 +200,11 @@ export async function createGroupEngine(options: GroupEngineOptions) {
             kind: "groupNameOpened",
             name: options.signedGroupName ?? "Everyone",
           };
-        case "recordSecurityIncident":
-          incidents.push(command.input);
-          expect(
-            hasValidExtraMethodPayload(
-              command as unknown as Record<string, unknown>,
-              "recordSecurityIncident",
-            ),
-          ).toBe(true);
-          if (options.recordIncidentError) throw options.recordIncidentError;
-          return { incident: null, kind: "securityIncidentRecorded" };
         case "remoteOrgWorkflow": {
           const id = ++requestId;
-          const bundle =
-            options.includeCurrentBundle === false
-              ? {}
-              : { currentBundle: makeCurrentBundle(groupKemB64, groupKemFp) };
+          const bundle = {
+            currentBundle: makeCurrentBundle(groupKemB64, groupKemFp),
+          };
           const role =
             options.groupRole === null ? {} : { groupRole: options.groupRole };
           const data =
@@ -293,16 +257,6 @@ export async function createGroupEngine(options: GroupEngineOptions) {
             ],
           });
         }
-        case "remoteContainerMutation": {
-          const id = ++requestId;
-          return emitStatus(id, {
-            data: { shared: true },
-            kind: "remoteContainerMutation",
-            ok: true,
-            operation: command.input.operation,
-            requestId: id,
-          });
-        }
         default:
           throw new Error(`Unexpected command: ${command.method}`);
       }
@@ -315,5 +269,5 @@ export async function createGroupEngine(options: GroupEngineOptions) {
     },
   } as unknown as EngineClient;
 
-  return { client, commands, incidents };
+  return { client };
 }

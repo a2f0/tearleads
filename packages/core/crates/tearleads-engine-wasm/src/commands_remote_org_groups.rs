@@ -37,6 +37,8 @@ use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePo
 use crate::remote_tape::encode_sync_error_payload;
 use crate::sync_effects::StepHttpPort;
 
+#[path = "commands_remote_org_group_access.rs"]
+mod access;
 #[path = "commands_remote_org_group_basis.rs"]
 mod basis;
 #[path = "commands_remote_org_group_folders.rs"]
@@ -296,12 +298,9 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
 ) -> Result<CommitAttempt, SyncError> {
     let user_targets = current_user_targets(storage, &spec.user_targets, executor.as_deref())?;
     let author = spec.author.loaded()?;
-    let mut caller_keys = merge_caller_keys(
-        &spec.caller_keys,
-        executor
-            .as_deref()
-            .map(DefaultSyncLaneExecutor::caller_keys),
-    );
+    let installed = executor.as_deref();
+    let installed = installed.map(DefaultSyncLaneExecutor::caller_keys);
+    let mut caller_keys = merge_caller_keys(&spec.caller_keys, installed);
     let created;
     let change = match &spec.change {
         RequestedGroupChange::Edit(change) => change,

@@ -110,6 +110,9 @@ function encodeGroupCommitChange(
     case "setGrant":
       return {
         accessLevel: change.accessLevel,
+        ...(change.chosenGroupName !== undefined
+          ? { chosenGroupName: change.chosenGroupName }
+          : {}),
         containerId: change.containerId,
       };
     case "revokeGrant":
