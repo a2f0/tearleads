@@ -47,6 +47,8 @@ function installWithRefusedDevice(
   });
 }
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /** The session that the server is about to refuse. */
 const STALE_SESSION: SessionContext = {
   authToken: "tok-stale",
@@ -177,6 +179,56 @@ test("a sign-in that the user left neither opens nor ends a session", async () =
     expect(engine.logoutCalls).toBe(0);
     expect(tearleads.session.snapshot.signInRefusal).toBeNull();
   }
+});
+
+test("a sign-in that the user left adds no device", async () => {
+  for (const leaveAt of ["getDeviceEnrollment", "syncStart"] as const) {
+    let leave = () => {};
+    const afterwards: string[] = [];
+    const { engine, signIn, tearleads } = await install([], {
+      onCommand: (method) => {
+        if (engine.signInKeys.length !== 1) return;
+        afterwards.push(method);
+        if (method === leaveAt) leave();
+      },
+    });
+    leave = () => {
+      afterwards.length = 0;
+      tearleads.session.logout();
+    };
+    expect(await signIn()).toBe(false);
+    expect(engine.enrollCalls).toBe(0);
+    expect(afterwards).toEqual([]);
+
+    // The next one is not held up by it.
+    expect(await signIn()).toBe(true);
+    expect(engine.enrollCalls).toBe(1);
+  }
+});
+
+test("a sign-in right after one that the user left adds the device", async () => {
+  let next: Promise<boolean> | null = null;
+  let again: (() => Promise<void>) | null = null;
+  const { engine, signIn, tearleads } = await install([], {
+    onCommand: async (method) => {
+      if (method !== "getDeviceEnrollment" || !engine.signInKeys.length) return;
+      const leave = again;
+      again = null;
+      await leave?.();
+    },
+  });
+  again = async () => {
+    tearleads.session.logout();
+    next = signIn();
+    // The second one waits for the enrollment of the first.
+    while (engine.signInKeys.length < 2) await pause(1);
+    await pause(5);
+  };
+  expect(await signIn()).toBe(false);
+  expect(await next).toBe(true);
+  expect(engine.enrollCalls).toBe(1);
+  expect(engine.enrollmentStatus).toBe("enrolled");
+  expect(tearleads.session.authToken).toBe("tok-2");
 });
 
 test("a first sign-in with the root key signs in once", async () => {

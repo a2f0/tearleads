@@ -271,6 +271,7 @@ async function runRootDeviceEnrollment(input: {
   readonly apiOrigin: string;
   readonly client: EngineClient;
   readonly enrolledDeviceId: string | null;
+  readonly isCurrent: () => boolean;
   readonly rootKeys: NonNullable<ReturnType<typeof buildRootKeysFromIdentity>>;
   readonly serverHeadHash: string | null;
   readonly serverHeadVersion: number | null;
@@ -278,8 +279,9 @@ async function runRootDeviceEnrollment(input: {
   readonly tearleads: Tearleads;
   readonly token: string;
   readonly userId: string;
-}): Promise<"enrolled" | "removed"> {
-  const { apiOrigin, client, rootKeys, token, userId } = input;
+}): Promise<"enrolled" | "left" | "removed"> {
+  const { apiOrigin, client, isCurrent, rootKeys, token, userId } = input;
+  if (!isCurrent()) return "left";
   try {
     await runEngineSyncStart(client, async () => {
       await client.dispatch({
@@ -298,10 +300,13 @@ async function runRootDeviceEnrollment(input: {
         session: { issuedAtMs: Date.now(), token, userId },
       });
     });
-    const data = await runEngineRemoteAuthWorkflow(
-      client,
-      await buildEnrollDeviceInput(input.tearleads, rootKeys, userId),
+    const enrollDevice = await buildEnrollDeviceInput(
+      input.tearleads,
+      rootKeys,
+      userId,
     );
+    if (!isCurrent()) return "left";
+    const data = await runEngineRemoteAuthWorkflow(client, enrollDevice);
     clearDeferredEnrollmentNeeded(client, userId);
     return readEnrollmentOutcome(data);
   } catch (error: unknown) {
@@ -355,11 +360,15 @@ export async function endRemovedDeviceSession(
  * (for example, signing back in after wiping local data) so Rust SQLite holds
  * the enrolled device keys and unwrapped user key epochs before live sync and
  * system bootstrap start.
+ *
+ * Asks `isCurrent` before it sends anything: whoever signs out meanwhile does not want
+ * this install on the account.
  */
 export async function ensureRootLoginDeviceEnrolled(input: {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
   readonly data: Readonly<Record<string, unknown>>;
+  readonly isCurrent: () => boolean;
   readonly signingFingerprint: string | null;
   readonly tearleads: Tearleads;
 }): Promise<RootLoginEnrollmentOutcome> {
@@ -369,7 +378,7 @@ export async function ensureRootLoginDeviceEnrolled(input: {
   const rootKeys = buildRootKeysFromIdentity(input.tearleads.identity);
   if (!apiOrigin || !userId || !token || !rootKeys) return "unchanged";
 
-  return runDeduplicatedRootLoginEnrollment(input.client, async () => {
+  const enroll = async (): Promise<RootLoginEnrollmentOutcome> => {
     const existing = await input.client
       .dispatch({
         identityTrustDomain: apiOrigin,
@@ -397,6 +406,7 @@ export async function ensureRootLoginDeviceEnrolled(input: {
       client: input.client,
       enrolledDeviceId:
         enrollment?.status === "enrolled" ? enrollment.deviceId : null,
+      isCurrent: input.isCurrent,
       rootKeys,
       serverHeadHash,
       serverHeadVersion,
@@ -408,7 +418,13 @@ export async function ensureRootLoginDeviceEnrolled(input: {
     return outcome === "enrolled" && enrollment?.status === "pending"
       ? "confirmed"
       : outcome;
-  });
+  };
+  let outcome: RootLoginEnrollmentOutcome;
+  do {
+    outcome = await runDeduplicatedRootLoginEnrollment(input.client, enroll);
+    // That can have been the one of an earlier sign-in, which the user has left.
+  } while (outcome === "left" && input.isCurrent());
+  return outcome;
 }
 
 /**
@@ -436,6 +452,7 @@ export async function settleEngineSignIn(input: {
     apiBaseUrl,
     client,
     data,
+    isCurrent: input.isCurrent,
     signingFingerprint: identitySnapshot.signingFingerprint,
     tearleads,
   }).catch((error: unknown) => {

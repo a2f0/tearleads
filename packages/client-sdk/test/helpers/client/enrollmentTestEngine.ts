@@ -70,6 +70,10 @@ export function createEnrollmentTestEngine(
     /** Its database names the account though it holds no record of a device. */
     readonly knowsAccount?: boolean;
     readonly onEnroll?: () => Promise<void>;
+    /** Runs before it answers a command that only reads, or that starts sync. */
+    readonly onCommand?: (
+      method: EngineClientCommand["method"],
+    ) => Promise<void> | void;
     /** Answers a sign-out; without it, each one works. */
     readonly onLogout?: () => Promise<WorkflowError | null>;
     /** Refuses the sign-in, counted from one, or adds to its answer. */
@@ -131,6 +135,9 @@ export function createEnrollmentTestEngine(
   });
   const client = {
     async dispatch(command: EngineClientCommand) {
+      if (command.method !== "remoteAuthWorkflow") {
+        await options?.onCommand?.(command.method);
+      }
       if (command.method === "getBoundUserId") {
         const known = options?.knowsAccount || enrollmentStatus !== null;
         return {

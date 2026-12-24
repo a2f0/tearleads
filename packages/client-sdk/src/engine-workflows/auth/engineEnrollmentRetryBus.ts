@@ -11,11 +11,13 @@ export interface DeferredEnrollmentTarget {
 
 /**
  * How an enrollment after a sign-in ended. `confirmed` is one that had been
- * stored without an answer, `unchanged` needed no request or could not be sent.
+ * stored without an answer, `unchanged` needed no request or could not be sent, and
+ * `left` was not sent because the user had left the sign-in.
  */
 export type RootLoginEnrollmentOutcome =
   | "confirmed"
   | "enrolled"
+  | "left"
   | "removed"
   | "unchanged";
 
