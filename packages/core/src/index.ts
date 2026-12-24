@@ -5,7 +5,6 @@ export {
 } from "./generated/tearleads/client/v1/backup_client";
 export {
   BackupCreateKind,
-  type BackupIndexMessage,
   type BackupSqlRowMessage,
   type BackupTableMessage,
   type DocumentPurgeConflictInfo,

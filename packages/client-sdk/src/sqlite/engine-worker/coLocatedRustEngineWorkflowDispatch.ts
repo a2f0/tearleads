@@ -12,6 +12,7 @@ import type {
 import {
   dropSignedOutWork,
   editFolderThenKickSync,
+  kickActiveSyncAfterWrite,
 } from "./coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
@@ -331,9 +332,14 @@ export function dispatchWorkflowEngineCommand(
     case "finishBackupExport":
     case "beginBackupRestore":
     case "appendBackupRestoreChunk":
-    case "finishBackupRestore":
     case "abortBackupSession":
       return dispatchBackupStreamCommand(engine, request);
+    case "finishBackupRestore": {
+      const restored = dispatchBackupStreamCommand(engine, request);
+      // The engine asks the server again for everything that the backup replaced.
+      kickActiveSyncAfterWrite(engine, syncRunner);
+      return restored;
+    }
     default:
       return dispatchProjectionAndRemoteCommand(engine, request, syncRunner);
   }
