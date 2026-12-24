@@ -79,15 +79,29 @@ pub(in crate::sync) fn decode_deletion(
 }
 
 /// The proof in the answer for `container_id` alone.
+///
+/// # Errors
+/// Returns the server's refusal if it does not say that the folder is gone, or
+/// [`SyncError::Protocol`] if it serves the folder or does not show who deleted it.
 pub(in crate::sync) fn extract_deletion(
     results: Vec<DecodedContainerProjectionItem>,
     container_id: &str,
 ) -> Result<Value, SyncError> {
-    let proof = results.into_iter().find_map(|item| match item {
-        DecodedContainerProjectionItem::Failure { deletion, .. } => deletion,
-        DecodedContainerProjectionItem::Projection { .. } => None,
-    });
-    proof.ok_or_else(|| missing_deletion_proof(container_id))
+    match results.into_iter().next() {
+        Some(DecodedContainerProjectionItem::Projection { .. }) => Err(SyncError::Protocol(
+            format!("the server said that folder {container_id} was deleted, and now serves it"),
+        )),
+        Some(DecodedContainerProjectionItem::Failure { failure, .. })
+            if !failure.says_deleted() =>
+        {
+            Err(failure.into())
+        }
+        Some(DecodedContainerProjectionItem::Failure {
+            deletion: Some(proof),
+            ..
+        }) => Ok(proof),
+        _ => Err(missing_deletion_proof(container_id)),
+    }
 }
 
 /// The proofs that came with an answer. Nothing has verified them.
@@ -151,6 +165,8 @@ impl FolderDeletions {
             };
             let mut step =
                 FetchVerifiedProjectionStep::deletion(folder, proof, used_citations.clone());
+            // What was just stored for the folder before does not excuse an older proof.
+            step.rollback.judge_from(exec.trust_commit_epoch(), false);
             let _ = run_step_machine_blocking(
                 &mut exec,
                 storage,

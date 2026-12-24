@@ -212,16 +212,6 @@ export const ORG_MANAGER_LABELS = {
   noGroupContainerLinks: "No folders shared with groups yet.",
   noGroupMembers: "No group members.",
   noGroups: "No groups.",
-  noMembershipChanges: "No membership changes.",
-  policyGroupCreated: "Group created",
-  policyGroupUpdated: "Group updated",
-  policyGroupDeleted: "Group deleted",
-  policyGroupDetailsUnavailable:
-    "Group change details are unavailable. Try Refresh when online.",
-  policyGroupDetailsGone: "Details are no longer available.",
-  policyUpdated: "Policy updated.",
-  policyKeyRotated: "Group key rotated",
-  policyContainerAccess: "Folder access",
   none: "None",
   noPolicyHistory: "No policy history.",
   noUserContainerLinks: "No folders shared with individual users.",
@@ -238,20 +228,9 @@ export const ORG_MANAGER_LABELS = {
   personalOrganizationOwner: "Personal organization owner",
   personalOrganizationOwnerProtection:
     "The owner must remain an active member and admin of their personal organization.",
-  policyChangeAdded: "added",
-  policyChangeAddedAs: "added as",
-  policyChangeChangedFrom: "changed from",
-  policyChangeStatusAdded: "Added",
-  policyChangeStatusRemoved: "Removed",
-  policyChangeStatusRoleChanged: "Role changed",
-  policyChangeRemoved: "removed",
-  policyChangeTo: "to",
   policyHistory: "Policy history",
   policyHistoryUnavailable: "Policy history hasn't synced yet. Try Refresh.",
   policyRoleNone: "none",
-  policyRoleTransitionSeparator: "->",
-  policySignedBy: "signed by",
-  policyVersion: "Version",
   principal: "Shared with",
   profile: "Profile",
   profileDocument: "Profile document",
@@ -393,64 +372,10 @@ export function getOrgManagerTrialEndsLabel(dateLabel: string): string {
   return `Trial ends ${dateLabel}`;
 }
 
-export function getOrgManagerPolicyAddedLabel(
-  memberLabel: string,
-  role: string | null | undefined,
-): string {
-  return role
-    ? `${memberLabel} ${ORG_MANAGER_LABELS.policyChangeAddedAs} ${role}`
-    : `${memberLabel} ${ORG_MANAGER_LABELS.policyChangeAdded}`;
-}
-
-export function getOrgManagerPolicyRemovedLabel(memberLabel: string): string {
-  return `${memberLabel} ${ORG_MANAGER_LABELS.policyChangeRemoved}`;
-}
-
-export function getOrgManagerPolicyChangeTypeLabel(
-  changeType: "added" | "removed" | "role_changed",
-): string {
-  switch (changeType) {
-    case "added":
-      return ORG_MANAGER_LABELS.policyChangeStatusAdded;
-    case "removed":
-      return ORG_MANAGER_LABELS.policyChangeStatusRemoved;
-    case "role_changed":
-      return ORG_MANAGER_LABELS.policyChangeStatusRoleChanged;
-    default:
-      return changeType;
-  }
-}
-
-export function getOrgManagerPolicyRoleChangedLabel(
-  memberLabel: string,
-  previousRoleLabel: string,
-  nextRoleLabel: string,
-): string {
-  return `${memberLabel} ${ORG_MANAGER_LABELS.policyChangeChangedFrom} ${previousRoleLabel} ${ORG_MANAGER_LABELS.policyChangeTo} ${nextRoleLabel}`;
-}
-
 export function getOrgManagerPolicyRoleLabel(
   role: string | null | undefined,
 ): string {
   return role ?? ORG_MANAGER_LABELS.policyRoleNone;
-}
-
-export function getOrgManagerPolicyRoleTransitionLabel(
-  previousRoleLabel: string,
-  nextRoleLabel: string,
-): string {
-  return `${previousRoleLabel} ${ORG_MANAGER_LABELS.policyRoleTransitionSeparator} ${nextRoleLabel}`;
-}
-
-export function getOrgManagerPolicySignatureLabel(
-  signedAtLabel: string,
-  signerLabel: string,
-): string {
-  return `${signedAtLabel} - ${ORG_MANAGER_LABELS.policySignedBy} ${signerLabel}`;
-}
-
-export function getOrgManagerPolicyVersionLabel(version: number): string {
-  return `${ORG_MANAGER_LABELS.policyVersion} ${version}`;
 }
 
 /**

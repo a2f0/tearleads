@@ -187,6 +187,7 @@ function NotesAppContent(props: NotesAppProps) {
         <NotesEmptyState />
       )}
       <NotesContextMenuLayer
+        canDeleteContextMenuNote={model.contextMenu.canDeleteContextMenuNote}
         closeContextMenu={model.contextMenu.closeContextMenu}
         contextMenu={model.contextMenu.contextMenu}
         createNote={model.createNote}

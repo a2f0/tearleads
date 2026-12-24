@@ -21,6 +21,8 @@ function noteTarget(noteId: string): NotesContextMenuTarget {
 
 export interface NotesContextMenuModel {
   closeContextMenu: () => void;
+  /** Whether the note of the menu can be moved to Trash. */
+  canDeleteContextMenuNote: boolean;
   contextMenu: NotesContextMenuState | null;
   deleteContextMenuNote: () => Promise<void>;
   handleAreaContextMenu: (event: MouseEvent<HTMLElement>) => void;
@@ -31,9 +33,10 @@ export interface NotesContextMenuModel {
 }
 
 export function useNotesContextMenu(params: {
+  canDeleteNote: (noteId: string) => boolean;
   deleteNote: (noteId: string) => Promise<void>;
 }): NotesContextMenuModel {
-  const { deleteNote } = params;
+  const { canDeleteNote, deleteNote } = params;
   const {
     closeContextMenu,
     contextMenu,
@@ -55,6 +58,8 @@ export function useNotesContextMenu(params: {
   }, [closeContextMenu, contextMenu, deleteNote]);
 
   return {
+    canDeleteContextMenuNote:
+      contextMenu?.id.kind === "note" && canDeleteNote(contextMenu.id.noteId),
     closeContextMenu,
     contextMenu,
     deleteContextMenuNote,
@@ -64,6 +69,7 @@ export function useNotesContextMenu(params: {
 }
 
 export function NotesContextMenuLayer(params: {
+  canDeleteContextMenuNote: boolean;
   closeContextMenu: () => void;
   contextMenu: NotesContextMenuState | null;
   createNote: () => void;
@@ -71,6 +77,7 @@ export function NotesContextMenuLayer(params: {
   ready: boolean;
 }) {
   const {
+    canDeleteContextMenuNote,
     closeContextMenu,
     contextMenu,
     createNote,
@@ -102,6 +109,7 @@ export function NotesContextMenuLayer(params: {
         <MenuItem
           icon={TrashIcon}
           label={NOTES_LABELS.deleteNoteAction}
+          disabled={!canDeleteContextMenuNote}
           onClick={() => {
             void deleteContextMenuNote();
           }}

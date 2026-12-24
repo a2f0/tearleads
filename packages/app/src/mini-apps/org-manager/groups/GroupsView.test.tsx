@@ -201,7 +201,6 @@ test("org manager groups view hides group detail until a group is selected", () 
 });
 
 test("org manager group policy history uses roster display names", () => {
-  const displayLabel = `Countess (${compactFingerprint(rosterUser.userId)})`;
   const view = renderGroupsView({
     directory,
     groupPolicyHistory,
@@ -210,10 +209,8 @@ test("org manager group policy history uses roster display names", () => {
     selectedGroupId: group.groupId,
   });
   fireEvent.click(view.getByRole("tab", { name: /Policy history/ }));
-  expect(view.getByText(displayLabel)).toBeTruthy();
-  expect(
-    view.getByText((content) => content.includes(`signed by ${displayLabel}`)),
-  ).toBeTruthy();
+  expect(view.getByText("Countess added")).toBeTruthy();
+  expect(view.getByText("Countess")).toBeTruthy();
 });
 
 test("org manager groups view renders group detail without an inline back button", () => {

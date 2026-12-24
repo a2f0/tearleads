@@ -29,7 +29,8 @@ export interface EngineDocumentStoreOptions extends DocumentStoreOpenOptions {
   readonly containerId?: string | null | undefined;
   /**
    * A document that does not exist opens empty and writable, and is stored with
-   * the first thing written into it. Has no effect with `createIfMissing: false`.
+   * the first thing written into it. Has no effect with `createIfMissing: false`,
+   * or with initial text, rows or fields: those are written on opening.
    */
   readonly createOnFirstWrite?: boolean | undefined;
   readonly documentId?: string | null | undefined;
@@ -126,11 +127,21 @@ export function unsavedInputOf(
 export function creationOf(
   options: Pick<
     EngineDocumentStoreOptions,
-    "createIfMissing" | "createOnFirstWrite"
+    | "createIfMissing"
+    | "createOnFirstWrite"
+    | "initialRows"
+    | "initialStructuredFields"
+    | "initialText"
   >,
 ): EngineDocumentSessionConfig["creation"] {
   if (options.createIfMissing === false) return "never";
-  return options.createOnFirstWrite ? "on-first-write" : "on-opening";
+  const hasContent =
+    Boolean(options.initialText) ||
+    options.initialRows !== undefined ||
+    options.initialStructuredFields !== undefined;
+  return options.createOnFirstWrite && !hasContent
+    ? "on-first-write"
+    : "on-opening";
 }
 
 export function createInitialStoreState(
