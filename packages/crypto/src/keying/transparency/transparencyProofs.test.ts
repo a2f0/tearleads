@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { computeKeyingDomainHash } from "../core/canonical";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
@@ -197,7 +197,7 @@ const treeSizeArb = fc.integer({ min: 1, max: PROPERTY_TREE_SIZE });
 test("property: a random prefix proof verifies and any node mutation is refused", async () => {
   const foreign = await foreignNodeHash();
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       treeSizeArb.chain((treeSize) =>
         fc.tuple(
           fc.constant(treeSize),
@@ -239,7 +239,7 @@ test("property: a random prefix proof verifies and any node mutation is refused"
 test("property: a random inclusion proof verifies and a tampered path is refused", async () => {
   const foreign = await foreignNodeHash();
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       treeSizeArb.chain((treeSize) =>
         fc.tuple(
           fc.constant(treeSize),

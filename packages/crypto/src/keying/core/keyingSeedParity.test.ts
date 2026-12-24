@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { computeContainerAccessStructuralHash } from "../containerAccess/containerAccessState";
 import { principalHistoryIndexLeaf } from "../principalPolicyHistory/principalPolicyHistoryIndex";
 import { computeDevicePairingCommitment } from "../userDeviceState/devicePairing";
@@ -189,7 +189,7 @@ describe("keying hashes in the core answer as their TypeScript did", () => {
         await outcomeOf(() => legacy(valid as never)),
       );
       await fc.assert(
-        fc.asyncProperty(mutated(valid), async (value) => {
+        fc.property(mutated(valid), async (value) => {
           expect(await outcomeOf(() => hash(value as never))).toEqual(
             await outcomeOf(() => legacy(value as never)),
           );

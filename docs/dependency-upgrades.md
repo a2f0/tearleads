@@ -72,6 +72,14 @@ remove them when the stated checks pass without the pin.
   workspace and `hoistPattern`. Keep the dependency-cruiser case in
   [`typescriptVersions.test.ts`](../scripts/checks/staticAnalysis/typescriptVersions.test.ts):
   `@bufbuild/protoplugin` still installs 5.4.5, which must not be hoisted either.
+- `@sentry/cli` stays on 3.x. Version 4 is a rewrite in JavaScript, and the
+  [desktop upload](../packages/app-electrobun/scripts/sentryCliUpload.ts) gives
+  its token only to the pinned native binary, whose environment and
+  configuration handling it has checked. Repeat those isolation checks before
+  moving.
+- PGlite stays on 0.5.x, which runs PostgreSQL 18 like the `postgres` image in
+  [CI](../.github/workflows/ci.yml). Version 0.6 runs PostgreSQL 19; move both
+  together, after checking what the deployed PlanetScale databases run.
 - dependency-cruiser runs in Node because `typescript/sync` does not start in
   Bun ([oven-sh/bun#39747](https://github.com/oven-sh/bun/issues/39747)). Go back
   to calling it from Bun, and drop Node from CI's `Lint` job, when
@@ -155,7 +163,7 @@ remove them when the stated checks pass without the pin.
   use a release whose library lemmas no longer need the axiom.
 - LocalStack 4.14.0 supports the local workflow without account credentials.
   Preserve that workflow when considering a newer release.
-- CI uses PostgreSQL 18.6; staging and production each use an independent
+- CI uses PostgreSQL 18.7; staging and production each use an independent
   PlanetScale PostgreSQL stack. Validate each affected deployment's supported
   database version when changing this matrix.
 - The Capacitor Swift-manifest patch retains its rationale and removal checks
