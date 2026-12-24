@@ -75,7 +75,10 @@ fn check(
                     &json!({ "error": "gone", "code": "container_not_found" }),
                 )
             },
-            |folder| encode_container_query_response(&[folder]),
+            |folder| match folder["refused"].as_u64() {
+                Some(status) => json_resp(u16::try_from(status).unwrap(), folder),
+                None => encode_container_query_response(&[folder]),
+            },
         );
         asked.push(id);
         answer
@@ -176,7 +179,36 @@ fn a_later_state_of_a_folder_above_is_read_once_and_decides() {
 fn the_grant_stays_if_the_later_state_cannot_be_read() {
     let team = team_of(&[ALICE, CAROL_.user.user_id]);
     let (mut world, proof) = deleted_by_dave_before(|world| world.rekey(TRASH));
-    let _ = world.says.insert(TRASH, None);
+    let refusal = |code: &str| json!({ "refused": 403, "error": "no", "code": code });
+    for said in [None, Some(refusal("forbidden"))] {
+        let _ = world.says.insert(TRASH, said);
+        expect(&mut world, &proof, &team, false, &[TRASH]);
+    }
+    // The user can do something about this one, and has to hear of it.
+    let second_factor = refusal("organization_two_factor_required");
+    let _ = world.says.insert(TRASH, Some(second_factor));
+    let (checked, _) = check(&mut world, &proof, Some(&team));
+    let err = checked.unwrap_err();
+    assert!(
+        matches!(err, SyncError::HttpStatus { status: 403, .. }),
+        "{err:?}"
+    );
+}
+
+/// The folder has changed twice since, and the server does not show the state in between.
+#[test]
+fn the_grant_stays_if_the_server_does_not_show_what_came_in_between() {
+    let team = team_of(&[ALICE, CAROL_.user.user_id]);
+    let (mut world, proof) = deleted_by_dave_before(|world| {
+        world.rekey(TRASH);
+        world.rekey(TRASH);
+    });
+    expect(&mut world, &proof, &team, true, &[TRASH]);
+    let mut gap = world.folder(TRASH);
+    for level in gap["containerKeks"].as_array_mut().unwrap() {
+        level["containerManifestHistory"] = json!([]);
+    }
+    let _ = world.says.insert(TRASH, Some(gap));
     expect(&mut world, &proof, &team, false, &[TRASH]);
 }
 

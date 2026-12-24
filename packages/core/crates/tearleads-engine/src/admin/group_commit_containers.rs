@@ -82,7 +82,7 @@ impl GrantedContainers {
 }
 
 impl GroupSuccessor {
-    fn key_rotated(&self) -> bool {
+    pub(super) fn key_rotated(&self) -> bool {
         self.next.head.key_epoch != self.current.snapshot.head.key_epoch
     }
 

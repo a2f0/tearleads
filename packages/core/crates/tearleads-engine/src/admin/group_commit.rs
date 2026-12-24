@@ -355,6 +355,11 @@ where
         }
     }
     let group = author_successor(rng, signer, input, directory, current, change)?;
+    if !input.without_grant.is_empty() && !group.key_rotated() {
+        return Err(SyncError::protocol(
+            "a group gives up a grant only with a new key",
+        ));
+    }
     if let GroupCommitChange::AddUser {
         user_id,
         identity_bundle_fingerprint,

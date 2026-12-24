@@ -165,6 +165,14 @@ test("a group that loses a hidden folder cannot read what is written later", asy
   // the group, and the server takes no other change of the group until that is settled.
   const dave = await memberOf(world, alice, "dave");
   await expect(world.addToGroup(alice, team, dave)).rejects.toThrow();
+  const { history } = firstDevice(alice).transport;
+  expect(
+    history.findLast(({ status }) => status === 409)?.responseBody,
+  ).toEqual(
+    expect.objectContaining({
+      error: expect.stringContaining("every stale container grant"),
+    }),
+  );
 
   const current = world;
   const writes = await writesOf(firstDevice(alice), () =>

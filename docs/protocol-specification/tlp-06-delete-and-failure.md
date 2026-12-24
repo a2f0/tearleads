@@ -104,7 +104,8 @@ each group at its state in the current directory of the organization, and throug
 the present states of the folders above if the client has verified later ones. If
 the signer is not, or the client cannot tell, it **MUST** keep the grant and tell
 the user, because the folder keeps its old key. A change without a new key keeps
-every grant.
+every grant. If somebody joins the Members group in the same change, Members
+keeps its grants, also with a new key: the next key change of its own drops them.
 
 Accepting a proof **MUST NOT** advance the checkpoint of a folder. The policies
 of the groups that its path names are stored as for a folder that is still there.

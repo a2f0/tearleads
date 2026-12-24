@@ -292,9 +292,6 @@ where
         &mut proven,
         &ctx,
     )?;
-    if !proven.without_grant.is_empty() {
-        return Ok(proven.without_grant);
-    }
     let mut temp_keks = StringMap::new();
     renew_returned_ancestors(
         storage,
@@ -311,6 +308,9 @@ where
         &mut temp_keks,
         &mut effects.evicted_container_ids,
     )?;
+    if !proven.without_grant.is_empty() {
+        return Ok(proven.without_grant);
+    }
     report_returned_folders(
         storage,
         served.values(),

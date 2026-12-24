@@ -165,7 +165,9 @@ Four more rules:
   purge](../sync/document-purge-verification.md#what-a-proof-has-to-follow-from).
 - **Dropping a grant needs a new group key.** The verifiers already demand that.
   So a change that keeps the key, such as adding a member, keeps the grant as
-  well.
+  well. Somebody who is added to a group may join Members in the same change.
+  Members keeps its grants then, even if it gets a new key: the change signs two
+  policies, and only the one it is about is signed again without a grant.
 - **Checkpoints.** Accepting a proof moves none, neither of the deleted folder
   nor of those above it. The model shows that the rules hold without it. The
   next change of the group asks for the proof again if the grant was kept.

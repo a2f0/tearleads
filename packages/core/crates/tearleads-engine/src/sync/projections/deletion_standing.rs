@@ -16,7 +16,7 @@ use crate::sync::SyncError;
 use crate::sync::container_path_access::container_path_allows_admin;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::mutations::{GroupPrincipalPolicyRef, is_forbidden_error};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::purge_path::{compare_path, path_of};
 use crate::sync::step_http::run_step_machine_blocking;
@@ -32,7 +32,8 @@ use crate::sync::step_projection_signers::record_projection_incident;
 /// # Errors
 /// Returns [`SyncError::Keying`] if that folder is not valid, or if its history leads to
 /// another state than the one in `proof`, both of which are recorded as a security
-/// incident, or another [`SyncError`] if the server cannot be asked.
+/// incident, or another [`SyncError`] if the server cannot be asked or wants a second
+/// factor first.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn signer_is_still_admin<S, H, K, C, R>(
     exec: &mut DefaultSyncLaneExecutor,
@@ -82,9 +83,8 @@ where
     let current = match read {
         Ok(current) => current,
         // It was deleted as well, or this user may not read it.
-        Err(SyncError::HttpStatus {
-            status: 403 | 404, ..
-        }) => return Ok(false),
+        Err(SyncError::HttpStatus { status: 404, .. }) => return Ok(false),
+        Err(err) if is_forbidden_error(&err) => return Ok(false),
         Err(err) => return Err(err),
     };
     match standing.check_older_ancestry(&current) {
