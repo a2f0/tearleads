@@ -12,6 +12,11 @@
   ],
   "conditional": [
     {
+      "job": "core-bindings",
+      "source": "changes",
+      "output": "bindings"
+    },
+    {
       "job": "core",
       "source": "changes",
       "output": "core"
