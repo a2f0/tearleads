@@ -204,10 +204,14 @@ rebuilt wasm artifact. Preserve encrypted databases across SQLite runtime
 updates:
 [`packages/sqlite-worker/tests/cipherUpgrade.test.ts`](../packages/sqlite-worker/tests/cipherUpgrade.test.ts)
 opens historical encrypted bytes through the production loader, checks the
-wrong-key boundary, and verifies reads and writes after reopening. Keep that
-fixture when upgrading. The pinned SQLite3MultipleCiphers 2.6.1 [ChaCha20
+wrong-key boundary, and verifies reads and writes after reopening, as
+[`wasm_compat_tests.rs`](../packages/core/crates/tearleads-sqlite/src/wasm_compat_tests.rs)
+does for the native engine. Keep every fixture when upgrading, and first add one
+written by the version being replaced, as the
+[fixture notes](../packages/sqlite-worker/tests/fixtures/README.md) describe. The
+pinned SQLite3MultipleCiphers 2.8.0 [ChaCha20
 parameter
-table](https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.6.1/src/cipher_chacha20.c#L14-L48)
+table](https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/src/cipher_chacha20.c#L14-L48)
 keeps legacy mode 0 and 64007 key-derivation iterations; check those defaults
 and persisted-file compatibility before changing the [cipher](cipher-suites.md)
 or its version. The memory OPFS shim exercises the real codec; browser OPFS
