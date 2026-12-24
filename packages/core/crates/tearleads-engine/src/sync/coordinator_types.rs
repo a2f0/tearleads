@@ -332,6 +332,12 @@ impl OrganizationPauseGate {
         self.read = transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Fail);
     }
 
+    /// Starts over for replaced rows. The parked lanes wait for them to be read.
+    pub(super) fn forget(&mut self) {
+        self.read = OrganizationSyncPauseRead::Unread;
+        self.pauses = OrganizationSyncPauseMap::new();
+    }
+
     pub(super) fn is_blocked(&self, organization_id: &str) -> bool {
         if !matches!(self.read, OrganizationSyncPauseRead::Read) {
             return true;

@@ -462,11 +462,15 @@ export function dispatchRustEngineCommand(
         kind: "backupInspected",
         result: engine.inspectBackup(request.archiveBytes, request.password),
       };
-    case "restoreBackup":
-      return {
-        kind: "backupRestored",
-        result: engine.restoreBackup(request.archiveBytes, request.options),
-      };
+    case "restoreBackup": {
+      const result = engine.restoreBackup(
+        request.archiveBytes,
+        request.options,
+      );
+      // As after a restore in parts.
+      kickActiveSyncAfterWrite(engine, syncRunner);
+      return { kind: "backupRestored", result };
+    }
     case "syncStart":
     case "syncSetSession":
     case "syncInstallCredentials":

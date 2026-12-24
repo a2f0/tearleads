@@ -29,6 +29,9 @@ use crate::sync_state::{
     WasmSyncDriverState, transition_root_listing_refresh,
 };
 
+#[path = "sync_after_restore.rs"]
+mod after_restore;
+
 /// Explicit per-intent completion-time backoff state for recoverable
 /// `container.create` adoption read refusals and for refused moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +117,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) launch_move_wake: LaunchMoveWakeState,
     /// When unused attachment files are deleted next.
     pub(crate) unused_files: UnusedFilesSchedule,
+    /// Requests with a lower ID were sent before the last restore of a backup.
+    pub(crate) first_request_since_restore: u64,
 }
 
 impl WasmSyncRuntime {
@@ -155,6 +160,7 @@ impl WasmSyncRuntime {
             session_renewal: SessionRenewal::default(),
             launch_move_wake: LaunchMoveWakeState::Pending,
             unused_files: UnusedFilesSchedule::default(),
+            first_request_since_restore: 0,
         }
     }
 
@@ -331,24 +337,6 @@ impl WasmSyncRuntime {
         None
     }
 
-    /// Stops an operation that wants another request while the session waits for
-    /// its renewal, since the server would refuse it. `first_id` is the first
-    /// request ID this turn could have handed out.
-    fn stop_refused_follow_up<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        first_id: u64,
-        effects: &mut Vec<HostEffect>,
-    ) -> Option<Value> {
-        let op = self.driver.take_refused_follow_up(
-            self.session_renewal.is_pending(),
-            first_id,
-            effects,
-        )?;
-        self.requeue_interrupted_op(host, op, effects)
-            .and_then(|op| cancel_workflow(host, op, CancelReason::SessionRefused, effects))
-    }
-
     fn finish_http_op<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -360,6 +348,10 @@ impl WasmSyncRuntime {
         let session_refused = self.note_session_refusal(op.request_id(), &response, host.now_ms());
         let renews_session = matches!(&op, PendingHttpOp::RemoteWorkflow(wf)
             if self.session_renewal.in_flight_workflow_id() == Some(wf.workflow_id()));
+        if !renews_session && self.is_outdated_by_restore(&op) {
+            let op = self.requeue_interrupted_op(host, op, effects)?;
+            return cancel_workflow(host, op, CancelReason::Restored, effects);
+        }
         let op = if session_refused && !renews_session && !op.is_cancelled() {
             self.requeue_interrupted_op(host, op, effects)?
         } else {

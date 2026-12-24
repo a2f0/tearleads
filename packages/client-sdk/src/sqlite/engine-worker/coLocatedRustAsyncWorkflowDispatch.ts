@@ -308,9 +308,14 @@ export async function dispatchAsyncWorkflowCommand(
     case "finishBackupExport":
     case "beginBackupRestore":
     case "appendBackupRestoreChunk":
-    case "finishBackupRestore":
     case "abortBackupSession":
       return dispatchAsyncBackupStreamCommand(engine, command);
+    case "finishBackupRestore": {
+      const restored = await dispatchAsyncBackupStreamCommand(engine, command);
+      // The engine asks the server again for everything that the backup replaced.
+      await sync.kickAfterWrite();
+      return restored;
+    }
     default:
       return dispatchAsyncProjectionAndRemoteCommand(engine, command, sync);
   }
