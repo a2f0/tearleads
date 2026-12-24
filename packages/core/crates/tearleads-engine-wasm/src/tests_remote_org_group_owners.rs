@@ -301,7 +301,7 @@ fn a_new_device_shares_a_folder_of_a_group_that_it_has_not_read() {
     );
     let (id, _, url, _) = first_http(&asked);
     assert!(url.ends_with("/writer-projections/query"), "{url}");
-    let answer = served(&elsewhere.projection);
+    let answer = served(&elsewhere.renewed);
     let found = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
     let folder = &found["lastWorkflowResult"]["results"][0]["projection"];
     assert_eq!(folder["containerId"], CONTAINER_ID, "{found}");
