@@ -78,7 +78,7 @@ pub(super) fn directory_in(
 }
 
 /// The directory of the newest policy that this device has verified for the
-/// organization, if it stored that one.
+/// organization, if it stored that one and it is not damaged.
 pub(super) fn held_directory<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
@@ -87,13 +87,13 @@ pub(super) fn held_directory<S: StoragePort + ?Sized>(
     let Some(PrincipalPolicyPin::Pinned { state_hash, .. }) = checkpoint.map(|row| row.pin) else {
         return Ok(None);
     };
-    let held = get_current_principal_policy_bundle(storage, "organization", organization_id)?;
-    Ok(held
-        .filter(|held| held.state_hash == state_hash)
-        .and_then(|held| serde_json::from_str::<Value>(&held.current_payload_json).ok())
-        .and_then(|payload| {
-            directory_in(payload.get("ciphertext")?.as_str()?, organization_id).ok()
-        }))
+    let held =
+        try_load_cached_principal_history(storage, "organization", organization_id, &state_hash)?;
+    Ok(held.and_then(|held| {
+        let bundle = held.current_bundle?;
+        let payload = bundle.pointer("/currentPayload/ciphertext")?.as_str()?;
+        directory_in(payload, organization_id).ok()
+    }))
 }
 
 /// Whether the newest policy that this device has verified for the organization

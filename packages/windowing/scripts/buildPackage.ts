@@ -54,8 +54,8 @@ function run(command: string[]) {
 }
 
 // Declarations carry types only, but tsc keeps a module's stylesheet import in
-// its .d.ts, which a consumer's typecheck cannot resolve (TS2882 under
-// TypeScript 6's default noUncheckedSideEffectImports and skipLibCheck: false).
+// its .d.ts, which a consumer's typecheck cannot resolve (TS2882 with
+// skipLibCheck: false; noUncheckedSideEffectImports is on by default).
 async function stripDeclarationStylesheets(outDir: string) {
   const entries = await readdir(outDir, { recursive: true });
   await Promise.all(

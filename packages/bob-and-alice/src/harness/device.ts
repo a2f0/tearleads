@@ -125,7 +125,6 @@ export class Device {
     try {
       engine = await openDeviceEngineClient(storage, origin, online);
       shell = createDeviceRuntimeShell({ engine, online, origin, storage });
-      if (!online) shell.network.setMode("offline");
       if (keys) {
         await shell.identity.setKeyPairs(keys);
       }
@@ -240,6 +239,8 @@ export class Device {
       if (!(await next.sdk.session.login())) {
         throw new Error(`${this.label} could not log in after restart`);
       }
+      // Kept offline only now, as the app signs nobody in while it is.
+      if (!online) next.sdk.network.setMode("offline");
       next.enterOrganization(organizationId);
       await syncLiveEngineCredentials(next.engine, next.sdk, next.origin);
       return next;
@@ -303,6 +304,7 @@ export class Device {
       if (savedKeyPackage) {
         await next.sdk.identity.importKeyPackage(savedKeyPackage);
       }
+      if (!online) next.sdk.network.setMode("offline");
       next.sdk.session.setContext(restored);
       await syncLiveEngineCredentials(next.engine, next.sdk, next.origin);
       if (hadEncryptionKeys && restored.userId) {

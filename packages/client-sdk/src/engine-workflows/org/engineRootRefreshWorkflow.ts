@@ -19,7 +19,8 @@ const generationOf = (status: EngineWasmSyncStatus) =>
  */
 export async function runEngineRefreshRootLane(
   client: EngineClient,
-  options: EngineWasmRefreshRootLaneOptions & EngineRemoteWorkflowOptions = {},
+  options: EngineWasmRefreshRootLaneOptions &
+    Pick<EngineRemoteWorkflowOptions, "signal" | "timeoutMs"> = {},
 ): Promise<boolean> {
   const {
     signal,
