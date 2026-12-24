@@ -15,6 +15,8 @@ use super::names::cached_group;
 use super::recipients::{policy_of, served};
 use super::*;
 
+#[path = "tests_remote_org_group_by_intent.rs"]
+mod by_intent;
 #[path = "tests_remote_org_group_deleted_by_others.rs"]
 mod by_others;
 #[path = "tests_remote_org_group_returned_folders.rs"]

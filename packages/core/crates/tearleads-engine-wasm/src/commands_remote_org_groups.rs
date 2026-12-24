@@ -43,6 +43,11 @@ use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePo
 use crate::remote_tape::encode_sync_error_payload;
 use crate::sync_effects::StepHttpPort;
 
+#[path = "commands_remote_org_group_basis.rs"]
+mod basis;
+
+use basis::{ChangeBasis, Settled};
+
 type CommitReport = (Value, Vec<&'static str>);
 pub(crate) type CommitResult = Result<CommitReport, SyncError>;
 
@@ -155,6 +160,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     held: &mut HeldProjectionCitations,
     executor: Option<&DefaultSyncLaneExecutor>,
     spec: &GroupCommitSpec,
+    organization_state_hash: &str,
     (name, projection): (&str, &Value),
     caller_keys: &mut CallerUnwrapKeys,
     now_iso: &str,
@@ -163,7 +169,7 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     let directory = directory_group_policies(
         storage,
         organization_id,
-        &spec.organization_state_hash,
+        organization_state_hash,
         caller_keys,
     )?;
     let mut signers = merge_signer_public_keys(
@@ -194,7 +200,8 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
 /// Authors, submits and stores one group commit. If it fails because a user or
 /// another group is out of date, reads that one and authors it again: nothing of
 /// the failed attempt was committed. If the members have changed, it reads only who
-/// they are now, because another commit might not be what the admin wants.
+/// they are now, because another commit might not be what the admin wants. See
+/// [`ChangeBasis`] for what it builds on.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
@@ -207,10 +214,18 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
     now_iso: &str,
 ) -> CommitResult {
     let mut reads = RecipientReads::default();
+    let mut basis = ChangeBasis::of(spec);
     loop {
         let live = executor.as_deref_mut();
+        if let Settled::Answered(answer) =
+            basis.settle(storage, client, rng, held, live, spec, now_iso)?
+        {
+            return Ok(answer);
+        }
+        let live = executor.as_deref_mut();
+        let on = basis.state_hash()?;
         let (err, report) =
-            match attempt_group_commit(storage, client, rng, held, live, spec, now_iso) {
+            match attempt_group_commit(storage, client, rng, held, live, spec, on, now_iso) {
                 Ok(CommitAttempt::Finished(report)) => return Ok(report),
                 Ok(CommitAttempt::Refused(err)) => {
                     let report = encode_uncommitted("initial_refusal", spec, &err, false);
@@ -244,7 +259,8 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             rng: &mut *rng,
             held: &mut *held,
         };
-        if !ports.refresh_named_by(&err, &mut reads, now_iso)? {
+        let is_refreshed = ports.refresh_named_by(&err, &mut reads, now_iso)?;
+        if !basis.start_over_after(&err) && !is_refreshed {
             return report.ok_or(err);
         }
     }
@@ -277,6 +293,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
     held: &mut HeldProjectionCitations,
     mut executor: Option<&mut DefaultSyncLaneExecutor>,
     spec: &GroupCommitSpec,
+    organization_state_hash: &str,
     now_iso: &str,
 ) -> Result<CommitAttempt, SyncError> {
     let user_targets = current_user_targets(storage, &spec.user_targets, executor.as_deref())?;
@@ -302,6 +319,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
                     held,
                     executor.as_deref(),
                     spec,
+                    organization_state_hash,
                     (name, metadata_projection),
                     &mut caller_keys,
                     now_iso,
@@ -323,7 +341,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
             &signer,
             &GroupCommitInput {
                 organization_id: &spec.scope.organization_id,
-                organization_state_hash: &spec.organization_state_hash,
+                organization_state_hash,
                 group_id: &spec.group_id,
                 change,
                 user_targets: &user_targets,

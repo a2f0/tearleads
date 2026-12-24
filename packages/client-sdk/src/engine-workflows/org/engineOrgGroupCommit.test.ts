@@ -5,14 +5,22 @@ import {
   PrincipalMutationOutcomeUnknownError,
 } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
-import { submitEngineGroupCommit } from "./engineOrgGroupCommit";
+import {
+  runEngineGroupChange,
+  submitEngineGroupCommit,
+} from "./engineOrgGroupCommit";
 import { assertJournalCommitted } from "./engineOrgMutationEnv";
 
-function workflowClient(result: Record<string, unknown>): EngineClient {
+/** Answers each run with the next of `results`, and the last one again after that. */
+function workflowClient(...results: Record<string, unknown>[]): EngineClient {
+  const left = [...results];
   const client = {
     dispatch: async () => ({
       kind: "syncStatus",
-      status: { effects: [], lastWorkflowResult: result },
+      status: {
+        effects: [],
+        lastWorkflowResult: left.length > 1 ? left.shift() : left[0],
+      },
     }),
     onSyncStatus: () => () => undefined,
   };
@@ -120,4 +128,65 @@ test("submitEngineGroupCommit maps Rust outcome_unknown payloads to PrincipalMut
   await expect(
     submitEngineGroupCommit(client, dummyCommitInput, "fallback"),
   ).rejects.toBeInstanceOf(PrincipalMutationOutcomeUnknownError);
+});
+
+const answered = (data: Record<string, unknown>) => ({
+  data,
+  kind: "remoteOrgWorkflow",
+  ok: true,
+  operation: "revokeGrant",
+  requestId: null,
+});
+const committed = answered({
+  outcome: "committed",
+  readModelApplied: true,
+  response: { groupPolicy: {} },
+});
+const diverged = {
+  error: "remote workflow diverged",
+  errorCode: "replay_diverged",
+  kind: "remoteOrgWorkflow",
+  ok: false,
+  operation: "revokeGrant",
+  requestId: null,
+  serverMayHaveCommitted: false,
+};
+
+test("a change goes on until the engine has read everybody", async () => {
+  const more = answered({ outcome: "continue" });
+  const change = await runEngineGroupChange(
+    workflowClient(more, more, diverged, committed),
+    dummyCommitInput,
+    "fallback",
+  );
+  expect(change).toEqual({
+    groupHead: null,
+    readModelApplied: true,
+    response: { groupPolicy: {} },
+  });
+});
+
+test("nothing is committed if there was nothing left to change", async () => {
+  const change = await runEngineGroupChange(
+    workflowClient(answered({ outcome: "already_so" })),
+    dummyCommitInput,
+    "fallback",
+  );
+  expect(change).toBeNull();
+});
+
+test("a change that never gets further ends with an error", async () => {
+  for (const [answer, message] of [
+    [answered({ outcome: "continue" }), "fallback"],
+    [diverged, "remote workflow diverged"],
+    [{ ...diverged, errorCode: "replay_diverged_outcome_unknown" }, "diverged"],
+  ] as const) {
+    await expect(
+      runEngineGroupChange(
+        workflowClient(answer),
+        dummyCommitInput,
+        "fallback",
+      ),
+    ).rejects.toThrow(message);
+  }
 });
