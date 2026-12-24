@@ -15,7 +15,6 @@ export type { EngineOrgMetadataContainer } from "./enginePolicyMetadata";
 export {
   loadEngineOrgMetadataContainer,
   openEngineGroupName,
-  parseEngineOrgAuthorityDescriptor,
 } from "./enginePolicyMetadata";
 
 export interface EngineCollectedPolicySigner
