@@ -34,6 +34,14 @@ pub(in crate::sync) enum Named<'s> {
 }
 
 impl Signatures {
+    /// None, for a caller that compares only the document itself.
+    pub(in crate::sync) fn of_no_folder() -> Self {
+        Self {
+            folders: VerificationMemo::new(),
+            writers: StringSet::new(),
+        }
+    }
+
     /// Verifies the folder in `projection`.
     ///
     /// # Errors

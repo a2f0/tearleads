@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::tombstone_holds::ContainerDocumentTombstoneHold;
 use tearleads_core::canonical::StringSet;
 
 use super::executor::DefaultSyncLaneExecutor;
@@ -14,6 +15,7 @@ use super::executor_trust::{
     cache_verified_container_projection, cache_verified_document_projection,
 };
 use super::held_people::{HeldPeople, StoredPeople};
+use super::held_placements::note_known_holds;
 use super::projections::deletion::DeletedFolder;
 use super::remote_reset::run_sync_savepoint;
 use super::step_http::{StepPorts, StepRuntimeDeps};
@@ -95,14 +97,17 @@ pub(super) fn accept_and_commit_projection<P: StepPorts>(
     Ok(accepted)
 }
 
-/// Keeps what was accepted for `target`, so that nobody asks for it again soon. A folder
-/// that is gone is asked for only when one of its groups changes.
+/// Keeps what was accepted for `target`, so that nobody asks for it again soon, and notes
+/// which of the `known` holds it answers. A folder that is gone is asked for only when one
+/// of its groups changes.
 pub(super) fn cache_accepted_projections<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     target: &ProjectionTarget,
-    projection: &Value,
+    projection: &mut Value,
     extras: Vec<(String, Value)>,
+    known: &[ContainerDocumentTombstoneHold],
 ) {
+    note_known_holds(projection, known);
     let (held, exec) = (&mut *deps.held_citations, &mut *deps.exec);
     match target {
         ProjectionTarget::DeletedContainer(_) => {}
@@ -115,7 +120,8 @@ pub(super) fn cache_accepted_projections<P: StepPorts>(
             cache_verified_document_projection(held, projection);
         }
     }
-    for (id, extra) in extras {
+    for (id, mut extra) in extras {
+        note_known_holds(&mut extra, known);
         if is_served_document(target, true, &extra) {
             cache_verified_document_projection(held, &extra);
             exec.insert_prefetched_doc_projection(id, extra);

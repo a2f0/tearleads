@@ -4,13 +4,13 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::container_reconcile::held_tombstone_retry_delay_ms;
 pub use super::document_discovery_heads::{
     DocumentDiscoveryHead, DocumentListingRevalidation, find_document_listing_revalidation,
     forget_unheld_document_listing_revalidations, get_document_discovery_head,
     list_owed_document_listing_revalidations, request_document_listing_revalidations,
     save_document_discovery_head, settle_document_listing_revalidation,
 };
+use super::tombstone_holds::held_tombstone_retry_delay_ms;
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, req_i64, req_text,
     run_in_savepoint,

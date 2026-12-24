@@ -15,7 +15,7 @@ use tearleads_client::repos::verdicts::record_committed_seed_progress;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::listing_reads::settle_listed_document_read;
+use super::settle_listed_document_read;
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::test_support::{seed_container, seed_document_stub};
 

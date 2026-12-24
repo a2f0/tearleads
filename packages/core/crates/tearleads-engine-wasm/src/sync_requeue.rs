@@ -21,7 +21,7 @@ impl PendingHttpOp {
         match self {
             Self::DocumentSync(op) => op.cancelled,
             Self::AttachmentSync(op) => op.cancelled,
-            Self::ContainerRestorations(op) => op.cancelled,
+            Self::SignedRead(op) => op.cancelled,
             _ => false,
         }
     }
@@ -162,6 +162,7 @@ impl WasmSyncRuntime {
             }
             PendingHttpOp::DocumentLanePage(page) => {
                 for lane in page.lanes {
+                    self.request_heads_of_hidden_notes(host, &lane);
                     self.engine
                         .scheduler_mut()
                         .settle_interrupted(&lane.admitted_key, lane.admitted_token);
@@ -204,13 +205,13 @@ impl WasmSyncRuntime {
                         .request_attachment_sync(op.local_id, op.document_id);
                 }
             }
-            PendingHttpOp::ContainerRestorations(mut op) => {
+            PendingHttpOp::SignedRead(mut op) => {
                 let done = op.machine.take_outcome();
-                self.pass_on_restored_containers(host, host.now_ms(), &done, effects);
+                self.pass_on_signed_read(host, host.now_ms(), &done, effects);
                 self.engine
                     .scheduler_mut()
                     .settle_interrupted(&op.admitted_key, op.admitted_token);
-                self.engine.request_container_restorations();
+                self.request_signed_read(op.machine.lane());
             }
             PendingHttpOp::RefreshOrganizationMemberships { .. } => {
                 self.memberships.refresh_pending = true;

@@ -19,6 +19,7 @@ use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, list_owed_document_lane_containers,
 };
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_engine::sync::held_placements::asks_when_opened;
 
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -124,6 +125,7 @@ impl WasmSyncRuntime {
             .ok()
             .flatten()
             .is_some()
+            || asks_when_opened(storage, document_id).unwrap_or(true)
         {
             return false;
         }

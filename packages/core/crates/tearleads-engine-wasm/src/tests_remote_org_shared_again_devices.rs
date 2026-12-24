@@ -6,10 +6,8 @@ use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 
 use super::*;
 use crate::tests_query_ops::slice_rev;
-use crate::tests_remote_org_removed_device::remove_from_a_phone;
-use crate::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID as CAROL_ID, enroll_root,
-};
+use crate::tests_remote_org_removed_device::enroll_and_remove;
+use crate::tests_remote_pairing_fixtures::{MockAuthServer, RootKeys, TEST_USER_ID as CAROL_ID};
 
 /// Carol removed a device on her phone. She has two keys since, and a history with both.
 struct Carol {
@@ -24,8 +22,7 @@ impl Carol {
     fn new() -> Self {
         let mut server = MockAuthServer::new(CAROL_ID);
         let keys = RootKeys::new();
-        let (laptop, _) = enroll_root(&mut server, &keys);
-        let phone = remove_from_a_phone(&mut server, &keys, &laptop);
+        let [_, phone] = enroll_and_remove(&mut server, &keys);
         let secrets = decode_key_epoch_secrets(&phone.key_epoch_secrets).unwrap();
         assert_eq!(secrets.len(), 2);
         let newer = derive_user_encryption_key_pair(&secrets[1]).unwrap();

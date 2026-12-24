@@ -17,6 +17,11 @@ use super::ws_codec::{
     MAX_WS_KNOWN_CONTAINERS, WsClientDeclaration, WsServerMessage, parse_ws_server_message,
 };
 
+#[path = "realtime_organization.rs"]
+mod organization;
+pub use organization::AnnouncedOrganization;
+pub(super) use organization::OrganizationInterest;
+
 /// Minimal container tree node view needed for prioritized WS root declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterestContainerNode {

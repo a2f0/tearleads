@@ -14,6 +14,7 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, get_document_projection,
     list_document_container_links,
 };
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRow, RawFieldValue, initialize_document_kind,
     list_document_attachments, list_document_rows, read_document_kind, read_document_text,
@@ -112,18 +113,41 @@ fn load_existing_editable_document<H: EngineHostCallbacks>(
     Ok(existing)
 }
 
-type ContainerLinksAndOrg = (Vec<String>, Option<String>);
+/// Where a save puts a document.
+struct SavePlace<'a> {
+    primary: Option<String>,
+    /// The folder to link it to, if the save says where it is.
+    chosen: Option<&'a str>,
+    /// Every link row, also those that a listing hides.
+    links: Vec<String>,
+    organization_id: Option<String>,
+}
 
-fn resolve_container_links_and_org<H: EngineHostCallbacks>(
+/// A save says where a document is that only this device has. Once it has a `server_id`,
+/// its signed head does, or a move that the user has made. The page may still show the
+/// folder that it has left. One that is shown nowhere yet waits for its head.
+fn resolve_save_place<'a, H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
-    container_id: Option<&str>,
+    server_id: Option<&str>,
+    container_id: Option<&'a str>,
     fallback_org_id: Option<&str>,
-) -> Result<ContainerLinksAndOrg, (&'static str, String)> {
-    let existing_links =
+) -> Result<SavePlace<'a>, (&'static str, String)> {
+    let links =
         list_document_container_links(storage, local_id).map_err(crate::cmd_errors::repo_err)?;
-    let effective_primary = container_id.or_else(|| existing_links.first().map(String::as_str));
-    let container_org_id = effective_primary
+    let stored = get_document_projection(storage, local_id).map_err(crate::cmd_errors::repo_err)?;
+    let placed = stored.as_ref().filter(|_| server_id.is_some());
+    let container_id = container_id.filter(|_| server_id.is_none());
+    let primary = match (container_id, placed) {
+        (Some(chosen), _) => Some(chosen.to_owned()),
+        (None, Some(placed)) => placed.container_id.clone(),
+        (None, None) => list_shown_document_container_links(storage, server_id.unwrap_or(local_id))
+            .map_err(crate::cmd_errors::repo_err)?
+            .into_iter()
+            .next(),
+    };
+    let container_org_id = primary
+        .as_deref()
         .and_then(|cid| {
             tearleads_client::repos::containers::get_container(storage, cid)
                 .ok()
@@ -133,18 +157,19 @@ fn resolve_container_links_and_org<H: EngineHostCallbacks>(
         .filter(|org| !org.is_empty());
     // A save that names no folder leaves a document in the organization it was
     // made in, whichever one the page shows meanwhile.
-    let stored_org_id = if container_id.is_none() {
-        get_document_projection(storage, local_id)
-            .map_err(crate::cmd_errors::repo_err)?
-            .and_then(|projection| projection.organization_id)
-            .filter(|org| !org.is_empty())
-    } else {
-        None
-    };
-    let effective_org_id = container_org_id
+    let stored_org_id = stored
+        .filter(|_| container_id.is_none())
+        .and_then(|projection| projection.organization_id)
+        .filter(|org| !org.is_empty());
+    let organization_id = container_org_id
         .or(stored_org_id)
         .or_else(|| fallback_org_id.map(str::to_owned));
-    Ok((existing_links, effective_org_id))
+    Ok(SavePlace {
+        primary,
+        chosen: container_id,
+        links,
+        organization_id,
+    })
 }
 
 #[cfg(test)]
@@ -252,15 +277,13 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
     update_bytes.zeroize();
     let end_vv_b64 = encode_version_vector(&doc);
     let update_id = random_uuid_v4(&mut rng).map_err(crate::cmd_errors::rng_err)?;
-    let (existing_links, effective_org_id) = resolve_container_links_and_org(
+    let place = resolve_save_place(
         &mut storage,
         input.local_id,
+        existing.as_ref().and_then(|doc| doc.document_id.as_deref()),
         input.container_id,
         input.organization_id,
     )?;
-    let effective_primary = input
-        .container_id
-        .or_else(|| existing_links.first().map(String::as_str));
     let doc_record = build_doc_record_core(
         input.local_id,
         input.document_id.map(str::to_owned),
@@ -286,10 +309,10 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
             doc_record: &doc_record,
             history_update: &history_update,
             attachments_meta: input.attachments_meta,
-            effective_primary,
-            container_id: input.container_id,
-            existing_links: &existing_links,
-            organization_id: effective_org_id.as_deref(),
+            effective_primary: place.primary.as_deref(),
+            container_id: place.chosen,
+            existing_links: &place.links,
+            organization_id: place.organization_id.as_deref(),
             icon: input.icon,
             now_iso: &now_iso,
         },

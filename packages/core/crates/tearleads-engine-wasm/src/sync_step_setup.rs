@@ -49,9 +49,7 @@ impl WasmSyncRuntime {
             } => {
                 self.engine.request_document_sync(local_id, document_id);
             }
-            CancelledLiveSync::ContainerRestorations => {
-                self.engine.request_container_restorations();
-            }
+            CancelledLiveSync::SignedRead(lane) => self.request_signed_read(lane),
         }
     }
 
@@ -101,8 +99,9 @@ impl WasmSyncRuntime {
                 .transition(DriverEvent::WsStateChanged(ws_state), effects);
             effects.extend(ws_effects);
         }
-        // Without credentials, the lane was parked.
+        // Without credentials, the lanes were parked.
         self.engine.request_container_restorations();
+        self.engine.request_held_placements(&mut storage);
         self.sync_declared_organization((!org_id.is_empty()).then_some(org_id.as_str()), effects);
         // Before any request: a name that waits to be sent is synced before the
         // connection is confirmed, and settles a role as well.

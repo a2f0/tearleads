@@ -9,6 +9,7 @@ use tearleads_core::canonical::StringSet;
 
 use serde_json::{Map, Value};
 
+use super::held_placements::KNOWN_HOLDS;
 use super::projections::deletion::decode_deletion;
 pub use super::projections_citations::{
     DecodedContainerProjectionBatch, DecodedContainerProjectionItem,
@@ -223,6 +224,8 @@ fn decode_doc_manifest_fields(
     by_hash: &BTreeMap<String, Value>,
 ) -> Result<Map<String, Value>, SyncError> {
     let mut out = doc_obj.clone();
+    // This device notes there what the head answers.
+    let _ = out.remove(KNOWN_HOLDS);
     let doc_manifest = doc_obj
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;

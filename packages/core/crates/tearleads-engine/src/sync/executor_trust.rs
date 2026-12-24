@@ -11,6 +11,7 @@ use crate::blobs::PureRustBulkCrypto;
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
+use super::held_placements::{is_held_head_current, is_hidden_since};
 use super::http::SyncHttpClient;
 use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
@@ -381,6 +382,9 @@ impl DefaultSyncLaneExecutor {
 
     /// The cached projection of a document, unless this device has verified a
     /// newer state since of the document or of a container it is in.
+    ///
+    /// That a listing has named a newer one does not count here. A move is run again
+    /// from its start after each answer, and must then go by the same projection.
     pub(super) fn cached_document_projection<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
@@ -395,16 +399,22 @@ impl DefaultSyncLaneExecutor {
     }
 
     /// Takes the projection prefetched for a document's next sync, on the same
-    /// condition as [`Self::cached_document_projection`].
+    /// condition as [`cached_head_for_sync`], and unless a listing has hidden the
+    /// document since. An edit does not ask for that: it would each time.
+    ///
+    /// [`cached_head_for_sync`]: super::held_placements::cached_head_for_sync
     pub(super) fn take_prefetched_doc_projection<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         document_id: &str,
     ) -> Result<Option<Value>, SyncError> {
-        match self.prefetched_doc_projections.remove(document_id) {
-            Some(cached) if document_projection_is_current(storage, &cached)? => Ok(Some(cached)),
-            _ => Ok(None),
-        }
+        let Some(prefetched) = self.prefetched_doc_projections.remove(document_id) else {
+            return Ok(None);
+        };
+        let app_kind = &self.default_app_kind;
+        let is_usable = !is_hidden_since(storage, document_id, &prefetched)?
+            && is_held_head_current(storage, app_kind, document_id, &prefetched)?;
+        Ok(is_usable.then_some(prefetched))
     }
 }
 

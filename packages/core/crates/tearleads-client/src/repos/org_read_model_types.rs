@@ -135,6 +135,9 @@ pub struct OrgDirectoryUserRow {
     pub leave_request: Option<String>,
     /// Whether two-factor authentication is required for this member.
     pub two_factor_required: bool,
+    /// The epoch of the member's newest key as the server says it, which nobody signed. It is
+    /// a reason to read their devices, and never a key.
+    pub user_key_epoch: Option<i64>,
 }
 
 /// Verified policy state metadata attached to a stateful group row.

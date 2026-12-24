@@ -3,8 +3,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
-use tearleads_client::repos::documents::list_document_container_links;
+use tearleads_client::repos::documents::{
+    find_document_by_server_id, list_document_container_links, upsert_document,
+};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 
@@ -107,17 +110,15 @@ fn deliver_unsigned_listing_for_f1(
     state: &mut WasmEngineState,
     linked: &[&str],
 ) {
-    let existing_hash = {
-        let mut storage = HostStoragePort::new(host);
-        tearleads_client::repos::documents::find_document_by_server_id(
-            &mut storage,
-            "documents",
-            MOVE_DOC_ID,
-        )
-        .unwrap()
-        .and_then(|d| d.access_state_hash)
-        .unwrap_or_else(|| "unsigned-hash".to_owned())
-    };
+    // The listing names the head that the device has verified for the move.
+    let mut storage = HostStoragePort::new(host);
+    let verified =
+        list_access_manifest_checkpoints_of_object(&mut storage, "document", MOVE_DOC_ID).unwrap();
+    let existing_hash = verified[0].manifest_hash.clone();
+    let stored = find_document_by_server_id(&mut storage, "documents", MOVE_DOC_ID).unwrap();
+    let mut row = stored.unwrap();
+    row.access_state_hash = Some(existing_hash.clone());
+    let _ = upsert_document(&mut storage, &row).unwrap();
     let mut step = call_ok(
         host,
         state,

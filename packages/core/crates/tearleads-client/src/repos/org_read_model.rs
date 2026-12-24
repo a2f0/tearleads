@@ -15,6 +15,7 @@ pub use super::org_read_model_apply::{
 pub use super::org_read_model_denials::{
     clear_org_presentation_denial, has_org_presentation_denial, record_org_presentation_denials,
 };
+pub use super::org_read_model_lanes::load_directory_key_epochs;
 pub use super::org_read_model_types::{
     ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgContainerGrantRow,
     OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole,
@@ -135,7 +136,7 @@ pub fn load_org_directory_users<S: StoragePort + ?Sized>(
             r#"SELECT u.organization_id, u.user_id, u.sort_order, u.signing_key_fingerprint,
                   u.encapsulation_key_fingerprint, u.is_personal_organization_owner,
                   u.created_at, u.status, u.profile_document_id, u.joined_at, u.updated_at,
-                  u.disabled_at, u.disabled_by_user_id, u.two_factor_required,
+                  u.disabled_at, u.disabled_by_user_id, u.two_factor_required, u.user_key_epoch,
                   CASE WHEN EXISTS ({CURRENT_CHECK_SQL} AND c.genuine = 1)
                        THEN u.leave_request END AS leave_request
                FROM "organization_read_model_directory_users" u
@@ -172,6 +173,7 @@ pub fn load_org_directory_users<S: StoragePort + ?Sized>(
             disabled_by_user_id: r.opt_text("disabled_by_user_id"),
             leave_request: r.opt_text("leave_request"),
             two_factor_required: r.req_bool("two_factor_required"),
+            user_key_epoch: r.opt_i64("user_key_epoch"),
         };
         out.push(r.finish(rec)?);
     }

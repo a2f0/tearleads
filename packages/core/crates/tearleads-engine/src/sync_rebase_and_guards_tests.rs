@@ -10,6 +10,7 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
     append_remote_history_updates_idempotent, list_history_tail_updates,
 };
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_core::pqc::ml_dsa87_keygen;
 use zeroize::Zeroizing;
 
@@ -28,7 +29,7 @@ use crate::sync::document_sync_wire::{
 };
 use crate::sync::peer_rebase::{PeerRefusalKind, PeerRefusalRecovery, plan_peer_refusal_recovery};
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head};
 
 #[test]
 fn close_causal_cut_transitively_cuts_dependent_peers_and_preserves_independent_ops() {
@@ -349,7 +350,7 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
             committed_version: None,
             recovery_generation: 0,
             recovery_document_id: None,
-            snapshot_end_version: String::new(),
+            snapshot_end_version: "v1".to_owned(),
             restored_from_backup: false,
             sync_failure: DocumentSyncFailure::None,
             updated_at: "2026-04-01T00:00:00Z".to_owned(),
@@ -403,6 +404,8 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
     )
     .unwrap();
     assert_eq!(out_disc.discovered_document_ids, vec!["doc-srv-99"]);
+    let in_both = ["ctr-live", "ctr-extra"];
+    read_document_head(&mut db, "notes", "doc-srv-99", 2, &in_both);
     assert_eq!(
         query_links_for_doc_id(&mut db, "doc-srv-99"),
         vec!["ctr-extra".to_owned(), "ctr-live".to_owned()]
@@ -422,11 +425,14 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
         "2026-04-01T00:00:02Z",
     )
     .unwrap();
-    assert_eq!(out_unlink.unlinked_document_ids, vec!["doc-srv-99"]);
+    assert_eq!(out_unlink.unplaced_document_ids, vec!["doc-srv-99"]);
     assert_eq!(
-        query_links_for_doc_id(&mut db, "doc-srv-99"),
+        list_shown_document_container_links(&mut db, "doc-srv-99").unwrap(),
         vec!["ctr-extra".to_owned()]
     );
+    read_document_head(&mut db, "notes", "doc-srv-99", 3, &["ctr-extra"]);
+    let links = query_links_for_doc_id(&mut db, "doc-srv-99");
+    assert_eq!(links, ["ctr-extra"]);
 }
 
 #[test]

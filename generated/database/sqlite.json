@@ -29,7 +29,8 @@
     "add_document_restored_from_backup",
     "add_search_type_text",
     "add_device_chain_progress",
-    "add_document_create_target_container_ids"
+    "add_document_create_target_container_ids",
+    "add_directory_user_key_epoch"
   ],
   "tables": [
     {
@@ -306,7 +307,7 @@
       "name": "container_document_tombstone_holds",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
-      "description": "Listing tombstones held back for lack of signed evidence.\n\nA container listing names `(documentId, containerId)` pairs the server says\nare no longer linked. The pair is only removed from\n`documentContainerProjection` once the document's verified head link-set\nmanifest omits the container. While that evidence is unavailable (the head\ncannot be fetched, or the requester no longer reads the document) the pair\nis held here instead: the row stays, the placement is hidden from container\nviews, and the next discovery of the container retries verification. A\nverified head that still links the container clears `hidden`, but retains the\nretry because that head may lag the listing. A later head that omits it applies\nthe removal. All hidden placements remain available through orphan recovery.\n\nIndexes:\n- `(documentId, containerId)` is the primary key: one hold per placement.",
+      "description": "Listing tombstones held back for lack of signed evidence.\n\nA container listing names `(documentId, containerId)` pairs the server says\nare no longer linked. The pair is only removed from\n`documentContainerProjection` once the document's verified head link-set\nmanifest omits the container. While that evidence is unavailable (the head\ncannot be fetched, or the requester no longer reads the document) the pair\nis held here instead: the row stays, the placement is hidden from container\nviews, and the sync lane `held:placements` reads the head again, up to eight\ntimes. A verified head that still links the container clears `hidden`, but\nretains the retry because that head may lag the listing. A later head that\nomits it applies the removal. All hidden placements remain available through\norphan recovery.\n\nIndexes:\n- `(documentId, containerId)` is the primary key: one hold per placement.",
       "columns": [
         {
           "name": "document_id",
@@ -336,7 +337,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Server timestamp carried by the tombstone."
+          "description": "Server timestamp carried by the tombstone. Empty if there is\nnone, and a listing names the document in a container without a link."
         },
         {
           "name": "attempts",
@@ -5533,6 +5534,16 @@
           "description": "A pending leave request, as JSON, exactly as the server sent it. It is\nshown only while `organization_leave_request_checks` holds a current check for it."
         },
         {
+          "name": "user_key_epoch",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Epoch of the member's newest key as the server says it. A reason to read\nand verify their devices, never a key; null if the server or an older app left it out."
+        },
+        {
           "name": "two_factor_required",
           "type": "integer",
           "notNull": true,
@@ -5558,7 +5569,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"organization_read_model_directory_users\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"sort_order\" INTEGER NOT NULL,\n  \"signing_key_fingerprint\" TEXT NOT NULL,\n  \"encapsulation_key_fingerprint\" TEXT NOT NULL,\n  \"is_personal_organization_owner\" INTEGER NOT NULL,\n  \"created_at\" TEXT NOT NULL,\n  \"status\" TEXT NOT NULL,\n  \"profile_document_id\" TEXT,\n  \"joined_at\" TEXT NOT NULL,\n  \"updated_at\" TEXT NOT NULL,\n  \"disabled_at\" TEXT,\n  \"disabled_by_user_id\" TEXT,\n  \"leave_request\" TEXT,\n  \"two_factor_required\" INTEGER NOT NULL DEFAULT 0,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
+        "CREATE TABLE IF NOT EXISTS \"organization_read_model_directory_users\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"sort_order\" INTEGER NOT NULL,\n  \"signing_key_fingerprint\" TEXT NOT NULL,\n  \"encapsulation_key_fingerprint\" TEXT NOT NULL,\n  \"is_personal_organization_owner\" INTEGER NOT NULL,\n  \"created_at\" TEXT NOT NULL,\n  \"status\" TEXT NOT NULL,\n  \"profile_document_id\" TEXT,\n  \"joined_at\" TEXT NOT NULL,\n  \"updated_at\" TEXT NOT NULL,\n  \"disabled_at\" TEXT,\n  \"disabled_by_user_id\" TEXT,\n  \"leave_request\" TEXT,\n  \"user_key_epoch\" INTEGER,\n  \"two_factor_required\" INTEGER NOT NULL DEFAULT 0,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
       ]
     },
     {

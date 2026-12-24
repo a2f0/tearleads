@@ -7,8 +7,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::container_access::recompute_documents_effective_access_for_server_ids;
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::documents::{
-    find_document_by_server_id, get_document_projection, replace_document_container_links,
-    update_document_projection_container, upsert_document,
+    find_document_by_server_id, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::intent_ops::{
     RecordIntentErrorCas, delete_local_intent_cas, get_local_intent, record_local_intent_error_cas,
@@ -18,9 +17,7 @@ use tearleads_client::repos::run_in_savepoint;
 use zeroize::Zeroizing;
 
 use crate::editing::cancelled_moves::is_cancelled;
-use crate::editing::document_relink_intent::{
-    mark_parked_placement_reconciled, request_revalidation_for_unreconciled_parked_move,
-};
+use crate::editing::document_relink_intent::request_revalidation_for_unreconciled_parked_move;
 
 use super::SyncError;
 use super::attachments::{BlobAttachmentSummaryWire, unwrap_blob_content_key_from_targets};
@@ -32,12 +29,15 @@ use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
+use super::executor_doc_purge::store_links_of_head;
 use super::folder_key_currency::FolderPublicKey;
+use super::held_placements::decide_places_by_head;
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::wire_types::classify_parkable_move_error;
 use super::projections_citations::HeldProjectionCitations;
 use super::refuted_roles::{capture_destination_roles, check_captured_destination_role};
+use super::step_projection_checkpoints::document_manifest_is_current;
 
 pub(super) fn target_wrap_from_container_projection(
     container_projection: &Value,
@@ -434,14 +434,17 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
     // Reconcile local placement from the verified server head held by this
     // replay turn inside the same CAS savepoint as parking, so a stale refusal
     // whose intent was superseded mid-flight never overwrites a newer local move.
-    let server_linked = (!cancelled)
-        .then(|| exec.get_verified_doc_projection_for_reconcile(&intent.subject_id))
-        .flatten()
-        .and_then(|proj| {
-            let (links, _, _) = extract_adopted_manifest_meta(proj, "");
-            let non_empty: Vec<String> = links.into_iter().filter(|c| !c.is_empty()).collect();
-            (!non_empty.is_empty()).then_some(non_empty)
-        });
+    // The head is the one from the start of the turn. If another operation has
+    // verified a newer one since, a listing has the note read again instead.
+    let head = exec.get_verified_doc_projection_for_reconcile(&intent.subject_id);
+    let head = head.filter(|head| {
+        let (folders, _, _) = extract_adopted_manifest_meta(head, "");
+        !cancelled && folders.iter().any(|folder| !folder.is_empty())
+    });
+    let head = match head {
+        Some(head) if document_manifest_is_current(storage, head)? => Some(head),
+        _ => None,
+    };
     let app_kind = exec.default_app_kind.as_str();
     run_in_savepoint(storage, "park_document_placement", |tx| {
         let already_refuted = matches!(&err, SyncError::FolderRoleRefuted)
@@ -465,31 +468,15 @@ pub(super) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(
                 },
             )?;
         if parked && !cancelled {
-            if let Some(links) = server_linked {
-                let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
-                replace_document_container_links(tx, &intent.subject_id, &link_refs, now_iso)?;
-                mark_parked_placement_reconciled(tx, &intent.id, now_iso)?;
+            if let Some(head) = head {
                 let local_id = match intent.local_id.as_deref() {
-                    Some(lid) if !lid.is_empty() => Some(lid.to_owned()),
+                    Some(lid) if !lid.is_empty() => lid.to_owned(),
                     _ => find_document_by_server_id(tx, app_kind, &intent.subject_id)?
-                        .map(|doc| doc.local_id),
+                        .map_or_else(String::new, |doc| doc.local_id),
                 };
-                if let Some(lid) = local_id
-                    && let Some(proj) = get_document_projection(tx, &lid)?
-                    && !proj
-                        .container_id
-                        .as_deref()
-                        .is_some_and(|cid| links.iter().any(|l| l == cid))
-                {
-                    let next_primary = intent
-                        .source_container_id
-                        .as_deref()
-                        .filter(|src| links.iter().any(|l| l == src))
-                        .or_else(|| links.first().map(String::as_str));
-                    update_document_projection_container(tx, &lid, next_primary, now_iso)?;
-                }
-                let _ =
-                    recompute_documents_effective_access_for_server_ids(tx, &[&intent.subject_id])?;
+                store_links_of_head(tx, &local_id, &intent.subject_id, head, now_iso)?;
+                let subject = &intent.subject_id;
+                let _ = decide_places_by_head(tx, &local_id, subject, head, now_iso)?;
             } else if !already_refuted {
                 request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso)?;
             }

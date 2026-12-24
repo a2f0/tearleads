@@ -13,6 +13,7 @@ use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::encode_version_vector;
+use crate::editing::DOCUMENTS_APP_KIND;
 use crate::editing::document_relink_intent::mark_parked_placement_reconciled_for_doc;
 
 use super::SyncError;
@@ -26,6 +27,7 @@ use super::executor_authz::{build_optional_policies, extract_verified_container_
 use super::executor_doc_adopt_move::{
     has_cancelled_placement_intent, has_replayable_placement_intent,
 };
+use super::held_placements::{decide_places_by_head, forget_deleted_note};
 use super::http::SyncHttpClient;
 use super::manifest_epoch::ManifestEpoch;
 use super::mutations::author::{AccessEventSignInput, sign_access_event};
@@ -168,14 +170,53 @@ pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
             now_iso.clone_into(&mut row.updated_at);
             let _ = upsert_document(tx, &row)?;
         }
-        sync_document_links(tx, local_id, document_id, doc_projection, now_iso)
+        store_links_of_head(tx, local_id, document_id, doc_projection, now_iso)
     })?;
     Ok(())
 }
 
-/// Sets a document's local folders to those of its verified head, unless a move
-/// made on this device is still to be sent.
+/// [`show_where_head_names`] for the deletion of a folder, which takes its notes along.
 pub(super) fn sync_document_links<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    document_id: &str,
+    doc_projection: &Value,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    show_where_head_names(
+        storage,
+        DOCUMENTS_APP_KIND,
+        local_id,
+        document_id,
+        doc_projection,
+        now_iso,
+    )
+}
+
+/// Shows a note in the folders of its verified head, unless a move made on this
+/// device is still to be sent. A listing may have hidden the note in one of them.
+/// The head is the newest one, since nothing is awaited between its check and this.
+pub(super) fn show_where_head_names<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    doc_projection: &Value,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    run_in_savepoint(storage, "sync_shown_links", |tx| {
+        if forget_deleted_note(tx, app_kind, local_id, document_id)? {
+            return Ok(());
+        }
+        store_links_of_head(tx, local_id, document_id, doc_projection, now_iso)?;
+        let _ = decide_places_by_head(tx, local_id, document_id, doc_projection, now_iso)?;
+        Ok(())
+    })
+}
+
+/// Sets a document's local folders to those of its verified head, unless a move
+/// made on this device is still to be sent. The caller knows that no newer head is.
+pub(super) fn store_links_of_head<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
     document_id: &str,
@@ -252,7 +293,14 @@ where
 {
     let links = expected.split_links(doc_projection)?;
     if links.inside.len() != 1 || !links.outside.is_empty() {
-        sync_document_links(storage, local_id, document_id, doc_projection, now_iso)?;
+        show_where_head_names(
+            storage,
+            app_kind,
+            local_id,
+            document_id,
+            doc_projection,
+            now_iso,
+        )?;
         return Ok(DocumentPurgeOutcome::Kept);
     }
     let (org_id, cid, doc_mh, auth_hashes, path_refs, matched_path_entry) =

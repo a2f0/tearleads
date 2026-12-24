@@ -5,8 +5,11 @@ use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
-use tearleads_client::repos::documents::{get_document, list_document_container_links};
+use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::refused_roots::without_refused_roots;
+use tearleads_client::repos::tombstone_holds::{
+    list_shown_document_container_links, shown_links_sql,
+};
 use tearleads_core::canonical::StringSet;
 
 use crate::crdt::{EngineCrdtError, empty_version_vector};
@@ -325,9 +328,9 @@ pub fn load_document_summary<S: StoragePort + ?Sized>(
     Ok(rows.first().and_then(decode_summary_row))
 }
 
-/// Queries document summaries placed in `container_id` (primary or linked via
-/// `document_container_projection`), applying `require_hydrated` Explorer
-/// filtering and excluding hidden system kinds.
+/// Queries document summaries placed in `container_id` (primary or by a link
+/// that is shown), applying `require_hydrated` Explorer filtering and excluding
+/// hidden system kinds.
 ///
 /// # Errors
 /// Returns [`EditingError::Repo`] on SQLite query failure.
@@ -342,6 +345,7 @@ pub fn query_container_document_summaries<S: StoragePort + ?Sized>(
     } else {
         ""
     };
+    let links = shown_links_sql();
     let rows = query_rows(
         storage,
         &format!(
@@ -359,7 +363,7 @@ pub fn query_container_document_summaries<S: StoragePort + ?Sized>(
                    OR (
                      d.document_id IS NOT NULL
                      AND EXISTS (
-                       SELECT 1 FROM "document_container_projection" l
+                       SELECT 1 FROM {links} l
                        WHERE l.document_id = d.document_id AND l.container_id = ?1
                      )
                    )
@@ -385,7 +389,7 @@ pub fn query_container_document_summaries<S: StoragePort + ?Sized>(
         }
     }
     for doc_id in server_doc_ids {
-        let links = list_document_container_links(storage, &doc_id)?;
+        let links = list_shown_document_container_links(storage, &doc_id)?;
         linked_container_ids_by_document_id.insert(doc_id, links);
     }
 

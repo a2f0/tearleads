@@ -19,6 +19,7 @@ use super::container_access::{
 use super::container_organization::remember_container_organizations;
 use super::containers::{TombstoneReason, record_container_tombstone};
 use super::containers_removal_walk::collect_quarantine_entries;
+use super::tombstone_holds::shown_links_sql;
 use super::{RepoError, exec_sql, run_in_savepoint};
 
 /// Result of a discovery-quarantine savepoint (`quarantine_containers_discovery_preserving`).
@@ -199,26 +200,18 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_container_projection" WHERE container_id = ?1"#,
             &id_rows,
         )?;
-        let _ = tx.exec_many(
-            r#"UPDATE "document_projection"
-               SET container_id = (
-                 SELECT container_id FROM "document_container_projection"
-                 WHERE document_id = "document_projection".local_id
-                 ORDER BY container_id ASC LIMIT 1
-               )
-               WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
-        let _ = tx.exec_many(
-            r#"UPDATE "contact_projection"
-               SET container_id = (
-                 SELECT container_id FROM "document_container_projection"
-                 WHERE document_id = "contact_projection".local_id
-                 ORDER BY container_id ASC LIMIT 1
-               )
-               WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
+        for table in ["document_projection", "contact_projection"] {
+            let _ = tx.exec_many(
+                &format!(
+                    "UPDATE {table} SET container_id = (
+                       SELECT MIN(shown.container_id) FROM {} shown
+                       WHERE shown.document_id IN ({table}.local_id, {table}.document_id)
+                     ) WHERE container_id = ?1",
+                    shown_links_sql()
+                ),
+                &id_rows,
+            )?;
+        }
         let affected_doc_refs: Vec<&str> = affected_doc_ids.iter().map(String::as_str).collect();
         let _ = recompute_documents_effective_access_for_server_ids(tx, &affected_doc_refs)?;
         Ok(())

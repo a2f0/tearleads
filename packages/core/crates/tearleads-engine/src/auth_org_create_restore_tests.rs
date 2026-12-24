@@ -7,7 +7,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{
+    HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, SqlQuery, SqlValue, StoragePort,
+};
+use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::repos::org_ops::get_org_provisioning_attempt;
 
 use crate::admin::http::AdminHttpClient;
@@ -127,6 +130,22 @@ fn ordinary_provision_omits_restore_flag_and_clears_attempt_on_success() {
             .unwrap()
             .is_none()
     );
+
+    // A listing names a note by its server id. Without a link under that id, the
+    // device would read the heads of the notes that it has just made itself.
+    let query = SqlQuery {
+        sql: r#"SELECT document_id FROM "documents" WHERE app_kind = 'documents'"#.to_owned(),
+        bindings: Vec::new(),
+    };
+    let profiles = db.exec(&query).unwrap().rows;
+    assert_eq!(profiles.len(), 2);
+    for profile in profiles {
+        let Some(SqlValue::Text(id)) = profile.columns.get("document_id") else {
+            panic!("{profile:?}");
+        };
+        let links = list_document_container_links(&mut db, id).unwrap();
+        assert_eq!(links.len(), 1, "{id}");
+    }
 }
 
 #[test]

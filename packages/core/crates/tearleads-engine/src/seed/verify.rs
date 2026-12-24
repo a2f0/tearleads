@@ -4,17 +4,15 @@
 //! container placement, attachment bindings, and SHA-256 / byte-for-byte
 //! attachment payloads both locally and online.
 
-use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::documents::{
     get_document, get_document_projection, list_document_container_links,
 };
-use tearleads_client::repos::history::get_history_checkpoint;
 
 use crate::blobs::{BlobByteSource, BlobStorePort};
-use crate::crdt::{decode_base64, import_snapshot};
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
 use super::deterministic::{
@@ -287,11 +285,14 @@ where
             founding_spec.key
         )));
     }
-    let cp = get_history_checkpoint(storage, "documents", &local_id)?.ok_or_else(|| {
-        SeedError::VerificationFailed(format!("Missing stored content: {}", founding_spec.key))
-    })?;
-    let loro_doc = LoroDoc::new();
-    import_snapshot(&loro_doc, &decode_base64(&cp.snapshot)?)?;
+    // A save leaves the checkpoint as it is and adds an update to it.
+    let stored = reconstruct_document_from_storage(storage, "documents", &local_id, 1)?;
+    if stored.checkpoint.is_none() {
+        return Err(SeedError::VerificationFailed(format!(
+            "Missing stored content: {}",
+            founding_spec.key
+        )));
+    }
     let prepared = prepare_continuity_attachments(
         &local_id,
         founding_spec,
@@ -305,7 +306,7 @@ where
         &content_with_avatar,
         &expected_seed_tag,
         &prepared,
-        &loro_doc,
+        &stored.doc,
         input.writer_user_id,
     )?;
 

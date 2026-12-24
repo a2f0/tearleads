@@ -382,6 +382,9 @@ impl WasmSyncRuntime {
         self.engine.settle_lane(&op.admitted_key, op.admitted_token);
         let now_ms = host.now_ms();
         self.settle_refuted_role_followups(host, now_ms, effects);
+        // A tombstone may have waited for the end of a move.
+        self.engine
+            .request_held_placements(&mut crate::host_bridge::HostStoragePort::new(host));
         match select_next_eligible_intent(self, host) {
             Ok(SelectedIntent::Run(next)) if followup != ReplayFollowup::AwaitDocCrawl => {
                 if !(followup == ReplayFollowup::AdoptionRefused

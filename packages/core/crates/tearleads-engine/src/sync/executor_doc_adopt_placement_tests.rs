@@ -37,7 +37,7 @@ use crate::sync::executor_doc_adopt_tests::{
 };
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
-use crate::test_support::{TestRng, seed_container};
+use crate::test_support::{TestRng, read_document_head, seed_container};
 
 #[test]
 fn a_freed_contact_does_not_name_somebody_elses_document() {
@@ -102,8 +102,8 @@ fn pending_placement_preserves_lane_watermark_and_converges_after_denial() {
         .revision;
 
     // Once the placement intent is denied, re-crawling Other from its preserved
-    // watermark converges local placement to Other, advances the watermark, and
-    // settles the queued lane revalidation.
+    // watermark advances the watermark, settles the queued lane revalidation, and
+    // owes a read of the head, which converges local placement to Other.
     park_move_as_denied(&mut conn, "doc-deny-wm");
     let outcome = apply_single_listed_doc_with_wm(
         &mut conn,
@@ -118,6 +118,12 @@ fn pending_placement_preserves_lane_watermark_and_converges_after_denial() {
         list_owed_document_lane_containers(&mut conn).unwrap(),
         Vec::<String>::new()
     );
+    assert_eq!(outcome.discovered_document_ids, ["doc-deny-wm"]);
+    assert_eq!(
+        list_document_container_links(&mut conn, "doc-deny-wm").unwrap(),
+        ["archive"]
+    );
+    read_document_head(&mut conn, "documents", "doc-deny-wm", 1, &["other"]);
     assert_eq!(
         list_document_container_links(&mut conn, "doc-deny-wm").unwrap(),
         vec!["other".to_owned()]

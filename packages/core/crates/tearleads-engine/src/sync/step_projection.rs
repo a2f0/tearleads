@@ -9,12 +9,14 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
+use tearleads_client::repos::tombstone_holds::ContainerDocumentTombstoneHold;
 
 use super::SyncError;
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::used_citations_non_empty;
 use super::held_people::HeldPeople;
+use super::held_placements::list_holds_known_to;
 use super::projections::deletion::DeletedFolder;
 use super::projections::evict_cited_or_clear;
 use super::projections_citations::UsedHeldCitations;
@@ -88,6 +90,7 @@ pub(super) struct FetchVerifiedProjectionStep {
     phase: ProjectionStepPhase,
     pub(super) rollback: RollbackCheck,
     pub(super) verified_extra_ids: StringSet,
+    known_holds: Vec<ContainerDocumentTombstoneHold>,
 }
 
 impl fmt::Debug for FetchVerifiedProjectionStep {
@@ -119,6 +122,7 @@ impl FetchVerifiedProjectionStep {
             phase: ProjectionStepPhase::StartQuery,
             rollback: RollbackCheck::new(),
             verified_extra_ids: StringSet::new(),
+            known_holds: Vec::new(),
         }
     }
 
@@ -292,7 +296,7 @@ impl FetchVerifiedProjectionStep {
                     }
                 },
                 ProjectionStepPhase::WarmGroupPolicies {
-                    projection,
+                    mut projection,
                     extras,
                     used_citations,
                     mut sub,
@@ -308,7 +312,7 @@ impl FetchVerifiedProjectionStep {
                     }
                     Ok(SyncStepProgress::Done(staged)) => {
                         let held = std::mem::take(&mut sub.held);
-                        match self.verify_and_commit(deps, &projection, extras, staged, held) {
+                        match self.verify_and_commit(deps, &mut projection, extras, staged, held) {
                             Ok(()) => return Ok(SyncStepProgress::Done(projection)),
                             Err(err)
                                 if self.attempt == 0
@@ -354,8 +358,9 @@ impl FetchVerifiedProjectionStep {
     #[inline(never)]
     fn start_query_request<P: StepPorts>(
         &mut self,
-        deps: &StepRuntimeDeps<'_, P>,
+        deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<tearleads_client::ports::HttpRequest, SyncError> {
+        self.known_holds = list_holds_known_to(deps.storage, &self.target, deps.env.now_iso)?;
         let (endpoint, body, has_citations) =
             build_projection_query_body(&self.target, deps.held_citations)?;
         let body_val = Value::Object(body.clone());
@@ -390,11 +395,7 @@ impl FetchVerifiedProjectionStep {
             Err(_) if has_citations && !is_decode_retry => {
                 evict_cited_or_clear(&resp, deps.held_citations);
                 let _ = body.remove("knownCitations");
-                let is_of_document = matches!(
-                    self.target,
-                    ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. }
-                );
-                let endpoint = if is_of_document {
+                let endpoint = if body.contains_key("documentIds") {
                     "/documents/writer-projections/query"
                 } else {
                     "/containers/writer-projections/query"
@@ -472,7 +473,7 @@ impl FetchVerifiedProjectionStep {
     fn verify_and_commit<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        projection: &Value,
+        projection: &mut Value,
         extras: Vec<(String, Value)>,
         mut staged: StagedGroupPolicyWarmup,
         held: HeldPeople,
@@ -492,7 +493,8 @@ impl FetchVerifiedProjectionStep {
         let verified_extras =
             accept_and_commit_projection(deps, &target, projection, verified, staged, held)?;
         self.verified_extra_ids = verified_extras.iter().map(|(eid, _)| eid.clone()).collect();
-        cache_accepted_projections(deps, &target, projection, verified_extras);
+        let known = &self.known_holds;
+        cache_accepted_projections(deps, &target, projection, verified_extras, known);
         Ok(())
     }
 }

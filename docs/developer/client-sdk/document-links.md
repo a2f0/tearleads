@@ -72,29 +72,146 @@ absent. Both paths change the revision so an in-flight response cannot overwrite
 recovery. Intents without surviving work are removed; those without a surviving
 destination remain unavailable until a new local action retargets them.
 
-Container listings discover document ids; their placement and link arrays do not
-establish authority. Before inserting a discovered document or replacing its
-link rows, the SDK loads and verifies its signed
-[head](../../glossary/sync.md#head), uses that head's links and manifest hash,
-and requires an epoch at least as recent as both the listing and local state.
-Unavailable evidence is retained per document for a later retry, allowing the
-listing watermark and verified siblings to advance. A signed head that no longer
-links any of the listed lanes discards that stale listing item when its hash
-matches the listing or its epoch is strictly newer. A different same-epoch head
-may lag a link addition, so the candidate remains pending until the named head
-arrives. A [verified terminal purge](../../sync/document-purge-verification.md)
-can also settle an unapplied candidate. Later lane listing tombstones discard
-pending hints for that placement, without touching local placement rows; those
-still require signed removal evidence. Pending local moves keep their
-transaction guards.
+## What a folder listing can change
 
-Listing tombstones likewise remove a placement only when a verified head omits
-it. A head that still links it keeps the placement visible and retains a
-backed-off retry, since even an uncached signed head can lag the listing. An
-unrefuted tombstone keeps the placement hidden without deleting it while
-evidence is unavailable. If every placement is hidden, the document remains
-available through orphan recovery. The local tombstone-hold row records
-whether a pending tombstone hides its placement.
+A listing of a folder's documents is not signed. It never changes a document's
+folders, main folder, access level, [epoch](../../glossary/keys.md#epoch) or
+hash. Only a verified signed [head](../../glossary/sync.md#head) does, through
+`settle_document_by_verified_head`
+([`held_placements_settle.rs`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements_settle.rs)).
+The access level is then the highest that the user has in one of the signed
+folders.
+
+| The listing | What happens |
+| --- | --- |
+| Names the head that is verified and stored | Nothing, whatever folders or level the row claims |
+| Names another head | The document owes a read, which survives a restart. Nothing moves until the head is verified |
+| Names the document in a folder without a link, at the known head | Its head is read, and only that puts it there. A folder that the device lost took its links along, so this is how they return with it |
+| Names a document new to the device | It is linked to the folder that lists it, and to no other, until its first read |
+| Says that a document has left a folder (a tombstone) | The document is hidden in that folder and its head is read |
+| Says so of a document that the device never read | It stays where it is until its first read, which decides |
+| Says so of a document that the device does not have in that folder | Nothing |
+| Lists the document in the folder again, no earlier than the tombstone | It is shown there again |
+
+The listing's watermark advances in every case, and one document whose head
+cannot be read holds back no other. A move that is still queued on this device
+decides where the document is shown until the server has answered it. A listing
+that concerns a refused move makes the document owe a read.
+
+A head that is in memory, or was already on its way, can be older than the listing:
+
+- **The listing names a newer head.** A sync does not use the one in memory.
+- **A refused move is owed a read.** The same. That read settles the move even if
+  the head has not changed.
+- **A tombstone.** Only a head that was asked for after it decides about it. Each
+  query notes in the heads that it brings which tombstones were there, so a sync
+  that has a head knows them until its end, whatever happens to the memory. A
+  head leaves the other tombstones as they are. A sync that sends an edit still
+  goes on with the head in memory, and the lane below reads the next one. Any
+  other sync reads the head again first.
+- **A row for a folder without a link.** It names the head that is verified and
+  stored, so a current head in memory decides about it.
+
+### A document that a listing says is gone
+
+A row in `container_document_tombstone_holds` hides the document in the one
+folder. The link stays, and so does the user's right to edit. While another of
+its folders shows the document, the main folder moves there. If none does, the
+document is in [Recovery](../../sync/orphan-and-container-recovery.md) until its
+head is known.
+
+The sync lane `held:placements` reads the heads, up to 32 in one request, right
+after the listing, also if the listing breaks off after the page that hid them.
+Every other read of the head that began after the tombstone decides the same, for
+example the one before a permanent deletion that then does not go ahead:
+
+- **The head omits the folder.** The link goes, and the hold with it.
+- **The head still names the folder.** The document is shown there again and
+  stays visible, also if later reads fail. A signed head can lag the listing, so
+  it is read again later.
+- **The head is refused, invalid, older than the verified one or not in the
+  answer.** The document stays hidden. The next read is due after 15 minutes, and
+  the wait doubles each time, up to 16 hours.
+- **No answer** (offline, a server error, a timeout). Nothing is counted, and the
+  lane tries again like every other.
+
+A tombstone for a document that was never read, or that has a refused move, waits
+in the same table without hiding the document (`hidden = 0`). The read that the
+document owes decides about it. If that read was on its way already, the lane reads
+the head once more. A refused read does not end this: the tombstone stays for as
+long as the first read or the refused move waits, also without a link to its
+folder.
+
+When the user moves a document out of Recovery, the move also takes it out of the
+folders that hide it here, because its head may still name them. It is then in the
+target alone. A folder that is only added leaves the others as they are, also the
+hidden ones, whose tombstones wait until the change is settled. If the user takes
+the change back, or the server refuses it, the document is where it was before,
+and the lane reads the next head right after that. Only a folder that the user
+chooses stops hiding the document at once.
+
+A document that is listed in a folder without a link waits in the same table and
+is read in the same way, with an empty `tombstoned_at`. Until the head names the
+folder, it is neither shown there nor linked. Such a row hides no link: any
+current head answers it, also the one of the device's own change. It replaces a
+tombstone that is left from a link that is gone, for example with its folder.
+
+After the eighth read that settles nothing, the device stops asking. It asks
+again when a listing names the document, and when the user opens it while it is
+hidden. Each start asks for what is due. "The server does not know this
+document" is no proof of a deletion: only a
+[verified purge](../../sync/document-purge-verification.md) is.
+
+Whatever this device changes in the meantime wins over a head that was asked for
+before: a head is compared with the
+[checkpoint](../../glossary/sync.md#checkpoint) again when it is stored, and an
+older one is ignored. That includes the head by which a refused move is put
+back. A document that the user has deleted meanwhile gets no link and keeps no
+hold.
+
+One change does not move the checkpoint yet: a link or unlink that this device
+has sent and the server has accepted. A server that then answers with an older
+head can put the old folders back, until a listing names the newer head and the
+device reads it. `store_own_link_set` closes this, but nothing calls it yet
+([#4105](https://github.com/a2f0/tearleads/issues/4105)).
+
+No write stores a folder that hides the document as its main folder. A sync that
+stores one page and then fails would otherwise put it back there. Every write
+goes through `first_folder_sql`
+([`tombstone_holds.rs`](../../../packages/core/crates/tearleads-client/src/repos/tombstone_holds.rs)),
+which takes a folder that still shows the document instead, or none. Only the
+user's own move goes past it, since its holds hide nothing any longer. A save of
+a document that is already on the server never moves it, whichever folder the
+page still shows.
+
+What this costs is in
+[notes that leave a folder](../../sync/request-budgets/notes-that-leave-a-folder.md).
+
+### What the user sees decides what they agree to
+
+The hidden link is there for the head to confirm, and for the right to edit. It
+says nothing about what the user wants, so these go by the folders that show the
+document (`shown_links_sql`):
+
+- **Permanent deletion.** Emptying the Trash or deleting a folder in it takes the
+  documents that are shown there, each only if its signed head has it there as
+  well. One that is hidden there stays in Recovery with its unsent edits, also if
+  a tombstone hides it while the deletion runs. Before the request for it, that
+  counts as kept; after it, the server has deleted the document.
+- **A folder that only hides documents counts as empty.** Their heads may stay out
+  of reach for good, so the user can still delete it. The server refuses that
+  while a document is linked to the folder, and the folder is then reported as
+  kept. If the folder goes, its links go, and the documents stay in Recovery.
+- **What is typed, attached or taken back** may go to the readers of the folders
+  that showed the document then. If the head turns out to name a hidden folder as
+  well, the work waits until the user agrees
+  ([held places](../../sync/edge-cases.md)).
+
+Every other read of `document_container_projection` sees hidden links as well. A
+test in `tearleads-sqlite` lists the files that read the table directly, so a new
+one has to choose.
+
+### Reading policies for a head
 
 [Principal policy](../../glossary/principals.md#principal-policy-state) reads
 needed for verification return the same 403 body for an unknown principal and an
@@ -105,44 +222,3 @@ justify the policy read. Stale-policy mutation replies carry at most 16 compact
 readable principal heads (`principalHeads`). Container creation accepts
 successive repair pages, with a maximum of 16 rounds and no retry for an
 identical page.
-
-Listing discovery retains candidates durably before advancing watermarks. A
-durable local request sequence orders overlapping listings; untrusted server
-epochs cannot prevent a newer request from replacing a poisoned candidate. Each
-pass verifies at most 32 candidates with four concurrent head loads. A cold
-first sync needs one writer-projection GET per distinct document and roughly one
-reconciliation pass per 32 candidate rows; each extra pass repeats the listing
-and delta reconciliation. Explicit discovery calls run one bounded pass; later
-calls or background reconciliation resume the durable remainder. Signed heads
-are cached by document id and exact manifest hash. Reuse also requires an exact
-match with the durable document verification
-[checkpoint](../../glossary/sync.md#checkpoint); a head verified by another path
-cannot be rolled back through this cache.
-[Organization](../../glossary/principals.md#organization) provisioning
-(registration and additional organizations) seeds this cache with the epoch-1
-heads of the roster and organization profile documents. The client signed those
-heads; the provisioning response must acknowledge each exactly, and the same
-transaction pins them as the documents' verification checkpoints, so the first
-discovery of a seeded document needs no writer-projection GET. Unavailable
-candidates retry independently with the tombstone backoff (fifteen minutes,
-doubling to thirty-two hours); verified siblings and tombstones settle
-immediately. Pending candidates are acknowledged only after local apply, and a
-newer candidate cannot be removed by an older attempt's acknowledgement. The
-[background reconciler](./device-first/architecture.md#layer-b--reconciliationservice)
-publishes each partial result and schedules the next batch or delayed retry,
-keeping the open container at active priority and cancelling timers when its
-lifecycle stops. A refuted tombstone stays visible during later network failures
-while its evidence is retried.
-
-A pending evidence retry is settled for the current reconciliation sweep, so
-it does not retain a force request or trigger repeated automatic pulls. A
-coded document-not-found reply discards only an unapplied discovery candidate;
-it is never signed deletion evidence for an existing placement. Candidate
-lanes are grouped by document before verification, and malformed listing
-epochs are skipped before persistence. Remote trust reset clears the verified
-cache and scoped candidates, and advances a local generation fence so an
-earlier request cannot repopulate the cache. Discovery checks cancellation
-before placement apply and again before watermark publication, including in
-other organizations. These checks are not atomic with the separate placement
-and watermark writes; a reset inside those writes can still overlap them.
-Request ordinals stay monotone across resets.

@@ -113,7 +113,7 @@ impl OutdatedRecipients {
         everybody
     }
 
-    fn add_person(&mut self, id: &str, named: Vec<String>) {
+    pub(super) fn add_person(&mut self, id: &str, named: Vec<String>) {
         self.users.push(id.to_owned());
         if let Some(states) = self.named_states.get_or_insert_default(id) {
             states.extend(named);

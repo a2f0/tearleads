@@ -8,7 +8,6 @@ import { moveDocument } from "./createRetryAfterPeerChange.testUtils";
 import { listSlotOn } from "./listedFolder.testUtils";
 import {
   FOLDER_LISTINGS,
-  HEAD_READ,
   listDocumentIn,
   openPhone,
   recordHeads,
@@ -21,29 +20,44 @@ import {
 
 const setUpTrash = trashWorlds();
 
-test("a server that lists a document in Trash cannot have it purged", async () => {
+// The phone has never seen the document before, so it can show it in Trash until it
+// has read the document's signed head. The listing is repeated after that.
+test("a document that the server lists in Trash is shown where it is signed", async () => {
   const setup = await setUpTrash();
-  const { alice, home, trash, world } = setup;
+  const { alice, home, laptop, trash, world } = setup;
   const document = await world.createDocument(alice, home, "never trashed");
   const phone = await world.newDevice(alice);
-  listDocumentIn(phone, document, home, trash);
+  const lies = listDocumentIn(phone, document, home, trash);
   await phone.holdFolder(trash.id);
-  await until(async () => {
+  const list = async () => {
     await phone.sdk.containerContents.discoverContainerDocuments(home.id);
     await phone.sdk.containerContents.discoverContainerDocuments(trash.id);
+    await phone.idle();
+  };
+  await until(async () => {
+    await list();
     const held = await phone.sdk.documents.findLocalIdByDocumentId(
       document.documentId,
     );
-    return held !== null && (await shownFolder(phone, document)) === trash.id;
-  }, "the phone to show the document in Trash");
-  await phone.idle();
+    return (
+      lies() > 0 &&
+      held !== null &&
+      (await shownFolder(phone, document)) === home.id
+    );
+  }, "the phone to show the document where it is signed");
+  const before = lies();
+  await until(async () => {
+    await list();
+    return lies() > before;
+  }, "the server to list the document in Trash again");
+  expect(await shownFolder(phone, document)).toBe(home.id);
 
   const tree = await phone.tree();
-  expect(await requestsOf(phone, () => tree.emptyTrash(trash.id))).toEqual({
-    requests: [HEAD_READ],
-    result: false,
-  });
-  expect(await shownFolder(phone, document)).toBe(home.id);
+  const emptied = await requestsOf(phone, () => tree.emptyTrash(trash.id));
+  expect(emptied.requests.filter((r) => r.includes("/purge"))).toEqual([]);
+  expect(await readText(laptop, world.documentRef(document))).toBe(
+    "never trashed",
+  );
 }, 240_000);
 
 interface FolderListings {

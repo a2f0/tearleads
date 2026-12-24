@@ -48,6 +48,7 @@ pub(crate) struct RecordedHttpStep {
     pub(crate) request_digest: [u8; 32],
     pub(crate) mutating: bool,
     pub(crate) response: Result<HttpResponse, PortError>,
+    pub(crate) answered_at_ms: u64,
 }
 
 impl RecordedHttpStep {

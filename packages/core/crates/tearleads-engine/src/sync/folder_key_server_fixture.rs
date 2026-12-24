@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::attachments::upsert_pending_attachment;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -46,9 +46,12 @@ pub(super) struct Server {
     /// What the document has become when a file is first bound to it, and the 409 code.
     next_document: RefCell<Option<(Value, &'static str)>>,
     /// The only people whom it says something of, and whether each has removed a device.
-    people: Vec<(Rc<DeviceChainFixture>, bool)>,
-    /// Whether it says of everybody else that there is no such user.
-    knows_nobody: bool,
+    people: Vec<(Rc<DeviceChainFixture>, Cell<bool>)>,
+    pub(super) now_ms: Cell<u64>,
+    /// How long it takes to say something of somebody.
+    people_take_ms: u64,
+    /// The status that it answers with when it is asked for anybody else.
+    others_fail: Option<u16>,
     /// Whether it takes the next folder key and answers with an error.
     loses_an_answer: Cell<bool>,
     /// Whether it answers folder queries with an error once it has taken a folder key.
@@ -67,7 +70,9 @@ impl Server {
             refused_rekey: None,
             next_document: RefCell::new(None),
             people: Vec::new(),
-            knows_nobody: false,
+            now_ms: Cell::new(2_000),
+            people_take_ms: 0,
+            others_fail: None,
             loses_an_answer: Cell::new(false),
             leaves_after_a_rekey: false,
             has_rekeyed: Cell::new(false),
@@ -86,14 +91,26 @@ impl Server {
     }
 
     pub(super) fn introducing(mut self, person: &Rc<DeviceChainFixture>) -> Self {
-        self.people.push((Rc::clone(person), false));
+        self.people.push((Rc::clone(person), Cell::new(false)));
         self
     }
 
     /// Introduces `person`, who has removed a device since. It takes no folder key any more
     /// that is wrapped for their older one.
     pub(super) fn introducing_with_a_newer_key(mut self, person: &Rc<DeviceChainFixture>) -> Self {
-        self.people.push((Rc::clone(person), true));
+        self.people.push((Rc::clone(person), Cell::new(true)));
+        self
+    }
+
+    /// Everybody whom it has introduced removes a device now.
+    pub(super) fn devices_are_removed(&self) {
+        self.people
+            .iter()
+            .for_each(|(_, has_newer)| has_newer.set(true));
+    }
+
+    pub(super) fn taking_ms_for_people(mut self, people_take_ms: u64) -> Self {
+        self.people_take_ms = people_take_ms;
         self
     }
 
@@ -118,8 +135,13 @@ impl Server {
         Some(earlier.swap_remove(at))
     }
 
-    pub(super) fn knowing_nobody(mut self) -> Self {
-        self.knows_nobody = true;
+    /// Says of everybody else that there is no such user.
+    pub(super) fn knowing_nobody(self) -> Self {
+        self.failing_for_others(404)
+    }
+
+    pub(super) fn failing_for_others(mut self, status: u16) -> Self {
+        self.others_fail = Some(status);
         self
     }
 
@@ -138,8 +160,11 @@ impl Server {
     }
 
     /// Whether `person` has a newer key than the one that `body` names.
-    fn is_overtaken((person, has_newer): &(Rc<DeviceChainFixture>, bool), body: &Value) -> bool {
-        *has_newer && body.to_string().contains(&person.hash1)
+    fn is_overtaken(
+        (person, has_newer): &(Rc<DeviceChainFixture>, Cell<bool>),
+        body: &Value,
+    ) -> bool {
+        has_newer.get() && body.to_string().contains(&person.hash1)
     }
 
     /// The folder `id` as this server has it now.
@@ -238,14 +263,20 @@ impl Server {
 
     /// Takes everything else it is sent with an error, and keeps it.
     pub(super) fn answer(&self, req: &HttpRequest) -> HttpResponse {
+        if req.url.contains("/auth/") {
+            self.now_ms.set(self.now_ms.get() + self.people_take_ms);
+        }
         let mut people = self.people.iter();
         if let Some((person, has_newer)) = people.find(|it| req.url.contains(it.0.user_id))
-            && let Some(answer) = answer(person, *has_newer, req).or_else(|| introduce(person, req))
+            && let Some(answer) =
+                answer(person, has_newer.get(), req).or_else(|| introduce(person, req))
         {
             return answer;
         }
-        if self.knows_nobody && req.url.contains("/auth/") {
-            return status_resp(404, &json!({ "error": "User not found" }));
+        if let Some(status) = self.others_fail
+            && req.url.contains("/auth/")
+        {
+            return status_resp(status, &json!({ "error": "User not found" }));
         }
         let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
         if req.url.ends_with("/containers/writer-projections/query") {
@@ -334,6 +365,22 @@ impl Server {
     }
 }
 
+/// Brings the answers of a server, and its time.
+struct Line<'s, H> {
+    http: H,
+    now_ms: &'s Cell<u64>,
+}
+
+impl<H: HttpPort> HttpPort for Line<'_, H> {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
+        self.http.send(request)
+    }
+
+    fn answered_at_ms(&self) -> Option<u64> {
+        Some(self.now_ms.get())
+    }
+}
+
 /// What was sent, and how it ended.
 pub(super) struct Sent {
     pub(super) requests: Vec<RecordedRequest>,
@@ -400,17 +447,20 @@ impl Removed {
         for folder in server.folders.borrow().iter() {
             seed_typed_places_from_projection(&mut self.world.db, "documents", NOTE, folder);
         }
-        let mut http = DynamicMockHttp::new(|req: &HttpRequest| server.answer(req));
+        let mut line = Line {
+            http: DynamicMockHttp::new(|req: &HttpRequest| server.answer(req)),
+            now_ms: &server.now_ms,
+        };
         let clock = FixedClock(2_000);
         let result = op(&mut Lane {
             exec: &mut exec,
             db: &mut self.world.db,
-            client: &mut authed_mock_client(&mut http as &mut dyn HttpPort, &clock),
+            client: &mut authed_mock_client(&mut line as &mut dyn HttpPort, &clock),
             rng: &mut SplitMixRng(0xC0DE),
             held: &mut HeldProjectionCitations::default(),
         });
         Sent {
-            requests: http.requests,
+            requests: line.http.requests,
             result,
         }
     }

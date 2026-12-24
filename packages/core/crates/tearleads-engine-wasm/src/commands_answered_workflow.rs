@@ -141,7 +141,11 @@ impl AnsweredWorkflowOpState {
     /// Adds the answer to the workflow, and returns how often its next request will
     /// have gone out. A server that is still preparing leaves no answer, so the
     /// next run asks it the same again.
-    fn add_answer(self, response: Result<HttpResponse, PortError>) -> (AnsweredWorkflow, u32) {
+    fn add_answer(
+        self,
+        response: Result<HttpResponse, PortError>,
+        now_ms: u64,
+    ) -> (AnsweredWorkflow, u32) {
         let mut workflow = self.workflow;
         let pending = response.as_ref().is_ok_and(is_preparation_pending);
         if pending && !self.mutating && self.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS
@@ -152,6 +156,7 @@ impl AnsweredWorkflowOpState {
             request_digest: self.request_digest,
             mutating: self.mutating,
             response,
+            answered_at_ms: now_ms,
         });
         (workflow, 1)
     }
@@ -224,7 +229,7 @@ impl WasmSyncRuntime {
             ));
         }
         let asked = st.request_digest;
-        let (mut workflow, attempts) = st.add_answer(response);
+        let (mut workflow, attempts) = st.add_answer(response, host.now_ms());
         match self.run_answered_workflow(host, &mut workflow, Some(workflow_id), effects) {
             AnsweredRun::Finished(result) => Some(result),
             AnsweredRun::Asks(_) if workflow.answers.len() >= MAX_REMOTE_WORKFLOW_STEPS => Some(

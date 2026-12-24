@@ -283,6 +283,7 @@ impl SyncEngine {
         if renew_container_restoration_tries(deps.storage)? {
             self.request_container_restorations();
         }
+        self.request_held_placements(deps.storage);
         let nodes = load_interest_nodes(deps.storage)?;
         self.realtime.sync_interest(deps.ws, &nodes, true)
     }

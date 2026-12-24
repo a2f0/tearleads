@@ -451,7 +451,7 @@ where
         let env = StepHttpEnv {
             api_origin: &api_origin,
             bearer_token: bearer_token.as_deref(),
-            now_ms: client.now_ms(),
+            now_ms: client.answered_at_ms(),
             now_iso,
         };
         let progress = {

@@ -1,17 +1,18 @@
-//! Takes the answer to a query for many folders apart.
+//! Takes the answer to a query for many folders or documents apart.
 //!
-//! What the server says about one folder must not decide about another, so each
+//! What the server says about one of them must not decide about another, so each
 //! one is verified from its own part, as if it had been asked for alone.
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::container_restorations::ContainerRestoration;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
-use crate::sync::executor_trust::cache_verified_container_projection;
+use crate::sync::executor_trust::{
+    cache_verified_container_projection, cache_verified_document_projection,
+};
 use crate::sync::projections_citations::{
     HeldProjectionCitations, ProjectionBatchFailure, parse_batch_failure,
 };
@@ -45,25 +46,68 @@ pub struct ContainerRestorationOutcome {
     pub retry: Option<String>,
 }
 
-/// The part of `answer` about `container_id`, as the answer to a query for that
-/// folder alone.
+/// What a query asks for by the ids of many. It names no held bundles, so each
+/// part of the answer is complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::sync) enum Queried {
+    Folders,
+    Documents,
+}
+
+impl Queried {
+    const fn path(self) -> &'static str {
+        match self {
+            Self::Folders => "/containers/writer-projections/query",
+            Self::Documents => "/documents/writer-projections/query",
+        }
+    }
+
+    fn request<P: StepPorts>(
+        self,
+        deps: &StepRuntimeDeps<'_, P>,
+        ids: &[&str],
+    ) -> Result<HttpRequest, SyncError> {
+        let body = match self {
+            Self::Folders => crate::json_obj! { "containerIds": ids },
+            Self::Documents => crate::json_obj! { "documentIds": ids },
+        };
+        deps.env
+            .build_json_request(HttpMethod::Post, self.path(), Some(&body), true)
+    }
+
+    /// Whether `request` asks for one of them again.
+    pub(in crate::sync) fn is_asked_by(self, request: &HttpRequest) -> bool {
+        request.url.ends_with(self.path())
+    }
+
+    fn id_of(self, item: &Value) -> Option<&str> {
+        let field = match self {
+            Self::Folders => "containerId",
+            Self::Documents => "documentId",
+        };
+        item.get(field).and_then(Value::as_str)
+    }
+}
+
+/// The part of `answer` about `id`, as the answer to a query for that one alone.
 ///
 /// # Errors
-/// Returns the server's refusal of the folder as [`SyncError::HttpStatus`], and
+/// Returns the server's refusal of it as [`SyncError::HttpStatus`], and
 /// [`SyncError::Protocol`] if the answer does not say one thing about it.
 pub(in crate::sync) fn answer_about(
     answer: &Value,
-    container_id: &str,
+    queried: Queried,
+    id: &str,
 ) -> Result<HttpResponse, SyncError> {
     let mut items = answer
         .get("results")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|item| item.get("containerId").and_then(Value::as_str) == Some(container_id));
+        .filter(|item| queried.id_of(item) == Some(id));
     let (Some(item), None) = (items.next(), items.next()) else {
         return Err(SyncError::protocol(
-            "the answer does not name the folder exactly once",
+            "the answer does not name what was asked for exactly once",
         ));
     };
     if let Some(failure) = item.get("failure") {
@@ -71,7 +115,7 @@ pub(in crate::sync) fn answer_about(
             status,
             code,
             error,
-        } = parse_batch_failure(failure, "container projection")?;
+        } = parse_batch_failure(failure, "projection")?;
         return Err(SyncError::HttpStatus {
             status,
             code,
@@ -81,7 +125,7 @@ pub(in crate::sync) fn answer_about(
         });
     }
     let body = serde_json::to_vec(&Value::Object(part_of(answer, item)))
-        .map_err(|err| SyncError::Protocol(format!("part of a folder answer: {err}")))?;
+        .map_err(|err| SyncError::Protocol(format!("part of a projection answer: {err}")))?;
     Ok(HttpResponse {
         status: 200,
         headers: Vec::new(),
@@ -89,7 +133,7 @@ pub(in crate::sync) fn answer_about(
     })
 }
 
-/// Why a folder stays owed.
+/// Why a read stays owed.
 #[derive(Debug, Clone)]
 pub(in crate::sync) struct Failure {
     pub(in crate::sync) why: String,
@@ -98,7 +142,7 @@ pub(in crate::sync) struct Failure {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::sync) enum FailureKind {
-    /// It may pass by itself, so it costs the folder no try.
+    /// It may pass by itself, so it costs no try.
     Temporary,
     /// The server refused what was asked for (`403`, `404`).
     Refused,
@@ -110,7 +154,7 @@ impl Failure {
     /// Another operation overtook the read twice.
     pub(in crate::sync) fn overtaken() -> Self {
         Self {
-            why: "the folder changed twice while it was read".to_owned(),
+            why: "it changed twice while it was read".to_owned(),
             kind: FailureKind::Temporary,
         }
     }
@@ -128,10 +172,98 @@ impl Failure {
     }
 }
 
+/// A query, and the reads that take its answer apart.
+type Query<T> = (HttpRequest, Vec<Asked<T>>);
+
+/// What the reads of one run share, because many of them rest on the same people
+/// and groups.
+#[derive(Default)]
+pub(in crate::sync) struct SharedReads {
+    pub(in crate::sync) warmed_users: StringSet,
+    /// What the server did not hand out in this run.
+    unread: StringMap<Failure>,
+    /// The executor's trust epoch when the run last returned.
+    left_at: u64,
+    /// Whether another operation has committed something since the query was sent.
+    pub(in crate::sync) is_overtaken: bool,
+}
+
+impl SharedReads {
+    /// The run goes on, and the executor's trust epoch is `epoch`.
+    pub(in crate::sync) const fn resume(&mut self, epoch: u64) {
+        self.is_overtaken |= epoch != self.left_at;
+    }
+
+    /// The run returns to its caller.
+    pub(in crate::sync) const fn leave(&mut self, epoch: u64) {
+        self.left_at = epoch;
+    }
+
+    /// The query for `batch`, which names an id for each, and the reads that take the
+    /// answer apart. `is_repeat` marks the query for what was overtaken in a run.
+    pub(in crate::sync) fn ask<P: StepPorts, T>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        queried: Queried,
+        batch: Vec<(String, T)>,
+        is_repeat: bool,
+    ) -> Result<Option<Query<T>>, SyncError> {
+        if batch.is_empty() {
+            return Ok(None);
+        }
+        let ids = Vec::from_iter(batch.iter().map(|(id, _)| id.as_str()));
+        let request = queried.request(deps, &ids)?;
+        let mut asked = Vec::with_capacity(batch.len());
+        for (id, owed) in batch {
+            let warmed_users = &mut self.warmed_users;
+            asked.push(Asked::start(
+                owed,
+                (queried, &id),
+                is_repeat,
+                deps,
+                warmed_users,
+            )?);
+        }
+        self.is_overtaken = false;
+        Ok(Some((request, asked)))
+    }
+
+    /// Returns the subject to record while `request` is in flight, or `Err` with
+    /// the cached failure if this run already failed to read that subject.
+    pub(in crate::sync) fn check_request(
+        &mut self,
+        request: &HttpRequest,
+    ) -> Result<String, Failure> {
+        let subject = subject_of(&request.url);
+        if let Some(failure) = self.unread.get(subject).cloned() {
+            self.warmed_users.clear();
+            return Err(failure);
+        }
+        Ok(subject.to_owned())
+    }
+
+    /// What `err` means, also for the next one that needs the same answer.
+    pub(in crate::sync) fn remember(&mut self, asking: Option<String>, err: &SyncError) -> Failure {
+        let failure = Failure::of(err);
+        // Only an HTTP/transport failure of the in-flight request applies to the
+        // next one needing that same subject; later verification errors (such
+        // as `RecipientBehind` after a 200 OK) are about this one alone.
+        if is_http_answer_failure(err)
+            && let Some(subject) = asking
+        {
+            let _ = self.unread.insert(subject, failure.clone());
+            // A signer whose keys did not arrive is not known, or the next one
+            // would look as if nobody had signed it.
+            self.warmed_users.clear();
+        }
+        failure
+    }
+}
+
 /// What a request to `url` reads. Policy pages share one subject, while a
 /// historical `member-envelopes?stateHash=...` fetch stays keyed on its own URL
 /// so a missing historical state does not block the group's current policy.
-pub(in crate::sync) fn subject_of(url: &str) -> &str {
+fn subject_of(url: &str) -> &str {
     let path = url.split_once('?').map_or(url, |(path, _)| path);
     if path.ends_with("/member-envelopes") {
         url
@@ -142,7 +274,7 @@ pub(in crate::sync) fn subject_of(url: &str) -> &str {
 
 /// Whether `err` is an HTTP or transport failure of the in-flight request
 /// itself (as opposed to a later verification error such as `RecipientBehind`).
-pub(in crate::sync) const fn is_http_answer_failure(err: &SyncError) -> bool {
+const fn is_http_answer_failure(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::Port(PortError::Network(_))
@@ -152,10 +284,10 @@ pub(in crate::sync) const fn is_http_answer_failure(err: &SyncError) -> bool {
     )
 }
 
-/// One folder of a batch query, whose initial uncited answer must be decoded
-/// against an empty [`HeldProjectionCitations`].
-pub(in crate::sync) struct AskedFolder {
-    pub(in crate::sync) owed: ContainerRestoration,
+/// One folder or document of a batch query, whose initial uncited answer must be
+/// decoded against an empty [`HeldProjectionCitations`].
+pub(in crate::sync) struct Asked<T> {
+    pub(in crate::sync) owed: T,
     /// Whether another operation overtook the first answer in this run.
     pub(in crate::sync) is_repeat: bool,
     is_decoding_answer: bool,
@@ -164,18 +296,27 @@ pub(in crate::sync) struct AskedFolder {
     pub(in crate::sync) read: FetchVerifiedProjectionStep,
 }
 
-impl AskedFolder {
-    /// Starts a read for `owed` without sending `knownCitations`, standing in
-    /// for the batch query sent for it.
-    pub(in crate::sync) fn start<P: StepPorts>(
-        owed: ContainerRestoration,
+impl<T> Asked<T> {
+    /// Starts the read of `id` for `owed` without sending `knownCitations`,
+    /// standing in for the batch query sent for it.
+    fn start<P: StepPorts>(
+        owed: T,
+        (queried, id): (Queried, &str),
         is_repeat: bool,
         deps: &mut StepRuntimeDeps<'_, P>,
         warmed_users: &mut StringSet,
     ) -> Result<Self, SyncError> {
-        deps.exec
-            .remove_verified_container_projection(&owed.container_id);
-        let mut read = FetchVerifiedProjectionStep::container(owed.container_id.clone());
+        // What was read before says nothing about the time after it.
+        let mut read = match queried {
+            Queried::Folders => {
+                deps.exec.remove_verified_container_projection(id);
+                FetchVerifiedProjectionStep::container(id.to_owned())
+            }
+            Queried::Documents => {
+                deps.exec.forget_document_head(id);
+                FetchVerifiedProjectionStep::document(id)
+            }
+        };
         let _ = step_without_citations(&mut read, deps, None, warmed_users)?;
         Ok(Self {
             owed,
@@ -202,8 +343,8 @@ impl AskedFolder {
     }
 }
 
-/// Steps `read` with an empty [`HeldProjectionCitations`] so an uncited folder
-/// query neither sends `knownCitations` nor resolves or evicts held citations
+/// Steps `read` with an empty [`HeldProjectionCitations`] so an uncited query
+/// neither sends `knownCitations` nor resolves or evicts held citations
 /// when decoding the server's answer.
 fn step_without_citations<P: StepPorts>(
     read: &mut FetchVerifiedProjectionStep,
@@ -224,7 +365,11 @@ fn step_without_citations<P: StepPorts>(
     };
     let progress = read.step(&mut isolated, incoming, warmed_users)?;
     if let SyncStepProgress::Done(ref projection) = progress {
-        cache_verified_container_projection(deps.held_citations, projection);
+        if projection.get("documentManifest").is_some() {
+            cache_verified_document_projection(deps.held_citations, projection);
+        } else {
+            cache_verified_container_projection(deps.held_citations, projection);
+        }
     }
     Ok(progress)
 }
@@ -251,8 +396,8 @@ fn part_of(answer: &Value, item: &Value) -> Map<String, Value> {
     for (field, value) in answer.as_object().into_iter().flatten() {
         let own = match (field.as_str(), value) {
             ("results", _) => Value::Array(vec![item.clone()]),
-            // The query sent no knownCitations, so another folder's omitted
-            // hashes must not reach this folder's part.
+            // The query sent no knownCitations, so the omitted hashes of another
+            // one must not reach this part.
             ("omittedBundles", Value::Array(_)) => Value::Array(Vec::new()),
             ("bundles", Value::Object(bundles)) => {
                 let mut own = Map::new();

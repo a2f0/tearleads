@@ -313,9 +313,7 @@ pub(super) fn document_projection_is_current<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
 ) -> Result<bool, SyncError> {
-    if let Some(manifest) = projection.get("documentManifest")
-        && !manifest_is_current(storage, "document", "documentId", manifest)?
-    {
+    if !document_manifest_is_current(storage, projection)? {
         return Ok(false);
     }
     for folder in linked_folder_paths(projection) {
@@ -324,6 +322,18 @@ pub(super) fn document_projection_is_current<S: StoragePort + ?Sized>(
         }
     }
     Ok(true)
+}
+
+/// [`container_projection_is_current`] for a document alone. A folder that has
+/// changed since does not say that the document has.
+pub(super) fn document_manifest_is_current<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    projection: &Value,
+) -> Result<bool, SyncError> {
+    match projection.get("documentManifest") {
+        Some(manifest) => manifest_is_current(storage, "document", "documentId", manifest),
+        None => Ok(true),
+    }
 }
 
 fn manifest_is_current<S: StoragePort + ?Sized>(

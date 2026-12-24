@@ -93,14 +93,17 @@ function isDocumentListings(body: unknown): body is DocumentListings {
   );
 }
 
-/** Lists `document` to `device` in the folder `to` instead of `from`. */
+/**
+ * Lists `document` to `device` in the folder `to` instead of `from`. Returns how
+ * often it did so.
+ */
 export function listDocumentIn(
   device: Device,
   { documentId }: SharedDocument,
   from: Folder,
   to: Folder,
-) {
-  listMatchingDocumentIn(device, (id) => id === documentId, from, to);
+): () => number {
+  return listMatchingDocumentIn(device, (id) => id === documentId, from, to);
 }
 
 /** The same for the first document that matches, so also for one not made yet. */
@@ -109,8 +112,9 @@ export function listMatchingDocumentIn(
   matches: (documentId: string) => boolean,
   from: Folder,
   to: Folder,
-) {
+): () => number {
   let listed: { id: string; updatedAt: string } | undefined;
+  let lies = 0;
   device.transport.rewriteResponses(
     ({ path }) => path === DOCUMENT_LISTINGS,
     (body) => {
@@ -126,10 +130,12 @@ export function listMatchingDocumentIn(
         if (!page || !listed || laneId !== `docs:${to.id}`) continue;
         page.items = [listed];
         page.nextWatermark = { id: "x", updatedAt: listed.updatedAt };
+        lies += 1;
       }
       return body;
     },
   );
+  return () => lies;
 }
 
 /** Keeps `device` from learning of any move until the returned call. */

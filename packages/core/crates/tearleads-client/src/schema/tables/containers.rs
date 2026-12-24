@@ -10,10 +10,11 @@ use super::super::{TableCategory, TableDefinition, TableKind};
 /// manifest omits the container. While that evidence is unavailable (the head
 /// cannot be fetched, or the requester no longer reads the document) the pair
 /// is held here instead: the row stays, the placement is hidden from container
-/// views, and the next discovery of the container retries verification. A
-/// verified head that still links the container clears `hidden`, but retains the
-/// retry because that head may lag the listing. A later head that omits it applies
-/// the removal. All hidden placements remain available through orphan recovery.
+/// views, and the sync lane `held:placements` reads the head again, up to eight
+/// times. A verified head that still links the container clears `hidden`, but
+/// retains the retry because that head may lag the listing. A later head that
+/// omits it applies the removal. All hidden placements remain available through
+/// orphan recovery.
 ///
 /// Indexes:
 /// - `(documentId, containerId)` is the primary key: one hold per placement.
@@ -21,7 +22,8 @@ use super::super::{TableCategory, TableDefinition, TableKind};
 /// Columns:
 /// - `document_id`: Server document id the tombstone names.
 /// - `container_id`: Container the tombstone would unlink the document from.
-/// - `tombstoned_at`: Server timestamp carried by the tombstone.
+/// - `tombstoned_at`: Server timestamp carried by the tombstone. Empty if there is
+///   none, and a listing names the document in a container without a link.
 /// - `attempts`: Verification attempts so far; the retry backoff grows with it.
 /// - `hidden`: False when signed evidence still links this placement.
 /// - `updated_at`: Local timestamp of the last hold or retry.

@@ -15,10 +15,13 @@ use tearleads_client::repos::attachments::{
 use tearleads_client::repos::containers::{
     ContainerRecord, get_verified_organization_root, upsert_container,
 };
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, find_document_by_server_id, upsert_document,
+};
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, save_current_principal_policy_bundle,
 };
+use tearleads_client::repos::tombstone_holds::list_tombstone_holds_of_document;
 use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::auth::register::RegisteredIdentity;
@@ -32,6 +35,7 @@ use crate::sync::attachments::{
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::folder_key_currency::FolderPublicKey;
+use crate::sync::held_placements::{note_known_holds, settle_document_by_verified_head};
 use crate::sync::hex_lower;
 
 #[path = "test_support_attachments.rs"]
@@ -330,6 +334,37 @@ pub(crate) fn seed_document_stub(
     )
     .unwrap();
 }
+
+/// The device stores what a verified head of a document says: that it is in
+/// `folders` at `epoch`, with the hash `mh-<epoch>`.
+pub(crate) fn read_document_head(
+    db: &mut impl StoragePort,
+    app_kind: &str,
+    document_id: &str,
+    epoch: i64,
+    folders: &[&str],
+) {
+    let row = find_document_by_server_id(db, app_kind, document_id).unwrap();
+    let mut head = json!({
+        "documentId": document_id,
+        "contentKeyBundle": { "contentKeyEpoch": 1 },
+        "documentManifest": {
+            "manifestHash": format!("mh-{epoch}"),
+            "state": {
+                "organizationId": "org-1",
+                "documentId": document_id,
+                "epoch": epoch,
+                "linkedContainerIds": folders,
+            },
+        },
+    });
+    let (local_id, now) = (row.unwrap().local_id, "2026-06-01T00:00:00.000Z");
+    let known = list_tombstone_holds_of_document(db, document_id).unwrap();
+    note_known_holds(&mut head, &known);
+    let id = document_id;
+    let _ = settle_document_by_verified_head(db, app_kind, &local_id, id, &head, now).unwrap();
+}
+
 /// Registration has just signed the root, so this device trusts it at once.
 pub(crate) fn assert_own_root<S: StoragePort + ?Sized>(
     db: &mut S,

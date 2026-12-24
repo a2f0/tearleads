@@ -14,11 +14,12 @@ use super::super::document_link_set::{
 };
 use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_doc_adopt_move::has_replayable_placement_intent;
-use super::super::executor_doc_purge::sync_document_links;
+use super::super::executor_doc_purge::show_where_head_names;
 use super::super::http::SyncHttpClient;
 use super::super::projections_citations::HeldProjectionCitations;
 use super::super::purge_placement::PlacementLinks;
 use super::super::purge_run::{PurgeRun, ShownDocument};
+use crate::editing::DOCUMENTS_APP_KIND;
 
 /// The folder that `head` allows a document to be taken out of next, if any.
 /// Its last folder is left for a purge. None is taken if this device showed the
@@ -138,6 +139,13 @@ pub(super) fn show_where_still_linked<S: StoragePort + ?Sized>(
         repoint_unlinked_doc_primary(storage, local_id, &left, next, now_iso)?;
     }
     // Another device can have taken it out of the next folder as well.
-    sync_document_links(storage, local_id, document_id, head, now_iso)?;
+    show_where_head_names(
+        storage,
+        DOCUMENTS_APP_KIND,
+        local_id,
+        document_id,
+        head,
+        now_iso,
+    )?;
     Ok(())
 }

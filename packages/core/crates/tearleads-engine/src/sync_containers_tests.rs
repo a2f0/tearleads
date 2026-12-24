@@ -1,13 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::container_restorations::list_owed_container_restorations;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, get_container_tombstone,
     record_container_tombstone, upsert_container,
 };
-use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::repos::documents::{
+    find_document_by_server_id, get_document, list_document_container_links, upsert_document,
+};
+use tearleads_client::repos::tombstone_holds::list_shown_document_container_links;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, list_owed_document_lane_containers,
 };
@@ -18,7 +20,10 @@ use crate::sync::containers::{
     crawl_container_parent_lane, query_container_parent_lanes,
 };
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{
+    FixedClock, TempTestDir, TestRng, open_chacha_db, read_document_head, seed_container,
+    seed_document_stub,
+};
 
 fn make_container_summary(
     id: &str,
@@ -37,22 +42,6 @@ fn make_container_summary(
         "createdAt": "2026-04-01T00:00:00Z",
         "updatedAt": "2026-04-01T00:00:01Z",
     })
-}
-
-fn list_doc_links(db: &mut impl StoragePort, document_id: &str) -> Vec<String> {
-    let res = db
-        .exec(&SqlQuery {
-            sql: r#"SELECT container_id FROM "document_container_projection" WHERE document_id = ?1 ORDER BY container_id ASC"#.to_owned(),
-            bindings: vec![SqlValue::Text(document_id.to_owned())],
-        })
-        .unwrap();
-    res.rows
-        .iter()
-        .map(|r| match r.columns.get("container_id").unwrap() {
-            SqlValue::Text(s) => s.clone(),
-            other => panic!("unexpected value {other:?}"),
-        })
-        .collect()
 }
 
 #[test]
@@ -184,24 +173,16 @@ fn document_lane_discovers_unlinks_and_settles_owed_revalidation() {
             "page": {
                 "items": [
                     {
-                        "id": "doc-1",
-                        "currentAccessEpoch": 2,
-                        "currentAccessStateHash": "b".repeat(64),
-                        "effectiveAccessLevel": "write",
-                        "linkedContainerIds": ["ctr-live"],
-                        "updateCount": 1,
-                        "createdAt": "2026-04-01T00:00:00Z",
-                        "updatedAt": "2026-04-01T00:00:02Z",
+                        "id": "doc-1", "currentAccessEpoch": 2,
+                        "currentAccessStateHash": "b".repeat(64), "effectiveAccessLevel": "write",
+                        "linkedContainerIds": ["ctr-live"], "updateCount": 1,
+                        "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:02Z",
                     },
                     {
-                        "id": "doc-2",
-                        "currentAccessEpoch": 1,
-                        "currentAccessStateHash": "c".repeat(64),
-                        "effectiveAccessLevel": "read",
-                        "linkedContainerIds": ["ctr-live"],
-                        "updateCount": 1,
-                        "createdAt": "2026-04-01T00:00:00Z",
-                        "updatedAt": "2026-04-01T00:00:03Z",
+                        "id": "doc-2", "currentAccessEpoch": 1,
+                        "currentAccessStateHash": "c".repeat(64), "effectiveAccessLevel": "read",
+                        "linkedContainerIds": ["ctr-live"], "updateCount": 1,
+                        "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:03Z",
                     },
                 ],
                 "tombstones": [],
@@ -236,6 +217,12 @@ fn document_lane_discovers_unlinks_and_settles_owed_revalidation() {
     let _ =
         crawl_container_parent_lane(&mut db, &mut client, None, "rev-1", "2026-04-01T00:00:01Z")
             .unwrap();
+    // The device has read `doc-2` in both folders.
+    seed_document_stub(&mut db, "notes", "local-2", "doc-2");
+    let mut read = get_document(&mut db, "notes", "local-2").unwrap().unwrap();
+    "v1".clone_into(&mut read.snapshot_end_version);
+    let _ = upsert_document(&mut db, &read).unwrap();
+    read_document_head(&mut db, "notes", "doc-2", 1, &["ctr-live", "ctr-next"]);
     let doc_out = crawl_container_document_lane(
         &mut db,
         &mut TestRng(7),
@@ -248,7 +235,7 @@ fn document_lane_discovers_unlinks_and_settles_owed_revalidation() {
     .unwrap();
     assert_eq!(doc_out.pages_fetched, 2);
     assert_eq!(doc_out.discovered_document_ids, vec!["doc-1", "doc-2"]);
-    assert_eq!(doc_out.unlinked_document_ids, vec!["doc-2"]);
+    assert_eq!(doc_out.unplaced_document_ids, vec!["doc-2"]);
     assert!(doc_out.revalidation_settled);
     assert_eq!(
         list_owed_document_lane_containers(&mut db).unwrap(),
@@ -258,12 +245,18 @@ fn document_lane_discovers_unlinks_and_settles_owed_revalidation() {
     let doc1 = find_document_by_server_id(&mut db, "notes", "doc-1")
         .unwrap()
         .unwrap();
-    assert_eq!(list_doc_links(&mut db, "doc-1"), vec!["ctr-live"]);
+    let links = ["doc-1", "doc-2"].map(|id| list_document_container_links(&mut db, id).unwrap());
+    // The tombstone hides the note, and only a head takes the link away.
+    assert_eq!(links, [vec!["ctr-live"], vec!["ctr-live", "ctr-next"]]);
     assert_eq!(doc1.document_id.as_deref(), Some("doc-1"));
     let doc2 = find_document_by_server_id(&mut db, "notes", "doc-2")
         .unwrap()
         .unwrap();
-    assert_eq!(list_doc_links(&mut db, "doc-2"), Vec::<String>::new());
+    let shown = list_shown_document_container_links(&mut db, "doc-2").unwrap();
+    assert_eq!(shown, ["ctr-next"]);
+    read_document_head(&mut db, "notes", "doc-2", 2, &["ctr-next"]);
+    let links = list_document_container_links(&mut db, "doc-2").unwrap();
+    assert_eq!(links, ["ctr-next"]);
     assert_eq!(doc2.document_id.as_deref(), Some("doc-2"));
 }
 
@@ -473,7 +466,8 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
         Err(SyncError::Protocol(_))
     ));
 
-    for ts in ["2026-04-01T00:00:03Z", "2026-04-01T00:00:04Z"] {
+    seed_container(&mut db, "ctr-1", "org-1", None, true);
+    for is_read in [true, false] {
         let _ = crawl_container_document_lane(
             &mut db,
             &mut TestRng(7),
@@ -481,17 +475,17 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
             "ctr-1",
             "notes",
             None,
-            ts,
+            "2026-04-01T00:00:03Z",
         )
         .unwrap();
+        if is_read {
+            read_document_head(&mut db, "notes", "doc-ep", 5, &["ctr-1"]);
+        }
     }
     let doc = find_document_by_server_id(&mut db, "notes", "doc-ep")
         .unwrap()
         .unwrap();
     assert_eq!(doc.access_epoch, 5);
-    assert_eq!(
-        doc.access_state_hash.as_deref(),
-        Some("5".repeat(64).as_str())
-    );
+    assert_eq!(doc.access_state_hash.as_deref(), Some("mh-5"));
     assert_eq!(doc.effective_access_level, "admin");
 }

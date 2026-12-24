@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::{DocumentCalendarItem, query_calendar_items_overlapping};
 use tearleads_client::repos::containers::ContainerRecord;
+use tearleads_client::repos::tombstone_holds::shown_links_sql;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::can_write_effective_access_level;
 
@@ -148,20 +149,22 @@ fn load_calendar_sources_inner<S: StoragePort + ?Sized>(
 ) -> Result<Vec<CalendarSourceRow>, (&'static str, String)> {
     let res = storage
         .exec(&SqlQuery {
-            sql: r#"SELECT
+            sql: format!(
+                r#"SELECT
                       ci.local_id, ci.calendar_color, ci.calendar_description, ci.calendar_time_zone,
                       p.document_id, p.container_id, p.organization_id, p.document_kind,
                       p.title, p.updated_at,
                       COALESCE(d.effective_access_level, 'admin') AS effective_access_level,
-                      (SELECT COUNT(*) FROM "document_container_projection" l
+                      (SELECT COUNT(*) FROM {} l
                        WHERE l.document_id = p.local_id
                           OR (p.document_id IS NOT NULL AND l.document_id = p.document_id)) AS link_count
                     FROM "document_calendar_index" ci
                     INNER JOIN "document_projection" p ON p.local_id = ci.local_id
                     LEFT JOIN "documents" d ON d.app_kind = 'documents' AND d.local_id = ci.local_id
                     WHERE ci.is_calendar_source = 1
-                    ORDER BY lower(p.title) ASC, ci.local_id ASC"#
-                .to_owned(),
+                    ORDER BY lower(p.title) ASC, ci.local_id ASC"#,
+                shown_links_sql()
+            ),
             bindings: Vec::new(),
         })
         .map_err(crate::cmd_errors::repo_err)?;

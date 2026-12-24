@@ -100,6 +100,8 @@ const ORGANIZATION_READ_MODEL_CONTAINER_GRANTS: TableDefinition = TableDefinitio
 /// - `leave_request`: A pending leave request, as JSON, exactly as the server sent it. It is
 ///   shown only while `organization_leave_request_checks` holds a current check for it.
 /// - `two_factor_required`: An administrator requires this member to sign in with two-factor.
+/// - `user_key_epoch`: Epoch of the member's newest key as the server says it. A reason to read
+///   and verify their devices, never a key; null if the server or an older app left it out.
 const ORGANIZATION_READ_MODEL_DIRECTORY_USERS: TableDefinition = TableDefinition {
     name: "organization_read_model_directory_users",
     kind: TableKind::Table,
@@ -119,6 +121,7 @@ const ORGANIZATION_READ_MODEL_DIRECTORY_USERS: TableDefinition = TableDefinition
   "disabled_at" TEXT,
   "disabled_by_user_id" TEXT,
   "leave_request" TEXT,
+  "user_key_epoch" INTEGER,
   "two_factor_required" INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY ("organization_id", "user_id")
 )"#,

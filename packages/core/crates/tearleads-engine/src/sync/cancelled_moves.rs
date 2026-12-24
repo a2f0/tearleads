@@ -18,7 +18,7 @@ use tearleads_client::repos::run_in_savepoint;
 use super::SyncError;
 use super::document_link_set_helpers::settle_or_propagate_placement_error;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_doc_purge::sync_document_links;
+use super::executor_doc_purge::show_where_head_names;
 use super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
@@ -106,7 +106,14 @@ where
                 row.access_state_hash.clone_from(&doc_mh);
                 now_iso.clone_into(&mut row.updated_at);
                 let _ = upsert_document(tx, &row)?;
-                sync_document_links(tx, &row.local_id, document_id, &projection, now_iso)?;
+                show_where_head_names(
+                    tx,
+                    app_kind,
+                    &row.local_id,
+                    document_id,
+                    &projection,
+                    now_iso,
+                )?;
                 let _ = recompute_documents_effective_access_for_server_ids(tx, &[document_id])?;
             }
             Ok(deleted)

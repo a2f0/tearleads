@@ -19,7 +19,7 @@ use crate::sync_root_membership_tests::{
     paired_resp, save_root_wm, seed_ctr, seed_doc,
 };
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::TestRng;
+use crate::test_support::{TestRng, read_document_head};
 
 #[test]
 fn parse_iso8601_validates_calendar_leap_days_signs_and_fractions() {
@@ -83,6 +83,9 @@ fn document_lane_unlink_tombstone_recomputes_multi_linked_access() {
         T2,
     )
     .unwrap();
+    // The page is unsigned, so the right stays until the head leaves the folder out.
+    assert_doc_lvl(&mut db, "documents", "loc-shared", "write");
+    read_document_head(&mut db, "documents", "srv-shared", 2, &["c-read"]);
     assert_doc_lvl(&mut db, "documents", "loc-shared", "read");
 }
 

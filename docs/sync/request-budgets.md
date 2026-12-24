@@ -232,11 +232,10 @@ acknowledgement is owed. If the attempt ends without an acknowledgement, the
 first crawl lists, and so it does if the acknowledgement is lost before its
 own crawl lists: that crawl cannot run again until a new acknowledgement. It
 waits without holding the store's hydration slot, so a refresh or a write's
-follow-up crawl made meanwhile lists at once. Before, a reconnect listed the
-tree twice. A crawl costs one request for every 32
-lanes; a lane with more children than its share of the 500-row page, 15 in a
-full batch, continues in a later request, beside the lanes of the children it
-was served
+follow-up crawl made meanwhile lists at once. A crawl costs one request for
+every 32 lanes; a lane with more children than its share of the 500-row page, 15
+in a full batch, continues in a later request, beside the lanes of the children
+it was served
 ([`sync_containers_tests.rs`](../../packages/core/crates/tearleads-engine/src/sync_containers_tests.rs)).
 
 Before listings covered documents, every opened document probed once per
@@ -245,15 +244,14 @@ one sync and one document writer-projection read for each extra note. The
 TypeScript runtime then listed every document's head once at each launch, and a
 restart cost up to 8 requests. The Rust engine has no such probe.
 
-The historical document reload probe (retired with the legacy TypeScript SDK
-runtime under `#3840`; historical results remain in
+The document reload probe (retired with the legacy TypeScript SDK
+runtime under `#3840`; its results remain in
 [`packages/performance/results/`](../../packages/performance/results/README.md))
 repeated the restart up to a thousand notes to show which terms grew with an
 account's folders or notes.
 
 Each canary also rejects data mutations and non-200 responses, checks for
 delayed follow-up traffic before other UI actions, and tears down the pane.
-These are baselines, not claimed optimizations or outage/retry limits.
 
 ## Checks for stale keys
 
@@ -289,6 +287,11 @@ request](../principals/organization-memberships.md#asking-to-leave) costs nothin
 more. An open one costs its check, once per Members head: the reads of the
 verified Members history, the member's identity if this device has not pinned it,
 and one `GET /auth/device-states/:userId` if a device signed the request.
+
+## Notes that leave a folder
+
+[One head query](request-budgets/notes-that-leave-a-folder.md) serves up to 32
+notes.
 
 ## Design decisions
 

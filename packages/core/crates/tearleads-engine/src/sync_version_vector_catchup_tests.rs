@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::documents::{get_document, upsert_document};
+use tearleads_client::repos::documents::{
+    get_document, replace_document_container_links, upsert_document,
+};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
@@ -82,6 +84,11 @@ fn seed_caught_up_record<S: StoragePort>(
 ) {
     seed_document_stub(db, kind, local_id, document_id);
     set_frontier(db, kind, local_id, through_vv);
+    // The head that the listings name, and its folder.
+    let mut row = get_document(db, kind, local_id).unwrap().unwrap();
+    row.access_state_hash = Some("a".repeat(64));
+    let _ = upsert_document(db, &row).unwrap();
+    replace_document_container_links(db, document_id, &["ctr-1"], NOW_ISO).unwrap();
     let _ = record_document_sync_verdicts(
         db,
         &DocumentSyncVerdictInput {

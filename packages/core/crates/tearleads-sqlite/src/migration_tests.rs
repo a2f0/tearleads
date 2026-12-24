@@ -202,6 +202,7 @@ fn assert_migrated_columns_and_backfills(conn: &mut NativeSqliteConnection) {
     assert!(!dir_cols.contains(&"signing_public_key".to_owned()));
     assert!(!dir_cols.contains(&"encapsulation_public_key".to_owned()));
     assert!(dir_cols.contains(&"two_factor_required".to_owned()));
+    assert!(dir_cols.contains(&"user_key_epoch".to_owned()));
 
     let doc_cols = table_columns(conn, "documents");
     assert!(!doc_cols.contains(&"sync_failure_status".to_owned()));
@@ -332,7 +333,7 @@ fn assert_migrated_watermarks_windows_and_projections(conn: &mut NativeSqliteCon
 }
 
 #[test]
-fn legacy_database_migrates_through_every_step_v2_to_v28() {
+fn legacy_database_migrates_through_every_step_v2_to_v29() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     seed_legacy_directory_documents_and_watermarks(&mut conn);
     seed_legacy_revalidations_intents_containers_and_calendar(&mut conn);
@@ -381,11 +382,11 @@ fn legacy_database_migrates_through_every_step_v2_to_v28() {
         .unwrap();
     assert_eq!(
         ledger_count.rows[0].columns.get("n"),
-        Some(&SqlValue::Integer(28))
+        Some(&SqlValue::Integer(29))
     );
     assert_eq!(
         migrate_local_schema(&mut conn, 1_765_000_001_000).unwrap(),
-        LocalSchemaState::Current { version: 28 }
+        LocalSchemaState::Current { version: 29 }
     );
 }
 
@@ -489,6 +490,6 @@ fn step_28_adds_create_target_container_ids_and_round_trips_targets() {
     ensure_all_client_tables(&mut fresh, 3000).unwrap();
     assert_eq!(
         migrate_local_schema(&mut fresh, 4000).unwrap(),
-        LocalSchemaState::Current { version: 28 }
+        LocalSchemaState::Current { version: 29 }
     );
 }
