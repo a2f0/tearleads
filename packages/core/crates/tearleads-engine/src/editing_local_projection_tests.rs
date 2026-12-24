@@ -27,7 +27,7 @@ use crate::editing::{
     set_container_primary_document,
 };
 use crate::sync::RecordWriter;
-use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{TempTestDir, TestRng, note_projection, open_chacha_db};
 
 const WRITER: RecordWriter = RecordWriter {
     peer_id: 601,
@@ -285,16 +285,7 @@ fn add_note_of_lost_folder(
             updated_at: at.to_owned(),
         },
     )?;
-    let note = DocumentProjectionRecord {
-        local_id: "doc-note".to_owned(),
-        document_id: Some("srv-note".to_owned()),
-        container_id: Some("c-dormant".to_owned()),
-        organization_id: Some("org-1".to_owned()),
-        document_kind: "note".to_owned(),
-        icon: None,
-        title: "Note".to_owned(),
-        updated_at: at.to_owned(),
-    };
+    let note = note_projection("doc-note", "srv-note", "c-dormant", at);
     upsert_document_projection(conn, &note, "", None)?;
     Ok(())
 }

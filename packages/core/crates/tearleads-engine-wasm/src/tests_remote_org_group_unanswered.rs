@@ -271,19 +271,27 @@ fn a_change_that_cannot_go_on_stays_saved_unless_it_was_refused() {
 }
 
 /// Someone may have undone the change since. The late answer says that it was made, and
-/// not that it still stands.
+/// not that it still stands. Bob stays in Members, whose policy would refuse the answer
+/// before the two that are older.
 #[test]
 fn a_late_answer_does_not_put_an_older_state_back() {
-    let (mut groups, _) = after(1);
-    let (id, _, body) = ask_for(&mut groups, "addUserToGroup", &add_bob());
+    let (mut groups, _) = after(2);
+    let bob = json!({ "userId": BOB_ID });
+    let (id, _, body) = ask_for(&mut groups, "removeUserFromGroup", &bob);
+    assert!(body["memberPolicy"].is_null());
     let unanswered = saved_rows(&groups).remove(0);
     let answer = receipts(&body);
     let _ = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
-    let added = compute_authored_policy_head(&body["organizationPolicy"]);
-    groups.directory_hash = added.unwrap().state_hash;
-    let _ = groups.commit("removeUserFromGroup", &json!({ "userId": BOB_ID }));
+    let removed = compute_authored_policy_head(&body["organizationPolicy"]);
+    groups.directory_hash = removed.unwrap().state_hash;
+    let _ = groups.commit("addUserToGroup", &add_bob());
 
-    // As on an install that knows both changes, but never got the first answer.
+    // As on an install that never got the first answer, and has read the newest state from
+    // the server. So it has no copy of the older one to compare a late answer with.
+    run_sql(
+        &groups.host,
+        r#"DELETE FROM "principal_policy_bundles" WHERE is_current = 0;"#,
+    );
     let mut storage = HostStoragePort::new(&groups.host);
     claim_principal_mutation_journal(&mut storage, &unanswered).unwrap();
     let held = |groups: &Groups| {

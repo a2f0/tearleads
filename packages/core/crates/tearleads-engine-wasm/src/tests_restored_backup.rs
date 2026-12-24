@@ -101,8 +101,8 @@ impl BackupFile {
     pub(crate) fn restore_onto(&self, host: &NativeCallbackHost) {
         let now_ms = host.now_ms();
         let storage = &mut HostStoragePort::new(host);
-        let restored =
-            restore_backup_database(storage, &self.tables, &self.indexes, "peer", now_ms, NOW);
+        let (tables, indexes) = (&self.tables, &self.indexes);
+        let restored = restore_backup_database(storage, tables, indexes, &[], "peer", now_ms, NOW);
         let _ = restored.unwrap();
     }
 }

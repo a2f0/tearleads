@@ -1,5 +1,6 @@
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import { PendingPolicyMutation } from "../groups/PendingPolicyMutation";
+import { UnmadeGroupChanges } from "../groups/UnmadeGroupChanges";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerModel } from "../model/useOrgManagerModel";
 import { OrganizationTwoFactorNotice } from "./OrganizationTwoFactorNotice";
@@ -22,6 +23,9 @@ export function OrgManagerFeedback({ model }: { model: OrgManagerModel }) {
         <MiniAppStatus className="org-manager-error" tone="error">
           {model.error}
         </MiniAppStatus>
+      )}
+      {model.organizationId && (
+        <UnmadeGroupChanges organizationId={model.organizationId} />
       )}
       {model.organizationId && model.canLoadAuthenticatedOrgData && (
         <PendingPolicyMutation

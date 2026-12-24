@@ -91,14 +91,13 @@ recover the original identity first if you also need its signing keys and access
 to synced data.
 
 Only restore backups that you made yourself, and give them a password. A backup
-also holds work that was waiting when it was made: folders and notes to be
-created or moved, and links. After the next sign-in, the app signs that work
-with your keys and sends it, and does not ask you before. So a changed file could
-give the people of a shared folder more to read. The question **Send to new
-folder location?** is no check of the file. It comes only if a folder turns out
-to be in another place, where somebody new could read the work. A password proves
-only that the writer of the file knew it. A file without one can be changed by
-anybody who gets hold of it.
+also holds work that was waiting when it was made: new folders and notes, edits
+and attachments. After the next sign-in, the app signs that work with your keys
+and sends it, and does not ask you before. So a changed file could make you the
+author of what somebody else wrote. The waiting work does not move or share what
+you had before: see [what waits in the file](#what-waits-in-the-file). A password
+proves only that the writer of the file knew it. A file without one can be changed
+by anybody who gets hold of it.
 
 1. Open **Backup / Restore**, select **Restore**, then **Choose Backup File**.
 2. For an encrypted file, enter its backup password and select **Restore
@@ -143,17 +142,47 @@ it:
 - **A group change or a new organization that the server has not answered:** the
   device keeps its own and sends it again. One in a file could be months old, and
   is never sent.
+- **Moves and links that waited to be synced:** see [below](#what-waits-in-the-file).
 - **The directory of an organization:** its people, groups and grants are read
   again when they are next needed.
 - **How far the folders were read:** the server lists all of them again at the
   first sync. Until then a folder or note is shown where the file has it, and then
   where the server has it.
+- **How a table is defined:** a definition can carry rules that keep a row from
+  being changed. The rows go into the tables and indexes that this version of the
+  app defines, after they are migrated. A table that it does not know is left out.
 
 A folder's name is content, like the text of a note. Both come from the file, and
 stay as they are there until somebody changes them. The
-[waiting work](#restore-a-backup) comes from the file as well. The tables that
-a restore ignores are listed in
-[`device_tables.rs`](../packages/core/crates/tearleads-engine/src/backup/device_tables.rs).
+[waiting work](#what-waits-in-the-file) that is kept comes from the file as well.
+The tables that a restore ignores are listed in
+[`device_tables.rs`](../packages/core/crates/tearleads-engine/src/backup/device_tables.rs),
+and the definitions are replaced in
+[`own_definitions.rs`](../packages/core/crates/tearleads-engine/src/backup/own_definitions.rs).
+
+### What waits in the file
+
+The device signs what it sends, and anybody can have written the file. So a
+restore drops waiting work that gives the people of a folder what the server or
+this device already has. It keeps what brings something new, as all of that comes
+from the file.
+
+| Waiting work | After a restore |
+| --- | --- |
+| A folder or note that was moved, or linked to another folder | Dropped. It is shown where it was before, and the app says how many moves and links it left out. The first sync then shows where the server has it |
+| A new folder or note | Kept and sent. If the server already has one with that ID, it stays where the server has it |
+| An edit of a note | Kept and sent. If the file shows the note in another place than the one where the edit was made, the edit waits until the user confirms the place |
+| An attachment | Kept and sent if its content is in the file, or if this device already had it waiting in the same note. The upload starts anew, with a new key |
+| The removal of an attachment | Kept and sent. It names no file of this device any more, unless the same note had it here too |
+
+A file can use the local ID of one note for another. So "the same note" is the one
+with the same ID on the server. For a note that the server does not have yet, it
+is the one in the same folders.
+
+The rules are in
+[`waiting_moves.rs`](../packages/core/crates/tearleads-engine/src/backup/waiting_moves.rs)
+and
+[`waiting_work.rs`](../packages/core/crates/tearleads-engine/src/backup/waiting_work.rs).
 
 ### Interaction with billing-purge recovery
 
@@ -194,10 +223,11 @@ and a restore empties it, because the history of a restored note can need such a
 file. Before committing the restore, the SDK reconciles restored remote-backed
 documents against retained `document_purge_checkpoints` (detaching
 already-purged documents read-only into Recovery as `remotely_purged`) and marks
-remaining remote-backed documents with `restored_from_backup = 1` so a first
+the remaining documents with `restored_from_backup = 1` so a first
 online sync preserves copies of documents purged since the backup was taken
-instead of silently wiping them, clearing the flag as soon as a living document
-syncs cleanly. The same transaction gives every restored record a new [peer id
+instead of silently wiping them. A new note loses the flag when the server has
+created it or knows it already. The others keep it until they are purged. The
+same transaction gives every restored record a new [peer id
 salt](sync/peer-ownership.md), because the device may have sent edits since the
 backup that the restored history does not know. If that transaction fails,
 SQLite rolls it back and the SDK attempts to undo each attachment write. Only
