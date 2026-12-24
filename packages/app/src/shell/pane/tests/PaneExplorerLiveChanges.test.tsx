@@ -19,16 +19,18 @@ import {
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import { useSystemBootstrap } from "../../../providers/system-bootstrap/SystemBootstrapProvider";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 function EngineProbe({
   capture,
 }: {
-  readonly capture: (client: EngineClient | null) => void;
+  readonly capture: (client: EngineClient | null, started: boolean) => void;
 }) {
   const client = useIdentityEngineClient();
-  useEffect(() => capture(client), [capture, client]);
+  const started = useSystemBootstrap().status === "ready";
+  useEffect(() => capture(client, started), [capture, client, started]);
   return null;
 }
 
@@ -42,16 +44,23 @@ test(
   "an open Explorer shows changes the engine makes beneath it",
   async () => {
     let engine: EngineClient | null = null;
+    let appStarted = false;
     const view = renderPane({
       children: (
         <EngineProbe
-          capture={(client) => {
+          capture={(client, started) => {
             engine = client;
+            appStarted = started;
           }}
         />
       ),
     });
     await generateIdentityAndWaitForDb(view);
+    // Startup writes the user's own contact, with commands of its own. An
+    // Explorer that opens before it begins does not wait for it.
+    await waitFor(() => expect(appStarted).toBe(true), {
+      timeout: PANE_ASYNC_TEST_TIMEOUT_MS,
+    });
     const explorer = await openExplorer(view);
     await createExplorerChildContainer(view, explorer, "Canary A");
     const client = engine as EngineClient | null;
