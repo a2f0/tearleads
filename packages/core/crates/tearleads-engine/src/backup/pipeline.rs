@@ -15,7 +15,7 @@ use super::codec::{
     encode_backup_to_sink_with_blobs,
 };
 use super::database::{
-    preflight_security_anchors, read_backup_database, restore_backup_database,
+    RestoredDatabase, preflight_security_anchors, read_backup_database, restore_backup_database,
     validate_backup_schema,
 };
 use super::decoder::decode_backup_archive_from_source;
@@ -361,7 +361,9 @@ where
     rng.fill_bytes(&mut salt_bytes)?;
     let peer_salt = hex_lower(&salt_bytes);
     let mut undo = Vec::with_capacity(decoded.blobs.len());
-    let restore_outcome: Result<usize, EngineBackupError> = (|| {
+    let blobs = decoded.blobs.iter();
+    let restored_files: Vec<&str> = blobs.map(|blob| blob.storage_key.as_str()).collect();
+    let restore_outcome: Result<RestoredDatabase, EngineBackupError> = (|| {
         for (idx, blob) in decoded.blobs.iter().enumerate() {
             if let Some(existing_source) = blob_store.open_byte_source(&blob.storage_key)? {
                 let staged_key = allocate_undo_storage_key(
@@ -392,6 +394,7 @@ where
             storage,
             &decoded.tables,
             &decoded.indexes,
+            &restored_files,
             &peer_salt,
             now_ms,
             options.now_iso,
@@ -399,12 +402,13 @@ where
     })();
 
     match restore_outcome {
-        Ok(rebuilt_fts_tables) => {
+        Ok(database) => {
             cleanup_staged_undo_blobs(blob_store, &undo);
             Ok(RestoreLocalBackupResult {
                 manifest: decoded.manifest,
                 restored_blob_count: decoded.blobs.len(),
-                rebuilt_fts_tables,
+                rebuilt_fts_tables: database.rebuilt_fts_tables,
+                dropped_move_count: database.dropped_move_count,
             })
         }
         Err(err) => {

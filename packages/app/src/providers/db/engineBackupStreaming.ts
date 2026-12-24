@@ -248,6 +248,12 @@ export async function hidesRestoredFolders(
   );
 }
 
+export interface EngineStreamingRestoreResult {
+  /** Moves and links that waited in the backup to be synced, and were left out. */
+  readonly droppedMoveCount: number;
+  readonly summary: BackupSummary;
+}
+
 /**
  * Restores a `.tbu` v19 local backup through `EngineClient`'s stateful chunked
  * streaming commands (`beginBackupRestore` -> `appendBackupRestoreChunk` loop
@@ -256,7 +262,7 @@ export async function hidesRestoredFolders(
 export async function restoreLocalBackupViaEngineClient(
   client: EngineClient,
   input: EngineStreamingRestoreInput,
-): Promise<BackupSummary> {
+): Promise<EngineStreamingRestoreResult> {
   const { source } = input;
   if (source.byteLength <= 0) {
     throw new Error("Backup archive is empty.");
@@ -308,12 +314,17 @@ export async function restoreLocalBackupViaEngineClient(
 
     // `EngineWasmBackupRestoreResult` reports restored row/table/blob counts
     // without restored byte totals or missing-blob counts.
+    const { droppedMoveCount, restoredBlobCount, rowCount, tableCount } =
+      finishPayload.result;
     return {
-      blobBytes: 0,
-      blobCount: finishPayload.result.restoredBlobCount,
-      missingBlobCount: 0,
-      rowCount: finishPayload.result.rowCount,
-      tableCount: finishPayload.result.tableCount,
+      droppedMoveCount,
+      summary: {
+        blobBytes: 0,
+        blobCount: restoredBlobCount,
+        missingBlobCount: 0,
+        rowCount,
+        tableCount,
+      },
     };
   } catch (error: unknown) {
     if (sessionId !== null && !completed) {

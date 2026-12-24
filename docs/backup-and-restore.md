@@ -91,14 +91,13 @@ recover the original identity first if you also need its signing keys and access
 to synced data.
 
 Only restore backups that you made yourself, and give them a password. A backup
-also holds work that was waiting when it was made: folders and notes to be
-created or moved, and links. After the next sign-in, the app signs that work
-with your keys and sends it, and does not ask you before. So a changed file could
-give the people of a shared folder more to read. The question **Send to new
-folder location?** is no check of the file. It comes only if a folder turns out
-to be in another place, where somebody new could read the work. A password proves
-only that the writer of the file knew it. A file without one can be changed by
-anybody who gets hold of it.
+also holds work that was waiting when it was made: new folders and notes, edits
+and attachments. After the next sign-in, the app signs that work with your keys
+and sends it, and does not ask you before. So a changed file could make you the
+author of what somebody else wrote. The waiting work does not move or share what
+you had before: see [what waits in the file](#what-waits-in-the-file). A password
+proves only that the writer of the file knew it. A file without one can be changed
+by anybody who gets hold of it.
 
 1. Open **Backup / Restore**, select **Restore**, then **Choose Backup File**.
 2. For an encrypted file, enter its backup password and select **Restore
@@ -143,6 +142,7 @@ it:
 - **A group change or a new organization that the server has not answered:** the
   device keeps its own and sends it again. One in a file could be months old, and
   is never sent.
+- **Moves and links that waited to be synced:** see [below](#what-waits-in-the-file).
 - **The directory of an organization:** its people, groups and grants are read
   again when they are next needed.
 - **How far the folders were read:** the server lists all of them again at the
@@ -151,9 +151,28 @@ it:
 
 A folder's name is content, like the text of a note. Both come from the file, and
 stay as they are there until somebody changes them. The
-[waiting work](#restore-a-backup) comes from the file as well. The tables that
-a restore ignores are listed in
+[waiting work](#what-waits-in-the-file) that is kept comes from the file as well.
+The tables that a restore ignores are listed in
 [`device_tables.rs`](../packages/core/crates/tearleads-engine/src/backup/device_tables.rs).
+
+### What waits in the file
+
+The device signs what it sends, and anybody can have written the file. So a
+restore drops waiting work that gives the people of a folder what the server or
+this device already has. It keeps what brings something new, as all of that comes
+from the file.
+
+| Waiting work | After a restore |
+| --- | --- |
+| A folder or note that was moved, or linked to another folder | Dropped. It is shown where it was before, and the app says how many moves and links it left out. The first sync then shows where the server has it |
+| A new folder or note | Kept and sent. If the server already has one with that ID, it stays where the server has it |
+| An edit of a note | Kept and sent. If the file shows the note in another place than the one where the edit was made, the edit waits until the user confirms the place |
+| An attachment | Kept and sent if its content is in the file, or if this device already had it waiting in the same note |
+
+The rules are in
+[`waiting_moves.rs`](../packages/core/crates/tearleads-engine/src/backup/waiting_moves.rs)
+and
+[`waiting_work.rs`](../packages/core/crates/tearleads-engine/src/backup/waiting_work.rs).
 
 ### Interaction with billing-purge recovery
 

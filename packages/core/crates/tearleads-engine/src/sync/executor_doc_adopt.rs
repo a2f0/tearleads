@@ -203,13 +203,12 @@ where
         if live.document_id.is_some() {
             return Ok(());
         }
-        let local_move_target = resolve_local_move_target(
-            tx,
-            local_id,
-            container_id,
-            &birth_linked_ids,
-            matched_prior,
-        )?;
+        // A backup can call any note new, so a create out of one moves nothing.
+        let local_move_target = if live.restored_from_backup {
+            None
+        } else {
+            resolve_local_move_target(tx, local_id, container_id, &birth_linked_ids, matched_prior)?
+        };
         live.document_id = Some(document_id.to_owned());
         live.access_epoch = access_epoch;
         live.access_state_hash.clone_from(&access_hash);

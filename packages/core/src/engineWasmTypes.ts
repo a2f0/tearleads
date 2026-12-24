@@ -295,5 +295,7 @@ export interface EngineWasmBackupRestoreResult {
   readonly rowCount: number;
   readonly restoredBlobCount: number;
   readonly rebuiltFtsTables: number;
+  /** Moves and links that waited in the file to be sent, and were left out. */
+  readonly droppedMoveCount: number;
   readonly signingFingerprint: string | null;
 }

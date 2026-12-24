@@ -327,6 +327,7 @@ mod json_cmds {
             "rowCount": restored.manifest.summary.row_count,
             "restoredBlobCount": restored.restored_blob_count,
             "rebuiltFtsTables": restored.rebuilt_fts_tables,
+            "droppedMoveCount": restored.dropped_move_count,
             "signingFingerprint": restored.manifest.source.signing_fingerprint,
         })
     }

@@ -1,0 +1,153 @@
+//! What a restore does with the work that waits in the file and stays.
+#![allow(clippy::unwrap_used)]
+
+use tearleads_client::repos::intents::{RESTORED_CREATE_TYPE, list_all_local_intents};
+use tearleads_client::repos::typed_places::would_wait_for_place;
+use tearleads_sqlite::NativeSqliteConnection;
+
+use super::super::database::{exec_plain, sql_text};
+use super::super::prepared_file::PreparedFile;
+use super::super::waiting_moves::tests::{move_folder, open_device};
+use crate::editing::DOCUMENTS_APP_KIND;
+use crate::test_support::{TempTestDir, seed_container};
+
+fn rows(db: &mut NativeSqliteConnection, sql: &str, column: &str) -> Vec<String> {
+    let found = exec_plain(db, sql).unwrap().rows;
+    found.iter().map(|row| sql_text(row, column)).collect()
+}
+
+/// Restores a file in which an edit of the note was written at `written` in `folder`, and
+/// returns the place that the edit has then.
+fn restored_place(db: &mut NativeSqliteConnection, folder: &str, written: &str) -> Vec<String> {
+    let place = format!(
+        "INSERT OR REPLACE INTO document_typed_places VALUES ('documents','note','{folder}','{written}','shared/root//')"
+    );
+    let _ = exec_plain(db, &place).unwrap();
+    PreparedFile::of(db).restore_onto(db).unwrap();
+    rows(db, "SELECT path FROM document_typed_places", "path")
+}
+
+/// Whether the edit waits before it goes to "shared", which `reader` can read.
+fn waits_for_shared(db: &mut NativeSqliteConnection, reader: &str) -> bool {
+    let signed = format!(r#"[["shared","shared/root//",["user:me","{reader}"]]]"#);
+    would_wait_for_place(db, DOCUMENTS_APP_KIND, "note", &signed, "me").unwrap()
+}
+
+#[test]
+fn an_edit_that_a_file_shows_elsewhere_waits_for_the_user() {
+    // The file shows the note in "private".
+    for (folder, written, kept) in [
+        ("private", "private/root//", "private/root//"),
+        ("private", "private/other/root//", "/"),
+        ("shared", "shared/root//", "/"),
+        ("private", "", ""),
+    ] {
+        let dir = TempTestDir::new("backup-written-place");
+        let mut device = open_device(&dir, "device.db");
+        let place = restored_place(&mut device, folder, written);
+        assert_eq!(place, [kept], "{written}");
+        assert!(waits_for_shared(&mut device, "user:bob"), "{written}");
+        assert!(!waits_for_shared(&mut device, "user:me"), "{written}");
+    }
+}
+
+/// The folders above one that somebody else shares have no row on this device.
+#[test]
+fn an_edit_in_a_folder_of_somebody_else_keeps_its_place() {
+    let dir = TempTestDir::new("backup-written-below");
+    let mut device = open_device(&dir, "device.db");
+    seed_container(&mut device, "private", "org-1", Some("unseen"), true);
+    for (written, kept) in [
+        ("private/unseen/top//", "private/unseen/top//"),
+        ("private/another/top//", "/"),
+    ] {
+        let place = restored_place(&mut device, "private", written);
+        assert_eq!(place, [kept], "{written}");
+    }
+}
+
+/// A row in the file can name a file that only this device has.
+#[test]
+fn an_attachment_waits_only_with_its_file() {
+    let dir = TempTestDir::new("backup-waiting-file");
+    let mut device = open_device(&dir, "device.db");
+    let mut elsewhere = open_device(&dir, "elsewhere.db");
+    let put = |db: &mut NativeSqliteConnection, slot: &str, key: &str, detached: &str| {
+        for row in [
+            format!(
+                "INSERT INTO document_pending_attachments(local_id,slot_id,name,storage_key,byte_length,content_sha256,created_at) VALUES ('note','{slot}','a.txt','{key}',1,'sha','now')"
+            ),
+            format!(
+                "INSERT INTO document_attachment_blob_projection(local_id,slot_id,storage_key,byte_length,content_sha256,updated_at,detached_at) VALUES ('note','{slot}','{key}',1,'sha','now',{detached})"
+            ),
+        ] {
+            let _ = exec_plain(db, &row).unwrap();
+        }
+    };
+    put(&mut device, "waits-here", "own-1", "NULL");
+    put(&mut device, "in-another-place", "own-2", "NULL");
+    for (slot, key, detached) in [
+        ("in-the-file", "brought", "NULL"),
+        ("waits-here", "own-1", "NULL"),
+        ("in-a-new-place", "own-2", "NULL"),
+        ("removed", "own-2", "'now'"),
+    ] {
+        put(&mut elsewhere, slot, key, detached);
+    }
+    let file = PreparedFile::of(&mut elsewhere);
+    let _ = file.restore_with_files(&mut device, &["brought"]).unwrap();
+
+    let slots = |table: &str| format!("SELECT slot_id FROM {table} ORDER BY slot_id");
+    let waiting = rows(
+        &mut device,
+        &slots("document_pending_attachments"),
+        "slot_id",
+    );
+    assert_eq!(waiting, ["in-the-file", "waits-here"]);
+    let held = rows(
+        &mut device,
+        &slots("document_attachment_blob_projection"),
+        "slot_id",
+    );
+    assert_eq!(held, ["in-the-file", "removed", "waits-here"]);
+}
+
+/// Restores a file in which "private" waits to be created in `target`, and is shown in "root".
+fn restore_new_folder(dir: &TempTestDir, target: &str) -> NativeSqliteConnection {
+    let mut device = open_device(dir, "device.db");
+    let create = format!(
+        "INSERT INTO local_intents(id,lane,intent_type,subject_id,target_container_id,sync_status,created_at,updated_at) VALUES ('create','container.create','container.create','private','{target}','pending','now','now')"
+    );
+    let is_new = "UPDATE containers SET server_created_at=NULL WHERE id='private'";
+    for sql in [is_new, create.as_str()] {
+        let _ = exec_plain(&mut device, sql).unwrap();
+    }
+    PreparedFile::of(&mut device)
+        .restore_onto(&mut device)
+        .unwrap();
+    device
+}
+
+#[test]
+fn a_new_folder_is_created_where_the_user_sees_it() {
+    let dir = TempTestDir::new("backup-folder-target");
+    let mut device = restore_new_folder(&dir, "shared");
+    let waiting = list_all_local_intents(&mut device, usize::MAX).unwrap();
+    let targets: Vec<&str> = waiting
+        .iter()
+        .map(|it| it.target_container_id.as_str())
+        .collect();
+    assert_eq!(targets, ["root"]);
+}
+
+/// The mark is still there when the user has moved the folder before the first sync.
+#[test]
+fn a_new_folder_is_marked_as_one_out_of_a_backup() {
+    let dir = TempTestDir::new("backup-marked-folder");
+    let mut device = restore_new_folder(&dir, "root");
+    move_folder(&mut device, "private", "shared");
+
+    let waiting = list_all_local_intents(&mut device, usize::MAX).unwrap();
+    let types: Vec<&str> = waiting.iter().map(|it| it.intent_type.as_str()).collect();
+    assert_eq!(types, [RESTORED_CREATE_TYPE]);
+}

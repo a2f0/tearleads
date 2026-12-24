@@ -402,6 +402,12 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         result.restored_blob_count,
         result.rebuilt_fts_tables,
     )))?;
+    if result.dropped_move_count > 0 {
+        io.write_stdout_line(&format!(
+            "Left out {} moves or links that were waiting to be sent.",
+            result.dropped_move_count
+        ))?;
+    }
     Ok(())
 }
 

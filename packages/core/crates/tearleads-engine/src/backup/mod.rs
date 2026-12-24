@@ -24,6 +24,8 @@ pub mod pipeline;
 pub(crate) mod prepared_file;
 /// Backup DDL, migration ledger, and principal-identity format validation.
 pub mod validation;
+mod waiting_moves;
+mod waiting_work;
 
 use std::fmt;
 
@@ -326,4 +328,6 @@ pub struct RestoreLocalBackupResult {
     pub restored_blob_count: usize,
     /// Number of external-content FTS5 virtual tables rebuilt post-restore.
     pub rebuilt_fts_tables: usize,
+    /// Number of moves and links that waited in the file to be sent, and were left out.
+    pub dropped_move_count: usize,
 }

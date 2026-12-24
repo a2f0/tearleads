@@ -81,6 +81,8 @@ message RestoreBackupResponse {
   uint64 restored_blob_count = 3;
   uint64 rebuilt_fts_tables = 4;
   optional string signing_fingerprint = 5;
+  // Moves and links that waited in the file to be sent, and were left out.
+  uint64 dropped_move_count = 6;
 }
 
 message BeginBackupExportRequest {
@@ -179,6 +181,8 @@ message FinishBackupRestoreResponse {
   uint64 restored_blob_count = 3;
   uint64 rebuilt_fts_tables = 4;
   optional string signing_fingerprint = 5;
+  // Moves and links that waited in the file to be sent, and were left out.
+  uint64 dropped_move_count = 6;
 }
 
 message AbortBackupSessionRequest {

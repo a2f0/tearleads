@@ -198,7 +198,7 @@ export class Device {
   }
 
   /** Restores `.tbu` v19 backup bytes onto this install via the Rust engine. */
-  restoreBackup(bytes: Uint8Array, password?: string): Promise<void> {
+  restoreBackup(bytes: Uint8Array, password?: string) {
     return restoreDeviceBackupBytes(this.engine, this.origin, bytes, password);
   }
 

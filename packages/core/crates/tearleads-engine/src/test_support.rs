@@ -16,7 +16,8 @@ use tearleads_client::repos::containers::{
     ContainerRecord, get_verified_organization_root, upsert_container,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, find_document_by_server_id, upsert_document,
+    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, find_document_by_server_id,
+    upsert_document,
 };
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, save_current_principal_policy_bundle,
@@ -302,6 +303,25 @@ pub(crate) fn seed_founder(db: &mut impl StoragePort, org_id: &str, user_id: &st
         updated_at: "2026-04-01T00:00:00Z".to_owned(),
     };
     assert!(save_current_principal_policy_bundle(db, &bundle, 1, None, None, &[]).unwrap());
+}
+
+/// The summary row of a note in `container_id`.
+pub(crate) fn note_projection(
+    local_id: &str,
+    document_id: &str,
+    container_id: &str,
+    at: &str,
+) -> DocumentProjectionRecord {
+    DocumentProjectionRecord {
+        local_id: local_id.to_owned(),
+        document_id: Some(document_id.to_owned()),
+        container_id: Some(container_id.to_owned()),
+        organization_id: Some("org-1".to_owned()),
+        document_kind: "note".to_owned(),
+        icon: None,
+        title: "Note".to_owned(),
+        updated_at: at.to_owned(),
+    }
 }
 
 pub(crate) fn seed_document_stub(

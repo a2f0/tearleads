@@ -7,8 +7,8 @@ use tearleads_client::ports::StoragePort;
 
 use super::EngineBackupError;
 use super::database::{
-    is_device_local_table_name, list_user_tables, read_backup_database, read_table_backup,
-    restore_backup_database,
+    RestoredDatabase, is_device_local_table_name, list_user_tables, read_backup_database,
+    read_table_backup, restore_backup_database,
 };
 
 const NOW_MS: u64 = 1_781_518_830_000;
@@ -39,8 +39,31 @@ impl PreparedFile {
         &self,
         storage: &mut S,
     ) -> Result<(), EngineBackupError> {
-        let salt = "peer-salt";
-        restore_backup_database(storage, &self.tables, &self.indexes, salt, NOW_MS, NOW_ISO)
-            .map(drop)
+        self.restore(storage).map(drop)
+    }
+
+    pub(crate) fn restore<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+    ) -> Result<RestoredDatabase, EngineBackupError> {
+        self.restore_with_files(storage, &[])
+    }
+
+    /// `files` are the storage keys of the attachments in the file.
+    pub(crate) fn restore_with_files<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        files: &[&str],
+    ) -> Result<RestoredDatabase, EngineBackupError> {
+        let (tables, indexes) = (&self.tables, &self.indexes);
+        restore_backup_database(
+            storage,
+            tables,
+            indexes,
+            files,
+            "peer-salt",
+            NOW_MS,
+            NOW_ISO,
+        )
     }
 }

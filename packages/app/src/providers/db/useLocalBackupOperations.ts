@@ -18,6 +18,7 @@ import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { type DatabaseContextValue, useDatabase } from "./DatabaseProvider";
 import {
+  type EngineStreamingRestoreResult,
   exportLocalBackupViaEngineClient,
   hidesRestoredFolders,
   restoreLocalBackupViaEngineClient,
@@ -37,9 +38,8 @@ interface RestoreLocalBackupInput extends LocalBackupOperationInput {
   readonly source: BackupByteSource;
 }
 
-interface RestoreLocalBackupResult {
+interface RestoreLocalBackupResult extends EngineStreamingRestoreResult {
   readonly foldersAreHidden: boolean;
-  readonly summary: BackupSummary;
 }
 
 interface ExportLocalBackupResult {
@@ -138,7 +138,7 @@ export function useLocalBackupOperations() {
       // using `trustDomain` on purge-checkpoint conflicts; `signingFingerprint`
       // is source metadata rather than a cross-identity rejection gate.
       const { engineClient, trustDomain } = runtime;
-      const summary = await restoreLocalBackupViaEngineClient(engineClient, {
+      const restored = await restoreLocalBackupViaEngineClient(engineClient, {
         onProgress,
         password,
         source,
@@ -155,7 +155,7 @@ export function useLocalBackupOperations() {
         );
         return false;
       });
-      return { foldersAreHidden, summary };
+      return { ...restored, foldersAreHidden };
     },
     [resolveRuntime, tearleads],
   );

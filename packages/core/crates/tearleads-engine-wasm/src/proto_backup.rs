@@ -158,6 +158,7 @@ struct FinalizedRestore {
     row_count: u64,
     restored_blob_count: u64,
     rebuilt_fts_tables: u64,
+    dropped_move_count: u64,
     signing_fingerprint: Option<String>,
 }
 
@@ -169,6 +170,7 @@ macro_rules! into_restore_resp {
             row_count: fin.row_count,
             restored_blob_count: fin.restored_blob_count,
             rebuilt_fts_tables: fin.rebuilt_fts_tables,
+            dropped_move_count: fin.dropped_move_count,
             signing_fingerprint: fin.signing_fingerprint,
         }
     }};
@@ -185,6 +187,7 @@ fn finalize_restore(
         row_count: restored.manifest.summary.row_count,
         restored_blob_count: usize_to_u64(restored.restored_blob_count),
         rebuilt_fts_tables: usize_to_u64(restored.rebuilt_fts_tables),
+        dropped_move_count: usize_to_u64(restored.dropped_move_count),
         signing_fingerprint: restored.manifest.source.signing_fingerprint,
     }
 }

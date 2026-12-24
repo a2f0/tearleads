@@ -10,6 +10,8 @@ use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text};
 
 /// `local_intents.hold_kind` marker for a parked placement reconciled to a server head.
 pub const PLACEMENT_RECONCILED_HOLD_KIND: &str = "placement_reconciled";
+/// `local_intents.intent_type` of a `container.create` that a restore took from a backup.
+pub const RESTORED_CREATE_TYPE: &str = "container.create.restored";
 /// `local_intents.hold_kind` marker for a move cancelled by the user until verified.
 pub const CANCELLED_HOLD_KIND: &str = "cancelled";
 /// `local_intents.hold_kind` marker for a refused folder move woken for one retry.

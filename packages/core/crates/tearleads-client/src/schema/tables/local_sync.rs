@@ -98,8 +98,9 @@ const DOCUMENT_LANE_REVALIDATIONS: TableDefinition = TableDefinition {
 /// Columns:
 /// - `id`: Revision token and primary key.
 /// - `lane`: One of `LOCAL_INTENT_LANES`.
-/// - `intent_type`: `container.create`, `container.move`, `document.move`, or
-///   `document.link`. A placement intent switches between the last two in place.
+/// - `intent_type`: `container.create`, `container.create.restored` for one out of a
+///   backup, `container.move`, `document.move`, or `document.link`. A placement intent
+///   switches between the last two in place.
 /// - `subject_id`: Container id for container lanes, server document id for the
 ///   placement lane.
 /// - `local_id`: Local document row the placement intent updates; null for

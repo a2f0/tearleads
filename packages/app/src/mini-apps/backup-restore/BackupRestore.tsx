@@ -21,6 +21,7 @@ import {
 import type { BackupProgress } from "../../providers/db/useLocalBackupOperations";
 import { formatByteSize } from "../../utils/formatByteSize";
 import { useBackupRestore } from "./BackupRestoreController";
+import { droppedMovesMessage } from "./droppedMovesMessage";
 import "./BackupRestore.css";
 
 type BackupRestoreModel = ReturnType<typeof useBackupRestore>;
@@ -89,6 +90,11 @@ function BackupRestoreStatus({ model }: { model: BackupRestoreModel }) {
       {model.status && <MiniAppStatus>{model.status}</MiniAppStatus>}
       {model.progress && (
         <MiniAppStatus>{formatProgress(model.progress)}</MiniAppStatus>
+      )}
+      {!!model.restored?.droppedMoveCount && (
+        <MiniAppStatus>
+          {droppedMovesMessage(model.restored.droppedMoveCount)}
+        </MiniAppStatus>
       )}
       {model.restored?.foldersAreHidden && (
         <MiniAppStatus>
