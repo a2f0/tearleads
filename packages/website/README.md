@@ -78,6 +78,11 @@ instead.
 revalidating while Astro
 bundles and versioned screenshots receive immutable browser caching. Wrangler
 publishes assets and their cache headers together as a deployment.
+Those rules go by path, so
+[`missingFileWorker.ts`](src/worker/missingFileWorker.ts) answers a request for
+a missing file with a 404 that is never stored. Otherwise a browser that asked
+for a new file while a deployment was still spreading could keep the 404 for a
+year. The script runs only when no file matches.
 Favicons also revalidate because their URLs are not versioned, so icon updates
 reach returning browsers. [`public/_redirects`](public/_redirects) keeps a
 moved document's published URL working, such as `/docs/limits/` after it

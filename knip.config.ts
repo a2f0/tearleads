@@ -197,7 +197,11 @@ const baseConfig = {
       project: ["scripts/**/*.ts", "src/**/*.ts"],
     },
     "packages/website": {
-      entry: ["src/pages/**/*.{astro,ts}"],
+      entry: [
+        "src/pages/**/*.{astro,ts}",
+        // A test runs it with Node, by path.
+        "scripts/missingFileWorkerServer.ts",
+      ],
       project: ["src/**/*.{astro,ts,tsx}", "scripts/**/*.ts"],
     },
     "packages/windowing": {
@@ -410,6 +414,7 @@ const productionConfig = {
         "src/pages/**/*.{astro,ts}!",
         "src/docLinksPlugin.ts!",
         "src/seoIntegration.ts!",
+        "src/worker/missingFileWorker.ts!",
       ],
       project: [
         "src/**/*.{astro,ts,tsx}!",

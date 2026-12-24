@@ -1,11 +1,17 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "compatibility_date": "2026-08-17",
+  // Without this, a navigation that matches no file skips the script below.
+  "compatibility_flags": ["assets_navigation_has_no_effect"],
   "workers_dev": false,
   "preview_urls": false,
   // Custom domains are owned by the independent Terraform website stacks.
+  // Runs only for a request that matches no file; see the script for why a
+  // missing file must not get the headers of its path.
+  "main": "./src/worker/missingFileWorker.ts",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     // Unknown paths get dist/404.html (src/pages/404.astro) with status 404.
     "not_found_handling": "404-page"
