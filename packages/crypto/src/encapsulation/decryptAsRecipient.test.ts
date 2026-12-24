@@ -15,7 +15,7 @@ test("an outsider cannot decrypt the shared payload", async () => {
     bob.publicKey,
   ]);
 
-  expect(decryptAsRecipient(envelope, eve.secretKey)).rejects.toThrow(
+  await expect(decryptAsRecipient(envelope, eve.secretKey)).rejects.toThrow(
     "No matching recipient entry found",
   );
 });

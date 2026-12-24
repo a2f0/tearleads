@@ -226,7 +226,7 @@ Some of that cost is deliberate:
 Without a table, Bun's `--shard=<i>/<n>` deals the path-sorted files
 round-robin, so one shard can draw several of a suite's slowest files. Every
 sharded suite's `test` script therefore passes `--timings=test-timings.json`
-and splits by that committed table of per-file milliseconds instead: Bun 1.4.3
+and splits by that committed table of per-file milliseconds instead: Bun 1.5.0
 cuts the path-sorted files into contiguous runs of about equal total time and
 costs a file the table lacks, such as a new test, at the table's median. Every
 shard computes the same cut from the same files and table, so each file still
@@ -401,8 +401,9 @@ rather than raising the lane budget.
 
 ## Measurement notes
 
-- `bun test` ignores `--cpu-prof` in Bun 1.4.3. Time phases with
-  `performance.now()` marks in an untracked probe copy of the test.
+- `bun test --cpu-prof <file>` profiles JavaScript from Bun 1.5.0 on. It does
+  not show time inside native code; time those phases with `performance.now()`
+  marks in an untracked probe copy of the test.
 - Compare wall time with user CPU. Wall time well above CPU, or elapsed times
   that alternate between two values with similar CPU, mean a test is waiting
   out a timeout, usually after a race.
