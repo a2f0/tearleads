@@ -122,12 +122,6 @@ def configuredVersionCode() {
     return versionCode
 }
 
-repositories {
-    flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
-    }
-}
-
 def revenueCatExpectedVersions = [
     'purchases': rootProject.ext.revenueCatPurchasesVersion,
     'purchases-hybrid-common': rootProject.ext.revenueCatHybridCommonVersion,
@@ -175,7 +169,6 @@ dependencies {
     testImplementation 'org.json:json:20260814'
     androidTestImplementation "androidx.test.ext:junit:${rootProject.ext.androidxJunitVersion}"
     androidTestImplementation "androidx.test.espresso:espresso-core:${rootProject.ext.androidxEspressoCoreVersion}"
-    implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'

@@ -128,8 +128,8 @@ remove them when the stated checks pass without the pin.
   is validated through native startup, purchase, and restore on both platforms.
   Compile and bridge-unit tests alone do not establish live store behavior.
 - Android uses AGP 9's built-in Kotlin support, compile and target SDK 37,
-  AndroidX Core 1.19.1, and the Capacitor template's Cordova 14.0.1. Biometric
-  8.9.1 supports the hidden `FingerprintManager` API through reflection.
+  and AndroidX Core 1.19.1. Biometric 8.9.1 supports the hidden
+  `FingerprintManager` API through reflection.
   Debug builds declare and request Android 17's
   [local network permission](https://developer.android.com/privacy-and-security/local-network-permission)
   and allow cleartext only to the emulator host `10.0.2.2`, so they can reach
@@ -157,10 +157,14 @@ remove them when the stated checks pass without the pin.
 - CI uses PostgreSQL 18.6; staging and production each use an independent
   PlanetScale PostgreSQL stack. Validate each affected deployment's supported
   database version when changing this matrix.
-- The Capacitor Swift-manifest patch retains its rationale and removal checks
-  in [dependency patches](../patches/README.md). Keep the Knip production-entry
-  regression when updating Knip; the upstream implementation now passes it.
-  Security overrides are maintained with the
+- Capacitor 9 builds iOS only with Xcode 27, so CI compiles the app on GitHub's
+  `xcode-27` runner. Xcode compiles Capacitor and its plugins from
+  `node_modules`; run `cap sync` after every dependency install.
+- Capacitor writes the iOS 18 floor as `.iOS(.v18)`, which needs Swift tools
+  version 6.0. [`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)
+  sets it; keep that setting until Capacitor's default is 6.0 or later.
+- Keep the Knip production-entry regression when updating Knip; the upstream
+  implementation now passes it. Security overrides are maintained with the
   [current advisory exceptions](developer/audits/dependency-audit.md).
 
 ## Behavior to preserve

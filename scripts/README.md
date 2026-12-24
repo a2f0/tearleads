@@ -86,7 +86,8 @@ the shared `matrix-secrets/tearleads` folder when it exists, as
 [`lib/screenshotsStore.sh`](lib/screenshotsStore.sh) does for `.screenshots`,
 and [`lib/gradleWrapper.sh`](lib/gradleWrapper.sh) regenerates the
 gitignored Gradle wrapper jar in a scratch build, since the Android build
-cannot configure before `cap sync`. Before the Android and iOS store releases,
+cannot configure before dependencies are installed. Before the Android and iOS
+store releases,
 [`lib/mobileRustToolchain.sh`](lib/mobileRustToolchain.sh) adds the mobile
 Rust targets the pinned toolchain lacks and, for Android, installs the
 `.mise.toml` `cargo-ndk` pin when none is on PATH.

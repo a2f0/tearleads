@@ -206,8 +206,5 @@
       "sharp": "0.35.5",
       "undici": "7.30.1"
     }
-  },
-  "patchedDependencies": {
-    "@capacitor/cli@8.6.0": "patches/@capacitor-cli-8.6.0-ios18.patch"
   }
 }

@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import androidx.activity.EdgeToEdge;
 import androidx.activity.result.contract.ActivityResultContracts;
 import com.getcapacitor.BridgeActivity;
 
@@ -14,6 +15,7 @@ public class MainActivity extends BridgeActivity {
     registerPlugin(PasswordKeychainPlugin.class);
     registerPlugin(TearleadsEnginePlugin.class);
     super.onCreate(savedInstanceState);
+    EdgeToEdge.enable(this);
     AndroidImeInsetsCoordinator.install(this, getBridge());
     requestDebugLocalNetworkAccess();
   }
