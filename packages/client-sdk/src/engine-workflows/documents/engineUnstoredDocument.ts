@@ -22,15 +22,17 @@ function changeTypedText(
   state.typedText = transitionEngineDocumentTypedText(state.typedText, event);
 }
 
-/** The document, if something was typed into it before it is stored. */
+/** The document, if something was written into it before it is stored. */
 export function unstoredDocumentOf(
   localId: string,
   state: EngineDocumentStoreState,
 ): EngineUnstoredDocument | null {
-  const { config, engineSession, typedText } = state;
-  const isTyped =
-    typedText.status !== "none" || unsavedReasonOf(state) !== null;
-  if (config.creation !== "on-first-write" || engineSession || !isTyped) {
+  const { config, engineSession, queuedWriteCount, typedText } = state;
+  const isWritten =
+    queuedWriteCount > 0 ||
+    typedText.status !== "none" ||
+    unsavedReasonOf(state) !== null;
+  if (config.creation !== "on-first-write" || engineSession || !isWritten) {
     return null;
   }
   const { containerId, documentId, initialDocumentKind } = config;

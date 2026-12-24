@@ -135,10 +135,11 @@ export function creationOf(
   >,
 ): EngineDocumentSessionConfig["creation"] {
   if (options.createIfMissing === false) return "never";
+  const fields = Object.values(options.initialStructuredFields ?? {});
   const hasContent =
     Boolean(options.initialText) ||
-    options.initialRows !== undefined ||
-    options.initialStructuredFields !== undefined;
+    (options.initialRows ?? []).length > 0 ||
+    fields.some((value) => value !== undefined);
   return options.createOnFirstWrite && !hasContent
     ? "on-first-write"
     : "on-opening";
