@@ -29,27 +29,6 @@ impl SharedFolder {
         save_container_role_claim(&mut storage, id, claimed).unwrap();
     }
 
-    /// Answers what the engine reads from `step` on. Returns the folders that it read, and
-    /// what it did in the end.
-    fn answer_reads(&mut self, mut step: Value) -> (Vec<Value>, Value) {
-        let mut folders = Vec::new();
-        while step["activeHttpRequestIds"] != json!([]) {
-            let (id, method, url, body) = first_http(&step);
-            let answer = if url.ends_with("/writer-projections/query") {
-                folders.extend(body["containerIds"].as_array().unwrap().clone());
-                self.read(&body["containerIds"])
-            } else if let Some(known) = self.about_deleter(&url) {
-                known
-            } else if method == "GET" {
-                policy_of(&self.groups.host, url.rsplit('/').nth(1).unwrap())
-            } else {
-                break;
-            };
-            step = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, &answer);
-        }
-        (folders, step)
-    }
-
     /// Asks for a group by its name.
     fn create_plainly(&mut self, group_id: &str, name: &str) -> (Vec<Value>, Value) {
         let asked = self.groups.ask("createGroup", &group_named(group_id, name));

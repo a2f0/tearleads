@@ -30,21 +30,10 @@ impl SharedFolder {
         self.next_change(asked)
     }
 
-    /// Answers what the engine reads from `step` on until it is done.
-    fn finish(&mut self, mut step: Value) -> Value {
-        while step["activeHttpRequestIds"] != json!([]) {
-            let (id, method, url, body) = first_http(&step);
-            let is_read = method == "GET" || url.ends_with("/writer-projections/query");
-            assert!(is_read, "{url}");
-            let answer = if method != "GET" {
-                self.read(&body["containerIds"])
-            } else if let Some(known) = self.about_deleter(&url) {
-                known
-            } else {
-                policy_of(&self.groups.host, url.rsplit('/').nth(1).unwrap())
-            };
-            step = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, &answer);
-        }
+    /// What the engine says in the end, if it only reads from `step` on.
+    fn finish(&mut self, step: Value) -> Value {
+        let (_, step) = self.answer_reads(step);
+        assert_eq!(step["activeHttpRequestIds"], json!([]), "{step}");
         step["lastWorkflowResult"].clone()
     }
 

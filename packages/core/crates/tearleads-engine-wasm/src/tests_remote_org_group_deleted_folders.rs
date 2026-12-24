@@ -227,22 +227,33 @@ impl SharedFolder {
         self.known_of_deleter.remove(&path)
     }
 
-    /// Answers what the engine reads from `step` on, until it asks for a change.
-    fn next_change(&mut self, mut step: Value) -> Change {
-        loop {
-            assert_ne!(step["activeHttpRequestIds"], json!([]), "{step}");
+    /// Answers what the engine reads from `step` on. Returns the folders that it read, and
+    /// the step in which it asks for a change or is done.
+    fn answer_reads(&mut self, mut step: Value) -> (Vec<Value>, Value) {
+        let mut folders = Vec::new();
+        while step["activeHttpRequestIds"] != json!([]) {
             let (id, method, url, body) = first_http(&step);
             let answer = if url.ends_with("/writer-projections/query") {
+                folders.extend(body["containerIds"].as_array().unwrap().clone());
                 self.read(&body["containerIds"])
             } else if let Some(known) = self.about_deleter(&url) {
                 known
             } else if method == "GET" {
                 policy_of(&self.groups.host, url.rsplit('/').nth(1).unwrap())
             } else {
-                return Change { id, url, body };
+                break;
             };
             step = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, &answer);
         }
+        (folders, step)
+    }
+
+    /// The change that the engine asks for after its reads.
+    fn next_change(&mut self, step: Value) -> Change {
+        let (_, step) = self.answer_reads(step);
+        assert_ne!(step["activeHttpRequestIds"], json!([]), "{step}");
+        let (id, _, url, body) = first_http(&step);
+        Change { id, url, body }
     }
 
     /// Shares another folder with the group, whose key stays as it is.
