@@ -6,6 +6,7 @@ import {
   ENROLLMENT_USER_ID,
 } from "../../../test/helpers/client/enrollmentTestEngine";
 import type { SessionContext } from "../../client";
+import { trackForegroundWork } from "../engineForegroundWork";
 import { loginViaEngine } from "./engineAuthActions";
 
 const cleanups: Array<() => void> = [];
@@ -16,10 +17,12 @@ afterEach(() => {
 
 /** An install with the root key, and an engine that answers it as told. */
 async function install(
-  ...engineInput: Parameters<typeof createEnrollmentTestEngine>
+  answers: Parameters<typeof createEnrollmentTestEngine>[0],
+  options?: Parameters<typeof createEnrollmentTestEngine>[1],
+  shell?: Parameters<typeof createRootShell>[0],
 ) {
-  const engine = createEnrollmentTestEngine(...engineInput);
-  const tearleads = await createRootShell({ engine: engine.client });
+  const engine = createEnrollmentTestEngine(answers, options);
+  const tearleads = await createRootShell({ ...shell, engine: engine.client });
   cleanups.push(() => tearleads.dispose());
   return {
     engine,
@@ -181,54 +184,95 @@ test("a sign-in that the user left neither opens nor ends a session", async () =
   }
 });
 
-test("a sign-in that the user left adds no device", async () => {
-  for (const leaveAt of ["getDeviceEnrollment", "syncStart"] as const) {
-    let leave = () => {};
-    const afterwards: string[] = [];
+describe("a sign-in that the user left", () => {
+  test("adds no device", async () => {
+    for (const leaveAt of ["getDeviceEnrollment", "syncStart"] as const) {
+      let leave = () => {};
+      const afterwards: string[] = [];
+      const { engine, signIn, tearleads } = await install([], {
+        onCommand: (method) => {
+          if (engine.signInKeys.length !== 1) return;
+          afterwards.push(method);
+          if (method === leaveAt) leave();
+        },
+      });
+      leave = () => {
+        afterwards.length = 0;
+        tearleads.session.logout();
+      };
+      expect(await signIn()).toBe(false);
+      expect(engine.enrollCalls).toBe(0);
+      expect(afterwards).toEqual([]);
+
+      // The next one is not held up by it.
+      expect(await signIn()).toBe(true);
+      expect(engine.enrollCalls).toBe(1);
+    }
+  });
+
+  test("starts no sync if it had to wait for that", async () => {
+    const other = Promise.withResolvers<void>();
+    const starts: number[] = [];
+    let othersRequest: Promise<void> | null = null;
     const { engine, signIn, tearleads } = await install([], {
       onCommand: (method) => {
-        if (engine.signInKeys.length !== 1) return;
-        afterwards.push(method);
-        if (method === leaveAt) leave();
+        if (method === "syncStart") starts.push(engine.signInKeys.length);
+        if (method === "getDeviceEnrollment" && engine.signInKeys.length) {
+          othersRequest ??= trackForegroundWork(
+            engine.client,
+            () => other.promise,
+            undefined,
+            false,
+          );
+        }
       },
     });
-    leave = () => {
-      afterwards.length = 0;
-      tearleads.session.logout();
-    };
-    expect(await signIn()).toBe(false);
-    expect(engine.enrollCalls).toBe(0);
-    expect(afterwards).toEqual([]);
-
-    // The next one is not held up by it.
-    expect(await signIn()).toBe(true);
-    expect(engine.enrollCalls).toBe(1);
-  }
-});
-
-test("a sign-in right after one that the user left adds the device", async () => {
-  const next: Array<Promise<boolean>> = [];
-  let again: (() => Promise<void>) | null = null;
-  const { engine, signIn, tearleads } = await install([], {
-    onCommand: async (method) => {
-      if (method !== "getDeviceEnrollment" || !engine.signInKeys.length) return;
-      const leave = again;
-      again = null;
-      await leave?.();
-    },
-  });
-  again = async () => {
-    tearleads.session.logout();
-    next.push(signIn());
-    // The second one waits for the enrollment of the first.
-    while (engine.signInKeys.length < 2) await pause(1);
+    const left = signIn();
+    while (!othersRequest) await pause(1);
     await pause(5);
-  };
-  expect(await signIn()).toBe(false);
-  expect(await Promise.all(next)).toEqual([true]);
-  expect(engine.enrollCalls).toBe(1);
-  expect(engine.enrollmentStatus).toBe("enrolled");
-  expect(tearleads.session.authToken).toBe("tok-2");
+    tearleads.session.logout();
+    other.resolve();
+    expect(await left).toBe(false);
+    expect(starts).not.toContain(1);
+    expect(engine.enrollCalls).toBe(0);
+  });
+
+  test("does not ask a busy engine again", async () => {
+    let leave = () => {};
+    const { engine, signIn, tearleads } = await install([], {
+      onEnroll: async () => {
+        leave();
+        throw new Error("sync_http_busy");
+      },
+    });
+    leave = () => tearleads.session.logout();
+    expect(await signIn()).toBe(false);
+    expect(engine.enrollCalls).toBe(1);
+    expect(engine.enrollmentStatus).toBeNull();
+  });
+
+  test("leaves the next one its own try", async () => {
+    for (const fails of [false, true]) {
+      const next: Array<Promise<boolean>> = [];
+      const { engine, signIn, tearleads } = await install([], undefined, {
+        detectDeviceDescriptor: async () => {
+          if (next.length > 0) return null;
+          tearleads.session.logout();
+          next.push(signIn());
+          // The second one waits for the enrollment of the first.
+          while (engine.signInKeys.length < 2) await pause(1);
+          await pause(5);
+          if (fails) throw new Error("no descriptor");
+          return null;
+        },
+      });
+      expect(await signIn()).toBe(false);
+      expect(await Promise.all(next)).toEqual([true]);
+      expect(engine.enrollCalls).toBe(1);
+      expect(engine.enrollmentStatus).toBe("enrolled");
+      expect(tearleads.session.authToken).toBe("tok-2");
+    }
+  });
 });
 
 test("a first sign-in with the root key signs in once", async () => {

@@ -281,9 +281,9 @@ async function runRootDeviceEnrollment(input: {
   readonly userId: string;
 }): Promise<"enrolled" | "left" | "removed"> {
   const { apiOrigin, client, isCurrent, rootKeys, token, userId } = input;
-  if (!isCurrent()) return "left";
   try {
     await runEngineSyncStart(client, async () => {
+      if (!isCurrent()) return;
       await client.dispatch({
         config: {
           apiOrigin,
@@ -305,11 +305,13 @@ async function runRootDeviceEnrollment(input: {
       rootKeys,
       userId,
     );
-    if (!isCurrent()) return "left";
-    const data = await runEngineRemoteAuthWorkflow(client, enrollDevice);
+    const data = await runEngineRemoteAuthWorkflow(client, enrollDevice, {
+      mayStart: isCurrent,
+    });
     clearDeferredEnrollmentNeeded(client, userId);
     return readEnrollmentOutcome(data);
   } catch (error: unknown) {
+    if (!isCurrent()) return "left";
     const resolvedSigningFingerprint =
       input.signingFingerprint ?? input.tearleads.identity.signingFingerprint;
     if (isRetryableEnrollmentError(error) && resolvedSigningFingerprint) {
