@@ -62,9 +62,11 @@ These preparation helpers do not advance checkpoints. Before a change, the SDK
 asks the engine for the organization's policy, then for Admins and the changed
 group as the signed directory names them
 ([`engineOrgPolicyLoading.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgPolicyLoading.ts)).
-To take a folder away from a group, it names only the two, and the engine reads
-the policies itself
+To take a folder away from a group, or to delete a group, it names only that, and
+the engine reads the policies itself
 ([`group_change_reads.rs`](../../../packages/core/crates/tearleads-engine/src/admin/group_change_reads.rs)).
+A deletion changes only the directory, so it reads the policies of the
+organization and of Admins, and not the group.
 A history that cannot be read, or that fails a check, ends the operation before
 anything is sent. The engine saves each history that it has verified, together
 with its checkpoint.

@@ -24,15 +24,19 @@ use tearleads_client::repos::intents::{
     LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
 };
-use tearleads_client::repos::move_leavers::{Leaver, folder_and_above, folders_with_leavers};
+use tearleads_client::repos::move_leavers::{
+    Leaver, Leaving, folder_and_above, folders_with_leavers, moved_item,
+};
 use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::move_waits_for_target;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, is_cancelled};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngine;
+use tearleads_proto::engine::v1::PendingLeaver;
 
 use super::{has_unsynced_container_create_intent, takes_no_note_yet, will_be_created};
+use crate::commands_pending_writes::PendingWritesCoreResult;
 use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_refused_moves::RefusedBefore;
 use crate::sync_runtime::WasmSyncRuntime;
@@ -98,6 +102,21 @@ fn has_to_wait<S: StoragePort + ?Sized>(
                 .is_some_and(|dst| dst.server_created_at.is_none())))
 }
 
+/// The moves that a folder is kept back for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WaitsFor {
+    /// The ID of one of them.
+    pub(crate) intent_id: String,
+    pub(crate) count: u64,
+}
+
+/// Moves that take something out of a folder.
+struct Before {
+    /// The name of the [`QueuedMove`].
+    name: String,
+    moves: WaitsFor,
+}
+
 /// A move, as far as the order needs it.
 struct QueuedMove {
     /// The folder that it moves, or a name for all notes that go to the same folders.
@@ -109,7 +128,7 @@ struct QueuedMove {
     /// The moves that its new place waits for.
     needs: Vec<String>,
     /// The moves that take something out of its folder.
-    leavers: Vec<String>,
+    leavers: Vec<Before>,
 }
 
 /// Whether `start` waits for itself, through others that have not `gone`.
@@ -119,8 +138,9 @@ fn is_in_circle(queue: &[QueuedMove], start: &QueuedMove, gone: &StringSet) -> b
     while let Some(queued) = open.pop() {
         for other in queue.iter().filter(|other| !gone.contains(&other.name)) {
             let mut needs = queued.needs.iter();
+            let mut leavers = queued.leavers.iter();
             let is_before =
-                needs.any(|id| *id == other.name) || queued.leavers.contains(&other.name);
+                needs.any(|id| *id == other.name) || leavers.any(|b| b.name == other.name);
             if is_before && seen.insert(other.name.clone()) {
                 open.push(other);
             }
@@ -129,8 +149,8 @@ fn is_in_circle(queue: &[QueuedMove], start: &QueuedMove, gone: &StringSet) -> b
     seen.contains(&start.name)
 }
 
-/// The folders whose move is kept back.
-fn keep_back(queue: &[QueuedMove]) -> StringSet {
+/// The moves that do not go before the user does something.
+fn find_never(queue: &[QueuedMove]) -> StringSet {
     let mut never = StringSet::new();
     while let Some(queued) = queue.iter().find(|queued| {
         let mut needs = queued.needs.iter();
@@ -139,9 +159,14 @@ fn keep_back(queue: &[QueuedMove]) -> StringSet {
     }) {
         let _ = never.insert(queued.name.clone());
     }
+    never
+}
+
+/// The folders whose move is kept back.
+fn keep_back(queue: &[QueuedMove], never: &StringSet) -> StringSet {
     let mut kept_back = StringSet::new();
     for queued in queue {
-        if queued.leavers.iter().any(|other| !never.contains(other)) {
+        if queued.leavers.iter().any(|b| !never.contains(&b.name)) {
             let _ = kept_back.insert(queued.name.clone());
         }
     }
@@ -154,7 +179,7 @@ fn keep_back(queue: &[QueuedMove]) -> StringSet {
             let mut leavers = queued.leavers.iter();
             !gone.contains(&queued.name)
                 && needs.all(|other| gone.contains(other))
-                && leavers.all(|other| gone.contains(other))
+                && leavers.all(|before| gone.contains(&before.name))
         }) {
             let _ = gone.insert(queued.name.clone());
         }
@@ -165,7 +190,7 @@ fn keep_back(queue: &[QueuedMove]) -> StringSet {
             return kept_back;
         };
         let mut leavers = first.leavers.iter();
-        if !leavers.any(|other| gone.contains(other) && !never.contains(other)) {
+        if !leavers.any(|b| gone.contains(&b.name) && !never.contains(&b.name)) {
             let _ = kept_back.remove(&first.name);
         }
         let _ = gone.insert(first.name.clone());
@@ -245,17 +270,18 @@ fn queue_notes<S: StoragePort + ?Sized>(
     })
 }
 
+/// The folders whose move is kept back, each with what it waits for.
 fn find_kept_back<S: StoragePort + ?Sized>(
     engine: &SyncEngine,
     storage: &mut S,
     moves: &[LocalIntentRecord],
-) -> Result<StringSet, SyncError> {
+) -> Result<StringMap<WaitsFor>, SyncError> {
     if moves.is_empty() {
-        return Ok(StringSet::new());
+        return Ok(StringMap::new());
     }
     let with_leavers = folders_with_leavers(storage, &engine.config().app_kind)?;
     if with_leavers.is_empty() {
-        return Ok(StringSet::new());
+        return Ok(StringMap::new());
     }
     let folders: StringSet = moves.iter().map(|m| m.subject_id.clone()).collect();
     let mut queue: Vec<QueuedMove> = Vec::with_capacity(moves.len());
@@ -274,8 +300,14 @@ fn find_kept_back<S: StoragePort + ?Sized>(
             leavers: Vec::new(),
         });
     }
-    for (left, leaver) in with_leavers {
-        let name = match leaver {
+    for leaving in with_leavers {
+        let Leaving {
+            folder: left,
+            intent_id,
+            count,
+            ..
+        } = leaving;
+        let name = match leaving.leaver {
             Leaver::Folder(id) if folders.contains(&id) => id,
             // It was refused for good.
             Leaver::Folder(_) => continue,
@@ -295,10 +327,52 @@ fn find_kept_back<S: StoragePort + ?Sized>(
         if let Some(queued) = queue.iter_mut().find(|queued| queued.name == left)
             && !is_taken_back
         {
-            queued.leavers.push(name);
+            let moves = WaitsFor { intent_id, count };
+            queued.leavers.push(Before { name, moves });
         }
     }
-    Ok(keep_back(&queue))
+    let never = find_never(&queue);
+    let kept_back = keep_back(&queue, &never);
+    let mut waiting = StringMap::new();
+    for queued in queue.iter().filter(|q| kept_back.contains(&q.name)) {
+        let mut leavers = queued.leavers.iter().filter(|b| !never.contains(&b.name));
+        if let Some(first) = leavers.next() {
+            let mut all = first.moves.clone();
+            all.count += leavers.map(|before| before.moves.count).sum::<u64>();
+            let _ = waiting.insert(queued.name.clone(), all);
+        }
+    }
+    Ok(waiting)
+}
+
+/// Adds what each folder that is kept back waits for, unless a refusal says more.
+pub(crate) fn name_leavers<S: StoragePort + ?Sized>(
+    engine: &SyncEngine,
+    storage: &mut S,
+    writes: &mut PendingWritesCoreResult,
+) -> Result<(), SyncError> {
+    let is_folder_move = |intent: &&LocalIntentRecord| {
+        intent.lane == LocalIntentLane::ContainerMove && intent.failure_code.is_none()
+    };
+    if !writes.local_intents.iter().any(|i| is_folder_move(&i)) {
+        return Ok(());
+    }
+    let moves = list_moves(storage)?;
+    let kept_back = find_kept_back(engine, storage, &moves)?;
+    for intent in writes.local_intents.iter().filter(is_folder_move) {
+        let Some(waits_for) = kept_back.get(&intent.subject_id) else {
+            continue;
+        };
+        if let Some(item) = moved_item(storage, &waits_for.intent_id)? {
+            let leaver = PendingLeaver {
+                name: item.name,
+                is_folder: item.is_folder,
+                others: waits_for.count.saturating_sub(1),
+            };
+            let _ = writes.intent_leavers.insert(intent.id.clone(), leaver);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn select_move_intent<S: StoragePort + ?Sized>(
@@ -309,7 +383,8 @@ pub(crate) fn select_move_intent<S: StoragePort + ?Sized>(
     let moves = list_moves(storage)?;
     let kept_back = find_kept_back(&runtime.engine, storage, &moves)?;
     for intent in moves {
-        if kept_back.contains(&intent.subject_id) || has_to_wait(&runtime.engine, storage, &intent)?
+        if kept_back.contains_key(&intent.subject_id)
+            || has_to_wait(&runtime.engine, storage, &intent)?
         {
             continue;
         }

@@ -12,6 +12,10 @@ import {
 import { EXPLORER_LABELS } from "../../labels";
 import { WriteQueueConfirmDialog } from "./ExplorerWriteQueueConfirmDialog";
 import { ExplorerWriteQueueEntryView } from "./ExplorerWriteQueueViews";
+import {
+  getWriteQueueItemDetail,
+  getWriteQueueItemKey,
+} from "./writeQueueItems";
 
 afterEach(cleanup);
 
@@ -69,6 +73,31 @@ test("explains why an errored entry is stuck in its detail view", () => {
   // The General section names the entry; no header repeats it.
   expect(view.container.querySelector(".mini-app-header")).toBeNull();
   expect(view.getAllByText("Offline note").length).toBeGreaterThan(0);
+});
+
+test.each([
+  [{ isFolder: false, name: "Budget", others: 0 }, '"Budget" has left'],
+  [
+    { isFolder: true, name: "Taxes", others: 3 },
+    '"Taxes" and 3 more have left',
+  ],
+  [{ isFolder: false, name: null, others: 0 }, "a note has left"],
+  [{ isFolder: true, name: " ", others: 1 }, "a folder and 1 more have left"],
+])("a folder that is kept back says what it waits for: %o", (leaver, text) => {
+  const moved = item({
+    objectKind: "container",
+    operations: [operation({ kind: "move", leaver })],
+  });
+  const view = renderEntry({
+    items: [moved],
+    selectedEntryKey: getWriteQueueItemKey(moved),
+  });
+  const reason = getWriteQueueItemDetail(moved) ?? "";
+  expect(reason).toStartWith(`Waiting until ${text} this folder, `);
+  expect(view.getByText(reason)).toBeTruthy();
+  expect(
+    view.queryByText(EXPLORER_LABELS.writeQueueEntryReasonQueued),
+  ).toBeNull();
 });
 
 test("a write that is simply tried again says how the last try ended", () => {

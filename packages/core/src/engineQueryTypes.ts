@@ -258,8 +258,19 @@ export interface EnginePendingAttachmentUploadItem {
   readonly organizationId: string | null;
 }
 
+/** Something that has to leave a folder on the server before that folder is moved. */
+export interface EnginePendingLeaver {
+  readonly isFolder: boolean;
+  /** Its name on this device, if there is one. */
+  readonly name: string | null;
+  /** How many more have to leave. */
+  readonly others: number;
+}
+
 export interface EnginePendingLocalIntentItem extends EngineLocalIntentSummary {
   readonly lastTry: EngineFailedTry | null;
+  /** Of a folder's move that is kept back: what it waits for. */
+  readonly leaver: EnginePendingLeaver | null;
   /** The organization of the target folder. */
   readonly organizationId: string | null;
 }
