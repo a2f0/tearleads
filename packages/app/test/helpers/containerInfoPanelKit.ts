@@ -53,6 +53,34 @@ export const READ_MODEL: OrganizationDirectoryAndGroups = {
   readModelCursor: "cursor-1",
 };
 
+const GROUPS = ["Admins", "Editors", "Writers"].map((name) => ({
+  createdAt: "2026-05-18T00:00:00.000Z",
+  currentState: {
+    keyEpoch: 1,
+    keyFingerprint: `${name}-key`,
+    memberCount: 1,
+    stateHash: `${name}-state`,
+    version: 1,
+  },
+  groupId: `group-${name}`,
+  isBuiltin: false,
+  name,
+  nameUnreadable: false,
+  organizationId: "org-1",
+}));
+export const READ_MODEL_WITH_GROUPS: OrganizationDirectoryAndGroups = {
+  ...READ_MODEL,
+  groups: GROUPS,
+};
+
+export function grant(
+  subjectId: string,
+  accessLevel: ExplorerContainerInfoGrant["accessLevel"] = "write",
+): ExplorerContainerInfoGrant {
+  const subjectType = subjectId.startsWith("group-") ? "group" : "user";
+  return { accessLevel, subjectId, subjectType };
+}
+
 const ERIN_GRANT: ExplorerContainerInfoGrant = {
   accessLevel: "read",
   subjectId: "user-erin",
@@ -100,6 +128,7 @@ export function panelElement(
     loadContainerInfo,
     logError: () => undefined,
     onOpenGrant: () => undefined,
+    online: true,
     peerUserId: null,
     primaryDocumentSettings: null,
     readModelProjection: readModel,

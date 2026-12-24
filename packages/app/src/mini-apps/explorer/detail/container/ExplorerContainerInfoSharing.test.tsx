@@ -24,12 +24,14 @@ import {
 } from "@testing-library/react";
 import {
   containerInfo,
+  grant,
   openMenuOptions,
   openUserShare,
   panelElement,
   picked,
   pickOption,
   READ_MODEL,
+  READ_MODEL_WITH_GROUPS,
   rows,
   type ShareWithUser,
   shareIsOff,
@@ -256,32 +258,7 @@ test("a share settling after a folder switch leaves the new folder alone", async
   }
 });
 
-describe("a change from another device, with the Sharing tab open", () => {
-  const GROUPS = ["Admins", "Editors", "Writers"].map((name) => ({
-    createdAt: "2026-05-18T00:00:00.000Z",
-    currentState: {
-      keyEpoch: 1,
-      keyFingerprint: `${name}-key`,
-      memberCount: 1,
-      stateHash: `${name}-state`,
-      version: 1,
-    },
-    groupId: `group-${name}`,
-    isBuiltin: false,
-    name,
-    nameUnreadable: false,
-    organizationId: "org-1",
-  }));
-  const PROJECTION = { ...READ_MODEL, groups: GROUPS };
-
-  function grant(
-    subjectId: string,
-    accessLevel: ExplorerContainerInfoGrant["accessLevel"] = "write",
-  ): ExplorerContainerInfoGrant {
-    const subjectType = subjectId.startsWith("group-") ? "group" : "user";
-    return { accessLevel, subjectId, subjectType };
-  }
-
+describe("the Sharing tab, while it stays open", () => {
   let engine: ReturnType<typeof createMockEngineClient>;
   let engineSpy: ReturnType<typeof spyOn>;
   /** Who has access, as the server has it. */
@@ -314,21 +291,28 @@ describe("a change from another device, with the Sharing tab open", () => {
     });
   }
 
+  /** The panel, which has the group names already, as its revision says. */
+  const element = panelElement(
+    async () => true,
+    READ_MODEL_WITH_GROUPS,
+    async () => {
+      loads += 1;
+      return answer();
+    },
+  );
+  function panel(online: boolean) {
+    const props = { ...element.props, online, readModelRevision: 1 };
+    return { ...element, props };
+  }
+
+  async function setOnline(view: ReturnType<typeof render>, online: boolean) {
+    view.rerender(panel(online));
+    await pass(0);
+  }
+
   /** The panel's Sharing tab, open for so long that a change is loaded soon. */
   async function openSharing() {
-    const element = panelElement(
-      async () => true,
-      PROJECTION,
-      async () => {
-        loads += 1;
-        return answer();
-      },
-    );
-    // The revision stands for the group names, which the panel has already.
-    const view = render({
-      ...element,
-      props: { ...element.props, readModelRevision: 1 },
-    });
+    const view = render(panel(true));
     await pass(0);
     fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
     await pass(CONTAINER_INFO_REST_MS);
@@ -454,14 +438,9 @@ describe("a change from another device, with the Sharing tab open", () => {
     });
   }
 
-  test("a reload that fails or finds nothing keeps the rows", async () => {
+  test("a reload that fails keeps the rows, and is tried again", async () => {
     serverHas(grant("user-carol"));
     const view = await openSharing();
-    answer = async () => ({ ...containerInfo(), remoteInfo: null });
-    await reportChange();
-    expect(rows(view)).toEqual(["Carol user write"]);
-
-    await pass(CONTAINER_INFO_REST_MS);
     answer = async () => {
       throw new Error("Container info could not be loaded.");
     };
@@ -469,21 +448,38 @@ describe("a change from another device, with the Sharing tab open", () => {
     expect(rows(view)).toEqual(["Carol user write"]);
     expect(view.container.textContent).toContain("could not be loaded");
 
-    // The old rows are no newer for a reload without access data.
-    await pass(CONTAINER_INFO_REST_MS);
-    answer = async () => ({ ...containerInfo(), remoteInfo: null });
-    await reportChange();
-    expect(rows(view)).toEqual(["Carol user write"]);
-    expect(view.container.textContent).toContain("could not be loaded");
-
-    await pass(CONTAINER_INFO_REST_MS);
     const later = Promise.withResolvers<ContainerInfo>();
     answer = () => later.promise;
-    await reportChange();
+    await pass(CONTAINER_INFO_REST_MS);
+    expect(loads).toBe(3);
     expect(view.container.textContent).toContain("could not be loaded");
     await act(async () => later.resolve(containerInfo([])));
     expect(rows(view)).toEqual([]);
     expect(view.container.textContent).not.toContain("could not be loaded");
-    expect(loads).toBe(5);
+    await pass(CONTAINER_INFO_REST_MS * 10);
+    expect(loads).toBe(3);
+  });
+
+  test("offline the panel keeps the rows and says so, until it is back", async () => {
+    serverHas(grant("user-carol"));
+    const view = await openSharing();
+    const note = EXPLORER_LABELS.containerInfoOffline;
+    expect(view.queryByText(note)).toBeNull();
+
+    answer = async () => ({ ...containerInfo(), remoteInfo: null });
+    await setOnline(view, false);
+    expect(rows(view)).toEqual(["Carol user write"]);
+    expect(view.queryByText(note)).not.toBeNull();
+    fireEvent.click(view.getByRole("tab", { name: "General" }));
+    expect(view.queryByText(note)).toBeNull();
+    fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
+    await pass(CONTAINER_INFO_REST_MS * 10);
+    expect(loads).toBe(2);
+
+    serverHas();
+    await setOnline(view, true);
+    expect(rows(view)).toEqual([]);
+    expect(view.queryByText(note)).toBeNull();
+    expect(loads).toBe(3);
   });
 });

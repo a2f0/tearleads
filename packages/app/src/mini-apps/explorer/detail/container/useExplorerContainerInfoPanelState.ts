@@ -52,6 +52,7 @@ export interface ExplorerContainerInfoPanelProps {
     },
     position?: MiniAppWindowPosition,
   ) => void;
+  online: boolean;
   readModelProjection?: OrganizationDirectoryAndGroups | null | undefined;
   readModelRevision?: number | undefined;
   readModelScope?: object | null | undefined;
@@ -227,6 +228,7 @@ export function useExplorerContainerInfoPanelState(
   const containerInfoState = useExplorerContainerInfo({
     containerId,
     loadContainerInfo: params.loadContainerInfo,
+    online: params.online,
     organizationReadModelProjection: params.readModelProjection,
     organizationReadModelRevision: params.readModelRevision,
     organizationReadModelScope: params.readModelScope,
