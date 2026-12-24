@@ -293,13 +293,6 @@ fn refuses_a_change_that_does_not_apply_to_the_group() {
         (unknown, bob.clone(), "not in the organization directory"),
         (TEAM, bob, "already a group member"),
         (TEAM, remove(CAROL), "not a group member"),
-        (
-            TEAM,
-            GroupCommitChange::RevokeGrant {
-                container_id: OTHER_CONTAINER.to_owned(),
-            },
-            "no grant to that container",
-        ),
         (ADMINS, remove(ALICE), "last group admin"),
         (ADMINS, GroupCommitChange::Delete, "must include Admins"),
         (MEMBERS, GroupCommitChange::Delete, "must include Admins"),
@@ -490,4 +483,18 @@ fn a_revoked_grant_still_names_its_container() {
         commit.group_head,
         Some(compute_authored_policy_head(&request_of(&commit)["groupPolicy"]).unwrap())
     );
+}
+
+/// A deleted container that is back may still name the group. Only the container shows it.
+#[test]
+fn a_container_that_the_policy_does_not_grant_is_read_as_well() {
+    let mut org = granted_organization();
+    let container_id = OTHER_CONTAINER.to_owned();
+    let revoke = GroupCommitChange::RevokeGrant { container_id };
+    let commit = org.author("revoke", TEAM, &revoke).unwrap();
+    let containers = commit.containers.as_ref().unwrap();
+    assert_eq!(containers.grants[0].container_id, CONTAINER);
+    assert_eq!(containers.grants[1].container_id, OTHER_CONTAINER);
+    assert!(!containers.may_be_deleted.contains(OTHER_CONTAINER));
+    assert!(request_of(&commit)["groupPolicy"]["grants"][1].is_null());
 }

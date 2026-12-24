@@ -120,7 +120,7 @@ impl PathStanding {
 
     /// The path with the states of `current`, the path of [`Self::later_folder`] as
     /// it is now, or `None` if a folder on it is not where the proof has it.
-    fn brought_up_to(&self, current: &[Value]) -> Option<Vec<Value>> {
+    pub(super) fn brought_up_to(&self, current: &[Value]) -> Option<Vec<Value>> {
         let later = *self.older.last()?;
         let (passed, rest) = self.named.split_at_checked(later + 1)?;
         let is_same_place = passed

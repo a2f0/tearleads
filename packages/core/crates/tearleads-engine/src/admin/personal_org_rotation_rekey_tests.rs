@@ -11,6 +11,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::hex_lower;
 use crate::sync::mutations::unwrap_container_kek_path_for_mutation;
+use crate::sync::projections::deletion::ProvenDeletions;
 use crate::sync_container_stale_projection_helpers::{World, folder_in, opened_with};
 use crate::sync_container_test_helpers::{RecordedRequest, SplitMixRng, make_ctx, signer_keys_for};
 use crate::test_support::TestRng;
@@ -250,7 +251,7 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
                 &mut HeldProjectionCitations::default(),
                 &ids,
                 &may_be_deleted,
-                &mut StringSet::new(),
+                &mut ProvenDeletions::default(),
                 &ctx,
                 &before_policies,
                 &mut served,

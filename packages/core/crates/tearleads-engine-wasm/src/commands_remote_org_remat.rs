@@ -17,6 +17,7 @@ use tearleads_engine::sync::mutations::{
     parse_and_verify_container_mutation_ack, parse_descendant_rekeys_required,
     persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
 };
+use tearleads_engine::sync::projections::deletion::ProvenDeletions;
 use zeroize::Zeroizing;
 
 use crate::commands_remote_containers::path_container_ids;
@@ -38,6 +39,19 @@ pub(crate) struct ContainerRewrite {
     group_batch: PlannedGroupBatch,
     /// The folders that got a new key before the commit, with those above them.
     renewed: StringSet,
+}
+
+/// What a commit has to do with the folders that its groups can open.
+pub(crate) enum RewritePlan {
+    /// To send these changes.
+    Ready(ContainerRewrite),
+    /// To be signed again first, because the group can give up the grants of folders that
+    /// were deleted.
+    SignAgain {
+        without_grant: StringSet,
+        /// As in [`ContainerRewrite`].
+        renewed: StringSet,
+    },
 }
 
 fn verify_ack_slice(
@@ -108,11 +122,21 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
     container_ids: &[String],
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
     renewed: &mut StringSet,
+    proven: &mut ProvenDeletions,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
-    let mut proven = StringSet::new();
+    // A group gives up a grant only with a new key.
+    let rotates = containers.key_rotated;
+    let groups_now = rotates.then_some(&containers.groups_before_commit);
     let mut read = |ports: &mut RematClientPorts<'_, '_, '_, '_, H>| {
         let may_be_deleted = &containers.may_be_deleted;
-        fetch_verified_projections_batch(ports, inputs, container_ids, may_be_deleted, &mut proven)
+        fetch_verified_projections_batch(
+            ports,
+            inputs,
+            container_ids,
+            may_be_deleted,
+            groups_now,
+            proven,
+        )
     };
     let mut before = inputs.group_policies.clone();
     let member = containers.member.as_ref().map(|it| &it.before_commit);
@@ -174,7 +198,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
     group_id: &str,
     containers: &GrantedContainers,
     mutation: &mut AuthoredPrincipalMutation,
-) -> Result<ContainerRewrite, SyncError> {
+) -> Result<RewritePlan, SyncError> {
     let member_grants = containers.member.iter().flat_map(|m| &m.grants);
     let mut container_ids = Vec::new();
     for grant in member_grants.chain(&containers.grants) {
@@ -183,6 +207,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         }
     }
     let (mut temp_keks, mut renewed) = (StringMap::new(), StringSet::new());
+    let mut proven = ProvenDeletions::default();
     let projections_by_id = read_folders_to_rewrite(
         ports,
         inputs,
@@ -190,7 +215,17 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
         &container_ids,
         &mut temp_keks,
         &mut renewed,
+        &mut proven,
     )?;
+    let mut without_grant = proven.without_grant;
+    // Those of an enrolment in Members stay.
+    without_grant.retain(|id| containers.grants.iter().any(|it| it.container_id == id));
+    if !without_grant.is_empty() {
+        return Ok(RewritePlan::SignAgain {
+            without_grant,
+            renewed,
+        });
+    }
     let member = containers.member.as_ref();
     let rotated = [
         containers.key_rotated.then_some(group_id),
@@ -248,12 +283,12 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
             revoked_container_id: containers.revoked_container_id.as_deref(),
         },
     )?;
-    Ok(ContainerRewrite {
+    Ok(RewritePlan::Ready(ContainerRewrite {
         state,
         member_heads,
         group_batch,
         renewed,
-    })
+    }))
 }
 
 /// Submits the commit, adding the descendants the server says it must carry.

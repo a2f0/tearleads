@@ -7,7 +7,9 @@ use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::local_sync_notices::list_local_sync_notices;
 
-use tearleads_engine::sync::mutations::{AccessEventSignInput, sign_access_event};
+use tearleads_engine::sync::mutations::{
+    AccessEventSignInput, rebase_container_writer_projection, sign_access_event,
+};
 
 use super::names::cached_group;
 use super::recipients::{policy_of, served};
@@ -32,6 +34,9 @@ struct SharedFolder {
     groups: Groups,
     /// The folder as the server has it. First with the first key of the group.
     folder: Value,
+    /// The root folder as a deletion names it, if it has changed since: see
+    /// [`Self::close_home`].
+    home_before: Option<Value>,
     /// The folder [`BELOW_ID`], which hangs on the key of `folder`.
     below: Option<Value>,
     /// The folder [`OTHER_ID`], which the group does not have yet.
@@ -87,6 +92,7 @@ impl SharedFolder {
         let mut shared = Self {
             groups,
             folder,
+            home_before: None,
             below: None,
             other,
             refusal: None,
@@ -116,7 +122,11 @@ impl SharedFolder {
 
     /// The server's answer once the folder was deleted, with the proof.
     fn deleted(&self) -> Value {
-        let path = self.folder["path"].as_array().unwrap().iter();
+        let folder = match &self.home_before {
+            Some(home) => rebase_container_writer_projection(&self.folder, home).unwrap(),
+            None => self.folder.clone(),
+        };
+        let path = folder["path"].as_array().unwrap().iter();
         let hash_of = |state: &Value| state["manifestHash"].as_str().unwrap().to_owned();
         let hashes: Vec<String> = path.map(hash_of).collect();
         let mut sorted = hashes.clone();
@@ -138,7 +148,7 @@ impl SharedFolder {
         };
         let mut rng = HostRng::new(&self.groups.host);
         let signed = sign_access_event(&mut rng, &input, &self.deleter.author).unwrap();
-        let mut answer = served(&self.folder);
+        let mut answer = served(&folder);
         let folder = answer["results"][0]["projection"].take();
         let levels = folder["containerKeks"].as_array().unwrap().iter();
         let earlier = levels.flat_map(|it| it["containerManifestHistory"].as_array().unwrap());
@@ -157,9 +167,9 @@ impl SharedFolder {
         let asked = self.ask(operation, change, &self.deleted());
         let change = self.next_change(asked);
         let policy = &self.accept(&change, &[])["groupPolicy"];
-        assert_eq!(policy["containerMutations"], json!([]), "{operation}");
-        // The server refuses a policy that drops a grant on the side.
-        assert_eq!(policy["grants"], json!([write_grant()]), "{operation}");
+        assert_eq!(rewritten_by(policy), 0, "{operation}");
+        let kept = self.home_before.iter().map(|_| write_grant());
+        assert_eq!(policy["grants"], kept.collect::<Value>(), "{operation}");
         policy["state"]["keyEpoch"].as_u64().unwrap()
     }
 
@@ -176,6 +186,7 @@ impl SharedFolder {
                     Some(below) => served(below),
                     None => failed(BELOW_ID, 404, "container_not_found"),
                 },
+                HOME_ID => failed(HOME_ID, 403, "forbidden"),
                 _ => match self.refusal {
                     GONE => self.deleted(),
                     Some((status, code)) => failed(CONTAINER_ID, status, code),
@@ -242,7 +253,7 @@ impl SharedFolder {
             }
         }
         let rewritten = body["groupPolicy"]["containerMutations"].as_array();
-        let acknowledged = rewritten.unwrap().iter().map(|change| {
+        let acknowledged = rewritten.into_iter().flatten().map(|change| {
             let id = &change["event"]["objectId"];
             let state = before.iter().find(|state| state["containerId"] == *id);
             let mut change = change.clone();
@@ -288,6 +299,11 @@ impl SharedFolder {
     }
 }
 
+/// How many folders the commit of `policy` rewrites. It names none if the group has none.
+fn rewritten_by(policy: &Value) -> usize {
+    policy["containerMutations"].as_array().map_or(0, Vec::len)
+}
+
 /// The folder was deleted.
 const GONE: Option<(u16, &str)> = Some((404, "container_not_found"));
 
@@ -306,15 +322,17 @@ fn remove_bob() -> Value {
     json!({ "userId": BOB_ID })
 }
 
+/// Alice deleted it and is an admin there. The first person in the group gets a new key.
 #[test]
-fn people_join_and_leave_a_group_whose_folder_was_deleted() {
+fn a_group_gives_up_the_grant_of_a_deleted_folder_with_its_next_key() {
     let mut shared = SharedFolder::new();
     let joined = shared.commit_without_the_folder("addUserToGroup", &add_bob());
-    let left = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
-    assert_eq!(left, joined + 1);
-    let notices = shared.notices();
-    assert_eq!(notices.len(), 1);
-    assert!(notices[0].contains("\u{201c}Taxes\u{201d}"), "{notices:?}");
+    // No later change has to ask for the folder.
+    let asked = shared.groups.ask("removeUserFromGroup", &remove_bob());
+    let (id, _, url, body) = first_http(&asked);
+    let left = shared.accept(&Change { id, url, body }, &[]);
+    assert_eq!(left["groupPolicy"]["state"]["keyEpoch"], joined + 1);
+    assert_eq!(shared.notices(), [""; 0]);
     assert_eq!(shared.incidents(), 0);
 }
 
@@ -326,8 +344,10 @@ fn a_change_without_a_new_key_reports_no_folder() {
     let commit = shared.share_another();
     let [_, other] = shared.states();
     let commit = shared.accept(&commit, &[&other]);
-    let rewritten = commit["groupPolicy"]["containerMutations"].as_array();
-    assert_eq!(rewritten.unwrap().len(), 1, "{commit}");
+    assert_eq!(rewritten_by(&commit["groupPolicy"]), 1, "{commit}");
+    // The server refuses a policy that drops a grant without a new key.
+    let grants = commit["groupPolicy"]["grants"].as_array().unwrap();
+    assert!(grants.contains(&write_grant()), "{commit}");
     assert_eq!(shared.notices(), [""; 0]);
 }
 
@@ -398,6 +418,7 @@ fn a_grant_of_the_deleted_folder_itself_stops() {
 #[test]
 fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {
     let mut shared = SharedFolder::new();
+    shared.close_home();
     shared.refusal = GONE;
     // Adding the first person makes a new key. Alice made the group as an admin of the
     // organization and is not in it, so she cannot open its key to hand it to Bob.

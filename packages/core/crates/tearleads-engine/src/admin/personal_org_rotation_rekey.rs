@@ -28,6 +28,7 @@ use crate::sync::mutations::{
     GroupPrincipalPolicyRef, build_container_rekey_plan, outdated_folder_above, path_container_ids,
     rebase_on_deepest_ancestor,
 };
+use crate::sync::projections::deletion::ProvenDeletions;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -41,7 +42,7 @@ pub(super) struct RekeyPlanState {
 
 /// Reads the folders `ids` and verifies them. Leaves out one of `may_be_deleted` that was
 /// deleted, and adds it to `proven` once the proof is verified. See
-/// [`query_folders_to_rewrite`].
+/// [`query_folders_to_rewrite`], and [`FolderDeletions::prove`] for `groups_now`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fetch_verified_projections<S, H, K, C, R>(
     storage: &mut S,
@@ -51,7 +52,8 @@ pub(super) fn fetch_verified_projections<S, H, K, C, R>(
     held: &mut HeldProjectionCitations,
     ids: &[String],
     may_be_deleted: &StringSet,
-    proven: &mut StringSet,
+    groups_now: Option<&StringMap<GroupPrincipalPolicyRef>>,
+    proven: &mut ProvenDeletions,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<BTreeMap<String, Value>, SyncError>
 where
@@ -69,7 +71,16 @@ where
         may_be_deleted,
     )?;
     let sync_client = client.as_sync_client_mut();
-    deletions.prove(storage, sync_client, crypto, rng, held, ctx, proven)?;
+    deletions.prove(
+        storage,
+        sync_client,
+        crypto,
+        rng,
+        held,
+        ctx,
+        groups_now,
+        proven,
+    )?;
     for (_, projection) in &served {
         ctx.accept(storage, projection)?;
     }
@@ -90,7 +101,7 @@ pub(super) fn renew_returned_ancestors<S, H, K, R, C>(
     held: &mut HeldProjectionCitations,
     ids: &[String],
     may_be_deleted: &StringSet,
-    proven: &mut StringSet,
+    proven: &mut ProvenDeletions,
     ctx: &ContainerMutationContext<'_>,
     before_policies: &StringMap<GroupPrincipalPolicyRef>,
     served: &mut BTreeMap<String, Value>,
@@ -138,6 +149,7 @@ where
             held,
             ids,
             may_be_deleted,
+            Some(before_policies),
             proven,
             ctx,
         )?;
@@ -257,6 +269,20 @@ pub(super) fn should_rotate_group(
     })
 }
 
+/// The directory of the organization once one of its groups is at `head`.
+fn with_new_head(
+    descriptor: &OrganizationAuthorityDescriptor,
+    head: &PrincipalHeadRef,
+) -> OrganizationAuthorityDescriptor {
+    let mut next = descriptor.clone();
+    next.group_heads
+        .retain(|other| other.principal_id != head.principal_id);
+    next.group_heads.push(head.clone());
+    next
+}
+
+/// Gives one group a new key. The policy is signed a second time if the group can give up
+/// the grant of a deleted folder, which only reading its folders shows.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rotate_one_personal_group<S, H, K, R, C>(
     storage: &mut S,
@@ -285,7 +311,7 @@ where
 {
     let org_snap = parse_snapshot_from_summary(org_summary)?;
     let admins_snap = parse_snapshot_from_summary(admins_summary)?;
-    let target_snap = parse_snapshot_from_summary(target_summary)?;
+    let mut target_snap = parse_snapshot_from_summary(target_summary)?;
     let mut member_ids: Vec<String> = target_snap
         .projection
         .iter()
@@ -305,82 +331,78 @@ where
         signing_secret_key: actor.signer_signing_secret_key,
         checkpoints: RecipientCheckpoints::load_with_identities(storage)?,
     };
-    let rotated = build_rotate_group_key_policy(
-        rng,
-        &signer,
-        &GroupPolicyUpdateContext {
-            current: &target_snap,
-            external_authority: external_authority_head,
-            signed_at: now_iso,
-            container_mutations: None,
-        },
-        &target_member_targets,
-    )?;
-    let next_enc_pk = rotated
-        .request_json
-        .pointer("/state/encapsulationPublicKey")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("rotated group policy missing encapsulationPublicKey"))?
-        .to_owned();
-    let mut next_heads: Vec<PrincipalHeadRef> = descriptor
-        .group_heads
-        .iter()
-        .filter(|h| h.principal_id != rotated.head.principal_id)
-        .cloned()
-        .collect();
-    next_heads.push(rotated.head.clone());
-    let next_descriptor = OrganizationAuthorityDescriptor {
-        organization_id: descriptor.organization_id.clone(),
-        admin_group_id: descriptor.admin_group_id.clone(),
-        member_group_id: descriptor.member_group_id.clone(),
-        group_heads: next_heads,
-    };
-    let org_policy = build_organization_directory_successor_policy(
-        rng,
-        &signer,
-        &OrgDirectorySuccessorInput {
-            current: &org_snap,
-            next_descriptor: &next_descriptor,
-            admin_projection: &admins_snap.projection,
-            admin_targets: &admin_targets,
-            signer_encryption_secret_key: None,
-            signed_at: now_iso,
-        },
-    )?;
-    let (caller_keys, group_policies) = load_org_group_maps(
-        storage,
-        client,
-        trust,
-        organization_id,
-        descriptor,
-        admins_summary,
-        target_summary,
-        &rotated.head,
-        &next_enc_pk,
-        rotated.principal_secret_key,
-        actor,
-        now_iso,
-        now_epoch_ms,
-    )?;
-    let target_policy_before = build_group_policy_ref(target_summary, None);
-    let _ = commit_rotated_group_with_rekeys(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        actor,
-        organization_id,
-        &target_snap.head.principal_id,
-        &target_snap.grants,
-        rotated.request_json,
-        &org_policy.request_json,
-        &caller_keys,
-        &group_policies,
-        &target_policy_before,
-        trust,
-        now_iso,
-        effects,
-    )?;
-    Ok(())
+    loop {
+        let rotated = build_rotate_group_key_policy(
+            rng,
+            &signer,
+            &GroupPolicyUpdateContext {
+                current: &target_snap,
+                external_authority: external_authority_head,
+                signed_at: now_iso,
+                container_mutations: None,
+            },
+            &target_member_targets,
+        )?;
+        let next_enc_pk = rotated
+            .request_json
+            .pointer("/state/encapsulationPublicKey")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                SyncError::protocol("rotated group policy missing encapsulationPublicKey")
+            })?
+            .to_owned();
+        let org_policy = build_organization_directory_successor_policy(
+            rng,
+            &signer,
+            &OrgDirectorySuccessorInput {
+                current: &org_snap,
+                next_descriptor: &with_new_head(descriptor, &rotated.head),
+                admin_projection: &admins_snap.projection,
+                admin_targets: &admin_targets,
+                signer_encryption_secret_key: None,
+                signed_at: now_iso,
+            },
+        )?;
+        let (caller_keys, group_policies) = load_org_group_maps(
+            storage,
+            client,
+            trust,
+            organization_id,
+            descriptor,
+            admins_summary,
+            target_summary,
+            &rotated.head,
+            &next_enc_pk,
+            rotated.principal_secret_key,
+            actor,
+            now_iso,
+            now_epoch_ms,
+        )?;
+        let target_policy_before = build_group_policy_ref(target_summary, None);
+        let without_grant = commit_rotated_group_with_rekeys(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            actor,
+            organization_id,
+            &target_snap.head.principal_id,
+            &target_snap.grants,
+            rotated.request_json,
+            &org_policy.request_json,
+            &caller_keys,
+            &group_policies,
+            &target_policy_before,
+            trust,
+            now_iso,
+            effects,
+        )?;
+        if without_grant.is_empty() {
+            return Ok(());
+        }
+        // Nothing was sent. The group gives up these grants, so its policy is signed again.
+        let grants = &mut target_snap.grants;
+        grants.retain(|grant| !without_grant.contains(&grant.container_id));
+    }
 }

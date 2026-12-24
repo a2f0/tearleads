@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::admin::group_commit::{
     AuthoredGroupCommit, GrantedContainers, GroupCommitChange, GroupCommitInput,
     author_group_commit, directory_group_policies,
@@ -23,7 +23,9 @@ use tearleads_engine::admin::policy_journal::{
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigner};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
+use tearleads_engine::sync::mutations::{
+    CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
+};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
@@ -34,7 +36,7 @@ use crate::commands_remote_containers::{
 use crate::commands_remote_org_group_keys::adopt_committed_groups;
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_remat::{
-    persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
+    RewritePlan, persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
 };
 use crate::commands_remote_org_remat_plan::{RematClientPorts, RematMutationInputs};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
@@ -43,6 +45,14 @@ use crate::sync_effects::StepHttpPort;
 
 type CommitReport = (Value, Vec<&'static str>);
 pub(crate) type CommitResult = Result<CommitReport, SyncError>;
+
+/// What became of a signed commit that rewrites folders.
+enum Submission {
+    Sent(JournalSubmitOutcome),
+    /// Nothing was sent. It has to be signed again without the grants of these folders,
+    /// which were deleted.
+    SignAgain(StringSet),
+}
 
 /// What became of one attempt to commit a group change.
 enum CommitAttempt {
@@ -240,6 +250,25 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
     }
 }
 
+/// Who signs the policies of the commit.
+fn policy_signer<'a, H: EngineHostCallbacks>(
+    author: &'a ContainerMutationAuthor,
+    spec: &GroupCommitSpec,
+    storage: &mut HostStoragePort<'_, H>,
+) -> Result<PrincipalSigner<'a>, SyncError> {
+    Ok(PrincipalSigner {
+        user_id: &author.signer_user_id,
+        // Containers name a root signer by its key, and policies as `root`.
+        device_id: match spec.scope.device_signer {
+            Some(_) => &author.signer_device_id,
+            None => "root",
+        },
+        signing_public_key: &author.signer_public_key,
+        signing_secret_key: &author.signer_secret_key,
+        checkpoints: RecipientCheckpoints::load_with_identities(storage)?,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn attempt_group_commit<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
@@ -281,50 +310,48 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
             &created
         }
     };
-    let checkpoints = RecipientCheckpoints::load_with_identities(storage)?;
-    let AuthoredGroupCommit {
-        mut mutation,
-        group_head,
-        containers,
-    } = author_group_commit(
-        storage,
-        rng,
-        &PrincipalSigner {
-            user_id: &author.signer_user_id,
-            // Containers name a root signer by its key, and policies as `root`.
-            device_id: match spec.scope.device_signer {
-                Some(_) => &author.signer_device_id,
-                None => "root",
-            },
-            signing_public_key: &author.signer_public_key,
-            signing_secret_key: &author.signer_secret_key,
-            checkpoints,
-        },
-        &GroupCommitInput {
-            organization_id: &spec.scope.organization_id,
-            organization_state_hash: &spec.organization_state_hash,
-            group_id: &spec.group_id,
-            change,
-            user_targets: &user_targets,
-            caller_keys: &caller_keys,
-            signed_at: now_iso,
-        },
-    )?;
-    let outcome = match &containers {
-        None => submit_group_commit(storage, client, rng, spec, &mutation)?,
-        Some(containers) => submit_with_containers(
-            storage,
-            client,
-            rng,
-            held,
-            executor.as_deref_mut(),
-            spec,
-            &user_targets,
+    let mut without_grant = StringSet::new();
+    let (mutation, group_head, outcome) = loop {
+        let signer = policy_signer(author, spec, storage)?;
+        let AuthoredGroupCommit {
+            mut mutation,
+            group_head,
             containers,
-            &mut mutation,
-            group_head.as_ref(),
-            now_iso,
-        )?,
+        } = author_group_commit(
+            storage,
+            rng,
+            &signer,
+            &GroupCommitInput {
+                organization_id: &spec.scope.organization_id,
+                organization_state_hash: &spec.organization_state_hash,
+                group_id: &spec.group_id,
+                change,
+                user_targets: &user_targets,
+                caller_keys: &caller_keys,
+                signed_at: now_iso,
+                without_grant: &without_grant,
+            },
+        )?;
+        let submission = match &containers {
+            None => Submission::Sent(submit_group_commit(storage, client, rng, spec, &mutation)?),
+            Some(containers) => submit_with_containers(
+                storage,
+                client,
+                rng,
+                held,
+                executor.as_deref_mut(),
+                spec,
+                &user_targets,
+                containers,
+                &mut mutation,
+                group_head.as_ref(),
+                now_iso,
+            )?,
+        };
+        match submission {
+            Submission::Sent(outcome) => break (mutation, group_head, outcome),
+            Submission::SignAgain(folders) => without_grant.extend(folders),
+        }
     };
     match outcome {
         JournalSubmitOutcome::Committed { response } => finish_commit(
@@ -364,7 +391,7 @@ fn submit_with_containers<H: EngineHostCallbacks>(
     mutation: &mut AuthoredPrincipalMutation,
     group_head: Option<&PrincipalHeadRef>,
     now_iso: &str,
-) -> Result<JournalSubmitOutcome, SyncError> {
+) -> Result<Submission, SyncError> {
     let group_policies = merge_group_policies(
         &containers.group_policies,
         executor
@@ -396,8 +423,19 @@ fn submit_with_containers<H: EngineHostCallbacks>(
         signers: &mut signers,
         warmed_chains: &mut warmed_chains,
     };
-    let mut rewrite =
-        plan_container_rewrite(&mut ports, &inputs, &spec.group_id, containers, mutation)?;
+    let plan = plan_container_rewrite(&mut ports, &inputs, &spec.group_id, containers, mutation)?;
+    let mut rewrite = match plan {
+        RewritePlan::Ready(rewrite) => rewrite,
+        RewritePlan::SignAgain {
+            without_grant,
+            renewed,
+        } => {
+            if let Some(exec) = executor {
+                exec.evict_container_projections(&renewed);
+            }
+            return Ok(Submission::SignAgain(without_grant));
+        }
+    };
     let outcome = submit_with_carried_retries(
         &mut ports,
         &inputs,
@@ -407,7 +445,7 @@ fn submit_with_containers<H: EngineHostCallbacks>(
         mutation,
     )?;
     let JournalSubmitOutcome::Committed { response } = &outcome else {
-        return Ok(outcome);
+        return Ok(Submission::Sent(outcome));
     };
     let evicted = persist_container_rewrite(&mut ports, &inputs, &rewrite, response)?;
     if let (Some(container_id), Some(head)) = (&containers.revoked_container_id, group_head) {
@@ -432,5 +470,5 @@ fn submit_with_containers<H: EngineHostCallbacks>(
             exec.evict_container_projections(&evicted);
         }
     }
-    Ok(outcome)
+    Ok(Submission::Sent(outcome))
 }

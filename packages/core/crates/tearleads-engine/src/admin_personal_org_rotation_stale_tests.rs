@@ -23,7 +23,9 @@ use crate::admin_personal_org_rotation_tests::{
     setup_with_admin_grants,
 };
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::mutations::{ContainerShareRecipient, GroupPrincipalPolicyRef};
+use crate::sync::mutations::{
+    ContainerShareRecipient, GroupPrincipalPolicyRef, rebase_container_writer_projection,
+};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{SyncError, hex_lower};
 use crate::sync_container_query_helpers::share_container_to;
@@ -221,10 +223,21 @@ fn first_admins(http: &StatefulPersonalOrgHttp) -> GroupPrincipalPolicyRef {
     }
 }
 
-/// Alice removes a device after she deleted a container. The server has the container
-/// again when she removes another.
+/// Alice removes a device after she deleted a container.
+#[test]
+fn a_rotation_gives_up_the_grant_of_a_deleted_container() {
+    rotate_past_a_deleted_container(false);
+}
+
+/// The folder that the container was in has changed since, and the server does not show it.
+/// So Alice's device cannot tell whether she is still an admin there, and the grant stays.
+/// The server has the container again when she removes another device.
 #[test]
 fn a_rotation_leaves_out_a_deleted_container_and_reports_one_that_is_back() {
+    rotate_past_a_deleted_container(true);
+}
+
+fn rotate_past_a_deleted_container(is_home_changed: bool) {
     let mut rng = TestRng(61);
     let grant = PrincipalGrantEntry {
         container_id: CONTAINER_ID.to_owned(),
@@ -241,6 +254,25 @@ fn a_rotation_leaves_out_a_deleted_container_and_reports_one_that_is_back() {
         access_level: "admin",
     };
     let (shared, _) = share_container_to(&mut SplitMixRng(9), &made, &alice, &admins, NOW_ISO);
+    let bob = UserActor::new(&mut rng, ORG_ID, "bob", "bob-device").target;
+    let as_reader = ContainerShareRecipient::User {
+        target: &bob,
+        access_level: "read",
+    };
+    let (home_now, _) =
+        share_container_to(&mut SplitMixRng(11), &home, &alice, &as_reader, NOW_ISO);
+    if is_home_changed {
+        let newest = &home_now["path"][0];
+        let pin = AccessManifestCheckpoint {
+            object_kind: "container".to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            object_id: HOME_ID.to_owned(),
+            epoch: newest["state"]["epoch"].as_i64().unwrap(),
+            manifest_hash: newest["manifestHash"].as_str().unwrap().to_owned(),
+            updated_at: NOW_ISO.to_owned(),
+        };
+        let _ = advance_access_manifest_checkpoint(&mut db, &pin).unwrap();
+    }
 
     let mut held = HeldProjectionCitations::default();
     // Whoever had the removed device would keep the key of a folder that is still there.
@@ -266,10 +298,16 @@ fn a_rotation_leaves_out_a_deleted_container_and_reports_one_that_is_back() {
     rotated.unwrap();
     let admins = http.admins_entries.last().unwrap();
     assert_eq!(admins.0["keyEpoch"], 2);
-    assert_eq!(admins.2[0]["containerId"], CONTAINER_ID);
+    let kept = is_home_changed.then_some(CONTAINER_ID);
+    let grants = admins.2.as_array().unwrap().iter();
+    let granted: Vec<_> = grants.map(|grant| &grant["containerId"]).collect();
+    assert_eq!(granted, kept.as_slice());
     assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 1);
+    if !is_home_changed {
+        return;
+    }
 
-    http.container = shared;
+    http.container = rebase_container_writer_projection(&shared, &home_now).unwrap();
     let other = build_user_keys_map(&mut db3).device_id;
     let _ = remove_device(&mut db, &mut http.chain, &mut rng, &root, &other);
     let user_keys = mat.user_keys;

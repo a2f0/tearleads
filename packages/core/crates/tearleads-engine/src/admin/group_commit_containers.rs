@@ -51,6 +51,8 @@ pub struct GrantedContainers {
     pub member: Option<MemberEnrolment>,
     /// Every group in the directory as it stands after the commit.
     pub group_policies: StringMap<GroupPrincipalPolicyRef>,
+    /// Every group in the directory as it stands before the commit.
+    pub groups_before_commit: StringMap<GroupPrincipalPolicyRef>,
     /// The caller's keys together with each group key they open.
     pub caller_keys: CallerUnwrapKeys,
 }
@@ -129,6 +131,16 @@ pub(super) fn granted_containers<S: StoragePort + ?Sized>(
         grants.retain(|g| g.container_id != grant.container_id);
         grants.push(grant.clone());
     }
+    // A deleted container that is back still names the group, whose policy has given up the
+    // grant. If it does not name the group either, the change stops once it was read.
+    if let GroupCommitChange::RevokeGrant { container_id } = change
+        && !grants.iter().any(|g| g.container_id == *container_id)
+    {
+        grants.push(PrincipalGrantEntry {
+            container_id: container_id.clone(),
+            access_level: "read".to_owned(),
+        });
+    }
     if grants.is_empty() && enrolled.is_none_or(|m| m.current.snapshot.grants.is_empty()) {
         return Ok(None);
     }
@@ -148,7 +160,13 @@ pub(super) fn granted_containers<S: StoragePort + ?Sized>(
         let _ = group_policies.insert(policy.principal_id.clone(), policy);
     }
     add_directory_groups(storage, descriptor, &mut group_policies, &mut caller_keys)?;
+    let mut groups_before_commit = group_policies.clone();
+    for successor in std::iter::once(group).chain(enrolled) {
+        let policy = build_group_policy_ref(&successor.current.summary, None);
+        let _ = groups_before_commit.insert(policy.principal_id.clone(), policy);
+    }
     Ok(Some(GrantedContainers {
+        groups_before_commit,
         grants,
         key_rotated: group.key_rotated(),
         revoked_container_id: match change {

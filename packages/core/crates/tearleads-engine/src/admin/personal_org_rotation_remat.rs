@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 use super::granted_folders::report_returned_folders;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
+use super::personal_org_rotation_acks::persist_committed_acks;
 use super::personal_org_rotation_rekey::{
     RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids, renew_returned_ancestors,
 };
@@ -32,11 +33,10 @@ use super::policy_snapshot::{
 };
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAck, ContainerMutationAuthor, ContainerMutationContext,
-    ContainerMutationPlanHead, GroupPrincipalPolicyRef, MAX_ROTATION_CONTAINER_REKEYS,
-    parse_and_verify_container_mutation_ack, parse_descendant_rekeys_required,
-    persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
+    CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, GroupPrincipalPolicyRef,
+    MAX_ROTATION_CONTAINER_REKEYS, parse_descendant_rekeys_required,
 };
+use crate::sync::projections::deletion::ProvenDeletions;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::extract_member_identities;
 use crate::sync::{SyncError, hex_lower};
@@ -213,10 +213,27 @@ where
     }
 }
 
+/// Who signs the changes of the folders.
+fn author_of(
+    actor: &PersonalOrgRotationActor<'_>,
+    organization_id: &str,
+) -> ContainerMutationAuthor {
+    ContainerMutationAuthor {
+        organization_id: organization_id.to_owned(),
+        signer_user_id: actor.user_id.to_owned(),
+        signer_device_id: actor.signer_device_id.to_owned(),
+        signer_public_key: actor.signer_signing_public_key.to_vec(),
+        signer_secret_key: Zeroizing::new(actor.signer_signing_secret_key.to_vec()),
+    }
+}
+
 /// Plans container KEK rekeys for all containers granted to the rotated group,
 /// submits the journaled compound `{ groupPolicy, organizationPolicy }` commit
 /// with carried-descendant retries, verifies & persists container acks, and
 /// records updated KEKs / evicted IDs / committed bundles into `effects`.
+///
+/// Sends nothing if the group can give up grants of deleted folders, and returns these. Its
+/// policy has to be signed again without them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn commit_rotated_group_with_rekeys<S, H, K, R, C>(
     storage: &mut S,
@@ -236,7 +253,7 @@ pub(super) fn commit_rotated_group_with_rekeys<S, H, K, R, C>(
     trust: &ResolvedRotationTrust,
     now_iso: &str,
     effects: &mut PersonalOrgRotationEffects,
-) -> Result<Value, SyncError>
+) -> Result<StringSet, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -244,13 +261,7 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let author = ContainerMutationAuthor {
-        organization_id: organization_id.to_owned(),
-        signer_user_id: actor.user_id.to_owned(),
-        signer_device_id: actor.signer_device_id.to_owned(),
-        signer_public_key: actor.signer_signing_public_key.to_vec(),
-        signer_secret_key: Zeroizing::new(actor.signer_signing_secret_key.to_vec()),
-    };
+    let author = author_of(actor, organization_id);
     let ctx = ContainerMutationContext {
         author: &author,
         caller_keys,
@@ -263,7 +274,12 @@ where
     };
     let ids: Vec<String> = grants.iter().map(|g| g.container_id.clone()).collect();
     let granted = StringSet::from_iter(ids.iter().cloned());
-    let mut proven = StringSet::new();
+    let mut before_policies = group_policies.clone();
+    let _ = before_policies.insert(
+        target_policy_before.principal_id.clone(),
+        target_policy_before.clone(),
+    );
+    let mut proven = ProvenDeletions::default();
     let mut served = fetch_verified_projections(
         storage,
         client,
@@ -272,14 +288,13 @@ where
         held,
         &ids,
         &granted,
+        Some(&before_policies),
         &mut proven,
         &ctx,
     )?;
-    let mut before_policies = group_policies.clone();
-    let _ = before_policies.insert(
-        target_policy_before.principal_id.clone(),
-        target_policy_before.clone(),
-    );
+    if !proven.without_grant.is_empty() {
+        return Ok(proven.without_grant);
+    }
     let mut temp_keks = StringMap::new();
     renew_returned_ancestors(
         storage,
@@ -343,7 +358,7 @@ where
     for (ep, kek) in plan_state.temp_keks {
         let _ = effects.new_keks.insert(ep, kek);
     }
-    Ok(response)
+    Ok(StringSet::new())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -428,7 +443,8 @@ where
                     held,
                     &missing,
                     &none,
-                    &mut StringSet::new(),
+                    None,
+                    &mut ProvenDeletions::default(),
                     ctx,
                 )?;
                 plan_state.projections_by_id.extend(fetched);
@@ -439,62 +455,4 @@ where
             | JournalSubmitOutcome::OutcomeUnknown { error } => return Err(error),
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn persist_committed_acks<S, H, K, R>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    rng: &mut R,
-    organization_id: &str,
-    ctx: &ContainerMutationContext<'_>,
-    heads: &[ContainerMutationPlanHead],
-    response: &Value,
-    now_iso: &str,
-    effects: &mut PersonalOrgRotationEffects,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    if heads.is_empty() {
-        return Ok(());
-    }
-    let ack_items = response
-        .pointer("/groupPolicy/containerMutations")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::protocol("personal org rotation commit omitted containerMutations acks")
-        })?;
-    if ack_items.len() != heads.len() {
-        return Err(SyncError::protocol(
-            "personal org rotation commit returned mismatched containerMutations ack count",
-        ));
-    }
-    let acks: Vec<ContainerMutationAck> = heads
-        .iter()
-        .zip(ack_items.iter())
-        .map(|(h, a)| parse_and_verify_container_mutation_ack(h, a))
-        .collect::<Result<_, _>>()?;
-    let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
-        heads.iter().zip(acks.iter()).collect();
-    persist_acknowledged_container_mutations_atomically(storage, &pairs, now_iso)?;
-    let ancestor_ids: Vec<String> = heads.iter().map(|h| h.container_id.clone()).collect();
-    for cid in &ancestor_ids {
-        let _ = effects.evicted_container_ids.insert(cid.clone());
-    }
-    let recited = recite_held_pinned_descendants(
-        storage,
-        client.as_sync_client_mut(),
-        rng,
-        organization_id,
-        &ancestor_ids,
-        ctx,
-    )?;
-    for cid in recited {
-        let _ = effects.evicted_container_ids.insert(cid);
-    }
-    Ok(())
 }

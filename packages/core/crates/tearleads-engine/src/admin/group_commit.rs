@@ -9,7 +9,7 @@
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{RngPort, StoragePort};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 
 pub use super::group_commit_containers::{GrantedContainers, MemberEnrolment};
@@ -68,6 +68,9 @@ pub enum GroupCommitChange {
 /// Everything [`author_group_commit`] needs besides the cached policies.
 #[derive(Debug, Clone, Copy)]
 pub struct GroupCommitInput<'a> {
+    /// Folders that were deleted, whose grants the group gives up. The change has to give
+    /// the group a new key.
+    pub without_grant: &'a StringSet,
     /// The organization that owns the group.
     pub organization_id: &'a str,
     /// The state hash of the organization policy to build on.
@@ -328,7 +331,9 @@ where
     R: RngPort + ?Sized,
 {
     let descriptor = &directory.descriptor;
-    let current = load_directory_group(storage, descriptor, input.group_id)?;
+    let mut current = load_directory_group(storage, descriptor, input.group_id)?;
+    let grants = &mut current.snapshot.grants;
+    grants.retain(|grant| !input.without_grant.contains(&grant.container_id));
     let mut enrolled = None;
     if let GroupCommitChange::AddUser {
         user_id,
@@ -431,13 +436,8 @@ fn author_successor<R: RngPort + ?Sized>(
             &grant.container_id,
             &grant.access_level,
         )?,
+        // The policy need not name the container: see `granted_containers`.
         GroupCommitChange::RevokeGrant { container_id } => {
-            let mut grants = current.snapshot.grants.iter();
-            if !grants.any(|g| g.container_id == *container_id) {
-                return Err(SyncError::protocol(
-                    "the group has no grant to that container",
-                ));
-            }
             build_revoke_group_container_grant_policy(
                 rng,
                 signer,

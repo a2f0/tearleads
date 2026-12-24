@@ -19,6 +19,7 @@ use tearleads_engine::sync::mutations::{
     is_missing_projection_signer, place_served_descendant, rebase_on_deepest_ancestor,
     speculative_projection_from_rotation_plan,
 };
+use tearleads_engine::sync::projections::deletion::ProvenDeletions;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
@@ -134,14 +135,15 @@ fn verify_projections_batch<H: EngineHostCallbacks>(
 
 /// Reads the folders `ids` and verifies them. Leaves out one of `may_be_deleted` that was
 /// deleted, and adds it to `proven` once the proof is verified. See
-/// [`query_folders_to_rewrite`].
+/// [`query_folders_to_rewrite`], and `FolderDeletions::prove` for `groups_now`.
 #[inline(never)]
 pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
     inputs: &RematMutationInputs<'_>,
     ids: &[String],
     may_be_deleted: &StringSet,
-    proven: &mut StringSet,
+    groups_now: Option<&StringMap<GroupPrincipalPolicyRef>>,
+    proven: &mut ProvenDeletions,
 ) -> Result<BTreeMap<String, Value>, SyncError> {
     let client = ports.client.as_sync_client_mut();
     let FoldersRead { served, deletions } =
@@ -153,6 +155,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
         ports.rng,
         ports.held,
         &inputs.as_ctx(ports.signers),
+        groups_now,
         proven,
     )?;
     let raw = collect_btree_map(served);

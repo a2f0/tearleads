@@ -14,10 +14,11 @@ use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+use super::deletion_standing::signer_is_still_admin;
 use crate::sync::SyncError;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::ContainerMutationContext;
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::projections_citations::{DecodedContainerProjectionItem, UsedHeldCitations};
 use crate::sync::projections_wire::{
     HeldProjectionCitations, decode_policy_evidence, resolve_bundle_array,
@@ -104,6 +105,23 @@ pub(in crate::sync) fn extract_deletion(
     }
 }
 
+/// The folders whose deletion one change of a group has seen proven.
+#[derive(Debug, Default)]
+pub struct ProvenDeletions {
+    folders: StringSet,
+    /// Those whose grant the group can give up: as far as this device can tell, whoever
+    /// deleted them is still an admin there.
+    pub without_grant: StringSet,
+}
+
+impl ProvenDeletions {
+    /// Whether the folder `id` is proven to be gone.
+    #[must_use]
+    pub fn has(&self, id: &str) -> bool {
+        self.folders.contains(id)
+    }
+}
+
 /// The proofs that came with an answer. Nothing has verified them.
 #[derive(Debug, Default)]
 pub struct FolderDeletions {
@@ -126,6 +144,9 @@ impl FolderDeletions {
     /// The folders have to be in the organization that the author of `ctx` changes. Reads
     /// whoever this device does not know yet.
     ///
+    /// `groups_now` holds each group of the organization in the state that its current
+    /// directory names. Without it, no grant is to be dropped: that takes a new group key.
+    ///
     /// # Errors
     /// Returns [`SyncError::Keying`] if a proof is not valid or contradicts what this
     /// device has verified, which is recorded as a security incident, or another
@@ -139,7 +160,8 @@ impl FolderDeletions {
         rng: &mut R,
         held: &mut HeldProjectionCitations,
         ctx: &ContainerMutationContext<'_>,
-        proven: &mut StringSet,
+        groups_now: Option<&StringMap<GroupPrincipalPolicyRef>>,
+        proven: &mut ProvenDeletions,
     ) -> Result<(), SyncError>
     where
         S: StoragePort + ?Sized,
@@ -152,7 +174,7 @@ impl FolderDeletions {
             mut proofs,
             used_citations,
         } = self;
-        proofs.retain(|(id, _)| !proven.contains(id));
+        proofs.retain(|(id, _)| !proven.has(id));
         if proofs.is_empty() {
             return Ok(());
         }
@@ -163,11 +185,14 @@ impl FolderDeletions {
                 id: id.clone(),
                 organization_id: ctx.author.organization_id.clone(),
             };
-            let mut step =
-                FetchVerifiedProjectionStep::deletion(folder, proof, used_citations.clone());
+            let mut step = FetchVerifiedProjectionStep::deletion(
+                folder.clone(),
+                proof,
+                used_citations.clone(),
+            );
             // What was just stored for the folder before does not excuse an older proof.
             step.rollback.judge_from(exec.trust_commit_epoch(), false);
-            let _ = run_step_machine_blocking(
+            let proof = run_step_machine_blocking(
                 &mut exec,
                 storage,
                 client,
@@ -177,7 +202,23 @@ impl FolderDeletions {
                 ctx.now_iso,
                 |deps, incoming| step.step(deps, incoming, &mut warmed_users),
             )?;
-            let _ = proven.insert(id);
+            if let Some(groups_now) = groups_now
+                && signer_is_still_admin(
+                    &mut exec,
+                    storage,
+                    client,
+                    crypto,
+                    rng,
+                    held,
+                    &folder,
+                    &proof,
+                    groups_now,
+                    ctx.now_iso,
+                )?
+            {
+                let _ = proven.without_grant.insert(id.clone());
+            }
+            let _ = proven.folders.insert(id);
         }
         Ok(())
     }
@@ -249,7 +290,7 @@ pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
 }
 
 /// Not the refusal of a document's proof: the user is told something else about that one.
-fn refusal(code: KeyingVerificationCode, what: &str) -> SyncError {
+pub(super) fn refusal(code: KeyingVerificationCode, what: &str) -> SyncError {
     let message = format!("refused the server's proof that a folder was deleted: {what}");
     SyncError::Keying(KeyingRefusal::verification(code, message))
 }

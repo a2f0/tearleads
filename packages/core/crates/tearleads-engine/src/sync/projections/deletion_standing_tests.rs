@@ -1,0 +1,200 @@
+//! When a group gives up the grant of a folder whose deletion is proven. The folder is left
+//! out of the change in each of these cases, except where the server shows two histories.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpPort, HttpRequest};
+use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_core::canonical::StringMap;
+
+use crate::admin_roster_vouching_fixtures::{ALICE, MEMBER_GRP as TEAM};
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync::SyncError;
+use crate::sync::mutations::GroupPrincipalPolicyRef;
+use crate::sync::projections::deletion::{FolderDeletions, ProvenDeletions};
+use crate::sync::projections_citations::UsedHeldCitations;
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::purge_world::{ALICE_, CAROL_, DAVE_, OLD, Person, ROOT, SUB, TRASH, World};
+use crate::sync::purge_world_people::people_and_team;
+use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, signer_keys_for,
+};
+use crate::sync_folder_deletion_helpers::sign_deletion;
+use crate::sync_transport_tests::json_resp;
+use crate::test_support::FixedClock;
+
+const QUERY: &str = "/containers/writer-projections/query";
+
+fn deleted_by(world: &World, person: &Person) -> Value {
+    let folder = world.folder(SUB);
+    let mut proof = sign_deletion(&mut SplitMixRng(0xDE1), &folder, &person.actor.author);
+    let path = folder["path"].as_array().unwrap();
+    proof["containerKeks"][0]["containerManifestHistory"] = json!(world.states_behind(path, &[]));
+    proof
+}
+
+/// The organization's directory names the team as it is, with these members.
+fn team_of(members: &[&str]) -> StringMap<GroupPrincipalPolicyRef> {
+    let (_, mut team) = people_and_team();
+    team.version += 1;
+    team.state_hash = "7".repeat(64);
+    team.member_user_ids = members.iter().map(|&id| id.to_owned()).collect();
+    StringMap::from([(TEAM.to_owned(), team)])
+}
+
+/// A change that gives the group a new key checks `proof`, with `groups` as they are now.
+/// Returns whether the group gives up the grant, and which folders this device asked for.
+fn check(
+    world: &mut World,
+    proof: &Value,
+    groups: Option<&StringMap<GroupPrincipalPolicyRef>>,
+) -> (Result<bool, SyncError>, Vec<String>) {
+    let folders = [ROOT, TRASH, OLD].map(|id| {
+        let said = world.says.get(id).cloned();
+        (id, said.unwrap_or_else(|| Some(world.folder(id))))
+    });
+    let folders = BTreeMap::from(folders);
+    let (keys, targets) = (ALICE_.actor.caller_keys(), StringMap::new());
+    let (known, signers) = (StringMap::new(), signer_keys_for(&[&ALICE_.actor]));
+    let ctx = make_ctx(&ALICE_.actor, &keys, &targets, &known, &signers);
+    let people = &mut world.people;
+    let mut asked = Vec::new();
+    let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
+        if !request.url.ends_with(QUERY) {
+            return people.send(request).unwrap();
+        }
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let id = body["containerIds"][0].as_str().unwrap().to_owned();
+        let answer = folders[id.as_str()].as_ref().map_or_else(
+            || {
+                json_resp(
+                    404,
+                    &json!({ "error": "gone", "code": "container_not_found" }),
+                )
+            },
+            |folder| encode_container_query_response(&[folder]),
+        );
+        asked.push(id);
+        answer
+    });
+    let mut proven = ProvenDeletions::default();
+    let proofs = vec![(SUB.to_owned(), proof.clone())];
+    let checked = FolderDeletions::new(proofs, UsedHeldCitations::default()).prove(
+        &mut world.db,
+        &mut authed_mock_client(&mut http, &FixedClock(1_775_200_000_000)),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(0xDE2),
+        &mut HeldProjectionCitations::default(),
+        &ctx,
+        groups,
+        &mut proven,
+    );
+    drop(http);
+    (checked.map(|()| proven.without_grant.contains(SUB)), asked)
+}
+
+fn incidents(world: &mut World) -> Vec<String> {
+    let incidents = list_security_incidents(&mut world.db, 10).unwrap();
+    incidents.into_iter().map(|it| it.operation).collect()
+}
+
+/// `proof` proves the folder gone, and the grant goes with it if `drops`. This device asked
+/// for the folders `asked`.
+fn expect(
+    world: &mut World,
+    proof: &Value,
+    groups: &StringMap<GroupPrincipalPolicyRef>,
+    drops: bool,
+    asked: &[&str],
+) {
+    let (checked, asked_for) = check(world, proof, Some(groups));
+    assert_eq!(checked.unwrap(), drops);
+    assert_eq!(asked_for, asked);
+    assert_eq!(incidents(world), [""; 0]);
+}
+
+#[test]
+fn the_grant_goes_if_the_signer_is_still_an_admin() {
+    let mut world = World::new();
+    let team = team_of(&[ALICE, CAROL_.user.user_id]);
+    for person in [&ALICE_, &CAROL_] {
+        let proof = deleted_by(&world, person);
+        expect(&mut world, &proof, &team, true, &[]);
+    }
+    world.read_folder(SUB).unwrap();
+    let proof = deleted_by(&world, &CAROL_);
+    expect(&mut world, &proof, &team, true, &[]);
+}
+
+#[test]
+fn a_change_that_keeps_the_key_keeps_the_grant() {
+    let mut world = World::new();
+    let proof = deleted_by(&world, &ALICE_);
+    let (checked, asked) = check(&mut world, &proof, None);
+    assert!(!checked.unwrap());
+    assert_eq!(asked, [""; 0]);
+}
+
+/// No folder on the path has changed, so nothing but the group shows it.
+#[test]
+fn the_grant_stays_if_the_signer_has_left_the_group_that_made_them_an_admin() {
+    let mut world = World::new();
+    let proof = deleted_by(&world, &CAROL_);
+    expect(&mut world, &proof, &team_of(&[ALICE]), false, &[]);
+    // The last state of a deleted group still lists its members.
+    expect(&mut world, &proof, &StringMap::new(), false, &[]);
+}
+
+/// Dave deleted the folder as an admin of the one above it, which has a later state now.
+fn deleted_by_dave_before(change: impl FnOnce(&mut World)) -> (World, Value) {
+    let mut world = World::new();
+    world.share_trash_with_dave();
+    let proof = deleted_by(&world, &DAVE_);
+    change(&mut world);
+    world.read_folder(TRASH).unwrap();
+    (world, proof)
+}
+
+#[test]
+fn a_later_state_of_a_folder_above_is_read_once_and_decides() {
+    let team = team_of(&[ALICE, CAROL_.user.user_id]);
+    let (mut world, proof) = deleted_by_dave_before(|world| world.rekey(TRASH));
+    expect(&mut world, &proof, &team, true, &[TRASH]);
+
+    let (mut world, proof) = deleted_by_dave_before(World::take_trash_from_dave);
+    expect(&mut world, &proof, &team, false, &[TRASH]);
+
+    // It is not where the proof has it any more.
+    let (mut world, proof) = deleted_by_dave_before(|world| world.move_folder(TRASH, OLD));
+    expect(&mut world, &proof, &team, false, &[TRASH]);
+}
+
+#[test]
+fn the_grant_stays_if_the_later_state_cannot_be_read() {
+    let team = team_of(&[ALICE, CAROL_.user.user_id]);
+    let (mut world, proof) = deleted_by_dave_before(|world| world.rekey(TRASH));
+    let _ = world.says.insert(TRASH, None);
+    expect(&mut world, &proof, &team, false, &[TRASH]);
+}
+
+/// Both histories are signed. An honest server never has two.
+#[test]
+fn a_later_state_that_does_not_come_from_the_one_in_the_proof_refuses_it() {
+    let mut world = World::new();
+    let start = world.folder(TRASH);
+    world.rekey(TRASH);
+    let proof = deleted_by(&world, &ALICE_);
+    world.change(TRASH, &start);
+    world.rekey(TRASH);
+    world.rekey(TRASH);
+    world.read_folder(TRASH).unwrap();
+    let team = team_of(&[ALICE]);
+    let (checked, asked) = check(&mut world, &proof, Some(&team));
+    let err = checked.unwrap_err();
+    assert!(matches!(err, SyncError::Keying(_)), "{err:?}");
+    assert_eq!(asked, [TRASH]);
+    assert_eq!(incidents(&mut world), ["container.deletion.verify"]);
+}

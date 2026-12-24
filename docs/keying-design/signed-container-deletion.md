@@ -2,15 +2,13 @@
 
 Part of the [keying design](../keying-design.md).
 
-**Status: implemented in part**
+**Status: implemented**
 ([#4202](https://github.com/a2f0/tearleads/issues/4202)). The client signs each
 deletion of a folder, and the API accepts no other. It checks, keeps and serves
 the signed event. A client that changes a group leaves a folder out only with a
-valid proof. It does not drop the grant of such a folder yet: every valid proof
-is treated as in the second row of [the table
-below](#what-the-client-does-with-it). It also does not read yet how a folder
-above the deleted one came from the state in the proof to a later one that the
-device has verified. The rules below were checked with the TLA+ model
+valid proof, and drops its grant as [the table
+below](#what-the-client-does-with-it) says. The rules were checked with the TLA+
+model
 [SignedContainerDeletion](../../formal/tla/container-keying/SignedContainerDeletion.md)
 first.
 
@@ -172,7 +170,10 @@ Four more rules:
   nor of those above it. The model shows that the rules hold without it. The
   next change of the group asks for the proof again if the grant was kept.
 - **A folder that comes back** gets a new key before anything is written there,
-  and is reported, as today.
+  and is reported. If the group has given up its grant, the folder still names the
+  group, and the server refuses other changes of the group until an admin shares
+  the folder with it again or takes the folder away from it. Only a dishonest
+  server, or one that lost its latest data, shows such a folder again.
 
 The check for folders that the server still serves inside a deleted one stays. A
 signature shows that an admin wanted the folder gone, not that it was empty.

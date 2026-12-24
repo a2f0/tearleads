@@ -152,6 +152,7 @@ impl Office {
                 user_targets: &StringMap::from_pairs(targets),
                 caller_keys: &signer.keys,
                 signed_at: NOW_ISO,
+                without_grant: &tearleads_core::canonical::StringSet::new(),
             },
         );
         let request = commit.unwrap().mutation.request().clone();

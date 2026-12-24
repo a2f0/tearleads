@@ -1,13 +1,10 @@
 # Signed container deletion
 
-[`SignedContainerDeletion.tla`](./SignedContainerDeletion.tla) models a design
-that is **implemented in part**: the
+[`SignedContainerDeletion.tla`](./SignedContainerDeletion.tla) models the
 [signed folder deletion](../../../docs/keying-design/signed-container-deletion.md)
-of [#4202](https://github.com/a2f0/tearleads/issues/4202). Two parts are missing.
-The client drops no grant yet, and it does not read how a folder above the deleted
-one came from the state in the proof to a later one that it has verified. The
-model decided which rules a device may apply to a deletion proof before that code
-was written. The seams below are the code that each part describes.
+of [#4202](https://github.com/a2f0/tearleads/issues/4202). The model decided which
+rules a device may apply to a deletion proof before that code was written. The
+seams below are the code that each part describes.
 
 A group is granted one leaf folder below one other folder. A device gives the
 group a new key, for which it has to rewrite the leaf or leave it out as
@@ -23,7 +20,7 @@ may lose that access. The signer `other` keeps it.
 | `HonestLeaveOut` / `DishonestLeaveOut` / `LeftOutOnlyByAnAdmin` | [`query_folders_to_rewrite`](../../../packages/core/crates/tearleads-engine/src/admin/granted_folders.rs), which refuses a folder that is gone without a proof, and [`FolderDeletions`](../../../packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs), which verifies the proof |
 | `Signed` | [`verify_container_deletion`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/projection_verify_deletion.rs) |
 | `KnownRevokedSince` / `RefuseSignerRevokedSince` | what [`still_allows`](../../../packages/core/crates/tearleads-engine/src/sync/purge_path.rs) does for a document purge, and what [`compare_deletion`](../../../packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs) must not do: a later state of a folder above is no reason to refuse |
-| `grantDropped` | [`livePrincipalContainerGrants`](../../../packages/api/src/workflows/principals/principalContainerGrants.ts) accepts a policy without the grant of a deleted container; the client keeps it today |
+| `grantDropped` | [`livePrincipalContainerGrants`](../../../packages/api/src/workflows/principals/principalContainerGrants.ts) accepts a policy without the grant of a deleted container; [`signer_is_still_admin`](../../../packages/core/crates/tearleads-engine/src/sync/projections/deletion_standing.rs) decides whether the client drops it |
 
 ## Properties
 

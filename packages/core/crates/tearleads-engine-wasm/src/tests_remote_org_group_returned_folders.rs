@@ -21,10 +21,11 @@ mod below;
 const WITHOUT_BOB: u64 = 4;
 
 impl SharedFolder {
-    /// Bob was in the group and has left it, and the folder kept its key.
+    /// Bob was in the group and has left it, and the folder kept its key and its grant.
     fn back() -> Self {
         let mut shared = Self::new();
-        let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+        shared.commit_with_the_folder("addUserToGroup", &add_bob());
+        shared.close_home();
         let _ = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
         shared
     }
@@ -93,7 +94,10 @@ impl SharedFolder {
             kek[field] = ack["containerKek"][field].clone();
         }
         for field in ["keyEpoch", "keyring", "wraps"] {
-            kek[field] = body[field].clone();
+            // A grant sends no earlier keys. The server keeps those that it has.
+            if !body[field].is_null() {
+                kek[field] = body[field].clone();
+            }
         }
         kek["accessManifestHash"] = next["manifestHash"].clone();
         // They were those of the old key, and the server need not send them.
@@ -276,12 +280,11 @@ fn returned_with_bob(
     extra: impl FnOnce(&mut SharedFolder, &LiveActor),
 ) -> (SharedFolder, [SecretKey; 2]) {
     let mut shared = SharedFolder::new();
-    let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+    shared.commit_with_the_folder("addUserToGroup", &add_bob());
     let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
-    let group = cached_group(&shared.groups.host, GROUP_ID);
-    shared.folder = shared.groups.shared_with(&group, &alice);
     let keys = shared.keys_of_bob();
     extra(&mut shared, &alice);
+    shared.close_home();
     let _ = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
     (shared, keys)
 }
