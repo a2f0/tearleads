@@ -51,6 +51,7 @@ pub mod org_usage;
 pub mod pending_blobs;
 /// Personal-organization key rotation after device removal and surviving-device auto-flush.
 pub mod personal_org_rotation;
+mod personal_org_rotation_acks;
 mod personal_org_rotation_rekey;
 #[cfg(test)]
 mod personal_org_rotation_rekey_tests;

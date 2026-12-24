@@ -9,7 +9,7 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
 };
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_sqlite::NativeSqliteConnection;
@@ -220,6 +220,7 @@ pub(crate) struct Authoring<'a> {
     pub(crate) signer: &'a User,
     pub(crate) targets: StringMap<UserEncryptionTarget>,
     pub(crate) caller_keys: CallerUnwrapKeys,
+    pub(crate) without_grant: StringSet,
 }
 
 impl Organization {
@@ -304,6 +305,7 @@ impl Organization {
             signer: &self.alice,
             targets: targets_of(&[&self.alice, &self.bob, &self.carol]),
             caller_keys: self.alice.caller_keys(),
+            without_grant: StringSet::new(),
         }
     }
 
@@ -342,6 +344,7 @@ impl Organization {
             signer,
             targets,
             caller_keys,
+            without_grant,
         } = authoring(self);
         // The signer borrows the organization, whose storage is written below.
         let signer = User::new(signer.id, 1);
@@ -361,6 +364,7 @@ impl Organization {
                 user_targets: &targets,
                 caller_keys: &caller_keys,
                 signed_at: SIGNED_AT,
+                without_grant: &without_grant,
             },
         )
     }

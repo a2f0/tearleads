@@ -8,10 +8,13 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::{ContainerMutationAuthor, UserEncryptionTarget};
+use zeroize::Zeroizing;
 
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::NativeCallbackHost;
-use crate::tests_remote_org_mutations::{API, NOW_ISO, TestKeys};
+use crate::tests_live_sync_fixtures::LiveActor;
+use crate::tests_remote_org_mutations::{API, NOW_ISO, TestKeys, USER_ID};
 
 impl TestKeys {
     /// The change that adds the holder of these keys to a group.
@@ -61,5 +64,27 @@ impl TestKeys {
         let mut storage = HostStoragePort::new(host);
         let _ = upsert_trusted_user_identity_pin(&mut storage, &pin).unwrap();
         let _ = advance_user_device_chain_checkpoint(&mut storage, &checkpoint).unwrap();
+    }
+}
+
+/// `keys`, signing as Alice for `organization_id` and reading with Alice's key.
+pub(crate) fn live_actor(keys: &TestKeys, organization_id: &str) -> LiveActor {
+    LiveActor {
+        author: ContainerMutationAuthor {
+            organization_id: organization_id.to_owned(),
+            signer_user_id: USER_ID.to_owned(),
+            signer_device_id: format!("signing-key:{}", keys.signing_fp),
+            signer_public_key: keys.verify_key.clone(),
+            signer_secret_key: Zeroizing::new(keys.sign_key.clone()),
+        },
+        target: UserEncryptionTarget {
+            user_id: USER_ID.to_owned(),
+            user_device_state_hash: keys.device_hash.clone(),
+            user_key_epoch: 1,
+            key_fingerprint: hex_lower(&sha256_bytes(&keys.encap_key)),
+            public_key: keys.encap_key.clone(),
+        },
+        kem_sk: Zeroizing::new(keys.decap_key.clone()),
+        signer_fp: keys.signing_fp.clone(),
     }
 }

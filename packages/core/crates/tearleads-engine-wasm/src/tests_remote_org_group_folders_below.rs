@@ -13,15 +13,13 @@ impl SharedFolder {
     /// still shows would contradict it. Returns the keys that Bob has kept.
     fn with_a_folder_below() -> (Self, [SecretKey; 2]) {
         let mut shared = Self::new();
-        let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
-        // The group had the folder while he was in it.
+        shared.commit_with_the_folder("addUserToGroup", &add_bob());
         let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
-        let group = cached_group(&shared.groups.host, GROUP_ID);
-        shared.folder = shared.groups.shared_with(&group, &alice);
         let bob = shared.keys_of_bob();
         shared.below = Some(shared.make_folder_below(&alice));
 
         shared.share_the_folder_below();
+        shared.close_home();
         let below = shared.below.take();
         let _ = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
         shared.below = below;
@@ -38,7 +36,7 @@ impl SharedFolder {
     }
 
     /// Commits a change of the group's members, which gives the folder a new key as well.
-    fn commit_with_the_folder(&mut self, operation: &str, change: &Value) {
+    pub(super) fn commit_with_the_folder(&mut self, operation: &str, change: &Value) {
         let asked = self.groups.ask(operation, change);
         let commit = self.next_change(asked);
         let [folder, _] = self.states();

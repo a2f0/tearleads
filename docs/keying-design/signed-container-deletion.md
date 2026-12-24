@@ -2,15 +2,13 @@
 
 Part of the [keying design](../keying-design.md).
 
-**Status: implemented in part**
+**Status: implemented**
 ([#4202](https://github.com/a2f0/tearleads/issues/4202)). The client signs each
 deletion of a folder, and the API accepts no other. It checks, keeps and serves
 the signed event. A client that changes a group leaves a folder out only with a
-valid proof. It does not drop the grant of such a folder yet: every valid proof
-is treated as in the second row of [the table
-below](#what-the-client-does-with-it). It also does not read yet how a folder
-above the deleted one came from the state in the proof to a later one that the
-device has verified. The rules below were checked with the TLA+ model
+valid proof, and drops its grant as [the table
+below](#what-the-client-does-with-it) says. The rules were checked with the TLA+
+model
 [SignedContainerDeletion](../../formal/tla/container-keying/SignedContainerDeletion.md)
 first.
 
@@ -132,6 +130,10 @@ folder that is new to the device.
 
 The first row needs all of this:
 
+- The signer is in the Members group of the organization as the current directory
+  names it. Whoever was given the folder in person is still listed in its last
+  state after they have left, because nobody can take them off a folder that is
+  gone.
 - The signer is an admin through the path with each of its groups read at the
   state that the current directory of the organization names, and not at the one
   that the path cites. The device has verified that directory to change the
@@ -139,13 +141,16 @@ The first row needs all of this:
   state of a deleted group still lists its members. So a signer who has left
   such a group since falls into the second row, also if no folder on the path
   has changed. That includes a group with a grant on the deleted folder itself.
+  The current directory is the one before this change: if the change removes the
+  signer from the group, they still count, and the grant goes.
 - If the device has verified a newer state of a folder above the deleted one,
   the signer is still an admin there. A checkpoint holds only the hash of a
   state and not who has access. So the device reads the lowest of these folders
   once. The folders down to it must be where the proof has them, and the signer
   must be an admin through their states of now. If that folder is deleted as
-  well, or this user may not read it, or the history between the two states is
-  missing, the device cannot tell.
+  well, or this user may not read it, or the server does not show all of its
+  signed history, the device cannot tell. Nobody could be removed from the group
+  if that stopped the change.
 
 That history must lead from each newer state back to the one that the proof
 cites. If it leads to another state of the same folder, the server has shown two
@@ -167,12 +172,20 @@ Four more rules:
   purge](../sync/document-purge-verification.md#what-a-proof-has-to-follow-from).
 - **Dropping a grant needs a new group key.** The verifiers already demand that.
   So a change that keeps the key, such as adding a member, keeps the grant as
-  well.
+  well. Somebody who is added to a group may join Members in the same change.
+  Members keeps its grants then, even if it gets a new key: the change signs two
+  policies, and only the one it is about is signed again without a grant.
 - **Checkpoints.** Accepting a proof moves none, neither of the deleted folder
   nor of those above it. The model shows that the rules hold without it. The
   next change of the group asks for the proof again if the grant was kept.
 - **A folder that comes back** gets a new key before anything is written there,
-  and is reported, as today.
+  and is reported. If the group has given up its grant, the folder still names the
+  group, and the server refuses other changes of the group until an admin shares
+  the folder with it again or takes the folder away from it. The change carries
+  only the folder that it is about. So if several such folders of one group are
+  back at once, the server refuses this for each of them, and an admin has to
+  delete all but one again first. Only a dishonest server, or one that lost its
+  latest data, shows such a folder again.
 
 The check for folders that the server still serves inside a deleted one stays. A
 signature shows that an admin wanted the folder gone, not that it was empty.

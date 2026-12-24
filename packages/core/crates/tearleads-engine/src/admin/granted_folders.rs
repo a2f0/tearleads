@@ -1,6 +1,6 @@
 //! The folders that a change to a group has to rewrite, some of which may be gone.
 //!
-//! The signed policy of a group keeps the grant of a deleted folder. A change to the
+//! The signed policy of a group still grants a folder after it was deleted. A change to the
 //! group has to leave such a folder out, or nobody could be removed from the group any
 //! more.
 //!

@@ -3,15 +3,8 @@ import type { Device } from "./device";
 import type { World } from "./world";
 import type { User } from "./worldTypes";
 
-/**
- * The epoch of the user key that the server's copy of a group wraps its key to
- * for `userId`, or null while the server is still preparing the policy.
- */
-export async function readMemberKeyEpoch(
-  device: Device,
-  groupId: string,
-  userId: string,
-): Promise<number | null> {
+/** The server's copy of a group, or null while the server is preparing it. */
+async function readGroupPolicy(device: Device, groupId: string) {
   const response = await fetch(
     `${device.apiOrigin}/principals/group/${groupId}/policy`,
     { headers: { authorization: `Bearer ${device.sdk.session.authToken}` } },
@@ -22,6 +15,30 @@ export async function readMemberKeyEpoch(
   const policy: unknown = await response.json();
   if (!isPrincipalPolicyBundleResponse(policy))
     throw new Error(`group ${groupId} answered with no policy`);
+  return policy;
+}
+
+/** The ids of the folders that the group's signed policy grants, sorted. */
+export async function readGrantedFolderIds(
+  device: Device,
+  groupId: string,
+): Promise<string[]> {
+  const policy = await readGroupPolicy(device, groupId);
+  if (!policy) throw new Error(`group ${groupId} is not ready`);
+  return policy.currentGrants.map(({ containerId }) => containerId).sort();
+}
+
+/**
+ * The epoch of the user key that the server's copy of a group wraps its key to
+ * for `userId`, or null while the server is still preparing the policy.
+ */
+export async function readMemberKeyEpoch(
+  device: Device,
+  groupId: string,
+  userId: string,
+): Promise<number | null> {
+  const policy = await readGroupPolicy(device, groupId);
+  if (!policy) return null;
   const own = policy.currentMemberEnvelopes.envelopes.find(
     (envelope) => envelope.userId === userId,
   );
