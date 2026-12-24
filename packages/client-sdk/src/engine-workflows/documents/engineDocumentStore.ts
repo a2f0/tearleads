@@ -27,6 +27,7 @@ import {
   unsavedFieldPatch,
 } from "./engineDocumentTypedFields";
 import { createEngineDocumentWriter } from "./engineDocumentWrites";
+import { unstoredDocumentOf } from "./engineUnstoredDocument";
 
 export type { EngineDocumentStoreOptions };
 
@@ -37,6 +38,8 @@ const ENGINE_DOCUMENT_STORE_CLIENT = Symbol("engineDocumentStoreClient");
 
 export interface EngineDocumentStore extends DocumentStore {
   readonly [ENGINE_DOCUMENT_STORE_CLIENT]: EngineClient;
+  /** Whether the engine holds no such document, and nothing was written. */
+  isBlank: () => boolean;
   /** Updates open options when a subsequent caller joins before creation. */
   joinOpen: (options: EngineDocumentStoreOptions) => void;
   /**
@@ -224,6 +227,37 @@ function updateEngineDocumentStoreRuntime(
 }
 
 /**
+ * Whether the document is open on this page, is not stored, and nothing was
+ * written into it. One that is not open here may be stored, and so may one that
+ * the engine is still looking for, or did not open.
+ */
+export function isOpenEngineDocumentBlank(
+  client: EngineClient,
+  localId: string,
+): boolean {
+  return storesByClient.get(client)?.get(localId)?.isBlank() ?? false;
+}
+
+/**
+ * Calls `onBlank` when the document that is open on this page is blank, now or
+ * later. Returns the function that ends this.
+ */
+export function watchOpenEngineDocumentBlank(
+  client: EngineClient,
+  localId: string,
+  onBlank: () => void,
+): () => void {
+  const store = storesByClient.get(client)?.get(localId);
+  if (!store) return () => undefined;
+  const report = () => {
+    if (store.isBlank()) onBlank();
+  };
+  const stop = store.subscribe(report);
+  report();
+  return stop;
+}
+
+/**
  * Returns the scoped ref-counted `EngineDocumentStore` for `(client, localId)`,
  * routing all 13 `useDocument()` mutations and interactive session lifecycle
  * through `client`. Performs no side-effecting runtime mutations on lookup;
@@ -277,8 +311,14 @@ export function getOrCreateEngineDocumentStore(
     hasQueuedWrites: () => state.queuedWriteCount > 0,
     hasUnsavedLocalEdits: () =>
       state.unsavedLocalEdits || unsavedReasonOf(state) !== null,
+    isBlank: () =>
+      state.sessionState.status === "unstored" &&
+      state.queuedWriteCount === 0 &&
+      state.typedText.status === "none" &&
+      unsavedReasonOf(state) === null,
     joinOpen(next) {
-      if (state.sessionState.status === "idle") {
+      const { status } = state.sessionState;
+      if (status === "idle" || status === "unstored") {
         applyJoiningOpenOptions(state.config, next);
       }
     },
@@ -315,6 +355,7 @@ export function getOrCreateEngineDocumentStore(
       if (unsavedReasonOf(state) !== null) return "failed";
       return state.slowWriteCount > 0 ? "waiting" : "none";
     },
+    unstored: () => unstoredDocumentOf(localId, state),
   });
   return store;
 }

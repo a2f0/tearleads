@@ -160,6 +160,8 @@ export {
   type EngineDocumentStoreOptions,
   getOrCreateEngineDocumentStore,
   isEngineDocumentStore,
+  isOpenEngineDocumentBlank,
+  watchOpenEngineDocumentBlank,
 } from "./documents/engineDocumentStore";
 export {
   buildEngineRestorePayload,
@@ -193,8 +195,10 @@ export { raceWithAbort } from "./engineClientQueue";
 export {
   type EngineDocumentWriteProbe,
   type EngineUnsavedDocuments,
+  type EngineUnstoredDocument,
   hasPendingEngineDocumentWrites,
   readEngineUnsavedDocuments,
+  readEngineUnstoredDocuments,
   refreshEngineUnsavedDocuments,
   registerEngineDocumentWriteProbe,
   subscribeEngineUnsavedDocuments,

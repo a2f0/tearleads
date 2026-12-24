@@ -13,17 +13,18 @@ import type {
 import { normalizeInitialFields } from "./engineDocumentStoreHelpers";
 import type { EngineDocumentStoreState } from "./engineDocumentStoreState";
 import { fileDocumentWhenFolderIsKnown } from "./engineUnfiledDocuments";
+import { takeTypedTextAlong } from "./engineUnstoredDocument";
 
 export function buildOpenSessionParams(
   localId: string,
   state: EngineDocumentStoreState,
-  overrideCreateIfMissing?: boolean,
+  createIfMissing: boolean,
 ): EngineOpenDocumentSessionInput {
   const { config, runtime } = state;
   const fields = normalizeInitialFields(config.initialStructuredFields);
   return {
     ...(config.containerId ? { containerId: config.containerId } : {}),
-    createIfMissing: overrideCreateIfMissing ?? config.createIfMissing,
+    createIfMissing,
     ...(config.deferInitialUpdate ? { deferInitialUpdate: true } : {}),
     ...(config.documentId ? { documentId: config.documentId } : {}),
     documentKind: config.initialDocumentKind,
@@ -70,9 +71,28 @@ async function applyInitialRowsToCreatedSession(input: {
   }
 }
 
-function openFailureOf(error: unknown): EngineDocumentOpenFailure {
+function openFailureOf(
+  error: unknown,
+  createsLater: boolean,
+): EngineDocumentOpenFailure {
   if (isEngineLostError(error)) return "engine-lost";
-  return isDocumentGoneError(error) ? "missing" : "refused";
+  if (!isDocumentGoneError(error)) return "refused";
+  return createsLater ? "unstored" : "missing";
+}
+
+/** Whether this opening creates a missing document, or a first write is to. */
+function creationNow({
+  config,
+  engineSession,
+  sessionState,
+}: EngineDocumentStoreState): "later" | "never" | "now" {
+  const { creating, reopening } =
+    sessionState.status === "opening" ? sessionState : {};
+  if (reopening || config.creation === "never") return "never";
+  if (config.creation === "on-opening") return "now";
+  // It was stored when it was open here, so it has been deleted if it is missing.
+  if (engineSession) return "never";
+  return creating ? "now" : "later";
 }
 
 export async function runEngineOpenSessionEffect(input: {
@@ -89,21 +109,22 @@ export async function runEngineOpenSessionEffect(input: {
     input;
   const { state } = input;
   const { organizationId } = state.runtime.auth;
-  const reopening =
-    state.sessionState.status === "opening" && state.sessionState.reopening;
+  const creation = creationNow(state);
+  const params = buildOpenSessionParams(localId, state, creation === "now");
+  const taken = takeTypedTextAlong(state, params);
+  const isCurrent = () =>
+    state.sessionState.status === "opening" &&
+    state.sessionState.requestId === requestId;
   try {
     const response = await client.dispatch({
       method: "openDocumentSession",
-      params: buildOpenSessionParams(
-        localId,
-        state,
-        reopening ? false : undefined,
-      ),
+      params: taken.params,
     });
     if (response.kind !== "documentSessionSnapshot") {
       dispatchEvent({ cause: "refused", requestId, type: "open-failed" });
       return;
     }
+    if (isCurrent()) taken.onOpened(response.snapshot);
     if (response.snapshot.created === true && !response.snapshot.containerId) {
       fileDocumentWhenFolderIsKnown(
         client,
@@ -133,14 +154,14 @@ export async function runEngineOpenSessionEffect(input: {
       type: "open-succeeded",
     });
   } catch (error) {
-    state.runtime.util.logError?.(
-      "Failed to open engine document session",
-      error,
-    );
-    dispatchEvent({
-      cause: openFailureOf(error),
-      requestId,
-      type: "open-failed",
-    });
+    const cause = openFailureOf(error, creation === "later");
+    if (cause === "refused" && isCurrent()) taken.onRefused();
+    if (cause !== "unstored") {
+      state.runtime.util.logError?.(
+        "Failed to open engine document session",
+        error,
+      );
+    }
+    dispatchEvent({ cause, requestId, type: "open-failed" });
   }
 }

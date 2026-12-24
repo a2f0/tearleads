@@ -27,6 +27,11 @@ import {
 
 export interface EngineDocumentStoreOptions extends DocumentStoreOpenOptions {
   readonly containerId?: string | null | undefined;
+  /**
+   * A document that does not exist opens empty and writable, and is stored with
+   * the first thing written into it. Has no effect with `createIfMissing: false`.
+   */
+  readonly createOnFirstWrite?: boolean | undefined;
   readonly documentId?: string | null | undefined;
   readonly initialDocumentKind?: StoredDocumentKind | undefined;
   readonly initialText?: string | undefined;
@@ -34,7 +39,8 @@ export interface EngineDocumentStoreOptions extends DocumentStoreOpenOptions {
 
 export interface EngineDocumentSessionConfig {
   containerId: string | null;
-  createIfMissing: boolean;
+  /** When a document that does not exist is created. */
+  creation: "never" | "on-first-write" | "on-opening";
   deferInitialUpdate: boolean;
   documentId: string | null;
   initialDocumentKind: StoredDocumentKind;
@@ -43,8 +49,15 @@ export interface EngineDocumentSessionConfig {
   initialText: string;
 }
 
-/** How an attempt to open the document ended. Only a lost engine is waited for. */
-export type EngineDocumentOpenOutcome = "engine-lost" | "failed" | "open";
+/**
+ * How an attempt to open the document ended. Only a lost engine is waited for.
+ * An unstored document is shown, and a write has to create it.
+ */
+export type EngineDocumentOpenOutcome =
+  | "engine-lost"
+  | "failed"
+  | "open"
+  | "unstored";
 
 export interface EngineDocumentStoreState {
   readonly closeWaiters: Array<() => void>;
@@ -110,6 +123,16 @@ export function unsavedInputOf(
   };
 }
 
+export function creationOf(
+  options: Pick<
+    EngineDocumentStoreOptions,
+    "createIfMissing" | "createOnFirstWrite"
+  >,
+): EngineDocumentSessionConfig["creation"] {
+  if (options.createIfMissing === false) return "never";
+  return options.createOnFirstWrite ? "on-first-write" : "on-opening";
+}
+
 export function createInitialStoreState(
   initialRuntime: DocumentsRuntime,
   options: EngineDocumentStoreOptions,
@@ -122,7 +145,7 @@ export function createInitialStoreState(
     config: {
       containerId:
         options.containerId ?? initialRuntime.state.documentContainerId ?? null,
-      createIfMissing: options.createIfMissing !== false,
+      creation: creationOf(options),
       deferInitialUpdate: options.deferInitialUpdate === true,
       documentId,
       initialDocumentKind,

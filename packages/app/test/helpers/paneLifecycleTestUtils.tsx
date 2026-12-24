@@ -112,7 +112,7 @@ export function renderLifecyclePane(
   }),
   options: Pick<
     Parameters<typeof renderPane>[0] & {},
-    "legalTermsAgreement"
+    "address" | "legalTermsAgreement"
   > = {},
 ) {
   let current: Tearleads | undefined;
@@ -135,7 +135,11 @@ export function renderLifecyclePane(
       />
     ),
   });
-  const pane = view.container.querySelector<HTMLElement>(".pane");
+  // The page of an address has no desktop around it.
+  const pane =
+    options.address === undefined
+      ? view.container.querySelector<HTMLElement>(".pane")
+      : view.container;
   invariant(pane, "Expected lifecycle pane");
   return {
     containerStore: () => {

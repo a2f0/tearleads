@@ -103,11 +103,14 @@ export function createDelayedLoadLocalKeyringFactory(
 }
 
 export function renderPane({
+  address,
   children,
   hostConfig = createTestHostConfig(),
   legalTermsAgreement,
   pinSystemMonitor = true,
 }: {
+  /** Shows the one page of this address instead of a desktop with windows. */
+  readonly address?: string | undefined;
   readonly children?: ReactNode;
   readonly hostConfig?: AppHostConfig | undefined;
   readonly legalTermsAgreement?: ComponentProps<
@@ -119,14 +122,18 @@ export function renderPane({
     systemMonitorModeStorageKey("left"),
     pinSystemMonitor ? "pinned" : "windowed",
   );
+  if (address !== undefined) window.history.replaceState(null, "", address);
   return renderEmptyDesktop(
-    <AppLayoutTestProviders legalTermsAgreement={legalTermsAgreement}>
+    <AppLayoutTestProviders
+      legalTermsAgreement={legalTermsAgreement}
+      navigationMode={address === undefined ? "windowed" : "routed"}
+    >
       <DualPaneProvider>
         <PaneSideProvider side="left">
           <PaneProvider hostConfig={hostConfig}>
             <AppTestRuntimeScopeProbe />
             {children}
-            <Pane className="pane" />
+            <Pane className="pane" routedVisible={address !== undefined} />
           </PaneProvider>
         </PaneSideProvider>
       </DualPaneProvider>

@@ -153,6 +153,7 @@ function NotesAppContent(props: NotesAppProps) {
     <BlobPickProvider loadBlobInfo={loadBlobInfo}>
       {model.activeSelection ? (
         <DocumentsProvider
+          createOnFirstWrite
           localId={model.activeSelection.noteId}
           readOnly={activeNoteTrashed}
           {...(model.activeSelection.containerId === undefined

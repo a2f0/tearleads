@@ -79,9 +79,13 @@ async function openForWriting(
 ): Promise<boolean> {
   let delayMs = FIRST_ENGINE_WAIT_MS;
   while (isCurrent()) {
-    const outcome = await ctx.lifecycle.openSession();
+    let outcome = await ctx.lifecycle.openSession();
+    if (outcome === "unstored" && isCurrent()) {
+      outcome = await ctx.lifecycle.createSession();
+    }
     if (outcome === "open") return isCurrent() && ctx.state.snapshot.canWrite;
     if (outcome === "failed") return false;
+    if (outcome === "unstored") continue;
     await waitForEngine(ctx.client, delayMs);
     delayMs = Math.min(delayMs * 2, MAX_ENGINE_WAIT_MS);
   }
@@ -212,9 +216,10 @@ function storeTypedText(ctx: WriterContext, text: string): Promise<boolean> {
     prepare: ({ text: engineText, versionVector: version }, retried) => {
       changeTypedText(state, { type: "still-at", version });
       const typed = state.typedText;
-      if (typed.status === "none" || typed.versions.length === 0) {
-        const latest = typed.status === "none" ? text : typed.text;
-        changeTypedText(state, { engineText, text: latest, type: "typed" });
+      // The document was created with all of it.
+      if (typed.status === "none") return null;
+      if (typed.versions.length === 0) {
+        changeTypedText(state, { engineText, text: typed.text, type: "typed" });
       }
       if (state.typedText.status === "none") return null;
       sentFor = state.typedText.text;

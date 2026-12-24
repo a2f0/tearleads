@@ -34,6 +34,8 @@ export class ReplaceableEngine {
   readonly disk = new Map<string, StoredDocument>();
   readonly edits: Edit[] = [];
   readonly openings: boolean[] = [];
+  /** What happens to the next creations, one each: the default is to do them. */
+  readonly nextCreations: Array<"lost-after" | "lost-before" | "refused"> = [];
   readonly saves: SaveCommand["params"][] = [];
   /** The folder that every document is in, if any. */
   folder: string | null = "c-1";
@@ -41,6 +43,10 @@ export class ReplaceableEngine {
   readonly openedIn: Array<string | null | undefined> = [];
   /** How many of the next openings find no engine. */
   lostOpenings = 0;
+  /** Runs when a document was looked for and is not there. */
+  onMissing: () => void = () => undefined;
+  /** How many of the next openings are refused. */
+  refusedOpenings = 0;
   /** What happens to the next edits, one each: the default is to store them. */
   readonly nextEdits: Array<
     "lost-after" | "lost-before" | "part-missing" | "refused"
@@ -191,6 +197,7 @@ export class ReplaceableEngine {
   private open(params: {
     readonly containerId?: string | null | undefined;
     readonly createIfMissing?: boolean | undefined;
+    readonly initialText?: string | undefined;
     readonly localId: string;
   }): EngineClientCommandResult {
     this.openings.push(params.createIfMissing !== false);
@@ -199,14 +206,33 @@ export class ReplaceableEngine {
       this.lostOpenings -= 1;
       throw new EngineLostError("The engine stopped.");
     }
+    if (this.refusedOpenings > 0) {
+      this.refusedOpenings -= 1;
+      throw new Error("[INTERNAL] [repo_error] disk failure");
+    }
     if (!this.disk.has(params.localId)) {
       if (params.createIfMissing === false) {
+        this.onMissing();
         throw new Error("[NOT_FOUND] [not_found] document not found");
       }
-      this.write(params.localId, EMPTY_STORED_DOCUMENT);
+      return this.create(params.localId, params.initialText ?? "");
     }
     this.sessions.add(params.localId);
     const answer = this.answer(params.localId);
+    this.onOpened();
+    return answer;
+  }
+
+  private create(localId: string, text: string): EngineClientCommandResult {
+    const fate = this.nextCreations.shift();
+    if (fate === "refused")
+      throw new Error("[INTERNAL] [repo_error] disk full");
+    if (fate !== "lost-before") {
+      this.write(localId, { ...EMPTY_STORED_DOCUMENT, text });
+    }
+    if (fate) throw new EngineLostError("The engine stopped.");
+    this.sessions.add(localId);
+    const answer = this.answer(localId, { created: true });
     this.onOpened();
     return answer;
   }
@@ -375,7 +401,7 @@ export class ReplaceableEngine {
     const { baseVersion } = params;
     if (baseVersion !== undefined && baseVersion !== this.version(localId)) {
       this.overtaken += 1;
-      return this.answer(localId, true);
+      return this.answer(localId, { overtaken: true });
     }
     const fate = this.nextEdits.shift();
     if (fate === "refused")
@@ -396,7 +422,7 @@ export class ReplaceableEngine {
 
   private answer(
     localId: string,
-    overtaken = false,
+    more: { readonly created?: true; readonly overtaken?: true } = {},
   ): EngineClientCommandResult {
     const document = this.disk.get(localId) ?? EMPTY_STORED_DOCUMENT;
     const structuredFields =
@@ -416,7 +442,7 @@ export class ReplaceableEngine {
         fieldValidationIssues: [],
         hasPendingLocalWrites: false,
         localId,
-        ...(overtaken ? { overtaken } : {}),
+        ...more,
         pendingBaseVersion: "{}",
         queuedUpdateId: null,
         relinkedElsewhere: false,

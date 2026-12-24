@@ -222,6 +222,17 @@ next edit
 `subscribeEngineUnsavedDocuments` tells the same for all open documents
 together, also when a write has been waiting for an engine for three seconds.
 
+### Documents that are stored with the first write
+
+A missing document is created when it is opened, or with `createOnFirstWrite`
+when something is written into it. Until then it is shown empty and writable
+([`engineUnstoredDocument.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineUnstoredDocument.ts)).
+Notes uses this, so a blank page stores nothing, and the address of a note that
+has not reached this device makes no empty note in its place. Typed text goes
+along in the request that creates the document, and is merged as above if
+another tab was faster. A document that was open before and is missing now was
+deleted, so no write creates it again.
+
 ### Edits made for an older version
 
 The page learns of a change from another device or tab a moment after the engine
