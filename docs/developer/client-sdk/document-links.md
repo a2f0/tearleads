@@ -169,11 +169,13 @@ older one is ignored. That includes the head by which a refused move is put
 back. A document that the user has deleted meanwhile gets no link and keeps no
 hold.
 
-One change does not move the checkpoint yet: a link or unlink that this device
-has sent and the server has accepted. A server that then answers with an older
-head can put the old folders back, until a listing names the newer head and the
-device reads it. `store_own_link_set` closes this, but nothing calls it yet
-([#4105](https://github.com/a2f0/tearleads/issues/4105)).
+The same holds for a link or unlink that this device sends. Once the server has
+accepted it, the new head moves the checkpoint together with the folders
+(`store_own_link_set` in
+[`held_placements_settle.rs`](../../../packages/core/crates/tearleads-engine/src/sync/held_placements_settle.rs)).
+An older head from the server then cannot put the old folders back, and a listing
+that names the new one asks for nothing. A read that was on its way meanwhile
+asks once more and reports no rollback.
 
 No write stores a folder that hides the document as its main folder. A sync that
 stores one page and then fails would otherwise put it back there. Every write

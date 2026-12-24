@@ -32,7 +32,7 @@ those in `tearleads-cli` call `list_user_devices`. The repository tests in
 | Job | Functions | Where |
 | --- | --- | --- |
 | Holding back a removal the server cannot prove | `save_tombstone_hold`, `list_tombstone_holds_of_document`, `prune_unlinked_tombstone_holds` and the others of [`tombstone_holds.rs`](../../../packages/core/crates/tearleads-client/src/repos/tombstone_holds.rs) | Entry 1. **In use** since B12, which replaced the ported ones |
-| Knowing the head of a document that this device linked or unlinked, so that the next listing costs no read | `store_own_link_set` | Entry 1. New with B12, tested, and called once [`document_link_set.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set.rs) is free to change |
+| Knowing the head of a document that this device linked or unlinked, so that the next listing costs no read | `store_own_link_set` | Entry 1. New with B12. **In use** in [`document_link_set.rs`](../../../packages/core/crates/tearleads-engine/src/sync/document_link_set.rs), keep it |
 | Remembering that a listed document must be read | `request_document_listing_revalidations`, `list_owed_document_listing_revalidations`, `settle_document_listing_revalidation`, `forget_unheld_document_listing_revalidations` | Entry 4. **In use** since #4129, keep them |
 | Remembering that a folder's name must be read | `request_container_metadata_revalidation`, `list_container_metadata_revalidations`, `settle_container_metadata_revalidation` | Entry 4. **In use** since #4129, keep them |
 | Leaving rejected updates out of attribution | `list_final_void_update_ids` | Entry 11, B13. **In use** via `ListDocumentFinalVoidUpdateIds`, keep it |

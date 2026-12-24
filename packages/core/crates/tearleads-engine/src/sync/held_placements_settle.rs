@@ -223,7 +223,7 @@ pub(super) fn count_refused_read<S: StoragePort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] if `projection`, the head after the change, does not
 /// follow the verified one, or if storage fails.
-pub fn store_own_link_set<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn store_own_link_set<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     document_id: &str,
