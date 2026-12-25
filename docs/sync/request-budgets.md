@@ -261,9 +261,9 @@ the policy matches stored versions
 ([`deviceRemovalRotationRetry.test.ts`](../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts)).
 
 Sign-in reads devices (and then keys) only when the answer names an unstored
-state. An unanswered removal or rotation checks devices again at 30s, 60s, up to
-two minutes; a check that finds a new key checks once more on reconnect. Checks
-run as exclusive workflows, so concurrent user writes wait.
+state. An unanswered removal checks again at 2s, then 10s/20s/40s up to two
+minutes; finding a new key checks once on reconnect. Checks are exclusive, so
+concurrent writes wait.
 
 Before a write, an install
 [asks the people whom the folder names](request-budgets/questions-before-a-write.md)

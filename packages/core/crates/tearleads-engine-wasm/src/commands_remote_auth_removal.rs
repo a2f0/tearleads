@@ -6,7 +6,7 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::PortError;
+use tearleads_client::ports::{HttpRequest, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::auth::device_management::remove_user_device;
@@ -23,7 +23,13 @@ use crate::commands_remote_auth_scratch::AuthRuntimeScratch;
 use crate::commands_remote_org_admission::{
     FlushPersonalOrgRotationSpec, exec_flush_personal_org_rotation,
 };
+use crate::commands_remote_rotation_marker::clean_up_unfinished_run;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::remote_secrets::encode_step_limit_result;
+use crate::remote_tape::{
+    RecordedHttpStep, RemoteStepOutcome, TapeWorkflowOpState, http_request_digest,
+    is_mutating_http_request,
+};
 use crate::step_http_port::{StepHttpPort, lacks_an_answer};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_stored_device::DeviceChangeSigner;
@@ -109,7 +115,7 @@ fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
     admin: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
     held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    mut executor: Option<&mut DefaultSyncLaneExecutor>,
     auth_scratch: &mut AuthRuntimeScratch,
     rot_spec: &FlushPersonalOrgRotationSpec,
     api_origin: &str,
@@ -119,7 +125,14 @@ fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
     slices: &mut Vec<&'static str>,
 ) -> Result<bool, SyncError> {
     match exec_flush_personal_org_rotation(
-        storage, admin, rng, held, executor, rot_spec, now_ms, now_iso,
+        storage,
+        admin,
+        rng,
+        held,
+        executor.as_deref_mut(),
+        rot_spec,
+        now_ms,
+        now_iso,
     ) {
         Ok((rot_data, rot_slices)) => {
             push_unique_slices(slices, rot_slices);
@@ -132,6 +145,13 @@ fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
         }
         Err(err) if lacks_an_answer(&err) => Err(err),
         Err(err) => {
+            // An earlier group (e.g. Admins) may have committed before a later
+            // step failed; evict cached projections so the executor never keeps
+            // pre-rotation copies alongside newer checkpoints.
+            if let Some(exec) = executor {
+                exec.clear_prefetched_doc_caches();
+            }
+            push_unique_slices(slices, vec!["org-manager", "explorer"]);
             record_keying_security_incident(
                 storage,
                 Some(api_origin),
@@ -271,6 +291,60 @@ impl WasmSyncRuntime {
             |run| run.removal_rotation_deadline_ms,
             "personal organization rotation timed out",
             effects,
+        )
+    }
+
+    /// Settles an already-committed foreground `RemoveDevice` when inline
+    /// personal-org rotation reaches the workflow step limit, committing the
+    /// removal with `personalOrgRotated: false` and arming background retry.
+    pub(crate) fn settle_step_limit_removal<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        st: &mut TapeWorkflowOpState,
+        next_request: &HttpRequest,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        st.run.removal_rotation_deadline_ms?;
+        st.run.completed.push(RecordedHttpStep {
+            request_digest: http_request_digest(next_request),
+            mutating: is_mutating_http_request(next_request),
+            response: Err(PortError::Network(
+                "personal organization rotation reached step limit".to_owned(),
+            )),
+            answered_at_ms: host.now_ms(),
+        });
+        let RemoteStepOutcome::Finished {
+            ok,
+            payload,
+            invalidate_slices,
+        } = self.run_workflow_step(host, &mut st.run)
+        else {
+            return None;
+        };
+        st.run.precommit_replay.tell_of_removal(effects);
+        Some(self.finish_tape_workflow(host, st, ok, payload, &invalidate_slices, effects))
+    }
+
+    /// Cleans up a workflow that exceeded the step limit and arms follow-up
+    /// rotation if an uncommitted `RemoveDevice` may have reached the server.
+    pub(crate) fn abort_tape_step_limit<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        st: &TapeWorkflowOpState,
+        effects: &mut Vec<HostEffect>,
+    ) -> Value {
+        clean_up_unfinished_run(host, &st.run, effects);
+        let committed = st
+            .run
+            .completed
+            .iter()
+            .any(RecordedHttpStep::server_may_have_committed);
+        self.arm_unanswered_removal_rotation(host, &st.run.spec, committed, host.now_ms());
+        encode_step_limit_result(
+            st.run.spec.workflow_kind(),
+            st.run.spec.operation_name(),
+            st.workflow_id,
+            &st.run.completed,
         )
     }
 

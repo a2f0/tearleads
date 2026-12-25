@@ -3,38 +3,59 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
-    get_pending_personal_org_rotation, get_user_device_enrollment,
+    clear_pending_personal_org_rotation, get_pending_personal_org_rotation,
+    get_user_device_enrollment, mark_pending_personal_org_rotation,
 };
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 
-use super::super::{FIRST_WAIT_MS, UNANSWERED_FIRST_WAIT_MS};
+use super::super::{FIRST_WAIT_MS, MAX_QUIET_WAIT_MS, UNANSWERED_FIRST_WAIT_MS};
 use crate::commands_remote_auth_removal::REMOVAL_ROTATION_TIMEOUT_MS;
-use crate::host_bridge::HostStoragePort;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::personal_org_rotation_retry::PersonalOrgRotationEvent;
 use crate::session_state::WasmEngineState;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::tests_remote_org_removed_device::go_live;
 use crate::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, enroll_root, serve_request, start_sync,
+    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
+    serve_request, start_sync,
 };
-use crate::tests_remote_unanswered_rotation::{Install, pending};
+use crate::tests_remote_unanswered_rotation::{Install, Request, pending};
 use crate::tests_wave8b_runtime::acknowledge_ws;
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const PERSONAL_ORG: &str = "org-personal";
 
+fn two_devices() -> (RootKeys, MockAuthServer, Install, String) {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let phone = Install::enroll(&mut server, &keys);
+    let laptop = Install::enroll(&mut server, &keys);
+    let phone_id = phone.row().device_id;
+    (keys, server, laptop, phone_id)
+}
+
+fn waiting_at_ms(install: &Install) -> Option<u64> {
+    install
+        .state
+        .sync
+        .as_ref()
+        .unwrap()
+        .personal_org_rotation
+        .waiting_at_ms()
+}
+
 fn start_removal_with_org(install: &mut Install, keys: &RootKeys, device_id: &str) -> Value {
+    let payload = json!({
+        "operation": "removeDevice", "userId": TEST_USER_ID,
+        "rootSigningPublicKeyBase64": keys.verify, "rootRecoveryPublicKeyBase64": keys.encap,
+        "targetDeviceId": device_id, "organizationId": PERSONAL_ORG,
+        "actor": { "kind": "enrolledDevice" },
+    });
     call_ok(
         &install.host,
         &mut install.state,
         "remoteAuthWorkflow",
-        &json!({
-            "operation": "removeDevice",
-            "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-            "targetDeviceId": device_id,
-            "organizationId": PERSONAL_ORG,
-            "actor": { "kind": "enrolledDevice" },
-        }),
+        &payload,
     )
 }
 
@@ -51,11 +72,7 @@ fn advance_to_principal_policy_get(
     install: &mut Install,
     server: &mut MockAuthServer,
     mut status: Value,
-) -> (
-    Value,
-    crate::tests_remote_unanswered_rotation::Request,
-    Option<u64>,
-) {
+) -> (Value, Request, Option<u64>) {
     let mut timer_id = latest_timer_id(&status);
     for _ in 0..16 {
         let req = pending(&status).expect("expected pending HTTP request");
@@ -85,16 +102,58 @@ fn held_epochs(install: &Install) -> usize {
         .len()
 }
 
+fn deliver_memberships(install: &mut Install, req_id: u64) -> Value {
+    deliver_json(
+        &install.host,
+        &mut install.state,
+        req_id,
+        200,
+        &json!({ "memberships": [], "revision": "rev-1" }),
+    )
+}
+
+fn due_at_ms(state: &WasmEngineState) -> Option<u64> {
+    state
+        .sync
+        .as_ref()
+        .unwrap()
+        .personal_org_rotation
+        .due_at_ms_for(Some(TEST_USER_ID), true)
+}
+
+fn reopen_with_org(
+    host: &crate::test_host::NativeCallbackHost,
+    device_id: &str,
+) -> WasmEngineState {
+    let mut state = WasmEngineState::new();
+    start_sync(host, &mut state, TEST_USER_ID, device_id, true);
+    state.sync.as_mut().unwrap().session_root_binding = Some((
+        TEST_USER_ID.to_owned(),
+        PERSONAL_ORG.to_owned(),
+        "root-1".to_owned(),
+    ));
+    state
+}
+
 #[test]
-fn remove_device_commits_removal_and_arms_retry_when_inline_rotation_hits_503() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let phone = Install::enroll(&mut server, &keys);
-    let mut laptop = Install::enroll(&mut server, &keys);
-    let phone_id = phone.row().device_id;
+fn remove_device_commits_removal_evicts_caches_and_arms_retry_on_503() {
+    let (keys, mut server, mut laptop, phone_id) = two_devices();
+
+    // Prime a cached container projection on a live executor so we prove a
+    // failed inline rotation evicts potentially stale projections.
+    go_live(&laptop.host, &mut laptop.state);
+    laptop
+        .state
+        .sync
+        .as_mut()
+        .unwrap()
+        .executor
+        .as_mut()
+        .unwrap()
+        .prime_verified_container_projection("folder-1".to_owned(), json!({ "id": "folder-1" }));
 
     let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
-    let (at_policy, req, _) = advance_to_principal_policy_get(&mut laptop, &mut server, started);
+    let (_at_policy, req, _) = advance_to_principal_policy_get(&mut laptop, &mut server, started);
     assert!(req.url.contains(PERSONAL_ORG), "{}", req.url);
 
     let failed = deliver_json(
@@ -111,20 +170,31 @@ fn remove_device_commits_removal_and_arms_retry_when_inline_rotation_hits_503() 
     assert_eq!(res["data"]["personalOrgRotated"], false, "{res}");
     assert_eq!(held_epochs(&laptop), 2);
     assert_eq!(marker_of(&laptop), Some(2));
+    assert!(waiting_at_ms(&laptop).is_some(), "retry armed after 503");
     assert!(
         laptop
             .state
             .sync
             .as_ref()
             .unwrap()
-            .personal_org_rotation
-            .waiting_at_ms()
-            .is_some(),
-        "retry should be armed after 503"
+            .executor
+            .as_ref()
+            .unwrap()
+            .cached_verified_container_projection("folder-1")
+            .is_none(),
+        "failed inline rotation must evict cached executor projections"
+    );
+    assert!(
+        failed["effects"].as_array().unwrap().iter().any(|e| {
+            e["type"] == "invalidateSlices"
+                && ["org-manager", "explorer"]
+                    .iter()
+                    .all(|s| e["sliceKeys"].as_array().unwrap().contains(&json!(s)))
+        }),
+        "failed inline rotation must invalidate org-manager and explorer: {failed}"
     );
 
     // After FIRST_WAIT_MS, pumping starts the background personal-org rotation.
-    let _ = at_policy;
     laptop.host.advance_ms(FIRST_WAIT_MS);
     let stepped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
     let retry_req = pending(&stepped).expect("expected retry HTTP request");
@@ -153,14 +223,9 @@ fn remove_device_commits_removal_and_arms_retry_when_inline_rotation_hits_503() 
 #[test]
 fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     // Going offline mid-rotation settles the removal cleanly and retries on reconnect.
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let phone = Install::enroll(&mut server, &keys);
-    let mut laptop = Install::enroll(&mut server, &keys);
-    let phone_id = phone.row().device_id;
-
+    let (keys, mut server, mut laptop, phone_id) = two_devices();
     let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
-    let (_at_policy, _req, _) = advance_to_principal_policy_get(&mut laptop, &mut server, started);
+    let _ = advance_to_principal_policy_get(&mut laptop, &mut server, started);
     let offline = call_ok(
         &laptop.host,
         &mut laptop.state,
@@ -172,16 +237,8 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     assert_eq!(res["data"]["personalOrgRotated"], false, "{res}");
     assert_eq!(held_epochs(&laptop), 2);
     assert_eq!(marker_of(&laptop), Some(2));
-    assert!(
-        laptop
-            .state
-            .sync
-            .as_ref()
-            .unwrap()
-            .personal_org_rotation
-            .waiting_at_ms()
-            .is_some()
-    );
+    assert!(waiting_at_ms(&laptop).is_some());
+
     let back_online = call_ok(
         &laptop.host,
         &mut laptop.state,
@@ -200,8 +257,7 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     let mut tablet = Install::enroll(&mut server, &keys);
     let second_phone_id = second_phone.row().device_id;
     let started2 = start_removal_with_org(&mut tablet, &keys, &second_phone_id);
-    let (_at_policy2, _req2, timer_id) =
-        advance_to_principal_policy_get(&mut tablet, &mut server, started2);
+    let (_, _, timer_id) = advance_to_principal_policy_get(&mut tablet, &mut server, started2);
     let timer_id = timer_id.expect("expected removal rotation timeout timer");
     tablet.host.advance_ms(REMOVAL_ROTATION_TIMEOUT_MS);
     let timed_out = call_ok(
@@ -214,26 +270,12 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     assert_eq!(res2["ok"], true, "{timed_out}");
     assert_eq!(res2["data"]["personalOrgRotated"], false, "{res2}");
     assert_eq!(held_epochs(&tablet), 3);
-    assert!(
-        tablet
-            .state
-            .sync
-            .as_ref()
-            .unwrap()
-            .personal_org_rotation
-            .waiting_at_ms()
-            .is_some()
-    );
+    assert!(waiting_at_ms(&tablet).is_some());
 }
 
 #[test]
 fn unanswered_removal_drop_arms_background_followup_without_restart() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let phone = Install::enroll(&mut server, &keys);
-    let mut laptop = Install::enroll(&mut server, &keys);
-    let phone_id = phone.row().device_id;
-
+    let (keys, mut server, mut laptop, phone_id) = two_devices();
     let mut status = start_removal_with_org(&mut laptop, &keys, &phone_id);
     let put_req = loop {
         let req = pending(&status).expect("expected request");
@@ -248,8 +290,7 @@ fn unanswered_removal_drop_arms_background_followup_without_restart() {
             req.id,
         );
     };
-    let (code, _) = serve_request(&mut server, &status, put_req.id);
-    assert_eq!(code, 200);
+    assert_eq!(serve_request(&mut server, &status, put_req.id).0, 200);
     assert_eq!(marker_of(&laptop), Some(2));
     assert_eq!(held_epochs(&laptop), 1);
 
@@ -263,14 +304,7 @@ fn unanswered_removal_drop_arms_background_followup_without_restart() {
     assert_eq!(res["ok"], false, "{dropped}");
     assert_eq!(res["serverMayHaveCommitted"], true, "{res}");
     assert!(
-        laptop
-            .state
-            .sync
-            .as_ref()
-            .unwrap()
-            .personal_org_rotation
-            .waiting_at_ms()
-            .is_some(),
+        waiting_at_ms(&laptop).is_some(),
         "unanswered removal must arm background retry without restart"
     );
 
@@ -298,14 +332,9 @@ fn unanswered_removal_drop_arms_background_followup_without_restart() {
 
 #[test]
 fn permanent_403_refusal_during_inline_rotation_commits_removal_without_retry() {
-    let keys = RootKeys::new();
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let phone = Install::enroll(&mut server, &keys);
-    let mut laptop = Install::enroll(&mut server, &keys);
-    let phone_id = phone.row().device_id;
-
+    let (keys, mut server, mut laptop, phone_id) = two_devices();
     let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
-    let (_at_policy, req, _) = advance_to_principal_policy_get(&mut laptop, &mut server, started);
+    let (_, req, _) = advance_to_principal_policy_get(&mut laptop, &mut server, started);
     let refused = deliver_json(
         &laptop.host,
         &mut laptop.state,
@@ -318,13 +347,7 @@ fn permanent_403_refusal_during_inline_rotation_commits_removal_without_retry() 
     assert_eq!(res["data"]["personalOrgRotated"], false, "{res}");
     assert_eq!(held_epochs(&laptop), 2);
     assert_eq!(
-        laptop
-            .state
-            .sync
-            .as_ref()
-            .unwrap()
-            .personal_org_rotation
-            .waiting_at_ms(),
+        waiting_at_ms(&laptop),
         None,
         "403 refusal should not arm infinite background retries"
     );
@@ -344,13 +367,7 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
     };
 
     // Fresh runtime at epoch 1 with no marker sends nothing and schedules no rotation timer.
-    let mut state = WasmEngineState::new();
-    start_sync(&host, &mut state, TEST_USER_ID, &device_id, true);
-    state.sync.as_mut().unwrap().session_root_binding = Some((
-        TEST_USER_ID.to_owned(),
-        PERSONAL_ORG.to_owned(),
-        "root-1".to_owned(),
-    ));
+    let mut state = reopen_with_org(&host, &device_id);
     let acked = acknowledge_ws(&host, &mut state);
     assert!(
         pending(&acked).is_none_or(|req| {
@@ -358,21 +375,13 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
         }),
         "{acked}"
     );
-    assert_eq!(
-        state
-            .sync
-            .as_ref()
-            .unwrap()
-            .personal_org_rotation
-            .due_at_ms_for(Some(TEST_USER_ID), true),
-        None
-    );
+    assert_eq!(due_at_ms(&state), None);
 
     // With a durable pending rotation marker, pre-sync waits for WS acknowledgement
     // and then starts follow-up immediately upon acknowledgement.
     {
         let mut storage = HostStoragePort::new(&host);
-        tearleads_client::repos::device_enrollments::mark_pending_personal_org_rotation(
+        mark_pending_personal_org_rotation(
             &mut storage,
             ORIGIN,
             TEST_USER_ID,
@@ -381,13 +390,7 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
         )
         .unwrap();
     }
-    state = WasmEngineState::new();
-    start_sync(&host, &mut state, TEST_USER_ID, &device_id, true);
-    state.sync.as_mut().unwrap().session_root_binding = Some((
-        TEST_USER_ID.to_owned(),
-        PERSONAL_ORG.to_owned(),
-        "root-1".to_owned(),
-    ));
+    state = reopen_with_org(&host, &device_id);
     let pre_ack = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert!(
         pending(&pre_ack).is_none_or(|req| {
@@ -398,4 +401,90 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
     let acked2 = acknowledge_ws(&host, &mut state);
     let req = pending(&acked2).expect("expected automatic background follow-up for marker");
     assert!(req.url.contains("/auth/device-states/"), "{}", req.url);
+}
+
+#[test]
+fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_recheck() {
+    let (keys, mut server, mut laptop, phone_id) = two_devices();
+    let device_id = laptop.row().device_id;
+
+    // Remove phone without org_id so laptop holds epoch 2, then clear the marker.
+    let started = laptop.start_removal(&keys, &phone_id);
+    let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, started);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+    assert_eq!(held_epochs(&laptop), 2);
+    {
+        let mut storage = HostStoragePort::new(&laptop.host);
+        clear_pending_personal_org_rotation(&mut storage, ORIGIN, TEST_USER_ID, 2).unwrap();
+    }
+
+    // Reopen at epoch 2 with no marker: ack triggers background memberships refresh,
+    // so the routine stale-key check must wait for quiet (capped at MAX_QUIET_WAIT_MS).
+    laptop.state = reopen_with_org(&laptop.host, &device_id);
+    let acked = acknowledge_ws(&laptop.host, &mut laptop.state);
+    let bg_req = pending(&acked).expect("expected background memberships request on ack");
+    assert!(
+        bg_req.url.contains("/organization-memberships"),
+        "quiet check must not preempt startup background pass: {}",
+        bg_req.url
+    );
+    assert_eq!(
+        due_at_ms(&laptop.state),
+        Some(laptop.host.now_ms() + MAX_QUIET_WAIT_MS)
+    );
+
+    // Answering memberships moves to the queued root crawl (still busy -> still waiting).
+    let still_busy = deliver_memberships(&mut laptop, bg_req.id);
+    let crawl_req = pending(&still_busy).expect("expected startup root crawl");
+    assert!(
+        crawl_req.url.contains("/containers/parent-lanes/query"),
+        "{}",
+        crawl_req.url
+    );
+
+    // Once the root crawl finishes and sync goes quiet, the stale-key check starts.
+    let quiet = deliver_json(
+        &laptop.host,
+        &mut laptop.state,
+        crawl_req.id,
+        200,
+        &json!({ "results": [{ "laneId": "root", "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null } }] }),
+    );
+    let check_req = pending(&quiet).expect("expected stale-key check once sync goes quiet");
+    assert!(
+        check_req.url.contains("/auth/device-states/"),
+        "{}",
+        check_req.url
+    );
+
+    // Advancing MAX_QUIET_WAIT_MS (10s) while busy preempts the next queued crawl.
+    laptop.state = reopen_with_org(&laptop.host, &device_id);
+    let bg_req2 =
+        pending(&acknowledge_ws(&laptop.host, &mut laptop.state)).expect("second memberships");
+    laptop.host.advance_ms(MAX_QUIET_WAIT_MS);
+    let cap_req =
+        pending(&deliver_memberships(&mut laptop, bg_req2.id)).expect("10s-cap stale-key check");
+    assert!(
+        cap_req.url.contains("/auth/device-states/"),
+        "10s cap should run before queued crawl: {}",
+        cap_req.url
+    );
+
+    // Once settled at epoch 2, another LocalCheckWanted skips with zero HTTP and zero timer.
+    let rt = laptop.state.sync.as_mut().unwrap();
+    rt.end_personal_org_rotation();
+    rt.personal_org_rotation
+        .apply(PersonalOrgRotationEvent::Finished {
+            user_id: TEST_USER_ID.to_owned(),
+            organization_id: PERSONAL_ORG.to_owned(),
+            key_epoch_count: Some(2),
+        });
+    rt.personal_org_rotation
+        .apply(PersonalOrgRotationEvent::LocalCheckWanted);
+    let skipped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert!(
+        pending(&skipped).is_none_or(|r| !r.url.contains("/auth/device-states/")),
+        "{skipped}"
+    );
+    assert_eq!(due_at_ms(&laptop.state), None);
 }

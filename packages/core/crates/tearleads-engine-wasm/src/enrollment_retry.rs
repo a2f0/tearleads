@@ -231,10 +231,14 @@ pub(crate) fn classify_retry_failure(
 ) -> RenewalFailure {
     http_failure.unwrap_or_else(|| {
         // A 2xx response or synchronous local fault that failed means local verification refused
-        // the answer; only transient storage locks and mid-flight tape aborts are retryable.
+        // the answer; only transient storage locks, typed retryable prep/staleness errors, and
+        // mid-flight tape aborts are retryable.
+        let code = result.get("errorCode").and_then(Value::as_str);
         let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
-        if msg.starts_with("storage busy:")
-            || (retry_preparation_pending && msg.contains("preparation pending"))
+        if code == Some("storage_busy")
+            || msg.starts_with("storage busy:")
+            || (retry_preparation_pending
+                && matches!(code, Some("preparation_exhausted" | "recipient_behind")))
         {
             RenewalFailure::Temporary
         } else if msg.starts_with("remote workflow aborted") {

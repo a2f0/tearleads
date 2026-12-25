@@ -8,6 +8,7 @@ use tearleads_engine::sync::SyncError;
 use super::*;
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
 use crate::commands_remote_auth_removal::is_retryable_rotation_error;
+use crate::remote_tape_codec::encode_sync_error_payload;
 
 const PERSONAL_ORG: &str = "org-personal";
 
@@ -216,6 +217,24 @@ fn rotation_error_and_http_classifiers_fail_closed() {
         classify_rotation_http(&resp(403, r#"{"error":"denied"}"#)),
         Some(RenewalFailure::Final)
     );
+    for retryable_err in [
+        SyncError::PreparationExhausted {
+            attempts: 3,
+            retry_after_ms: Some(250),
+            progress_token: None,
+        },
+        SyncError::RecipientBehind(
+            tearleads_engine::sync::recipient_checkpoints::Recipient::User("u-1".to_owned()),
+        ),
+        SyncError::Port(PortError::Busy("locked".to_owned())),
+    ] {
+        let encoded = encode_sync_error_payload(&retryable_err, false);
+        assert_eq!(
+            classify_rotation_failure(None, &encoded),
+            RenewalFailure::Temporary,
+            "expected Temporary for {retryable_err} ({encoded})"
+        );
+    }
     assert_eq!(
         classify_rotation_failure(
             None,

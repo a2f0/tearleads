@@ -86,7 +86,8 @@ wrapped to an old key.
 The answer to a removal can get lost, or the app can close before it arrives.
 The engine therefore stores a marker with the new key's number before it sends
 the request; everything else is stored once the answer is there. While a marker
-is stored, the engine follows up even without a restart and although no new key
+is stored, the engine follows up even without a restart (starting after 2
+seconds, then doubling from 10 seconds up to 30 minutes) and although no new key
 is known yet, reading the user's own devices again:
 
 - The server took the removal: the install gets its new key and rotates.
