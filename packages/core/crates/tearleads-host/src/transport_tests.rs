@@ -216,10 +216,9 @@ fn websocket_port_roundtrips_frames_handles_ping_and_redacts_ticket()
 }
 
 #[test]
-fn http_port_initiates_native_tls_handshake_for_https_urls()
--> Result<(), Box<dyn std::error::Error>> {
+fn http_port_initiates_rustls_handshake_for_https_urls() -> Result<(), Box<dyn std::error::Error>> {
     // Bind a plain local TCP listener and send an `https://` request to it.
-    // When NativeTls is properly configured on ureq, the listener receives a
+    // When rustls is properly configured on ureq, the listener receives a
     // genuine TLS ClientHello record (`0x16 0x03 ...`) before handshake fails.
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
@@ -248,7 +247,38 @@ fn http_port_initiates_native_tls_handshake_for_https_urls()
     assert_eq!(
         client_hello_prefix,
         [0x16, 0x03],
-        "expected TLS handshake record header (NativeTls must be configured on ureq)"
+        "expected TLS handshake record header (rustls must be configured on ureq)"
+    );
+    Ok(())
+}
+
+#[test]
+fn websocket_port_initiates_rustls_handshake_for_wss_urls() -> Result<(), Box<dyn std::error::Error>>
+{
+    // Bind a plain local TCP listener and connect with `wss://`. When rustls is
+    // configured on tungstenite, the listener receives a TLS ClientHello
+    // (`0x16 0x03 ...`) before the handshake fails.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let observed = thread::spawn(move || {
+        let mut header = [0_u8; 2];
+        if let Ok((mut stream, _)) = listener.accept() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.read_exact(&mut header);
+            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+        }
+        header
+    });
+
+    let mut ws = NativeWebSocketPort::with_timeout(Duration::from_secs(2));
+    let res = ws.connect(&format!("wss://127.0.0.1:{port}/events"));
+    assert!(res.is_err());
+    assert_eq!(ws.state(), WebSocketState::Closed);
+    let client_hello_prefix = observed.join().unwrap_or([0, 0]);
+    assert_eq!(
+        client_hello_prefix,
+        [0x16, 0x03],
+        "expected TLS handshake record header (rustls must be configured on tungstenite)"
     );
     Ok(())
 }

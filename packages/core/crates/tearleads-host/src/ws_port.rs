@@ -1,7 +1,7 @@
-//! Production native [`WebSocketPort`] over `tungstenite` + OS-native TLS,
-//! enforcing `wss://` for non-loopback hosts, bounded connect/handshake
-//! timeouts, non-blocking `WouldBlock`-safe send/flush, and frame polling
-//! (`try_recv_frame`) for realtime sync event loops.
+//! Production native [`WebSocketPort`] over `tungstenite` + `rustls` (`ring`
+//! + WebPKI roots), enforcing `wss://` for non-loopback hosts, bounded
+//! connect/handshake timeouts, non-blocking `WouldBlock`-safe send/flush, and
+//! frame polling (`try_recv_frame`) for realtime sync event loops.
 
 use std::fmt;
 use std::io::ErrorKind;
@@ -38,7 +38,7 @@ struct ActiveWebSocket {
     origin: String,
 }
 
-/// Native [`WebSocketPort`] backed by `tungstenite` + OS-native TLS.
+/// Native [`WebSocketPort`] backed by `tungstenite` + `rustls`.
 pub struct NativeWebSocketPort {
     connection: Option<ActiveWebSocket>,
     connect_timeout: Duration,
@@ -271,7 +271,7 @@ const fn socket_error(err: &tungstenite::Error, message: String) -> PortError {
 fn configure_stream_nonblocking(stream: &mut MaybeTlsStream<TcpStream>) -> Result<(), PortError> {
     let tcp = match stream {
         MaybeTlsStream::Plain(tcp) => tcp,
-        MaybeTlsStream::NativeTls(tls) => tls.get_mut(),
+        MaybeTlsStream::Rustls(tls) => tls.get_mut(),
         _ => {
             return Err(PortError::Unavailable(
                 "unsupported WebSocket TLS stream variant cannot be set non-blocking".to_owned(),
@@ -299,13 +299,23 @@ impl WebSocketPort for NativeWebSocketPort {
         let parsed = parse_and_validate_ws_url(url)?;
         self.close(None, None);
         let tcp = connect_tcp_with_timeout(&parsed.dial_host, parsed.port, self.connect_timeout)?;
-        let (mut socket, _response) = tungstenite::client_tls(url, tcp).map_err(|err| {
-            let message = format!("WebSocket handshake failed: {err}");
-            match err {
-                HandshakeError::Interrupted(_) => PortError::Network(message),
-                HandshakeError::Failure(err) => socket_error(&err, message),
-            }
-        })?;
+        let connector = if parsed.origin.starts_with("wss://") {
+            let tls_config = crate::tls::shared_rustls_client_config()
+                .map_err(|err| PortError::Unavailable(err.to_string()))?;
+            tungstenite::Connector::Rustls(tls_config)
+        } else {
+            tungstenite::Connector::Plain
+        };
+        let (mut socket, _response) =
+            tungstenite::client_tls_with_config(url, tcp, None, Some(connector)).map_err(
+                |err| {
+                    let message = format!("WebSocket handshake failed: {err}");
+                    match err {
+                        HandshakeError::Interrupted(_) => PortError::Network(message),
+                        HandshakeError::Failure(err) => socket_error(&err, message),
+                    }
+                },
+            )?;
         configure_stream_nonblocking(socket.get_mut())?;
         self.connection = Some(ActiveWebSocket {
             socket,
@@ -347,7 +357,7 @@ impl WebSocketPort for NativeWebSocketPort {
                     let _ = tcp.set_nonblocking(false);
                     let _ = tcp.set_write_timeout(Some(flush_timeout));
                 }
-                MaybeTlsStream::NativeTls(tls) => {
+                MaybeTlsStream::Rustls(tls) => {
                     let _ = tls.get_mut().set_nonblocking(false);
                     let _ = tls.get_mut().set_write_timeout(Some(flush_timeout));
                 }
