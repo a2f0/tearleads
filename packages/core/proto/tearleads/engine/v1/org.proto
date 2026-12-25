@@ -96,6 +96,8 @@ message SetIdentityAccountBindingResponse {
   string encapsulation_key_fingerprint = 4;
   IdentityPinProvenance provenance = 5;
   string first_seen_at = 6;
+  // What an identity link to this user names.
+  string bundle_fingerprint = 7;
 }
 
 message ListLocalOrganizationsRequest {

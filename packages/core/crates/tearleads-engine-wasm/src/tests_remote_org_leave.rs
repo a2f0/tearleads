@@ -1,5 +1,6 @@
 //! A member asks to leave an organization by a request that names only the organization. The
-//! engine reads which state of Members the request is about.
+//! engine reads which state of Members the request is about. A device that has met nobody
+//! reads who founded the organization first, also before a change of a group.
 
 use super::super::super::deleted_folders::store_folder;
 use super::*;
@@ -55,6 +56,28 @@ impl NewDevice {
 
     /// Asks to leave. Returns what was read, and what the engine said last.
     fn ask_to_leave(&mut self) -> (Vec<String>, Value) {
+        let bob = signer(&self.server.fx.bob);
+        self.ask(&json!({
+            "operation": "leaveOrganization",
+            "organizationId": ORG_ID,
+            "signer": bob,
+        }))
+    }
+
+    /// Asks to delete a group that is gone, as [`Self::ask_to_leave`] does.
+    fn ask_to_delete_a_group(&mut self) -> (Vec<String>, Value) {
+        let bob = &self.server.fx.bob;
+        let mut asked = self.server.request("deleteGroup", &json!({}));
+        asked["groupId"] = json!("99999999-0000-4000-8000-000000000001");
+        asked["scope"]["userId"] = json!(BOB_ID);
+        asked["scope"]["signingFingerprint"] = json!(bob.signing_fp);
+        asked["author"] = live_actor(bob, ORG_ID).credentials_json("seed")["author"].clone();
+        asked["author"]["signerUserId"] = json!(BOB_ID);
+        self.ask(&asked)
+    }
+
+    /// Asks for `params`, and answers what the engine reads.
+    fn ask(&mut self, params: &Value) -> (Vec<String>, Value) {
         let Groups { host, fx, .. } = &self.server;
         // Alice signs with her root key.
         let no_devices = json!({ "head": null, "links": [] });
@@ -69,7 +92,7 @@ impl NewDevice {
                 _ => None,
             }
         };
-        ask_to_leave(&self.host, &mut self.state, &fx.bob, answer)
+        ask_and_answer(&self.host, &mut self.state, params, answer)
     }
 }
 
@@ -86,7 +109,17 @@ fn ask_to_leave(
         "organizationId": ORG_ID,
         "signer": signer(bob),
     });
-    let mut next = call_ok(host, state, "remoteOrgWorkflow", &params);
+    ask_and_answer(host, state, &params, answer)
+}
+
+/// Asks for `params`, as [`ask_to_leave`] does.
+fn ask_and_answer(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    params: &Value,
+    answer: impl Fn(&str) -> Option<Value>,
+) -> (Vec<String>, Value) {
+    let mut next = call_ok(host, state, "remoteOrgWorkflow", params);
     let mut read = Vec::new();
     while next["lastWorkflowResult"].is_null() {
         let (id, _, url, _) = find_http_effect(&next).unwrap();
@@ -217,4 +250,27 @@ fn another_folder_does_not_show_who_founded_the_organization() {
     let (_, done) = device.ask_to_leave();
     let result = &done["lastWorkflowResult"];
     assert_eq!(result["data"], json!({ "outcome": "not_ready" }), "{done}");
+}
+
+/// The page may ask before live sync has met whoever signed the policy. It has the folders
+/// listed, and asks again.
+#[test]
+fn a_new_device_reads_who_founded_the_organization_before_a_change_of_a_group() {
+    let of_organization = policy_path("organization", ORG_ID);
+    let mut device = NewDevice::new();
+    device.install_credentials();
+    let (read, done) = device.ask_to_delete_a_group();
+    assert_eq!(read, [of_organization.as_str()]);
+    let data = &done["lastWorkflowResult"]["data"];
+    assert_eq!(*data, json!({ "outcome": "not_ready" }), "{done}");
+
+    device.list_folders();
+    let (read, done) = device.ask_to_delete_a_group();
+    let folder = read.iter().position(|path| path.ends_with("/query"));
+    let verified = read.iter().rposition(|path| *path == of_organization);
+    assert!(folder.is_some() && folder < verified, "{read:?}");
+    assert_eq!(
+        done["lastWorkflowResult"]["data"]["outcome"], "already_so",
+        "{done}"
+    );
 }

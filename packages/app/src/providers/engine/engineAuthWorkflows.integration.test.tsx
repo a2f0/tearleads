@@ -64,6 +64,7 @@ test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy r
       if (command.method === "setIdentityAccountBinding") {
         return {
           binding: {
+            bundleFingerprint: "bundle-fp",
             encapsulationKeyFingerprint: "enc-fp",
             firstSeenAt: "2026-01-01T00:00:00Z",
             identityTrustDomain: command.input.identityTrustDomain,

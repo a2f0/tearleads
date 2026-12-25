@@ -18,8 +18,7 @@ use super::policy_history_walk::{
 };
 use super::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 pub(super) use super::roster_vouching_cache::{
-    StagedAdmissionCache, pin_bundle_fingerprint, populate_staged_signers_for_entries,
-    verify_org_genesis_founder,
+    StagedAdmissionCache, populate_staged_signers_for_entries, verify_org_genesis_founder,
 };
 use super::wire::push_query_param;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
