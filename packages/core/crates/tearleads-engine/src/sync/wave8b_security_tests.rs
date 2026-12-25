@@ -448,9 +448,8 @@ fn reconcile_local_container_rolls_back_atomically_on_mid_fold_storage_error() {
     let err = super::local_root_reconcile_fold::commit_verified_reconciliation(
         &mut failing,
         &verified,
+        None,
         "local-root",
-        "remote-root",
-        "org-1",
         now,
     )
     .expect_err("injected mid-fold failure must abort reconciliation");

@@ -11,6 +11,7 @@ use tearleads_client::repos::containers::{
 use tearleads_client::repos::documents::{
     delete_document_local_records, find_document_by_server_id,
 };
+use tearleads_client::repos::merged_places::follow_merged_folder;
 use tearleads_client::repos::search::delete_container_search_entry;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sync_watermark};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
@@ -18,6 +19,7 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 use crate::auth::derive_stable_document_id;
 use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 
+use self::merged_places::place_that_only_the_user_reads;
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_doc_adopt_cleanup::discard_unedited_auto_self_contact_duplicate;
@@ -28,6 +30,9 @@ use super::local_root_reconcile::{
 };
 use super::projections_wire::HeldProjectionCitations;
 use super::session_root::require_own_identity_pin;
+
+#[path = "merged_places.rs"]
+mod merged_places;
 
 fn collect_local_descendant_ids(
     all: &[ContainerRecord],
@@ -313,24 +318,33 @@ fn delete_folded_local_container_records<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Merges `local_container_id` into the user's own folder `verified`. What was written there
+/// goes along without a question if `place` is set: see `place_that_only_the_user_reads`.
 pub(crate) fn commit_verified_reconciliation<S: StoragePort + ?Sized>(
     storage: &mut S,
     verified: &VerifiedSessionRoot,
+    place: Option<&str>,
     local_container_id: &str,
-    remote_container_id: &str,
-    remote_org_id: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
+    let into = &verified.container_id;
     let mut inner_err: Option<SyncError> = None;
     let sp = run_in_savepoint(storage, "reconcile_local_container", |tx| {
         upsert_verified_session_root(tx, verified)?;
-        if let Err(err) = reconcile_local_container_in_tx(
+        let merged = reconcile_local_container_in_tx(
             tx,
             local_container_id,
-            remote_container_id,
-            remote_org_id,
+            into,
+            &verified.organization_id,
             now_iso,
-        ) {
+        )
+        .and_then(|()| {
+            if let Some(place) = place {
+                follow_merged_folder(tx, local_container_id, into, place)?;
+            }
+            Ok(())
+        });
+        if let Err(err) = merged {
             let msg = err.to_string();
             inner_err = Some(err);
             return Err(RepoError::InvalidInput(msg));
@@ -351,7 +365,6 @@ fn reconcile_verified_target<S, H, K, F>(
     held: &mut HeldProjectionCitations,
     local_id: &str,
     remote_id: &str,
-    remote_org_id: &str,
     now_iso: &str,
     verify: F,
 ) -> Result<(), SyncError>
@@ -366,14 +379,8 @@ where
     let proj =
         fetch_and_verify_container_projection(exec, storage, client, held, remote_id, now_iso)?;
     let verified = verify(&proj, &user_id)?;
-    commit_verified_reconciliation(
-        storage,
-        &verified,
-        local_id,
-        remote_id,
-        remote_org_id,
-        now_iso,
-    )
+    let place = place_that_only_the_user_reads(&proj, &user_id, exec.group_policies());
+    commit_verified_reconciliation(storage, &verified, place.as_deref(), local_id, now_iso)
 }
 
 /// Fetches & cryptographically verifies `remote_root_id`, enforces that the
@@ -407,7 +414,6 @@ where
         held,
         local_root_id,
         remote_root_id,
-        remote_org_id,
         now_iso,
         |proj, user_id| {
             require_personal_root(remote_org_id, remote_root_id)?;
@@ -450,7 +456,6 @@ where
         held,
         local_container_id,
         remote_container_id,
-        remote_org_id,
         now_iso,
         |proj, user_id| {
             require_personal_root(remote_org_id, remote_root_id)?;
