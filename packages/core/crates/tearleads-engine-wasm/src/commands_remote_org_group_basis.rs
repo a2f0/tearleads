@@ -61,6 +61,18 @@ pub(crate) enum Settled {
     Refused,
 }
 
+/// The server refused a change and gave no code for the reason.
+const fn is_unexplained(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus {
+            status: 409,
+            code: None,
+            ..
+        }
+    )
+}
+
 /// Everyone whom the change wraps a new key for. Whoever leaves the group is not among them,
 /// so nothing that the server says about them can keep them in it.
 fn who_gets_a_key(
@@ -94,6 +106,13 @@ fn who_gets_a_key(
     members
 }
 
+/// Whether a run that has `read` so many people, and sent so many requests, reads one more.
+/// Each run reads somebody: what comes before that can take as many requests in every run, as
+/// the history of Members does when the members have to vouch for somebody new.
+const fn may_read_another(read: usize, sent: usize) -> bool {
+    read == 0 || sent < REQUESTS_FOR_READS
+}
+
 impl ChangeBasis {
     pub(crate) const NOTHING_READ: Self = Self::Unread {
         conflicts: 0,
@@ -119,14 +138,7 @@ impl ChangeBasis {
             return false;
         };
         let conflicts = *conflicts + 1;
-        let is_unexplained = matches!(
-            err,
-            SyncError::HttpStatus {
-                status: 409,
-                code: None,
-                ..
-            }
-        );
+        let is_unexplained = is_unexplained(err);
         // Whoever reads a group that was out of date reads the organization with it.
         let is_behind = matches!(err, SyncError::RecipientBehind(Recipient::Organization(_)));
         if !(is_unexplained || is_behind || is_overtaken(err)) || conflicts > MAX_CONFLICTS {
@@ -138,6 +150,17 @@ impl ChangeBasis {
             refused_on,
         };
         true
+    }
+
+    /// Whether to read everything again after `err`, with which [`Self::settle`] ended. The
+    /// server refuses to share a folder alone once the policy of the group does not list it
+    /// any more.
+    pub(crate) fn read_again_after(&mut self, err: &SyncError) -> bool {
+        let Self::Unread { conflicts, .. } = self else {
+            return false;
+        };
+        *conflicts += 1;
+        is_unexplained(err) && *conflicts <= MAX_CONFLICTS
     }
 
     /// Reads what the change builds on, unless that is done.
@@ -212,8 +235,8 @@ impl ChangeBasis {
         }
         let people = who_gets_a_key(organization.admins, group.as_ref(), &spec.change);
         let unread = ports.people_without_key(&people)?;
-        for user_id in &unread {
-            if ports.client.requests_sent() >= REQUESTS_FOR_READS {
+        for (read, user_id) in unread.iter().enumerate() {
+            if !may_read_another(read, ports.client.requests_sent()) {
                 return Ok(Settled::Unfinished);
             }
             let _ = ports.newest_key_of(user_id, now_iso)?;
@@ -226,5 +249,21 @@ impl ChangeBasis {
             conflicts,
         };
         Ok(Settled::Ready)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_run_reads_somebody() {
+        for (read, sent, expected) in [
+            (0, REQUESTS_FOR_READS + 10, true),
+            (1, REQUESTS_FOR_READS - 1, true),
+            (1, REQUESTS_FOR_READS, false),
+        ] {
+            assert_eq!(may_read_another(read, sent), expected, "{read} {sent}");
+        }
     }
 }
