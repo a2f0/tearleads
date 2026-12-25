@@ -51,6 +51,36 @@ interface ExplorerBlobBrowserPanelProps {
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }
 
+// Whether the route opens the list itself. A deep link to one blob shows the
+// list only until that blob loads.
+function isListRoute(route: BlobBrowserRoute): boolean {
+  return route.blobId === null && route.storageKey === null;
+}
+
+// Back from a blob opened in the list returns to the list.
+function useListDetailBackAction(
+  isListDetail: boolean,
+  handleBackToList: () => void,
+): void {
+  const backAction = useMemo(
+    () =>
+      isListDetail
+        ? {
+            label: EXPLORER_LABELS.blobBrowserBackAction,
+            onBack: handleBackToList,
+            // In windowed mode the route-level blob action remains registered
+            // underneath this local drill-in action. Prefer this one first;
+            // once it returns to the list, the route action returns to the
+            // surface that originally opened the Blob Browser.
+            priority: 200,
+          }
+        : null,
+    [handleBackToList, isListDetail],
+  );
+
+  useMiniAppDetailBackAction(backAction);
+}
+
 // Browse mode: view blob metadata/preview, and right-click (or long-press) a row
 // to download the blob's local bytes. Owns `useBlobBrowserData` so pick mode
 // (which is entered from a document route and returns there on resolve/cancel)
@@ -85,23 +115,7 @@ function BlobBrowserBrowseScreen(params: {
     selectedBlob: data.selectedBlob,
   });
   const isDetailScreen = data.selectedBlob !== null;
-  const backAction = useMemo(
-    () =>
-      data.isListDetail
-        ? {
-            label: EXPLORER_LABELS.blobBrowserBackAction,
-            onBack: data.handleBackToList,
-            // In windowed mode the route-level blob action remains registered
-            // underneath this local drill-in action. Prefer this one first;
-            // once it returns to the list, the route action returns to the
-            // surface that originally opened the Blob Browser.
-            priority: 200,
-          }
-        : null,
-    [data.handleBackToList, data.isListDetail],
-  );
-
-  useMiniAppDetailBackAction(backAction);
+  useListDetailBackAction(data.isListDetail, data.handleBackToList);
 
   return (
     <>
@@ -120,6 +134,7 @@ function BlobBrowserBrowseScreen(params: {
         </div>
       ) : (
         <BlobListScreen
+          autoFocusSearch={isListRoute(params.route)}
           bleed
           blobInfo={data.blobInfo}
           blobStore={params.blobStore}

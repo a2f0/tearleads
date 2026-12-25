@@ -1,18 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
+import type { BlobInfo } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { EMPTY_BLOB_STORE } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
 import { BlobInfoGrid } from "./BlobInfoGrid";
 import { BlobInfoTable } from "./BlobInfoTable";
 
 afterEach(cleanup);
-
-const BLOB_STORE: BlobStore = {
-  deleteBytes: async () => undefined,
-  openByteSource: async () => null,
-  readBytes: async () => null,
-  writeByteSource: async () => undefined,
-  writeBytes: async () => undefined,
-};
 
 function makeBlob(id: string, name: string): BlobInfo {
   return {
@@ -42,7 +35,7 @@ test("BlobInfoTable skips unselectable rows with arrows and activates selectable
   const view = render(
     <BlobInfoTable
       activeBlob={null}
-      blobStore={BLOB_STORE}
+      blobStore={EMPTY_BLOB_STORE}
       compact={false}
       error={null}
       frameRef={() => undefined}
@@ -89,7 +82,7 @@ test("BlobInfoGrid skips unselectable tiles in 2D navigation and activates selec
   const selected: string[] = [];
   const view = render(
     <BlobInfoGrid
-      blobStore={BLOB_STORE}
+      blobStore={EMPTY_BLOB_STORE}
       columns={2}
       error={null}
       frameRef={() => undefined}
@@ -129,7 +122,7 @@ test("BlobInfoTable keeps row node and focus mounted when a pending blob transit
   const renderTable = (rows: ReadonlyArray<BlobInfo>) => (
     <BlobInfoTable
       activeBlob={null}
-      blobStore={BLOB_STORE}
+      blobStore={EMPTY_BLOB_STORE}
       compact={false}
       error={null}
       frameRef={() => undefined}
@@ -176,7 +169,7 @@ test("BlobInfoGrid keeps tile node and focus mounted when a pending blob transit
 
   const renderGrid = (rows: ReadonlyArray<BlobInfo>) => (
     <BlobInfoGrid
-      blobStore={BLOB_STORE}
+      blobStore={EMPTY_BLOB_STORE}
       columns={2}
       error={null}
       frameRef={() => undefined}

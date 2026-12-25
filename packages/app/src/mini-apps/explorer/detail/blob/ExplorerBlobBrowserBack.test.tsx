@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
+import type { BlobInfo } from "@tearleads/client-sdk";
 import {
   useWindowBackActionValue,
   WindowMenuProvider,
@@ -11,6 +11,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { EMPTY_BLOB_STORE } from "../../../../../test/helpers/explorer/blobBrowserFixtures";
 import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 
 const BLOB: BlobInfo = {
@@ -29,16 +30,6 @@ const BLOB: BlobInfo = {
 };
 
 afterEach(cleanup);
-
-function createBlobStore(): BlobStore {
-  return {
-    deleteBytes: async () => undefined,
-    openByteSource: async () => null,
-    readBytes: async () => null,
-    writeByteSource: async () => undefined,
-    writeBytes: async () => undefined,
-  };
-}
 
 function BackActionProbe() {
   const backAction = useWindowBackActionValue();
@@ -63,7 +54,7 @@ function renderBlobBrowser(route: {
   return render(
     <WindowMenuProvider>
       <ExplorerBlobBrowserPanel
-        blobStore={createBlobStore()}
+        blobStore={EMPTY_BLOB_STORE}
         loadBlobInfo={async () => ({ rows: [BLOB], totalCount: 1 })}
         nodes={[]}
         online={true}
