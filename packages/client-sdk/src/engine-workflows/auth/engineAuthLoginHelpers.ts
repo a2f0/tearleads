@@ -115,10 +115,13 @@ export async function signInWithEngine(
         ...(input.userId ? { userId: input.userId } : {}),
       },
       {
-        mayStart: () => {
-          if (!input.isCurrent()) return false;
+        mayStart: () => input.isCurrent(),
+        onStarted: () => {
           stopWatching ??= endSignInOnceLeft(input);
-          return true;
+          if (!input.isCurrent() && !tearleads.session.isAuthenticated) {
+            stopWatching();
+            endEngineSignIn(client);
+          }
         },
       },
     );

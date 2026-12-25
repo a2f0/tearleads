@@ -14,7 +14,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands_organization_check::OrganizationChecks;
-use crate::enrollment_retry::EnrollmentRetry;
+use crate::enrollment_retry::{EnrollmentRetry, EnrollmentRetryEvent};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
@@ -204,6 +204,7 @@ impl WasmSyncRuntime {
             self.executor = None;
         }
         if switched_authenticated_user {
+            self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
             self.launch_move_wake = LaunchMoveWakeState::Pending;
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();

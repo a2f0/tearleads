@@ -24,6 +24,8 @@ export interface EngineRemoteWorkflowOptions {
    * `signal`, it leaves one that has started alone, and its caller gets the result.
    */
   readonly mayStart?: (() => boolean) | undefined;
+  /** Called once `client.dispatch` accepted the workflow (after any `sync_http_busy` wait). */
+  readonly onStarted?: (() => void) | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
 }

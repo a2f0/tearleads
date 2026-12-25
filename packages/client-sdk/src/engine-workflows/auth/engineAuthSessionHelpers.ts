@@ -135,8 +135,9 @@ const endingSignIns = new WeakMap<EngineClient, Promise<unknown>>();
 
 /** Ends the engine's sign-in. What needs the engine next waits for that. */
 export function endEngineSignIn(client: EngineClient): void {
-  const ending = client
-    .dispatch({ method: "syncLogout", revokeSession: false })
+  const prev = endingSignIns.get(client);
+  const ending = (prev ?? Promise.resolve())
+    .then(() => client.dispatch({ method: "syncLogout", revokeSession: false }))
     .catch(() => undefined);
   endingSignIns.set(client, ending);
 }
@@ -213,6 +214,13 @@ export async function ensureAuthenticatedEngineSyncSession(
     !signal?.aborted &&
     sameSignIn() &&
     tearleads.identity.snapshot === identitySnapshot;
+  const ending = endingSignIns.get(client);
+  if (ending) {
+    await raceWithAbort(ending, signal);
+    if (!isCurrentAndActive()) {
+      return;
+    }
+  }
   if (await raceWithAbort(isEngineSyncAuthenticated(client), signal)) {
     return;
   }

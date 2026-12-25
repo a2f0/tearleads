@@ -182,7 +182,11 @@ impl WasmSyncRuntime {
         );
         let names = self.group_names_wakeup_ms().filter(|&t| keep(t));
         // One that is due waits for the work in flight, and starts with its answer.
-        let enrollment = self.enrollment_retry.due_at_ms().filter(|&t| t > now_ms);
+        let session_user = self.engine.session().map(|s| s.user_id.as_str());
+        let enrollment = self
+            .enrollment_retry
+            .due_at_ms_for(session_user)
+            .filter(|&t| t > now_ms);
         min_opt_u64(
             min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes),
             min_opt_u64(min_opt_u64(names, held_back), enrollment),

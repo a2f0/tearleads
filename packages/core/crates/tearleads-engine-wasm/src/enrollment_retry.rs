@@ -151,9 +151,20 @@ impl EnrollmentRetry {
     }
 
     /// When the next try is due.
+    #[cfg(test)]
     pub(crate) const fn due_at_ms(&self) -> Option<u64> {
         match self {
             Self::Waiting { at_ms, .. } => Some(*at_ms),
+            _ => None,
+        }
+    }
+
+    /// When the next try is due for `user_id`'s active session.
+    pub(crate) fn due_at_ms_for(&self, user_id: Option<&str>) -> Option<u64> {
+        match self {
+            Self::Waiting {
+                enrollment, at_ms, ..
+            } if user_id == Some(enrollment.user_id.as_str()) => Some(*at_ms),
             _ => None,
         }
     }
@@ -253,18 +264,6 @@ impl WasmSyncRuntime {
             &self.engine.config().api_origin,
             &enrollment.user_id,
         ) {
-            Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Removed => {
-                // Never re-enroll a device that was marked removed meanwhile.
-                let user_id = enrollment.user_id.clone();
-                self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
-                self.stop_for_removed(&user_id);
-                self.session_renewal.apply(SessionEvent::Refused { now_ms });
-                self.session_renewal.apply(SessionEvent::Failed {
-                    failure: RenewalFailure::Final,
-                    now_ms,
-                });
-                return;
-            }
             Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => {
                 self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
                 return;
@@ -280,6 +279,9 @@ impl WasmSyncRuntime {
                 self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
                 return;
             }
+            // Note: `DeviceEnrollmentStatus::Removed` intentionally falls through to
+            // `EnrollDevice { from_retry: true }` so the engine revokes the untied root
+            // session via `POST /auth/logout` without re-enrolling the removed install.
             Ok(_) => {}
         }
         let spec = AuthWorkflowSpec::EnrollDevice {
@@ -350,7 +352,14 @@ impl WasmSyncRuntime {
             self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
             let outcome = result.get("data").and_then(|data| data.get("outcome"));
             if outcome.and_then(Value::as_str) == Some("removed") {
+                if let Some(user_id) = self.engine.session().map(|s| s.user_id.clone()) {
+                    self.stop_for_removed(&user_id);
+                }
                 self.session_renewal.apply(SessionEvent::Refused { now_ms });
+                self.session_renewal.apply(SessionEvent::Failed {
+                    failure: RenewalFailure::Final,
+                    now_ms,
+                });
             }
         } else {
             let failure = classify_enrollment_failure(http_failure, result);

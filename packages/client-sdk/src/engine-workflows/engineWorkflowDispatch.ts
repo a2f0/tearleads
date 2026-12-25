@@ -65,6 +65,8 @@ export interface WorkflowDispatch<
   readonly signal?: AbortSignal | undefined;
   /** See {@link EngineRemoteWorkflowOptions.mayStart}. */
   readonly mayStart?: (() => boolean) | undefined;
+  /** See {@link EngineRemoteWorkflowOptions.onStarted}. */
+  readonly onStarted?: (() => void) | undefined;
   readonly timeoutMs?: number | undefined;
 }
 
@@ -173,6 +175,7 @@ async function runWorkflowAttempt<
       );
     }
     if (start.kind === "local") return start;
+    input.onStarted?.();
     const startedId = extractStartedWorkflowId(start.status);
     workflowId = startedId;
     const early =

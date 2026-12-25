@@ -341,7 +341,11 @@ fn never_adds_a_device_again_that_was_found_to_be_removed_meanwhile() {
     assert_eq!(world.stored(), Some(DeviceEnrollmentStatus::Removed));
 
     let later = world.wait(5_000, None);
-    assert_eq!(later.paths, NOTHING, "removed install must not call enroll");
+    assert_eq!(
+        later.paths,
+        ["/auth/logout"],
+        "removed install must revoke root session and never call enroll"
+    );
     assert_eq!(world.stored(), Some(DeviceEnrollmentStatus::Removed));
     assert!(!world.is_open());
     assert_eq!(later.status["sessionStanding"], "sign_in_required");
