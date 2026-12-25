@@ -54,6 +54,14 @@ pub fn fold_search_text(text: &str) -> String {
     out
 }
 
+/// Folds `text` so that what differs only in upper and lower case, or in how accents are
+/// composed, compares as equal. Unlike [`fold_search_text`] it keeps the accents.
+#[must_use]
+pub fn fold_case(text: &str) -> String {
+    let decomposed: String = decompose_text(text).into_iter().collect();
+    decomposed.to_lowercase()
+}
+
 fn escape_fts_double_quoted(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');

@@ -70,7 +70,7 @@ struct Colleague {
 
 impl Colleague {
     fn new(bob_founded_it: bool) -> Self {
-        let mut groups = Groups::new();
+        let mut groups = Groups::signed_out();
         pin_identity(&groups.host, USER_ID, &groups.fx.alice);
         pin_identity(&groups.host, BOB_ID, &groups.fx.bob);
         let alice = live_actor(&groups.fx.alice, OTHER_ORG);

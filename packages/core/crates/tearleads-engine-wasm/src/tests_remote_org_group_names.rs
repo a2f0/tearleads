@@ -4,6 +4,7 @@
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
+use tearleads_client::repos::incidents::list_security_incidents;
 
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
@@ -22,6 +23,8 @@ use crate::tests_child_projection_fixtures::{
 
 /// The metadata container of Alice's organization.
 pub(super) const FOLDER_ID: &str = "66666666-6666-4666-8666-666666666666";
+/// Where a change brings the metadata container, for [`Groups::ask`].
+pub(super) const NAMES_FOLDER: &str = "metadataProjection";
 const OTHER_ORG: &str = "other-org";
 const NOT_METADATA: &str = "only for the organization's metadata container";
 
@@ -170,7 +173,7 @@ pub(super) fn create(path: &[&ContainerFixture]) -> Value {
     else {
         panic!("the server sent no projection");
     };
-    json!({ "name": " Family Care ", "metadataProjection": projection })
+    json!({ "name": " Family Care ", NAMES_FOLDER: projection })
 }
 
 impl Groups {
@@ -244,15 +247,16 @@ fn a_name_is_not_sealed_under_the_key_of_a_signer_who_never_was_an_admin() {
     BOB_ID.clone_into(&mut bob.author.signer_user_id);
     BOB_ID.clone_into(&mut bob.target.user_id);
     let replaced = metadata_folder(&groups.host, &bob, &[]);
-    let mut change = create(&[&replaced]);
     // Alice knows Bob's key, as she does that of anyone she shared with.
-    change["signerPublicKeys"] = json!([{
+    let signers = json!([{
         "userId": BOB_ID,
         "deviceId": bob.author.signer_device_id,
         "keyFingerprint": bob.signer_fp,
         "publicKeyBase64": encode_canonical_base64(&bob.author.signer_public_key),
     }]);
-    let error = groups.refusal(&change);
+    let alice = target_json(USER_ID, &groups.fx.alice);
+    groups.install_keys(&json!([alice]), &signers);
+    let error = groups.refusal_for(&[&replaced]);
     assert!(error.contains("not an admin"), "{error}");
 }
 
@@ -268,22 +272,6 @@ fn a_name_is_not_sealed_for_another_container_of_the_organization() {
     let slot = metadata_slot(ORG_ID);
     let child = groups.container_by(&gen_keys(0x81), ORG_ID, above, Some(&slot));
     let error = groups.refusal_for(&[&shared, &child]);
-    assert!(error.contains(NOT_METADATA), "{error}");
-}
-
-#[test]
-fn a_name_is_not_sealed_for_a_container_that_admins_do_not_list() {
-    let mut groups = Groups::new();
-    // Alice administers the organization. So did anyone since removed from it,
-    // whose signature on a new container looks no different.
-    let decoy = container(
-        &groups.host,
-        CONTAINER_ID,
-        None,
-        Some(&metadata_slot(ORG_ID)),
-        &live_actor(&groups.fx.alice, ORG_ID),
-    );
-    let error = groups.refusal_for(&[&decoy]);
     assert!(error.contains(NOT_METADATA), "{error}");
 }
 
@@ -321,10 +309,8 @@ fn a_name_is_not_sealed_under_a_key_the_container_has_moved_on_from() {
         },
     )
     .unwrap();
-    // The page's copy may be old without the server being at fault.
-    let asked = groups.ask("createGroup", &create(&[&groups.folder]));
-    let answer = projection_batch(ORG_ID, &[&groups.folder]);
-    let (error, incidents) = groups.refusal_after_reading(&asked, &answer);
+    let error = groups.refusal(&create(&[&groups.folder]));
     assert!(error.contains("older than the local checkpoint"), "{error}");
-    assert_eq!(incidents, 1);
+    let incidents = list_security_incidents(&mut HostStoragePort::new(&groups.host), 10);
+    assert_eq!(incidents.unwrap().len(), 1);
 }

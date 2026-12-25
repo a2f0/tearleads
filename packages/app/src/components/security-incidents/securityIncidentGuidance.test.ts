@@ -137,6 +137,7 @@ test("refused keys are named as that, and only for a person", () => {
   for (const known of [
     refused,
     { ...refused, operation: "container.recipient.verify" },
+    { ...refused, operation: "organization.group.add_user" },
   ]) {
     const guidance = getSecurityIncidentGuidance(known);
     expect(guidance.title).toBe("Person's keys refused");

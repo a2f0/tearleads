@@ -6,89 +6,9 @@ import {
 import type { EngineClient } from "../../engine";
 import {
   isPlainRecord,
-  readNonEmptyString,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
-
-export interface EngineVerifiedGroupHistoricalHead {
-  readonly keyEpoch: number;
-  readonly keyFingerprint: string;
-  readonly memberUserIds: ReadonlyArray<string>;
-  readonly stateHash: string;
-  readonly version: number;
-}
-
-const historicalHeadsByBundle = new WeakMap<
-  PrincipalPolicyBundleResponse,
-  ReadonlyArray<EngineVerifiedGroupHistoricalHead>
->();
-
-export function getEngineBundleHistoricalHeads(
-  bundle: PrincipalPolicyBundleResponse,
-): ReadonlyArray<EngineVerifiedGroupHistoricalHead> {
-  return historicalHeadsByBundle.get(bundle) ?? [];
-}
-
-function extractProjectionUserIds(
-  projection: ReadonlyArray<unknown>,
-): string[] {
-  const memberUserIds: string[] = [];
-  for (const member of projection) {
-    const uid = isPlainRecord(member)
-      ? readNonEmptyString(readRecordField(member, "userId"))
-      : null;
-    if (uid) memberUserIds.push(uid);
-  }
-  return memberUserIds;
-}
-
-function parseHistoricalHeadEntry(
-  entry: unknown,
-): EngineVerifiedGroupHistoricalHead | null {
-  if (!isPlainRecord(entry)) return null;
-  const head = readRecordField(entry, "head");
-  const projection = readRecordField(entry, "projection");
-  if (!isPlainRecord(head) || !Array.isArray(projection)) return null;
-  const version = readRecordField(head, "version");
-  const keyEpoch = readRecordField(head, "keyEpoch");
-  const stateHash = readNonEmptyString(readRecordField(head, "stateHash"));
-  const keyFingerprint = readNonEmptyString(
-    readRecordField(head, "keyFingerprint"),
-  );
-  if (
-    typeof version !== "number" ||
-    typeof keyEpoch !== "number" ||
-    !stateHash ||
-    !keyFingerprint
-  ) {
-    return null;
-  }
-  return {
-    keyEpoch,
-    keyFingerprint,
-    memberUserIds: extractProjectionUserIds(projection),
-    stateHash,
-    version,
-  };
-}
-
-export function extractEngineExternalAuthorityHistoricalHeads(
-  rawAuthority: unknown,
-): ReadonlyArray<EngineVerifiedGroupHistoricalHead> {
-  if (!isPlainRecord(rawAuthority)) return [];
-  const rawStates = readRecordField(rawAuthority, "states");
-  if (!Array.isArray(rawStates)) return [];
-  const seen = new Set<string>();
-  const out: EngineVerifiedGroupHistoricalHead[] = [];
-  for (const entry of rawStates) {
-    const parsed = parseHistoricalHeadEntry(entry);
-    if (!parsed || seen.has(parsed.stateHash)) continue;
-    seen.add(parsed.stateHash);
-    out.push(parsed);
-  }
-  return out;
-}
 
 export async function loadEnginePrincipalPolicyHistory(input: {
   readonly client: EngineClient;
@@ -118,12 +38,6 @@ export async function loadEnginePrincipalPolicyHistory(input: {
     ...rawBundle,
     previousStates: [],
   });
-  const historicalHeads = extractEngineExternalAuthorityHistoricalHeads(
-    readRecordField(history, "externalAuthority"),
-  );
-  if (historicalHeads.length > 0) {
-    historicalHeadsByBundle.set(bundle, historicalHeads);
-  }
   return { bundle };
 }
 

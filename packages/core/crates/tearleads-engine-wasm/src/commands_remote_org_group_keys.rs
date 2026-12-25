@@ -75,7 +75,7 @@ pub(crate) fn keep_new_group_name<S: StoragePort + ?Sized>(
     spec: &GroupCommitSpec,
     group_head: Option<&PrincipalHeadRef>,
 ) {
-    if let (RequestedGroupChange::Create { name, .. }, Some(head)) = (&spec.change, group_head) {
+    if let (RequestedGroupChange::Create { name }, Some(head)) = (&spec.change, group_head) {
         let group = UnreadGroupName {
             group_id: spec.group_id.clone(),
             state_hash: head.state_hash.clone(),

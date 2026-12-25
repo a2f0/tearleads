@@ -30,6 +30,12 @@ import { measureWorkflowRequests } from "../../../../test/helpers/workflowReques
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
+/** The answer to a change carries what is new in the lists, on a first add too. */
+const NEVER_READ = {
+  "GET /organizations/:organizationId/read-model": 0,
+  "GET /principals/history": 0,
+};
+
 test("group creation and adding a peer have separate request budgets", async () => {
   useTestApiAppHandlers();
   const view = renderDualPane();
@@ -46,18 +52,17 @@ test("group creation and adding a peer have separate request budgets", async () 
       label: `create ${group} organization group`,
       operation: () => createOrganizationGroup(pane, `Budget ${group} group`),
       budget: {
-        // Measured 4/3 in every run, with no headroom. A create keeps the
-        // organization directory's key, so it checks the admins' user key
-        // epochs (#3580) against the device chains this pane holds and reads
-        // none: the only admin is the creator, whose chain its registration
-        // left in memory.
-        total: group === "first" ? 4 : 3,
+        // Measured 3 in every run, with no headroom: the organization's
+        // policy, the folder that seals the names, and the change. A create
+        // keeps the organization directory's key, so it checks the admins'
+        // user key epochs (#3580) against the device chains this pane holds
+        // and reads none: the only admin is the creator, whose chain its
+        // registration left in memory.
+        total: 3,
         byRequest: {
-          "GET /principals/history": 0,
+          ...NEVER_READ,
           "GET /auth/device-states/:userId": 0,
-          "POST /containers/writer-projections/query":
-            group === "first" ? 2 : 1,
-          "GET /organizations/:organizationId/read-model": 0,
+          "POST /containers/writer-projections/query": 1,
           "GET /principals/group/:groupId/policy": 0,
           "GET /principals/organization/:organizationId/policy": 1,
           "POST /organizations/:organizationId/groups": 1,
@@ -115,12 +120,10 @@ test("group creation and adding a peer have separate request budgets", async () 
         // of headroom its document projection names.
         total: group === "first" ? 17 : 3,
         byRequest: {
-          "GET /principals/history": 0,
+          ...NEVER_READ,
           "GET /auth/device-states/:userId": group === "first" ? 2 : 0,
           "POST /containers/writer-projections/query":
             group === "first" ? 3 : 1,
-          // The commit's response carries the delta, on a first add too.
-          "GET /organizations/:organizationId/read-model": 0,
           "GET /organization-memberships": group === "first" ? 1 : 0,
           "GET /principals/group/:groupId/policy": group === "first" ? 2 : 0,
           // None: each pane verified the other's identity link when the
@@ -167,7 +170,7 @@ test("group creation and adding a peer have separate request budgets", async () 
       `create and add peer to ${group} group`,
       pairStart,
     );
-    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 21 : 6);
+    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 20 : 6);
     expect(
       combined.filter(
         (request) =>

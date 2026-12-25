@@ -13,7 +13,6 @@ const NAME: &str = "Family Care";
 fn remove_from(group_id: &str, user_id: &str, chosen: &str) -> Value {
     json!({
         "groupId": group_id, "userId": user_id, "chosenGroupName": chosen,
-        "organizationStateHash": null, "userTargets": [], "signerPublicKeys": [],
     })
 }
 
@@ -21,20 +20,20 @@ impl SharedFolder {
     /// Asks for a removal by intent, up to the change that the engine sends.
     fn remove_plainly(&mut self, group_id: &str, user_id: &str, chosen: &str) -> Change {
         let removal = remove_from(group_id, user_id, chosen);
-        let asked = self.groups.ask("removeUserFromGroup", &removal);
+        let asked = self.groups.ask_plainly("removeUserFromGroup", &removal);
         self.next_change(asked)
     }
 
     /// Asks for a removal by intent for which the engine sends nothing.
     fn remove_without_a_change(&mut self, removal: &Value) -> Value {
-        let asked = self.groups.ask("removeUserFromGroup", removal);
+        let asked = self.groups.ask_plainly("removeUserFromGroup", removal);
         self.finish(asked)
     }
 }
 
-/// A group with Bob in it, on a device that has not read his keys.
+/// A group with Bob in it, on a device that has just signed in and not read his keys.
 fn with_bob_in(group_id: &str) -> SharedFolder {
-    let mut shared = signed_in();
+    let mut shared = SharedFolder::new();
     let mut joining = add_bob();
     joining["groupId"] = json!(group_id);
     let asked = shared.groups.ask("addUserToGroup", &joining);
@@ -44,6 +43,7 @@ fn with_bob_in(group_id: &str) -> SharedFolder {
     if rewritten_by(&commit.body["groupPolicy"]) > 0 {
         let _ = shared.change_folder(change_of(CONTAINER_ID, &commit, "groupPolicy"));
     }
+    shared.groups.sign_in();
     shared
 }
 
@@ -51,7 +51,7 @@ fn with_bob_in(group_id: &str) -> SharedFolder {
 fn with_bob_in_admins() -> SharedFolder {
     let mut joining = add_bob();
     joining["groupId"] = json!(ADMIN_GRP);
-    let mut phone = signed_in();
+    let mut phone = SharedFolder::new();
     let asked = phone.groups.ask("addUserToGroup", &joining);
     let commit = phone.next_change(asked).body;
     let mut shared = signed_in();
@@ -135,7 +135,12 @@ fn nobody_leaves_a_group_of_another_name() {
         let removal = remove_from(group_id, BOB_ID, chosen);
         let done = shared.remove_without_a_change(&removal);
         assert_eq!(done["data"]["outcome"], "other_group_name", "{done}");
-        assert_eq!(shared.incidents(), 1, "{chosen}");
+        let storage = &mut HostStoragePort::new(&shared.groups.host);
+        let [incident] = &list_security_incidents(storage, 10).unwrap()[..] else {
+            panic!("one incident");
+        };
+        assert_eq!(incident.object_kind, "principal");
+        assert_eq!(incident.object_id.as_deref(), Some(group_id));
     }
 }
 

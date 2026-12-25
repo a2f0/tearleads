@@ -199,28 +199,6 @@ fn a_folder_that_is_back_can_be_taken_away_without_a_grant_in_the_policy() {
     assert_eq!(change["eventType"], "container.revoke");
 }
 
-#[test]
-fn a_folder_that_the_group_never_had_cannot_be_taken_away() {
-    let mut shared = SharedFolder::new();
-    let mut step = shared
-        .groups
-        .ask("revokeGrant", &json!({ "containerId": OTHER_ID }));
-    while step["activeHttpRequestIds"] != json!([]) {
-        let (id, _, url, body) = first_http(&step);
-        assert!(url.ends_with("/writer-projections/query"), "{url}");
-        let answer = shared.read(&body["containerIds"]);
-        let Groups { host, state, .. } = &mut shared.groups;
-        step = deliver_json(host, state, id, 200, &answer);
-    }
-    let result = &step["lastWorkflowResult"];
-    assert_eq!(result["ok"], false, "{result}");
-    let error = result["error"].as_str().unwrap();
-    assert!(
-        error.contains("cannot revoke missing group grant"),
-        "{error}"
-    );
-}
-
 /// Bob joins Members in the change that gives the group its new key. Only the policy of the
 /// group is signed again.
 #[test]

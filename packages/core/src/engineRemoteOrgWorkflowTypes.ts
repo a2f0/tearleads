@@ -4,21 +4,12 @@ import type {
 } from "./engineRemoteWorkflowTypes";
 import type { EnginePolicyJournalScope } from "./engineWorkflowTypes";
 
-/** Who authors a group commit, with what keys, and which policies it builds on. */
+/** Who changes which group. The engine reads the policies and the people's keys itself. */
 export interface EngineRemoteGroupCommitBaseInput
-  extends Pick<
-    EngineRemoteContainerMutationBaseInput,
-    "author" | "callerKeys" | "nowIso" | "signerPublicKeys" | "userTargets"
-  > {
+  extends Pick<EngineRemoteContainerMutationBaseInput, "author" | "nowIso"> {
   readonly scope: EnginePolicyJournalScope;
   readonly groupId: string;
   readonly readModelCursor?: string;
-  /**
-   * The organization policy to build on, as `loadPolicyHistory` verified it. Without it
-   * the engine reads the policies and the people's keys itself, which it can do for all
-   * but `createGroup`.
-   */
-  readonly organizationStateHash?: string;
 }
 
 /** The one thing a group commit changes. */
@@ -27,25 +18,23 @@ export type EngineRemoteGroupCommitChange =
       readonly operation: "createGroup";
       /** Sealed by the engine: the server never sees it. */
       readonly name: string;
-      /** The organization's metadata container, whose key seals the name. */
-      readonly metadataProjection: Readonly<Record<string, unknown>>;
     }
   | { readonly operation: "deleteGroup" }
   | {
       readonly operation: "addUserToGroup" | "removeUserFromGroup";
       readonly userId: string;
       /** As for `setGrant`. */
-      readonly chosenGroupName?: string;
+      readonly chosenGroupName: string;
     }
   | {
       readonly operation: "setGrant";
       readonly containerId: string;
       readonly accessLevel: string;
       /**
-       * The name by which the user chose the group. The engine needs it if it reads the
-       * policies itself, and changes nothing if the signed name is another one.
+       * The name by which the user chose the group. The engine changes nothing if the
+       * signed name is another one.
        */
-      readonly chosenGroupName?: string;
+      readonly chosenGroupName: string;
     }
   | { readonly operation: "revokeGrant"; readonly containerId: string };
 

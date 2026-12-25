@@ -49,6 +49,8 @@ struct SharedFolder {
     refusal: Option<(u16, &'static str)>,
     /// Who deletes the folder. This device has met Alice only.
     deleter: LiveActor,
+    /// Has the policies that the server shows, if they are not the ones of this device.
+    server: Option<NativeCallbackHost>,
     /// The server's answers about the deleter, by the path that they are read at.
     known_of_deleter: BTreeMap<String, Value>,
 }
@@ -58,6 +60,31 @@ struct Change {
     id: u64,
     url: String,
     body: Value,
+}
+
+/// This device holds the folder `id`, which is called "Taxes".
+pub(super) fn store_folder(
+    host: &NativeCallbackHost,
+    id: &str,
+    parent_id: Option<&str>,
+    slot: Option<&str>,
+) {
+    let row = ContainerRecord {
+        id: id.to_owned(),
+        organization_id: ORG_ID.to_owned(),
+        parent_id: parent_id.map(str::to_owned),
+        metadata_document_id: Some("metadata".to_owned()),
+        system_slot: slot.map(str::to_owned),
+        display_name: Some("Taxes".to_owned()),
+        icon: None,
+        effective_access_level: "admin".to_owned(),
+        root_lane_member: false,
+        local_created_at: NOW_ISO.to_owned(),
+        local_updated_at: NOW_ISO.to_owned(),
+        server_created_at: Some(NOW_ISO.to_owned()),
+        server_updated_at: Some(NOW_ISO.to_owned()),
+    };
+    upsert_container(&mut HostStoragePort::new(host), &row).unwrap();
 }
 
 impl SharedFolder {
@@ -79,24 +106,8 @@ impl SharedFolder {
         cache_policy(&groups.host, &commit["organizationPolicy"]);
         let folder = groups.shared_with(&cached_group(&groups.host, GROUP_ID), &actor);
         let other = container(&groups.host, OTHER_ID, None, None, &actor);
-        let mut storage = HostStoragePort::new(&groups.host);
-        let row = ContainerRecord {
-            id: CONTAINER_ID.to_owned(),
-            organization_id: ORG_ID.to_owned(),
-            parent_id: Some(HOME_ID.to_owned()),
-            metadata_document_id: Some("metadata".to_owned()),
-            system_slot: None,
-            display_name: Some("Taxes".to_owned()),
-            icon: None,
-            effective_access_level: "admin".to_owned(),
-            root_lane_member: false,
-            local_created_at: NOW_ISO.to_owned(),
-            local_updated_at: NOW_ISO.to_owned(),
-            server_created_at: Some(NOW_ISO.to_owned()),
-            server_updated_at: Some(NOW_ISO.to_owned()),
-        };
-        upsert_container(&mut storage, &row).unwrap();
-        let mut shared = Self {
+        store_folder(&groups.host, CONTAINER_ID, Some(HOME_ID), None);
+        Self {
             groups,
             folder,
             home_before: None,
@@ -105,17 +116,9 @@ impl SharedFolder {
             other,
             refusal: None,
             deleter: actor,
+            server: None,
             known_of_deleter: BTreeMap::new(),
-        };
-        shared.follow(&commit);
-        shared
-    }
-
-    /// The page reloads the directory before its next change.
-    fn follow(&mut self, commit: &Value) {
-        let directory = &commit["organizationPolicy"];
-        let head = compute_authored_policy_head(directory).unwrap();
-        self.groups.directory_hash = head.state_hash;
+        }
     }
 
     /// Asks for a change of the group. The server answers `answer` when the engine
@@ -223,22 +226,34 @@ impl SharedFolder {
         self.known_of_deleter.remove(&path)
     }
 
-    /// Answers what the engine reads from `step` on, until it asks for a change.
-    fn next_change(&mut self, mut step: Value) -> Change {
-        loop {
-            assert_ne!(step["activeHttpRequestIds"], json!([]), "{step}");
+    /// Answers what the engine reads from `step` on. Returns the folders that it read, and
+    /// the step in which it asks for a change or is done.
+    fn answer_reads(&mut self, mut step: Value) -> (Vec<Value>, Value) {
+        let mut folders = Vec::new();
+        while step["activeHttpRequestIds"] != json!([]) {
             let (id, method, url, body) = first_http(&step);
             let answer = if url.ends_with("/writer-projections/query") {
+                folders.extend(body["containerIds"].as_array().unwrap().clone());
                 self.read(&body["containerIds"])
             } else if let Some(known) = self.about_deleter(&url) {
                 known
             } else if method == "GET" {
-                policy_of(&self.groups.host, url.rsplit('/').nth(1).unwrap())
+                let server = self.server.as_ref().unwrap_or(&self.groups.host);
+                policy_of(server, url.rsplit('/').nth(1).unwrap())
             } else {
-                return Change { id, url, body };
+                break;
             };
             step = deliver_json(&self.groups.host, &mut self.groups.state, id, 200, &answer);
         }
+        (folders, step)
+    }
+
+    /// The change that the engine asks for after its reads.
+    fn next_change(&mut self, step: Value) -> Change {
+        let (_, step) = self.answer_reads(step);
+        assert_ne!(step["activeHttpRequestIds"], json!([]), "{step}");
+        let (id, _, url, body) = first_http(&step);
+        Change { id, url, body }
     }
 
     /// Shares another folder with the group, whose key stays as it is.
@@ -287,7 +302,6 @@ impl SharedFolder {
         }
         let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
         assert_eq!(outcome, "committed", "{done}");
-        self.follow(body);
         body.clone()
     }
 

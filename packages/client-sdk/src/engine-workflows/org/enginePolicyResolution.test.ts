@@ -4,8 +4,6 @@ import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import * as remoteWorkflow from "../engineRemoteWorkflow";
 import { resolveEngineOrganizationMembersHead } from "./engineOrgMembersHead";
-import type { OrgMutationEnv } from "./engineOrgMutationEnv";
-import { loadOrgAndAdminsBundles } from "./engineOrgPolicyLoading";
 import * as policyMetadata from "./enginePolicyMetadata";
 import { collectEnginePolicySigners } from "./enginePolicyResolution";
 import * as rootRefresh from "./engineRootRefreshWorkflow";
@@ -15,7 +13,6 @@ afterEach(() => {
 });
 
 const STATE_HASH_ORG = "a".repeat(64);
-const STATE_HASH_ADMINS = "b".repeat(64);
 const STATE_HASH_MEMBERS = "c".repeat(64);
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
 const ADMINS_ID = "22222222-2222-4222-8222-222222222222";
@@ -119,87 +116,6 @@ test("collectEnginePolicySigners never imports directory users and only imports 
       userId: "user-alice",
     },
   ]);
-});
-
-test("loadOrgAndAdminsBundles verifies policies without pre-importing directory users or admins", async () => {
-  const orgOps: CapturedOrgOp[] = [];
-  const authOps: Array<Record<string, unknown>> = [];
-  spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
-    async (_client, input) => {
-      const record = input as CapturedOrgOp;
-      orgOps.push(record);
-      if (record.principalType === "organization") {
-        return {
-          currentBundle: makeBundle("organization", ORG_ID, STATE_HASH_ORG),
-        };
-      }
-      return {
-        currentBundle: makeBundle("group", ADMINS_ID, STATE_HASH_ADMINS),
-      };
-    },
-  );
-  spyOn(remoteWorkflow, "runEngineRemoteAuthWorkflow").mockImplementation(
-    async (_client, input) => {
-      authOps.push(input as Record<string, unknown>);
-      return {};
-    },
-  );
-  spyOn(policyMetadata, "parseEngineOrgAuthorityDescriptor").mockReturnValue({
-    adminGroupId: ADMINS_ID,
-    groupHeads: [
-      {
-        keyEpoch: 1,
-        keyFingerprint: "1".repeat(64),
-        principalId: ADMINS_ID,
-        principalType: "group",
-        stateHash: STATE_HASH_ADMINS,
-        version: 1,
-      },
-      {
-        keyEpoch: 1,
-        keyFingerprint: "2".repeat(64),
-        principalId: MEMBERS_ID,
-        principalType: "group",
-        stateHash: STATE_HASH_MEMBERS,
-        version: 1,
-      },
-    ],
-    memberGroupId: MEMBERS_ID,
-    organizationId: ORG_ID,
-    version: 2,
-  });
-
-  const env = {
-    apiBaseUrl: "https://api.tearleads.test",
-    client: {} as EngineClient,
-    organizationId: ORG_ID,
-    readModel: {
-      directoryUsers: [
-        { signingKeyFingerprint: "fp-invented-eve", userId: "user-eve" },
-      ],
-      groupMembers: [{ groupId: ADMINS_ID, userId: "user-eve" }],
-      groups: [{ groupId: ADMINS_ID, isBuiltin: true }],
-      state: { memberGroupId: MEMBERS_ID },
-    },
-    rootSigningFingerprint: "fp-alice",
-    rootSigningPublicKeyBase64: "pk-alice",
-    signer: {
-      credentials: { deviceId: "root" },
-      fingerprint: "fp-alice",
-      publicKeyBase64: "pk-alice",
-    },
-    targetCache: new Map(),
-    userId: "user-alice",
-  } as unknown as OrgMutationEnv;
-
-  const loaded = await loadOrgAndAdminsBundles(env);
-  expect(loaded.descriptor.adminGroupId).toBe(ADMINS_ID);
-  expect(orgOps.map((op) => op.operation)).toEqual([
-    "loadPolicyHistory",
-    "loadPolicyHistory",
-  ]);
-  expect(authOps).toEqual([]);
-  expect(env.targetCache.size).toBe(0);
 });
 
 function stubOrgPolicyAndDescriptor(onOrgOp: (op: CapturedOrgOp) => void) {

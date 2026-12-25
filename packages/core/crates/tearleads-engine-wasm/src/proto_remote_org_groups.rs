@@ -3,6 +3,7 @@
 
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
+use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_proto::engine::v1::{
     RemoteGroupCommit, RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest,
 };
@@ -13,11 +14,7 @@ use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, require_opt_non_empty};
 use crate::proto_org_encode::decode_journal_scope_proto;
 use crate::proto_remote_auth_shared::opt_string;
-use crate::proto_remote_containers::decode_req_json_object;
-use crate::proto_sync_creds::{
-    decode_author_proto, decode_caller_keys_proto, decode_signer_public_keys_proto,
-    decode_user_targets_proto,
-};
+use crate::proto_sync_creds::decode_author_proto;
 
 fn decode_change(
     commit: &RemoteGroupCommit,
@@ -30,10 +27,6 @@ fn decode_change(
         RemoteOrgWorkflowOperation::CreateGroup => {
             return Ok(RequestedGroupChange::Create {
                 name: Zeroizing::new(text(&commit.name, "name")?),
-                metadata_projection: decode_req_json_object(
-                    commit.metadata_projection_json.as_deref(),
-                    "metadataProjectionJson",
-                )?,
             });
         }
         RemoteOrgWorkflowOperation::DeleteGroup => GroupCommitChange::Delete,
@@ -80,15 +73,9 @@ pub(crate) fn decode_group_commit(
         scope,
         group_id: require_non_empty(&commit.group_id, "groupId")?.to_owned(),
         read_model_cursor: opt_string(commit.read_model_cursor.as_deref(), "readModelCursor")?,
-        organization_state_hash: opt_string(
-            commit.organization_state_hash.as_deref(),
-            "organizationStateHash",
-        )?,
         change,
         chosen_group_name: opt_string(commit.chosen_group_name.as_deref(), "chosenGroupName")?,
         author,
-        caller_keys: decode_caller_keys_proto(commit.caller_keys.as_ref()),
-        user_targets: decode_user_targets_proto(&commit.user_targets)?,
-        signer_public_keys: decode_signer_public_keys_proto(&commit.signer_public_keys)?,
+        caller_keys: CallerUnwrapKeys::default(),
     })))
 }
