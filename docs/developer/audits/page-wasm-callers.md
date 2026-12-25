@@ -1,10 +1,12 @@
 # Page WASM callers
 
-The browser page loads `tearleads_wasm_bg.wasm` although the engine worker runs
-its own engine. This page lists every function that production page code still
-uses to reach that file, with the main callers of each, and proposes an order
-for removing them. It is the audit for step 5.1 of
-[#4060](https://github.com/a2f0/tearleads/issues/4060) and slice B3 of
+The browser page originally loaded full `tearleads_wasm_bg.wasm` although the
+engine worker runs its own engine; slice B6c switched the shipped web,
+Capacitor, and Electrobun renderers to the slim `page-only` WASM
+(`pkg/page/tearleads_page_wasm_bg.wasm`). This page lists every function that
+production page code still uses to reach the page WASM, with the main callers
+of each, and proposes an order for removing them. It is the audit for step 5.1
+of [#4060](https://github.com/a2f0/tearleads/issues/4060) and slice B3 of
 [#4105](https://github.com/a2f0/tearleads/issues/4105).
 
 Line numbers are from `cdba601a7`. Re-check them before acting on any of it.
@@ -18,12 +20,13 @@ Line numbers are from `cdba601a7`. Re-check them before acting on any of it.
   [`rustViewModels.ts`](../../../packages/app-domain/src/utils/rustViewModels.ts).
 - The page compiles the file while its modules load, before the first render.
   The host profile asks for it.
-- Most callers are small UI helpers that need a synchronous answer, so they
-  cannot become worker calls as they are. The main exception is code for
-  identities that hold root keys. It mostly runs before a database is open, and
-  the worker cannot answer it today.
-- Removing the file depends on Phase 4 and on an engine change that B6 may not
-  make. See [what must go first](#before-the-page-can-drop-the-file).
+- Most remaining callers are small UI helpers that need a synchronous answer,
+  so they cannot become worker calls as they are. Root-key unlock and
+  derivation now run in `EngineIdentityService` on the engine side, leaving
+  only the synchronous seed-phrase syntax check on the page.
+- Dropping the page WASM altogether still depends on Phase 4 and on replacing
+  or moving the remaining UI helpers. See
+  [what must go first](#before-the-page-can-drop-the-file).
 
 ## How the page loads the file
 
@@ -65,10 +68,10 @@ engine RPC that already does the job.
 
 ### Unlock only
 
-These handle identity keys before the database opens, while no database exists
-yet, or while one identity replaces another. Between them they use
-`identityClient`, `pqcClient` and `envelopeClient`; the seed phrase functions
-use only `identityClient`.
+Before B7 moved identity generation, seed-phrase derivation, and key-package
+checks into `EngineIdentityService`, these unlock paths used `identityClient`,
+`pqcClient`, and `envelopeClient` on the page. Only the synchronous seed-phrase
+syntax check (`identityClient`) remains on the page.
 
 Key packages no longer need the WASM. The engine checks one that comes from
 outside, and every package before it is saved to the local identity registry
@@ -212,25 +215,21 @@ engine also uses. Deleting the Rust copies would be Team A's work.
    remains follow-up work once `bob-and-alice` and `chaos-monkey` scenarios
    stop calling `beginSetup` and `enable` directly (which changes the exported
    `TwoFactor` type in the [public API](../client-sdk/public-api.md)).
-8. **Unlock paths for root-key identities.** Blocked. They need an engine RPC
-   that derives and checks identity keys and, for all but the exports, a worker
-   that answers it before a database is open. The RPC changes the engine's WASM
-   file, so they wait for B7 or for Team A. They should not be ported to
-   TypeScript: they handle private keys.
+8. **Unlock paths for root-key identities.** Done in B7 (`EngineIdentityService`)
+   and slice B6c (`engineSeedAccounts.ts`). Identity creation, seed-phrase
+   derivation, and key-package checks run on the engine before a database opens;
+   only the synchronous seed-phrase word check remains on the page.
 
 ## Before the page can drop the file
 
-Steps 1 to 7 make the page start faster but save no download: the file stays
-whole until its last importer is gone. All of these must be true first:
+Steps 1 to 6 make the page start faster and reduce helper surface, while the
+slim `page-only` WASM stays until its last importer is gone. All of these must
+be true first:
 
-- Steps 1 to 8 are done, including the unlock paths. This depends on an engine
-  change, so on B7.
+- Steps 1 to 6 are done, plus removing the remaining seed-phrase syntax check.
 - Phase 4 has moved the `engine-workflows` callers above.
-- The unused paths above are deleted, because they still import the clients.
-- The 22 files that need only plain helpers stop pulling in the clients, through
-  a separate entry in `@tearleads/crypto` or `sideEffects: false`.
-- The Capacitor and Electrobun renderers have the same unlock RPC from their
-  native engine.
+- The remaining unused paths (`IdentityService.generate` / `importSeedPhrase`)
+  stay tree-shaken out of page bundles (done via `sideEffects` in slice B6c).
 
 The WASM itself stays for [`packages/api`](../../../packages/api/), Node and Bun.
 

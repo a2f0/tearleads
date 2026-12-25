@@ -95,8 +95,6 @@ async function openTwoFactor(enabled = false) {
   await waitFor(() => expect(ref.current).toBeTruthy());
   const sdk = ref.current;
   if (!sdk) throw new Error("Expected the SDK after render.");
-  // The panel asks the SDK itself while no engine is open.
-  spyOn(sdk.twoFactor, "status").mockImplementation(server.status);
   const keys = newIdentity();
   await act(() => sdk.identity.setKeyPairs(keys));
   const signIn = (authToken = "tok") =>
@@ -181,11 +179,12 @@ test("codes that arrive after the panel reloaded are shown", async () => {
   await turnOn(opened);
   await waitFor(() => expect(enable).toHaveBeenCalled());
 
-  // Losing the engine makes the panel load again, which outdates its request.
+  // Losing the engine makes the panel reload into its offline error state,
+  // which outdates the in-flight request.
   using engine = spyOn(engineClientHook, "useIdentityEngineClient");
   engine.mockReturnValue(null);
   view.rerender(surface(true));
-  expect(await view.findByRole("button", { name: "Set up" })).toBeTruthy();
+  expect(await view.findByRole("button", { name: "Try again" })).toBeTruthy();
   await act(async () => answer.resolve([FIRST_CODE]));
   expect(view.getByRole("list", CODE_LIST).textContent).toBe(FIRST_CODE);
 });

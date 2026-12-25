@@ -111,9 +111,16 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
     ).toBe(CoreDatabaseFailureKind.BUSY);
 
     const backup = createClientBackupServiceClient(pageCoreTransport);
-    expect(() =>
-      backup.parseBackupFileHeader({ bytes: new Uint8Array([0, 1, 2]) }),
-    ).toThrow(TearleadsCoreError);
+    let backupError: unknown;
+    try {
+      backup.parseBackupFileHeader({ bytes: new Uint8Array([0, 1, 2]) });
+    } catch (error) {
+      backupError = error;
+    }
+    expect(backupError).toBeInstanceOf(TearleadsCoreError);
+    expect((backupError as TearleadsCoreError).code).not.toBe(
+      ErrorCode.UNIMPLEMENTED,
+    );
 
     const sync = createClientSyncServiceClient(pageCoreTransport);
     expect(
@@ -148,6 +155,132 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
         status: QueueReadStatus.LOADING,
       }).changed,
     ).toBe(true);
+  });
+
+  test("routes every hand-typed allowlist method without UNIMPLEMENTED", () => {
+    const core = createCoreServiceClient(pageCoreTransport);
+    const hash = createHashServiceClient(pageCoreTransport);
+    const canonical = createCanonicalServiceClient(pageCoreTransport);
+    const identity = createIdentityClient(pageCoreTransport);
+    const deviceState = createUserDeviceStateServiceClient(pageCoreTransport);
+    const persistence = createClientPersistenceServiceClient(pageCoreTransport);
+    const backup = createClientBackupServiceClient(pageCoreTransport);
+    const sync = createClientSyncServiceClient(pageCoreTransport);
+    const runtime = createRuntimeViewModelServiceClient(pageCoreTransport);
+
+    const allowlistedCalls: ReadonlyArray<readonly [string, () => unknown]> = [
+      ["CoreService/Ping", () => core.ping({ message: "ok" })],
+      ["HashService/Sha256", () => hash.sha256({})],
+      ["HashService/Sha256StreamUpdate", () => hash.sha256StreamUpdate({})],
+      ["HashService/Sha256StreamFinalize", () => hash.sha256StreamFinalize({})],
+      ["HashService/HmacSha256", () => hash.hmacSha256({})],
+      [
+        "CanonicalService/CanonicalizeJson",
+        () => canonical.canonicalizeJson({ json: "{}" }),
+      ],
+      [
+        "CanonicalService/KeyingDomainFrame",
+        () =>
+          canonical.keyingDomainFrame({
+            domain: "tearleads.test.v1",
+            json: "{}",
+          }),
+      ],
+      [
+        "CanonicalService/KeyingDomainHash",
+        () =>
+          canonical.keyingDomainHash({
+            domain: "tearleads.test.v1",
+            json: "{}",
+          }),
+      ],
+      [
+        "CanonicalService/ParseArtifactSigner",
+        () => canonical.parseArtifactSigner({ deviceName: "root" }),
+      ],
+      [
+        "CanonicalService/DeviceSignerName",
+        () =>
+          canonical.deviceSignerName({
+            deviceId: "d1",
+            stateHash: "a".repeat(64),
+          }),
+      ],
+      [
+        "IdentityService/NormalizeSeedPhrase",
+        () => identity.normalizeSeedPhrase({ seedPhrase: "abc" }),
+      ],
+      [
+        "IdentityService/ValidateSeedPhrase",
+        () => identity.validateSeedPhrase({ seedPhrase: "abc" }),
+      ],
+      [
+        "IdentityService/UserIdentityBundleFingerprint",
+        () => identity.userIdentityBundleFingerprint({}),
+      ],
+      [
+        "UserDeviceStateService/ParseDevicePairingToken",
+        () => deviceState.parseDevicePairingToken({ raw: "" }),
+      ],
+      [
+        "UserDeviceStateService/FormatDevicePairingToken",
+        () => deviceState.formatDevicePairingToken({}),
+      ],
+      [
+        "ClientPersistenceService/ClassifyDatabaseErrorChain",
+        () => persistence.classifyDatabaseErrorChain({}),
+      ],
+      [
+        "ClientBackupService/ParseBackupFileHeader",
+        () => backup.parseBackupFileHeader({ bytes: new Uint8Array(0) }),
+      ],
+      [
+        "ClientSyncService/ClassifySyncRefusal",
+        () => sync.classifySyncRefusal({}),
+      ],
+      [
+        "RuntimeViewModelService/ResolveAppHostProfile",
+        () => runtime.resolveAppHostProfile({ variant: "app" }),
+      ],
+      [
+        "RuntimeViewModelService/TransitionDeviceResetGate",
+        () => runtime.transitionDeviceResetGate({}),
+      ],
+      [
+        "RuntimeViewModelService/TransitionRootBootstrap",
+        () => runtime.transitionRootBootstrap({}),
+      ],
+      [
+        "RuntimeViewModelService/TransitionSeedRunner",
+        () => runtime.transitionSeedRunner({}),
+      ],
+      [
+        "RuntimeViewModelService/TransitionProvisionedPull",
+        () => runtime.transitionProvisionedPull({}),
+      ],
+      [
+        "RuntimeViewModelService/TransitionSystemBootstrap",
+        () => runtime.transitionSystemBootstrap({}),
+      ],
+      [
+        "RuntimeViewModelService/TransitionAppRuntime",
+        () => runtime.transitionAppRuntime({}),
+      ],
+    ];
+
+    for (const [route, invoke] of allowlistedCalls) {
+      try {
+        invoke();
+      } catch (error) {
+        expect(error, `${route} threw unexpected error`).toBeInstanceOf(
+          TearleadsCoreError,
+        );
+        expect(
+          (error as TearleadsCoreError).code,
+          `${route} returned UNIMPLEMENTED`,
+        ).not.toBe(ErrorCode.UNIMPLEMENTED);
+      }
+    }
   });
 
   test("rejects heavyweight and server-only RPCs with UNIMPLEMENTED", () => {
