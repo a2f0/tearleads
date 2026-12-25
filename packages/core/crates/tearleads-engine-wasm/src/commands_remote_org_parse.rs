@@ -235,15 +235,13 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
     let organization_id = req_str(params, "organizationId")?.to_owned();
     let payload = if opt_bool(params, "withdraw", false)? {
         LeaveOrgPayload::Withdraw
+    } else if params.get("actor").is_some() {
+        LeaveOrgPayload::SignWithEnrolledDevice {
+            user_id: req_str(params, "userId")?.to_owned(),
+        }
     } else {
-        if params.get("actor").is_some() {
-            LeaveOrgPayload::SignWithEnrolledDevice {
-                user_id: req_str(params, "userId")?.to_owned(),
-            }
-        } else {
-            LeaveOrgPayload::Sign {
-                signer: parse_owned_signer(params)?,
-            }
+        LeaveOrgPayload::Sign {
+            signer: parse_owned_signer(params)?,
         }
     };
     Ok(OrgWorkflowSpec::LeaveOrganization {

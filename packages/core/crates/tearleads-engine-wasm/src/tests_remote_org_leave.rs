@@ -56,14 +56,15 @@ impl NewDevice {
     /// Asks to leave. Returns what was read, and what the engine said last.
     fn ask_to_leave(&mut self) -> (Vec<String>, Value) {
         let Groups { host, fx, .. } = &self.server;
-        let (devices, _) = fx.alice.first_device(USER_ID, fx.alice.epoch_secret[0]);
+        // Alice signs with her root key.
+        let no_devices = json!({ "head": null, "links": [] });
         let identity = fx.alice.identity(USER_ID);
         let answer = |path: &str| {
             let (before, id) = path.rsplit_once('/').unwrap();
             match (before, id) {
                 (_, "query") => Some(self.folder.clone()),
                 ("/auth/user-identity", USER_ID) => Some(identity.clone()),
-                ("/auth/device-states", USER_ID) => Some(devices.clone()),
+                ("/auth/device-states", USER_ID) => Some(no_devices.clone()),
                 (of, "policy") => Some(served_policy(host, of.rsplit('/').next().unwrap())),
                 _ => None,
             }
@@ -110,7 +111,7 @@ fn assert_files_for_members_of(server: &NativeCallbackHost, step: &Value) -> u64
     let path = format!("/organization-memberships/{ORG_ID}/leave-request");
     assert!(url.ends_with(&path), "{url}");
     assert_eq!(body["userId"], BOB_ID);
-    assert!(!body["signature"].as_str().unwrap().is_empty());
+    assert_ne!(body["signature"].as_str().unwrap(), "");
     let named = &body["membersHead"];
     assert_eq!(named["principalId"], MEMBER_GRP);
     let members = &served_policy(server, MEMBER_GRP)["currentState"];

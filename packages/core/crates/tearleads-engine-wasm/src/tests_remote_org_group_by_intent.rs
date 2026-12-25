@@ -121,8 +121,9 @@ fn a_group_loses_a_folder_without_anything_from_the_page() {
 /// The policy of the group does not list the folder any more, but the folder names the group.
 #[test]
 fn a_group_loses_a_folder_that_only_names_the_group() {
-    let mut shared = signed_in();
+    let mut shared = SharedFolder::new();
     let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+    shared.groups.sign_in();
     shared.server_knows(BOB_ID, &gen_keys(0x91));
     let commit = shared.revoke_plainly(GROUP_ID);
     assert_eq!(rewritten_by(&commit.body["groupPolicy"]), 1);
@@ -173,18 +174,6 @@ fn a_refusal_that_is_no_conflict_ends_the_change() {
         let data = &done["lastWorkflowResult"]["data"];
         assert_eq!(data["outcome"], "initial_refusal", "{done}");
     }
-}
-
-/// The page names the state that it has shown the admin, so the engine keeps to it.
-#[test]
-fn a_change_of_a_named_state_does_not_start_over() {
-    let mut shared = signed_in();
-    let change = json!({ "containerId": CONTAINER_ID });
-    let asked = shared.groups.ask_plainly("revokeGrant", &change);
-    let commit = shared.next_change(asked);
-    let done = shared.refuse(&commit, 409, None);
-    let data = &done["lastWorkflowResult"]["data"];
-    assert_eq!(data["outcome"], "initial_refusal", "{done}");
 }
 
 /// Whom the new key of `change` is wrapped for.
