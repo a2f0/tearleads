@@ -48,6 +48,7 @@ struct Check {
     state: WasmEngineState,
     founder: LiveActor,
     organization_id: &'static str,
+    root_id: &'static str,
     owner: Option<&'static str>,
 }
 
@@ -56,14 +57,15 @@ struct Check {
 fn checks() -> [Box<Check>; 3] {
     let (host, mut state, actor) = setup_authed_engine(true);
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
-    let row = remote_root_row(SHARED, ORG_ID);
+    let row = remote_root_row(ROOT_ID, ORG_ID);
     upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();
-    name_root(&mut state, SHARED);
+    name_root(&mut state, ROOT_ID);
     let own = Box::new(Check {
         host,
         state,
         founder: actor,
         organization_id: ORG_ID,
+        root_id: ROOT_ID,
         owner: Some(USER_ID),
     });
     let listed = |declared| {
@@ -73,6 +75,7 @@ fn checks() -> [Box<Check>; 3] {
             state,
             founder,
             organization_id: BOBS_ORG,
+            root_id: SHARED,
             owner: None,
         })
     };
@@ -97,7 +100,7 @@ impl Check {
         let root = build_shared_container_fixture(
             &mut HostRng::new(&self.host),
             self.organization_id,
-            SHARED,
+            self.root_id,
             None,
             None,
             &self.founder.author,
@@ -218,9 +221,14 @@ fn a_policy_that_cannot_be_read_leaves_the_root_to_be_checked_again() {
             // Nobody signs in, restarts or switches.
             check.host.advance_ms(60_000);
             let again = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
-            let plain = root_batch(&check.host, check.organization_id, SHARED, &check.founder);
+            let plain = root_batch(
+                &check.host,
+                check.organization_id,
+                check.root_id,
+                &check.founder,
+            );
             let _ = answer_projection(&check.host, &mut check.state, &again, 200, &plain);
-            assert_eq!(check.known_root().as_deref(), Some(SHARED), "{case}");
+            assert_eq!(check.known_root().as_deref(), Some(check.root_id), "{case}");
         }
     }
 }
@@ -260,10 +268,10 @@ fn a_root_that_the_account_has_left_is_refused() {
 /// The listing may not have shown the root yet when the account is recovered.
 fn refuses_the_root_that_was_left(is_held: bool) {
     let [mut check, ..] = checks();
-    let root = root_batch(&check.host, ORG_ID, SHARED, &check.founder);
+    let root = root_batch(&check.host, ORG_ID, ROOT_ID, &check.founder);
     let step = replay_step(&check.host, &mut check.state);
     let _ = answer_projection(&check.host, &mut check.state, &step, 200, &root);
-    assert_eq!(check.known_root().as_deref(), Some(SHARED));
+    assert_eq!(check.known_root().as_deref(), Some(ROOT_ID));
     if !is_held {
         let forget = SqlQuery {
             sql: "DELETE FROM containers".to_owned(),
@@ -286,7 +294,7 @@ fn refuses_the_root_that_was_left(is_held: bool) {
         "clearRemoteSyncState",
         &recovery,
     );
-    name_root(&mut check.state, SHARED);
+    name_root(&mut check.state, ROOT_ID);
     let step = replay_step(&check.host, &mut check.state);
     let _ = answer_projection(&check.host, &mut check.state, &step, 200, &root);
 
@@ -335,7 +343,7 @@ fn no_key_is_wrapped_for_a_root_whose_policy_is_unreadable() {
     for mut check in checks() {
         let case = format!("{}, {:?}", check.organization_id, check.owner);
         let organization_id = check.organization_id;
-        let step = check.write_note(SHARED, organization_id);
+        let step = check.write_note(check.root_id, organization_id);
         let asked = check.an_hour_without_policies(step);
         let [folder, _] = only_reads(&asked, &case);
         assert!(folder > 0, "{case}");
@@ -443,3 +451,6 @@ fn a_session_refresh_wakes_a_backed_off_listed_root_check() {
     );
     assert!(body.to_string().contains(SHARED), "{body}");
 }
+
+#[path = "tests_shared_root_at_sign_in.rs"]
+mod shared_root_at_sign_in;
