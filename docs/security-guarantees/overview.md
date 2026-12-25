@@ -80,7 +80,10 @@ own keys, and until it holds they stay in a local root. A later login or renewal
 that names a different root id is recorded as an incident and changes nothing.
 The root of an organization founded by somebody else is taken from the first
 projection that verifies, and then kept. The default organization is not bound,
-since a purged personal one is legitimately replaced. Only a root administrator
+since a purged personal one is legitimately replaced. But it has to be a personal
+one: its ID is derived from its root folder's ID, and the IDs of other
+organizations are random. So a login cannot name a shared organization that the
+user founded, although the user signed that root too. Only a root administrator
 may create a signed system slot. Additional grantees are allowed: sharing a
 legitimate Trash must not disable deletion. A create acknowledgement persists
 the client-signed slot and refuses a differing echo. Every member derives the

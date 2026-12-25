@@ -10,6 +10,7 @@ export const POLICY_HISTORY_LABELS = {
   groupDetailsGone: "Details are no longer available.",
   groupDetailsUnavailable:
     "Group change details are unavailable. Try Refresh when online.",
+  groupDetailsUnavailableNotice: "Group details unavailable",
   keyEpoch: "Key epoch",
   keyRotated: "Key rotated",
   membership: "Membership",

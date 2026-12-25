@@ -34,6 +34,7 @@ import {
   isOrganizationReadModelResponse,
   OrganizationDataUsageResponseSchema,
   OrganizationDirectoryUserResponseSchema,
+  OrganizationGroupConflictResponseSchema,
   OrganizationPresentationFailureResponseSchema,
   OrganizationProfileResponseSchema,
   OrganizationReadModelFailureResponseSchema,
@@ -144,6 +145,7 @@ export const createOrganizationGroupOperation = defineJsonOperation({
   auth: "session",
   body: CreateOrganizationGroupWithPolicyRequestSchema,
   ...operationFailures([400, 401, 402, 403, 404, 409, 500, 503], {
+    409: OrganizationGroupConflictResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
   }),
   id: "organizations.groups.create",
@@ -172,6 +174,7 @@ export const deleteOrganizationGroupOperation = defineJsonOperation({
   auth: "session",
   body: DeleteOrganizationGroupRequestSchema,
   ...operationFailures([400, 401, 402, 403, 404, 409, 500, 503], {
+    409: OrganizationGroupConflictResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
   }),
   id: "organizations.groups.delete",

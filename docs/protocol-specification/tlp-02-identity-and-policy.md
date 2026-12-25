@@ -102,7 +102,11 @@ Authentication uses origin-bound challenge signing
   ([user-device-pairing.md](../developer/user-device-pairing.md)).
   `POST /organizations` **MUST** refuse bootstrap member envelopes targeting an
   older user encryption key epoch than the caller's device-chain head with
-  `409 user_key_epoch_stale`.
+  `409 user_key_epoch_stale`. Creating, changing, or deleting a group **MUST**
+  be refused with the same code if a new member envelope targets an older epoch
+  than the head of that member's device chain. `userIds` names all such members
+  of the policy that is refused. A request with several policies can be refused
+  again for another one.
 - **`TLP-02-R05` (Sign-in device-head checkpointing):** A `POST /auth/verify`
   that issues a session **MUST** report `userDeviceHead` (version and state
   hash, read in the same statement as the user and device); refusals (including
@@ -126,7 +130,7 @@ normative error code, never by parsing `error` diagnostic text:
 | `401 session_refresh_required` | Stored session missing, expired, invalid, or recorded organizations no longer match the roster (`TLP-02-R10`) | **MAY** renew session and replay a replayable request; uncoded `401` (missing/malformed bearer) is terminal |
 | `403` / `404 organization_presentation_access_denied` | Organization read-model or data-usage access denial / missing org | **MAY** hide and purge requester's local presentation projection; uncoded/unknown failure **MUST** retain last-known-good data |
 | `400 organization_read_model_cursor_invalid` | Opaque read-model cursor invalid on warm sync | **MAY** discard cursor and request a fresh snapshot (valid cursor ahead of head converges via `200` snapshot; others get delta); all other `400`/codes retain last-known-good |
-| `409 user_key_epoch_stale` | Organization bootstrap envelopes target superseded user key epoch | Refresh device chain and rebuild request |
+| `409 user_key_epoch_stale` | Envelopes of an organization bootstrap or a group change target a superseded user key epoch; nothing was committed | Refresh the device chain, for a group change those of `userIds`, and rebuild request |
 
 ## Two-Factor Authentication And Organization Policy
 
