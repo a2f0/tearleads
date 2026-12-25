@@ -21,7 +21,7 @@ mod disk_blobs_source;
 pub mod disk_paths;
 /// Structured native host runtime errors.
 pub mod error;
-/// Native HTTP transport port (`ureq` + OS-native TLS + cross-origin auth guard).
+/// Native HTTP transport port (`ureq` + `rustls` + cross-origin auth guard).
 pub mod http_port;
 /// Multi-identity index codec, label validation, and HKDF storage key derivation.
 pub mod identity_index;
@@ -36,11 +36,12 @@ pub mod store_lock;
 mod store_lock_sys;
 /// Deployment targets, API origin validation, and signing fingerprint checks.
 pub mod targets;
+mod tls;
 /// Mountable Virtual Filesystem read projection over SQLite + blobs + Loro.
 pub mod vfs;
 /// Virtual Filesystem sync-ready in-place note updates (`vfs_update_note`) and tree export.
 pub mod vfs_write;
-/// Native WebSocket transport port (`tungstenite` + OS-native TLS + non-blocking poll).
+/// Native WebSocket transport port (`tungstenite` + `rustls` + non-blocking poll).
 pub mod ws_port;
 
 #[cfg(test)]

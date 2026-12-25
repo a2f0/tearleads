@@ -10,8 +10,8 @@ mod slices_history;
 mod slices_queues;
 mod viewmodel;
 
-use tearleads_proto::DecodeError;
 use tearleads_proto::viewmodels::v1 as proto;
+use tearleads_proto::{DecodeError, dispatch_unary_rpc, require_rpc_method};
 
 use crate::ViewModelError;
 
@@ -28,11 +28,7 @@ macro_rules! route_viewmodel_services {
 
 /// Routes one `tearleads.viewmodels.v1.*` RPC method.
 pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ViewModelError> {
-    if method.is_empty() {
-        return Err(ViewModelError::InvalidArgument(
-            "RPC method must not be empty".to_owned(),
-        ));
-    }
+    require_rpc_method(method, ViewModelError::InvalidArgument)?;
 
     route_viewmodel_services!(method, payload;
         dispatch_document_projector_service => documents::DocumentProjectorHandler,
@@ -42,4 +38,42 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ViewMod
     );
 
     Err(ViewModelError::Unimplemented(method.to_owned()))
+}
+
+/// Routes only the stateless browser/renderer page-helper subset of
+/// `tearleads.viewmodels.v1.*`.
+pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ViewModelError> {
+    use proto::RuntimeViewModelServiceHandler as _;
+
+    require_rpc_method(method, ViewModelError::InvalidArgument)?;
+
+    route_viewmodel_services!(method, payload;
+        dispatch_document_projector_service => documents::DocumentProjectorHandler,
+        dispatch_slice_view_model_service => slices::SliceViewModelHandler,
+    );
+
+    macro_rules! runtime_page_match {
+        ($($name:literal => $op:ident);+ $(;)?) => {
+            match method {
+                $(
+                    $name => dispatch_unary_rpc(
+                        payload,
+                        |req| runtime::RuntimeViewModelHandler.$op(req),
+                        ViewModelError::Decode,
+                    ),
+                )+
+                _ => Err(ViewModelError::Unimplemented(method.to_owned())),
+            }
+        };
+    }
+
+    runtime_page_match! {
+        "tearleads.viewmodels.v1.RuntimeViewModelService/ResolveAppHostProfile" => resolve_app_host_profile;
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionDeviceResetGate" => transition_device_reset_gate;
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionRootBootstrap" => transition_root_bootstrap;
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionSeedRunner" => transition_seed_runner;
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionProvisionedPull" => transition_provisioned_pull;
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionSystemBootstrap" => transition_system_bootstrap;
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionAppRuntime" => transition_app_runtime;
+    }
 }

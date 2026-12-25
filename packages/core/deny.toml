@@ -19,6 +19,8 @@ allow = [
   # Boost Software License 1.0 (OSI/FSF permissive) used by `xxhash-rust` inside `loro-internal`.
   "BSL-1.0",
   "CC0-1.0",
+  # Community Data License Agreement Permissive 2.0 used by Mozilla's `webpki-roots` CA bundle.
+  "CDLA-Permissive-2.0",
   "ISC",
   "MIT",
   "MPL-2.0",

@@ -1,6 +1,6 @@
-//! Production native [`HttpPort`] over `ureq` with OS-native TLS, HTTPS-only
-//! non-loopback enforcement, redirect blocking, response size caps, and
-//! defense-in-depth cross-origin `Authorization` header refusal.
+//! Production native [`HttpPort`] over `ureq` with `rustls` (`ring` + WebPKI
+//! roots), HTTPS-only non-loopback enforcement, redirect blocking, response
+//! size caps, and defense-in-depth cross-origin `Authorization` header refusal.
 
 use std::fmt;
 use std::io::Read;
@@ -47,7 +47,7 @@ impl NativeHttpConfig {
     }
 }
 
-/// Native synchronous [`HttpPort`] backed by `ureq` + OS-native TLS.
+/// Native synchronous [`HttpPort`] backed by `ureq` + `rustls`.
 pub struct NativeHttpPort {
     api_origin: String,
     api_origin_lower: String,
@@ -65,9 +65,9 @@ impl fmt::Debug for NativeHttpPort {
 }
 
 impl NativeHttpPort {
-    /// Builds a [`NativeHttpPort`] with OS-native TLS, zero automatic redirects
-    /// (preventing cross-origin Bearer leaks or HTTPS downgrades via `3xx`),
-    /// and `http_status_as_error(false)`.
+    /// Builds a [`NativeHttpPort`] with `rustls` (`ring` + `WebPKI` roots), zero
+    /// automatic redirects (preventing cross-origin Bearer leaks or HTTPS
+    /// downgrades via `3xx`), and `http_status_as_error(false)`.
     ///
     /// # Errors
     /// Returns [`HostError::InvalidInput`] if `config.api_origin` is invalid or
@@ -80,8 +80,9 @@ impl NativeHttpPort {
             ));
         }
         let tls_cfg = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::NativeTls)
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .provider(ureq::tls::TlsProvider::Rustls)
+            .unversioned_rustls_crypto_provider(crate::tls::shared_rustls_crypto_provider())
+            .root_certs(ureq::tls::RootCerts::WebPki)
             .build();
         let ureq_cfg = ureq::Agent::config_builder()
             .tls_config(tls_cfg)

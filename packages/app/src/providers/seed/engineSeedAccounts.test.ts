@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { createIdentitySeedPhrase } from "@tearleads/crypto";
+import {
+  createIdentitySeedPhrase,
+  generateIdentityKeyPairsFromSeedPhrase,
+  toFingerprint,
+} from "@tearleads/crypto";
 import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
@@ -91,6 +95,15 @@ function createSeedTestHarness(
       });
       clients.push({ isClosed: () => closed, ops });
       return harness.client;
+    },
+    deriveIdentityKeys: async (seedPhrase) => {
+      const pairs = generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
+      return {
+        ...pairs,
+        signingFingerprint: await toFingerprint(
+          pairs.signingKeyPair.signingPublicKey,
+        ),
+      };
     },
     detectDeviceDescriptor: async () => ({ os: "macOS", platform: "web" }),
     identityLinkUrl: "https://app.example.test/identity",

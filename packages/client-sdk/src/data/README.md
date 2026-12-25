@@ -22,7 +22,7 @@ that the runtime shell and engine workflows compose.
 - [`keying/`](keying/) and [`keyingProjectionVerification/`](keyingProjectionVerification/)
   hold deterministic UUID derivation and projection cancellation error types.
 - [`principals/`](principals/) holds typed principal mutation error/shape
-  contracts and initial group policy request builders.
+  contracts.
 - [`shared/`](shared/) holds layer-neutral primitives (`DomainScope`,
   `SecurityIncidentReporter`, `ListenerSet`, `KeyedQueue`, record readers,
   User Timing helpers, and `@tearleads/core` RPC accessors).

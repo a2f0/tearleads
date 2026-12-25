@@ -17,6 +17,7 @@ billing = ["tearleads-client/billing", "tearleads-engine/billing"]
 
 [dependencies]
 getrandom.workspace = true
+rustls.workspace = true
 serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client", default-features = false }
 tearleads-core = { path = "../tearleads-core" }
@@ -25,6 +26,7 @@ tearleads-sqlite = { path = "../tearleads-sqlite" }
 thiserror.workspace = true
 tungstenite.workspace = true
 ureq.workspace = true
+webpki-roots.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]

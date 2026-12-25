@@ -192,8 +192,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
   {
     name: "Principal Policy (client)",
     package: "client-sdk",
-    responsibility:
-      "Typed principal mutation error/shape contracts and initial group policy request builders.",
+    responsibility: "Typed principal mutation error/shape contracts.",
     seam: "data/principals",
     paths: [`${sdk}/data/principals/`],
     surface: principalPolicySurface,

@@ -35,3 +35,35 @@ wasm_cargo_build() {
   fi
   CARGO_ENCODED_RUSTFLAGS="$encoded_flags" cargo build --locked --release "$@" "${feature_args[@]+"${feature_args[@]}"}"
 }
+
+# Verify a built WASM module fits within its gzip budget, deleting it on
+# failure, and print the measured raw and gzip sizes.
+check_wasm_gzip_budget() {
+  local wasm_file="$1" max_gzip_bytes="$2"
+  local name="${wasm_file#"$PKG_ROOT/pkg/"}" raw_bytes gzip_bytes
+  raw_bytes=$(wc -c < "$wasm_file" | tr -d ' ')
+  gzip_bytes=$(gzip -c "$wasm_file" | wc -c | tr -d ' ')
+  if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
+    rm -f "$wasm_file"
+    echo "error: $name gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2
+    exit 1
+  fi
+  echo "Built $name: raw=${raw_bytes}B gzip=${gzip_bytes}B (budget=${max_gzip_bytes}B)"
+}
+
+# Reorder WASM functions by similarity twice so gzip's 32 KiB window shares
+# repeated instruction sequences across adjacent functions.
+order_wasm_functions() {
+  local wasm_file="$1"
+  shift
+  for _ in 1 2; do
+    bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$wasm_file"
+    wasm-opt \
+      --optimize-level=2 \
+      --shrink-level=2 \
+      --reorder-functions-by-name \
+      --strip-debug \
+      "$@" \
+      "$wasm_file" -o "$wasm_file"
+  done
+}

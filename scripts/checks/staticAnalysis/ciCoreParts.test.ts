@@ -48,9 +48,11 @@ test("the parts of the core workflow together test every crate", async () => {
   ).json()) as { scripts: Record<string, string> };
   // One part leaves out exactly what another one runs.
   expect(scripts).toMatchObject({
-    "test:rust": "cargo test --workspace",
+    "test:rust":
+      "cargo test --workspace && cargo test -p tearleads-wasm --features page-only",
     "test:rust:engine": "cargo test -p tearleads-engine",
-    "test:rust:others": "cargo test --workspace --exclude tearleads-engine",
+    "test:rust:others":
+      "cargo test --workspace --exclude tearleads-engine && cargo test -p tearleads-wasm --features page-only",
   });
   for (const script of [
     "lint:rust",

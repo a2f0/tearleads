@@ -10,6 +10,7 @@ import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "@tearleads/app-domain/provis
 import {
   createDocumentSignerDeviceId,
   type EngineClient,
+  type EngineIdentityKeys,
   type UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
 import {
@@ -20,19 +21,18 @@ import {
   resolveCanonicalApiOrigin,
   runEngineRemoteAuthWorkflow,
 } from "@tearleads/client-sdk/engine-workflows";
-import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-} from "@tearleads/crypto";
 import { encodeSecretBytesZeroizingCopy } from "./engineSeedRunner";
 
 const SEED_LOGOUT_REVOCATION_ERROR =
   "Could not revoke a seed account's session on the API; it stays valid until it expires.";
 
+type SeedIdentityKeys = Awaited<ReturnType<EngineIdentityKeys["derive"]>>;
+
 export interface EngineBrowserSeedAccountsOptions {
   readonly acceptedLegalTermsVersion: string;
   readonly apiBaseUrl: string;
   readonly createEngineClient: () => Promise<EngineClient>;
+  readonly deriveIdentityKeys: EngineIdentityKeys["derive"];
   readonly detectDeviceDescriptor: () => Promise<UserDeviceDescriptor>;
   readonly identityLinkUrl: string;
   readonly log?: ((message: string) => void) | undefined;
@@ -53,11 +53,8 @@ async function openEphemeralSeedEngine(
   options: EngineBrowserSeedAccountsOptions,
   recoveryKey: string,
 ) {
-  const { encapsulationKeyPair, signingKeyPair } =
-    generateIdentityKeyPairsFromSeedPhrase(recoveryKey);
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
+  const { encapsulationKeyPair, signingFingerprint, signingKeyPair } =
+    await options.deriveIdentityKeys(recoveryKey);
   const client = await options.createEngineClient();
   try {
     await client.dispatch({ method: "migrateSchema" });
@@ -78,10 +75,6 @@ async function openEphemeralSeedEngine(
     throw error;
   }
 }
-
-type SeedIdentityKeys = ReturnType<
-  typeof generateIdentityKeyPairsFromSeedPhrase
->;
 
 function encodeSeedRootKeys(
   keys: Pick<SeedIdentityKeys, "encapsulationKeyPair" | "signingKeyPair">,

@@ -49,6 +49,7 @@ prost = "0.14"
 prost-build = "0.14"
 protox = "0.10"
 rustix = { version = "1.1", default-features = false, features = ["process", "system"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 ryu-js = { version = "1.0.4", default-features = false, features = ["small"] }
 secret-service = { version = "6.0.0", features = ["crypto-rust"] }
 security-framework = "3.7.0"
@@ -60,9 +61,10 @@ sqlite3mc-src = "208.0"
 subtle = { version = "2.6", default-features = false }
 thiserror = "2"
 tracing = { version = "0.1", default-features = false }
-tungstenite = { version = "0.30", default-features = false, features = ["handshake", "native-tls"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 unicode-normalization = { version = "0.1.26", default-features = false }
-ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "gzip"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+webpki-roots = { version = "1.0", default-features = false }
 windows-sys = { version = "0.101", default-features = false }
 zeroize = "1.9"
 

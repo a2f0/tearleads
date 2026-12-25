@@ -18,7 +18,7 @@ pub mod slices;
 pub mod store;
 
 use tearleads_proto::Message;
-use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse};
 use thiserror::Error;
 
 /// Semantic version of `tearleads-viewmodels`.
@@ -66,12 +66,20 @@ impl ViewModelError {
 /// Dispatches a decoded `tearleads.viewmodels.v1.*` [`RpcRequest`].
 #[must_use]
 pub fn dispatch_request(request: &RpcRequest) -> RpcResponse {
-    match handlers::route_rpc(&request.method, &request.payload) {
-        Ok(payload) => RpcResponse {
-            result: Some(rpc_response::Result::Payload(payload)),
-        },
-        Err(err) => error_response(&err),
-    }
+    tearleads_proto::encode_rpc_result(
+        handlers::route_rpc(&request.method, &request.payload),
+        ViewModelError::code,
+    )
+}
+
+/// Dispatches only the stateless browser/renderer page-helper subset of
+/// `tearleads.viewmodels.v1.*`.
+#[must_use]
+pub fn dispatch_page_request(request: &RpcRequest) -> RpcResponse {
+    tearleads_proto::encode_rpc_result(
+        handlers::route_page_rpc(&request.method, &request.payload),
+        ViewModelError::code,
+    )
 }
 
 /// Decodes and dispatches an encoded `tearleads.viewmodels.v1.*` [`RpcRequest`].
@@ -79,18 +87,12 @@ pub fn dispatch_request(request: &RpcRequest) -> RpcResponse {
 pub fn dispatch_bytes(request_bytes: &[u8]) -> Vec<u8> {
     let response = match RpcRequest::decode(request_bytes) {
         Ok(request) => dispatch_request(&request),
-        Err(err) => error_response(&ViewModelError::Decode(err.to_string())),
+        Err(err) => tearleads_proto::encode_rpc_result(
+            Err(ViewModelError::Decode(err.to_string())),
+            ViewModelError::code,
+        ),
     };
     response.encode_to_vec()
-}
-
-fn error_response(err: &ViewModelError) -> RpcResponse {
-    RpcResponse {
-        result: Some(rpc_response::Result::Error(ErrorResponse {
-            code: err.code().into(),
-            message: err.to_string(),
-        })),
-    }
 }
 
 #[cfg(test)]

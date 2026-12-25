@@ -42,8 +42,12 @@ export const SEED_ACCOUNTS_BLOCKED_REASONS: Readonly<
  * this page agreed to, so they wait for that agreement.
  */
 export function useSeedAccounts(): SeedAccounts {
-  const { apiBaseUrl, createSeedAccountEngineClient, identityLinkWebUrl } =
-    useAppHostConfig();
+  const {
+    apiBaseUrl,
+    createSeedAccountEngineClient,
+    engineIdentityKeys,
+    identityLinkWebUrl,
+  } = useAppHostConfig();
   const engineClient = useIdentityEngineClient();
   const { signingFingerprint } = useIdentity();
   const pageAgreement = useLegalTermsAgreement().agreedVersion;
@@ -74,6 +78,7 @@ export function useSeedAccounts(): SeedAccounts {
           acceptedLegalTermsVersion,
           apiBaseUrl,
           createEngineClient: createSeedAccountEngineClient,
+          deriveIdentityKeys: engineIdentityKeys.derive,
           detectDeviceDescriptor,
           identityLinkUrl: resolveIdentityLinkUrl(),
           log,
@@ -87,6 +92,7 @@ export function useSeedAccounts(): SeedAccounts {
     createSeedAccountEngineClient,
     detectDeviceDescriptor,
     engineClient,
+    engineIdentityKeys,
     identityLinkWebUrl,
     log,
     pageAgreement,
