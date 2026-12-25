@@ -336,6 +336,17 @@ fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
     let (_rotated, refusals) = org.rotate_what_is_possible(&mut rng);
     assert_eq!(refusals.len(), 1);
     assert!(org.http.chain_reads(CAROL) > reads_before);
+
+    // The server names a key that does not exist. It is looked for once.
+    let reasons = StringSet::from([format!("{CAROL}:99")]);
+    let mut reads = Vec::new();
+    for _ in 0..3 {
+        org.look.drop_older_chains(&reasons, &StringMap::new());
+        let _ = org.rotate_what_is_possible(&mut rng);
+        reads.push(org.http.chain_reads(CAROL));
+    }
+    assert!(reads[0] > reads_before + 1, "{reads:?}");
+    assert_eq!(reads[1..], [reads[0]; 2]);
 }
 
 /// If the system clock jumps backwards after a refused look, kept chains whose

@@ -1,8 +1,8 @@
 //! Whether an organization's member keys should be looked at now.
 //!
-//! The server announces a member's new key to nobody, and asking for it costs a
-//! request per member. So an administrator's install asks once a day, when the
-//! organization changed, or when it happens to know of a newer key already.
+//! The server's list of members names the epoch of each one's newest key, but it can
+//! leave that out, and asking costs a request per member. So an administrator's install
+//! asks once a day, when the organization changed, or when it hears of a newer key.
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
@@ -18,7 +18,7 @@ use tearleads_client::repos::org_read_model::{
     load_org_groups, load_org_read_model_requester,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::shared_org_rotation::KeyLookState;
 use super::shared_org_rotation_refusals::encode_key_refusals;
@@ -69,7 +69,8 @@ pub struct KeyLookFacts {
     /// What this install knows without a request and a look could act on: member
     /// keys that are newer than the ones a group is wrapped for, as
     /// `{userId}:{keyEpoch}`, and after a refusal the members whom it has verified
-    /// itself, as `{userId}:verified`.
+    /// itself, as `{userId}:verified`. The server may have made an epoch up. That
+    /// costs one look, and no key is ever wrapped because of it.
     pub reasons: StringSet,
     /// Whether the organization has somebody besides the user.
     pub has_other_members: bool,
@@ -175,10 +176,10 @@ pub fn record_finished_key_look<S: StoragePort + ?Sized>(
     let mut reasons = facts.reasons;
     if !refusals.is_empty() {
         let groups = load_org_groups(storage, organization_id)?;
-        reasons.extend(known_newer_keys(
-            storage, executor, api_origin, user_id, &groups,
-        )?);
         let members = load_org_directory_users(storage, organization_id)?;
+        reasons.extend(known_newer_keys(
+            storage, executor, api_origin, user_id, &groups, &members,
+        )?);
         add_verified_members(storage, api_origin, &members, &mut reasons)?;
     }
     let mut reasons_json = Vec::with_capacity(reasons.len());
@@ -228,7 +229,7 @@ fn read_facts<S: StoragePort + ?Sized>(
             refusals: read_array(&last.refusals_json),
             refused_times: u32::try_from(last.refused_times).unwrap_or(0),
         });
-    let mut reasons = known_newer_keys(storage, executor, api_origin, user_id, &groups)?;
+    let mut reasons = known_newer_keys(storage, executor, api_origin, user_id, &groups, &members)?;
     if last.as_ref().is_some_and(|last| !last.refusals.is_empty()) {
         add_verified_members(storage, api_origin, &members, &mut reasons)?;
     }
@@ -275,20 +276,31 @@ fn add_verified_members<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Compares the wraps of the cached groups with the user's own keys, and with
-/// the device chains that this session has verified for other reasons.
+/// Compares the wraps of the cached groups with the user's own keys, with the device
+/// chains that this session has verified for other reasons, and with the epochs that the
+/// server's list of members names.
 fn known_newer_keys<S: StoragePort + ?Sized>(
     storage: &mut S,
     executor: &DefaultSyncLaneExecutor,
     api_origin: &str,
     own_user_id: &str,
     groups: &[OrgGroupRow],
+    members: &[OrgDirectoryUserRow],
 ) -> Result<StringSet, SyncError> {
     let own_epoch = get_user_device_enrollment(storage, api_origin, own_user_id)?
         .filter(|row| row.status == DeviceEnrollmentStatus::Enrolled)
         .map(|row| decode_key_epoch_secrets(&row.key_epoch_secrets))
         .transpose()?
         .map_or(0, |secrets| secrets.len() as u64);
+    let mut named_epochs = StringMap::new();
+    for member in members {
+        if let Some(epoch) = member
+            .user_key_epoch
+            .and_then(|epoch| u64::try_from(epoch).ok())
+        {
+            let _ = named_epochs.insert(member.user_id.clone(), epoch);
+        }
+    }
     let mut reasons = StringSet::new();
     for group in groups {
         let Some(bundle) = get_current_principal_policy_bundle(storage, "group", &group.group_id)?
@@ -312,7 +324,8 @@ fn known_newer_keys<S: StoragePort + ?Sized>(
                 .trusted_user_chain(user_id)
                 .map(|chain| f64_to_u64(chain.head_key_epoch))
                 .transpose()?
-                .unwrap_or(0);
+                .unwrap_or(0)
+                .max(named_epochs.get(user_id).copied().unwrap_or(0));
             if user_id == own_user_id {
                 current = current.max(own_epoch);
             }

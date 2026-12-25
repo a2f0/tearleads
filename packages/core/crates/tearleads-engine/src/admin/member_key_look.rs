@@ -59,6 +59,8 @@ pub struct UnfinishedKeyLook {
     /// The wraps of each group state, by its hash.
     pub(super) groups: StringMap<Arc<[WrappedMember]>>,
     chains: StringMap<Arc<ReadMemberChain>>,
+    /// The newest key epoch of each member that was a reason to read their chain again.
+    named_epochs: StringMap<u64>,
     /// Members whom a verified administrator vouches for, besides the pinned ones.
     pub(super) admitted: StringSet,
     /// Members whose key must not be used, and why.
@@ -87,6 +89,9 @@ impl UnfinishedKeyLook {
     /// Drops any kept chain whose epoch is older than a newer key epoch already
     /// known from `reasons` (`"{userId}:{epoch}"`) or `known_chains`, so the next
     /// look fetches the newer chain instead of reusing the stale cache.
+    ///
+    /// An epoch from `reasons` does so once. The server may have made it up, and a look
+    /// that takes several runs would otherwise read the same chains in each of them.
     pub fn drop_older_chains(
         &mut self,
         reasons: &StringSet,
@@ -101,7 +106,12 @@ impl UnfinishedKeyLook {
         for reason in reasons {
             if let Some((user_id, raw_epoch)) = reason.rsplit_once(':')
                 && let Ok(epoch) = raw_epoch.parse::<u64>()
+                && self
+                    .named_epochs
+                    .get(user_id)
+                    .is_none_or(|&named| named < epoch)
             {
+                let _ = self.named_epochs.insert(user_id.to_owned(), epoch);
                 let next = newer_epochs.get(user_id).copied().unwrap_or(0).max(epoch);
                 let _ = newer_epochs.insert(user_id.to_owned(), next);
             }
@@ -120,6 +130,7 @@ impl UnfinishedKeyLook {
         if self.members() != Some(members) {
             let before = std::mem::take(self);
             self.phase = KeyLookPhase::InProgress(members.clone());
+            self.named_epochs = before.named_epochs;
             match before.phase {
                 KeyLookPhase::InProgress(prev)
                     if prev.organization_id == members.organization_id =>
@@ -161,6 +172,7 @@ impl UnfinishedKeyLook {
                 .chains
                 .retain(|user_id, _| !before.refused.contains_key(user_id));
             self.chains = before.chains;
+            self.named_epochs = before.named_epochs;
             self.phase = KeyLookPhase::FinishedWithRefusal(members);
         }
     }
