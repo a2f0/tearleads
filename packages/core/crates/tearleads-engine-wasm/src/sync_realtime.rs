@@ -136,11 +136,12 @@ impl WasmSyncRuntime {
     }
 
     fn compute_next_wakeup_ms(&self, now_ms: u64) -> Option<u64> {
-        if !self.online
-            || self.engine.lifecycle() != SyncEngineLifecycle::Active
-            || self.engine.session().is_none()
-        {
+        if !self.online || self.engine.lifecycle() != SyncEngineLifecycle::Active {
             return None;
+        }
+        let login_deadline = self.login_enrollment_deadline_ms();
+        if self.engine.session().is_none() {
+            return login_deadline;
         }
         // A held read keeps its slot, so a renewal waits for it too.
         if self.driver.has_released_response() {
@@ -148,10 +149,11 @@ impl WasmSyncRuntime {
         }
         if !self.session_renewal.allows_sync() {
             let in_flight = self.driver.is_http_in_flight();
-            return self
+            let renewal = self
                 .session_renewal
                 .due_at_ms()
                 .filter(|&due| !in_flight || due > now_ms);
+            return min_opt_u64(renewal, login_deadline);
         }
         // Work that is due but held back starts when what holds it back ends,
         // which a response or the end of the drain lease announces.
@@ -188,8 +190,11 @@ impl WasmSyncRuntime {
             .due_at_ms_for(session_user)
             .filter(|&t| t > now_ms);
         min_opt_u64(
-            min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes),
-            min_opt_u64(min_opt_u64(names, held_back), enrollment),
+            min_opt_u64(
+                min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes),
+                min_opt_u64(min_opt_u64(names, held_back), enrollment),
+            ),
+            login_deadline,
         )
     }
 

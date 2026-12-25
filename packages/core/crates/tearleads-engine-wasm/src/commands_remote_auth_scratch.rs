@@ -203,7 +203,11 @@ impl AuthRuntimeScratch {
         Ok(known)
     }
 
-    pub(crate) fn commit_to_runtime(self, rt: &mut WasmSyncRuntime) -> SessionInstallOutcome {
+    pub(crate) fn commit_to_runtime(
+        mut self,
+        rt: &mut WasmSyncRuntime,
+        now_ms: u64,
+    ) -> SessionInstallOutcome {
         if matches!(self.session_transition, AuthSessionTransition::Clear) {
             rt.finalize_remote_logout();
             return SessionInstallOutcome::NotRequested;
@@ -236,6 +240,9 @@ impl AuthRuntimeScratch {
                 }
                 rt.session_renewal
                     .trust_device(&session.user_id, two_factor_device_token);
+                if let SignInEnrollment::Open { now_ms: at, .. } = &mut self.enrollment {
+                    *at = now_ms;
+                }
                 rt.enrollment_retry
                     .apply(EnrollmentRetryEvent::SignedIn(self.enrollment));
                 if rt.engine.config().user_id != session.user_id {

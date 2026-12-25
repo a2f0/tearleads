@@ -277,7 +277,9 @@ impl WasmSyncRuntime {
             return (Vec::new(), None);
         }
         let mut effects = Vec::new();
-        let workflow_result = self.finish_released_reads(host, sync_deps, &mut effects);
+        let workflow_result = self
+            .expire_stalled_login_enrollment(host, &mut effects)
+            .or_else(|| self.finish_released_reads(host, sync_deps, &mut effects));
         self.pump_effects(host, sync_deps, &mut effects);
         (effects, workflow_result)
     }

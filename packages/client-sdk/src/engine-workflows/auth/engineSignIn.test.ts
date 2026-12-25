@@ -319,4 +319,14 @@ describe("a sign-in that the user leaves", () => {
     expect(tearleads.session.authToken).toBe("tok-other");
     expect(methods()).not.toContain("syncLogout");
   });
+
+  test("ends the sign-in in the engine when waiting times out", async () => {
+    jest.useFakeTimers();
+    const { methods, signIn, tearleads } = await install({ stallSignIn: true });
+    const pending = signIn();
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(await pending).toBe(false);
+    expect(tearleads.session.isAuthenticated).toBe(false);
+    expect(methods()).toContain("syncLogout");
+  });
 });

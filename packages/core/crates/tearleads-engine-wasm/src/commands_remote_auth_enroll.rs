@@ -1,5 +1,7 @@
 //! Makes this install a device of the account that the root key has just opened.
 
+use serde_json::Value;
+use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::PortError;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
@@ -21,6 +23,14 @@ use crate::commands_remote_auth_key::{SignInKey, SignInOffer};
 use crate::commands_remote_auth_login::{follow_device_head, record_sign_in_refusal};
 use crate::commands_remote_auth_scratch::AuthRuntimeScratch;
 use crate::host_bridge::EngineHostCallbacks;
+use crate::remote_tape::{RemoteWorkflowOpState, TapeSlot, TapeWorkflowOpState};
+use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
+use crate::sync_effects::PendingHttpOp;
+use crate::sync_runtime::WasmSyncRuntime;
+
+/// Maximum time a signed-in `Login` waits for inline device enrollment before
+/// returning the verified session and deferring enrollment to [`crate::enrollment_retry::EnrollmentRetry`].
+pub(crate) const LOGIN_ENROLLMENT_TIMEOUT_MS: u64 = 10_000;
 
 /// What it takes to repeat an enrollment without the page.
 #[derive(Clone, Debug)]
@@ -183,6 +193,99 @@ fn sign_in_as_device<H: EngineHostCallbacks>(
             Err(OwnDeviceFault::Unregistered.into())
         }
         Err(_) => Ok(authed),
+    }
+}
+
+impl WasmSyncRuntime {
+    /// Deadline of an in-flight foreground `Login` waiting on inline enrollment.
+    pub(crate) fn login_enrollment_deadline_ms(&self) -> Option<u64> {
+        self.driver.ops().find_map(|op| {
+            let PendingHttpOp::RemoteWorkflow(wf) = op else {
+                return None;
+            };
+            let RemoteWorkflowOpState::Tape(st) = wf.as_ref() else {
+                return None;
+            };
+            (st.slot == TapeSlot::Exclusive).then_some(st.run.enrollment_deadline_ms)?
+        })
+    }
+
+    fn take_signed_in_login(
+        &mut self,
+        expired_at_ms: Option<u64>,
+    ) -> Option<Box<TapeWorkflowOpState>> {
+        let op = self.driver.take_http_where(|op| {
+            let PendingHttpOp::RemoteWorkflow(wf) = op else {
+                return false;
+            };
+            let RemoteWorkflowOpState::Tape(st) = wf.as_ref() else {
+                return false;
+            };
+            st.slot == TapeSlot::Exclusive
+                && st
+                    .run
+                    .enrollment_deadline_ms
+                    .is_some_and(|d| expired_at_ms.is_none_or(|now| d <= now))
+        })?;
+        match op {
+            PendingHttpOp::RemoteWorkflow(wf) => match *wf {
+                RemoteWorkflowOpState::Tape(st) => Some(st),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn settle_interrupted_login<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        st: Box<TapeWorkflowOpState>,
+        reason: &str,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let workflow_id = st.workflow_id;
+        let delivered = self.deliver_tape_workflow(
+            host,
+            *st,
+            Err(PortError::Network(reason.to_owned())),
+            effects,
+        );
+        if delivered.is_some() {
+            return delivered;
+        }
+        // Defense in depth: never leave a follow-up HTTP request queued after interruption.
+        self.driver
+            .take_http_where(|op| {
+                matches!(op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
+            })
+            .and_then(|op| cancel_workflow(host, op, CancelReason::Stopped, effects))
+    }
+
+    /// Settles an already-authenticated foreground `Login` whose inline enrollment
+    /// exceeded [`LOGIN_ENROLLMENT_TIMEOUT_MS`], returning the verified session and
+    /// arming [`crate::enrollment_retry::EnrollmentRetry`].
+    pub(crate) fn expire_stalled_login_enrollment<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let st = self.take_signed_in_login(Some(host.now_ms()))?;
+        self.settle_interrupted_login(host, st, "device enrollment timed out", effects)
+    }
+
+    /// Settles an already-authenticated foreground `Login` when going offline so the
+    /// verified session stands and [`crate::enrollment_retry::EnrollmentRetry`] resumes when online.
+    pub(crate) fn settle_logins_for_offline<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        if let Some(st) = self.take_signed_in_login(None)
+            && let Some(result) =
+                self.settle_interrupted_login(host, st, "device is offline", effects)
+        {
+            self.cancelled_workflow_results.push(result);
+        }
     }
 }
 

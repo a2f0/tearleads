@@ -11,8 +11,12 @@ use tearleads_engine::sync::SyncError;
 use zeroize::Zeroizing;
 
 use super::*;
-use crate::commands_remote_auth_enroll::is_retryable_enrollment_error;
-use crate::commands_remote_auth_enroll::tests::{CHANGE, Fault, KEYS, LIST, NOTHING, World};
+use crate::commands_remote_auth_enroll::tests::{
+    CHANGE, CROWDED, Fault, KEYS, LIST, NOTHING, World,
+};
+use crate::commands_remote_auth_enroll::{
+    LOGIN_ENROLLMENT_TIMEOUT_MS, is_retryable_enrollment_error,
+};
 
 fn open(now_ms: u64) -> EnrollmentRetryEvent {
     EnrollmentRetryEvent::SignedIn(SignInEnrollment::Open {
@@ -403,4 +407,82 @@ fn failed_subsequent_sign_in_clears_prior_open_enrollment() {
         !world.is_open(),
         "failed sign-in after authenticating must clear prior OpenEnrollment"
     );
+}
+
+fn track_timer(timer: &mut Option<u64>, status: &Value) {
+    let Some(effects) = status["effects"].as_array() else {
+        return;
+    };
+    for effect in effects {
+        match effect["type"].as_str() {
+            Some("scheduleTimer") => *timer = effect["timerId"].as_u64(),
+            Some("cancelTimer") => *timer = None,
+            _ => {}
+        }
+    }
+}
+
+fn sign_in_until(world: &mut World, stop_at: &str) -> (Value, Option<u64>) {
+    let mut timer = None;
+    let mut status = world.start_sign_in();
+    track_timer(&mut timer, &status);
+    while let Some(req) = crate::tests_remote_unanswered_rotation::pending(&status) {
+        let path = req.url.trim_start_matches("https://api.tearleads.test");
+        if path == stop_at || (stop_at.ends_with('/') && path.starts_with(stop_at)) {
+            return (status, timer);
+        }
+        status = world.answer(&status, req.id);
+        track_timer(&mut timer, &status);
+    }
+    panic!("never reached {stop_at}");
+}
+
+#[test]
+fn going_offline_during_login_enrollment_keeps_session_and_retries_when_online() {
+    for path in [LIST, CHANGE] {
+        let mut world = World::new();
+        let (pending_status, _) = sign_in_until(&mut world, path);
+        assert!(crate::tests_remote_unanswered_rotation::pending(&pending_status).is_some());
+
+        let offline = world.call("syncSetOnline", &json!({ "online": false }));
+        assert_eq!(offline["lastWorkflowResult"]["ok"], true, "{offline}");
+        assert_eq!(offline["authenticated"], true, "{offline}");
+        assert!(world.is_open(), "enrollment retry must be armed for {path}");
+
+        let online = world.call("syncSetOnline", &json!({ "online": true }));
+        let _ = world.run(online, None);
+        world.expect_added();
+    }
+}
+
+#[test]
+fn stalled_login_enrollment_times_out_keeping_session_and_retries() {
+    for path in [LIST, CHANGE] {
+        let mut world = World::new();
+        let (stalled, timer_id) = sign_in_until(&mut world, path);
+        let req = crate::tests_remote_unanswered_rotation::pending(&stalled)
+            .unwrap_or_else(|| panic!("expected pending {path}: {stalled}"));
+        let timer_id =
+            timer_id.unwrap_or_else(|| panic!("expected armed timer for {path}: {stalled}"));
+
+        world.laptop.host.advance_ms(LOGIN_ENROLLMENT_TIMEOUT_MS);
+        let settled = world.call("syncOnTimer", &json!({ "timerId": timer_id }));
+        assert_eq!(settled["lastWorkflowResult"]["ok"], true, "{settled}");
+        assert_eq!(settled["authenticated"], true, "{settled}");
+        assert!(world.is_open(), "enrollment retry must be armed for {path}");
+
+        let late = crate::tests_remote_auth_ops::deliver_json(
+            &world.laptop.host,
+            &mut world.laptop.state,
+            req.id,
+            500,
+            &json!({ "error": "late" }),
+        );
+        assert!(late["lastWorkflowResult"].is_null(), "{late}");
+
+        // Drain any background crawl emitted when the session installed, then let retry run.
+        let _ = world.run(settled, CROWDED);
+        let _ = world.wait(5_000, CROWDED);
+        world.expect_added();
+    }
 }

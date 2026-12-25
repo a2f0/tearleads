@@ -23,7 +23,7 @@ pub(crate) const KEYS: &str = "/auth/device-state/keys";
 pub(crate) const CHANGE: &str = "/auth/device-state";
 pub(crate) const NOTHING: [&str; 0] = [];
 /// What the server says to anything about folders.
-const CROWDED: Option<(&str, Fault)> = Some(("/containers/", Fault::Answer(503)));
+pub(crate) const CROWDED: Option<(&str, Fault)> = Some(("/containers/", Fault::Answer(503)));
 
 /// What becomes of a request whose path ends or starts as named.
 #[derive(Clone, Copy)]
@@ -96,7 +96,7 @@ impl World {
         })
     }
 
-    fn start_sign_in(&mut self) -> Value {
+    pub(crate) fn start_sign_in(&mut self) -> Value {
         let asked = self.offer();
         self.call("remoteAuthWorkflow", &asked)
     }
@@ -165,6 +165,11 @@ impl World {
     pub(crate) fn sign_in(&mut self, fault: Option<(&str, Fault)>) -> Ended {
         let started = self.start_sign_in();
         self.run(started, fault)
+    }
+
+    pub(crate) fn answer(&mut self, status: &Value, request_id: u64) -> Value {
+        let Install { host, state } = &mut self.laptop;
+        answer_request(host, state, &mut self.server, status, request_id)
     }
 
     /// Lets `ms` pass, and answers what the engine does by itself then.

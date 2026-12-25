@@ -270,6 +270,7 @@ impl WasmSyncRuntime {
         self.enrollment_retry.apply(EnrollmentRetryEvent::RetryNow);
         let mut effects = Vec::new();
         if !online {
+            self.settle_logins_for_offline(host, &mut effects);
             self.cancel_inflight_http(host, &mut effects);
             self.driver
                 .transition(DriverEvent::SuspendOffline, &mut effects);

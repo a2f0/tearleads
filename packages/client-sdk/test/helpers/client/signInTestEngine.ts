@@ -77,6 +77,8 @@ export function createSignInTestEngine(
     readonly onSignIn?: (
       count: number,
     ) => Promise<SignInAnswer | null> | SignInAnswer | null;
+    /** Leaves the sign-in in flight without answering so callers can test timeouts. */
+    readonly stallSignIn?: boolean | undefined;
   } = {},
 ) {
   const commands: EngineClientCommand[] = [];
@@ -107,6 +109,28 @@ export function createSignInTestEngine(
   });
   const signIn = async (input: SignInCommand) => {
     const count = signIns.push(input);
+    if (options.stallSignIn) {
+      const requestId = nextId++;
+      return {
+        kind: "syncStatus" as const,
+        status: {
+          ...status(),
+          effects: [
+            {
+              request: {
+                bodyBase64: "",
+                headers: [],
+                method: "POST",
+                url: `${SIGN_IN_API_BASE_URL}/auth/challenge`,
+              },
+              requestId,
+              type: "sendHttp" as const,
+            },
+          ],
+          pendingHttpRequestId: requestId,
+        },
+      };
+    }
     const answer = (await options.onSignIn?.(count)) ?? {};
     return "error" in answer
       ? finish("login", { ...(answer as WorkflowError), ok: false })

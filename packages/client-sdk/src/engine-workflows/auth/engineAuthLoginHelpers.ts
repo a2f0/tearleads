@@ -91,6 +91,7 @@ export async function signInWithEngine(
     : null;
   const deviceDescriptor = mapDeviceDescriptorInput(descriptor);
   let stopWatching: (() => void) | undefined;
+  let started = false;
   try {
     const data = await runEngineRemoteAuthWorkflow(
       client,
@@ -120,6 +121,7 @@ export async function signInWithEngine(
         },
         mayStart: () => input.isCurrent(),
         onStarted: () => {
+          started = true;
           stopWatching ??= endSignInOnceLeft(input);
           if (!input.isCurrent() && !tearleads.session.isAuthenticated) {
             stopWatching();
@@ -138,6 +140,15 @@ export async function signInWithEngine(
       );
     }
     return data;
+  } catch (error: unknown) {
+    if (
+      started &&
+      !(error instanceof EngineRemoteWorkflowError) &&
+      !tearleads.session.isAuthenticated
+    ) {
+      endEngineSignIn(client);
+    }
+    throw error;
   } finally {
     stopWatching?.();
   }
