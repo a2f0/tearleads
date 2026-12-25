@@ -25,7 +25,7 @@ tests fit together.
 | [`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) | [`check_access_manifest_local_checkpoint`](../../packages/core/crates/tearleads-core/src/keying/container/access/checkpoint.rs), [`verifyAccessManifestLocalCheckpoint`](../../packages/crypto/src/keying/access/checkpoints.ts), and [`lineage.rs`](../../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs) |
 | [`Tearleads/Access/Vectors.lean`](Tearleads/Access/Vectors.lean) | The cases in [`vectors/access.json`](vectors/access.json) |
 | [`Tearleads/Canonical/Ordering.lean`](Tearleads/Canonical/Ordering.lean) | [`utf16_rank`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) and [`compare_canonical_strings`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) |
-| [`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) | Monotonic `.tbu` restore merges in [`anchors.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors.rs), [`anchors_pins.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs), and [`anchors_terminal.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_terminal.rs) |
+| [`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) | `.tbu` restore merges in [`anchors.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors.rs), [`anchors_pins.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs), and [`anchors_terminal.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_terminal.rs) |
 | [`Tearleads/Backup/Vectors.lean`](Tearleads/Backup/Vectors.lean) | The cases in [`vectors/backup_anchors.json`](vectors/backup_anchors.json) |
 | [`Tearleads/Sync/DocumentBirth.lean`](Tearleads/Sync/DocumentBirth.lean) | Document birth-manifest ownership matching (`classify_birth_manifest_match`) in [`adopt_decisions.rs`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs) |
 | [`Tearleads/Sync/DocumentLinkDelta.lean`](Tearleads/Sync/DocumentLinkDelta.lean) | Peer-link-preserving post-adoption placement deltas (`plan_adopted_document_link_delta`) in [`adopt_decisions.rs`](../../packages/core/crates/tearleads-engine/src/sync/adopt_decisions.rs) |
@@ -104,17 +104,19 @@ constructive (at most `[propext, Quot.sound]`, zero `Classical.choice` or
 that `utf16_rank` in `tearleads-core` is strictly injective and order-isomorphic
 to lexicographic UTF-16 code-unit order across all valid Unicode scalar values
 (`utf16Rank_lt_iff_utf16CodeUnits_lexLt`, `utf16Rank_injective`).
-[`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) proves
-per-scope-key anti-rollback, equivocation refusal, immutable key / purge /
-founder binding, commutativity (except for identity pins, where this device's
-own row decides), idempotence, and that a file has no say in the provenance of
-an identity pin, over the modeled immutable/monotonic columns of the `.tbu` v19
-security-anchor restore merges in `tearleads-client` (timestamp columns such as
-`updated_at` and `first_seen_at` retain the live local row on equal-epoch/pin
-ties and are outside the symbolic model). Every theorem pins its axiom footprint
-with `#guard_msgs` on `#print axioms` (using Lean's standard `[propext,
-Quot.sound]` plus `Classical.choice` via `omega` on the arithmetic/order
-theorems; zero `sorryAx`), passes `leanchecker-paranoid`, and exports
+[`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) proves that
+this device's own access-manifest checkpoint stays as it is, that only a later
+one of a file (or one that this device lacks) is kept beside it, equivocation
+refusal, immutable key / purge / founder binding, commutativity (except for
+identity pins and checkpoints, where this device's own row decides),
+idempotence, and that a file has no say in the provenance of an identity pin,
+over the modeled columns of the `.tbu` v19 security-anchor restore merges in
+`tearleads-client` (timestamp columns such as `updated_at` and `first_seen_at`
+retain the live local row on equal-epoch/pin ties and are outside the symbolic
+model). Every theorem pins its axiom footprint with `#guard_msgs` on `#print
+axioms` (using Lean's standard `[propext, Quot.sound]` plus `Classical.choice`
+via `omega` on the arithmetic/order theorems; zero `sorryAx`), passes
+`leanchecker-paranoid`, and exports
 [`vectors/backup_anchors.json`](vectors/backup_anchors.json), which
 [`lean_backup_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs)
 replays directly through the production Rust crates under `cargo test`.

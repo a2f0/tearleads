@@ -794,7 +794,8 @@ export const ClientBackupService: GenService<{
     output: typeof ValidateBackupCreateStatementResponseSchema;
   },
   /**
-   * Monotonically merges one of the 7 security-anchor backup tables.
+   * Merges one of the 7 security-anchor backup tables. Of the two checkpoint
+   * tables, only the rows of this device are returned.
    *
    * @generated from rpc tearleads.client.v1.ClientBackupService.MergeSecurityAnchorTable
    */

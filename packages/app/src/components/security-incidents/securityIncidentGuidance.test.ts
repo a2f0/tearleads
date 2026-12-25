@@ -56,6 +56,23 @@ test("a false organization that was accepted is not called refused", () => {
   ).toBe(accepted);
 });
 
+test("a backup that contradicts the server does not ask to start over", () => {
+  for (const code of ["rollback", "equivocation", "object_mismatch"] as const) {
+    const incident = { code, operation: "backup.checkpoint" };
+    const guidance = getSecurityIncidentGuidance(incident);
+    expect(guidance.recovery).toBe("followed");
+    expect(guidance.explanation).toContain("backup that was restored");
+    expect(securityIncidentsStartOver("followed", [incident])).toBe(false);
+    expect(
+      listSecurityIncidentRecoveries([
+        { code: "hash_mismatch", operation },
+        incident,
+        { code: "rollback", operation },
+      ]),
+    ).toEqual(["restore", "followed", "report"]);
+  }
+});
+
 test("a refused deletion says that the copy stays, whatever its code", () => {
   for (const code of ["object_mismatch", "equivocation"] as const) {
     const guidance = getSecurityIncidentGuidance({
@@ -113,7 +130,7 @@ test("a note tied to somebody else's document asks to be saved as a copy", () =>
   ).toEqual(["disclosed", "copy", "restore"]);
 });
 
-test("a false group says how to start over, and what would bring it back", () => {
+test("a false group says how to start over", () => {
   const code = "unauthorized";
   expect(getSecurityIncidentGuidance({ code, operation }).recovery).toBe(
     "report",
@@ -123,7 +140,7 @@ test("a false group says how to start over, and what would bring it back", () =>
     operation: "group.accepted",
   });
   expect(guidance.recovery).toBe("disclosed");
-  for (const step of ["copy", "Identity Manager", "recovery key", "backup"]) {
+  for (const step of ["copy", "Identity Manager", "recovery key"]) {
     expect(guidance.explanation).toContain(step);
   }
 });

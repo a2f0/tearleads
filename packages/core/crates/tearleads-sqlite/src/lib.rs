@@ -46,6 +46,8 @@ mod repo_principal_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_quarantine_moves_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_restored_checkpoints_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_runtime_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_search_tests;

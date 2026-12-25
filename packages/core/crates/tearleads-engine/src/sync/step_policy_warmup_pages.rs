@@ -233,9 +233,11 @@ impl GroupPolicyWarmupStep {
         step
     }
 
-    /// Stages `policy`, which is verified, if it took long to read, all are stored,
-    /// or it tells who founded an organization, so that none is asked for again.
-    pub(super) fn keep_if_needed_again(&mut self, policy: &Value, now_iso: &str) {
+    /// Notes `policy`, which is verified, as the newest that the server has. Stages it if it
+    /// took long to read, all are stored, or it tells who founded an organization, so that
+    /// none is asked for again.
+    pub(super) fn keep_served(&mut self, policy: &Value, now_iso: &str) {
+        self.staged.note_newest(policy);
         if let Some(row) = row_of(policy, now_iso).filter(|row| {
             let id = &row.principal_id;
             let names_founder = row.principal_type == "organization";

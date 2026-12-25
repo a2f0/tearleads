@@ -34,7 +34,8 @@ service ClientBackupService {
   // returning declared column names for table statements.
   rpc ValidateBackupCreateStatement(ValidateBackupCreateStatementRequest) returns (ValidateBackupCreateStatementResponse);
 
-  // Monotonically merges one of the 7 security-anchor backup tables.
+  // Merges one of the 7 security-anchor backup tables. Of the two checkpoint
+  // tables, only the rows of this device are returned.
   rpc MergeSecurityAnchorTable(MergeSecurityAnchorTableRequest) returns (MergeSecurityAnchorTableResponse);
 
   // Verifies canonical `evidence_hashes` JSON and `incident_v1_<sha256>`

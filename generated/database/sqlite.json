@@ -7470,6 +7470,82 @@
       ]
     },
     {
+      "name": "restored_checkpoints",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/keying_checkpoints.rs",
+      "description": "How far a restored file says that the server had got with an object, further than\nthis device has verified itself. Anybody can have written a file, so a row here\nrefuses nothing. It is compared with the next state that this device verifies, and\ngoes once that confirms or contradicts it. A contradiction is recorded as one\nsecurity incident. A restore replaces all rows, and no backup contains them.",
+      "columns": [
+        {
+          "name": "object_kind",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "`container`, `document` or `blob`, or `group` or `organization`\nfor a principal's policy."
+        },
+        {
+          "name": "object_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Id of the object or principal."
+        },
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization that the file places it in."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Manifest epoch or policy version that the file names."
+        },
+        {
+          "name": "hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 hash of the state that the file names for it."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "restored_checkpoints_object_kind_object_id_organization_id_pk",
+          "columns": [
+            "object_kind",
+            "object_id",
+            "organization_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"restored_checkpoints\" (\n  \"object_kind\" TEXT NOT NULL,\n  \"object_id\" TEXT NOT NULL,\n  \"organization_id\" TEXT NOT NULL,\n  \"position\" INTEGER NOT NULL,\n  \"hash\" TEXT NOT NULL,\n  PRIMARY KEY (\"object_kind\", \"object_id\", \"organization_id\")\n)"
+      ]
+    },
+    {
       "name": "security_incidents",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",

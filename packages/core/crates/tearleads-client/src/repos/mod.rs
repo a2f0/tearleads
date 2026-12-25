@@ -105,6 +105,8 @@ mod principal_policy_journal;
 pub mod refused_roots;
 /// Folders that lost a stored system role, and the unsent documents held for it.
 pub mod refuted_container_roles;
+/// How far a restored file says that the server had got.
+pub mod restored_checkpoints;
 /// Unsent work out of a backup, and the places where it is shown.
 pub mod restored_places;
 mod row_reader;

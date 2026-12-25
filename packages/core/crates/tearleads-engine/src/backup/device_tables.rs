@@ -55,6 +55,8 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "local_sync_notices",
     "organization_key_looks",
     "pending_personal_org_rotations",
+    // What the last restored file says about the server. Nothing has confirmed it.
+    "restored_checkpoints",
 ];
 
 /// The device-local tables that keep their rows when a backup is restored. They are
@@ -68,6 +70,7 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
 ///   that nothing used before.
 /// - What this device has verified: it has to fit the merged checkpoints, so it is
 ///   read from the server again and compared with them.
+/// - `restored_checkpoints`: the file that is being restored fills it.
 /// - `organization_read_model_*`, `pending_document_discoveries`: the server sends all of
 ///   it again, because a restore also forgets how far the listings were read.
 const KEPT_BY_A_RESTORE: &[&str] = &[
