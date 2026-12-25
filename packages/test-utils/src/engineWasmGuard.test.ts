@@ -8,8 +8,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { checkNativeCoreLibraryFresh } from "./builtArtifactGuards";
-import { checkEngineWasmFresh } from "./engineWasmGuard";
+import { checkEngineWasmFresh, readEngineWasm } from "./engineWasmGuard";
 
 const coreDirs: string[] = [];
 
@@ -51,6 +52,17 @@ test("an engine file that is older than the Rust source is refused", () => {
   expect(check(coreWith({ [SOURCE]: 20, [WASM]: 20 }))).toEqual({
     status: "fresh",
   });
+});
+
+test("a test gets the bytes of a current engine file only", () => {
+  const read = (files: Readonly<Record<string, number>>) => {
+    const coreDir = coreWith(files);
+    const wasm = pathToFileURL(join(coreDir, WASM));
+    return new TextDecoder().decode(readEngineWasm(wasm, { coreDir, env: {} }));
+  };
+  expect(read({ [SOURCE]: 10, [WASM]: 20 })).toBe("fixture");
+  expect(() => read({ [SOURCE]: 20, [WASM]: 10 })).toThrow("is stale");
+  expect(() => read({ [SOURCE]: 20 })).toThrow("is missing");
 });
 
 test("a missing engine file is refused, and a prebuilt one is not compared", () => {

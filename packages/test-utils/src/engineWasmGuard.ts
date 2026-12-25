@@ -61,9 +61,12 @@ export function checkEngineWasmFresh(
 }
 
 /** Reads an engine file for a test. Throws if it is missing or outdated. */
-export function readEngineWasm(wasm: string | URL): Uint8Array<ArrayBuffer> {
+export function readEngineWasm(
+  wasm: string | URL,
+  options?: EngineWasmGuardOptions,
+): Uint8Array<ArrayBuffer> {
   const wasmPath = typeof wasm === "string" ? wasm : fileURLToPath(wasm);
-  const result = checkEngineWasmFresh(wasmPath);
+  const result = checkEngineWasmFresh(wasmPath, options);
   if (result.status === "failed") throw new Error(result.message);
   return new Uint8Array(readFileSync(wasmPath));
 }
