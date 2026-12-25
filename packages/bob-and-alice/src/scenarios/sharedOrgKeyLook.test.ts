@@ -93,3 +93,27 @@ test("an administrator who did not found the organization rotates it, after an o
 
   expectNoSecurityIncidents(world);
 }, 240_000);
+
+test("an administrator who is online gives out new keys as soon as a member removed a device", async () => {
+  world = await World.create();
+  const { alice, bob, carol, membersId } = await openOrganization(world);
+  const admin = primary(alice);
+  // Once this look is over, the next one is a day away, or ten minutes after a change.
+  const finishedLooks = () =>
+    admin.storage.sql.all(
+      'SELECT 1 FROM "organization_key_looks" WHERE "organization_id" = ?',
+      [admin.organizationId],
+    );
+  await until(async () => finishedLooks().length > 0, "alice's look", 90_000);
+  await admin.idle();
+  expect(await readMemberKeyEpoch(admin, membersId, carol.userId)).toBe(1);
+
+  await renewMemberKey(world, carol, [bob]);
+  await until(
+    async () =>
+      (await readMemberKeyEpoch(admin, membersId, carol.userId)) === 2,
+    "alice to rotate Members to Carol's new key",
+    90_000,
+  );
+  expectNoSecurityIncidents(world);
+}, 240_000);
