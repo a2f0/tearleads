@@ -25,6 +25,7 @@ use super::held_people::{HeldPeople, StoredPeople};
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::ExpectedPrincipalHead;
+use super::principal_sync_fetch::{earlier_states, hash_among};
 use super::recipient_checkpoints::extract_member_identities;
 use super::remote_reset::run_sync_savepoint;
 use super::root_founders::Founders;
@@ -49,9 +50,9 @@ pub(super) struct StagedGroupPolicyWarmup {
     pub(super) group_secret_keys_by_epoch_id:
         tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
     pub(super) checkpoints: Vec<StagedPolicyCheckpoint>,
-    /// The hashes of the states that the server gave as its newest ones in this pass. The
-    /// others were stored here, and it may have later ones.
-    pub(super) newest: StringSet,
+    /// The states that the server gave as its newest ones in this pass, by their hash, with
+    /// the ones before each. Any other was stored here, and the server may have later ones.
+    pub(super) newest: StringMap<Vec<(i64, String)>>,
     /// Verified policies to store if their checkpoint is.
     pub(super) histories: Vec<PrincipalPolicyBundle>,
     pub(super) authority_parents: StringMap<String>,
@@ -65,11 +66,13 @@ pub(super) struct StagedGroupPolicyWarmup {
 }
 
 impl StagedGroupPolicyWarmup {
-    /// The server has answered a request for the current policy with `bundle`.
-    pub(super) fn note_newest(&mut self, bundle: &Value) {
-        let hash = bundle.pointer("/currentState/stateHash");
+    /// The server has answered a request for the current policy with `policy`, which is
+    /// verified.
+    pub(super) fn note_newest(&mut self, policy: &Value) {
+        let hash = policy.pointer("/currentState/stateHash");
         if let Some(hash) = hash.and_then(Value::as_str) {
-            let _ = self.newest.insert(hash.to_owned());
+            let earlier = earlier_states(policy);
+            let _ = self.newest.insert(hash.to_owned(), earlier);
         }
     }
 
@@ -136,16 +139,18 @@ pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
             &cp.principal_id,
             &cp.organization_id,
         )?;
+        let earlier = staged.newest.get(&cp.state_hash);
         let verified = VerifiedState {
             object_kind: cp.principal_type,
             object_id: &cp.principal_id,
             organization_id: &cp.organization_id,
             position: cp.version,
             hash: &cp.state_hash,
-            is_newest: staged.newest.contains(&cp.state_hash),
+            is_newest: earlier.is_some(),
             now_iso,
         };
-        let _ = advance_principal_policy_checkpoint_along(tx, &verified, |_| None)?;
+        let shown_at = |version| hash_among(earlier?, version);
+        let _ = advance_principal_policy_checkpoint_along(tx, &verified, shown_at)?;
         let history = staged.histories.iter().find(|it| {
             it.principal_type == cp.principal_type
                 && it.principal_id == cp.principal_id

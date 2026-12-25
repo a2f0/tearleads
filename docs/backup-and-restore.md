@@ -187,6 +187,8 @@ The device compares the next state that it verifies with that table:
   reason.
 - **It is later, and the history does not show the place that the file names:**
   the row waits.
+- **It is older, but the server did not give it as its newest state,** such as a
+  folder in the proof of a deletion: the row waits.
 
 This gives up a protection. After a restore on a new device, the server can show
 an older state of a group, which still lists a person who was removed since, and

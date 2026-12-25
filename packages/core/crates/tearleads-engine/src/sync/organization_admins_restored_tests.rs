@@ -124,28 +124,62 @@ fn a_backup_of_a_forged_state_gives_nobody_a_key() {
     }
 }
 
-/// The device reads the whole history of a group, so it finds the state that the file
-/// names even if the group has moved on.
+/// The ways in which this device reads a group.
+#[derive(Clone, Copy, Debug)]
+enum Reader {
+    Page,
+    Sync,
+    /// The command line.
+    Alone,
+}
+
+impl Install {
+    fn read_group_with(&mut self, reader: Reader) {
+        match reader {
+            Reader::Page => drop(self.load_for_the_sync(self.group).unwrap()),
+            Reader::Sync => self.read_folder(),
+            Reader::Alone => {
+                let read = self.history_up_to(String::new(), self.group, false);
+                let request = PrincipalPolicySyncRequest {
+                    organization_id: ORG_ID,
+                    principal_type: "group",
+                    principal_id: self.group,
+                    signers: &read.signers,
+                    expected_reference: None,
+                    now_iso: NOW_ISO,
+                };
+                let mut client = authed_mock_client(&mut self.server, &CLOCK);
+                let _ = sync_principal_policy(&mut self.db, &mut client, &request).unwrap();
+            }
+        }
+    }
+}
+
+/// Each of them verifies the whole history of the group, so it finds the state that the
+/// file names even if the group has moved on.
 #[test]
 fn a_later_state_shows_whether_the_file_was_right() {
-    for (is_right, found) in [(true, vec![]), (false, vec!["equivocation".to_owned()])] {
-        let mut install = Install::new("group-restored-history", MEMBER_GRP);
-        let third = install.add(&[CAROL, DAVE]);
-        let second = third.request_json["state"]["prevStateHash"].as_str();
-        let hash = if is_right {
-            second.unwrap().to_owned()
-        } else {
-            "ab".repeat(32)
-        };
-        install.name_in_the_directory(&third);
-        install.restored_with(2, &hash);
-        assert_eq!(install.open_claims(), 1);
+    for reader in [Reader::Page, Reader::Sync, Reader::Alone] {
+        for (is_right, found) in [(true, vec![]), (false, vec!["equivocation".to_owned()])] {
+            let mut install = Install::new("group-restored-history", MEMBER_GRP);
+            let third = install.add(&[CAROL, DAVE]);
+            let second = third.request_json["state"]["prevStateHash"].as_str();
+            let hash = if is_right {
+                second.unwrap().to_owned()
+            } else {
+                "ab".repeat(32)
+            };
+            install.name_in_the_directory(&third);
+            install.on_a_new_device();
+            install.restored_with(2, &hash);
+            assert_eq!(install.open_claims(), 1);
 
-        let read = install.load_for_the_sync(MEMBER_GRP);
-        assert!(read.is_ok(), "{read:?}");
-        assert_eq!(install.checkpoint(MEMBER_GRP), Some(3));
-        assert_eq!(install.contradictions(MEMBER_GRP), found, "{is_right}");
-        assert_eq!(install.open_claims(), 0, "{is_right}");
+            install.read_group_with(reader);
+            assert_eq!(install.checkpoint(MEMBER_GRP), Some(3), "{reader:?}");
+            let case = format!("{reader:?}, {is_right}");
+            assert_eq!(install.contradictions(MEMBER_GRP), found, "{case}");
+            assert_eq!(install.open_claims(), 0, "{case}");
+        }
     }
 }
 

@@ -73,7 +73,6 @@ impl GroupPolicyWarmupStep {
             PolicyPage::Whole(read, bundle) => (read, bundle),
         };
         self.note_length(&read);
-        self.staged.note_newest(&bundle);
         let PolicyRead {
             kind, existing_cp, ..
         } = *read;
@@ -193,7 +192,7 @@ impl GroupPolicyWarmupStep {
         self.check_policy_signer_identities(&bundle, admins)?;
         let admins = admins.map(|it| it.directory().admins_head().principal_id.clone());
         self.record_policy_signers("group", group_id, &bundle);
-        self.keep_if_needed_again(&bundle, deps.env.now_iso);
+        self.keep_served(&bundle, deps.env.now_iso);
         if let Some(admins) = admins {
             let _ = self
                 .staged

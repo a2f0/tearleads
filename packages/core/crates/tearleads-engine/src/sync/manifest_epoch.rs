@@ -66,7 +66,7 @@ mod tests {
     };
 
     use super::super::content_key_signer_fixture::DOC;
-    use super::super::purge_world::{CAROL_, OLD, TRASH, World};
+    use super::super::purge_world::{CAROL_, OLD, SUB, TRASH, World};
     use super::super::purge_world_people::hash_of;
     use super::*;
     use crate::admin_roster_vouching_fixtures::ORG_ID;
@@ -179,17 +179,29 @@ mod tests {
         }
     }
 
-    /// Nothing comes after a deletion, so a file that names a later state is wrong.
+    /// A deletion shows every state of the note that this device has missed, and nothing comes
+    /// after it.
     #[test]
-    fn a_deleted_note_is_behind_a_file_that_names_a_later_state() {
-        let mut world = World::new();
-        world.trust(&CAROL_);
-        world.sync_note();
-        world.move_note(&CAROL_, TRASH);
-        world.delete_note(&CAROL_);
-        says(&mut world, NOTE, 9, &"ab".repeat(32));
-        world.ask_for_proof().unwrap();
-        assert_found(&mut world, &["rollback"], 0, "deleted");
+    fn a_file_is_compared_with_the_history_of_a_deleted_note() {
+        for (case, epoch, codes) in [
+            ("right", 3, &[][..]),
+            ("wrong", 3, &["equivocation"]),
+            ("ahead", 9, &["rollback"]),
+        ] {
+            let mut world = World::new();
+            world.trust(&CAROL_);
+            world.sync_note();
+            // The first state of the note was followed by a link and the end of the old one.
+            world.move_note(&CAROL_, SUB);
+            let third = world.head_of_note();
+            world.move_note(&CAROL_, TRASH);
+            world.delete_note(&CAROL_);
+            let other = "ab".repeat(32);
+            let hash = if case == "right" { &third } else { &other };
+            says(&mut world, NOTE, epoch, hash);
+            world.ask_for_proof().unwrap();
+            assert_found(&mut world, codes, 0, case);
+        }
     }
 
     /// A change can start from a folder that was read a while ago.

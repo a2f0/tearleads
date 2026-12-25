@@ -32,6 +32,7 @@ use tearleads_core::keying::{Obligations, read_artifacts};
 use crate::materializer::delete_document_projections;
 
 use super::http::SyncHttpClient;
+use super::manifest_epoch::hash_at_epoch;
 use super::purge_path::settle_path;
 use super::purge_standing::{PurgeGrounds, PurgeStanding, compare_with_verified};
 use super::remote_reset::run_sync_savepoint;
@@ -350,7 +351,9 @@ pub(super) fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + 
             manifest_hash: extracted.doc_manifest_hash.to_owned(),
             updated_at: now_iso.to_owned(),
         };
-        let _ = advance_access_manifest_checkpoint_along(tx, &last, true, |_| None)?;
+        let links = grounds.links_of_document();
+        let shown_at = |epoch| hash_at_epoch(&last.manifest_hash, epoch, &links);
+        let _ = advance_access_manifest_checkpoint_along(tx, &last, true, shown_at)?;
         let recorded = record_document_purge_checkpoint(tx, &pin)?;
         replace_document_container_links(tx, expected_document_id, &[], now_iso)?;
         if let Some(doc_row) = find_document_by_server_id(tx, app_kind, expected_document_id)? {
