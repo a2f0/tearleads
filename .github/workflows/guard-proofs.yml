@@ -1,0 +1,95 @@
+name: Guard proofs
+
+# Takes one guard at a time out of the Rust code and expects its tests to fail.
+# Lives only on branches that are never merged; see scripts/testing/guardProofs.ts.
+on:
+  push:
+    branches:
+      - "test/guard-proofs-**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-proofs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  prove:
+    name: Part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        part: [1, 2]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Reaches the commit of the pull request below this branch.
+          fetch-depth: 20
+          persist-credentials: false
+
+      - name: Set up Bun and Rust
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.12.16
+          install_args: bun rust
+          cache: true
+
+      - name: Remove one guard at a time
+        timeout-minutes: 85
+        run: bun scripts/testing/guardProofs.ts prove ${{ matrix.part }} ${{ strategy.job-total }}
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-${{ matrix.part }}
+          path: guard-proofs-results.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
+
+  table:
+    name: Table
+    needs: prove
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.12.16
+          install_args: bun
+          cache: true
+
+      - name: Fetch the results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: part-*
+          path: guard-proofs-parts
+
+      - name: Write the table
+        run: bun scripts/testing/guardProofs.ts table guard-proofs-parts
+
+      - name: Keep the table
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guard-proofs
+          path: guard-proofs.md
+          if-no-files-found: ignore
+          retention-days: 90
