@@ -4,14 +4,13 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_engine::auth::device_enrollment::USER_DEVICE_STATE_CONFLICT_CODE;
 
 use crate::commands_remote_auth_enroll::{OpenEnrollment, SignInEnrollment};
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
-use crate::session_renewal::{
-    RenewalFailure, SessionEvent, classify_renewal_failure, started_workflow_id,
-};
+use crate::session_renewal::{RenewalFailure, SessionEvent, response_code, started_workflow_id};
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -174,6 +173,55 @@ impl EnrollmentRetry {
     }
 }
 
+/// Classifies an HTTP response for an open-enrollment retry. Returns `None` for non-captive-portal
+/// `2xx` responses so the caller can inspect the finished workflow outcome.
+fn classify_enrollment_http(response: &Result<HttpResponse, PortError>) -> Option<RenewalFailure> {
+    let response = match response {
+        Ok(response) => response,
+        Err(PortError::Network(_)) => return Some(RenewalFailure::Temporary),
+        // The host rejected the answer, as it would on every retry.
+        Err(_) => return Some(RenewalFailure::Unclear),
+    };
+    if tearleads_engine::sync::error::is_captive_portal_http_response(response) {
+        return Some(RenewalFailure::Temporary);
+    }
+    let code = response_code(response);
+    match response.status {
+        429 if code
+            .as_deref()
+            .is_some_and(|c| c.starts_with("two_factor_")) =>
+        {
+            Some(RenewalFailure::Final)
+        }
+        408 | 429 | 500..=599 => Some(RenewalFailure::Temporary),
+        409 if code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE) => {
+            Some(RenewalFailure::Temporary)
+        }
+        400..=499 => Some(RenewalFailure::Final),
+        200..=299 => None,
+        _ => Some(RenewalFailure::Unclear),
+    }
+}
+
+fn classify_enrollment_failure(
+    http_failure: Option<RenewalFailure>,
+    result: &Value,
+) -> RenewalFailure {
+    http_failure.unwrap_or_else(|| {
+        // A 2xx response that still failed means local keying, empty-chain, rollback, or protocol
+        // verification refused the server's answer; only a mid-flight tape divergence is unclear.
+        let diverged = result
+            .get("error")
+            .and_then(Value::as_str)
+            .is_some_and(|msg| msg.starts_with("remote workflow aborted"));
+        if diverged {
+            RenewalFailure::Unclear
+        } else {
+            RenewalFailure::Final
+        }
+    })
+}
+
 impl WasmSyncRuntime {
     pub(crate) fn try_start_open_enrollment<H: EngineHostCallbacks>(
         &mut self,
@@ -264,7 +312,7 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) {
-        let failure = classify_renewal_failure(&response);
+        let http_failure = classify_enrollment_http(&response);
         let Some(result) =
             self.deliver_remote_workflow(host, blob_encryption, op, response, effects)
         else {
@@ -278,6 +326,7 @@ impl WasmSyncRuntime {
                 self.session_renewal.apply(SessionEvent::Refused { now_ms });
             }
         } else {
+            let failure = classify_enrollment_failure(http_failure, &result);
             self.enrollment_retry
                 .apply(EnrollmentRetryEvent::Failed { failure, now_ms });
         }

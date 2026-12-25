@@ -160,15 +160,15 @@ where
         );
     }
     let mut snapshot = fetch_required_device_chain(storage, client, user_id, root_keys, now_iso)?;
-    let (device_keys, allow_recovery_replacement) = prepare_pending_enrollment(
-        storage,
-        rng,
-        &api_origin,
-        user_id,
-        existing.as_ref(),
-        &snapshot.checkpoint,
-        now_iso,
-    )?;
+    let (device_keys, allow_recovery_replacement, mut pending_to_save) =
+        prepare_pending_enrollment(
+            rng,
+            &api_origin,
+            user_id,
+            existing.as_ref(),
+            &snapshot.checkpoint,
+            now_iso,
+        )?;
 
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
         if attempt > 0 {
@@ -205,6 +205,9 @@ where
             &raw_secrets,
             now_iso,
         )?;
+        if let Some(pending) = pending_to_save.take() {
+            let _ = save_user_device_enrollment(storage, &pending, allow_recovery_replacement)?;
+        }
         match commit_device_state_bundle(client, &authored) {
             Ok(()) => {
                 return finalize_committed_enrollment(

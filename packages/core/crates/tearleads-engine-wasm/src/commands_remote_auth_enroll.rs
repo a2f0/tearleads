@@ -1,10 +1,11 @@
 //! Makes this install a device of the account that the root key has just opened.
 
+use tearleads_client::ports::PortError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
 use tearleads_engine::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
+    DeviceEnrollmentOutcome, RootKeyMaterial, USER_DEVICE_STATE_CONFLICT_CODE, enroll_user_device,
 };
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_pairing::is_unknown_sign_in_key;
@@ -40,6 +41,27 @@ pub(crate) enum SignInEnrollment {
         enrollment: Box<OpenEnrollment>,
         now_ms: u64,
     },
+}
+
+/// Whether a failed enrollment during sign-in may be retried while the session lasts.
+/// Fails closed on security, integrity, auth, and non-conflict client refusals.
+pub(crate) fn is_retryable_enrollment_error(err: &SyncError) -> bool {
+    match err {
+        SyncError::Port(PortError::Network(_))
+        | SyncError::HttpStatus {
+            status: 408 | 500..=599,
+            ..
+        } => true,
+        SyncError::HttpStatus {
+            status: 429, code, ..
+        } => !code
+            .as_deref()
+            .is_some_and(|c| c.starts_with("two_factor_")),
+        SyncError::HttpStatus {
+            status: 409, code, ..
+        } => code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE),
+        _ => false,
+    }
 }
 
 /// Finishes a sign-in with the root key, which stands even if the enrollment fails. Returns
@@ -99,7 +121,7 @@ pub(crate) fn settle_root_sign_in<H: EngineHostCallbacks>(
         }
         Err(err) => {
             record_sign_in_refusal(ctx, &err);
-            scratch.enrollment = if err.is_temporary() {
+            scratch.enrollment = if is_retryable_enrollment_error(&err) {
                 SignInEnrollment::Open {
                     enrollment: Box::new(OpenEnrollment {
                         user_id: user_id.clone(),
@@ -147,4 +169,4 @@ fn sign_in_as_device<H: EngineHostCallbacks>(
 
 #[cfg(test)]
 #[path = "tests_sign_in_enrollment.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -18,16 +18,21 @@ use crate::tests_remote_unanswered_enrollment::{
 };
 use crate::tests_remote_unanswered_rotation::{Install, pending};
 
-const LIST: &str = "/auth/device-states/";
-const CHANGE: &str = "/auth/device-state";
-const NOTHING: [&str; 0] = [];
+pub(crate) const LIST: &str = "/auth/device-states/";
+pub(crate) const KEYS: &str = "/auth/device-state/keys";
+pub(crate) const CHANGE: &str = "/auth/device-state";
+pub(crate) const NOTHING: [&str; 0] = [];
 /// What the server says to anything about folders.
 const CROWDED: Option<(&str, Fault)> = Some(("/containers/", Fault::Answer(503)));
 
 /// What becomes of a request whose path ends or starts as named.
 #[derive(Clone, Copy)]
-enum Fault {
+pub(crate) enum Fault {
     Answer(u16),
+    /// Server answer with a typed JSON `code` (e.g. `409 user_device_state_conflict`).
+    Code(u16, &'static str),
+    /// Server answer with a raw JSON object body.
+    Body(u16, &'static str),
     /// The server acts on it, but its answer does not arrive.
     Lost,
     /// The server does not know the key.
@@ -37,21 +42,21 @@ enum Fault {
 }
 
 /// A phone of the account, and an install that nobody has signed in on yet.
-struct World {
+pub(crate) struct World {
     server: MockAuthServer,
     keys: RootKeys,
     phone: Install,
-    laptop: Install,
+    pub(crate) laptop: Install,
     /// How many requests a fault spares before it strikes.
     spared: usize,
     /// How many times the server has begun to trust the laptop.
     trusted: usize,
 }
 
-struct Ended {
-    paths: Vec<String>,
-    result: Value,
-    status: Value,
+pub(crate) struct Ended {
+    pub(crate) paths: Vec<String>,
+    pub(crate) result: Value,
+    pub(crate) status: Value,
 }
 
 fn at(path: &str, wanted: &str) -> bool {
@@ -59,7 +64,7 @@ fn at(path: &str, wanted: &str) -> bool {
 }
 
 impl World {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let keys = RootKeys::new();
         let mut server = MockAuthServer::new(TEST_USER_ID);
         let phone = Install::enroll(&mut server, &keys);
@@ -75,11 +80,11 @@ impl World {
         }
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
+    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
         call_ok(&self.laptop.host, &mut self.laptop.state, method, params)
     }
 
-    fn offer(&self) -> Value {
+    pub(crate) fn offer(&self) -> Value {
         json!({
             "operation": "login",
             "claimToken": "a-token-for-this-sign-in",
@@ -97,7 +102,7 @@ impl World {
     }
 
     /// Answers what `status` asks for, and what follows from it.
-    fn run(&mut self, mut status: Value, fault: Option<(&str, Fault)>) -> Ended {
+    pub(crate) fn run(&mut self, mut status: Value, fault: Option<(&str, Fault)>) -> Ended {
         let mut paths = Vec::new();
         let mut result = Value::Null;
         for _ in 0..24 {
@@ -124,6 +129,17 @@ impl World {
                 Some((_, Fault::Answer(code))) => {
                     deliver_json(host, state, request.id, code, &json!({ "error": "no" }))
                 }
+                Some((_, Fault::Code(code, err_code))) => deliver_json(
+                    host,
+                    state,
+                    request.id,
+                    code,
+                    &json!({ "error": "no", "code": err_code }),
+                ),
+                Some((_, Fault::Body(code, raw))) => {
+                    let body: Value = serde_json::from_str(raw).unwrap();
+                    deliver_json(host, state, request.id, code, &body)
+                }
                 Some((_, Fault::Lost)) => {
                     let _ = serve_request(&mut self.server, &status, request.id);
                     deliver_network_drop(host, state, request.id)
@@ -146,29 +162,29 @@ impl World {
         panic!("it did not end: {paths:?}");
     }
 
-    fn sign_in(&mut self, fault: Option<(&str, Fault)>) -> Ended {
+    pub(crate) fn sign_in(&mut self, fault: Option<(&str, Fault)>) -> Ended {
         let started = self.start_sign_in();
         self.run(started, fault)
     }
 
     /// Lets `ms` pass, and answers what the engine does by itself then.
-    fn wait(&mut self, ms: u64, fault: Option<(&str, Fault)>) -> Ended {
+    pub(crate) fn wait(&mut self, ms: u64, fault: Option<(&str, Fault)>) -> Ended {
         self.laptop.host.advance_ms(ms);
         let status = self.call("syncStep", &json!({}));
         self.run(status, fault)
     }
 
-    fn stored(&self) -> Option<DeviceEnrollmentStatus> {
+    pub(crate) fn stored(&self) -> Option<DeviceEnrollmentStatus> {
         read_enrollment(&self.laptop.host).map(|row| row.status)
     }
 
-    fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         let retry = &self.laptop.state.sync.as_ref().unwrap().enrollment_retry;
         !matches!(retry, EnrollmentRetry::Idle)
     }
 
     /// The account lists the phone and the laptop, and the laptop is signed in as itself.
-    fn expect_added(&self) {
+    pub(crate) fn expect_added(&self) {
         assert_eq!(self.stored(), Some(DeviceEnrollmentStatus::Enrolled));
         let own = read_enrollment(&self.laptop.host).unwrap().device_id;
         let listed = active_chain_device_ids(&self.server);
@@ -177,7 +193,7 @@ impl World {
         assert!(!self.is_open());
     }
 
-    fn remove_laptop(&mut self) {
+    pub(crate) fn remove_laptop(&mut self) {
         let own = read_enrollment(&self.laptop.host).unwrap().device_id;
         let started = self.phone.start_removal(&self.keys, &own);
         let Install { host, state } = &mut self.phone;
