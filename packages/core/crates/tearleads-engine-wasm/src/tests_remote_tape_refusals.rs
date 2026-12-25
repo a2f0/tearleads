@@ -72,6 +72,30 @@ fn whatever_is_an_incident_outlives_the_run_that_found_it() {
     assert_eq!(about, [Some(TEAM)]);
 }
 
+/// Sharing with a person and with a group are recorded alike.
+#[test]
+fn an_incident_says_what_was_being_done() {
+    use crate::remote_operations::{ContainerOperation, OrgOperation, incident_operation};
+    for (operation, recorded) in [
+        (
+            ContainerOperation::Share.wire_name(),
+            "principal.grant.create",
+        ),
+        (OrgOperation::SetGrant.wire_name(), "principal.grant.create"),
+        (
+            ContainerOperation::Revoke.wire_name(),
+            "principal.grant.revoke",
+        ),
+        (
+            OrgOperation::RevokeGrant.wire_name(),
+            "principal.grant.revoke",
+        ),
+        (OrgOperation::CreateGroup.wire_name(), "createGroup"),
+    ] {
+        assert_eq!(incident_operation(operation), recorded);
+    }
+}
+
 /// Nothing that background sync does today ends with a false group. If something does, it is
 /// recorded and shown like every other forgery.
 #[test]
