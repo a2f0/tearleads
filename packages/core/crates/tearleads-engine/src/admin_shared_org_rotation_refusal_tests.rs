@@ -336,6 +336,19 @@ fn a_newer_known_key_drops_the_kept_chain_after_a_refusal() {
     let (_rotated, refusals) = org.rotate_what_is_possible(&mut rng);
     assert_eq!(refusals.len(), 1);
     assert!(org.http.chain_reads(CAROL) > reads_before);
+
+    // The server names keys that do not exist. Each is looked for once, also a lower one.
+    for made_up in [99, 3] {
+        let reasons = StringSet::from([format!("{CAROL}:named:{made_up}")]);
+        let reads_before = org.http.chain_reads(CAROL);
+        let reads = [(); 3].map(|()| {
+            org.look.drop_older_chains(&reasons, &StringMap::new());
+            let _ = org.rotate_what_is_possible(&mut rng);
+            org.http.chain_reads(CAROL)
+        });
+        assert!(reads[0] > reads_before, "{made_up} {reads:?}");
+        assert_eq!(reads[1..], [reads[0]; 2], "{made_up}");
+    }
 }
 
 /// If the system clock jumps backwards after a refused look, kept chains whose
@@ -383,7 +396,7 @@ fn a_false_group_policy_is_refused_with_its_incident() {
     let _ = other.rotate_all(&mut other_rng);
 
     // Seed Bob's database with `other`'s version-2 Admins policy and checkpoint
-    // so `org`'s version-1 directory triggers `outdated_directory` -> `FalseGroupPolicy`.
+    // so `org`'s version-1 directory is outdated -> `FalseGroupPolicy`.
     let held = get_current_principal_policy_bundle(&mut other.bob_device.db, "group", ADMIN_GRP)
         .unwrap()
         .unwrap();

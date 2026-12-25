@@ -211,6 +211,7 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
             parent_id,
             organization_id,
             system_slot,
+            local_copy_id: opt_str(params, "localCopyId")?,
             name,
             icon,
             defer_remote_sync,
@@ -222,7 +223,7 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
         },
     )
     .map_err(|e| map_editing_error(&e))?;
-    if res.intent_enqueued || res.released_documents {
+    if res.intent_enqueued || res.documents_moved {
         auto_enqueue_local_intents(state);
     }
     if res.metadata_updated {
@@ -238,6 +239,7 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
         "promoted": res.action == EnsureSystemContainerAction::Promoted,
         "intentEnqueued": res.intent_enqueued,
         "metadataUpdated": res.metadata_updated,
+        "documentsMoved": res.documents_moved,
     }))
 }
 

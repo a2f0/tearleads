@@ -242,7 +242,7 @@ pub(super) fn people_of_descendants<P: StepPorts>(
             let sigs = Signatures::of_container(served, &signers, &merged_groups)?;
             check_group_owners(tx, &staged, served)?;
             check_organization(tx, &founders, served)?;
-            enforce_container_projection_checkpoint(tx, served, now_iso)?;
+            enforce_container_projection_checkpoint(tx, served, true, now_iso)?;
             signatures.push(sigs);
         }
         let mut vouched = VouchedUsers::compared(&signatures, &held, &merged_groups)?;

@@ -135,7 +135,13 @@ test("removed device loses access to newly rotated personal root, documents, and
 
   // 1. Bob removes his stolen phone. Even BEFORE Alice rotates the shared
   //    group, Bob's laptop and Alice's laptop MUST still read and write the
-  //    existing shared folder.
+  //    existing shared folder. Her devices are offline, or they would rotate
+  //    it at once; the other two stay so until she removes one herself.
+  const aliceDevices = [aliceLaptop, aliceTablet, alicePhone];
+  for (const device of aliceDevices) {
+    await device.idle();
+    device.setOnline(false);
+  }
   await expect(bobLaptop.sdk.devices.remove(bobPhoneId)).resolves.toEqual({
     personalOrgRotated: true,
     status: "removed",
@@ -150,6 +156,7 @@ test("removed device loses access to newly rotated personal root, documents, and
     "bob write after phone removal",
     bobLaptop,
   );
+  aliceLaptop.setOnline(true);
   await until(
     async () =>
       (await readText(
@@ -174,7 +181,8 @@ test("removed device loses access to newly rotated personal root, documents, and
   );
 
   // Revoking the shared group's grant after Bob removed his phone rotates
-  // the group key and MUST refresh Bob's cached device chain to epoch 2.
+  // the group key and MUST refresh Bob's cached device chain to epoch 2, unless
+  // her laptop has read it already to give the group a new key.
   await world.revoke(alice, preRemovalSharedFolder, sharedGroup, aliceLaptop);
 
   // 2. Alice shares a brand-new folder directly with Bob AFTER Bob removed his
@@ -227,6 +235,9 @@ test("removed device loses access to newly rotated personal root, documents, and
   await expect(
     unwrapDek(bobDirectEntries, bobRootKem.secretKey),
   ).rejects.toThrow();
+
+  aliceTablet.setOnline(true);
+  alicePhone.setOnline(true);
 
   // 3. Alice removes her own phone. Snapshot her personal root KEK before
   //    removal, then verify removal rotates Admins + personal root so her
@@ -395,6 +406,10 @@ test("a surviving enrolled device with no local pending marker rotates stale per
   if (!alicePhoneId) throw new Error("expected alice phone device");
 
   const groupIds = await loadBuiltinGroupIds(aliceLaptop);
+
+  // Online, the tablet would hear of the new key and rotate before it restarts.
+  await aliceTablet.idle();
+  aliceTablet.setOnline(false);
 
   // Simulate the removing device committing the device removal (advancing
   // userKeyEpoch 1 -> 2) while failing its immediate personal-org rotation

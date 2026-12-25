@@ -4,12 +4,15 @@ import type {
   EngineProtoClients,
 } from "./engineProtoClients";
 import {
+  buildCopyDocumentRequest,
   buildInspectDocumentBlameRequest,
   buildListDocumentHistoryRequest,
   buildRelinkDocumentRequest,
   buildRestoreDocumentContentRequest,
   buildRunIndexBackfillBatchRequest,
   buildSaveDocumentRequest,
+  mapCheckedDocumentFile,
+  mapCopyDocumentResponse,
   mapDeleteDocumentResponse,
   mapDocumentHistoryItem,
   mapInspectDocumentBlameResponse,
@@ -26,6 +29,8 @@ import type { AsyncifyMethods } from "./transport";
 
 export type EngineProtoDocumentMethodKey =
   | "saveDocument"
+  | "copyDocument"
+  | "checkDocumentFiles"
   | "readDocument"
   | "deleteDocument"
   | "listDocuments"
@@ -49,6 +54,18 @@ export function createDocumentProtoMethods(
   runtimePeerSeed: string,
 ): EngineDocumentMethods {
   return {
+    checkDocumentFiles(localId, files) {
+      return clients.documents
+        .checkDocumentFiles({ files: [...files], localId })
+        .files.map(mapCheckedDocumentFile);
+    },
+    copyDocument(params) {
+      return mapCopyDocumentResponse(
+        clients.documents.copyDocument(
+          buildCopyDocumentRequest(params, runtimePeerSeed),
+        ),
+      );
+    },
     deleteDocument(localId, options) {
       return mapDeleteDocumentResponse(
         clients.documents.deleteDocument({
@@ -129,6 +146,20 @@ export function createAsyncDocumentProtoMethods(
   runtimePeerSeed: string,
 ): AsyncDocumentMethods {
   return {
+    async checkDocumentFiles(localId, files) {
+      const checked = await clients.documents.checkDocumentFiles({
+        files: [...files],
+        localId,
+      });
+      return checked.files.map(mapCheckedDocumentFile);
+    },
+    async copyDocument(params) {
+      return mapCopyDocumentResponse(
+        await clients.documents.copyDocument(
+          buildCopyDocumentRequest(params, runtimePeerSeed),
+        ),
+      );
+    },
     async deleteDocument(localId, options) {
       return mapDeleteDocumentResponse(
         await clients.documents.deleteDocument({

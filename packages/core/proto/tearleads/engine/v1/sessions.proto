@@ -101,14 +101,15 @@ message OpenDocumentSessionResponse {
   DocumentSessionSnapshot snapshot = 1;
 }
 
+// A file to attach. The engine stores it in the same step as the edit, and names
+// and measures it itself.
 message DocumentAttachmentEditInput {
+  reserved 2, 3, 6, 7;
+  reserved "storage_key", "blob_id", "byte_length", "content_sha256";
   string slot_id = 1;
-  optional string storage_key = 2;
-  optional string blob_id = 3;
   string name = 4;
   optional string mime_type = 5;
-  uint64 byte_length = 6;
-  string content_sha256 = 7;
+  bytes data = 8 [(tearleads.core.v1.zeroize) = true];
 }
 
 message SetTextSessionEdit {

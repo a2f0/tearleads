@@ -65,6 +65,35 @@ const DOCUMENT_PURGE_CHECKPOINTS: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// How far a restored file says that the server had got with an object, further than
+/// this device has verified itself. Anybody can have written a file, so a row here
+/// refuses nothing. It is compared with the next state that this device verifies, and
+/// goes once that confirms or contradicts it. A contradiction is recorded as one
+/// security incident. A restore replaces all rows, and no backup contains them.
+///
+/// Columns:
+/// - `object_kind`: `container`, `document` or `blob`, or `group` or `organization`
+///   for a principal's policy.
+/// - `object_id`: Id of the object or principal.
+/// - `organization_id`: Organization that the file places it in.
+/// - `position`: Manifest epoch or policy version that the file names.
+/// - `hash`: Hex SHA-256 hash of the state that the file names for it.
+const RESTORED_CHECKPOINTS: TableDefinition = TableDefinition {
+    name: "restored_checkpoints",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "restored_checkpoints" (
+  "object_kind" TEXT NOT NULL,
+  "object_id" TEXT NOT NULL,
+  "organization_id" TEXT NOT NULL,
+  "position" INTEGER NOT NULL,
+  "hash" TEXT NOT NULL,
+  PRIMARY KEY ("object_kind", "object_id", "organization_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 /// Access-manifest bundles this device verified inside a writer projection,
 /// keyed by manifest hash. A later projection read cites them so the API can
 /// omit their bytes; the client refills each omission from this row and
@@ -112,5 +141,6 @@ const VERIFIED_ACCESS_MANIFEST_BUNDLES: TableDefinition = TableDefinition {
 pub(super) const TABLES: &[TableDefinition] = &[
     ACCESS_MANIFEST_CHECKPOINTS,
     DOCUMENT_PURGE_CHECKPOINTS,
+    RESTORED_CHECKPOINTS,
     VERIFIED_ACCESS_MANIFEST_BUNDLES,
 ];

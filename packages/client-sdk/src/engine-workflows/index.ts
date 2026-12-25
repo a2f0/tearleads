@@ -104,10 +104,7 @@ export {
   mapEngineProjectionContainerToNode,
 } from "./containers/engineContainerMappers";
 export { createEngineDocumentLinks } from "./containers/engineDocumentLinks";
-export {
-  ensureEngineSystemContainer,
-  reslotEngineLocalSystemContainer,
-} from "./containers/engineSystemContainerOps";
+export { ensureEngineSystemContainer } from "./containers/engineSystemContainerOps";
 export {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
@@ -167,12 +164,10 @@ export {
 export {
   buildEngineRestorePayload,
   createInitialEngineDocumentSnapshot,
-  type EngineAttachmentBlobProbeResult,
   localAttachmentStorageKey,
   mapEngineSessionToDocumentSnapshot,
   normalizeInitialFields,
-  prepareAttachmentUploadPayload,
-  probeEngineAttachmentBlobKey,
+  readAttachmentUpload,
 } from "./documents/engineDocumentStoreHelpers";
 export {
   createDocumentStoreLifecycle,

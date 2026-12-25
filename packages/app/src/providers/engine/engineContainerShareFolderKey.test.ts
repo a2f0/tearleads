@@ -41,8 +41,6 @@ async function refusedShare(error: string, errorCode?: string) {
     ],
     getReady: () => true,
     getRuntime: () => alice.runtime as unknown as ContainerContentsStoreRuntime,
-    getSummary: () => undefined,
-    listSummaries: () => [],
     logError: (message) => {
       logged.push(String(message));
     },

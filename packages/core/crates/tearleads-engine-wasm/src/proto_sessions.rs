@@ -1,19 +1,18 @@
 //! Stateful Protobuf handler implementation for `EngineDocumentSessionService`.
 
-use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_core::canonical::StringMap;
-use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRowAttribution};
+use tearleads_engine::crdt::document_shape::DocumentRowAttribution;
 use tearleads_engine::editing::{
     DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit, TextSpliceEncoding,
 };
 use tearleads_proto::engine::v1::{
     ApplyDocumentSessionEditRequest, ApplyDocumentSessionEditResponse, CloseDocumentSessionRequest,
-    CloseDocumentSessionResponse, DocumentAttachmentEditInput, DocumentHistoryVersionEntry,
-    DocumentSessionAction, DocumentSessionCommitMode as ProtoCommitMode,
-    DocumentSessionEdit as ProtoSessionEdit, EngineDocumentSessionServiceHandler,
-    InspectDocumentHistoryRequest, InspectDocumentHistoryResponse, OpenDocumentSessionRequest,
-    OpenDocumentSessionResponse, TextSpliceEncoding as ProtoSpliceEncoding,
-    apply_document_session_edit_request, document_session_edit,
+    CloseDocumentSessionResponse, DocumentHistoryVersionEntry, DocumentSessionAction,
+    DocumentSessionCommitMode as ProtoCommitMode, DocumentSessionEdit as ProtoSessionEdit,
+    EngineDocumentSessionServiceHandler, InspectDocumentHistoryRequest,
+    InspectDocumentHistoryResponse, OpenDocumentSessionRequest, OpenDocumentSessionResponse,
+    TextSpliceEncoding as ProtoSpliceEncoding, apply_document_session_edit_request,
+    document_session_edit,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -29,34 +28,17 @@ use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
 use crate::proto_documents_encode::{
-    RawAttachmentInput, decode_attachment_input_parts, decode_attribution_intervals,
-    decode_opt_stop_index, encode_blame_report_proto, encode_founding_update_proto,
-    encode_history_change_proto, encode_history_stop_proto, encode_history_view_proto,
-    encode_session_snapshot_proto, extract_blob_override,
+    decode_attribution_intervals, decode_opt_stop_index, encode_blame_report_proto,
+    encode_founding_update_proto, encode_history_change_proto, encode_history_stop_proto,
+    encode_history_view_proto, encode_session_snapshot_proto, extract_blob_override,
 };
 use crate::slice_dirty::dirty_slices_for_document_write;
 
-const MAX_EDIT_BATCH_DEPTH: usize = 32;
+#[path = "proto_session_files.rs"]
+mod files;
+use files::EditFiles;
 
-fn decode_attachment_edit_input(
-    local_id: &str,
-    att: &DocumentAttachmentEditInput,
-    now_iso: &str,
-) -> Result<(DocumentAttachment, Option<AttachmentBlobProjectionRecord>), EngineProtoError> {
-    decode_attachment_input_parts(
-        local_id,
-        &RawAttachmentInput {
-            slot_id: &att.slot_id,
-            storage_key: att.storage_key.as_deref(),
-            blob_id: att.blob_id.as_deref(),
-            name: &att.name,
-            mime_type: att.mime_type.as_deref(),
-            byte_length: att.byte_length,
-            content_sha256: &att.content_sha256,
-        },
-        now_iso,
-    )
-}
+const MAX_EDIT_BATCH_DEPTH: usize = 32;
 
 fn decode_u64_usize(value: u64, field: &str) -> Result<usize, EngineProtoError> {
     usize::try_from(value)
@@ -110,19 +92,15 @@ fn decode_upsert_row_edit(
     })
 }
 
-fn decode_add_attachments_edit(
+fn decode_add_attachments_edit<'r>(
     local_id: &str,
-    e: &tearleads_proto::engine::v1::AddAttachmentsSessionEdit,
+    e: &'r tearleads_proto::engine::v1::AddAttachmentsSessionEdit,
     now_iso: &str,
-    projections: &mut Vec<AttachmentBlobProjectionRecord>,
+    files: &mut EditFiles<'r>,
 ) -> Result<DocumentSessionEdit, EngineProtoError> {
     let mut attachments = Vec::with_capacity(e.attachments.len());
     for item in &e.attachments {
-        let (att, proj) = decode_attachment_edit_input(local_id, item, now_iso)?;
-        if let Some(record) = proj {
-            projections.push(record);
-        }
-        attachments.push(att);
+        attachments.push(files.take(local_id, item, now_iso)?);
     }
     Ok(DocumentSessionEdit::AddAttachments {
         attachments,
@@ -130,12 +108,12 @@ fn decode_add_attachments_edit(
     })
 }
 
-fn decode_session_edit_inner(
+fn decode_session_edit_inner<'r>(
     local_id: &str,
-    proto: &ProtoSessionEdit,
+    proto: &'r ProtoSessionEdit,
     default_user_id: &str,
     now_iso: &str,
-    projections: &mut Vec<AttachmentBlobProjectionRecord>,
+    files: &mut EditFiles<'r>,
     depth: usize,
 ) -> Result<DocumentSessionEdit, EngineProtoError> {
     if depth > MAX_EDIT_BATCH_DEPTH {
@@ -179,18 +157,14 @@ fn decode_session_edit_inner(
             row_id: require_non_empty(&e.row_id, "rowId")?.to_owned(),
         }),
         document_session_edit::Edit::AddAttachments(e) => {
-            decode_add_attachments_edit(local_id, e, now_iso, projections)
+            decode_add_attachments_edit(local_id, e, now_iso, files)
         }
         document_session_edit::Edit::ReplaceAttachment(e) => {
             let raw = e.attachment.as_ref().ok_or_else(|| {
                 EngineProtoError::invalid_argument("replaceAttachment requires 'attachment' object")
             })?;
-            let (attachment, proj) = decode_attachment_edit_input(local_id, raw, now_iso)?;
-            if let Some(record) = proj {
-                projections.push(record);
-            }
             Ok(DocumentSessionEdit::ReplaceAttachment {
-                attachment,
+                attachment: files.take(local_id, raw, now_iso)?,
                 settle_deferred_initial_update: e.settle_deferred_initial_update,
             })
         }
@@ -207,7 +181,7 @@ fn decode_session_edit_inner(
                     item,
                     default_user_id,
                     now_iso,
-                    projections,
+                    files,
                     depth + 1,
                 )?);
             }
@@ -329,24 +303,32 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
                 let raw_edit = op.edit.as_ref().ok_or_else(|| {
                     EngineProtoError::invalid_argument("missing required 'edit' object")
                 })?;
-                let mut projections = Vec::new();
+                let mut files = EditFiles::default();
                 let edit = decode_session_edit_inner(
                     local_id,
                     raw_edit,
                     default_user_id,
                     &now_iso,
-                    &mut projections,
+                    &mut files,
                     0,
                 )?;
+                let encryption = extract_blob_override(request.encryption.as_ref());
+                if !files.rows.is_empty() {
+                    let encryption = self
+                        .state
+                        .resolve_blob_encryption_raw(encryption)
+                        .map_err(EngineProtoError::from_cmd_err)?;
+                    files.store(self.host, &encryption)?;
+                }
                 apply_session_edit_core(
                     self.host,
                     self.state,
                     &ApplySessionEditCoreInput {
                         local_id,
                         edit: &edit,
-                        attachment_projections: &projections,
+                        attachment_projections: &files.rows,
                         commit_mode,
-                        encryption: extract_blob_override(request.encryption.as_ref()),
+                        encryption,
                         base_version,
                         now_iso: &now_iso,
                     },

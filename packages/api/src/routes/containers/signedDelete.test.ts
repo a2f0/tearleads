@@ -4,25 +4,41 @@ import {
   accessEvents,
   containerSyncTombstones,
   containers,
+  documents,
 } from "@tearleads/api-shared/schema";
 import type { TestUser } from "@tearleads/test-utils";
 import type { ContainerDeleteRequest } from "@tearleads/validators/request";
 import { isContainerDeleteResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
+import invariant from "invariant";
+import {
+  buildCreateRequest,
+  withMetadataDocumentForCreate,
+} from "../../../test/helpers/containerCreateRequests";
 import {
   buildContainerDeleteRequest,
   postContainerDelete,
 } from "../../../test/helpers/containerDelete";
 import {
   grantUserAccess,
+  postJson,
   storedContainerFixture,
+  TEST_CONTACTS_SYSTEM_SLOT,
 } from "../../../test/helpers/containerMutationRoutes";
 import {
   buildReciteRequest,
   createReciteScenario,
   postRecite,
 } from "../../../test/helpers/containerRecite";
+import { seedCurrentDocumentLink } from "../../../test/helpers/currentDocumentLinks";
+import { shareWithNewGroup } from "../../../test/helpers/groupPolicyContainerCommits";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
+import {
+  accessManifestFromContainerResponse,
+  asVerifiedContainerManifest,
+} from "../../../test/helpers/keyingWriterProjectionKit";
+import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
+import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import { getStoredAccessEventByObjectType } from "../../access/read/accessManifestStore";
 import { routeApp } from "../../routeApp";
@@ -268,4 +284,150 @@ test("a folder that holds another is not deleted, and its event is not kept", as
     user: owner,
   });
   expect(body).toEqual({ error: "Container has child containers" });
+});
+
+test("an admin through a group can sign and delete the folder", async () => {
+  const { child, owner, root } = await createReciteScenario();
+  const groupAdmin = await registeredUser();
+  const { organizationId } = asVerifiedContainerManifest(root.bundle).state;
+  await addOrganizationMember({
+    actor: owner,
+    member: groupAdmin,
+    organizationId,
+  });
+  const { shared } = await shareWithNewGroup({
+    accessLevel: "admin",
+    ancestors: [root.bundle],
+    head: child,
+    members: [{ userId: groupAdmin.userId }],
+    parentKekState: root.kekState,
+    signer: owner,
+  });
+  const request = await buildContainerDeleteRequest({
+    path: [root.bundle, shared.accessManifest],
+    signer: groupAdmin,
+  });
+  const response = await postContainerDelete(
+    child.containerId,
+    groupAdmin,
+    request,
+  );
+  expect(response.status, await response.clone().text()).toBe(200);
+  expect(await isLive(child.containerId)).toBe(false);
+  expect(await storedDeletions(child.containerId)).toHaveLength(1);
+});
+
+async function refuseSignedDelete(input: {
+  readonly altered?: Parameters<
+    typeof buildContainerDeleteRequest
+  >[0]["altered"];
+  readonly containerId: string;
+  readonly path: Parameters<typeof buildContainerDeleteRequest>[0]["path"];
+  readonly status: number;
+  readonly user: TestUser;
+}) {
+  const { altered, containerId, path, status, user } = input;
+  return expectRefused({
+    containerId,
+    request: await buildContainerDeleteRequest({
+      ...(altered ? { altered } : {}),
+      path,
+      signer: user,
+    }),
+    status,
+    user,
+  });
+}
+
+test("a folder with a signed system slot or a linked note keeps no event", async () => {
+  const { child, owner, root } = await createReciteScenario();
+  const slotContainerId = crypto.randomUUID();
+  const created = await postJson({
+    path: "/containers/with-metadata-document",
+    request: {
+      ...(await withMetadataDocumentForCreate({
+        container: await buildCreateRequest({
+          containerId: slotContainerId,
+          parent: root.bundle,
+          parentKekState: root.kekState,
+          signer: owner,
+          systemSlot: TEST_CONTACTS_SYSTEM_SLOT,
+        }),
+        parent: root.bundle,
+        signer: owner,
+      })),
+      systemSlot: TEST_CONTACTS_SYSTEM_SLOT,
+    },
+    token: owner.token,
+  });
+  expect(created.status, await created.clone().text()).toBe(200);
+  const { container: createdSlot } = (await created.json()) as {
+    readonly container: Parameters<
+      typeof accessManifestFromContainerResponse
+    >[0];
+  };
+  const slotManifest = await accessManifestFromContainerResponse(createdSlot);
+  expect(
+    await refuseSignedDelete({
+      containerId: slotContainerId,
+      path: [root.bundle, slotManifest],
+      status: 400,
+      user: owner,
+    }),
+  ).toEqual({ error: "a container with a system slot cannot be deleted" });
+
+  const noteId = crypto.randomUUID();
+  await db.insert(documents).values({
+    createdByFingerprint: owner.fingerprint,
+    id: noteId,
+  });
+  await seedCurrentDocumentLink({
+    containerId: child.containerId,
+    documentId: noteId,
+  });
+  expect(
+    await refuseSignedDelete({
+      containerId: child.containerId,
+      path: [root.bundle, child.accessManifest],
+      status: 409,
+      user: owner,
+    }),
+  ).toEqual({ error: "Container has linked documents" });
+});
+
+test("billing refusal and duplicate event IDs keep container and events intact", async () => {
+  const { child, owner, root } = await createReciteScenario();
+  const { organizationId } = asVerifiedContainerManifest(root.bundle).state;
+  const second = await createChildContainer({ parent: root, signer: owner });
+  // Reuse an eventId already stored on the root's creation event.
+  const [existingEvent] = await db
+    .select({ eventId: accessEvents.eventId })
+    .from(accessEvents)
+    .where(eq(accessEvents.objectId, root.kekState.containerId))
+    .limit(1);
+  invariant(existingEvent, "expected existing root creation event");
+
+  const altered = { eventId: existingEvent.eventId };
+  // A duplicate eventId on a live empty folder fails with 409 and rolls back.
+  expect(
+    await refuseSignedDelete({
+      altered,
+      containerId: second.containerId,
+      path: [root.bundle, second.accessManifest],
+      status: 409,
+      user: owner,
+    }),
+  ).toMatchObject({ error: "Container state changed concurrently" });
+
+  // Billing refusal (402) takes precedence over a reused eventId.
+  await setTestOrganizationBillingLocal(organizationId);
+  expect(
+    await refuseSignedDelete({
+      altered,
+      containerId: child.containerId,
+      path: [root.bundle, child.accessManifest],
+      status: 402,
+      user: owner,
+    }),
+  ).toMatchObject({ reason: "billing_inactive" });
 });

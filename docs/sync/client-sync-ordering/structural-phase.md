@@ -9,7 +9,9 @@ topology and container metadata state. A pass runs in this order:
 
 1. Run verified local root and system-slot reconciliation (folding pre-auth
    roots and local system-folder copies — including copies already sitting
-   directly under a kept account root — into verified server twins).
+   directly under a kept account root — into verified server twins). Work that
+   was written in the local folder follows without a question if only the user
+   can read the twin. Otherwise it waits until the user agrees with the place.
 2. Sync pending local container create intents (including verified adoption of
    hydrated or `409 container_manifest_already_exists` creates).
 3. Sync pending local container move intents.

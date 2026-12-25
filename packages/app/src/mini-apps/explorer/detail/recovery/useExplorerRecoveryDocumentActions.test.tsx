@@ -2,10 +2,8 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentLinks,
   type ContainerDocumentQueries,
-  type ContainerNode,
   createDomainScope,
   type DocumentSummary,
-  syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import * as AppNavigationProvider from "../../../../navigation/AppNavigationProvider";
@@ -43,7 +41,6 @@ function setupActions(
     discardOrphanedDocument?: ContainerDocumentLinks["discardOrphanedDocument"];
     cancelDocumentMove?: ContainerDocumentLinks["cancelDocumentMove"];
     loadDocumentSummary?: ContainerDocumentQueries["loadDocumentSummary"];
-    nodes?: ReadonlyArray<ContainerNode>;
     retryPendingWriteItem?: ContainerDocumentQueries["retryPendingWriteItem"];
     selectedDocumentId?: string | null;
   } = {},
@@ -108,7 +105,6 @@ function setupActions(
       expandNode,
       logError,
       mergeDocumentSummary,
-      nodes: overrides.nodes ?? [],
       onDocumentLinksChanged,
       reportBackgroundError,
       selectedDocumentId: overrides.selectedDocumentId ?? null,
@@ -137,7 +133,7 @@ function setupActions(
   };
 }
 
-test("copyDocument salvages orphaned docs cross-org but restricts placed docs to same-org when writable folders exist", async () => {
+test("copyDocument shows the copy in the folder it was saved to", async () => {
   const orphanCtx = setupActions({
     loadDocumentSummary: async () =>
       makeSummary({ containerId: null, id: "detached-doc" }),
@@ -148,7 +144,6 @@ test("copyDocument salvages orphaned docs cross-org but restricts placed docs to
 
   expect(copied?.summary.id).toBe("copied-doc");
   expect(orphanCtx.copyDocumentToContainer).toHaveBeenCalledWith({
-    allowCrossOrganizationCopy: true,
     sourceLocalId: "detached-doc",
     targetContainerId: "target-folder",
   });
@@ -162,28 +157,6 @@ test("copyDocument salvages orphaned docs cross-org but restricts placed docs to
     "copied-doc",
     "target-folder",
   );
-
-  const placedCtx = setupActions({
-    loadDocumentSummary: async () =>
-      makeSummary({ containerId: "folder-1", id: "placed-doc" }),
-    nodes: [
-      {
-        effectiveAccessLevel: "admin",
-        id: "folder-1",
-        kind: "container",
-        name: "Team Folder",
-        organizationId: "org-team",
-        parentId: null,
-        syncState: syncedContainerDocumentObjectSyncState,
-      },
-    ],
-  });
-  await act(() => placedCtx.actions().copyDocument("placed-doc", "folder-1"));
-  expect(placedCtx.copyDocumentToContainer).toHaveBeenCalledWith({
-    allowCrossOrganizationCopy: false,
-    sourceLocalId: "placed-doc",
-    targetContainerId: "folder-1",
-  });
 });
 
 test("discardLocalDocument routes local-only and orphaned documents to the matching SDK method and navigates off deleted selection", async () => {
