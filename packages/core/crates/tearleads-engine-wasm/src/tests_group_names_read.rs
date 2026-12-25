@@ -296,19 +296,24 @@ fn a_group_keeps_its_name_until_the_one_in_its_new_state_is_read() {
 
 #[test]
 fn a_name_that_was_missed_is_asked_for_again_after_a_while() {
-    for (status, returns) in [(503, true), (404, false)] {
+    for (status, code, returns) in [
+        (503, "unavailable", true),
+        (403, "organization_two_factor_required", true),
+        (403, "forbidden", false),
+        (404, "group_not_found", false),
+    ] {
         let mut names = Names::of(USER_ID);
-        let refusal = json!({ "error": "no", "code": "group_not_found" });
+        let refusal = json!({ "error": "no", "code": code });
         names.refusal = Some((status, refusal));
         names.want();
         assert_ne!(names.step(), NOTHING);
-        assert_eq!(names.shown(), unread(), "{status}");
+        assert_eq!(names.shown(), unread(), "{code}");
         names.refusal = None;
         names.want();
-        assert_eq!(names.step(), NOTHING, "{status}: not at once");
+        assert_eq!(names.step(), NOTHING, "{code}: not at once");
 
         names.device.host.advance_ms(3_600_000);
-        assert_eq!(names.step() != NOTHING, returns, "{status}: later");
+        assert_eq!(names.step() != NOTHING, returns, "{code}: later");
         // Whoever holds the key may have changed what the server gives out.
         let mut join = add_bob();
         join["groupId"] = json!(MEMBER_GRP);
@@ -316,7 +321,7 @@ fn a_name_that_was_missed_is_asked_for_again_after_a_while() {
         names.list_groups();
         names.want();
         let _ = names.step();
-        assert_eq!(names.shown(), family(), "{status}");
+        assert_eq!(names.shown(), family(), "{code}");
     }
 }
 

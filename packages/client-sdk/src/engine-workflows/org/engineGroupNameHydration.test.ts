@@ -32,7 +32,7 @@ const directory = {
 } as unknown as OrganizationDirectoryAndGroups;
 
 /** A page whose session is not there yet, so that no name can be read. */
-function pageWithoutSession() {
+function pageWithoutSession(shown = directory) {
   const client = {} as EngineClient;
   const waits: number[] = [];
   let attempts = 0;
@@ -46,16 +46,15 @@ function pageWithoutSession() {
     },
     session: { organizationId: null, userId: null },
   } as unknown as Tearleads;
-  const load = async () => {
-    const hydrated = await hydrateEngineCustomGroupNames({
+  const hydrate = () =>
+    hydrateEngineCustomGroupNames({
       client,
-      directory,
+      directory: shown,
       onMissed: (delayMs) => waits.push(delayMs),
       tearleads,
     });
-    return hydrated.groups[0]?.name;
-  };
-  return { attempts: () => attempts, client, load, waits };
+  const load = async () => (await hydrate()).groups[0]?.name;
+  return { attempts: () => attempts, client, hydrate, load, waits };
 }
 
 test("a name that could not be read says when to ask again", async () => {
@@ -83,6 +82,18 @@ test("a name that is known asks for nothing more", async () => {
   expect(await page.load()).toBe("Family");
   expect(page.waits).toHaveLength(1);
   expect(page.attempts()).toBe(1);
+});
+
+test("a name that the engine calls unreadable is not read again", async () => {
+  const groups = directory.groups.map((group) => ({
+    ...group,
+    nameUnreadable: true,
+  }));
+  const page = pageWithoutSession({ ...directory, groups });
+  const hydrated = await page.hydrate();
+  expect(hydrated.groups).toEqual(groups);
+  expect(page.waits).toEqual([]);
+  expect(page.attempts()).toBe(0);
 });
 
 test("a name that the engine cannot open is marked as unreadable", async () => {
