@@ -164,7 +164,7 @@ pub(super) fn verify_device_chain_pages(
     prep: PreparedDeviceChainSync,
     pages: FetchedDeviceChainPages,
 ) -> Result<SyncedUserDeviceChain, SyncError> {
-    refuse_withheld_chain(&prep, &pages)?;
+    refuse_withheld_chain(api_origin, params.user_id, &prep, &pages)?;
     let advance = verify_chain_links(&params, &pages.links)?;
 
     let final_chain = apply_advance_to_chain(
