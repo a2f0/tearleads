@@ -3,7 +3,7 @@
 
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::attachments::{
-    list_attachment_blob_projections, upsert_attachment_blob_projection,
+    delete_pending_attachment, list_attachment_blob_projections, upsert_attachment_blob_projection,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
@@ -23,6 +23,7 @@ use crate::tests_proto_sessions::{edit_document, open_doc_session};
 
 const PLAN: &[u8] = b"the plan";
 const PHOTO: &[u8] = b"the photo";
+const FETCHED: &str = "blob-server-blob";
 
 fn sha(bytes: &[u8]) -> String {
     hex_lower(&PureRustBulkCrypto.sha256(bytes))
@@ -53,18 +54,35 @@ fn device() -> ProtoHarness {
     let _ = create_child(&mut h, "root", "org-sess", "folder", "Folder", true).unwrap();
     install_key(&mut h);
     let _ = open_doc_session(&mut h, "note", "folder", "note", "seed", "text").unwrap();
-    let plan = DocumentAttachmentEditInput {
-        slot_id: "slot".to_owned(),
+    let _ = edit_document(&mut h, "note", attach("slot", PLAN)).unwrap();
+    h
+}
+
+fn attach(slot_id: &str, bytes: &[u8]) -> Edit {
+    let file = DocumentAttachmentEditInput {
+        slot_id: slot_id.to_owned(),
         name: "plan.txt".to_owned(),
         mime_type: None,
-        data: PLAN.to_vec(),
+        data: bytes.to_vec(),
     };
-    let attach = AddAttachmentsSessionEdit {
-        attachments: vec![plan],
+    Edit::AddAttachments(AddAttachmentsSessionEdit {
+        attachments: vec![file],
         settle_deferred_initial_update: true,
-    };
-    let _ = edit_document(&mut h, "note", Edit::AddAttachments(attach)).unwrap();
-    h
+    })
+}
+
+/// What the last sync has fetched into the slot of the note, under a name of its own.
+fn fetched(h: &ProtoHarness, bytes: &[u8]) {
+    let mut storage = HostStoragePort::new(&h.host);
+    let mut rows = list_attachment_blob_projections(&mut storage, "note").unwrap();
+    let mut row = rows.pop().unwrap();
+    row.blob_id = Some("server-blob".to_owned());
+    row.storage_key = FETCHED.to_owned();
+    row.content_sha256 = sha(bytes);
+    upsert_attachment_blob_projection(&mut storage, &row).unwrap();
+    let mut blobs = h.host.blobs.borrow_mut();
+    let encrypted = blobs.get(&local(PLAN)).cloned().unwrap();
+    let _ = blobs.insert(FETCHED.to_owned(), encrypted);
 }
 
 fn asked(local_id: &str, slot_id: &str, bytes: &[u8]) -> CheckDocumentFilesRequest {
@@ -156,17 +174,33 @@ fn a_removed_slot_has_no_record() {
 #[test]
 fn the_file_that_waits_for_its_upload_counts() {
     let mut h = device();
-    let mut storage = HostStoragePort::new(&h.host);
-    let mut row = list_attachment_blob_projections(&mut storage, "note")
-        .unwrap()
-        .pop()
-        .unwrap();
-    row.blob_id = Some("server-blob".to_owned());
-    row.storage_key = "blob-server-blob".to_owned();
-    row.content_sha256 = sha(PHOTO);
-    upsert_attachment_blob_projection(&mut storage, &row).unwrap();
+    fetched(&h, PHOTO);
     lose(&h, &local(PLAN));
     assert_eq!(check(&mut h, "slot", PLAN), (DocumentFileState::Lost, None));
+}
+
+#[test]
+fn a_fetched_file_is_held_under_its_own_key() {
+    let mut h = device();
+    fetched(&h, PLAN);
+    let mut storage = HostStoragePort::new(&h.host);
+    assert!(delete_pending_attachment(&mut storage, "note", "slot").unwrap());
+    lose(&h, &local(PLAN));
+    let held = (DocumentFileState::Held, Some(FETCHED.to_owned()));
+    assert_eq!(check(&mut h, "slot", PLAN), held);
+}
+
+/// Otherwise the note would name a file that nobody has.
+#[test]
+fn a_file_that_cannot_be_stored_is_not_attached() {
+    let mut h = device();
+    h.host.fill_disk();
+    let refused = edit_document(&mut h, "note", attach("other", PHOTO));
+    assert!(refused.is_err(), "{refused:?}");
+    let mut storage = HostStoragePort::new(&h.host);
+    let rows = list_attachment_blob_projections(&mut storage, "note").unwrap();
+    let slots: Vec<_> = rows.iter().map(|row| row.slot_id.as_str()).collect();
+    assert_eq!(slots, ["slot"]);
 }
 
 #[test]
