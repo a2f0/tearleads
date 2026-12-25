@@ -53,19 +53,20 @@ pub struct GroupNamesReport {
     pub stored: usize,
     /// The names that it did not read, and why.
     pub missed: Vec<(UnreadGroupName, NameMiss)>,
-    /// A refusal of what the server sent, and the group it is about: the first one, or one
-    /// that no other pass comes across.
-    pub refusal: Option<(String, SyncError)>,
+    /// The refusals to record, and the group that each is about.
+    pub refusals: Vec<(String, SyncError)>,
     /// Whether it may have stored policies, and moved their checkpoints with that.
     pub kept_policies: bool,
 }
 
 impl GroupNamesReport {
+    /// Keeps why a name was not read, if that is to be recorded. No later pass comes across
+    /// what sets a name aside for good. Anything else comes again, and may well have the same
+    /// cause for every group, so one is enough.
     fn keep_refusal(&mut self, group_id: &str, err: SyncError, miss: NameMiss) {
-        // Nobody asks for that name again, so this is the only time to record why.
-        let is_final = matches!(miss, NameMiss::Refused);
-        if keying_incident_code(&err).is_some() && (is_final || self.refusal.is_none()) {
-            self.refusal = Some((group_id.to_owned(), err));
+        let is_final = miss == NameMiss::Refused;
+        if keying_incident_code(&err).is_some() && (is_final || self.refusals.is_empty()) {
+            self.refusals.push((group_id.to_owned(), err));
         }
     }
 }
@@ -270,7 +271,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_refusal_that_nobody_comes_across_again_is_kept() {
+    fn every_refusal_that_no_later_pass_comes_across_is_kept() {
         let outdated = || {
             let code = KeyingVerificationCode::Rollback;
             SyncError::Keying(KeyingRefusal::verification(code, "older"))
@@ -282,17 +283,17 @@ mod tests {
             })
         };
         let mut report = GroupNamesReport::default();
-        let mut keep = |id: &str, err, miss| {
-            report.keep_refusal(id, err, miss);
-            report.refusal.as_ref().map(|(id, _)| id.clone())
-        };
         let hidden = SyncError::protocol("no signature is wrong");
-        assert_eq!(keep("hidden", hidden, NameMiss::Refused), None);
-        let first = Some("first".to_owned());
-        assert_eq!(keep("first", outdated(), NameMiss::Missed), first);
-        assert_eq!(keep("second", outdated(), NameMiss::Missed), first);
-        let is_final = Some("false".to_owned());
-        assert_eq!(keep("false", is_false(), NameMiss::Refused), is_final);
-        assert_eq!(keep("last", outdated(), NameMiss::Missed), is_final);
+        for (id, err, miss) in [
+            ("hidden", hidden, NameMiss::Refused),
+            ("outdated", outdated(), NameMiss::Missed),
+            ("outdated too", outdated(), NameMiss::Missed),
+            ("false", is_false(), NameMiss::Refused),
+            ("false too", is_false(), NameMiss::Refused),
+        ] {
+            report.keep_refusal(id, err, miss);
+        }
+        let kept: Vec<_> = report.refusals.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(kept, ["outdated", "false", "false too"]);
     }
 }

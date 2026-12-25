@@ -352,7 +352,7 @@ impl WasmSyncRuntime {
         )?;
         Ok(CheckReport {
             settled: report.stored,
-            refusal: report.refusal,
+            refusals: report.refusals,
             names: Some(NamesPass {
                 unread,
                 asked,

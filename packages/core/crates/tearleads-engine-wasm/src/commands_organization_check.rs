@@ -79,8 +79,8 @@ impl OrganizationChecks {
 pub(crate) struct CheckReport {
     /// How many results it stored.
     pub(crate) settled: usize,
-    /// A refusal of what the server sent, and the principal it is about.
-    pub(crate) refusal: Option<(String, SyncError)>,
+    /// The refusals of what the server sent, and the principal that each is about.
+    pub(crate) refusals: Vec<(String, SyncError)>,
     /// The pass over the group names, if that was the check.
     pub(crate) names: Option<NamesPass>,
 }
@@ -246,7 +246,7 @@ impl WasmSyncRuntime {
                     }
                 })
                 .unwrap_or_else(|err| CheckReport {
-                    refusal: Some((run.organization_id.clone(), err)),
+                    refusals: vec![(run.organization_id.clone(), err)],
                     ..CheckReport::default()
                 });
             let (answers, wanted) = http.into_answers();
@@ -267,16 +267,17 @@ impl WasmSyncRuntime {
                 run.unfinished = Some(report);
                 return wanted;
             }
-            if let Some((object_id, err)) = &report.refusal {
-                if is_rollback_refusal(err)
-                    && is_overtaken
-                    && run.restarts < MAX_VERIFIED_READ_RESTARTS
-                {
-                    run.restarts += 1;
-                    run.answers.clear();
-                    run.asked_at_epoch = self.trust_epoch();
-                    continue;
-                }
+            let mut refusals = report.refusals.iter();
+            if is_overtaken
+                && run.restarts < MAX_VERIFIED_READ_RESTARTS
+                && refusals.any(|(_, err)| is_rollback_refusal(err))
+            {
+                run.restarts += 1;
+                run.answers.clear();
+                run.asked_at_epoch = self.trust_epoch();
+                continue;
+            }
+            for (object_id, err) in &report.refusals {
                 self.record_check_refusal(&mut storage, run, object_id, err, effects);
             }
             self.finish_names(run, report.names.as_ref(), host.now_ms());
@@ -299,10 +300,10 @@ impl WasmSyncRuntime {
         };
         // No later pass comes across the reason, unless it is one to ask again.
         let storage = &mut HostStoragePort::new(host);
-        if let Some((group_id, err)) = &report.refusal
-            && found.has_refused(group_id)
-        {
-            self.record_check_refusal(storage, run, group_id, err, effects);
+        for (group_id, err) in &report.refusals {
+            if found.has_refused(group_id) {
+                self.record_check_refusal(storage, run, group_id, err, effects);
+            }
         }
         let names = &mut self.checks.group_names;
         names.note_refused(&run.organization_id, pass, &found, host.now_ms())

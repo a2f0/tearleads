@@ -114,10 +114,12 @@ impl WasmSyncRuntime {
             &run.organization_id,
             &run.now_iso,
         )?;
-        let refusal = report.refusal;
+        let refusals = report.refusal.into_iter();
         Ok(CheckReport {
             settled: report.settled,
-            refusal: refusal.map(|err| (run.organization_id.clone(), err)),
+            refusals: refusals
+                .map(|err| (run.organization_id.clone(), err))
+                .collect(),
             ..CheckReport::default()
         })
     }
