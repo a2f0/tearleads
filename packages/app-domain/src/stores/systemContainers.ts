@@ -206,8 +206,7 @@ export const PROVISIONED_SYSTEM_CONTAINER_SPECS: ReadonlyArray<ProvisionedSystem
 
 // Explorer reveals these SDK-managed folders through the built-in containers flag.
 export type BuiltInSystemContainerKind =
-  | "organizationMetadata"
-  | "organizationRosterProfiles";
+  "organizationMetadata" | "organizationRosterProfiles";
 
 // Built-in containers are app-owned endpoints: the org workflows write roster
 // profiles and organization metadata into them, and nothing else belongs there.

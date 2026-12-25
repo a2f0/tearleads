@@ -127,8 +127,7 @@ export interface VerifiedPrincipalPolicySnapshot {
 }
 
 export type AnyVerifiedPrincipalPolicy =
-  | VerifiedPrincipalPolicy
-  | VerifiedPrincipalPolicySnapshot;
+  VerifiedPrincipalPolicy | VerifiedPrincipalPolicySnapshot;
 
 /** Current artifacts whose authorization history is delivered separately. */
 export type PrincipalPolicyCurrent = Omit<

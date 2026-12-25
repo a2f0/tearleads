@@ -92,9 +92,7 @@ export interface DocumentAttachmentUpload {
 // `unavailable`: a check found the held file missing or damaged; the slot
 // reports no storage key until a verified download replaces the copy.
 export type DocumentAttachmentStatus =
-  | "syncing"
-  | "intent-mismatch"
-  | "unavailable";
+  "syncing" | "intent-mismatch" | "unavailable";
 
 // Add a row to the document's repeated-row list, returning the new row id, or
 // null when the store could not initialize, was not writable, or refused the

@@ -19,10 +19,7 @@ import type { ContentionOptions } from "./options";
  * this process accepts, so each is verified in full.
  */
 export type ContentionPass =
-  | "idle"
-  | "unmarked"
-  | "declaration"
-  | "revalidation";
+  "idle" | "unmarked" | "declaration" | "revalidation";
 
 export interface ContentionMeasurement {
   readonly pass: ContentionPass;

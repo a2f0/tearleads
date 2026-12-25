@@ -1,4 +1,4 @@
-/** Low-level WebAssembly binary section & LEB128 readers. */
+/** Low-level WebAssembly binary section & LEB128 readers, and what writes them. */
 
 export const WASM_MAGIC = [
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
@@ -247,4 +247,47 @@ export function parseFunctionNameSubsection(
     reader.skip(subSize);
   }
   return names;
+}
+
+/** Returns where the subsections of a `name` section start, or `null`. */
+export function nameSubsectionsStart(
+  bytes: Uint8Array,
+  section: WasmSection,
+): number | null {
+  if (section.id !== 0) return null;
+  const reader = new BinaryReader(bytes, section.payloadStart, section.end);
+  return reader.readString() === "name" ? reader.position : null;
+}
+
+/** The names of the functions by index, imported ones included. */
+export function readFunctionNames(
+  bytes: Uint8Array,
+  sections: readonly WasmSection[],
+): Map<number, string> {
+  for (const section of sections) {
+    const start = nameSubsectionsStart(bytes, section);
+    if (start !== null) {
+      return parseFunctionNameSubsection(bytes, start, section.end);
+    }
+  }
+  return new Map();
+}
+
+export function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
+  const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}
+
+/** Puts the length of `payload` in front of it. */
+export function withLength(payload: Uint8Array): Uint8Array {
+  return concatBytes([
+    new Uint8Array(encodeVarUint32(payload.byteLength)),
+    payload,
+  ]);
 }

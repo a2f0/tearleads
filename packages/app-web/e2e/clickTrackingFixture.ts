@@ -41,12 +41,7 @@ export const clickTrackingHosts = [
 ] as const;
 
 export type PrivacySignal =
-  | "none"
-  | "gpc"
-  | "dnt"
-  | "extension"
-  | "local"
-  | "automation";
+  "none" | "gpc" | "dnt" | "extension" | "local" | "automation";
 
 export async function buildClickTrackingFixture(output: string): Promise<void> {
   for (const [name, entry] of [

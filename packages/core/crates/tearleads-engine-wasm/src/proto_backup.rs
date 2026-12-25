@@ -176,11 +176,12 @@ macro_rules! into_restore_resp {
     }};
 }
 
-fn finalize_restore(
+fn finalize_restore<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     restored: RestoreLocalBackupResult,
 ) -> FinalizedRestore {
-    state.note_restore();
+    state.note_restore(host);
     state.bump_slices(&SliceId::ALL);
     FinalizedRestore {
         table_count: restored.manifest.summary.table_count,
@@ -250,7 +251,7 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
         .map_err(EngineProtoError::from_cmd_err)?;
         Ok(into_restore_resp!(
             RestoreBackupResponse,
-            finalize_restore(self.state, restored)
+            finalize_restore(self.host, self.state, restored)
         ))
     }
 
@@ -330,7 +331,7 @@ impl<H: EngineHostCallbacks> EngineBackupServiceHandler for EngineDispatchCtx<'_
             .map_err(EngineProtoError::from_cmd_err)?;
         Ok(into_restore_resp!(
             FinishBackupRestoreResponse,
-            finalize_restore(self.state, restored)
+            finalize_restore(self.host, self.state, restored)
         ))
     }
 

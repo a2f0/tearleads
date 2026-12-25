@@ -267,8 +267,7 @@ export type CoLocatedRustEnginePushEvent =
     };
 
 export type CoLocatedRustEngineWorkerMessage =
-  | CoLocatedRustEngineResponse
-  | CoLocatedRustEnginePushEvent;
+  CoLocatedRustEngineResponse | CoLocatedRustEnginePushEvent;
 
 export function isCoLocatedRustEnginePushEvent(
   data: unknown,

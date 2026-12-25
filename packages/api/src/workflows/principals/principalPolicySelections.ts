@@ -7,6 +7,7 @@ import {
 } from "@tearleads/crypto";
 import { canonicalJsonEquals } from "../../utils/canonicalJson";
 import { getVerifiedPrincipalHistory } from "./getVerifiedPrincipalHistory";
+import { prefetchPrincipalHistories } from "./principalHistoryPrefetch";
 import {
   principalHistoryError,
   principalHistoryHead,
@@ -29,14 +30,18 @@ export async function loadPrincipalPolicySelections(
     grouped.set(head.version, head);
     principals.set(key, grouped);
   }
-  const policies: VerifiedPrincipalPolicySelection[] = [];
-  for (const heads of principals.values()) {
+  const selections = [...principals.values()].map((heads) => {
     const grouped = [...heads.values()];
     // Pin to the highest cited state, even if this principal has been deleted.
     // Every other citation must prove inclusion in that same verified prefix.
     const head = grouped.reduce((latest, reference) =>
       reference.version > latest.version ? reference : latest,
     );
+    return { head, grouped };
+  });
+  const reads = await prefetchPrincipalHistories(executor, selections);
+  const policies: VerifiedPrincipalPolicySelection[] = [];
+  for (const { head, grouped } of selections) {
     for (
       let offset = 0;
       offset < grouped.length;
@@ -46,6 +51,8 @@ export async function loadPrincipalPolicySelections(
         executor,
         head,
         grouped.slice(offset, offset + PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT),
+        "policy",
+        reads,
       );
       const selected = await selectPrincipalPolicyAuthorization(history);
       if (!selected.ok)

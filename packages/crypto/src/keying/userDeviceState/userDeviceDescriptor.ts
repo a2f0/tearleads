@@ -118,9 +118,7 @@ function serializeDescriptor(descriptor: UserDeviceDescriptor): Uint8Array {
  * once JSON escapes are counted, for the sealed plaintext's.
  */
 export type UserDeviceDescriptorRefusal =
-  | "unsupported_platform"
-  | "os_not_plain_text"
-  | "too_long";
+  "unsupported_platform" | "os_not_plain_text" | "too_long";
 
 type DescriptorCheck =
   | { readonly ok: true; readonly descriptor: UserDeviceDescriptor }

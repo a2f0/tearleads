@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-//! Cross-version `ChaCha20` compatibility regression test using a real 2-page
-//! (16 KiB) database encrypted by WASM `SQLite3MultipleCiphers 2.6.1 / SQLite 3.54.0`
+//! Cross-version `ChaCha20` compatibility regression tests using real 2-page
+//! (16 KiB) databases encrypted by earlier `SQLite3MultipleCiphers` releases:
+//! WASM 2.6.1 / `SQLite` 3.54.0 and native 2.7.1 / `SQLite` 3.54.1
 //! (`PRAGMA cipher='chacha20'`, 32-byte key `[0x2a; 32]`, default page size
-//! 8192, `journal_mode=DELETE`).
+//! 8192, `journal_mode=DELETE`). Keep both when upgrading, and add one written
+//! by the version being replaced.
 
 use std::ffi::CString;
 use std::fs;
@@ -16,6 +18,8 @@ use crate::{NativeSqliteConnection, NativeSqliteError, RowMode};
 
 const WASM_SQLITE3MC_261_PAGE_1_B64: &str = include_str!("fixtures/wasm261-page1.b64");
 const WASM_SQLITE3MC_261_PAGE_2_B64: &str = include_str!("fixtures/wasm261-page2.b64");
+const NATIVE_SQLITE3MC_271_PAGE_1_B64: &str = include_str!("fixtures/native271-page1.b64");
+const NATIVE_SQLITE3MC_271_PAGE_2_B64: &str = include_str!("fixtures/native271-page2.b64");
 
 fn decode_base64(input: &str) -> Vec<u8> {
     fn val(byte: u8) -> Option<u8> {
@@ -48,17 +52,36 @@ fn decode_base64(input: &str) -> Vec<u8> {
 
 #[test]
 fn native_sqlite3mc_opens_and_appends_database_written_by_wasm_261() {
+    assert_opens_and_appends(
+        "wasm261",
+        [WASM_SQLITE3MC_261_PAGE_1_B64, WASM_SQLITE3MC_261_PAGE_2_B64],
+        "written-by-wasm-sqlite3mc-2.6.1",
+    );
+}
+
+#[test]
+fn native_sqlite3mc_opens_and_appends_database_written_by_native_271() {
+    assert_opens_and_appends(
+        "native271",
+        [
+            NATIVE_SQLITE3MC_271_PAGE_1_B64,
+            NATIVE_SQLITE3MC_271_PAGE_2_B64,
+        ],
+        "written-by-native-sqlite3mc-2.7.1",
+    );
+}
+
+fn assert_opens_and_appends(name: &str, pages: [&str; 2], written: &str) {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let dir = std::env::temp_dir().join(format!(
-        "tearleads-sqlite-wasm-compat-{}-{nanos}",
+        "tearleads-sqlite-compat-{name}-{}-{nanos}",
         std::process::id()
     ));
     fs::create_dir_all(&dir).unwrap();
-    let db_path = dir.join("wasm261.db");
-    let mut raw = decode_base64(WASM_SQLITE3MC_261_PAGE_1_B64);
-    raw.extend_from_slice(&decode_base64(WASM_SQLITE3MC_261_PAGE_2_B64));
+    let db_path = dir.join("store.db");
+    let raw = pages.map(decode_base64).concat();
     assert_eq!(raw.len(), 16_384);
     fs::write(&db_path, &raw).unwrap();
 
@@ -93,7 +116,7 @@ fn native_sqlite3mc_opens_and_appends_database_written_by_wasm_261() {
                 RowMode::Object
             )
             .unwrap(),
-            vec![json!({ "id": 1, "body": "written-by-wasm-sqlite3mc-2.6.1" })]
+            vec![json!({ "id": 1, "body": written })]
         );
 
         let opts = conn
@@ -112,7 +135,7 @@ fn native_sqlite3mc_opens_and_appends_database_written_by_wasm_261() {
 
         conn.exec_json(
             "INSERT INTO notes (id, body) VALUES (?, ?)",
-            Some(&json!([2, "appended-by-native-sqlite3mc-2.7.1"])),
+            Some(&json!([2, "appended-by-native-sqlite3mc-2.8.0"])),
             RowMode::Array,
         )
         .unwrap();
@@ -129,8 +152,8 @@ fn native_sqlite3mc_opens_and_appends_database_written_by_wasm_261() {
                 )
                 .unwrap(),
             vec![
-                json!({ "id": 1, "body": "written-by-wasm-sqlite3mc-2.6.1" }),
-                json!({ "id": 2, "body": "appended-by-native-sqlite3mc-2.7.1" }),
+                json!({ "id": 1, "body": written }),
+                json!({ "id": 2, "body": "appended-by-native-sqlite3mc-2.8.0" }),
             ]
         );
         assert_eq!(

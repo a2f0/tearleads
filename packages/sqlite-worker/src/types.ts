@@ -1,9 +1,5 @@
 export type CipherName =
-  | "sqlcipher"
-  | "chacha20"
-  | "aes128cbc"
-  | "aes256cbc"
-  | "ascon128";
+  "sqlcipher" | "chacha20" | "aes128cbc" | "aes256cbc" | "ascon128";
 
 /**
  * Where the database file lives.
@@ -34,8 +30,7 @@ export interface DatabaseWorkerInitOptions {
 
 export type SqliteBindValue = string | number | null;
 export type SqliteBind =
-  | Record<string, SqliteBindValue>
-  | ReadonlyArray<SqliteBindValue>;
+  Record<string, SqliteBindValue> | ReadonlyArray<SqliteBindValue>;
 export type SqliteRowMode = "object" | "array";
 export type SqliteObjectRow = Record<string, SqliteBindValue>;
 export type SqliteArrayRow = SqliteBindValue[];

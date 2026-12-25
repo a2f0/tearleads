@@ -7,11 +7,7 @@
 export type ReviewerName = "agy" | "claude" | "codex" | "opencode";
 export type ReviewEffort = "low" | "medium" | "high" | "xhigh" | "max";
 export type ReviewVerdict =
-  | "CLEAN"
-  | "SUGGESTION"
-  | "MINOR"
-  | "MAJOR"
-  | "BLOCKER";
+  "CLEAN" | "SUGGESTION" | "MINOR" | "MAJOR" | "BLOCKER";
 export type PrState = "OPEN" | "MERGED" | "CLOSED";
 
 export interface AgentToolVersionCoverage {
@@ -79,23 +75,13 @@ export interface ReviewedPrSummary {
 
 /** Who asked for a review; `unknown` when the ledger has no `requestedBy`. */
 export type ReviewCaller =
-  | "agy"
-  | "claude"
-  | "codex"
-  | "opencode"
-  | "hermes"
-  | "omp"
-  | "unknown";
+  "agy" | "claude" | "codex" | "opencode" | "hermes" | "omp" | "unknown";
 /** Diff size bucket: xs <= 5 KiB, s <= 25, m <= 100, l <= 300, xl > 300 KiB. */
 export type DiffBucket = "xs" | "s" | "m" | "l" | "xl" | "unknown";
 export type ReviewRunSource = "live" | "backfill";
 /** Exclusive run status: `reviewed` here means a non-blocking verdict. */
 export type ReviewRunStatus =
-  | "reviewed"
-  | "blocking"
-  | "failed"
-  | "abandoned"
-  | "inProgress";
+  "reviewed" | "blocking" | "failed" | "abandoned" | "inProgress";
 
 export interface UsageTotals {
   readonly runsWithUsage: number;

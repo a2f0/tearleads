@@ -266,7 +266,6 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 self.host,
                 request.container_ids,
                 request.include_metadata_document,
-                request.bypass_cache,
             )
             .map_err(EngineProtoError::from_cmd_err)?;
         let status = encode_current_status(self.state, &effects, workflow.as_ref())?;

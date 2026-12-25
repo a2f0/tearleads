@@ -19,9 +19,7 @@ const publicOrigin = "https://registration.test";
 const identityTrustDomain = `${publicOrigin}/api`;
 
 type Substitution =
-  | "signingPublicKey"
-  | "encapsulationPublicKey"
-  | "identityTrustDomain";
+  "signingPublicKey" | "encapsulationPublicKey" | "identityTrustDomain";
 
 async function fixture(substitution: Substitution) {
   const user = createTestUser();
