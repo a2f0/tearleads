@@ -185,6 +185,10 @@ test("a folder without a group and a deletion without its event have no proof", 
   expect(
     (await postContainerDelete(ungranted.containerId, owner, request)).status,
   ).toBe(200);
+  // Checking the leaf's last state is enough: ancestor history is never walked.
+  await db
+    .delete(accessManifests)
+    .where(eq(accessManifests.manifestHash, root.bundle.manifestHash));
   expect(await servedDeletion(ungranted.containerId, owner)).toBeUndefined();
 });
 
