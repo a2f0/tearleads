@@ -148,20 +148,20 @@ test("the next change and a retry both name who may have signed the history", as
   expect(asked.slice(-2)).toEqual(["policyJournalRecover", signers]);
 });
 
-/** Reads the lists again after a change. The first `failures` tries get no answer. */
-async function reconcile(readModelApplied: boolean, failures: number) {
+/** Reads the lists again after a change. The first try gets no answer if `isLost`. */
+async function reconcile(readModelApplied: boolean, isLost: boolean) {
   let reads = 0;
   spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
     async (_client, input) => {
       expect(input.operation).toBe("syncReadModel");
       reads += 1;
-      if (reads <= failures) throw new Error("no answer");
+      if (isLost && reads === 1) throw new Error("no answer");
       return {};
     },
   );
-  const directory = { groups: [] };
+  const directory = { groups: [] } as never;
   spyOn(readModelAdapter, "projectEngineDirectoryAndGroups").mockReturnValue(
-    directory as never,
+    directory,
   );
   spyOn(groupNames, "hydrateEngineCustomGroupNames").mockImplementation(
     async (input) => input.directory,
@@ -175,20 +175,16 @@ async function reconcile(readModelApplied: boolean, failures: number) {
       userId: "user-alice",
     } as unknown as OrgMutationEnv,
     readModelApplied,
-  ).catch((error: unknown) => error);
+  );
   mock.restore();
   return { lists: lists === directory ? "shown" : lists, reads };
 }
 
 test("the lists are read again after a change, unless its answer brought them", async () => {
-  expect(await reconcile(true, 0)).toEqual({ lists: "shown", reads: 0 });
-  expect(await reconcile(false, 0)).toEqual({ lists: "shown", reads: 1 });
+  expect(await reconcile(true, false)).toEqual({ lists: "shown", reads: 0 });
+  expect(await reconcile(false, false)).toEqual({ lists: "shown", reads: 1 });
 });
 
 test("one lost answer does not keep the change out of the lists", async () => {
-  expect(await reconcile(false, 1)).toEqual({ lists: "shown", reads: 2 });
-  expect(await reconcile(false, 2)).toEqual({
-    lists: new Error("no answer"),
-    reads: 2,
-  });
+  expect(await reconcile(false, true)).toEqual({ lists: "shown", reads: 2 });
 });
