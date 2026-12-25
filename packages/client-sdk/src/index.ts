@@ -405,6 +405,7 @@ export {
   type EngineTransportPushHandlers,
   type EngineWasmSyncStatus,
   type RemoteEngineChannel,
+  type RemoteEngineOpenOptions,
   remoteEngineOpenParams,
 } from "./engine";
 export type { ProvisionedSystemContainerSpec } from "./engine-workflows/org/defaultProvisionedSystemContainers";

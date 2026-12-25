@@ -69,7 +69,6 @@ test("refuses active-identity mismatch before switching the database", async () 
     identity: { signingFingerprint: "9".repeat(64) },
   } as unknown as ReturnType<typeof useTearleads>;
   const transitionInFlightRef = { current: false };
-
   const generationIdRef = { current: 1 };
 
   const { result } = renderPairingAndRecoveryActions({
@@ -135,7 +134,6 @@ test("runs database preparation, SDK completion, and local persistence in order 
     logError: mock(() => undefined),
   } as unknown as ReturnType<typeof useTearleads>;
   const transitionInFlightRef = { current: false };
-
   const generationIdRef = { current: 1 };
 
   const { result } = renderPairingAndRecoveryActions({

@@ -33,11 +33,22 @@ async function installGeneratedIdentity(
 ): Promise<boolean> {
   const { tearleads } = input;
   const { signingFingerprint, ...keys } = await input.identityKeys.create();
+  const wipeGeneratedSecrets = () => {
+    keys.signingKeyPair.signingPrivateKey.fill(0);
+    keys.encapsulationKeyPair.secretKey.fill(0);
+  };
   if (!isCurrent()) {
+    wipeGeneratedSecrets();
     return false;
   }
-  await input.ensureIdentityDatabaseReady(signingFingerprint);
+  try {
+    await input.ensureIdentityDatabaseReady(signingFingerprint);
+  } catch (error) {
+    wipeGeneratedSecrets();
+    throw error;
+  }
   if (!isCurrent()) {
+    wipeGeneratedSecrets();
     return false;
   }
 

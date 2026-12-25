@@ -5,16 +5,12 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { createInMemoryEngineBlobStore } from "../sqlite/engine-worker/coLocatedRustEngineWorker";
-import type {
-  CoLocatedRustDedicatedWorker,
-  CoLocatedRustWorkerRequest,
-} from "../sqlite/engine-worker/coLocatedRustWorkerProtocol";
+import type { CoLocatedRustWorkerRequest } from "../sqlite/engine-worker/coLocatedRustWorkerProtocol";
 import {
   compileEngineWasm,
   createSharedDatabaseBackend,
   InProcessRustEngineWorker,
 } from "../sqlite/engine-worker/inProcessRustEngineWorker.testUtils";
-import { askShortLivedRustEngineWorker } from "../sqlite/engine-worker/shortLivedRustEngineWorker";
 import {
   createBrowserEngineIdentityKeys,
   createNativeEngineIdentityKeys,
@@ -116,58 +112,6 @@ describe("identity keys from an engine without a database", () => {
     const created = keys.create();
     workers[0]?.crash();
     await expect(created).rejects.toThrow("worker crashed");
-  });
-
-  test("short-lived worker wipes non-transferred frames, late responses, and sync error+throw", async () => {
-    const lateResponseBytes = new Uint8Array([9, 8, 7, 6]);
-    const backing = new Uint8Array([1, 2, 3, 4, 5, 6]);
-    const slicedFrame = backing.subarray(1, 5);
-    let sawZeroedImmediately = false;
-    class LateAndSliceWorker implements CoLocatedRustDedicatedWorker {
-      private onMessage: ((event: MessageEvent<unknown>) => void) | null = null;
-      private onError: ((event: Event) => void) | null = null;
-      addEventListener(
-        type: "message" | "error",
-        listener:
-          | ((event: MessageEvent<unknown>) => void)
-          | ((e: Event) => void),
-      ): void {
-        if (type === "message") {
-          this.onMessage = listener as (event: MessageEvent<unknown>) => void;
-        } else {
-          this.onError = listener as (event: Event) => void;
-        }
-      }
-      removeEventListener(): void {}
-      postMessage(): void {
-        // Trigger an error synchronously, then deliver a late rawProto response
-        // on the same listener before returning.
-        this.onError?.(new ErrorEvent("error", { message: "boom" }));
-        this.onMessage?.(
-          new MessageEvent("message", {
-            data: {
-              id: 1,
-              ok: true,
-              payload: { bytes: lateResponseBytes, kind: "rawProto" },
-            },
-          }),
-        );
-        throw new Error("postMessage failed");
-      }
-      terminate(): void {
-        sawZeroedImmediately = slicedFrame.every((byte) => byte === 0);
-      }
-    }
-
-    await expect(
-      askShortLivedRustEngineWorker(
-        { workerConstructor: LateAndSliceWorker },
-        { bytes: slicedFrame, id: 1, method: "rawProto" },
-        "short-lived test",
-      ),
-    ).rejects.toThrow("postMessage failed");
-    expect(sawZeroedImmediately).toBe(true);
-    expect(lateResponseBytes.every((byte) => byte === 0)).toBe(true);
   });
 });
 

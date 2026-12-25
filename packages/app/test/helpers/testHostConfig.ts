@@ -19,11 +19,15 @@ const TEST_BUILD_INFO = createAppBuildInfo({
 
 /** `createAppHostConfig` with the test build stamped, as each shell stamps its own. */
 export function createHostConfigForTest(
-  options: Omit<AppHostConfigOptions, "buildInfo">,
+  options: Omit<AppHostConfigOptions, "buildInfo" | "engineIdentityKeys"> & {
+    readonly engineIdentityKeys?:
+      | AppHostConfigOptions["engineIdentityKeys"]
+      | undefined;
+  },
 ): AppHostConfig {
   return createAppHostConfig({
     buildInfo: TEST_BUILD_INFO,
-    engineIdentityKeys: testEngineIdentityKeys,
     ...options,
+    engineIdentityKeys: options.engineIdentityKeys ?? testEngineIdentityKeys,
   });
 }

@@ -49,7 +49,6 @@ import {
   useImportLocalIdentity,
   useSwitchLocalIdentity,
 } from "./localIdentitySwitching";
-import { NO_IDENTITY_KEYS } from "./noIdentityKeys";
 import { useDestroyKey } from "./useDestroyKey";
 import {
   type CompleteDevicePairingOptions,
@@ -426,7 +425,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     generationIdRef,
     generationInFlight,
     getEngineClient,
-    identityKeys: hostConfig.engineIdentityKeys ?? NO_IDENTITY_KEYS,
+    identityKeys: hostConfig.engineIdentityKeys,
     localPersistence,
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     onIdentitiesChanged: setIdentities,

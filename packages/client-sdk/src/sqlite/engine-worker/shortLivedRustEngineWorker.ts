@@ -1,4 +1,4 @@
-import { DEFAULT_RUST_COMMAND_TIMEOUT_MS } from "./coLocatedRustCoordinatorTypes";
+import { DEFAULT_RUST_OPEN_TIMEOUT_MS } from "./coLocatedRustCoordinatorTypes";
 import {
   type CoLocatedRustDedicatedWorker,
   type CoLocatedRustWorkerRequest,
@@ -45,7 +45,7 @@ export async function askShortLivedRustEngineWorker(
   description: string,
 ): Promise<CoLocatedRustWorkerResultPayload> {
   const ResolvedWorker = resolveWorkerConstructor(options.workerConstructor);
-  const timeoutMs = options.commandTimeoutMs ?? DEFAULT_RUST_COMMAND_TIMEOUT_MS;
+  const timeoutMs = options.commandTimeoutMs ?? DEFAULT_RUST_OPEN_TIMEOUT_MS;
   const worker = new ResolvedWorker(
     options.workerUrl ?? DEFAULT_RUST_ENGINE_WORKER_URL,
     { type: "module" },
