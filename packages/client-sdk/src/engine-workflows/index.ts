@@ -115,12 +115,9 @@ export {
 export { runEngineCheckHeldAttachments } from "./documents/engineDocumentHeldFiles";
 export {
   type AsyncLoadableDocumentHistory,
-  inspectEngineDocumentBlame,
   listEngineDocumentFinalVoidUpdateIds,
-  listEngineDocumentHistoryEntries,
   openEngineDocumentHistory,
   openEngineDocumentHistoryFromSnapshot,
-  pullEngineDocumentHistoryPage,
 } from "./documents/engineDocumentHistory";
 export {
   createEngineDocumentList,
@@ -249,7 +246,6 @@ export {
   runEngineRemoteOrgWorkflow,
   runEngineRemoteRootAdmin,
   runEngineRemoteRootBillingAdmin,
-  runEngineSyncPullDocumentPage,
   runTypedRemoteWorkflow,
   runWithPolicy,
 } from "./engineRemoteWorkflow";

@@ -391,17 +391,8 @@ impl WasmSyncRuntime {
                 self.finish_signed_read(host, *op, response, effects);
                 None
             }
-            PendingHttpOp::DocumentPullPage(op) => {
-                Some(self.finish_document_pull_page(host, &op, response))
-            }
-            PendingHttpOp::PurgeProofFetch(op) => {
-                Some(self.finish_purge_proof_fetch(host, &op, response))
-            }
             PendingHttpOp::ContainerProjectionsQuery(op) => {
                 self.finish_container_projections_query(host, &op, response, effects)
-            }
-            PendingHttpOp::DocumentAttachmentsList(op) => {
-                Some(self.finish_document_attachments_list(host, &op, response))
             }
             PendingHttpOp::RemoteWorkflow(op) if renews_session => {
                 self.deliver_session_renewal(

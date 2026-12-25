@@ -77,9 +77,7 @@ const RULE_TABLE: ReadonlyArray<
   [
     "applyStatus:1",
     SYNC,
-    "SyncStep SyncRefreshRootLane SyncPullDocumentPage SyncFetchPurgeProof SyncListDocumentAttachments SyncQueryContainerProjections".split(
-      " ",
-    ),
+    ["SyncStep", "SyncRefreshRootLane", "SyncQueryContainerProjections"],
   ],
   [
     "applyStatus:1",

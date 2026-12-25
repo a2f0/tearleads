@@ -302,67 +302,6 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
     expect(
       withWf({
         result: {
-          case: "documentPullPage",
-          value: {
-            ok: true,
-            requestId: 44n,
-            response: {
-              contentKeyBundlesJson: ["{}"],
-              documentId: "doc-1",
-              pullPage: {
-                hasMore: true,
-                nextCursor: "cur-2",
-                throughUpdateCount: 2n,
-                throughUpdateId: "upd-2",
-              },
-              updatesJson: ['{"id":"upd-2"}'],
-            },
-          },
-        },
-      }),
-    ).toEqual({
-      kind: "documentPullPage",
-      ok: true,
-      requestId: 44,
-      response: {
-        acceptedOutgoingUpdateIds: [],
-        commitLsn: null,
-        commitLsnTracked: false,
-        contentKeyBundles: [{}],
-        documentId: "doc-1",
-        pullPage: {
-          hasMore: true,
-          nextCursor: "cur-2",
-          throughUpdateCount: 2,
-          throughUpdateId: "upd-2",
-        },
-        updates: [{ id: "upd-2" }],
-      },
-    });
-
-    expect(
-      withWf({
-        result: {
-          case: "purgeProofFetch",
-          value: {
-            documentId: "doc-1",
-            error: "missing proof",
-            ok: false,
-            requestId: 45n,
-          },
-        },
-      }),
-    ).toEqual({
-      documentId: "doc-1",
-      error: "missing proof",
-      kind: "purgeProofFetch",
-      ok: false,
-      requestId: 45,
-    });
-
-    expect(
-      withWf({
-        result: {
           case: "containerProjectionsQuery",
           value: {
             ok: true,
@@ -392,26 +331,6 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
           projection: { id: "c-1" },
         },
       ],
-    });
-
-    expect(
-      withWf({
-        result: {
-          case: "documentAttachmentsList",
-          value: {
-            attachmentsJson: ['{"blobId":"b-1"}'],
-            documentId: "doc-1",
-            ok: true,
-            requestId: 47n,
-          },
-        },
-      }),
-    ).toEqual({
-      attachments: [{ blobId: "b-1" }],
-      documentId: "doc-1",
-      kind: "documentAttachmentsList",
-      ok: true,
-      requestId: 47,
     });
   });
 

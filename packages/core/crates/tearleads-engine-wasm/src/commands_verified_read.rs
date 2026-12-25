@@ -1,5 +1,5 @@
 //! Step-driven verified reads (`importVerifiedUser`, `loadPolicyHistoryPage`,
-//! `deviceStateRead`, `listDevices`) on [`crate::sync_runtime::WasmSyncRuntime`].
+//! `listDevices`) on [`crate::sync_runtime::WasmSyncRuntime`].
 //!
 //! Each response advances the read once and nothing is replayed, so a read may
 //! run beside background sync even though both fill the same caches.
@@ -14,7 +14,7 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageReadStep;
-use tearleads_engine::auth::{DeviceChainReadStep, DeviceListReadStep};
+use tearleads_engine::auth::DeviceListReadStep;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -28,10 +28,7 @@ use crate::commands_remote_org::OrgWorkflowSpec;
 use crate::commands_remote_org_identity::{
     encode_imported_user, prepare_import_verified_user, prepare_load_policy_history_page,
 };
-use crate::commands_sync_creds::refresh_live_executor_enrollment_keys;
-use crate::commands_verified_device_read::{
-    encode_device_list, encode_device_state, prepare_device_list, prepare_device_state_read,
-};
+use crate::commands_verified_device_read::{encode_device_list, prepare_device_list};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
@@ -62,7 +59,6 @@ pub(crate) enum PreparedRead {
 pub(crate) enum VerifiedRead {
     UserIdentity(UserIdentityReadStep),
     PolicyHistoryPage(Box<PolicyHistoryPageReadStep>),
-    DeviceState(Box<DeviceChainReadStep>),
     DeviceList(Box<DeviceListReadStep<'static, PureRustBulkCrypto>>),
 }
 
@@ -227,12 +223,7 @@ impl WasmSyncRuntime {
                 ),
                 spec => prepare_import_verified_user(&mut storage, api_origin, &spec),
             },
-            VerifiedReadRequest::Auth(spec) => match *spec {
-                spec @ AuthWorkflowSpec::DeviceStateRead { .. } => {
-                    prepare_device_state_read(&mut storage, api_origin, &spec)
-                }
-                spec => prepare_device_list(&mut storage, api_origin, spec),
-            },
+            VerifiedReadRequest::Auth(spec) => prepare_device_list(&mut storage, api_origin, *spec),
         }
     }
 
@@ -321,14 +312,10 @@ impl WasmSyncRuntime {
         match progress {
             Ok(VerifiedReadProgress::Get(path)) => Ok(VerifiedReadProgress::Get(path)),
             Ok(VerifiedReadProgress::Done(output)) => {
-                if matches!(st.read, VerifiedRead::DeviceState(_)) {
-                    refresh_live_executor_enrollment_keys(host, self);
-                }
                 Ok(VerifiedReadProgress::Done(output.encode()?))
             }
             Err(err) => {
                 let false_history = match &st.read {
-                    VerifiedRead::DeviceState(read) => read.false_history(&err),
                     VerifiedRead::DeviceList(read) => read.false_history(&err),
                     _ => None,
                 };
@@ -383,9 +370,6 @@ enum VerifiedReadResult {
     UserIdentity(Box<TrustedUserIdentityPin>),
     /// Only for display, and already encoded.
     PolicyHistoryPage(Value),
-    DeviceState(
-        Option<Box<tearleads_engine::auth::device_enrollment::VerifiedDeviceChainSnapshot>>,
-    ),
     DeviceList(Vec<tearleads_engine::auth::device_management::UserDeviceSummary>),
 }
 
@@ -395,10 +379,6 @@ impl VerifiedReadResult {
             Self::UserIdentity(pin) => encode_imported_user(&pin)?,
             // Invalidating the view that asked would make it ask again.
             Self::PolicyHistoryPage(page) => (page, Vec::new()),
-            Self::DeviceState(snapshot) => (
-                encode_device_state(snapshot.as_deref()),
-                vec!["runtime", "system-monitor"],
-            ),
             Self::DeviceList(devices) => (encode_device_list(devices), Vec::new()),
         })
     }
@@ -431,11 +411,6 @@ impl VerifiedRead {
                 step.step(storage, api_origin, now_iso, body)?,
                 VerifiedReadResult::PolicyHistoryPage,
             ),
-            Self::DeviceState(step) => {
-                done(step.step(storage, api_origin, now_iso, body)?, |snapshot| {
-                    VerifiedReadResult::DeviceState(snapshot.map(Box::new))
-                })
-            }
             Self::DeviceList(step) => done(
                 step.step(storage, api_origin, now_iso, body)?,
                 VerifiedReadResult::DeviceList,

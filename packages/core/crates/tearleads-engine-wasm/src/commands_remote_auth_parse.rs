@@ -127,13 +127,6 @@ pub(crate) enum AuthWorkflowSpec {
         roster_profile_nickname: Option<String>,
         system_containers: Vec<ProvisionedSystemContainerSpec>,
     },
-    DeviceStateRead {
-        user_id: String,
-        root_signing_public_key: Vec<u8>,
-        root_recovery_public_key: Vec<u8>,
-        self_pin_root: bool,
-        use_cached_enrollment: bool,
-    },
     EnrollDevice {
         user_id: String,
         root_keys: RootKeyMaterial,
@@ -162,12 +155,6 @@ pub(crate) enum AuthWorkflowSpec {
         root_recovery_public_key: Vec<u8>,
         actor: OwnedDeviceActor,
         target_device_id: String,
-    },
-    RotateDeviceKeyEpoch {
-        user_id: String,
-        root_signing_public_key: Vec<u8>,
-        root_recovery_public_key: Vec<u8>,
-        actor: OwnedDeviceActor,
     },
     TwoFactorStatus,
     TwoFactorSetup {

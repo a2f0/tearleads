@@ -12,10 +12,8 @@ use tearleads_proto::engine::v1::SessionStanding as ProtoSessionStanding;
 use tearleads_proto::engine::v1::{
     CancelTimerEffect, CloseWebSocketEffect, ConnectWebSocketEffect, ContainerProjectionEntry,
     ContainerProjectionFailure, ContainerProjectionResultItem,
-    ContainerProjectionsQueryWorkflowResult, DocumentAttachmentsListWorkflowResult,
-    DocumentPullPageSummary, DocumentPullPageWorkflowResult, DocumentPullResponse,
-    HostEffect as ProtoHostEffect, InvalidateSlicesEffect, OrganizationMembershipSummary,
-    PendingDocumentSync, PurgeProofFetchWorkflowResult, RealtimeState, RemoteWorkflowKind,
+    ContainerProjectionsQueryWorkflowResult, HostEffect as ProtoHostEffect, InvalidateSlicesEffect,
+    OrganizationMembershipSummary, PendingDocumentSync, RealtimeState, RemoteWorkflowKind,
     RemoteWorkflowResult, ScheduleTimerEffect, SendHttpEffect, SendWebSocketEffect, SyncHttpHeader,
     SyncHttpMethod, SyncLifecycle, SyncStatus, SyncWorkflowResult,
     container_projection_result_item, host_effect, send_web_socket_effect, sync_workflow_result,
@@ -167,46 +165,6 @@ fn encode_projection_item(raw: &Value) -> Option<ContainerProjectionResultItem> 
     })
 }
 
-fn encode_document_pull_response(raw: &Value) -> DocumentPullResponse {
-    let page = raw.get("pullPage");
-    let accepted = raw
-        .get("acceptedOutgoingUpdateIds")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let bundles = raw
-        .get("contentKeyBundles")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().map(val_json).collect())
-        .unwrap_or_default();
-    let updates = raw
-        .get("updates")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().map(val_json).collect())
-        .unwrap_or_default();
-    DocumentPullResponse {
-        document_id: val_str(raw, "documentId").unwrap_or_default(),
-        accepted_outgoing_update_ids: accepted,
-        commit_lsn: val_str(raw, "commitLsn"),
-        commit_lsn_tracked: val_bool(raw, "commitLsnTracked").unwrap_or(false),
-        content_key_bundles_json: bundles,
-        pull_page: Some(DocumentPullPageSummary {
-            has_more: page.and_then(|p| val_bool(p, "hasMore")).unwrap_or(false),
-            next_cursor: page.and_then(|p| val_str(p, "nextCursor")),
-            through_update_count: page
-                .and_then(|p| val_u64(p, "throughUpdateCount"))
-                .unwrap_or(0),
-            through_update_id: page.and_then(|p| val_str(p, "throughUpdateId")),
-        }),
-        updates_json: updates,
-    }
-}
-
 fn parse_remote_workflow_kind(kind: &str) -> Option<RemoteWorkflowKind> {
     match kind {
         "remoteContainerMutation" => Some(RemoteWorkflowKind::RemoteContainerMutation),
@@ -239,66 +197,24 @@ pub(crate) fn encode_workflow_result(raw: &Value) -> Option<SyncWorkflowResult> 
             )),
         });
     }
-    let request_id = val_u64(raw, "requestId").unwrap_or(0);
-    let inner = match kind {
-        "documentPullPage" => {
-            sync_workflow_result::Result::DocumentPullPage(DocumentPullPageWorkflowResult {
-                request_id,
-                ok,
-                response: raw
-                    .get("response")
-                    .filter(|v| !v.is_null())
-                    .map(encode_document_pull_response),
-                error: val_str(raw, "error"),
-            })
-        }
-        "purgeProofFetch" => {
-            sync_workflow_result::Result::PurgeProofFetch(PurgeProofFetchWorkflowResult {
-                request_id,
-                ok,
-                document_id: val_str(raw, "documentId").unwrap_or_default(),
-                proof_json: raw.get("proof").filter(|v| !v.is_null()).map(val_json),
-                error: val_str(raw, "error"),
-            })
-        }
-        "containerProjectionsQuery" => {
-            let results = raw
-                .get("results")
-                .and_then(Value::as_array)
-                .map(|arr| arr.iter().filter_map(encode_projection_item).collect())
-                .unwrap_or_default();
-            sync_workflow_result::Result::ContainerProjectionsQuery(
-                ContainerProjectionsQueryWorkflowResult {
-                    request_id,
-                    ok,
-                    results,
-                    error: val_str(raw, "error"),
-                },
-            )
-        }
-        "documentAttachmentsList" => {
-            let attachments_json = raw
-                .get("attachments")
-                .and_then(Value::as_array)
-                .map(|arr| arr.iter().map(val_json).collect())
-                .unwrap_or_default();
-            sync_workflow_result::Result::DocumentAttachmentsList(
-                DocumentAttachmentsListWorkflowResult {
-                    request_id,
-                    ok,
-                    document_id: val_str(raw, "documentId").unwrap_or_default(),
-                    attachments_json,
-                    error: val_str(raw, "error"),
-                },
-            )
-        }
-        _ => {
-            debug_assert!(false, "unrecognized sync workflow result kind: {kind}");
-            return None;
-        }
-    };
+    if kind != "containerProjectionsQuery" {
+        debug_assert!(false, "unrecognized sync workflow result kind: {kind}");
+        return None;
+    }
+    let results = raw
+        .get("results")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(encode_projection_item).collect())
+        .unwrap_or_default();
     Some(SyncWorkflowResult {
-        result: Some(inner),
+        result: Some(sync_workflow_result::Result::ContainerProjectionsQuery(
+            ContainerProjectionsQueryWorkflowResult {
+                request_id: val_u64(raw, "requestId").unwrap_or(0),
+                ok,
+                results,
+                error: val_str(raw, "error"),
+            },
+        )),
     })
 }
 

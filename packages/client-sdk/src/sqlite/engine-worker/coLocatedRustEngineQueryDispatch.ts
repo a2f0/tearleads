@@ -24,10 +24,7 @@ type SyncExtraCommand = Extract<
       | "syncRequestDocumentSync"
       | "syncRequestAttachmentSync"
       | "syncWantGroupNames"
-      | "syncPullDocumentPage"
-      | "syncFetchPurgeProof"
-      | "syncQueryContainerProjections"
-      | "syncListDocumentAttachments";
+      | "syncQueryContainerProjections";
   }
 >;
 
@@ -340,27 +337,12 @@ function dispatchExtraSyncCommand<M extends DispatchMode>(
         ),
         wrapStatus,
       );
-    case "syncPullDocumentPage":
-      return finish(engine.syncPullDocumentPage(request.frontier), wrapStatus);
-    case "syncFetchPurgeProof":
-      return finish(
-        engine.syncFetchPurgeProof(
-          request.documentId,
-          request.checkpointManifestHash,
-        ),
-        wrapStatus,
-      );
     case "syncQueryContainerProjections":
       return finish(
         engine.syncQueryContainerProjections(
           request.containerIds,
           request.includeMetadataDocument,
         ),
-        wrapStatus,
-      );
-    case "syncListDocumentAttachments":
-      return finish(
-        engine.syncListDocumentAttachments(request.documentId),
         wrapStatus,
       );
   }
@@ -377,10 +359,7 @@ function dispatchQueryOrSyncShared<M extends DispatchMode>(
     case "syncRequestDocumentSync":
     case "syncRequestAttachmentSync":
     case "syncWantGroupNames":
-    case "syncPullDocumentPage":
-    case "syncFetchPurgeProof":
     case "syncQueryContainerProjections":
-    case "syncListDocumentAttachments":
       return dispatchExtraSyncCommand(
         engine,
         request,

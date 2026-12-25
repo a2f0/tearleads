@@ -112,11 +112,7 @@ describe("a read the engine cut short to renew its session", () => {
       containerIds: ["ctr-1"],
       method: "syncQueryContainerProjections",
     } as const;
-    const read = runSyncRead(
-      engine.client,
-      "containerProjectionsQuery",
-      command,
-    );
+    const read = runSyncRead(engine.client, command);
     await Bun.sleep(5);
     engine.end(command.method, {
       error: CANCELLED.error,

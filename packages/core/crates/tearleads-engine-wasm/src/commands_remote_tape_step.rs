@@ -358,7 +358,6 @@ impl WasmSyncRuntime {
                         if matches!(
                             **spec,
                             crate::commands_remote_auth_parse::AuthWorkflowSpec::RemoveDevice { .. }
-                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::RotateDeviceKeyEpoch { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::ApproveDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::FinishDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }

@@ -12,13 +12,11 @@ use tearleads_proto::engine::v1::{
     RemoteOrgWorkflowRequest, RemoteRootAdminRequest, RemoteRootAdminResponse, RootAdminOperation,
     RuntimeSliceParams, SaveDocumentRequest, SaveDocumentResponse, SyncAuthorCredentials,
     SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest,
-    SyncDeliverHttpResponseResponse, SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse,
-    SyncHttpHeader, SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
-    SyncInstallCredentialsResponse, SyncLifecycle, SyncListDocumentAttachmentsRequest,
-    SyncListDocumentAttachmentsResponse, SyncLoginWsTicket, SyncLogoutRequest, SyncLogoutResponse,
-    SyncOnTimerRequest, SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse,
-    SyncOnWsFrameRequest, SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse,
-    SyncPullDocumentPageRequest, SyncPullDocumentPageResponse,
+    SyncDeliverHttpResponseResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
+    SyncLoginWsTicket, SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest,
+    SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest,
+    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse,
     SyncQueryContainerProjectionsRequest, SyncQueryContainerProjectionsResponse,
     SyncQueuesSliceParams, SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse,
     SyncRequestAttachmentSyncRequest, SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest,
@@ -340,35 +338,6 @@ fn cancel_pending_http(
 fn sync_service_workflow_queries() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     init_authed_sync(&mut h)?;
-
-    let pull: SyncPullDocumentPageResponse = h.call(
-        &sync_rpc("SyncPullDocumentPage"),
-        &SyncPullDocumentPageRequest {
-            document_id: "doc-p1".to_owned(),
-            content_key_epoch: 1,
-            expected_link_set_manifest_hash: "a".repeat(64),
-            expected_target_hash: "b".repeat(64),
-            ..Default::default()
-        },
-    )?;
-    cancel_pending_http(&mut h, pull.status.as_ref(), "pull")?;
-
-    let proof: SyncFetchPurgeProofResponse = h.call(
-        &sync_rpc("SyncFetchPurgeProof"),
-        &SyncFetchPurgeProofRequest {
-            document_id: "doc-p1".to_owned(),
-            checkpoint_manifest_hash: None,
-        },
-    )?;
-    cancel_pending_http(&mut h, proof.status.as_ref(), "proof")?;
-
-    let atts: SyncListDocumentAttachmentsResponse = h.call(
-        &sync_rpc("SyncListDocumentAttachments"),
-        &SyncListDocumentAttachmentsRequest {
-            document_id: "doc-p1".to_owned(),
-        },
-    )?;
-    cancel_pending_http(&mut h, atts.status.as_ref(), "attachments")?;
 
     let proj: SyncQueryContainerProjectionsResponse = h.call(
         &sync_rpc("SyncQueryContainerProjections"),

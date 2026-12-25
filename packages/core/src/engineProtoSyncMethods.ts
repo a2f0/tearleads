@@ -11,7 +11,6 @@ import {
   buildSyncDeliverHttpResponseRequest,
   buildSyncInitRequest,
   buildSyncInstallCredentialsRequest,
-  buildSyncPullDocumentPageRequest,
   buildSyncRefreshRootLaneRequest,
   buildSyncSetSessionRequest,
   mapClearRemoteSyncStateResponse,
@@ -49,11 +48,7 @@ type SyncSessionMethodKey =
   | "syncRequestAttachmentSync"
   | "syncWantGroupNames";
 
-type SyncQueryMethodKey =
-  | "syncPullDocumentPage"
-  | "syncFetchPurgeProof"
-  | "syncListDocumentAttachments"
-  | "syncQueryContainerProjections";
+type SyncQueryMethodKey = "syncQueryContainerProjections";
 
 type SyncEventMethodKey =
   | "syncSetOnline"
@@ -79,31 +74,6 @@ function createSyncQueryMethods(
   clients: Pick<EngineProtoClients, "sync">,
 ): Pick<AllSyncMethods, SyncQueryMethodKey> {
   return {
-    syncFetchPurgeProof(documentId, checkpointManifestHash) {
-      return requireProtoSyncStatus(
-        clients.sync.syncFetchPurgeProof({
-          ...(checkpointManifestHash !== undefined
-            ? { checkpointManifestHash }
-            : {}),
-          documentId,
-        }).status,
-        "SyncFetchPurgeProof",
-      );
-    },
-    syncListDocumentAttachments(documentId) {
-      return requireProtoSyncStatus(
-        clients.sync.syncListDocumentAttachments({ documentId }).status,
-        "SyncListDocumentAttachments",
-      );
-    },
-    syncPullDocumentPage(frontier) {
-      return requireProtoSyncStatus(
-        clients.sync.syncPullDocumentPage(
-          buildSyncPullDocumentPageRequest(frontier),
-        ).status,
-        "SyncPullDocumentPage",
-      );
-    },
     syncQueryContainerProjections(containerIds, includeMetadataDocument) {
       return requireProtoSyncStatus(
         clients.sync.syncQueryContainerProjections({
@@ -287,27 +257,6 @@ function createAsyncSyncQueryMethods(
   clients: AsyncEngineProtoClients,
 ): AsyncifyMethods<Pick<AllSyncMethods, SyncQueryMethodKey>> {
   return {
-    async syncFetchPurgeProof(documentId, checkpointManifestHash) {
-      const res = await clients.sync.syncFetchPurgeProof({
-        ...(checkpointManifestHash !== undefined
-          ? { checkpointManifestHash }
-          : {}),
-        documentId,
-      });
-      return requireProtoSyncStatus(res.status, "SyncFetchPurgeProof");
-    },
-    async syncListDocumentAttachments(documentId) {
-      const res = await clients.sync.syncListDocumentAttachments({
-        documentId,
-      });
-      return requireProtoSyncStatus(res.status, "SyncListDocumentAttachments");
-    },
-    async syncPullDocumentPage(frontier) {
-      const res = await clients.sync.syncPullDocumentPage(
-        buildSyncPullDocumentPageRequest(frontier),
-      );
-      return requireProtoSyncStatus(res.status, "SyncPullDocumentPage");
-    },
     async syncQueryContainerProjections(containerIds, includeMetadataDocument) {
       const res = await clients.sync.syncQueryContainerProjections({
         containerIds: [...containerIds],

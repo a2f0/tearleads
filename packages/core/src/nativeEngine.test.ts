@@ -82,22 +82,32 @@ describe("@tearleads/core/native unified Rust engine", () => {
         token: "tok-1",
         userId: "user-1",
       });
-      expect(() => engine.syncFetchPurgeProof("doc-server-1")).toThrow(
+      expect(() => engine.syncQueryContainerProjections(["root-1"])).toThrow(
         /org_sync_paused/,
       );
       expect(engine.setOrgSyncPause("org-1", false).paused).toBe(false);
-      const fetchStart = engine.syncFetchPurgeProof("doc-server-1");
+      const fetchStart = engine.syncQueryContainerProjections(["root-1"]);
       expect(fetchStart.pendingHttpRequestId).not.toBeNull();
       const reqId = fetchStart.pendingHttpRequestId ?? 0;
       const delivered = engine.syncDeliverHttpResponse(reqId, {
         body: new TextEncoder().encode(
-          JSON.stringify({ documentId: "doc-server-1", purged: true }),
+          JSON.stringify({
+            bundles: {},
+            omittedBundles: [],
+            policyEvidenceByOrganization: {},
+            results: [
+              {
+                containerId: "root-1",
+                failure: { code: "not_found", error: "missing", status: 404 },
+              },
+            ],
+          }),
         ),
         headers: [{ name: "content-type", value: "application/json" }],
         status: 200,
       });
       expect(delivered.lastWorkflowResult).toMatchObject({
-        kind: "purgeProofFetch",
+        kind: "containerProjectionsQuery",
         ok: true,
       });
       // Workflow result is one-shot (not re-sent on subsequent syncStatus ticks).

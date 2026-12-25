@@ -325,42 +325,7 @@ fn proto_sync_status_encode_remote_workflow_results() -> TestRes {
 }
 
 #[test]
-fn proto_sync_status_encode_query_and_pull_workflow_results() -> TestRes {
-    let pull_val = json!({
-        "kind": "documentPullPage", "requestId": 14, "ok": true,
-        "response": {
-            "documentId": "doc-1", "commitLsn": "0/20", "commitLsnTracked": true,
-            "acceptedOutgoingUpdateIds": ["u-1"], "updates": [{"id": "u-2"}],
-            "contentKeyBundles": [{"epoch": 1}],
-            "pullPage": { "hasMore": true, "nextCursor": "c-2", "throughUpdateCount": 2, "throughUpdateId": "u-2" },
-        },
-    });
-    let Some(sync_workflow_result::Result::DocumentPullPage(pull)) =
-        encode_workflow_result(&pull_val).and_then(|r| r.result)
-    else {
-        return Err("expected DocumentPullPage".into());
-    };
-    let resp = pull.response.ok_or("missing pull response")?;
-    assert!(
-        pull.ok && pull.request_id == 14 && resp.document_id == "doc-1" && resp.commit_lsn_tracked
-    );
-    assert_eq!(resp.accepted_outgoing_update_ids, vec!["u-1"]);
-    assert_eq!(
-        resp.pull_page.ok_or("missing page")?.next_cursor.as_deref(),
-        Some("c-2")
-    );
-
-    let purge_val = json!({
-        "kind": "purgeProofFetch", "requestId": 15, "ok": true,
-        "documentId": "doc-p", "proof": { "verified": true },
-    });
-    let Some(sync_workflow_result::Result::PurgeProofFetch(pp)) =
-        encode_workflow_result(&purge_val).and_then(|r| r.result)
-    else {
-        return Err("expected PurgeProofFetch".into());
-    };
-    assert!(pp.ok && pp.document_id == "doc-p" && pp.proof_json.is_some());
-
+fn proto_sync_status_encode_query_workflow_result() -> TestRes {
     let proj_val = json!({
         "kind": "containerProjectionsQuery", "requestId": 16, "ok": true,
         "results": [
@@ -384,16 +349,5 @@ fn proto_sync_status_encode_query_and_pull_workflow_results() -> TestRes {
         second.item,
         Some(container_projection_result_item::Item::Failure(ref f)) if f.status == 403
     ));
-
-    let att_val = json!({
-        "kind": "documentAttachmentsList", "requestId": 17, "ok": true,
-        "documentId": "doc-a", "attachments": [{ "blobId": "b-1" }],
-    });
-    let Some(sync_workflow_result::Result::DocumentAttachmentsList(att)) =
-        encode_workflow_result(&att_val).and_then(|r| r.result)
-    else {
-        return Err("expected DocumentAttachmentsList".into());
-    };
-    assert!(att.ok && att.document_id == "doc-a" && att.attachments_json.len() == 1);
     Ok(())
 }

@@ -380,7 +380,6 @@ fn user_workflows_wait_for_a_due_renewal_but_logout_does_not() {
             "syncQueryContainerProjections",
             json!({ "containerIds": ["ctr-1"] }),
         ),
-        ("syncFetchPurgeProof", json!({ "documentId": "doc-1" })),
     ] {
         let waiting = call_raw(&sync.host, &mut sync.state, method, &params);
         assert_eq!(waiting["code"], "sync_http_busy", "{method}: {waiting}");

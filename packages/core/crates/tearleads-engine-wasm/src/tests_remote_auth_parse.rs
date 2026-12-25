@@ -293,16 +293,6 @@ fn auth_cases_recovery_register_and_devices() -> Vec<(&'static str, bool, Remote
             }),
         ),
         (
-            "deviceStateRead",
-            true,
-            req_with(RemoteAuthWorkflowOperation::DeviceStateRead, |r| {
-                r.user_id = Some("u-1".to_owned());
-                r.signing_public_key = Some(vec![1; 4]);
-                r.recovery_public_key = Some(vec![3; 4]);
-                r.self_pin_root = true;
-            }),
-        ),
-        (
             "enrollDevice",
             true,
             req_with(RemoteAuthWorkflowOperation::EnrollDevice, |r| {
@@ -330,18 +320,6 @@ fn auth_cases_recovery_register_and_devices() -> Vec<(&'static str, bool, Remote
             "removeDevice",
             true,
             base_device_update_req(RemoteAuthWorkflowOperation::RemoveDevice),
-        ),
-        (
-            "rotateDeviceKeyEpoch",
-            true,
-            req_with(RemoteAuthWorkflowOperation::RotateDeviceKeyEpoch, |r| {
-                r.user_id = Some("u-1".to_owned());
-                r.signing_public_key = Some(vec![1; 4]);
-                r.recovery_public_key = Some(vec![3; 4]);
-                r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |a| {
-                    a.root_keys = Some(sample_root_keys());
-                }));
-            }),
         ),
     ]
 }

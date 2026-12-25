@@ -255,32 +255,19 @@ fn decode_update_device_descriptor(
     decode_device_field_update(req, update)
 }
 
-fn decode_remove_or_rotate_device(
+fn decode_remove_device(
     req: &RemoteAuthWorkflowRequest,
-    rotate: bool,
 ) -> Result<AuthWorkflowSpec, EngineProtoError> {
     let (user_id, root_signing_public_key, root_recovery_public_key, actor) =
         decode_device_actor_identity(req)?;
-    if rotate {
-        Ok(AuthWorkflowSpec::RotateDeviceKeyEpoch {
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            actor,
-        })
-    } else {
-        Ok(AuthWorkflowSpec::RemoveDevice {
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            actor,
-            target_device_id: require_opt_non_empty(
-                req.target_device_id.as_deref(),
-                "targetDeviceId",
-            )?
+    Ok(AuthWorkflowSpec::RemoveDevice {
+        user_id,
+        root_signing_public_key,
+        root_recovery_public_key,
+        actor,
+        target_device_id: require_opt_non_empty(req.target_device_id.as_deref(), "targetDeviceId")?
             .to_owned(),
-        })
-    }
+    })
 }
 
 fn decode_two_factor_enable(
@@ -345,17 +332,6 @@ pub(crate) fn decode_remote_auth_workflow_request(
             })
         }
         RemoteAuthWorkflowOperation::ApproveDevicePairing => decode_approve_device_pairing(req),
-        RemoteAuthWorkflowOperation::DeviceStateRead => {
-            let (user_id, root_signing_public_key, root_recovery_public_key) =
-                decode_root_device_identity(req)?;
-            Ok(AuthWorkflowSpec::DeviceStateRead {
-                user_id,
-                root_signing_public_key,
-                root_recovery_public_key,
-                self_pin_root: req.self_pin_root,
-                use_cached_enrollment: req.use_cached_enrollment,
-            })
-        }
         RemoteAuthWorkflowOperation::EnrollDevice => Ok(AuthWorkflowSpec::EnrollDevice {
             user_id: require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned(),
             root_keys: decode_root_keys(req.root_keys.as_ref())?,
@@ -368,10 +344,7 @@ pub(crate) fn decode_remote_auth_workflow_request(
             decode_device_field_update(req, DeviceFieldUpdate::Label(label))
         }
         RemoteAuthWorkflowOperation::UpdateDeviceDescriptor => decode_update_device_descriptor(req),
-        RemoteAuthWorkflowOperation::RemoveDevice => decode_remove_or_rotate_device(req, false),
-        RemoteAuthWorkflowOperation::RotateDeviceKeyEpoch => {
-            decode_remove_or_rotate_device(req, true)
-        }
+        RemoteAuthWorkflowOperation::RemoveDevice => decode_remove_device(req),
         RemoteAuthWorkflowOperation::TwoFactorStatus => Ok(AuthWorkflowSpec::TwoFactorStatus),
         RemoteAuthWorkflowOperation::TwoFactorSetup => {
             let (root_signing_public_key, root_signing_secret_key) =

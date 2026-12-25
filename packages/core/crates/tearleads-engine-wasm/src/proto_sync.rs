@@ -2,18 +2,15 @@
 
 use tearleads_client::ports::PortError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
-use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, EngineSyncServiceHandler,
     GetSyncStatusRequest, GetSyncStatusResponse, SyncDeliverHttpErrorRequest,
     SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
-    SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse, SyncInitRequest, SyncInitResponse,
-    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse,
-    SyncListDocumentAttachmentsRequest, SyncListDocumentAttachmentsResponse, SyncLogoutRequest,
-    SyncLogoutResponse, SyncOnTimerRequest, SyncOnTimerResponse, SyncOnWsCloseRequest,
-    SyncOnWsCloseResponse, SyncOnWsFrameRequest, SyncOnWsFrameResponse, SyncOnWsOpenRequest,
-    SyncOnWsOpenResponse, SyncPullDocumentPageRequest, SyncPullDocumentPageResponse,
+    SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
+    SyncInstallCredentialsResponse, SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest,
+    SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest,
+    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse,
     SyncQueryContainerProjectionsRequest, SyncQueryContainerProjectionsResponse,
     SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
     SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest, SyncRequestCrawlResponse,
@@ -172,78 +169,6 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         request: SyncWantGroupNamesRequest,
     ) -> Result<SyncWantGroupNamesResponse, Self::Error> {
         handle_want_group_names(self, &request)
-    }
-
-    fn sync_pull_document_page(
-        &mut self,
-        request: SyncPullDocumentPageRequest,
-    ) -> Result<SyncPullDocumentPageResponse, Self::Error> {
-        let frontier = DocumentPullFrontier {
-            document_id: require_non_empty(&request.document_id, "documentId")?.to_owned(),
-            content_key_epoch: request.content_key_epoch,
-            expected_link_set_manifest_hash: require_non_empty(
-                &request.expected_link_set_manifest_hash,
-                "expectedLinkSetManifestHash",
-            )?
-            .to_owned(),
-            expected_target_hash: require_non_empty(
-                &request.expected_target_hash,
-                "expectedTargetHash",
-            )?
-            .to_owned(),
-            local_version_vector: validate_opt_non_empty(
-                request.local_version_vector.as_deref(),
-                "localVersionVector",
-            )?
-            .map(str::to_owned),
-            max_page_updates: request.max_page_updates,
-            min_lsn: validate_opt_non_empty(request.min_lsn.as_deref(), "minLsn")?
-                .map(str::to_owned),
-            processed_through_update_id: validate_opt_non_empty(
-                request.processed_through_update_id.as_deref(),
-                "processedThroughUpdateId",
-            )?
-            .map(str::to_owned),
-            pull_cursor: validate_opt_non_empty(request.pull_cursor.as_deref(), "pullCursor")?
-                .map(str::to_owned),
-        };
-        let effects = require_sync(self.state)?
-            .start_document_pull_page(self.host, frontier)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = encode_current_status(self.state, &effects, None)?;
-        finalize_sync_workflow_slices(self, &effects, true);
-        Ok(SyncPullDocumentPageResponse { status })
-    }
-
-    fn sync_fetch_purge_proof(
-        &mut self,
-        request: SyncFetchPurgeProofRequest,
-    ) -> Result<SyncFetchPurgeProofResponse, Self::Error> {
-        let document_id = require_non_empty(&request.document_id, "documentId")?.to_owned();
-        let checkpoint_hash = validate_opt_non_empty(
-            request.checkpoint_manifest_hash.as_deref(),
-            "checkpointManifestHash",
-        )?
-        .map(str::to_owned);
-        let effects = require_sync_started(self.state)?
-            .start_purge_proof_fetch(self.host, document_id, checkpoint_hash)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = encode_current_status(self.state, &effects, None)?;
-        finalize_sync_workflow_slices(self, &effects, true);
-        Ok(SyncFetchPurgeProofResponse { status })
-    }
-
-    fn sync_list_document_attachments(
-        &mut self,
-        request: SyncListDocumentAttachmentsRequest,
-    ) -> Result<SyncListDocumentAttachmentsResponse, Self::Error> {
-        let document_id = require_non_empty(&request.document_id, "documentId")?.to_owned();
-        let effects = require_sync_started(self.state)?
-            .start_document_attachments_list(self.host, document_id)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = encode_current_status(self.state, &effects, None)?;
-        finalize_sync_workflow_slices(self, &effects, false);
-        Ok(SyncListDocumentAttachmentsResponse { status })
     }
 
     fn sync_query_container_projections(

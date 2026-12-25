@@ -218,8 +218,8 @@ fn a_device_remembers_that_its_key_is_old_if_the_server_withholds_the_new_one() 
     }
 }
 
-/// The sync lane read the user's new key, and then the page reads the devices. That
-/// leaves the stored row alone, which still has the old key.
+/// The sync lane read the user's new key, and then the user signs in again. The server
+/// keeps the keys back, so the stored row still has the old one.
 #[test]
 fn a_stored_key_does_not_replace_a_newer_one_in_the_live_executor() {
     let mut server = MockAuthServer::new(TEST_USER_ID);
@@ -241,19 +241,20 @@ fn a_stored_key_does_not_replace_a_newer_one_in_the_live_executor() {
         public_key,
     });
 
+    server.key_answer = Some((403, json!({ "error": "no keys" })));
     let started = call_ok(
         &host,
         &mut state,
         "remoteAuthWorkflow",
         &json!({
-            "operation": "deviceStateRead",
+            "operation": "login",
+            "claimToken": "a-token-for-this-sign-in",
             "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
+            "useEnrolledDeviceKey": true,
         }),
     );
-    let read = drive_workflow(&host, &mut state, &mut server, started);
-    assert_eq!(read["lastWorkflowResult"]["data"]["headKeyEpoch"], 2);
+    let signed_in = drive_workflow(&host, &mut state, &mut server, started);
+    assert_eq!(signed_in["lastWorkflowResult"]["ok"], true, "{signed_in}");
     assert_eq!(enrollment(&host).chain_version, 1);
     assert_eq!(live_key_epoch(&mut state), 2);
 }

@@ -363,7 +363,9 @@ fn native_engine_projection_and_remote_root_guards() {
         .unwrap()
     {
         sync_workflow_result::Result::RemoteWorkflow(wf) => wf,
-        other => panic!("expected RemoteWorkflow, got {other:?}"),
+        other @ sync_workflow_result::Result::ContainerProjectionsQuery(_) => {
+            panic!("expected RemoteWorkflow, got {other:?}")
+        }
     };
     assert!(!wf.ok);
     assert_eq!(wf.status, Some(403));

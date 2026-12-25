@@ -6,8 +6,6 @@ import type {
   EngineRemoteAuthWorkflowInput,
   EngineRemoteOrgWorkflowInput,
   EngineRemoteRootAdminInput,
-  EngineWasmDocumentPullResponse,
-  EngineWasmPullDocumentPageInput,
   EngineWasmRemoteWorkflowKind,
   EngineWasmSyncWorkflowResult,
 } from "@tearleads/core/engine-wasm";
@@ -254,23 +252,12 @@ export function runEngineRemoteRootBillingAdmin(
 
 type SyncReadResult = Extract<
   EngineWasmSyncWorkflowResult,
-  { readonly kind: "containerProjectionsQuery" | "documentPullPage" }
+  { readonly kind: "containerProjectionsQuery" }
 >;
 
-function isSuccessOf<TKind extends SyncReadResult["kind"]>(
-  result: SyncReadResult,
-  kind: TKind,
-): result is Extract<
-  SyncReadResult,
-  { readonly kind: TKind; readonly ok: true }
-> {
-  return result.ok && result.kind === kind;
-}
-
-/** Runs a sync read and returns its result, the only one of its `kind`. */
-export function runSyncRead<TKind extends SyncReadResult["kind"]>(
+/** Runs a sync read and returns its result. */
+export function runSyncRead(
   client: EngineClient,
-  kind: TKind,
   command: EngineClientCommand,
   options?: EngineRemoteWorkflowOptions,
 ) {
@@ -282,31 +269,18 @@ export function runSyncRead<TKind extends SyncReadResult["kind"]>(
         client,
         command,
         match: (wf, expectedId): wf is SyncReadResult =>
-          wf.kind === kind &&
+          wf.kind === "containerProjectionsQuery" &&
           (expectedId === null || wf.requestId === expectedId),
         mayStart: options?.mayStart,
         operationLabel: command.method,
         signal: options?.signal,
         timeoutMs: options?.timeoutMs,
       });
-      if (isSuccessOf(result, kind)) return result;
-      throw new EngineRemoteWorkflowError(
-        result.ok
-          ? `Unexpected result '${result.kind}' for '${command.method}'.`
-          : result.error,
-        { operation: command.method },
-      );
+      if (result.ok) return result;
+      throw new EngineRemoteWorkflowError(result.error, {
+        operation: command.method,
+      });
     },
     options?.signal,
   );
-}
-
-export async function runEngineSyncPullDocumentPage(
-  client: EngineClient,
-  frontier: EngineWasmPullDocumentPageInput,
-  options?: EngineRemoteWorkflowOptions,
-): Promise<EngineWasmDocumentPullResponse> {
-  const command = { frontier, method: "syncPullDocumentPage" } as const;
-  return (await runSyncRead(client, "documentPullPage", command, options))
-    .response;
 }

@@ -63,9 +63,6 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
   ...ruled(SYNC_SERVICE, STATUS, [
     "SyncStep",
     "SyncRefreshRootLane",
-    "SyncPullDocumentPage",
-    "SyncFetchPurgeProof",
-    "SyncListDocumentAttachments",
     "SyncQueryContainerProjections",
   ]),
   ...ruled(REMOTE_SERVICE, STATUS, [

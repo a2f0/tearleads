@@ -48,24 +48,23 @@ fn devices_that_the_folder_does_not_name_are_one_incident() {
     }
 }
 
-/// What the page gets when `operation` reads Carol's devices, whom it knows by `root`. The
-/// server answers with `withheld` instead of her devices, if that is given. After each answer
-/// the page looks for incidents again.
-fn read_by_the_page(
+/// What the page gets when it lists Carol's devices, whom it knows by `root`. Her recovery
+/// key `opens` the list. The server answers with `withheld` instead of her devices, if that is
+/// given. After each answer the page looks for incidents again.
+fn listed_by_the_page(
     server: &mut MockAuthServer,
     groups: &mut Groups,
     root: &TestKeys,
-    operation: &str,
+    opens: &[u8],
     withheld: Option<&(u16, Value)>,
 ) -> Value {
     let Groups { host, state, .. } = groups;
     let read = json!({
-        "operation": operation,
+        "operation": "listDevices",
         "userId": CAROL_ID,
         "rootSigningPublicKeyBase64": encode_canonical_base64(&root.verify_key),
         "rootRecoveryPublicKeyBase64": encode_canonical_base64(&root.recovery_key),
-        // Only the list asks for it, and not before it knows the devices.
-        "unwrapSecretKeyBase64": encode_canonical_base64(&[7; 32]),
+        "unwrapSecretKeyBase64": encode_canonical_base64(opens),
     });
     let mut next = call_ok(host, state, "remoteAuthWorkflow", &read);
     while next["activeHttpRequestIds"] != json!([]) {
@@ -81,33 +80,31 @@ fn read_by_the_page(
     next["lastWorkflowResult"].clone()
 }
 
-/// The page reads somebody's devices itself before it changes a group, and the user's own for
-/// the list in Identity Manager. It gets the error that it got before, and the refusal is
-/// recorded. If it has the keys of somebody else, that says nothing of the server.
+/// The page lists devices in Identity Manager. It gets the error that it got before, and the
+/// refusal is recorded. If it has the keys of somebody else, that says nothing of the server.
 #[test]
 fn a_second_history_that_the_page_reads_is_an_incident() {
     let Carol {
         mut server,
         root,
+        recovery_secret_key: opens,
         version,
         newest_hash: newest,
         ..
     } = Carol::new();
     let other = gen_keys(0x96);
     let forked = ("equivocation".to_owned(), Some(CAROL_ID.to_owned()), 1);
-    let (state, chain) = ("deviceStateRead", Some("user_device_chain"));
+    let chain = Some("user_device_chain");
     let pins = Some("trusted_user_identity_pins");
     let unknown = "c".repeat(64);
-    for (operation, known, keys, fault, recorded) in [
-        (state, &newest, &root, None, vec![]),
-        (state, &unknown, &root, chain, vec![forked.clone()]),
-        (state, &newest, &other, pins, vec![]),
-        ("listDevices", &unknown, &root, chain, vec![forked]),
-        ("listDevices", &newest, &other, pins, vec![]),
+    for (known, keys, fault, recorded) in [
+        (&newest, &root, None, vec![]),
+        (&unknown, &root, chain, vec![forked]),
+        (&newest, &other, pins, vec![]),
     ] {
         let mut groups = Groups::live();
         groups.follow_devices_to(version, CAROL_ID, &root, known);
-        let result = read_by_the_page(&mut server, &mut groups, keys, operation, None);
+        let result = listed_by_the_page(&mut server, &mut groups, keys, &opens, None);
         assert_eq!(result["ok"], fault.is_none(), "{result}");
         if let Some(fault) = fault {
             let why = result["error"].as_str().unwrap();
@@ -117,7 +114,7 @@ fn a_second_history_that_the_page_reads_is_an_incident() {
             );
             assert!(result["errorCode"].is_null(), "{result}");
         }
-        assert_eq!(incidents(&groups), recorded, "{operation}: {fault:?}");
+        assert_eq!(incidents(&groups), recorded, "{fault:?}");
     }
 }
 
@@ -126,17 +123,15 @@ fn a_second_history_that_the_page_reads_is_an_incident() {
 fn a_withheld_history_that_the_page_reads_is_an_incident() {
     let nothing = (200, json!({ "head": null, "links": [] }));
     let unknown = (404, json!({ "error": "not found" }));
-    for operation in ["deviceStateRead", "listDevices"] {
-        for withheld in [&nothing, &unknown] {
-            let mut carol = Carol::new();
-            let mut groups = Groups::live();
-            groups.follow_devices_to(carol.version, CAROL_ID, &carol.root, &carol.newest_hash);
-            let server = &mut carol.server;
-            let result =
-                read_by_the_page(server, &mut groups, &carol.root, operation, Some(withheld));
-            assert_eq!(result["ok"], false, "{result}");
-            let recorded = about_carol("rollback", 1);
-            assert_eq!(incidents(&groups), recorded, "{operation}: {}", withheld.0);
-        }
+    for withheld in [&nothing, &unknown] {
+        let mut carol = Carol::new();
+        let mut groups = Groups::live();
+        groups.follow_devices_to(carol.version, CAROL_ID, &carol.root, &carol.newest_hash);
+        let opens = &carol.recovery_secret_key;
+        let server = &mut carol.server;
+        let result = listed_by_the_page(server, &mut groups, &carol.root, opens, Some(withheld));
+        assert_eq!(result["ok"], false, "{result}");
+        let recorded = about_carol("rollback", 1);
+        assert_eq!(incidents(&groups), recorded, "{}", withheld.0);
     }
 }

@@ -48,15 +48,9 @@ impl CancelReason {
 
 impl PendingHttpOp {
     /// Whether this is a foreground read whose result carries no error code, so
-    /// that a refused session has to be told by its message. A read of a
-    /// document deleted meanwhile reports the deletion instead.
+    /// that a refused session has to be told by its message.
     pub(crate) const fn reports_refused_session_by_message(&self) -> bool {
-        match self {
-            Self::DocumentPullPage(op) => !op.cancelled,
-            Self::DocumentAttachmentsList(op) => !op.cancelled,
-            Self::PurgeProofFetch(_) | Self::ContainerProjectionsQuery(_) => true,
-            _ => false,
-        }
+        matches!(self, Self::ContainerProjectionsQuery(_))
     }
 }
 
@@ -79,30 +73,10 @@ pub(crate) fn cancel_workflow<H: EngineHostCallbacks>(
     }
     let error = reason.message();
     match op {
-        PendingHttpOp::DocumentPullPage(p) => Some(json_obj! {
-            "kind": "documentPullPage",
-            "requestId": p.request_id,
-            "ok": false,
-            "error": error,
-        }),
-        PendingHttpOp::PurgeProofFetch(p) => Some(json_obj! {
-            "kind": "purgeProofFetch",
-            "requestId": p.request_id,
-            "ok": false,
-            "documentId": p.document_id,
-            "error": error,
-        }),
         PendingHttpOp::ContainerProjectionsQuery(p) => Some(json_obj! {
             "kind": "containerProjectionsQuery",
             "requestId": p.workflow_request_id,
             "ok": false,
-            "error": error,
-        }),
-        PendingHttpOp::DocumentAttachmentsList(p) => Some(json_obj! {
-            "kind": "documentAttachmentsList",
-            "requestId": p.request_id,
-            "ok": false,
-            "documentId": p.document_id,
             "error": error,
         }),
         PendingHttpOp::RemoteWorkflow(r) if r.is_background() => None,
