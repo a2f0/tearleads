@@ -61,11 +61,12 @@ yet, or while one identity replaces another. Between them they use
 use only `identityClient`.
 
 Key packages no longer need the WASM. The engine checks one that comes from
-outside (`checkPackage` in
+outside, and every package before it is saved to the local identity registry
+(`checkPackage` in
 [`engineIdentityKeys.ts`](../../../packages/client-sdk/src/engine/engineIdentityKeys.ts)).
-One that the device saved itself lies under AES-256-GCM, so importing it checks
-only its fingerprint. The same check in a worker at every start would take 38 ms
-or more in place of 7 ms.
+One that the device saved itself lies under AES-256-GCM, so loading it at the
+start checks only its fingerprint. The same check in a worker at every start
+would take 38 ms or more in place of 7 ms.
 
 | Caller | Reached from | Sync | RPC |
 | --- | --- | --- | --- |

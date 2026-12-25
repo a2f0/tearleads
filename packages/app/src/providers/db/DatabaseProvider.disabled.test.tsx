@@ -9,6 +9,7 @@ import {
 } from "@tearleads/crypto";
 import { act, cleanup, render } from "@testing-library/react";
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
+import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import { LocalIdentityRepository } from "../identity/localIdentityRegistry";
 import { useDestroyKey } from "../identity/useDestroyKey";
@@ -51,6 +52,7 @@ test("destroyKey fails closed against disabled DatabaseProvider without deleting
     logger: { log: () => {}, logError: () => {} },
   });
   const repository = new LocalIdentityRepository({
+    checkPackage: testEngineIdentityKeys.checkPackage,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("disabled-db-destroy-test"),
     storage: localStorage,

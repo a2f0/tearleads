@@ -14,6 +14,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { createDeferred } from "../../../test/helpers/deferred";
 import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
+import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {
   loadSecurityIncidentAcknowledgement,
@@ -51,6 +52,7 @@ async function createFixture() {
     logger: { log: () => {}, logError: () => {} },
   });
   const repository = new LocalIdentityRepository({
+    checkPackage: testEngineIdentityKeys.checkPackage,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("destroy-test"),
     storage: localStorage,

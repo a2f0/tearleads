@@ -389,7 +389,9 @@ export function IdentityProvider({ children }: PropsWithChildren) {
   const [identityTransitionInFlight, setIdentityTransitionInFlight] =
     useState(false);
   const snapshot = useTearleadsStoreSnapshot(tearleads.identity);
+  const identityKeys = hostConfig.engineIdentityKeys ?? NO_IDENTITY_KEYS;
   const localPersistence = useLocalIdentityPersistence({
+    checkPackage: identityKeys.checkPackage,
     createLocalKeyring: localKeyringLock.createLocalKeyring,
     namespace: localKeyringLock.isLocked
       ? null
@@ -429,7 +431,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     generationIdRef,
     generationInFlight,
     getEngineClient,
-    identityKeys: hostConfig.engineIdentityKeys ?? NO_IDENTITY_KEYS,
+    identityKeys,
     localPersistence,
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     onIdentitiesChanged: setIdentities,

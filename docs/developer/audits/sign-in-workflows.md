@@ -277,8 +277,9 @@ changing too.
    [answers them without a database](../../../packages/client-sdk/src/sqlite/engine-worker/README.md#calls-without-a-database).
    The second is done too: the app creates and derives identities with them, on
    the native shells in an engine over an empty in-memory database. The third is
-   done too: the engine checks a key package from outside, and a saved one, which
-   is stored with authenticated encryption, is not checked again at the start. A
+   done too: the engine checks a key package from outside and before it is saved
+   to the local identity registry, while loading a saved one (stored with
+   authenticated encryption) is not checked again at the start. A
    pairing session needs state in the worker, so it waits for step 9.
 8. **Sign-in and removal as single operations.** The engine picks the key, signs
    in, enrolls and rotates. Removal includes its rotation and its retry. The page
