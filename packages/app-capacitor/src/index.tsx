@@ -10,6 +10,7 @@ import { createTelemetryConsent } from "app/host/telemetryConsent";
 import { createRoot } from "react-dom/client";
 import { createCapacitorPurchases } from "./billing/capacitorPurchases";
 import { openCapacitorSubscriptionManagement } from "./billing/capacitorSubscriptionManagement";
+import { createNativeBackgroundAudioPlayer } from "./device/capacitorBackgroundAudio";
 import { subscribeCapacitorHostConnection } from "./device/capacitorHostConnection";
 import { subscribeCapacitorKeyboardVisibility } from "./device/capacitorKeyboardVisibility";
 import { createCapacitorNetworkStatus } from "./device/capacitorNetworkStatus";
@@ -51,12 +52,18 @@ const { apiBaseUrl, wsUrl } = resolveAppHostRuntimeConfig({
 // Error reports follow the user's anonymous-telemetry opt-in, which starts off.
 const telemetryConsent = createTelemetryConsent();
 const diagnostics = await configureNativeSentry(telemetryConsent);
+const backgroundAudioPlayer = Capacitor.isNativePlatform()
+  ? createNativeBackgroundAudioPlayer()
+  : undefined;
 const clearCapacitorNativeCache = () =>
   clearNativeAppCache({
     deleteStagedFiles: deleteStagedNativeFiles,
     // `createCapacitorPurchases()` returns the process-wide cached
     // singleton shared with `createPurchases` below.
     resetPurchases: () => createCapacitorPurchases().reset(),
+    stopBackgroundAudio: backgroundAudioPlayer
+      ? () => backgroundAudioPlayer.stop()
+      : undefined,
     wipeNativeStorage: async () => {
       await TearleadsEngine.storageWipe();
     },
@@ -80,6 +87,7 @@ if (!storageBoot.ok) {
   const { useNativeEngine, useNativeKeystore } = storageBoot;
   const hostConfig = createAppHostConfig({
     apiBaseUrl,
+    backgroundAudioPlayer,
     diagnostics,
     telemetryConsent,
     // Resolved and inlined by vite.config.ts.

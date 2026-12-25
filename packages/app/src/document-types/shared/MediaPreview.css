@@ -23,3 +23,77 @@
 .file-document-preview-frame .media-preview--video {
   background: transparent;
 }
+
+.media-preview-audio-player {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid
+    var(--color-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 0.75rem;
+  background: var(
+    --color-surface,
+    color-mix(in srgb, currentColor 4%, transparent)
+  );
+}
+
+.media-preview-audio-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.media-preview-audio-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 1px solid
+    var(--color-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 9999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.media-preview-audio-button--primary {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-color: var(--color-accent, currentColor);
+  background: var(--color-accent, currentColor);
+  color: var(--color-accent-foreground, #ffffff);
+}
+
+.media-preview-audio-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.media-preview-audio-scrubber {
+  flex: 1 1 auto;
+  min-width: 4rem;
+  accent-color: var(--color-accent, currentColor);
+}
+
+.media-preview-audio-time {
+  flex-shrink: 0;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.media-preview-audio-status {
+  margin: 0;
+  font-size: 0.8125rem;
+  opacity: 0.8;
+}
+
+.media-preview-audio-status--error {
+  color: var(--color-danger, #c62828);
+  opacity: 1;
+}

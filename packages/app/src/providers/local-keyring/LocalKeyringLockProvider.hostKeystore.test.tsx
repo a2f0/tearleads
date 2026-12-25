@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import {
   createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
@@ -9,6 +9,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import type { BackgroundAudioPlayer } from "../../host/BackgroundAudioPlayer";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   LocalKeyringLockProvider,
@@ -42,6 +43,17 @@ test("host-injected WrappingKeyKeystore keeps PIN locking enabled without touchi
   const lockRef: { current: LocalKeyringLock | null } = { current: null };
   const backingKeystore = createMemoryWrappingKeyKeystore();
   let closeCount = 0;
+  const stopAudio = mock(async () => undefined);
+  const backgroundAudioPlayer: BackgroundAudioPlayer = {
+    getSnapshot: () => ({ status: "idle" }),
+    loadAndPlay: async () => undefined,
+    pause: async () => undefined,
+    resume: async () => undefined,
+    seek: async () => undefined,
+    skipBy: async () => undefined,
+    stop: stopAudio,
+    subscribe: () => () => undefined,
+  };
   const createWrappingKeyKeystore = (): WrappingKeyKeystore => ({
     close() {
       closeCount += 1;
@@ -80,6 +92,7 @@ test("host-injected WrappingKeyKeystore keeps PIN locking enabled without touchi
       <AppHostConfigProvider
         value={createHostConfigForTest({
           apiBaseUrl: "http://api.example.test",
+          backgroundAudioPlayer,
           createWrappingKeyKeystore,
           wsUrl: "ws://events.example.test",
         })}
@@ -117,11 +130,13 @@ test("host-injected WrappingKeyKeystore keeps PIN locking enabled without touchi
       expect(lockRef.current?.isLocked).toBe(false);
     });
 
+    expect(stopAudio).not.toHaveBeenCalled();
     act(() => {
       expect(lockRef.current?.lock()).toBe(true);
     });
     await waitFor(() => {
       expect(lockRef.current?.isLocked).toBe(true);
+      expect(stopAudio).toHaveBeenCalledTimes(1);
     });
 
     await expect(lockRef.current?.unlock("111111")).resolves.toBe(false);

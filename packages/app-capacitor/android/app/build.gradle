@@ -158,6 +158,8 @@ dependencies {
     implementation "androidx.core:core-splashscreen:${rootProject.ext.coreSplashScreenVersion}"
     implementation "androidx.credentials:credentials:${rootProject.ext.androidxCredentialsVersion}"
     implementation "androidx.credentials:credentials-play-services-auth:${rootProject.ext.androidxCredentialsVersion}"
+    implementation "androidx.media3:media3-exoplayer:${rootProject.ext.androidxMedia3Version}"
+    implementation "androidx.media3:media3-session:${rootProject.ext.androidxMedia3Version}"
     implementation project(':capacitor-android')
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'

@@ -13,6 +13,7 @@ import {
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import { classNames } from "../../components/shared/classNames";
+import type { BackgroundAudioTrack } from "../../host/BackgroundAudioPlayer";
 import {
   type FilePreviewKind,
   filePreviewFillsPane,
@@ -51,6 +52,7 @@ interface PreviewCandidate {
 
 export interface FileDocumentPreview {
   readonly attachment: DocumentAttachment;
+  readonly audioTrack?: BackgroundAudioTrack | undefined;
   readonly content: FileDocumentPreviewContent;
   readonly kind: InlinePreviewKind;
 }
@@ -186,18 +188,37 @@ export function useFileDocumentPreview(params: {
   return useMemo(
     () =>
       candidate
-        ? { attachment: candidate.attachment, content, kind: candidate.kind }
+        ? {
+            attachment: candidate.attachment,
+            audioTrack:
+              candidate.kind === "audio"
+                ? {
+                    fileName: candidate.attachment.name,
+                    mimeType: candidate.attachment.mimeType,
+                    readBytes: () =>
+                      readAutomaticPreviewBlobBytes(
+                        blobStore,
+                        candidate.storageKey,
+                      ),
+                    title: candidate.attachment.name,
+                    trackId: candidate.storageKey,
+                  }
+                : undefined,
+            content,
+            kind: candidate.kind,
+          }
         : null,
-    [candidate, content],
+    [blobStore, candidate, content],
   );
 }
 
 function ReadyPreview(params: {
+  audioTrack?: BackgroundAudioTrack | undefined;
   content: ReadyPreviewContent;
   label: string;
   onOpenImage: () => void;
 }) {
-  const { content, label, onOpenImage } = params;
+  const { audioTrack, content, label, onOpenImage } = params;
   if (content.kind === "text") {
     return (
       <TextPreview className="file-document-text-preview" content={content} />
@@ -206,6 +227,7 @@ function ReadyPreview(params: {
 
   const media = (
     <MediaPreview
+      audioTrack={content.kind === "audio" ? audioTrack : undefined}
       className="file-document-media-preview"
       kind={content.kind}
       label={label}
@@ -231,7 +253,7 @@ export function FileDocumentPreviewPanel(params: {
   onDownload?: (() => void) | undefined;
   preview: FileDocumentPreview;
 }) {
-  const { attachment, content, kind } = params.preview;
+  const { attachment, audioTrack, content, kind } = params.preview;
   const [viewerOpen, setViewerOpen] = useState(false);
   const imageUrl =
     content.status === "ready" && content.kind === "image" ? content.url : null;
@@ -251,6 +273,7 @@ export function FileDocumentPreviewPanel(params: {
         >
           {content.status === "ready" ? (
             <ReadyPreview
+              audioTrack={audioTrack}
               content={content}
               label={attachment.name}
               onOpenImage={() => setViewerOpen(true)}
