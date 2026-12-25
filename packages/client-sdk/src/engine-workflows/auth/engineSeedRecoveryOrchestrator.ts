@@ -1,7 +1,3 @@
-import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-} from "@tearleads/crypto";
 import type {
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
@@ -14,30 +10,6 @@ import type { Tearleads } from "../../Tearleads";
 export interface SeedPhraseAccount {
   readonly rootIdentity: RootPublicIdentity;
   readonly seedPhrase: string;
-}
-
-/**
- * The public keys of the account that `seedPhrase` belongs to. Its fingerprint names the
- * account's local database, so the page needs it before the engine can open that.
- */
-export async function deriveSeedPhraseRootIdentity(
-  seedPhrase: string,
-): Promise<RootPublicIdentity> {
-  const derived = generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
-  try {
-    return {
-      encapsulationPublicKey: new Uint8Array(
-        derived.encapsulationKeyPair.publicKey,
-      ),
-      signingFingerprint: await toFingerprint(
-        derived.signingKeyPair.signingPublicKey,
-      ),
-      signingPublicKey: new Uint8Array(derived.signingKeyPair.signingPublicKey),
-    };
-  } finally {
-    derived.signingKeyPair.signingPrivateKey.fill(0);
-    derived.encapsulationKeyPair.secretKey.fill(0);
-  }
 }
 
 /**

@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import { renderHook, waitFor } from "@testing-library/react";
+import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 import { useGenerateKey } from "./localIdentityGeneration";
 
 function tearleadsStub(): Tearleads {
@@ -28,6 +29,7 @@ test("a new identity is stored only after its pre-persist work finished", async 
       ensureIdentityDatabaseReady: async () => {},
       generationIdRef: { current: 0 },
       generationInFlight: { current: false },
+      identityKeys: testEngineIdentityKeys,
       persistLocalIdentity,
       tearleads: tearleadsStub(),
     }),
@@ -64,6 +66,7 @@ test("a root bootstrap refused as busy runs again and the identity is created", 
       ensureIdentityDatabaseReady: async () => {},
       generationIdRef: { current: 0 },
       generationInFlight: { current: false },
+      identityKeys: testEngineIdentityKeys,
       persistLocalIdentity,
       tearleads,
     }),

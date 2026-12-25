@@ -25,7 +25,10 @@ import {
   ELECTROBUN_KEYSTORE_STATE_FILE,
   NativeKeystoreManager,
 } from "./nativeKeystoreManager";
-import { createElectrobunNativeEngineClient } from "./renderer/electrobunNativeEngineClient";
+import {
+  createElectrobunNativeEngineClient,
+  createElectrobunNativeEngineIdentityKeys,
+} from "./renderer/electrobunNativeEngineClient";
 import { createElectrobunNativeKeystore } from "./renderer/electrobunNativeKeystore";
 import { createElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClient";
 
@@ -281,6 +284,20 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     }
 
     await bridgeClient.wipeStorage();
+    expect(existsSync(join(rootDir, "native-engine"))).toBe(false);
+  });
+
+  test("creates and derives identities in an engine that leaves nothing behind", async () => {
+    const keys = createElectrobunNativeEngineIdentityKeys(bridgeClient);
+    const created = await keys.create();
+    expect(created.seedPhrase.split(" ")).toHaveLength(24);
+    expect(await keys.derive(created.seedPhrase)).toEqual(created);
+    expect(await keys.derivePublic(created.seedPhrase)).toEqual({
+      encapsulationPublicKey: created.encapsulationKeyPair.publicKey,
+      signingFingerprint: created.signingFingerprint,
+      signingPublicKey: created.signingKeyPair.signingPublicKey,
+    });
+    await expect(keys.derive("not a phrase")).rejects.toThrow("24 words");
     expect(existsSync(join(rootDir, "native-engine"))).toBe(false);
   });
 

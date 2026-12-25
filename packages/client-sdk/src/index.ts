@@ -382,16 +382,19 @@ export {
   type CreateDirectEngineTransportOptions,
   type CreateRemoteEngineTransportOptions,
   type CreateWorkerEngineTransportOptions,
+  createBrowserEngineIdentityKeys,
   createBrowserRustEngineClient,
   createDirectEngineTransport,
   createEngineClient,
+  createEngineIdentityKeys,
+  createNativeEngineIdentityKeys,
   createRemoteEngineTransport,
   createWorkerEngineTransport,
   type DirectEngineHost,
-  deriveRemoteEngineBlobKey,
   type EngineClient,
   type EngineClientCommand,
   type EngineClientCommandResult,
+  type EngineIdentityKeys,
   type EngineSliceId,
   type EngineSliceParamsMap,
   type EngineSliceRevisionEntry,
@@ -402,6 +405,7 @@ export {
   type EngineTransportPushHandlers,
   type EngineWasmSyncStatus,
   type RemoteEngineChannel,
+  remoteEngineOpenParams,
 } from "./engine";
 export type { ProvisionedSystemContainerSpec } from "./engine-workflows/org/defaultProvisionedSystemContainers";
 export type {

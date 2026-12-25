@@ -1,10 +1,5 @@
-import type { Tearleads } from "@tearleads/client-sdk";
+import type { EngineIdentityKeys, Tearleads } from "@tearleads/client-sdk";
 import { retryWhileDatabaseBusy } from "@tearleads/client-sdk/sqlite";
-import {
-  createIdentitySeedPhrase,
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-} from "@tearleads/crypto";
 import { type MutableRefObject, useCallback } from "react";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 
@@ -26,6 +21,7 @@ async function installGeneratedIdentity(
     readonly ensureIdentityDatabaseReady: (
       signingFingerprint: string,
     ) => Promise<void>;
+    readonly identityKeys: EngineIdentityKeys;
     readonly persistLocalIdentity: (
       shouldPersist?: () => boolean,
     ) => Promise<void>;
@@ -36,12 +32,10 @@ async function installGeneratedIdentity(
   options: GenerateKeyOptions | undefined,
 ): Promise<boolean> {
   const { tearleads } = input;
-  const seedPhrase = createIdentitySeedPhrase();
-  const { encapsulationKeyPair, signingKeyPair } =
-    generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
+  const { signingFingerprint, ...keys } = await input.identityKeys.create();
+  if (!isCurrent()) {
+    return false;
+  }
   await input.ensureIdentityDatabaseReady(signingFingerprint);
   if (!isCurrent()) {
     return false;
@@ -55,11 +49,7 @@ async function installGeneratedIdentity(
     // nothing dispatches against the previous identity's database in between.
     input.clearDatabase?.();
   }
-  await tearleads.identity.setKeyPairs({
-    encapsulationKeyPair,
-    seedPhrase,
-    signingKeyPair,
-  });
+  await tearleads.identity.setKeyPairs(keys);
   // In rust-engine mode (`skipLegacyDatabaseBootstrap`), AppRuntimeLifecycleProvider
   // opens the new identity's engine asynchronously after `setKeyPairs` publishes
   // the new fingerprint, and `useBootstrapCryptoSessionContainer` bootstraps its
@@ -92,6 +82,7 @@ export function useGenerateKey(input: {
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
+  readonly identityKeys: EngineIdentityKeys;
   readonly persistLocalIdentity: (
     shouldPersist?: () => boolean,
   ) => Promise<void>;
@@ -103,6 +94,7 @@ export function useGenerateKey(input: {
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
+    identityKeys,
     persistLocalIdentity,
     skipLegacyDatabaseBootstrap,
     tearleads,
@@ -123,6 +115,7 @@ export function useGenerateKey(input: {
           {
             clearDatabase,
             ensureIdentityDatabaseReady,
+            identityKeys,
             persistLocalIdentity,
             skipLegacyDatabaseBootstrap,
             tearleads,
@@ -151,6 +144,7 @@ export function useGenerateKey(input: {
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
+      identityKeys,
       persistLocalIdentity,
       skipLegacyDatabaseBootstrap,
       tearleads,

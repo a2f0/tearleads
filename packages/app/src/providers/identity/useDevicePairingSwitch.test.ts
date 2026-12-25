@@ -1,10 +1,8 @@
 import { expect, mock, test } from "bun:test";
 import { TwoFactorLoginError } from "@tearleads/client-sdk";
-import { renderHook } from "@testing-library/react";
-import { AppHostConfigTestWrapper } from "../../../test/helpers/appHostConfigWrapper";
+import { renderPairingAndRecoveryActions } from "../../../test/helpers/renderPairingAndRecoveryActions";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 import type { LocalIdentityRepository } from "./localIdentityRegistry";
-import { useDevicePairingAndRecoveryActions } from "./useDevicePairingAndRecoveryActions";
 
 function createTestKeyPackage(signingFingerprint: string) {
   return {
@@ -95,33 +93,26 @@ test("switchActiveIdentity persists the current identity, transitions cleanly, a
   } as unknown as LocalIdentityRepository;
   const onIdentitiesChanged = mock(() => undefined);
 
-  const { result } = renderHook(
-    () =>
-      useDevicePairingAndRecoveryActions({
-        clearDatabase: () => {
-          order.push("clear-db");
-        },
-        ensureIdentityDatabaseReady: async (fp) => {
-          order.push(`db:${fp}`);
-        },
-        generationIdRef: { current: 1 },
-        generationInFlight: { current: false },
-        localPersistence,
-        onIdentitiesChanged,
-        persistLocalIdentity: async () => {
-          order.push("persist-new");
-        },
-        persistSessionBeforeIdentityTransition: async () => {
-          order.push("persist-prev-session");
-        },
-        setTransitionInFlight: (inFlight) => {
-          order.push(`transition:${inFlight}`);
-        },
-        tearleads,
-        transitionInFlightRef: { current: false },
-      }),
-    { wrapper: AppHostConfigTestWrapper },
-  );
+  const { result } = renderPairingAndRecoveryActions({
+    clearDatabase: () => {
+      order.push("clear-db");
+    },
+    ensureIdentityDatabaseReady: async (fp) => {
+      order.push(`db:${fp}`);
+    },
+    localPersistence,
+    onIdentitiesChanged,
+    persistLocalIdentity: async () => {
+      order.push("persist-new");
+    },
+    persistSessionBeforeIdentityTransition: async () => {
+      order.push("persist-prev-session");
+    },
+    setTransitionInFlight: (inFlight) => {
+      order.push(`transition:${inFlight}`);
+    },
+    tearleads,
+  });
 
   const outcome = await result.current.completeDevicePairing(
     "pairing-switch",
@@ -208,25 +199,17 @@ test("switchActiveIdentity rolls back to the previous identity and session on Tw
   } as unknown as LocalIdentityRepository;
   const readyDbs: string[] = [];
 
-  const { result } = renderHook(
-    () =>
-      useDevicePairingAndRecoveryActions({
-        clearDatabase: () => undefined,
-        ensureIdentityDatabaseReady: async (fp) => {
-          readyDbs.push(fp);
-        },
-        generationIdRef: { current: 1 },
-        generationInFlight: { current: false },
-        localPersistence,
-        onIdentitiesChanged: () => undefined,
-        persistLocalIdentity: async () => undefined,
-        persistSessionBeforeIdentityTransition: async () => undefined,
-        setTransitionInFlight: () => undefined,
-        tearleads,
-        transitionInFlightRef: { current: false },
-      }),
-    { wrapper: AppHostConfigTestWrapper },
-  );
+  const { result } = renderPairingAndRecoveryActions({
+    clearDatabase: () => undefined,
+    ensureIdentityDatabaseReady: async (fp) => {
+      readyDbs.push(fp);
+    },
+    localPersistence,
+    onIdentitiesChanged: () => undefined,
+    persistLocalIdentity: async () => undefined,
+    persistSessionBeforeIdentityTransition: async () => undefined,
+    tearleads,
+  });
 
   await expect(
     result.current.completeDevicePairing("pairing-2fa", newFingerprint, {
@@ -300,23 +283,15 @@ test("switchActiveIdentity restores the previous identity if clearing keys fails
     },
   } as unknown as ReturnType<typeof useTearleads>;
 
-  const { result } = renderHook(
-    () =>
-      useDevicePairingAndRecoveryActions({
-        clearDatabase: () => undefined,
-        ensureIdentityDatabaseReady: async (fp) => {
-          readyDbs.push(fp);
-        },
-        generationIdRef: { current: 1 },
-        generationInFlight: { current: false },
-        persistLocalIdentity: async () => undefined,
-        persistSessionBeforeIdentityTransition: async () => undefined,
-        setTransitionInFlight: () => undefined,
-        tearleads,
-        transitionInFlightRef: { current: false },
-      }),
-    { wrapper: AppHostConfigTestWrapper },
-  );
+  const { result } = renderPairingAndRecoveryActions({
+    clearDatabase: () => undefined,
+    ensureIdentityDatabaseReady: async (fp) => {
+      readyDbs.push(fp);
+    },
+    persistLocalIdentity: async () => undefined,
+    persistSessionBeforeIdentityTransition: async () => undefined,
+    tearleads,
+  });
 
   await expect(
     result.current.completeDevicePairing("pairing-clear-fail", newFingerprint, {

@@ -1,5 +1,4 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import * as Crypto from "@tearleads/crypto";
 import { waitFor } from "@testing-library/react";
 import { AppTestRuntimeScopeProbe } from "../../test/helpers/appRuntimeIdle";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
@@ -10,6 +9,7 @@ import {
 } from "../../test/helpers/paneTestUtils";
 import { PaneWindowingTestProvider } from "../../test/helpers/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../test/helpers/renderEmptyDesktop";
+import { testEngineIdentityKeys } from "../../test/helpers/testEngineIdentityKeys";
 import { DeveloperModeProvider } from "../providers/developer-mode/DeveloperModeProvider";
 import { DualPaneProvider, PaneSideProvider } from "../shell/pane/dual-pane";
 import { PaneProvider } from "../shell/pane/runtime/PaneProvider";
@@ -31,12 +31,9 @@ function ProvisioningProbe() {
 test(
   "a failed automatic key generation is reported instead of spinning",
   async () => {
-    const generate = spyOn(
-      Crypto,
-      "generateIdentityKeyPairsFromSeedPhrase",
-    ).mockImplementation(() => {
-      throw new Error("entropy unavailable");
-    });
+    const generate = spyOn(testEngineIdentityKeys, "create").mockRejectedValue(
+      new Error("entropy unavailable"),
+    );
     try {
       const view = renderEmptyDesktop(
         <PaneWindowingTestProvider>

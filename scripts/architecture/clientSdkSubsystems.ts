@@ -290,7 +290,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     package: "client-sdk",
     responsibility:
       "Host-agnostic reactive EngineClient over the Rust engine ViewModel slice protocol, with explicit slice-fetch state transitions and worker, direct, and remote native-bridge transports.",
-    seam: "createEngineClient; createWorkerEngineTransport; createDirectEngineTransport; createRemoteEngineTransport; deriveRemoteEngineBlobKey",
+    seam: "createEngineClient; createWorkerEngineTransport; createDirectEngineTransport; createRemoteEngineTransport; remoteEngineOpenParams",
     paths: [`${sdk}/engine/`],
     surface: rustEngineClientSurface,
   },

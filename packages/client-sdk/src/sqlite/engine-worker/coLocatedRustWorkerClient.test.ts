@@ -2,10 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { readEngineWasm } from "@tearleads/test-utils";
 import { decodeRpcMethod, rpcOk } from "../../engine/engineProtoWire.testUtils";
-import {
-  createBrowserRustEngineCoordinator,
-  DEFAULT_RUST_ENGINE_WORKER_URL,
-} from "./browserRustEngineCoordinator";
+import { createBrowserRustEngineCoordinator } from "./browserRustEngineCoordinator";
 import {
   LocalBroadcastHub,
   realSqliteWasmBackend,
@@ -36,6 +33,7 @@ import type {
   CoLocatedDatabaseBackend,
   CoLocatedEngineOpenOptions,
 } from "./protocol";
+import { DEFAULT_RUST_ENGINE_WORKER_URL } from "./shortLivedRustEngineWorker";
 
 const ENGINE_WASM_PATH = resolve(
   import.meta.dir,

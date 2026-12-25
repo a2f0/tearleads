@@ -68,10 +68,8 @@ skips the WASM.
 | Caller | Reached from | Sync | RPC |
 | --- | --- | --- | --- |
 | `importKeyPackage`, version 1: checks both key pairs and the seed phrase | [`localIdentityPersistence.ts:91`](../../../packages/app/src/providers/identity/localIdentityPersistence.ts), on every start with a saved root-key identity; `localIdentityTransition.ts:97`; `identityPairingRollback.ts:97` | no | none |
-| `parseIdentityKeyPackage`, `createIdentityKeyPackage`, version 1: check an imported package, or build one from a typed seed phrase and derive its key pairs again | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts), `localIdentitySeedPhraseRestore.ts:7` | no | none |
+| `parseIdentityKeyPackage`, `createIdentityKeyPackage`, version 1: check an imported package, or build one from a typed seed phrase and derive its key pairs again | [`localIdentitySwitching.ts:246`](../../../packages/app/src/providers/identity/localIdentitySwitching.ts), `localIdentitySeedPhraseRestore.ts:15` | no | none |
 | `exportKeyPackage`, version 1: checks the seed phrase, if there is one, against the key pairs. During a switch the previous identity's database can be open | `localIdentityPersistence.ts:232`, `localIdentityTransition.ts:64`, `identityPairingRollback.ts:38` | no | none |
-| New seed phrase and its key pairs | [`localIdentityGeneration.ts:39`](../../../packages/app/src/providers/identity/localIdentityGeneration.ts) | no | none |
-| Key pairs from a typed seed phrase | [`localIdentitySeedPhraseRestore.ts:6`](../../../packages/app/src/providers/identity/localIdentitySeedPhraseRestore.ts), [`deriveSeedPhraseRootIdentity`](../../../packages/client-sdk/src/engine-workflows/auth/engineSeedRecoveryOrchestrator.ts) | no | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
 | Seed phrase check | `useDevicePairingAndRecoveryActions.ts:350`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
 | Seed account key pairs (manual seeding) | [`engineSeedAccounts.ts:57`](../../../packages/app/src/providers/seed/engineSeedAccounts.ts) | no | none |
 

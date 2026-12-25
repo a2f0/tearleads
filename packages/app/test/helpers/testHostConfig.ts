@@ -4,6 +4,7 @@ import {
   createAppBuildInfo,
   createAppHostConfig,
 } from "../../src/host/AppHostConfig";
+import { testEngineIdentityKeys } from "./testEngineIdentityKeys";
 
 /**
  * The build a test host stamps: the web target, with no commit or version,
@@ -20,5 +21,9 @@ const TEST_BUILD_INFO = createAppBuildInfo({
 export function createHostConfigForTest(
   options: Omit<AppHostConfigOptions, "buildInfo">,
 ): AppHostConfig {
-  return createAppHostConfig({ buildInfo: TEST_BUILD_INFO, ...options });
+  return createAppHostConfig({
+    buildInfo: TEST_BUILD_INFO,
+    engineIdentityKeys: testEngineIdentityKeys,
+    ...options,
+  });
 }

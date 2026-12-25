@@ -19,6 +19,7 @@ import {
   type CoLocatedRustWorkerResultPayload,
   describeBrokenWorker,
   isCoLocatedRustWorkerResponse,
+  transferableBuffer,
   zeroFrame,
 } from "./coLocatedRustWorkerProtocol";
 import { EngineLostError } from "./engineLostError";
@@ -64,15 +65,6 @@ interface PendingWorkerRequest {
 }
 
 /** The whole buffer of `bytes`, when posting can move it instead of copying. */
-function transferableBuffer(bytes: Uint8Array | undefined): Transferable[] {
-  return bytes !== undefined &&
-    bytes.buffer instanceof ArrayBuffer &&
-    bytes.byteOffset === 0 &&
-    bytes.byteLength === bytes.buffer.byteLength
-    ? [bytes.buffer]
-    : [];
-}
-
 /**
  * Owns the active Dedicated Worker running `tearleads-engine-wasm` +
  * `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) + synchronous OPFS blob pack
