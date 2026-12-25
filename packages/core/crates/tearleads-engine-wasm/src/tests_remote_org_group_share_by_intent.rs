@@ -119,10 +119,7 @@ fn what_is_recorded_about_another_name_says_which_folder_was_to_be_shared() {
     );
     assert_eq!(incident.object_id.as_deref(), Some(OTHER_ID));
     assert_eq!(incident.organization_id.as_deref(), Some(ORG_ID));
-    assert_eq!(
-        incident.trust_domain.as_deref(),
-        Some("https://api.tearleads.test")
-    );
+    assert_eq!(incident.trust_domain.as_deref(), Some(API));
 }
 
 #[test]
