@@ -77,7 +77,7 @@ async function openEphemeralSeedEngine(
 }
 
 function encodeSeedRootKeys(
-  keys: Pick<DerivedSeedIdentity, "encapsulationKeyPair" | "signingKeyPair">,
+  keys: Pick<SeedIdentityKeys, "encapsulationKeyPair" | "signingKeyPair">,
 ) {
   return {
     recoveryPublicKeyBase64: encodeSecretBytesZeroizingCopy(
@@ -101,9 +101,9 @@ async function loginSeedAccountWithEngine(
 ): Promise<{
   readonly authToken: string;
   readonly client: EngineClient;
-  readonly encapsulationKeyPair: DerivedSeedIdentity["encapsulationKeyPair"];
+  readonly encapsulationKeyPair: SeedIdentityKeys["encapsulationKeyPair"];
   readonly organizationId: string | null;
-  readonly signingKeyPair: DerivedSeedIdentity["signingKeyPair"];
+  readonly signingKeyPair: SeedIdentityKeys["signingKeyPair"];
   readonly userId: string;
 } | null> {
   const opened = await openEphemeralSeedEngine(options, recoveryKey);
