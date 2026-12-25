@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   createEngineRuntimeShell,
+  createIdentityKeyPackage,
   createMemoryBlobStore,
   type Tearleads,
 } from "@tearleads/client-sdk";
@@ -258,9 +259,13 @@ test("failed key-package import startup leaves the restored identity uncommitted
 });
 
 test("a package whose phrase derives other keys is refused before anything changes", async () => {
-  const identityA = await createKeyPackage();
+  const identityA = await createIdentityKeyPackage(
+    await testEngineIdentityKeys.create(),
+  );
   const identityB = await createKeyPackage();
-  if (identityA.version !== 1) throw new Error("Expected a root-key package.");
+  if (identityA.version !== 1 || !identityA.seedPhrase) {
+    throw new Error("Expected a seed-phrase root-key package.");
+  }
   const tearleads = createQuietTearleads();
   await tearleads.identity.importKeyPackage(identityA);
   const changes: string[] = [];
