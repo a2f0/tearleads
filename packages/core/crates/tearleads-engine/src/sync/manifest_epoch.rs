@@ -58,7 +58,17 @@ pub(super) fn hash_at_epoch(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use tearleads_client::repos::incidents::list_security_incidents;
+    use tearleads_client::repos::restored_checkpoints::{
+        RestoredCheckpoint, list_restored_checkpoints, replace_restored_checkpoints,
+    };
+
+    use super::super::purge_world::{TRASH, World};
+    use super::super::purge_world_people::hash_of;
     use super::*;
+    use crate::admin_roster_vouching_fixtures::ORG_ID;
 
     fn links(states: &[(&str, Option<&str>, i64)]) -> StringMap<(Option<String>, i64)> {
         let link = |(hash, before, epoch): &(&str, Option<&str>, i64)| {
@@ -91,5 +101,37 @@ mod tests {
     fn a_history_that_runs_in_a_circle_ends() {
         let shown = links(&[("a", Some("b"), 5), ("b", Some("a"), 5)]);
         assert_eq!(hash_at_epoch("a", 1, &shown), None);
+    }
+
+    /// A restored file names an earlier state of a folder than the server has now.
+    #[test]
+    fn a_folder_that_has_changed_since_the_backup_is_compared_along_its_history() {
+        for (is_right, codes) in [(true, vec![]), (false, vec!["equivocation".to_owned()])] {
+            let mut world = World::new();
+            let first = hash_of(
+                world.folder(TRASH)["path"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap(),
+            );
+            world.rekey(TRASH);
+            let in_file = RestoredCheckpoint {
+                object_kind: "container".to_owned(),
+                object_id: TRASH.to_owned(),
+                organization_id: ORG_ID.to_owned(),
+                position: 1,
+                hash: if is_right { first } else { "ab".repeat(32) },
+            };
+            replace_restored_checkpoints(&mut world.db, &[in_file]).unwrap();
+
+            world.read_folder(TRASH).unwrap();
+            assert_eq!(world.verified_epoch(TRASH), Some(2), "{is_right}");
+            let found = list_security_incidents(&mut world.db, 10).unwrap();
+            let found: Vec<String> = found.into_iter().map(|it| it.code).collect();
+            assert_eq!(found, codes, "{is_right}");
+            let open = list_restored_checkpoints(&mut world.db, "container", TRASH);
+            assert_eq!(open.unwrap(), [], "{is_right}");
+        }
     }
 }
