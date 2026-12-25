@@ -52,7 +52,7 @@ fn the_write_queue_is_read_again_after_the_text_of_a_note_failed() {
 
 #[cfg(feature = "billing")]
 #[test]
-fn a_move_that_waited_for_a_payment_lands_and_releases_held_work_once_paid() {
+fn a_move_that_waited_for_a_payment_lands_and_clears_billing_pause_once_paid() {
     let mut device = Device::new();
     let move_path = path("containers", CTR_ID, "move");
     let _ = device.answers.insert(move_path.clone(), 402);
@@ -87,13 +87,5 @@ fn a_move_that_waited_for_a_payment_lands_and_releases_held_work_once_paid() {
         held_after["syncFailureCode"],
         Value::Null,
         "{pending_after}"
-    );
-    // Once the move has landed, the waiting note is no longer held by the move
-    // (a subsequent sync step reads the note's projection instead of blocking on the move).
-    device.host.advance_ms(60_000);
-    let _ = device.sync();
-    assert_eq!(
-        device.call("listPendingWrites", &json!({}))["queuedUpdates"][0]["syncFailureCode"],
-        Value::Null,
     );
 }

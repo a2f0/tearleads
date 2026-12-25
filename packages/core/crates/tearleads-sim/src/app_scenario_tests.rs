@@ -174,7 +174,15 @@ fn queued_local_entries(
         .updates
         .iter()
         .filter(|update| update.status == "queued_local")
-        .map(|update| (update.id.clone(), update.update_data.clone()))
+        .map(|update| {
+            (
+                update
+                    .update_id
+                    .clone()
+                    .expect("queued_local entry has an update_id"),
+                update.update_data.clone(),
+            )
+        })
         .collect())
 }
 
@@ -205,6 +213,7 @@ fn an_edit_whose_answer_was_lost_is_stored_once_after_restart() -> Result<(), Si
     let (mut app, note, before) = commit_with_lost_response(0xA991_0026)?;
     let queued_before_restart = queued_local_entries(&mut app, &note)?;
     assert_eq!(queued_before_restart.len(), 1);
+    let expected_update_id = queued_before_restart[0].0.clone();
 
     // Restart on the same DB while offline; the queued update id survives.
     app.expect_silent_phone("restart offline with lost commit response", |app| {
@@ -217,14 +226,17 @@ fn an_edit_whose_answer_was_lost_is_stored_once_after_restart() -> Result<(), Si
         queued_before_restart
     );
 
-    // Replaying after restart resends the same update id; the server deduplicates it.
+    // Replaying after restart re-encrypts the edit with the same update id, so
+    // the server refuses the duplicate id with 409 and the phone pulls to settle.
     app.device(PHONE).go_online()?;
     app.world.settle()?;
     assert_eq!(app.queued_updates(PHONE, &note), 0);
-    assert_eq!(
-        app.world.server().unwrap().documents[&note].updates.len(),
-        before + 1
-    );
+    {
+        let server = app.world.server().unwrap();
+        let stored_updates = &server.documents[&note].updates;
+        assert_eq!(stored_updates.len(), before + 1);
+        assert_eq!(stored_updates.last().unwrap().update_id, expected_update_id);
+    }
     assert_eq!(app.text(LAPTOP, &note), "Market\nmilk");
     assert_eq!(app.text(PHONE, &note), "Market\nmilk");
     app.expect_healthy(PHONE);
@@ -241,31 +253,51 @@ fn two_quick_edits_and_restart_queue_each_edit_once() -> Result<(), SimError> {
             0xA991_0028
         })?;
         let note = app.note.clone();
-        if !sync_between {
+        let before = app.world.server().unwrap().documents[&note].updates.len();
+        if sync_between {
+            // Partition the phone while keeping it online so edit 1 launches a
+            // live sync pass whose HTTP failure arrives after edit 2 commits.
+            app.world
+                .server()
+                .unwrap()
+                .faults
+                .partitioned_devices
+                .insert(PHONE.to_owned());
+        } else {
             app.device(PHONE).go_offline()?;
         }
         app.device(PHONE)
             .write_text(&note, "Groceries\nmilk\nfirst")?;
-        if sync_between {
-            // Start the sync pass for the first edit without delivering the server's reply,
-            // then make a second edit and restart offline.
-            app.device(PHONE).go_offline()?;
-        }
         app.device(PHONE)
             .write_text(&note, "Groceries\nmilk\nfirst\nsecond")?;
+        if sync_between {
+            assert!(
+                app.device(PHONE).deliver_next()?,
+                "edit 1 should have an in-flight sync request"
+            );
+            app.device(PHONE).go_offline()?;
+        }
         app.device(PHONE).close();
         app.device(PHONE).open()?;
         app.device(PHONE).start_sync()?;
 
         let queued = queued_local_entries(&mut app, &note)?;
         assert_eq!(queued.len(), 2, "sync_between={sync_between}");
+        assert_ne!(queued[0].0, queued[1].0, "sync_between={sync_between}");
         assert!(queued[0].1.is_some() && queued[1].1.is_some());
         assert_ne!(queued[0].1, queued[1].1, "sync_between={sync_between}");
 
         app.device(PHONE).go_online()?;
         app.world.settle()?;
         assert_eq!(app.queued_updates(PHONE, &note), 0);
+        // The two queued local edits coalesce into one uploaded update on sync.
+        assert_eq!(
+            app.world.server().unwrap().documents[&note].updates.len(),
+            before + 1,
+            "sync_between={sync_between}"
+        );
         assert_eq!(app.text(LAPTOP, &note), "Groceries\nmilk\nfirst\nsecond");
+        assert_eq!(app.text(PHONE, &note), "Groceries\nmilk\nfirst\nsecond");
         app.expect_healthy(PHONE);
         app.expect_healthy(LAPTOP);
     }
