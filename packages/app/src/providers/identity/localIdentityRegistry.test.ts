@@ -61,7 +61,7 @@ function createMemoryStorage(): LocalIdentityStorage & {
 test("local identity registry retains multiple identities and active selection", async () => {
   const storage = createMemoryStorage();
   const repository = new LocalIdentityRepository({
-    checkPackage: testEngineIdentityKeys.checkPackage,
+    identityKeys: testEngineIdentityKeys,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("registry-test"),
     storage,
@@ -97,7 +97,7 @@ test("removing one identity leaves the shared registry key usable by another", a
   const keyring = createSharedMemoryLocalKeyringFactory()();
   const scope = localIdentityScope("registry-remove-test");
   const repository = new LocalIdentityRepository({
-    checkPackage: testEngineIdentityKeys.checkPackage,
+    identityKeys: testEngineIdentityKeys,
     keyring,
     scope,
     storage,
@@ -122,7 +122,7 @@ test("removing one identity leaves the shared registry key usable by another", a
 
 test("removing the active identity selects the first remaining identity", async () => {
   const repository = new LocalIdentityRepository({
-    checkPackage: testEngineIdentityKeys.checkPackage,
+    identityKeys: testEngineIdentityKeys,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("registry-active-fallback-test"),
     storage: createMemoryStorage(),
@@ -147,7 +147,7 @@ test("removing the active identity selects the first remaining identity", async 
 
 test("local identity registry persists and parses version 2 device-backed packages", async () => {
   const repository = new LocalIdentityRepository({
-    checkPackage: testEngineIdentityKeys.checkPackage,
+    identityKeys: testEngineIdentityKeys,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("registry-v2-test"),
     storage: createMemoryStorage(),
@@ -165,7 +165,7 @@ test("local identity registry persists and parses version 2 device-backed packag
 test("local identity registry refuses to save mismatched keys or phrases", async () => {
   const storage = createMemoryStorage();
   const repository = new LocalIdentityRepository({
-    checkPackage: testEngineIdentityKeys.checkPackage,
+    identityKeys: testEngineIdentityKeys,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("registry-reject-test"),
     storage,

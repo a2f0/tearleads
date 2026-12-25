@@ -39,7 +39,7 @@ test("identity seed phrases restore deterministic key pairs", async () => {
 
   const keyPackage = await source.exportKeyPackage();
   source.destroy();
-  await source.importKeyPackage(JSON.parse(JSON.stringify(keyPackage)));
+  await source.importKeyPackage(structuredClone(keyPackage));
 
   if (keyPackage.version !== 1) throw new Error("Expected v1 key package");
   expect(keyPackage.seedPhrase).toBe(seedPhrase);

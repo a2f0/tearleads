@@ -35,7 +35,7 @@ interface LocalIdentityRegistry {
 }
 
 interface LocalIdentityRepositoryOptions {
-  readonly checkPackage: EngineIdentityKeys["checkPackage"];
+  readonly identityKeys: Pick<EngineIdentityKeys, "checkPackage">;
   readonly keyring: LocalKeyring;
   readonly scope: LocalKeyringScope;
   readonly storage: LocalIdentityStorage;
@@ -298,7 +298,7 @@ export class LocalIdentityRepository {
     keyPackage: IdentityKeyPackage,
   ): Promise<readonly LocalIdentitySummary[]> {
     return this.enqueue(async () => {
-      const verified = await this.options.checkPackage(keyPackage);
+      const verified = await this.options.identityKeys.checkPackage(keyPackage);
       const registry = await this.readRegistry();
       const existingIndex = registry.identities.findIndex(
         (identity) =>

@@ -52,7 +52,7 @@ test("destroyKey fails closed against disabled DatabaseProvider without deleting
     logger: { log: () => {}, logError: () => {} },
   });
   const repository = new LocalIdentityRepository({
-    checkPackage: testEngineIdentityKeys.checkPackage,
+    identityKeys: testEngineIdentityKeys,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("disabled-db-destroy-test"),
     storage: localStorage,

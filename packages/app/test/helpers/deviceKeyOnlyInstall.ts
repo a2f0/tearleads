@@ -44,7 +44,7 @@ export async function createDeviceKeyOnlyInstall(namespace: string) {
   });
   const paneNamespace = `${namespace}.left`;
   await new LocalIdentityRepository({
-    checkPackage: testEngineIdentityKeys.checkPackage,
+    identityKeys: testEngineIdentityKeys,
     keyring: createLocalKeyring(),
     scope: localIdentityScope(paneNamespace),
     storage: globalThis.localStorage,

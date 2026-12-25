@@ -57,7 +57,7 @@ export interface Identity {
    * Takes over a package that this device saved, or that
    * `EngineIdentityKeys.checkPackage` accepted. Only its fingerprint is checked.
    */
-  importKeyPackage(keyPackage: unknown): Promise<IdentitySnapshot>;
+  importKeyPackage(keyPackage: IdentityKeyPackage): Promise<IdentitySnapshot>;
   importSeedPhrase(seedPhrase: string): Promise<IdentitySnapshot>;
   requireSigningKeyPair(operation?: string): SigningKeyPair;
   refreshSigningFingerprint(): Promise<string | null>;
@@ -269,7 +269,9 @@ class IdentityService implements Identity {
     };
   }
 
-  async importKeyPackage(keyPackage: unknown): Promise<IdentitySnapshot> {
+  async importKeyPackage(
+    keyPackage: IdentityKeyPackage,
+  ): Promise<IdentitySnapshot> {
     const revision = ++this.changeRevision;
     const parsed = await parseIdentityKeyPackage(keyPackage);
     this.publishSnapshot(

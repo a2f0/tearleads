@@ -28,8 +28,8 @@ function localIdentityRegistryStorageKey(namespace: string): string {
 }
 
 export function useLocalIdentityPersistence(input: {
-  readonly checkPackage: EngineIdentityKeys["checkPackage"];
   readonly createLocalKeyring: (() => LocalKeyring) | undefined;
+  readonly identityKeys: Pick<EngineIdentityKeys, "checkPackage">;
   readonly namespace: string | null;
 }): LocalIdentityRepository | null {
   const localIdentityStorage = useMemo(
@@ -53,14 +53,14 @@ export function useLocalIdentityPersistence(input: {
     }
 
     return new LocalIdentityRepository({
-      checkPackage: input.checkPackage,
+      identityKeys: input.identityKeys,
       keyring: localIdentityKeyring,
       scope: localIdentityScope(input.namespace),
       storage: localIdentityStorage,
       storageKey: localIdentityRegistryStorageKey(input.namespace),
     });
   }, [
-    input.checkPackage,
+    input.identityKeys,
     input.namespace,
     localIdentityKeyring,
     localIdentityStorage,

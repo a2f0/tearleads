@@ -94,15 +94,21 @@ async function checkPackage(
     throw new Error("Invalid identity key package: key pairs are required.");
   }
   const { seedPhrase } = parsed.package;
-  const checked = await identity.checkIdentity({
-    keyPairs: {
-      encapsulationPublicKey: encapsulationKeyPair.publicKey,
-      encapsulationSecretKey: encapsulationKeyPair.secretKey,
-      signingPublicKey: signingKeyPair.signingPublicKey,
-      signingSecretKey: signingKeyPair.signingPrivateKey,
-    },
-    ...(seedPhrase ? { seedPhrase } : {}),
-  });
+  let checked: Awaited<ReturnType<IdentityClient["checkIdentity"]>>;
+  try {
+    checked = await identity.checkIdentity({
+      keyPairs: {
+        encapsulationPublicKey: encapsulationKeyPair.publicKey,
+        encapsulationSecretKey: encapsulationKeyPair.secretKey,
+        signingPublicKey: signingKeyPair.signingPublicKey,
+        signingSecretKey: signingKeyPair.signingPrivateKey,
+      },
+      ...(seedPhrase ? { seedPhrase } : {}),
+    });
+  } finally {
+    signingKeyPair.signingPrivateKey.fill(0);
+    encapsulationKeyPair.secretKey.fill(0);
+  }
   if (checked.status !== IdentityCheckStatus.VALID) {
     throw new Error(
       `Invalid identity key package: ${PACKAGE_FAULTS[checked.status] ?? "its keys could not be checked"}.`,

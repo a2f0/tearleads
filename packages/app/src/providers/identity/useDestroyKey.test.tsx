@@ -52,7 +52,7 @@ async function createFixture() {
     logger: { log: () => {}, logError: () => {} },
   });
   const repository = new LocalIdentityRepository({
-    checkPackage: testEngineIdentityKeys.checkPackage,
+    identityKeys: testEngineIdentityKeys,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("destroy-test"),
     storage: localStorage,

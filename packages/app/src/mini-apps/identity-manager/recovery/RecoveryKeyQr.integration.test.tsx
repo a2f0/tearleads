@@ -162,6 +162,7 @@ test("losing and restoring the seed for the same identity revokes QR disclosure"
   });
   fireEvent.click(view.getByRole("button", { name: "Show QR Code" }));
   expect(view.getByAltText("Recovery key QR code")).toBeTruthy();
+  if (keyPackage.version !== 1) throw new Error("Expected v1 key package.");
   await act(async () => {
     await tearleads.identity.importKeyPackage({
       ...keyPackage,
@@ -181,6 +182,7 @@ test("losing and restoring the seed for the same identity revokes QR disclosure"
 test("losing the seed revokes a pending QR acknowledgement", async () => {
   const { tearleads, view } = await renderRecoveryKeyView(0x21);
   const keyPackage = await tearleads.identity.exportKeyPackage();
+  if (keyPackage.version !== 1) throw new Error("Expected v1 key package.");
   fireEvent.click(
     view.getByRole("button", { name: "QR Code for Recovery Key" }),
   );
