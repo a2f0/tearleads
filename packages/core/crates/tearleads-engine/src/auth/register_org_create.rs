@@ -13,6 +13,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 
 use super::current_enrollment::load_current_enrollment;
+use super::derive_registration_organization_id;
 use super::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
 use super::register::build_founding_organization_bundle;
 use super::register_persist::{OrgBootstrapPersistInput, persist_organization_bootstrap};
@@ -181,8 +182,14 @@ where
         enrollment.device_id, enrollment.chain_state_hash
     );
 
-    let organization_id = random_uuid_v4(rng)?;
     let root_container_id = random_uuid_v4(rng)?;
+    // Only the personal organization can be replaced, and its id tells that it is the
+    // personal one, as after a registration.
+    let organization_id = if input.replaces_organization_id.is_some() {
+        derive_registration_organization_id(&root_container_id)
+    } else {
+        random_uuid_v4(rng)?
+    };
     let org_metadata_container_id = random_uuid_v4(rng)?;
 
     let ctx = RegistrationAuthorContext {

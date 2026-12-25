@@ -299,7 +299,7 @@ fn a_backup_does_not_turn_somebody_elses_root_into_the_users() {
 fn a_backup_without_the_personal_root_does_not_choose_the_shared_one() {
     let (host, _, _) = device_with_root(Some(ROOT_ID));
     hold_club(&host, USER_ID);
-    assert_eq!(root_without_a_session(&host), None);
+    assert_eq!(root_without_a_session(&host).as_deref(), Some(ROOT_ID));
 
     let file = BackupFile::of(&host).without_folder(ROOT_ID);
     file.restore_onto(&host);
@@ -309,27 +309,26 @@ fn a_backup_without_the_personal_root_does_not_choose_the_shared_one() {
 /// The server has taken back the club that the user founded. Its folder is gone from
 /// this device, but not the record of who signed it.
 #[test]
-fn a_root_that_is_gone_hides_the_users_own_only_until_the_sign_in() {
-    let (host, _, actor) = device_with_root(Some(ROOT_ID));
+fn a_club_that_is_gone_does_not_hide_the_personal_root() {
+    let (host, _, _) = device_with_root(Some(ROOT_ID));
     hold_club(&host, USER_ID);
     let storage = &mut HostStoragePort::new(&host);
     let _ = quarantine_containers_discovery(storage, &[(CLUB_ROOT, NOW)]).unwrap();
     assert_eq!(root_without_a_session(&host).as_deref(), Some(ROOT_ID));
 
     BackupFile::of(&host).restore_onto(&host);
-    assert_eq!(root_without_a_session(&host), None);
-    sign_in(&host, &actor);
     assert_eq!(root_without_a_session(&host).as_deref(), Some(ROOT_ID));
 }
 
-/// The folder of the personal root is gone from this device, and the file does not have it
-/// either. This device still knows that the user signed it.
+/// The server has taken back the user's personal root folder, or claims so, and the file
+/// does not have it either.
 #[test]
 fn a_personal_root_that_is_gone_is_not_replaced_by_the_shared_one() {
     let (host, _, _) = device_with_root(Some(ROOT_ID));
     hold_club(&host, USER_ID);
     let storage = &mut HostStoragePort::new(&host);
     let _ = quarantine_containers_discovery(storage, &[(ROOT_ID, NOW)]).unwrap();
+    assert_eq!(root_without_a_session(&host), None);
 
     BackupFile::of(&host).restore_onto(&host);
     assert_eq!(root_without_a_session(&host), None);

@@ -193,7 +193,8 @@ pub fn derive_stable_uuid_v4_shaped(namespace: &[u8; 16], name: &str) -> String 
 }
 
 /// Derives the deterministic personal organization UUID for `root_container_id`
-/// matching `deriveRegistrationOrganizationId`.
+/// matching `deriveRegistrationOrganizationId`. The ids of all other organizations
+/// are random, so this also tells which of a user's roots is the personal one.
 #[must_use]
 pub fn derive_registration_organization_id(root_container_id: &str) -> String {
     derive_stable_uuid_v4_shaped(&PERSONAL_ORG_NAMESPACE, root_container_id)

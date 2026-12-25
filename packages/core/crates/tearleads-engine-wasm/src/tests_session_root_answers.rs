@@ -36,8 +36,12 @@ use crate::tests_session_root::{
 
 const ORIGIN: &str = "https://api.example";
 const USER: &str = "u-1";
-const ORG: &str = "11111111-1111-4111-8111-111111111111";
-const NEW_ORG: &str = "22222222-2222-4222-8222-222222222222";
+/// The user's personal organization: its id is derived from `ROOT`.
+const ORG: &str = "401c6dfa-0072-4f03-b8ea-af33d7e612b0";
+/// What replaces it after a purge: the id is derived from `NEW_ROOT`.
+const NEW_ORG: &str = "7fa328ff-0ec2-40e0-8484-c165ff3fe660";
+/// Another organization that the user founded. Its id is random.
+const CLUB: &str = "22222222-2222-4222-8222-222222222222";
 const ROOT: &str = "33333333-3333-4333-8333-333333333333";
 const NEW_ROOT: &str = "55555555-5555-4555-8555-555555555555";
 pub(crate) const SHARED: &str = "77777777-7777-4777-8777-777777777777";
@@ -161,7 +165,7 @@ fn a_sign_in_names_no_root_before_it_is_verified_and_then_only_that_one() {
 }
 
 #[test]
-fn a_page_without_a_session_gets_no_root_when_the_user_founded_several() {
+fn a_page_without_a_session_gets_only_the_personal_root() {
     let (host, _state) = setup_sync(false);
     pin_user(&host);
     let without_session = |organization_id: &str, root_id: &str| {
@@ -170,12 +174,10 @@ fn a_page_without_a_session_gets_no_root_when_the_user_founded_several() {
         upsert_container(&mut HostStoragePort::new(&host), &row).unwrap();
         ask_root(&host, "").local_root_container_id
     };
+    // A device that the server has never shown the personal root.
+    let club_alone = without_session(CLUB, SHARED);
+    assert_eq!(club_alone, None, "the club may be shared");
     assert_eq!(without_session(ORG, ROOT).as_deref(), Some(ROOT));
-    assert_eq!(
-        without_session(NEW_ORG, NEW_ROOT),
-        None,
-        "one may be shared"
-    );
 }
 
 #[test]

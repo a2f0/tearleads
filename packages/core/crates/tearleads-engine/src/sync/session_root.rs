@@ -35,6 +35,7 @@ use super::projections_wire::{
     compute_access_manifest_bundle_digest,
 };
 use super::step_projection_checkpoints::keying_incident_code;
+use crate::auth::derive_registration_organization_id;
 
 const ROOT_INCIDENT_OPERATION: &str = "session.root.acknowledge";
 const MAX_ROOT_HISTORY: i64 = 2_048;
@@ -165,10 +166,11 @@ fn find_known_root<S: StoragePort + ?Sized>(
     Ok(None)
 }
 
-/// The root of the organization that this install's own user founded, for a page
+/// The root of the personal organization of this install's own user, for a page
 /// without a session. A returning user finds their documents again before the
-/// next sign-in. `None` when the user founded several: nothing on record says
-/// which one is personal, and the others may be shared.
+/// next sign-in. Other organizations that the user founded may be shared, so their
+/// roots do not count, even if the server hides the personal one. `None` when
+/// several users of this install have such a root.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the local records cannot be read.
@@ -178,7 +180,9 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
 ) -> Result<Option<String>, SyncError> {
     let mut own_root = None;
     for container in list_all_containers(storage)? {
-        if container.organization_id.is_empty() || !is_root_row(&container) {
+        if !is_root_row(&container)
+            || container.organization_id != derive_registration_organization_id(&container.id)
+        {
             continue;
         }
         let creator =
