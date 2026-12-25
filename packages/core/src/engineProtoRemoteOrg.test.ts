@@ -166,7 +166,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
       "accessLevel",
       "chosenGroupName",
       "containerId",
-      "chosenGroupName",
+      "identityBundleFingerprint",
       "metadataProjectionJson",
       "name",
       "userId",

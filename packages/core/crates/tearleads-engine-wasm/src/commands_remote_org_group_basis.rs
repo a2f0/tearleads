@@ -106,6 +106,13 @@ fn who_gets_a_key(
     members
 }
 
+/// Whether a run that has `read` so many people, and sent so many requests, reads one more.
+/// Each run reads somebody: what comes before that can take as many requests in every run, as
+/// the history of Members does when the members have to vouch for somebody new.
+const fn may_read_another(read: usize, sent: usize) -> bool {
+    read == 0 || sent < REQUESTS_FOR_READS
+}
+
 /// The page asks again. What this run has read is kept, so the next one gets further.
 fn in_another_run() -> Settled {
     let answer = tearleads_engine::json_obj! { "outcome": "continue" };
@@ -243,8 +250,8 @@ impl ChangeBasis {
         }
         let people = who_gets_a_key(organization.admins, group.as_ref(), &spec.change);
         let unread = ports.people_without_key(&people)?;
-        for user_id in &unread {
-            if ports.client.requests_sent() >= REQUESTS_FOR_READS {
+        for (read, user_id) in unread.iter().enumerate() {
+            if !may_read_another(read, ports.client.requests_sent()) {
                 return Ok(in_another_run());
             }
             let _ = ports.newest_key_of(user_id, now_iso)?;
@@ -257,5 +264,21 @@ impl ChangeBasis {
             conflicts,
         };
         Ok(Settled::Ready)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_run_reads_somebody() {
+        for (read, sent, expected) in [
+            (0, REQUESTS_FOR_READS + 10, true),
+            (1, REQUESTS_FOR_READS - 1, true),
+            (1, REQUESTS_FOR_READS, false),
+        ] {
+            assert_eq!(may_read_another(read, sent), expected, "{read} {sent}");
+        }
     }
 }

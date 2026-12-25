@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
-import { mapPendingWritesResponse } from "./engineProtoQueryListMappers";
+import {
+  buildListPendingWritesRequest,
+  mapPendingWritesResponse,
+} from "./engineProtoQueryListMappers";
 import { ListPendingWritesResponseSchema } from "./generated/tearleads/engine/v1/queries_pb";
 
 const intent = { lane: "document.placement", syncStatus: "pending" };
@@ -33,6 +36,13 @@ test("waiting writes keep their organization and their last attempt", () => {
     { organizationId: "org-1", syncFailureAttemptedAt: "failed-at" },
     { organizationId: null, syncFailureAttemptedAt: null },
   ]);
+});
+
+test("only who asks for it learns what has to leave a folder", () => {
+  expect(buildListPendingWritesRequest()).toEqual({ withLeavers: false });
+  expect(
+    buildListPendingWritesRequest({ limit: 5, withLeavers: true }),
+  ).toEqual({ limit: 5, withLeavers: true });
 });
 
 test("a folder that is kept back says what has to leave it", () => {

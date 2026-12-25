@@ -382,8 +382,12 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
             list_pending_writes_core(self.host, limit).map_err(EngineProtoError::from_cmd_err)?;
         if let Some(sync) = self.state.sync.as_ref() {
             sync.name_failed_tries(&mut res);
-            name_leavers(&sync.engine, &mut HostStoragePort::new(self.host), &mut res)
-                .map_err(|e| EngineProtoError::from_cmd_err(crate::cmd_errors::sync_err(e)))?;
+            let mut storage = HostStoragePort::new(self.host);
+            // An error is left out, because the reason only explains something. The choice of
+            // the next move reads the same, so that the sync reports it.
+            if request.with_leavers && name_leavers(&sync.engine, &mut storage, &mut res).is_err() {
+                res.intent_leavers.clear();
+            }
         }
         Ok(encode_pending_writes_proto(res))
     }

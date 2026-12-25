@@ -24,6 +24,9 @@ const config: CapacitorConfig = {
     androidScheme: "https",
     iosScheme: "https",
   },
+  // Capacitor writes the iOS 18 deployment target as `.iOS(.v18)`, which Swift
+  // Package Manager accepts only from tools version 6.0.
+  experimental: { ios: { spm: { swiftToolsVersion: "6.0" } } },
   plugins: {
     // Route the WebView's fetch/XMLHttpRequest through the native HTTP stack
     // (URLSession on iOS, OkHttp on Android) on EVERY build, debug and release.
