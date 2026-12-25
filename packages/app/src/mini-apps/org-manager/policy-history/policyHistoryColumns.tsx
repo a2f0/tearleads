@@ -87,13 +87,18 @@ interface PolicyHistoryCellParams {
 
 /**
  * The first change, how many more the detail lists, and any notice that group
- * details are missing. The count and notice sit outside the text that truncates
- * so neither is cut off, and the notice is never counted as a change.
+ * details are missing. The count sits outside the text that truncates; when
+ * group details are missing beside named changes, the notice sits on its own
+ * wrapping line below so neither squeezes out the other at narrow widths, and
+ * the notice is never counted as a change.
  */
 function PolicyChangeSummary({ names, row }: PolicyHistoryCellParams) {
   const { changes, notice, title } = describePolicyChanges(row, names);
-  return (
-    <span className="org-manager-policy-summary" title={title}>
+  const summary = (
+    <span
+      className="org-manager-policy-summary"
+      title={notice ? undefined : title}
+    >
       <MiniAppTableText>{changes[0]}</MiniAppTableText>
       {changes.length > 1 ? (
         <MiniAppTableText
@@ -104,15 +109,21 @@ function PolicyChangeSummary({ names, row }: PolicyHistoryCellParams) {
           {getPolicyMoreChangesLabel(changes.length - 1)}
         </MiniAppTableText>
       ) : null}
-      {notice ? (
-        <MiniAppTableText
-          className="org-manager-policy-summary-notice"
-          muted
-          truncate={false}
-        >
-          {notice}
-        </MiniAppTableText>
-      ) : null}
+    </span>
+  );
+  if (!notice) {
+    return summary;
+  }
+  return (
+    <span className="org-manager-policy-summary-stack" title={title}>
+      {summary}
+      <MiniAppTableText
+        className="org-manager-policy-summary-notice"
+        muted
+        truncate={false}
+      >
+        {notice}
+      </MiniAppTableText>
     </span>
   );
 }

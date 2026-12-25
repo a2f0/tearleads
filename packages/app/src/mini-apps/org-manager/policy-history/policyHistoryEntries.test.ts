@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  ADA_REMOVED,
   ALICE_ADDED,
   groupChange,
   groupEntry,
@@ -160,15 +161,7 @@ test("missing group details beside membership changes stay separate from the cha
   const multiple = describePolicyChanges(
     {
       entry: organizationEntry(3, {
-        changes: [
-          ALICE_ADDED,
-          {
-            changeType: "removed",
-            nextRole: null,
-            previousRole: "member",
-            userId: "admin-user",
-          },
-        ],
+        changes: [ALICE_ADDED, ADA_REMOVED],
         groupChanges: null,
       }),
       previousKeyEpoch: null,

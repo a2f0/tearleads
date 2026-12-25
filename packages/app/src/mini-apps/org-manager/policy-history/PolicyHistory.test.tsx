@@ -18,6 +18,7 @@ import {
 import { ORG_MANAGER_LABELS } from "../labels";
 import { PolicyHistorySection } from "./PolicyHistory";
 import {
+  ADA_REMOVED,
   ALICE_ADDED,
   groupChange,
   NAMES,
@@ -247,18 +248,12 @@ test("a phone folds the signer and date under the change, and keeps the count", 
 });
 
 test("a row with membership changes and missing group details shows the notice without counting it", () => {
-  const adaRemoved = {
-    changeType: "removed" as const,
-    nextRole: null,
-    previousRole: "member" as const,
-    userId: "admin-user",
-  };
   const view = render(
     section({
       history: organizationHistory(
         organizationEntry(3, { changes: [ALICE_ADDED], groupChanges: null }),
         organizationEntry(2, {
-          changes: [ALICE_ADDED, adaRemoved],
+          changes: [ALICE_ADDED, ADA_REMOVED],
           groupChanges: null,
         }),
         organizationEntry(1, { changes: [], groupChanges: null }),
@@ -274,10 +269,11 @@ test("a row with membership changes and missing group details shows the notice w
   expect(singleNotice.classList.contains("mini-app-table-text--truncate")).toBe(
     false,
   );
+  expect(singleNotice.closest(".org-manager-policy-summary")).toBeNull();
   expect(within(singleRow).queryByText(/more$/u)).toBeNull();
   expect(
     singleRow
-      .querySelector(".org-manager-policy-summary")
+      .querySelector(".org-manager-policy-summary-stack")
       ?.getAttribute("title"),
   ).toBe(`Alice added\n${POLICY_HISTORY_LABELS.groupDetailsUnavailable}`);
 
@@ -290,6 +286,7 @@ test("a row with membership changes and missing group details shows the notice w
   expect(multiNotice.classList.contains("mini-app-table-text--truncate")).toBe(
     false,
   );
+  expect(multiNotice.closest(".org-manager-policy-summary")).toBeNull();
 
   const unnamedRow = getPolicyVersionRow(view.container, 1);
   expect(
@@ -306,18 +303,12 @@ test("a row with membership changes and missing group details shows the notice w
 test("a folded phone row still shows missing group details beside membership changes", () => {
   const restoreLayout = mockPhoneRoutedLayout();
   try {
-    const adaRemoved = {
-      changeType: "removed" as const,
-      nextRole: null,
-      previousRole: "member" as const,
-      userId: "admin-user",
-    };
     const view = render(
       section({
         history: organizationHistory(
           organizationEntry(3, { changes: [ALICE_ADDED], groupChanges: null }),
           organizationEntry(2, {
-            changes: [ALICE_ADDED, adaRemoved],
+            changes: [ALICE_ADDED, ADA_REMOVED],
             groupChanges: null,
           }),
         ),
@@ -342,6 +333,7 @@ test("a folded phone row still shows missing group details beside membership cha
     expect(
       singleNotice.classList.contains("mini-app-table-text--truncate"),
     ).toBe(false);
+    expect(singleNotice.closest(".org-manager-policy-summary")).toBeNull();
     expect(within(singleRow).queryByText(/more$/u)).toBeNull();
 
     expect(within(multiRow).getByText("Alice added")).toBeTruthy();
@@ -352,6 +344,7 @@ test("a folded phone row still shows missing group details beside membership cha
     expect(
       multiNotice.classList.contains("mini-app-table-text--truncate"),
     ).toBe(false);
+    expect(multiNotice.closest(".org-manager-policy-summary")).toBeNull();
 
     expect(getFoldedSecondaryTexts(view.getByRole("table"))).toEqual([
       ["Signed by: Ada", "Date: Sep 24, 2026"],
@@ -375,12 +368,7 @@ test("a detail lists changed roles with old and new roles, and removed members",
               previousRole: "member",
               userId: "member-user",
             },
-            {
-              changeType: "removed",
-              nextRole: null,
-              previousRole: "member",
-              userId: "admin-user",
-            },
+            ADA_REMOVED,
             {
               changeType: "removed",
               nextRole: null,
