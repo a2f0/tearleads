@@ -1,4 +1,8 @@
-import type { DocumentStore, DocumentsRuntime } from "../../client";
+import type {
+  DocumentAttachmentStatus,
+  DocumentStore,
+  DocumentsRuntime,
+} from "../../client";
 import type { EngineClient } from "../../engine";
 import {
   refreshEngineUnsavedDocuments,
@@ -7,6 +11,7 @@ import {
 } from "../engineDocumentWritesRegistry";
 import { recheckLostFiles, requestLostFiles } from "./engineDocumentHeldFiles";
 import {
+  attachmentStatuses,
   createDocumentStoreLifecycle,
   createInitialStoreState,
   type EngineDocumentStoreOptions,
@@ -58,6 +63,34 @@ const storesByClient = new WeakMap<
   EngineClient,
   Map<string, EngineDocumentStore>
 >();
+
+function lostSlotsOf(
+  statuses: Readonly<Record<string, DocumentAttachmentStatus>>,
+): ReadonlySet<string> {
+  return new Set(
+    Object.entries(statuses)
+      .filter(([, status]) => status === "unavailable")
+      .map(([slotId]) => slotId),
+  );
+}
+
+function applyAttachmentMeta(
+  state: EngineDocumentStoreState,
+  lifecycle: ReturnType<typeof createDocumentStoreLifecycle>,
+  nextKeys: Readonly<Record<string, string>>,
+  nextStatuses: Readonly<Record<string, DocumentAttachmentStatus>>,
+): void {
+  state.storageKeysBySlot = nextKeys;
+  state.statusBySlot = state.engineSession
+    ? attachmentStatuses(state, state.engineSession, lostSlotsOf(nextStatuses))
+    : nextStatuses;
+  state.snapshot = {
+    ...state.snapshot,
+    attachmentStatusBySlotId: { ...state.statusBySlot },
+    attachmentStorageKeyBySlotId: { ...nextKeys },
+  };
+  lifecycle.emit();
+}
 
 function createOpsContext(
   client: EngineClient,
@@ -118,16 +151,8 @@ function createOpsContext(
     refreshOpenSnapshot: lifecycle.refreshOpenSnapshot,
     runExclusiveWhileClosed: lifecycle.runExclusiveWhileClosed,
     runWithSessionHeld: lifecycle.runWithSessionHeld,
-    setAttachmentMeta(nextKeys, nextStatuses) {
-      state.storageKeysBySlot = nextKeys;
-      state.statusBySlot = nextStatuses;
-      state.snapshot = {
-        ...state.snapshot,
-        attachmentStatusBySlotId: { ...nextStatuses },
-        attachmentStorageKeyBySlotId: { ...nextKeys },
-      };
-      lifecycle.emit();
-    },
+    setAttachmentMeta: (nextKeys, nextStatuses) =>
+      applyAttachmentMeta(state, lifecycle, nextKeys, nextStatuses),
     setContainerId(nextId) {
       state.config.containerId = nextId;
     },
@@ -195,6 +220,7 @@ function updateEngineDocumentStoreRuntime(
   nextRuntime: DocumentsRuntime,
 ): void {
   const wasReady = state.runtime.infra.dbStatus === "ready";
+  const wasAuth = state.runtime.auth.isAuthenticated;
   const prevContainerId = state.config.containerId;
   const prevOrgId = state.runtime.auth.organizationId;
   const prevUserId = state.runtime.auth.userId;
@@ -208,13 +234,30 @@ function updateEngineDocumentStoreRuntime(
   ) {
     state.config.containerId = nextRuntime.state.documentContainerId;
   }
+  let changed = false;
   if (state.snapshot.currentAuthorId !== nextRuntime.auth.userId) {
     state.snapshot = {
       ...state.snapshot,
       currentAuthorId: nextRuntime.auth.userId,
     };
-    lifecycle.emit();
+    changed = true;
   }
+  if (
+    state.engineSession !== null &&
+    wasAuth !== nextRuntime.auth.isAuthenticated
+  ) {
+    state.statusBySlot = attachmentStatuses(
+      state,
+      state.engineSession,
+      lostSlotsOf(state.statusBySlot),
+    );
+    state.snapshot = {
+      ...state.snapshot,
+      attachmentStatusBySlotId: { ...state.statusBySlot },
+    };
+    changed = true;
+  }
+  if (changed) lifecycle.emit();
   if (
     state.retainCount > 0 &&
     state.sessionState.status === "idle" &&

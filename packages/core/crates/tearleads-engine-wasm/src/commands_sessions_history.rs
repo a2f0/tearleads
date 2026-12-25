@@ -307,7 +307,7 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
             initial_seed_tag: opt_str(params, "initialSeedTag")?.map(str::to_owned),
         },
     )?;
-    let mut encoded = encode_session_snapshot(&out.snapshot, &out.storage_keys);
+    let mut encoded = encode_session_snapshot(&out.snapshot, &out.files);
     if let Some(obj) = encoded.as_object_mut() {
         obj.insert("created".to_owned(), Value::Bool(out.created));
     }
@@ -370,7 +370,7 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
             },
         )?
     };
-    let mut encoded = encode_session_snapshot(&out.snapshot, &out.storage_keys);
+    let mut encoded = encode_session_snapshot(&out.snapshot, &out.files);
     if let Some(obj) = encoded.as_object_mut() {
         obj.insert("persisted".to_owned(), Value::Bool(out.persisted));
     }
