@@ -14,6 +14,6 @@ describeSchema(
   "A 409 because a new policy state wraps its key for a key that a member no longer uses. Nothing was committed.",
   {
     userIds:
-      "The members of that policy whose keys are newer. The refused request names all of them.",
+      "All members of that policy whose keys are newer. If the request has several policies, a repeat can be refused for another one.",
   },
 );

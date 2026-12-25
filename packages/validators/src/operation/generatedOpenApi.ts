@@ -3975,7 +3975,7 @@ export type components = {
             /** @constant */
             code: "user_key_epoch_stale";
             error: string;
-            /** @description The members of that policy whose keys are newer. The refused request names all of them. */
+            /** @description All members of that policy whose keys are newer. If the request has several policies, a repeat can be refused for another one. */
             userIds: string[];
         } & {
             [key: string]: unknown;

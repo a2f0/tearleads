@@ -1,6 +1,8 @@
 //! A folder is taken away from a group by a request that names only the two. The engine reads
 //! the policies and the people itself, and starts over if somebody else was faster.
 
+use tearleads_engine::sync::mutations::UserEncryptionTarget;
+
 use super::by_others::{CAROL_ID, made_on_the_phone, with_carol};
 use super::returned::change_of;
 use super::*;

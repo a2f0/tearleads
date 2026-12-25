@@ -105,7 +105,8 @@ Authentication uses origin-bound challenge signing
   `409 user_key_epoch_stale`. Creating, changing, or deleting a group **MUST**
   be refused with the same code if a new member envelope targets an older epoch
   than the head of that member's device chain. `userIds` names all such members
-  of the first policy in the request that has any.
+  of the policy that is refused. A request with several policies can be refused
+  again for another one.
 - **`TLP-02-R05` (Sign-in device-head checkpointing):** A `POST /auth/verify`
   that issues a session **MUST** report `userDeviceHead` (version and state
   hash, read in the same statement as the user and device); refusals (including
