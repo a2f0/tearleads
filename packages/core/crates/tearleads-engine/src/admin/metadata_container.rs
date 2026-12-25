@@ -7,6 +7,7 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::container_roles::list_folders_with_role;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -65,6 +66,48 @@ fn metadata_container_state<'a>(
         ));
     }
     Ok(state)
+}
+
+/// Asks the server for the organization's metadata container. The stored roles only say
+/// which folders of Admins to ask for, and in which order. The caller still has to verify
+/// what this returns, with [`current_metadata_container`].
+///
+/// # Errors
+/// Returns why the first of them is not the container, or [`SyncError::Protocol`] if this
+/// device knows of none.
+pub fn find_metadata_container<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    directory: &DirectoryGroups,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let organization_id = &directory.organization_id;
+    let slot = derive_organization_metadata_container_system_slot(organization_id)?;
+    let mut refusal = None;
+    for id in list_folders_with_role(storage, organization_id, &slot)? {
+        if !directory.admins_containers.contains(&id) {
+            continue;
+        }
+        let found = query_single_container_projection(client, held, &id);
+        let refused = match &found {
+            Ok(found) => metadata_container_state(found, directory).err(),
+            // The run goes on once the server has answered.
+            Err(SyncError::Port(_)) => return found,
+            Err(_) => None,
+        };
+        match (found, refused) {
+            (Ok(found), None) => return Ok(found),
+            (Err(err), _) | (_, Some(err)) => refusal = refusal.or(Some(err)),
+        }
+    }
+    Err(refusal.unwrap_or_else(|| {
+        SyncError::protocol("this device does not know the organization's metadata container yet")
+    }))
 }
 
 fn earlier_states(projection: &Value) -> impl Iterator<Item = &Value> {

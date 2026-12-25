@@ -54,19 +54,6 @@ export function isRemoteWorkflowOutcomeAmbiguous(error: unknown): boolean {
   );
 }
 
-/**
- * Whether the engine refused a change because the organization had moved on from
- * what it was given, so that the same change can succeed after another read. Not if
- * the server may have made the change.
- */
-export function isOutdatedOrganizationError(error: unknown): boolean {
-  return (
-    error instanceof EngineRemoteWorkflowError &&
-    !error.serverMayHaveCommitted &&
-    /\bstale\b/iu.test(error.message)
-  );
-}
-
 function outcomeUnknownError(
   operation: string,
   cause: string,

@@ -20,6 +20,7 @@ use tearleads_engine::sync::mutations::{
 use super::names::cached_group;
 use super::*;
 use crate::commands_remote_org_remat_plan::speculative_share_projection;
+use crate::tests_remote_auth_ops::start_app;
 pub(super) use crate::tests_remote_mutations_fixtures::served;
 use crate::tests_remote_org_mutations::API;
 
@@ -39,7 +40,7 @@ pub(super) const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 fn served_policy(host: &NativeCallbackHost, id: &str) -> Value {
     let mut storage = HostStoragePort::new(host);
     let mut held = |kind| get_current_principal_policy_bundle(&mut storage, kind, id).unwrap();
-    let held = held("organization").or_else(|| held("group")).unwrap();
+    let held = held("organization").or_else(|| held("group")).expect(id);
     let kind = &held.principal_type;
     let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
     let mut served = json!({ "principalType": kind, "principalId": id });
@@ -95,7 +96,7 @@ struct Shared {
 
 impl Shared {
     fn new() -> Self {
-        let mut groups = Groups::live();
+        let mut groups = Groups::new();
         pin_identity(&groups.host, USER_ID, &groups.fx.alice);
         let actor = live_actor(&groups.fx.alice, ORG_ID);
         let created = groups.create().body;
@@ -125,6 +126,7 @@ impl Shared {
         let older = group_policy_ref(&older);
         let projection = groups.shared_with(&older, &actor);
         let with_bob = cached_group(&server, GROUP_ID);
+        groups.install_credentials();
         Self {
             renewed: groups.rekeyed(&projection, with_bob, &actor),
             groups,
@@ -159,20 +161,15 @@ impl Shared {
         deliver_json(host, state, id, 200, container)
     }
 
-    /// Refuses the request `id`, as it cites the group without Bob. Returns what the
-    /// engine does next.
-    fn refuse_as_stale(&mut self, id: u64) -> Value {
+    /// Refuses the request `id`, as it cites the group without Bob, and answers
+    /// the engine's reads of policies. Returns what the engine does next.
+    fn refuse(&mut self, id: u64) -> Value {
         let refusal = json!({
             "error": "principal policy is stale",
             "code": "principal_policy_stale",
             "principalHeads": [self.newer.to_json()],
         });
-        deliver_json(&self.groups.host, &mut self.groups.state, id, 409, &refusal)
-    }
-
-    /// As [`Self::refuse_as_stale`], and answers the engine's reads of policies.
-    fn refuse(&mut self, id: u64) -> Value {
-        let mut next = self.refuse_as_stale(id);
+        let mut next = deliver_json(&self.groups.host, &mut self.groups.state, id, 409, &refusal);
         // The group, the organization that says who may sign for it, and Admins.
         for asked in [GROUP_ID, ORG_ID, ADMIN_GRP] {
             let (id, method, url, _) = first_http(&next);
@@ -190,6 +187,13 @@ impl Groups {
     fn live() -> Self {
         let mut groups = Self::new();
         groups.install_credentials();
+        groups
+    }
+
+    /// The organization on a device where nobody has signed in.
+    pub(super) fn signed_out() -> Self {
+        let mut groups = Self::new();
+        groups.state = start_app(&groups.host, USER_ID, true);
         groups
     }
 
@@ -392,7 +396,7 @@ fn a_share_refused_over_a_group_is_sent_again_with_its_newer_state() {
 
 type Ask = fn(&mut Groups) -> Value;
 
-/// The ways to wrap a key for Bob, whose devices the page names in all of them.
+/// The ways to wrap a key for Bob, whose key the session has.
 const FOR_BOB: [(&str, Ask); 2] = [
     ("enrol", |groups| groups.ask("addUserToGroup", &add_bob())),
     ("enrol from a phone", |groups| {
@@ -406,7 +410,7 @@ const FOR_BOB: [(&str, Ask); 2] = [
 #[test]
 fn a_key_goes_to_the_devices_that_the_executor_has_of_a_user() {
     for (name, ask) in FOR_BOB {
-        let mut groups = Groups::live();
+        let mut groups = Groups::new();
         let _ = groups.create();
         groups.follow_bobs_devices();
         let now = LiveActor::new(0x21, ORG_ID, BOB_ID, "dev-b").target;
@@ -429,7 +433,7 @@ fn a_key_goes_to_the_devices_that_the_executor_has_of_a_user() {
 /// Alice is an admin already, so adding Bob wraps no key for her unless hers changed.
 #[test]
 fn a_key_is_replaced_once_a_member_who_holds_it_has_removed_a_device() {
-    let mut groups = Groups::live();
+    let mut groups = Groups::new();
     let _ = groups.create();
     groups.follow_devices(USER_ID, &groups.fx.alice, &"a".repeat(64));
     let (id, method, url, _) = first_http(&groups.ask("addUserToGroup", &add_bob()));
@@ -458,9 +462,9 @@ fn a_key_is_replaced_once_a_member_who_holds_it_has_removed_a_device() {
 }
 
 #[test]
-fn no_key_goes_to_the_devices_that_the_page_still_has_of_a_user() {
+fn no_key_goes_to_the_devices_that_the_session_still_has_of_a_user() {
     for (name, ask) in FOR_BOB {
-        let mut groups = Groups::live();
+        let mut groups = Groups::new();
         let _ = groups.create();
         groups.follow_bobs_devices();
         let (id, method, url, _) = first_http(&ask(&mut groups));

@@ -1,7 +1,6 @@
 //! The policies of an organization after a backup is restored. The restore takes none
 //! of them from the file, so that a file cannot name the keys of a group.
 
-use tearleads_client::ports::SqlQuery;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_client::repos::restored_checkpoints::RESTORED_CHECKPOINT_CONTRADICTED;
 
@@ -18,35 +17,18 @@ fn restored(device: &mut Groups) {
     device.install_credentials();
 }
 
-fn waiting_changes(host: &NativeCallbackHost) -> usize {
-    let query = SqlQuery {
-        sql: r#"SELECT 1 FROM "principal_mutation_journal""#.to_owned(),
-        bindings: Vec::new(),
-    };
-    let rows = HostStoragePort::new(host).exec(&query);
-    rows.unwrap().rows.len()
-}
-
-/// The page reads the policies and tries again when the refusal says "stale".
+/// The engine asks the server for all of them, as the device has none.
 #[test]
-fn a_group_change_right_after_a_restore_waits_for_the_policies() {
+fn a_group_change_right_after_a_restore_reads_the_policies() {
     let (mut groups, server) = with_a_custom_group();
     restored(&mut groups);
     assert_eq!(stored(&groups.host), [None, None]);
 
-    let refused = groups.ask("addUserToGroup", &add_bob());
-    assert_eq!(refused["activeHttpRequestIds"], json!([]), "{refused}");
-    let result = &refused["lastWorkflowResult"];
-    assert_eq!(result["ok"], false, "{refused}");
-    assert!(result.to_string().contains("missing or stale"), "{refused}");
-    assert_eq!(waiting_changes(&groups.host), 0);
-
-    let nobody = gen_keys(0xb1);
-    for group in [ADMIN_GRP, MEMBER_GRP, GROUP_ID] {
-        let read = load_history(&mut groups, &server, &nobody, group, &Value::Null);
-        assert_eq!(read["ok"], true, "{read}");
-    }
-    let added = groups.commit("addUserToGroup", &add_bob()).body;
+    groups.know_everybody();
+    let names = projection_batch(ORG_ID, &[&groups.folder]);
+    let asked = groups.ask_plainly("addUserToGroup", &add_bob());
+    let asked = groups.answer_first_reads(Some(&server), &names, asked);
+    let added = groups.accept(&asked).body;
     let members = added["groupPolicy"]["projection"].as_array().unwrap();
     assert!(members.iter().any(|member| member["userId"] == BOB_ID));
     let incidents = list_security_incidents(&mut HostStoragePort::new(&groups.host), 10);

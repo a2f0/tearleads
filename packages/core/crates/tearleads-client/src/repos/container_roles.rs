@@ -172,6 +172,32 @@ pub fn is_container_role_claimed<S: StoragePort + ?Sized>(
     Ok(!res.rows.is_empty())
 }
 
+/// Lists the folders of an organization that have the role `system_slot`, or that a listing
+/// claims it for. Older versions stored roles without a check, so neither proves anything;
+/// the stored ones are first.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_folders_with_role<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    system_slot: &str,
+) -> Result<Vec<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT c.id FROM "containers" c
+           LEFT JOIN "container_role_claims" r ON r.container_id = c.id
+           WHERE c.organization_id = ?1 AND (c.system_slot = ?2 OR r.system_slot = ?2)
+           ORDER BY c.system_slot IS NOT ?2, c.id"#,
+        vec![
+            SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(system_slot.to_owned()),
+        ],
+    )?;
+    let id = |row| req_text(row, "containers", "id");
+    res.rows.iter().map(id).collect()
+}
+
 /// Lists every unproven role as `(container_id, system_slot)`.
 ///
 /// # Errors

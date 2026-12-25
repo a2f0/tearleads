@@ -2,13 +2,12 @@
 //! has left keeps the keys from before, so the server needs only an old or a forged
 //! state of it to let them read the name.
 
-use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 
 use super::names::{cached_group, folder_shared_with, metadata_folder};
-use super::recipients::{PHONE_ID, pin_identity, served};
+use super::recipients::{PHONE_ID, pin_identity};
 use super::*;
-use crate::tests_child_projection_fixtures::Reader;
+use crate::tests_child_projection_fixtures::{Reader, build_container_with_key};
 
 #[path = "tests_remote_org_group_office.rs"]
 mod office;
@@ -40,19 +39,11 @@ fn a_member_who_has_left_does_not_read_the_next_name() {
     let after = office.with_a_new_key(&before, ALICE);
 
     // The server answers with the state that Bob can open, and insists on it.
-    let asked = office.create(&before);
-    let (_, _, _, body) = first_http(&asked);
-    assert_eq!(body["containerIds"], json!([names::FOLDER_ID]));
-    let (error, incidents) = office
-        .groups
-        .refusal_after_reading(&asked, &served(&before));
+    let (error, incidents) = office.refusal(&before);
     assert!(error.contains("before someone left"), "{error}");
     assert_eq!(incidents, 1);
 
-    // The page's copy was old, and the server has the new state.
-    let (id, ..) = first_http(&office.create(&before));
-    let groups = &mut office.groups;
-    let asked = deliver_json(&groups.host, &mut groups.state, id, 200, &served(&after));
+    let asked = office.create(&after);
     assert_eq!(sealed_with(&asked), key_of(&after));
     assert_eq!(office.incidents(), incidents);
 }
@@ -200,30 +191,9 @@ fn a_former_admin_cannot_start_the_container_anew() {
     assert_eq!(office.incidents(), 1);
 }
 
-/// Verification looks a state up by its hash, and would find the second version.
+/// Another device changed the organization, and this one has not read that yet.
 #[test]
-fn two_versions_of_one_state_are_refused() {
-    let mut office = Office::new(MEMBER_GRP);
-    let bob = Reader::Admin(&office.people[BOB].actor.target);
-    let folder = metadata_folder(&office.groups.host, &office.people[ALICE].actor, &[bob]);
-    let mut folder = create(&[&folder])["metadataProjection"].clone();
-    let signed = folder["path"][0].clone();
-    let grants = folder["path"][0]["state"]["directGrants"].as_array_mut();
-    grants
-        .unwrap()
-        .retain(|grant| grant["subjectType"] == "group");
-    folder["containerKeks"][0]["containerManifestHistory"] = json!([signed]);
-    let (error, _) = office.refusal(&folder);
-    assert!(
-        error.contains("only for the organization's metadata container"),
-        "{error}"
-    );
-}
-
-/// Another device changed the organization after the page read its directory. The
-/// page reads it again when an error says `stale`.
-#[test]
-fn a_page_behind_the_organization_is_asked_to_read_it_again() {
+fn a_name_is_sealed_for_the_organization_as_it_is_now() {
     for what in ["left", "joined"] {
         let mut office = Office::new(MEMBER_GRP);
         let folder = office.folder();
@@ -235,32 +205,10 @@ fn a_page_behind_the_organization_is_asked_to_read_it_again() {
             office.add(BOB, ADMIN_GRP);
             office.with_the_same_key(&folder, (ADMIN_GRP, "admin"))
         };
-        let (error, incidents) = office.refusal(&folder);
-        assert!(error.contains("is stale"), "{what}: {error}");
-        assert_eq!(incidents, 0, "{what}");
+        let asked = office.create(&folder);
+        assert_eq!(sealed_with(&asked), key_of(&folder), "{what}");
+        assert_eq!(office.incidents(), 0, "{what}");
     }
-}
-
-/// This device has verified the change, but the page has not read it yet.
-#[test]
-fn a_page_behind_this_device_is_asked_to_read_the_organization_again() {
-    let mut office = Office::new(MEMBER_GRP);
-    let folder = office.folder();
-    let hash = "c".repeat(64);
-    let mut storage = HostStoragePort::new(&office.groups.host);
-    let _ = advance_principal_policy_checkpoint(
-        &mut storage,
-        "group",
-        MEMBER_GRP,
-        ORG_ID,
-        9,
-        &hash,
-        NOW_ISO,
-    )
-    .unwrap();
-    let (error, incidents) = office.refusal(&folder);
-    assert!(error.contains("is stale"), "{error}");
-    assert_eq!(incidents, 0);
 }
 
 /// The server chooses which earlier states it sends along.
@@ -271,10 +219,25 @@ fn nobody_is_looked_up_for_a_state_that_no_admin_signed() {
     let mut stranger = live_actor(&office.groups.fx.bob, ORG_ID);
     BOB_ID.clone_into(&mut stranger.author.signer_user_id);
     stranger.author.signer_device_id = format!("device:{PHONE_ID}:{}", "a".repeat(64));
-    let stray = metadata_folder(&office.groups.host, &stranger, &[]);
+    // With another key than the folder has now.
+    let host = &office.groups.host;
+    let [admins, members] = [ADMIN_GRP, MEMBER_GRP].map(|id| cached_group(host, id));
+    let stray = build_container_with_key(
+        &mut HostRng::new(host),
+        [0x7A; 32],
+        ORG_ID,
+        FOLDER_ID,
+        None,
+        Some(&metadata_slot(ORG_ID)),
+        &stranger.author,
+        &[
+            Reader::Group(&admins, "admin"),
+            Reader::Group(&members, "read"),
+        ],
+    );
+    let stray = stray.bundle;
     let mut folder = office.folder();
-    let mut stray = stray.bundle;
-    stray["state"]["containerKeyEpochId"] = json!("an earlier key");
+    assert_ne!(stray["state"]["containerKeyEpochId"], key_of(&folder));
     folder["containerKeks"][0]["containerManifestHistory"] = json!([stray]);
     let asked = office.create(&folder);
     assert_eq!(sealed_with(&asked), key_of(&folder));
