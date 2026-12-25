@@ -337,6 +337,8 @@ fn a_person_loses_a_returned_folder_after_it_gets_a_new_key() {
     });
     pin_identity(&shared.groups.host, USER_ID, &shared.groups.fx.alice);
     shared.groups.sign_in();
+    // He has the folder himself as well until the revoke, so its new key is his too.
+    shared.server_knows(BOB_ID, &gen_keys(0x91));
 
     let revoke = json!({ "subjectId": BOB_ID });
     let folder = shared.folder.clone();

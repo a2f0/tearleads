@@ -68,7 +68,7 @@ impl SharedFolder {
     }
 
     /// The server says once who `user_id` is, and which devices they have.
-    fn server_knows(&mut self, user_id: &str, keys: &TestKeys) {
+    pub(super) fn server_knows(&mut self, user_id: &str, keys: &TestKeys) {
         let (devices, _) = keys.first_device(user_id, keys.epoch_secret[0]);
         let identity = keys.identity(user_id);
         for (kind, answer) in [("user-identity", identity), ("device-states", devices)] {
