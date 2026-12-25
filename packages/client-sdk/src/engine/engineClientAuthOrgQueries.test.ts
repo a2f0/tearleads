@@ -61,7 +61,7 @@ describe.if(hasNative)(
             { headers: { "content-type": "application/json" }, status: 200 },
           );
         }
-        if (url.includes("/auth/sessions/")) {
+        if (url.endsWith("/auth/sessions")) {
           return new Response(JSON.stringify({ sessions: [] }), {
             headers: { "content-type": "application/json" },
             status: 200,
@@ -243,7 +243,7 @@ describe.if(hasNative)(
           );
           expect(ended.lastWorkflowResult?.ok).toBe(true);
         }
-        expect(seenUrls.some((u) => u.includes("/auth/sessions/"))).toBe(true);
+        expect(seenUrls.some((u) => u.endsWith("/auth/sessions"))).toBe(true);
 
         // 6) Invalid seed phrase refuses locally with zero HTTP requests.
         const callsBefore = seenUrls.length;
