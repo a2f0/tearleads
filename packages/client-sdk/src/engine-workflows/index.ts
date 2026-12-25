@@ -44,7 +44,6 @@ export {
   disableEngineTwoFactor,
   type EngineTwoFactorSetupResult,
   enableEngineTwoFactor,
-  flushEnginePersonalOrgRotation,
   getCachedEngineTwoFactorStatus,
   getEngineTwoFactorStatus,
   listEngineDevices,

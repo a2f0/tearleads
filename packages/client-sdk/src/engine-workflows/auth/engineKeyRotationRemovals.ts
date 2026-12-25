@@ -1,12 +1,6 @@
 import type { EngineClient } from "../../engine";
 
-/** A device was removed here, which gave its user a new key. */
-interface DeviceRemoval {
-  /** Whether the groups of the personal organization have a new key already. */
-  readonly personalOrgRotated: boolean;
-}
-
-type RemovalListener = (removal: DeviceRemoval) => void;
+type RemovalListener = () => void;
 
 const listenersByClient = new WeakMap<EngineClient, Set<RemovalListener>>();
 
@@ -22,10 +16,7 @@ export function subscribeToDeviceRemovals(
   };
 }
 
-/** Asks whoever follows `client` to rotate what the removed device can open. */
-export function reportDeviceRemoval(
-  client: EngineClient,
-  removal: DeviceRemoval,
-): void {
-  for (const listener of listenersByClient.get(client) ?? []) listener(removal);
+/** Asks shared-organization followers on `client` to check what the removed device can open. */
+export function reportDeviceRemoval(client: EngineClient): void {
+  for (const listener of listenersByClient.get(client) ?? []) listener();
 }

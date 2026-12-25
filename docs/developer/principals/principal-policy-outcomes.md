@@ -81,10 +81,14 @@ row](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_rot
 so it is there if the app closes before the answer arrives. If the row cannot be
 kept, the request is not sent.
 
-A [key rotation](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
-(`flushPersonalOrgRotation`) is the exception: its request is not kept on disk.
-If the app closes meanwhile, a later check finds the groups that still have an
-old key.
+A standalone or background
+[key rotation](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
+(`flushPersonalOrgRotation`) is the exception: its request is not kept on disk
+across a yielding step; if the app closes meanwhile, a later check finds the
+groups that still have an old key. When a personal-organization rotation runs
+inline inside `removeDevice` and its commit `PUT` gets no clear answer,
+however, the removal commits its savepoint together with that rotation's journal
+row, and the follow-up rotation resends and settles it.
 
 A separate signature by the local actor authenticates the whole wire body,
 including ciphertext and envelopes outside individual state signatures. Its

@@ -248,6 +248,8 @@ pub(crate) struct TapeRun {
     pub(crate) has_recorded_refusal: bool,
     /// When a `Login` that already signed in stops waiting for enrollment.
     pub(crate) enrollment_deadline_ms: Option<u64>,
+    /// When a committed `RemoveDevice` stops waiting for inline personal-org rotation.
+    pub(crate) removal_rotation_deadline_ms: Option<u64>,
 }
 
 /// In-flight tape-replayed remote workflow state.

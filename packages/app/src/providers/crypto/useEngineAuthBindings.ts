@@ -11,6 +11,6 @@ export function useEngineAuthBindings(
 ): void {
   useEngineSessionRenewal(activeEngineClient, apiBaseUrl);
   useEngineSessionRoot(activeEngineClient, apiBaseUrl);
-  useEngineKeyRotation(activeEngineClient, apiBaseUrl);
+  useEngineKeyRotation(activeEngineClient);
   useEngineDocumentAttributionVoids(activeEngineClient);
 }

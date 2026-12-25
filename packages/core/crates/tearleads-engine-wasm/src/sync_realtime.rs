@@ -139,7 +139,10 @@ impl WasmSyncRuntime {
         if !self.online || self.engine.lifecycle() != SyncEngineLifecycle::Active {
             return None;
         }
-        let login_deadline = self.login_enrollment_deadline_ms();
+        let login_deadline = min_opt_u64(
+            self.login_enrollment_deadline_ms(),
+            self.removal_rotation_deadline_ms(),
+        );
         if self.engine.session().is_none() {
             return login_deadline;
         }
@@ -185,10 +188,14 @@ impl WasmSyncRuntime {
         let names = self.group_names_wakeup_ms().filter(|&t| keep(t));
         // One that is due waits for the work in flight, and starts with its answer.
         let session_user = self.engine.session().map(|s| s.user_id.as_str());
-        let enrollment = self
-            .enrollment_retry
-            .due_at_ms_for(session_user)
-            .filter(|&t| t > now_ms);
+        let enrollment = min_opt_u64(
+            self.enrollment_retry
+                .due_at_ms_for(session_user)
+                .filter(|&t| t > now_ms),
+            self.personal_org_rotation
+                .due_at_ms_for(session_user, self.is_realtime_acknowledged())
+                .filter(|&t| t > now_ms),
+        );
         min_opt_u64(
             min_opt_u64(
                 min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes),

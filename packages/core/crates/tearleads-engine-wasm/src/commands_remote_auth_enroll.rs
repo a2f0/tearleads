@@ -23,7 +23,7 @@ use crate::commands_remote_auth_key::{SignInKey, SignInOffer};
 use crate::commands_remote_auth_login::{follow_device_head, record_sign_in_refusal};
 use crate::commands_remote_auth_scratch::AuthRuntimeScratch;
 use crate::host_bridge::EngineHostCallbacks;
-use crate::remote_tape::{RemoteWorkflowOpState, TapeSlot, TapeWorkflowOpState};
+use crate::remote_tape::{RemoteWorkflowOpState, TapeRun, TapeSlot, TapeWorkflowOpState};
 use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_effects::PendingHttpOp;
 use crate::sync_runtime::WasmSyncRuntime;
@@ -197,8 +197,10 @@ fn sign_in_as_device<H: EngineHostCallbacks>(
 }
 
 impl WasmSyncRuntime {
-    /// Deadline of an in-flight foreground `Login` waiting on inline enrollment.
-    pub(crate) fn login_enrollment_deadline_ms(&self) -> Option<u64> {
+    pub(crate) fn exclusive_tape_deadline_ms(
+        &self,
+        pick: fn(&TapeRun) -> Option<u64>,
+    ) -> Option<u64> {
         self.driver.ops().find_map(|op| {
             let PendingHttpOp::RemoteWorkflow(wf) = op else {
                 return None;
@@ -206,13 +208,14 @@ impl WasmSyncRuntime {
             let RemoteWorkflowOpState::Tape(st) = wf.as_ref() else {
                 return None;
             };
-            (st.slot == TapeSlot::Exclusive).then_some(st.run.enrollment_deadline_ms)?
+            (st.slot == TapeSlot::Exclusive).then_some(pick(&st.run))?
         })
     }
 
-    fn take_signed_in_login(
+    fn take_exclusive_tape_with_deadline(
         &mut self,
         expired_at_ms: Option<u64>,
+        pick: fn(&TapeRun) -> Option<u64>,
     ) -> Option<Box<TapeWorkflowOpState>> {
         let op = self.driver.take_http_where(|op| {
             let PendingHttpOp::RemoteWorkflow(wf) = op else {
@@ -222,10 +225,7 @@ impl WasmSyncRuntime {
                 return false;
             };
             st.slot == TapeSlot::Exclusive
-                && st
-                    .run
-                    .enrollment_deadline_ms
-                    .is_some_and(|d| expired_at_ms.is_none_or(|now| d <= now))
+                && pick(&st.run).is_some_and(|d| expired_at_ms.is_none_or(|now| d <= now))
         })?;
         match op {
             PendingHttpOp::RemoteWorkflow(wf) => match *wf {
@@ -236,7 +236,7 @@ impl WasmSyncRuntime {
         }
     }
 
-    fn settle_interrupted_login<H: EngineHostCallbacks>(
+    fn settle_interrupted_exclusive_tape<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         st: TapeWorkflowOpState,
@@ -261,6 +261,36 @@ impl WasmSyncRuntime {
             .and_then(|op| cancel_workflow(host, op, CancelReason::Stopped, effects))
     }
 
+    pub(crate) fn expire_exclusive_tape<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        pick: fn(&TapeRun) -> Option<u64>,
+        reason: &str,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let st = self.take_exclusive_tape_with_deadline(Some(host.now_ms()), pick)?;
+        self.settle_interrupted_exclusive_tape(host, *st, reason, effects)
+    }
+
+    pub(crate) fn settle_exclusive_tape_for_offline<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        pick: fn(&TapeRun) -> Option<u64>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        if let Some(st) = self.take_exclusive_tape_with_deadline(None, pick)
+            && let Some(result) =
+                self.settle_interrupted_exclusive_tape(host, *st, "device is offline", effects)
+        {
+            self.cancelled_workflow_results.push(result);
+        }
+    }
+
+    /// Deadline of an in-flight foreground `Login` waiting on inline enrollment.
+    pub(crate) fn login_enrollment_deadline_ms(&self) -> Option<u64> {
+        self.exclusive_tape_deadline_ms(|run| run.enrollment_deadline_ms)
+    }
+
     /// Settles an already-authenticated foreground `Login` whose inline enrollment
     /// exceeded [`LOGIN_ENROLLMENT_TIMEOUT_MS`], returning the verified session and
     /// arming [`crate::enrollment_retry::EnrollmentRetry`].
@@ -269,8 +299,12 @@ impl WasmSyncRuntime {
         host: &H,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
-        let st = self.take_signed_in_login(Some(host.now_ms()))?;
-        self.settle_interrupted_login(host, *st, "device enrollment timed out", effects)
+        self.expire_exclusive_tape(
+            host,
+            |run| run.enrollment_deadline_ms,
+            "device enrollment timed out",
+            effects,
+        )
     }
 
     /// Settles an already-authenticated foreground `Login` when going offline so the
@@ -280,12 +314,7 @@ impl WasmSyncRuntime {
         host: &H,
         effects: &mut Vec<HostEffect>,
     ) {
-        if let Some(st) = self.take_signed_in_login(None)
-            && let Some(result) =
-                self.settle_interrupted_login(host, *st, "device is offline", effects)
-        {
-            self.cancelled_workflow_results.push(result);
-        }
+        self.settle_exclusive_tape_for_offline(host, |run| run.enrollment_deadline_ms, effects);
     }
 }
 

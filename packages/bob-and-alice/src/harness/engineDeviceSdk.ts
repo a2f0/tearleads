@@ -26,19 +26,14 @@ import type {
 } from "./engineDeviceTypes";
 import { DeviceTransport } from "./transport";
 
-// Shorten idle key-rotation timers in opt-in key-rotation scenarios while
-// keeping personal `repeatMs` disabled (`null`) and shared `repeatMs` long
-// (10 min) so periodic polling cannot mask event-driven triggers.
-const TEST_KEY_ROTATION_TIMING = {
-  afterConnectMs: 0,
+// Shorten idle shared-org key-rotation timers in opt-in key-rotation scenarios
+// while keeping `repeatMs` long (10 min) so periodic polling cannot mask
+// event-driven triggers.
+export const TEST_SHARED_KEY_ROTATION_TIMING = {
+  afterConnectMs: 50,
   maxQuietWaitMs: 500,
   maxRetryMs: 2_000,
   minIntervalMs: 250,
-  repeatMs: null,
-};
-export const TEST_SHARED_KEY_ROTATION_TIMING = {
-  ...TEST_KEY_ROTATION_TIMING,
-  afterConnectMs: 50,
   repeatMs: 10 * 60_000,
 };
 
@@ -137,15 +132,13 @@ export function assembleEngineSdk(input: {
   const unbindRoot = bindEngineSessionRoot(engine, shell, {
     apiBaseUrl: origin,
   });
-  const unbindKeyRotation = bindEngineKeyRotation(engine, shell, {
-    apiBaseUrl: origin,
-    ...(fastKeyRotation
-      ? {
-          sharedTiming: TEST_SHARED_KEY_ROTATION_TIMING,
-          timing: TEST_KEY_ROTATION_TIMING,
-        }
-      : {}),
-  });
+  const unbindKeyRotation = bindEngineKeyRotation(
+    engine,
+    shell,
+    fastKeyRotation
+      ? { sharedTiming: TEST_SHARED_KEY_ROTATION_TIMING }
+      : undefined,
+  );
 
   const unsubBilling = engine.onPaymentRequired?.((organizationId) =>
     shell.syncBillingGate.notifyPaymentRequired(organizationId),

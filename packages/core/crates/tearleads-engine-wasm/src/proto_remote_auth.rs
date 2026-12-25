@@ -259,6 +259,7 @@ fn decode_remove_device(
         actor,
         target_device_id: require_opt_non_empty(req.target_device_id.as_deref(), "targetDeviceId")?
             .to_owned(),
+        organization_id: opt_string(req.organization_id.as_deref(), "organizationId")?,
     })
 }
 
@@ -355,3 +356,7 @@ pub(crate) fn decode_remote_auth_workflow_request(
         }),
     }
 }
+
+#[cfg(test)]
+#[path = "tests_remote_auth_proto_decode.rs"]
+mod decode_tests;

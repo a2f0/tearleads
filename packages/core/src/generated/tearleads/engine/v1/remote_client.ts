@@ -90,6 +90,7 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("setup challenge", request?.setupChallenge);
       assertWellFormedString("two factor code", request?.twoFactorCode);
       assertWellFormedString("session id", request?.sessionId);
+      assertWellFormedString("organization id", request?.organizationId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow", RemoteAuthWorkflowRequestSchema, RemoteAuthWorkflowResponseSchema, request);
     },
     remoteOrgWorkflow(request) {
@@ -269,6 +270,7 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("setup challenge", request?.setupChallenge);
       assertWellFormedString("two factor code", request?.twoFactorCode);
       assertWellFormedString("session id", request?.sessionId);
+      assertWellFormedString("organization id", request?.organizationId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow", RemoteAuthWorkflowRequestSchema, RemoteAuthWorkflowResponseSchema, request);
     },
     async remoteOrgWorkflow(request) {

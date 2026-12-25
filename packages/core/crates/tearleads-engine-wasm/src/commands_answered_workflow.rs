@@ -375,6 +375,7 @@ fn evaluate<H: EngineHostCallbacks>(
             pinned: None,
             refused: Cell::default(),
             signed_in: Cell::new(false),
+            removal_committed: Cell::new(false),
         },
         input.last_ok_body,
     );
