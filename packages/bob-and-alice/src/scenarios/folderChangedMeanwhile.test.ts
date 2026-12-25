@@ -153,6 +153,8 @@ test("a folder that is renamed while it is shared keeps the name and the share",
   const renamed = await (await phone.tree()).renameContainer(shelf.id, "Board");
   expect(renamed).not.toBeNull();
   await phone.idle();
+  // The server has the new name before the share arrives.
+  expect(await queuedChanges(phone)).toEqual([]);
   gate.release();
   await sharing;
 
