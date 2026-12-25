@@ -107,13 +107,13 @@ fn a_backup_of_a_forged_state_gives_nobody_a_key() {
 fn a_later_state_shows_whether_the_file_was_right() {
     for (is_right, found) in [(true, vec![]), (false, vec!["equivocation".to_owned()])] {
         let mut install = Install::new("group-restored-history", MEMBER_GRP);
-        let second = install.add(&[CAROL]);
+        let third = install.add(&[CAROL, DAVE]);
+        let second = third.request_json["state"]["prevStateHash"].as_str();
         let hash = if is_right {
-            second.head.state_hash.clone()
+            second.unwrap().to_owned()
         } else {
             "ab".repeat(32)
         };
-        let third = install.add(&[CAROL, DAVE]);
         install.name_in_the_directory(&third);
         install.restored_with(2, &hash);
         assert_eq!(install.open_claims(), 1);

@@ -10,6 +10,7 @@ use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_i
 use tearleads_client::repos::restored_checkpoints::RESTORED_CHECKPOINT_CONTRADICTED;
 
 use super::*;
+use crate::tests_remote_mutations_fixtures::build_doc_create_ack;
 
 const GROUP: &str = "50000000-0000-4000-8000-0000000000d1";
 
@@ -43,7 +44,7 @@ fn incidents(host: &NativeCallbackHost) -> Vec<SecurityIncidentRecord> {
     list_security_incidents(&mut HostStoragePort::new(host), 100).unwrap()
 }
 
-/// Writes a note in the root folder. Whether the app sends it.
+/// Writes a note in the root folder. Whether the app sends it. The server takes it.
 fn is_note_sent(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
@@ -59,10 +60,13 @@ fn is_note_sent(
     for _ in 0..4 {
         let mut step = replay_step(host, state);
         for _ in 0..12 {
-            let Some((request, method, url, _)) = find_http_effect(&step) else {
+            let Some((request, method, url, sent)) = find_http_effect(&step) else {
                 break;
             };
             if method == "POST" && url.ends_with("/documents") {
+                // What the engine has verified for the note is stored with the answer.
+                let created = build_doc_create_ack(&sent);
+                let _ = deliver_http_json(host, state, request, 201, &created);
                 return true;
             }
             let known = url.contains("/containers/writer-projections/query");

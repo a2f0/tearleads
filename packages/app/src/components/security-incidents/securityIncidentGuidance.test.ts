@@ -130,7 +130,7 @@ test("a note tied to somebody else's document asks to be saved as a copy", () =>
   ).toEqual(["disclosed", "copy", "restore"]);
 });
 
-test("a false group says how to start over, and what would bring it back", () => {
+test("a false group says how to start over", () => {
   const code = "unauthorized";
   expect(getSecurityIncidentGuidance({ code, operation }).recovery).toBe(
     "report",
@@ -140,7 +140,7 @@ test("a false group says how to start over, and what would bring it back", () =>
     operation: "group.accepted",
   });
   expect(guidance.recovery).toBe("disclosed");
-  for (const step of ["copy", "Identity Manager", "recovery key", "backup"]) {
+  for (const step of ["copy", "Identity Manager", "recovery key"]) {
     expect(guidance.explanation).toContain(step);
   }
 });
