@@ -219,6 +219,9 @@ export function buildEnsureSystemContainerRequest(
     ...(params.icon !== undefined && params.icon !== null
       ? { icon: params.icon }
       : {}),
+    ...(params.localCopyId !== undefined
+      ? { localCopyId: params.localCopyId }
+      : {}),
     name: params.name,
     organizationId: params.organizationId,
     parentId: params.parentId,
@@ -267,12 +270,15 @@ export function mapCreateChildResponse(
 export function mapEnsureSystemResponse(
   res: EnsureSystemContainerResponse,
 ): EngineEnsureSystemContainerResult {
+  const { created, documentsMoved, intentEnqueued, metadataUpdated, promoted } =
+    res;
   return {
     container: requireProjectionNode(res.container, "ensureSystemContainer"),
-    created: res.created,
-    intentEnqueued: res.intentEnqueued,
-    metadataUpdated: res.metadataUpdated,
-    promoted: res.promoted,
+    created,
+    documentsMoved,
+    intentEnqueued,
+    metadataUpdated,
+    promoted,
   };
 }
 

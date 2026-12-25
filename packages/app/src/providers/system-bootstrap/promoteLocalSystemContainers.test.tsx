@@ -30,42 +30,18 @@ function renderPromotion(input: {
   readonly listedNodes: ContainerNode[] | "unavailable";
   readonly localNodes: ContainerNode[];
   readonly online?: boolean;
-  /** A folder a listing brings during the move, which the copy folds into. */
-  readonly foldsInto?: ContainerNode;
-  /** Held open by a test: the move finishes once this resolves. */
-  readonly moveGate?: Promise<void>;
-  /** The copies the store will not move: their create is already queued. */
-  readonly queuedCreates?: readonly string[];
+  /** Held open by a test: the first upload is queued once this resolves. */
+  readonly uploadGate?: Promise<void>;
   readonly spec: UserSystemContainer;
 }) {
   let nodes = input.localNodes;
-  const reslotLocalSystemContainer = mock(
-    async (
-      ...[id, slot]: Parameters<
-        ContainerContentsStore["reslotLocalSystemContainer"]
-      >
-    ) => {
-      await input.moveGate;
-      const copy = nodes.find((node) => node.id === id);
-      if (copy && input.foldsInto) {
-        nodes = [input.foldsInto];
-        return input.foldsInto;
-      }
-      if (
-        !copy ||
-        input.queuedCreates?.includes(id) ||
-        nodes.some((node) => node.id !== id && node.systemSlot === slot)
-      ) {
-        return null;
-      }
-      const moved = { ...copy, systemSlot: slot };
-      nodes = nodes.map((node) => (node.id === id ? moved : node));
-      return moved;
-    },
-  );
   const ensureSystemContainer = mock(
-    (..._args: Parameters<ContainerContentsStore["ensureSystemContainer"]>) =>
-      Promise.resolve(input.localNodes[0] ?? null),
+    async (
+      ..._args: Parameters<ContainerContentsStore["ensureSystemContainer"]>
+    ) => {
+      await input.uploadGate;
+      return input.localNodes[0] ?? null;
+    },
   );
   const refreshRootLane = mock(
     async (..._args: Parameters<ContainerContentsStore["refreshRootLane"]>) => {
@@ -81,7 +57,6 @@ function renderPromotion(input: {
     ensureSystemContainer,
     getSnapshot: () => ({ nodes, ready: true }),
     refreshRootLane,
-    reslotLocalSystemContainer,
   } as unknown as ContainerContentsStore;
   // The same values on every render, as the provider passes them: a new
   // array or function each time would rerun the check on any re-render.
@@ -115,7 +90,6 @@ function renderPromotion(input: {
     ensureSystemContainer,
     refreshRootLane,
     rerender,
-    reslotLocalSystemContainer,
   };
 }
 
@@ -136,16 +110,16 @@ async function expectListedWithoutUpload(
 /** The install listed the account, which had none, and uploaded its copy. */
 async function expectUploaded(
   promotion: ReturnType<typeof renderPromotion>,
-  slot: UserSystemContainer["systemSlot"],
+  copyId: string,
 ) {
   await waitFor(() =>
     expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
   );
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
   expect(promotion.ensureSystemContainer.mock.calls[0]).toEqual([
-    slot,
+    V2_SLOT,
     "Contacts",
-    { icon: "theme:address-book" },
+    { icon: "theme:address-book", localCopyId: copyId },
   ]);
 }
 
@@ -197,7 +171,7 @@ test("a paired install does not upload its Contacts while a listed folder has no
   );
 });
 
-test("a first launch's earlier-slot Contacts moves to the current slot before it is uploaded", async () => {
+test("a first launch's earlier-slot Contacts is uploaded on the current slot", async () => {
   // Uploaded where it was made, it would sit beside the folder another
   // install uploads on the current slot: the API keeps one folder per slot.
   const localV1 = localNode("local-v1", V1_SLOT);
@@ -207,97 +181,36 @@ test("a first launch's earlier-slot Contacts moves to the current slot before it
     spec: contactsSpec(),
   });
 
-  await expectUploaded(promotion, V2_SLOT);
-  expect(promotion.reslotLocalSystemContainer.mock.calls).toEqual([
-    ["local-v1", V2_SLOT],
-  ]);
-  // The move comes after the listing that showed the account has none, and
-  // before the upload.
+  await expectUploaded(promotion, "local-v1");
+  // Only after the listing that showed that the account has none.
   expect(promotion.refreshRootLane.mock.invocationCallOrder[0]).toBeLessThan(
-    promotion.reslotLocalSystemContainer.mock.invocationCallOrder[0] ?? 0,
-  );
-  expect(
-    promotion.reslotLocalSystemContainer.mock.invocationCallOrder[0],
-  ).toBeLessThan(
     promotion.ensureSystemContainer.mock.invocationCallOrder[0] ?? 0,
   );
 });
 
-test("an earlier-slot Contacts that cannot move is not uploaded", async () => {
-  // Its create is already queued, so the server may know it on that slot.
-  const localV1 = localNode("local-v1", V1_SLOT);
-  const promotion = renderPromotion({
-    listedNodes: [localV1],
-    localNodes: [localV1],
-    queuedCreates: ["local-v1"],
-    spec: contactsSpec(),
-  });
-
-  await waitFor(() =>
-    expect(promotion.reslotLocalSystemContainer).toHaveBeenCalledTimes(1),
-  );
-  await flush();
-  expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
-});
-
-test("a copy that folded into the account's folder during the move is not uploaded", async () => {
-  // Another install's folder arrived between the listing and the move.
-  const localV1 = localNode("local-v1", V1_SLOT);
-  const promotion = renderPromotion({
-    foldsInto: accountNode("account-v2", V2_SLOT),
-    listedNodes: [localV1],
-    localNodes: [localV1],
-    spec: contactsSpec(),
-  });
-
-  await waitFor(() =>
-    expect(promotion.reslotLocalSystemContainer).toHaveBeenCalledTimes(1),
-  );
-  await flush();
-  expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
-});
-
-test("asks again when the session's root changed while the copy was being moved", async () => {
+test("asks again when the session's root changed while the upload was being queued", async () => {
   // The run for the new scope found this folder in flight and skipped it.
   const localV1 = localNode("local-v1", V1_SLOT);
-  const moveGate = Promise.withResolvers<void>();
+  const uploadGate = Promise.withResolvers<void>();
   const promotion = renderPromotion({
     listedNodes: [localV1],
     localNodes: [localV1],
-    moveGate: moveGate.promise,
     spec: contactsSpec(),
+    uploadGate: uploadGate.promise,
   });
-  await waitFor(() =>
-    expect(promotion.reslotLocalSystemContainer).toHaveBeenCalledTimes(1),
-  );
-
-  promotion.rerender({ online: true, rootId: "adopted-root" });
-  moveGate.resolve();
-
-  // Not uploaded for the scope that is gone; asked again for the new one.
-  await waitFor(() =>
-    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2),
-  );
   await waitFor(() =>
     expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
   );
-  expect(promotion.ensureSystemContainer.mock.calls[0]?.[0]).toBe(V2_SLOT);
-});
 
-test("with a local copy on each slot, the current-slot copy is the one uploaded", async () => {
-  // The earlier-slot copy stays put and drains once the other is the account's.
-  const localV1 = localNode("local-v1", V1_SLOT);
-  const localV2 = localNode("local-v2", V2_SLOT);
-  const promotion = renderPromotion({
-    listedNodes: [localV1, localV2],
-    localNodes: [localV1, localV2],
-    spec: contactsSpec(),
-  });
+  promotion.rerender({ online: true, rootId: "adopted-root" });
+  await flush();
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
+  uploadGate.resolve();
 
-  await expectUploaded(promotion, V2_SLOT);
-  expect(promotion.reslotLocalSystemContainer.mock.calls).toEqual([
-    ["local-v1", V2_SLOT],
-  ]);
+  await waitFor(() =>
+    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(2),
+  );
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2);
 });
 
 test("uploads a local-only v2 Contacts once the root listing confirms the account has none", async () => {
@@ -307,8 +220,7 @@ test("uploads a local-only v2 Contacts once the root listing confirms the accoun
     localNodes: [localV2],
     spec: contactsSpec(),
   });
-  await expectUploaded(promotion, V2_SLOT);
-  expect(promotion.reslotLocalSystemContainer).not.toHaveBeenCalled();
+  await expectUploaded(promotion, "local-v2");
 });
 
 test("defers promoting local-only Contacts while offline or when root refresh cannot list", async () => {

@@ -11,7 +11,7 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::super::commit_verified_reconciliation;
+use super::super::{FoldTarget, fold_local_container};
 use super::place_that_only_the_user_reads;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::test_support::{note_projection, seed_document_stub};
@@ -118,7 +118,13 @@ fn merge(db: &mut NativeSqliteConnection, from: &str, path: &[Value], groups: &G
         system_slot: (path.len() > 1).then(|| "contacts".to_owned()),
     };
     let place = place_that_only_the_user_reads(&json!({ "path": path }), ALICE, groups);
-    commit_verified_reconciliation(db, &verified, place.as_deref(), from, NOW).unwrap();
+    let into = FoldTarget {
+        container_id: &verified.container_id,
+        organization_id: &verified.organization_id,
+        verified: Some(&verified),
+        place: place.as_deref(),
+    };
+    fold_local_container(db, from, &into, NOW).unwrap();
 }
 
 /// Whether the work has to wait, if its folder is signed at `path` for `readers`.

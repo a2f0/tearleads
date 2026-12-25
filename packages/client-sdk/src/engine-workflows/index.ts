@@ -104,10 +104,7 @@ export {
   mapEngineProjectionContainerToNode,
 } from "./containers/engineContainerMappers";
 export { createEngineDocumentLinks } from "./containers/engineDocumentLinks";
-export {
-  ensureEngineSystemContainer,
-  reslotEngineLocalSystemContainer,
-} from "./containers/engineSystemContainerOps";
+export { ensureEngineSystemContainer } from "./containers/engineSystemContainerOps";
 export {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,

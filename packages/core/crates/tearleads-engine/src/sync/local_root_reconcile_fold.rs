@@ -318,29 +318,42 @@ fn delete_folded_local_container_records<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Merges `local_container_id` into the user's own folder `verified`. What was written there
-/// goes along without a question if `place` is set: see `place_that_only_the_user_reads`.
-pub(crate) fn commit_verified_reconciliation<S: StoragePort + ?Sized>(
+/// The folder that takes in a folder of this device.
+pub(crate) struct FoldTarget<'a> {
+    pub(crate) container_id: &'a str,
+    pub(crate) organization_id: &'a str,
+    /// What was verified for it, to be recorded in the same step.
+    pub(crate) verified: Option<&'a VerifiedSessionRoot>,
+    /// What was written in the other folder goes along without a question if this is set:
+    /// see `place_that_only_the_user_reads`.
+    pub(crate) place: Option<&'a str>,
+}
+
+/// Folds `local_container_id` into `into` in one step.
+///
+/// # Errors
+/// Returns [`SyncError`] on SQLite failure. Nothing has changed then.
+pub(crate) fn fold_local_container<S: StoragePort + ?Sized>(
     storage: &mut S,
-    verified: &VerifiedSessionRoot,
-    place: Option<&str>,
     local_container_id: &str,
+    into: &FoldTarget<'_>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let into = &verified.container_id;
     let mut inner_err: Option<SyncError> = None;
     let sp = run_in_savepoint(storage, "reconcile_local_container", |tx| {
-        upsert_verified_session_root(tx, verified)?;
+        if let Some(verified) = into.verified {
+            upsert_verified_session_root(tx, verified)?;
+        }
         let merged = reconcile_local_container_in_tx(
             tx,
             local_container_id,
-            into,
-            &verified.organization_id,
+            into.container_id,
+            into.organization_id,
             now_iso,
         )
         .and_then(|()| {
-            if let Some(place) = place {
-                follow_merged_folder(tx, local_container_id, into, place)?;
+            if let Some(place) = into.place {
+                follow_merged_folder(tx, local_container_id, into.container_id, place)?;
             }
             Ok(())
         });
@@ -380,7 +393,13 @@ where
         fetch_and_verify_container_projection(exec, storage, client, held, remote_id, now_iso)?;
     let verified = verify(&proj, &user_id)?;
     let place = place_that_only_the_user_reads(&proj, &user_id, exec.group_policies());
-    commit_verified_reconciliation(storage, &verified, place.as_deref(), local_id, now_iso)
+    let into = FoldTarget {
+        container_id: &verified.container_id,
+        organization_id: &verified.organization_id,
+        verified: Some(&verified),
+        place: place.as_deref(),
+    };
+    fold_local_container(storage, local_id, &into, now_iso)
 }
 
 /// Fetches & cryptographically verifies `remote_root_id`, enforces that the
