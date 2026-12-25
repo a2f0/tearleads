@@ -94,7 +94,6 @@ interface EngineContainerStoreState {
   readonly listeners: Set<() => void>;
   runtime: ContainerContentsStoreRuntime;
   snapshot: ContainerContentsSnapshot;
-  summariesById: Map<string, EngineWasmContainerSummary>;
   unsubscribeSlice: (() => void) | null;
 }
 
@@ -109,9 +108,6 @@ function createContainerStoreLifecycle(
   const applySummaries = (
     containers: ReadonlyArray<EngineWasmContainerSummary>,
   ) => {
-    state.summariesById = new Map(
-      containers.map((summary) => [summary.id, summary]),
-    );
     const nextNodes = sortContainerNodes(
       mapEngineContainersToExplorerNodes(containers),
     );
@@ -216,7 +212,6 @@ export function getOrCreateEngineContainerContentsStore(
     listeners: new Set(),
     runtime: initialRuntime,
     snapshot: { nodes: [], ready: false },
-    summariesById: new Map(),
     unsubscribeSlice: null,
   };
   apiBaseUrlSettersByClient.set(client, (nextApiBaseUrl) => {
@@ -230,8 +225,6 @@ export function getOrCreateEngineContainerContentsStore(
     getNodes: () => state.snapshot.nodes,
     getReady: () => state.snapshot.ready,
     getRuntime: () => state.runtime,
-    getSummary: (id) => state.summariesById.get(id),
-    listSummaries: () => Array.from(state.summariesById.values()),
     logError: (message, error) =>
       state.runtime.util?.logError?.(message, error),
     refreshLocalContainers: lifecycle.refreshLocalContainers,

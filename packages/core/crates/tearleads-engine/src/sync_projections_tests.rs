@@ -234,7 +234,7 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
     let clock = FixedClock(1_765_000_000_000);
     let mut client = authed_client(&mut http, &clock);
     let ids = vec!["ctr-1".to_owned()];
-    let batch = query_container_writer_projections(&mut client, &ids, false, &mut held).unwrap();
+    let batch = query_container_writer_projections(&mut client, &ids, &mut held).unwrap();
     assert_eq!(http.seen.len(), 2, "must automatically retry un-cited once");
     assert!(
         !held.bundles.contains_key(&mhash) && !held.kek_levels.contains_key(&kdigest),

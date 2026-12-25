@@ -2,19 +2,15 @@ import { afterEach, expect, test } from "bun:test";
 import type { ContainerDocumentQueries } from "@tearleads/client-sdk";
 import {
   createEngineDocumentQueries,
-  inspectEngineDocumentBlame,
   listEngineAllDocuments,
-  listEngineDocumentHistoryEntries,
   loadEngineDocumentSummary,
   loadEngineRecoverySummary,
   openEngineDocumentHistory,
-  pullEngineDocumentHistoryPage,
   readRecordField,
 } from "@tearleads/client-sdk/engine-workflows";
 import { cleanup } from "@testing-library/react";
 import {
   createWorkflowTransportHarness,
-  makeBaseSyncStatus,
   openEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { projectFavoritesEngineSlice } from "../../mini-apps/favorites/hooks/projectFavoritesEngineSlice";
@@ -33,7 +29,7 @@ import {
 
 afterEach(cleanup);
 
-test("Rust SQLite serves index backfill, scoped search, calendar, summaries, history, blame, blobs, thumbnails, and self-contact candidates", async () => {
+test("Rust SQLite serves index backfill, scoped search, calendar, summaries, history, blobs, thumbnails, and self-contact candidates", async () => {
   const client = await openEngineClientForTest({
     runtimePeerSeed: "wave7b-queries-peer",
   });
@@ -135,7 +131,7 @@ test("Rust SQLite serves index backfill, scoped search, calendar, summaries, his
     });
     expect(calSearch).not.toBeNull();
 
-    // Document history inspection + blame + history entries.
+    // Document history inspection.
     const opened = await openEngineDocumentHistory(client, "doc-note-1");
     expect(opened.supported).toBe(true);
     expect(opened.history).not.toBeNull();
@@ -145,15 +141,6 @@ test("Rust SQLite serves index backfill, scoped search, calendar, summaries, his
       expect(opened.history.viewAt(0).title).toContain("Roadmap Alpha");
       opened.history.close();
     }
-    const blame = await inspectEngineDocumentBlame(client, {
-      localId: "doc-note-1",
-    });
-    expect(blame).not.toBeNull();
-    const entries = await listEngineDocumentHistoryEntries(
-      client,
-      "doc-note-1",
-    );
-    expect(entries.length).toBeGreaterThan(0);
 
     // Blob store & thumbnail metadata/bytes round-trip on Rust SQLite.
     const blobStore = getOrCreateEngineBlobStore(client);
@@ -200,7 +187,7 @@ test("Rust SQLite serves index backfill, scoped search, calendar, summaries, his
   }
 });
 
-test("pending writes, recovery summary, favorites projection, security incidents, and history page pull map engine responses", async () => {
+test("pending writes, recovery summary, favorites projection, and security incidents map engine responses", async () => {
   const harness = createWorkflowTransportHarness({
     onCommand: (command) => {
       if (command.method === "listPendingWrites") {
@@ -303,38 +290,6 @@ test("pending writes, recovery summary, favorites projection, security incidents
           kind: "pendingDownloads",
         };
       }
-      if (command.method === "syncPullDocumentPage") {
-        queueMicrotask(() => {
-          harness.emitSyncStatus(
-            makeBaseSyncStatus({
-              lastWorkflowResult: {
-                kind: "documentPullPage",
-                ok: true,
-                requestId: 501,
-                response: {
-                  acceptedOutgoingUpdateIds: [],
-                  commitLsn: "lsn-3",
-                  commitLsnTracked: true,
-                  contentKeyBundles: [],
-                  documentId: command.frontier.documentId,
-                  pullPage: {
-                    hasMore: false,
-                    nextCursor: null,
-                    throughUpdateCount: 3,
-                    throughUpdateId: "upd-3",
-                  },
-                  updates: [],
-                },
-              },
-              pendingHttpRequestId: null,
-            }),
-          );
-        });
-        return {
-          kind: "syncStatus",
-          status: makeBaseSyncStatus({ pendingHttpRequestId: 501 }),
-        };
-      }
       return { kind: "closed" };
     },
   });
@@ -367,14 +322,6 @@ test("pending writes, recovery summary, favorites projection, security incidents
         revision: "rev-1",
       }),
     ).toBe(true);
-
-    const pulled = await pullEngineDocumentHistoryPage(harness.client, {
-      contentKeyEpoch: 1,
-      documentId: "doc-remote-1",
-      expectedLinkSetManifestHash: "link-hash-1",
-      expectedTargetHash: "target-hash-1",
-    });
-    expect(pulled.pullPage.throughUpdateCount).toBe(3);
 
     const favProjected = projectFavoritesEngineSlice({
       error: null,

@@ -11,7 +11,6 @@ import {
   buildSyncDeliverHttpResponseRequest,
   buildSyncInitRequest,
   buildSyncInstallCredentialsRequest,
-  buildSyncPullDocumentPageRequest,
   buildSyncRefreshRootLaneRequest,
   buildSyncSetSessionRequest,
   mapClearRemoteSyncStateResponse,
@@ -49,12 +48,6 @@ type SyncSessionMethodKey =
   | "syncRequestAttachmentSync"
   | "syncWantGroupNames";
 
-type SyncQueryMethodKey =
-  | "syncPullDocumentPage"
-  | "syncFetchPurgeProof"
-  | "syncListDocumentAttachments"
-  | "syncQueryContainerProjections";
-
 type SyncEventMethodKey =
   | "syncSetOnline"
   | "syncStatus"
@@ -69,52 +62,11 @@ type SyncEventMethodKey =
   | "clearRemoteSyncState";
 
 export type EngineProtoSyncMethodKey =
-  SyncSessionMethodKey | SyncQueryMethodKey | SyncEventMethodKey;
+  SyncSessionMethodKey | SyncEventMethodKey;
 
 type AllSyncMethods = EngineDomainMethods & EngineWasmSyncMethods;
 type SyncProtoMethods = Pick<AllSyncMethods, EngineProtoSyncMethodKey>;
 type AsyncSyncProtoMethods = AsyncifyMethods<SyncProtoMethods>;
-
-function createSyncQueryMethods(
-  clients: Pick<EngineProtoClients, "sync">,
-): Pick<AllSyncMethods, SyncQueryMethodKey> {
-  return {
-    syncFetchPurgeProof(documentId, checkpointManifestHash) {
-      return requireProtoSyncStatus(
-        clients.sync.syncFetchPurgeProof({
-          ...(checkpointManifestHash !== undefined
-            ? { checkpointManifestHash }
-            : {}),
-          documentId,
-        }).status,
-        "SyncFetchPurgeProof",
-      );
-    },
-    syncListDocumentAttachments(documentId) {
-      return requireProtoSyncStatus(
-        clients.sync.syncListDocumentAttachments({ documentId }).status,
-        "SyncListDocumentAttachments",
-      );
-    },
-    syncPullDocumentPage(frontier) {
-      return requireProtoSyncStatus(
-        clients.sync.syncPullDocumentPage(
-          buildSyncPullDocumentPageRequest(frontier),
-        ).status,
-        "SyncPullDocumentPage",
-      );
-    },
-    syncQueryContainerProjections(containerIds, includeMetadataDocument) {
-      return requireProtoSyncStatus(
-        clients.sync.syncQueryContainerProjections({
-          containerIds: [...containerIds],
-          includeMetadataDocument: includeMetadataDocument === true,
-        }).status,
-        "SyncQueryContainerProjections",
-      );
-    },
-  };
-}
 
 function createSyncSessionMethods(
   clients: Pick<EngineProtoClients, "sync">,
@@ -278,46 +230,7 @@ export function createSyncProtoMethods(
 ): SyncProtoMethods {
   return {
     ...createSyncEventMethods(clients),
-    ...createSyncQueryMethods(clients),
     ...createSyncSessionMethods(clients, runtimePeerSeed),
-  };
-}
-
-function createAsyncSyncQueryMethods(
-  clients: AsyncEngineProtoClients,
-): AsyncifyMethods<Pick<AllSyncMethods, SyncQueryMethodKey>> {
-  return {
-    async syncFetchPurgeProof(documentId, checkpointManifestHash) {
-      const res = await clients.sync.syncFetchPurgeProof({
-        ...(checkpointManifestHash !== undefined
-          ? { checkpointManifestHash }
-          : {}),
-        documentId,
-      });
-      return requireProtoSyncStatus(res.status, "SyncFetchPurgeProof");
-    },
-    async syncListDocumentAttachments(documentId) {
-      const res = await clients.sync.syncListDocumentAttachments({
-        documentId,
-      });
-      return requireProtoSyncStatus(res.status, "SyncListDocumentAttachments");
-    },
-    async syncPullDocumentPage(frontier) {
-      const res = await clients.sync.syncPullDocumentPage(
-        buildSyncPullDocumentPageRequest(frontier),
-      );
-      return requireProtoSyncStatus(res.status, "SyncPullDocumentPage");
-    },
-    async syncQueryContainerProjections(containerIds, includeMetadataDocument) {
-      const res = await clients.sync.syncQueryContainerProjections({
-        containerIds: [...containerIds],
-        includeMetadataDocument: includeMetadataDocument === true,
-      });
-      return requireProtoSyncStatus(
-        res.status,
-        "SyncQueryContainerProjections",
-      );
-    },
   };
 }
 
@@ -454,7 +367,6 @@ export function createAsyncSyncProtoMethods(
 ): AsyncSyncProtoMethods {
   return {
     ...createAsyncSyncEventMethods(clients),
-    ...createAsyncSyncQueryMethods(clients),
     ...createAsyncSyncSessionMethods(clients, runtimePeerSeed),
   };
 }

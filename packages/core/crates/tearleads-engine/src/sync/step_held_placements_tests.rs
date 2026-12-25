@@ -290,7 +290,7 @@ fn a_head_that_is_overtaken_during_the_read_is_asked_for_once_more() {
     let run = device.run_beside(&StringSet::new(), 0, serve, |db, lane| {
         steps.set(steps.get() + 1);
         if steps.get() == 2 {
-            advance_document_manifest_checkpoint(db, note.head(), None, &after(0)).unwrap();
+            advance_document_manifest_checkpoint(db, note.head(), None, true, &after(0)).unwrap();
             lane.note_trust_commit();
         }
     });

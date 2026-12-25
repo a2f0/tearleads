@@ -1,13 +1,10 @@
 import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
-import { sha256Hex } from "@tearleads/crypto";
 import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
 import type { EngineClient } from "../../engine";
-import {
-  EngineLostError,
-  isEngineLostError,
-} from "../../sqlite/engine-worker/engineLostError";
+import { EngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import { runAcrossEngineLoss } from "./engineDocumentEngineLoss";
+import { checkEngineDocumentFiles } from "./engineDocumentHeldFiles";
 import {
   buildEngineRestorePayload,
   localAttachmentStorageKey,
@@ -90,39 +87,35 @@ function hasRestoredAttachments(
 }
 
 /**
- * Slots whose historical file was replaced and is not intact locally. Restore
- * keeps the newer file on those slots instead of pointing at a missing blob.
+ * Slots whose historical file was replaced and is not here any more. A restore
+ * keeps the newer file in those slots, so that they do not name a missing one. It
+ * looks for the old one only under the key of a file that was attached here.
  */
 async function findUnrecoverableReplacedSlots(
   client: EngineClient,
+  localId: string,
   session: EngineDocumentSessionSnapshot,
   content: DocumentRestoreContent,
 ): Promise<ReadonlySet<string>> {
-  const unrecoverable = new Set<string>();
-  const wantedFiles = content.attachments;
-  if (!wantedFiles) return unrecoverable;
-  for (const wanted of wantedFiles) {
-    const held = session.attachments.find(
-      (entry) => entry.slotId === wanted.slotId,
+  const replaced = (content.attachments ?? []).filter((wanted) =>
+    session.attachments.some(
+      (held) =>
+        held.slotId === wanted.slotId &&
+        held.contentSha256 !== wanted.contentSha256,
+    ),
+  );
+  if (replaced.length === 0) return new Set();
+  const checked = await checkEngineDocumentFiles({ client, localId }, replaced);
+  const isHeld = ({ contentSha256, slotId }: (typeof replaced)[number]) =>
+    checked.some(
+      (file) =>
+        file.slotId === slotId &&
+        file.state === "held" &&
+        file.storageKey === localAttachmentStorageKey(contentSha256),
     );
-    if (!held || held.contentSha256 === wanted.contentSha256) continue;
-    try {
-      const response = await client.dispatch({
-        method: "readBlob",
-        storageKey: localAttachmentStorageKey(wanted.contentSha256),
-      });
-      const intact =
-        response.kind === "blobRead" &&
-        response.bytes !== null &&
-        sha256Hex(response.bytes) === wanted.contentSha256;
-      if (!intact) unrecoverable.add(wanted.slotId);
-    } catch (error) {
-      if (isEngineLostError(error)) throw error;
-      // An unreadable or damaged local blob cannot be restored by the engine.
-      unrecoverable.add(wanted.slotId);
-    }
-  }
-  return unrecoverable;
+  return new Set(
+    replaced.filter((file) => !isHeld(file)).map(({ slotId }) => slotId),
+  );
 }
 
 async function rawFieldsMatchRestored(
@@ -168,6 +161,7 @@ async function isRestoredSession(
   }
   const unrecoverable = await findUnrecoverableReplacedSlots(
     client,
+    localId,
     session,
     content,
   );

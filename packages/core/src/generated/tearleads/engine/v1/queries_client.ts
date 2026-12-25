@@ -5,6 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { ClearDownloadHistoryResponse, ConfirmHeldPlaceResponse, DigestDocumentFoldersResponse, DigestDocumentsResponse, DismissLocalSyncNoticeResponse, FindDocumentSummaryResponse, ListAllDocumentsResponse, ListCalendarSourcesResponse, ListContactIdentityCandidatesResponse, ListContactsResponse, ListDocumentFinalVoidUpdateIdsResponse, ListDownloadHistoryResponse, ListPendingDownloadsResponse, ListPendingWritesResponse, LoadDocumentSummaryResponse, QueryCalendarResponse, SearchDocumentsResponse } from "./queries_pb";
 import { ClearDownloadHistoryRequestSchema, ClearDownloadHistoryResponseSchema, ConfirmHeldPlaceRequestSchema, ConfirmHeldPlaceResponseSchema, DigestDocumentFoldersRequestSchema, DigestDocumentFoldersResponseSchema, DigestDocumentsRequestSchema, DigestDocumentsResponseSchema, DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, ListCalendarSourcesRequestSchema, ListCalendarSourcesResponseSchema, ListContactIdentityCandidatesRequestSchema, ListContactIdentityCandidatesResponseSchema, ListContactsRequestSchema, ListContactsResponseSchema, ListDocumentFinalVoidUpdateIdsRequestSchema, ListDocumentFinalVoidUpdateIdsResponseSchema, ListDownloadHistoryRequestSchema, ListDownloadHistoryResponseSchema, ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, QueryCalendarRequestSchema, QueryCalendarResponseSchema, SearchDocumentsRequestSchema, SearchDocumentsResponseSchema } from "./queries_pb";
+import type { ListItemWindowResponse } from "./item_window_pb";
+import { ListItemWindowRequestSchema, ListItemWindowResponseSchema } from "./item_window_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -18,6 +20,7 @@ import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../
  */
 export interface EngineQueryServiceClient {
   readonly listAllDocuments: (request?: MessageInitShape<typeof ListAllDocumentsRequestSchema>) => ListAllDocumentsResponse;
+  readonly listItemWindow: (request?: MessageInitShape<typeof ListItemWindowRequestSchema>) => ListItemWindowResponse;
   readonly digestDocuments: (request?: MessageInitShape<typeof DigestDocumentsRequestSchema>) => DigestDocumentsResponse;
   readonly digestDocumentFolders: (request?: MessageInitShape<typeof DigestDocumentFoldersRequestSchema>) => DigestDocumentFoldersResponse;
   readonly loadDocumentSummary: (request?: MessageInitShape<typeof LoadDocumentSummaryRequestSchema>) => LoadDocumentSummaryResponse;
@@ -46,6 +49,21 @@ export function createEngineQueryServiceClient(transport: CoreWasmTransport): En
         assertWellFormedString("shards.values", item);
       }
       return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/ListAllDocuments", ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, request);
+    },
+    listItemWindow(request) {
+      assertWellFormedString("container id", request?.containerId);
+      assertWellFormedString("document kind", request?.documentKind);
+      for (const item of request?.accessibleOrganizationIds ?? []) {
+        assertWellFormedString("accessible organization ids", item);
+      }
+      assertWellFormedString("current organization id", request?.currentOrganizationId);
+      for (const item of request?.visibleSystemSlots ?? []) {
+        assertWellFormedString("visible system slots", item);
+      }
+      for (const item of request?.visibleForeignNames ?? []) {
+        assertWellFormedString("visible foreign names", item);
+      }
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/ListItemWindow", ListItemWindowRequestSchema, ListItemWindowResponseSchema, request);
     },
     digestDocuments(request) {
       assertWellFormedString("container id", request?.containerId);
@@ -170,6 +188,7 @@ export function createEngineQueryServiceClient(transport: CoreWasmTransport): En
  */
 export interface AsyncEngineQueryServiceClient {
   readonly listAllDocuments: (request?: MessageInitShape<typeof ListAllDocumentsRequestSchema>) => Promise<ListAllDocumentsResponse>;
+  readonly listItemWindow: (request?: MessageInitShape<typeof ListItemWindowRequestSchema>) => Promise<ListItemWindowResponse>;
   readonly digestDocuments: (request?: MessageInitShape<typeof DigestDocumentsRequestSchema>) => Promise<DigestDocumentsResponse>;
   readonly digestDocumentFolders: (request?: MessageInitShape<typeof DigestDocumentFoldersRequestSchema>) => Promise<DigestDocumentFoldersResponse>;
   readonly loadDocumentSummary: (request?: MessageInitShape<typeof LoadDocumentSummaryRequestSchema>) => Promise<LoadDocumentSummaryResponse>;
@@ -198,6 +217,21 @@ export function createAsyncEngineQueryServiceClient(transport: CoreAsyncTranspor
         assertWellFormedString("shards.values", item);
       }
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/ListAllDocuments", ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, request);
+    },
+    async listItemWindow(request) {
+      assertWellFormedString("container id", request?.containerId);
+      assertWellFormedString("document kind", request?.documentKind);
+      for (const item of request?.accessibleOrganizationIds ?? []) {
+        assertWellFormedString("accessible organization ids", item);
+      }
+      assertWellFormedString("current organization id", request?.currentOrganizationId);
+      for (const item of request?.visibleSystemSlots ?? []) {
+        assertWellFormedString("visible system slots", item);
+      }
+      for (const item of request?.visibleForeignNames ?? []) {
+        assertWellFormedString("visible foreign names", item);
+      }
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/ListItemWindow", ListItemWindowRequestSchema, ListItemWindowResponseSchema, request);
     },
     async digestDocuments(request) {
       assertWellFormedString("container id", request?.containerId);

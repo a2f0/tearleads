@@ -118,6 +118,9 @@ const DOCUMENT_HISTORY_UPDATES: TableDefinition = TableDefinition {
 ///   a non-empty `snapshotEndVersion` serves the pending-write queue's
 ///   deferred-tail scan, which repeats that condition, so it reads only
 ///   unsettled records instead of every synced one.
+/// - `(appKind, updatedAt, localId) where documentId is null and syncFailureCode is null and syncFailureMessage is null`
+///   serves bounded new-document creation selection in `(updatedAt, localId)`
+///   order without sorting.
 ///
 /// Columns:
 /// - `app_kind`: Local domain namespace for the row, such as `documents` or
@@ -222,6 +225,7 @@ const DOCUMENTS: TableDefinition = TableDefinition {
     indexes: &[
         r#"CREATE INDEX IF NOT EXISTS "documents_app_document_idx" ON "documents" ("app_kind", "document_id") WHERE "document_id" IS NOT NULL"#,
         r#"CREATE INDEX IF NOT EXISTS "documents_deferred_tail_idx" ON "documents" ("app_kind", "local_id") WHERE "snapshot_end_version" <> '' AND "pending_base_version" IS NOT "snapshot_end_version""#,
+        r#"CREATE INDEX IF NOT EXISTS "documents_local_create_order_idx" ON "documents" ("app_kind", "updated_at", "local_id") WHERE "document_id" IS NULL AND "sync_failure_code" IS NULL AND "sync_failure_message" IS NULL"#,
         r#"CREATE INDEX IF NOT EXISTS "documents_sync_failure_idx" ON "documents" ("app_kind", "local_id") WHERE "sync_failure_message" IS NOT NULL"#,
     ],
     required_columns: &[

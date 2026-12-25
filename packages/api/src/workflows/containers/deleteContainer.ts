@@ -4,6 +4,7 @@ import type {
 } from "@tearleads/api-shared/postgres";
 import {
   normalizeContainerDeleteAccessEventBody,
+  type PrincipalPolicyAuthorization,
   type VerifiedAccessEvent,
   type VerifiedContainerAccessManifest,
   verifyContainerDeleteEvent,
@@ -28,7 +29,6 @@ import {
   createContainerWriterProjectionContext,
   resolveContainerAccessProjection,
 } from "./writerProjection";
-import { loadHistoricalPrincipalPoliciesForAccessPaths } from "./writerProjection/principalPolicies";
 
 async function resolveDeletePath(input: {
   readonly containerId: string;
@@ -37,16 +37,17 @@ async function resolveDeletePath(input: {
 }) {
   const context = createContainerWriterProjectionContext(input.executor);
   try {
-    const { verifiedPath } = await resolveContainerAccessProjection({
-      ...input,
-      context,
-      minimumAccessLevel: "admin",
-    });
+    const { principalPolicies, verifiedPath } =
+      await resolveContainerAccessProjection({
+        ...input,
+        context,
+        minimumAccessLevel: "admin",
+      });
     const target = verifiedPath.at(-1);
     if (!target) {
       throw new DeleteContainerError("Container not found", 404);
     }
-    return { target, verifiedPath };
+    return { principalPolicies, target, verifiedPath };
   } catch (error) {
     if (error instanceof ContainerWriterProjectionError) {
       throw new DeleteContainerError(error.message, error.status);
@@ -59,10 +60,10 @@ async function resolveDeletePath(input: {
 async function assertEventDeletes(input: {
   readonly containerId: string;
   readonly event: VerifiedAccessEvent;
-  readonly executor: DatabaseTransaction;
+  readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
   readonly verifiedPath: readonly VerifiedContainerAccessManifest[];
 }): Promise<void> {
-  const { containerId, event, executor, verifiedPath } = input;
+  const { containerId, event, principalPolicies, verifiedPath } = input;
   const signed = normalizeContainerDeleteAccessEventBody(
     event.body,
   ).authorizingContainerManifestHashes;
@@ -76,11 +77,7 @@ async function assertEventDeletes(input: {
     authorizingContainerPath: verifiedPath,
     event,
     expectedContainerId: containerId,
-    principalPolicies: await loadHistoricalPrincipalPoliciesForAccessPaths(
-      executor,
-      [verifiedPath],
-      [],
-    ),
+    principalPolicies,
   });
   if (!verified.ok) throw verified.error;
 }
@@ -93,16 +90,23 @@ async function deleteContainerWithExecutor(input: {
 }): Promise<DeleteContainerOutcome> {
   const initial = await resolveDeletePath(input);
   await lockContainerDeletion(input.executor, initial.target.state);
-  const { target, verifiedPath } = await resolveDeletePath(input);
+  const { principalPolicies, target, verifiedPath } =
+    await resolveDeletePath(input);
   if (target.state.organizationId !== initial.target.state.organizationId) {
     throw new DeleteContainerError("Container organization mismatch", 409);
   }
   const { event, executor, userId } = input;
-  await assertEventDeletes({ ...input, verifiedPath });
-  await runConflictBoundary(() =>
-    storeVerifiedAccessEventInTransaction(event, executor),
-  );
-  return commitContainerDeletion({ executor, userId, verifiedPath });
+  await assertEventDeletes({ ...input, principalPolicies, verifiedPath });
+  return commitContainerDeletion({
+    executor,
+    storeEvent: async () => {
+      await runConflictBoundary(() =>
+        storeVerifiedAccessEventInTransaction(event, executor),
+      );
+    },
+    userId,
+    verifiedPath,
+  });
 }
 
 export interface DeleteContainerInput {

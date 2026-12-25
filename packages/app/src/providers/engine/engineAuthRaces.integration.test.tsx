@@ -5,7 +5,6 @@ import {
 } from "@tearleads/client-sdk";
 import {
   approveEngineDevicePairing,
-  deriveSeedPhraseRootIdentity,
   finishEngineDevicePairing,
   inspectEngineDevicePairing,
   listEngineDevices,
@@ -28,9 +27,9 @@ import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
-  makeDeviceEnrollmentFixture,
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
+import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 
 async function switchToFreshIdentity(
   tearleads: Awaited<ReturnType<typeof createTestTearleads>>,
@@ -122,7 +121,7 @@ test("registerViaEngine drops late response and skips binding when identity chan
 test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth tokens after identity switch", async () => {
   const tearleads = await createTestTearleads();
   const seedPhrase = createIdentitySeedPhrase();
-  const rootIdentity = await deriveSeedPhraseRootIdentity(seedPhrase);
+  const rootIdentity = await testEngineIdentityKeys.derivePublic(seedPhrase);
   const pushRef: { current: EngineTransportPushHandlers | null } = {
     current: null,
   };
@@ -265,66 +264,44 @@ test("logoutRemoteViaEngine signs out at once beside a hung workflow and honors 
   }
 });
 
-test("loginViaEngine fails closed without root fallback when enrollment cannot be read or is removed", async () => {
-  const tearleads = await createTestTearleads({
-    authenticated: false,
-    userId: "user-1",
-  });
-  tearleads.session.setContext({ userId: "user-1" });
-  let mode: "closed" | "removed" | "throw" = "throw";
-  let remoteLoginCalls = 0;
-  const client = createEngineClient({
-    async close() {},
-    async execute(command) {
-      if (command.method === "getDeviceEnrollment") {
-        if (mode === "throw") {
-          throw new Error("sqlite busy");
-        }
-        if (mode === "closed") {
-          return { kind: "closed" };
-        }
-        return {
-          enrollment: makeDeviceEnrollmentFixture({
-            deviceId: "dev-removed",
-            identityTrustDomain: command.identityTrustDomain,
-            status: "removed",
-            userId: command.userId,
-          }),
-          kind: "deviceEnrollment",
-        };
-      }
-      if (command.method === "remoteAuthWorkflow") {
-        remoteLoginCalls += 1;
-      }
-      return { kind: "closed" };
-    },
-    subscribePushEvents() {
-      return () => undefined;
-    },
-  });
-
-  try {
-    // 1. Missing/unparseable API origin fails closed.
-    expect(await loginViaEngine(client, tearleads, "")).toBe(false);
-    // 2. Throwing getDeviceEnrollment fails closed.
-    mode = "throw";
-    expect(
-      await loginViaEngine(client, tearleads, "https://api.example.test"),
-    ).toBe(false);
-    // 3. Unexpected getDeviceEnrollment response fails closed.
-    mode = "closed";
-    expect(
-      await loginViaEngine(client, tearleads, "https://api.example.test"),
-    ).toBe(false);
-    // 4. Removed enrollment fails closed (#3580).
-    mode = "removed";
-    expect(
-      await loginViaEngine(client, tearleads, "https://api.example.test"),
-    ).toBe(false);
-    expect(remoteLoginCalls).toBe(0);
-  } finally {
-    await client.close();
-    tearleads.dispose();
+test("loginViaEngine asks the engine once, and leaves a refused sign-in refused", async () => {
+  for (const [errorCode, signInRefusal] of [
+    ["device_removed", "device_removed"],
+    // Such as a stored device that cannot be read.
+    [undefined, null],
+  ] as const) {
+    const tearleads = await createTestTearleads({
+      authenticated: false,
+      userId: "user-1",
+    });
+    tearleads.session.setContext({ userId: "user-1" });
+    const operations: string[] = [];
+    const harness = createWorkflowTransportHarness({
+      onWorkflow: (_kind, operation) => {
+        operations.push(operation);
+        return { error: "refused", errorCode, ok: false };
+      },
+    });
+    try {
+      expect(await loginViaEngine(harness.client, tearleads, "")).toBe(false);
+      expect(
+        await loginViaEngine(harness.client, tearleads, "ftp://bad.example"),
+      ).toBe(false);
+      expect(operations).toEqual([]);
+      expect(
+        await loginViaEngine(
+          harness.client,
+          tearleads,
+          "https://api.example.test",
+        ),
+      ).toBe(false);
+      expect(operations).toEqual(["login"]);
+      expect(tearleads.session.isAuthenticated).toBe(false);
+      expect(tearleads.session.snapshot.signInRefusal).toBe(signInRefusal);
+    } finally {
+      await harness.client.close();
+      tearleads.dispose();
+    }
   }
 });
 

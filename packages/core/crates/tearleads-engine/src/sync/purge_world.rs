@@ -49,6 +49,7 @@ use super::step_http::{
     ConcreteStepPorts, StepRuntimeDeps, SyncStepProgress, run_step_machine_blocking,
 };
 use super::step_projection::FetchVerifiedProjectionStep;
+use super::step_projection_checkpoints::accept_container_projection;
 use super::step_repair_stale_tests::lane_of;
 
 pub(super) type WorldPorts =
@@ -335,12 +336,24 @@ impl World {
             .map(drop)
     }
 
+    /// This device starts a change from a folder that it already had.
+    pub(super) fn accept_held(&mut self, projection: &Value) -> Result<(), SyncError> {
+        let (author, keys) = (self.lane.author(), self.lane.signer_public_keys());
+        let groups = StringMap::from_iter([(self.team.principal_id.clone(), self.team.clone())]);
+        accept_container_projection(&mut self.db, projection, author, keys, &groups, NOW)
+    }
+
     /// This device has synced the note as it is now, in a folder that it has read.
     pub(super) fn sync_note(&mut self) {
         self.read_folder(self.note_folder).unwrap();
         let folder = self.note_folder;
         seed_local_note(&mut self.db, NOTE, DOC, (ORG, folder));
         pin_head(&mut self.db, "document", &self.note.manifest);
+    }
+
+    /// The hash of the state that the note has on the server.
+    pub(super) fn head_of_note(&self) -> String {
+        hash_of(&self.note.manifest)
     }
 
     /// This device syncs the note once more, after a move that it has not seen.

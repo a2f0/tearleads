@@ -19,6 +19,8 @@ mod devices;
 struct Carol {
     server: MockAuthServer,
     root: TestKeys,
+    /// Opens the keys that the server holds for her.
+    recovery_secret_key: Vec<u8>,
     /// The key that the folder names, with the state of her devices that it came with.
     first: UserEncryptionTarget,
     first_version: i64,
@@ -44,6 +46,7 @@ impl Carol {
                 recovery_key: root.recovery_public_key,
                 ..gen_keys(0x93)
             },
+            recovery_secret_key: root.recovery_secret_key.to_vec(),
             first: UserEncryptionTarget {
                 user_id: CAROL_ID.to_owned(),
                 user_device_state_hash: laptop.chain_state_hash,

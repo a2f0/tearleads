@@ -266,7 +266,6 @@ fn remote_auth_login_with_enrolled_device_key() {
         &json!({
             "operation": "login",
             "claimToken": CLAIM_TOKEN,
-            "useEnrolledDeviceKey": true,
             "rootSigningKeyFingerprint": root_fp,
         }),
     );

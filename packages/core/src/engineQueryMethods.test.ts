@@ -226,7 +226,7 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
       "explorer",
       "document-session",
     ]);
-    expect(dirtyEngineSlicesForMethod("syncPullDocumentPage")).toContain(
+    expect(dirtyEngineSlicesForMethod("syncWantGroupNames")).toContain(
       "sync-queues",
     );
   });

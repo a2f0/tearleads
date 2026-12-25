@@ -39,6 +39,8 @@ use crate::tests_session_root::{
     root_incidents, selected_root, verified_root,
 };
 
+#[path = "tests_restored_checkpoints.rs"]
+mod checkpoints;
 #[path = "tests_restore_while_syncing.rs"]
 mod while_syncing;
 

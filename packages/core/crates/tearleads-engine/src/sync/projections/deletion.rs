@@ -27,7 +27,8 @@ use crate::sync::purge_standing::identity_of;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::step_projection_checkpoints::{
-    collect_container_projection_links, manifest_descends_from_checkpoint, map_checkpoint_err,
+    collect_container_projection_links, lineage::manifest_descends_from_checkpoint,
+    map_checkpoint_err,
 };
 
 /// A folder that the server says was deleted.

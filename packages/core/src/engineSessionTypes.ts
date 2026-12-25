@@ -11,12 +11,19 @@ export interface EngineDocumentSessionAttachment {
   readonly byteLength: number;
   readonly contentSha256: string;
   readonly storageKey?: string | null | undefined;
+  /** What there is to say about the file under `storageKey`. */
+  readonly copy?: EngineDocumentAttachmentCopy;
 }
 
-export interface EngineDocumentSessionAttachmentInput
-  extends EngineDocumentSessionAttachment {
-  readonly storageKey?: string;
-  readonly blobId?: string | null;
+/** `differs`: it is another file than the document records. */
+export type EngineDocumentAttachmentCopy = "differs" | "waits-for-upload";
+
+/** A file to attach. The engine stores it with the edit, and names it itself. */
+export interface EngineDocumentSessionAttachmentInput {
+  readonly slotId: string;
+  readonly name: string;
+  readonly mimeType: string | null;
+  readonly data: Uint8Array;
 }
 
 export interface EngineDocumentSessionRow {

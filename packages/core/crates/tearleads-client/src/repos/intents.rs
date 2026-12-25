@@ -289,17 +289,6 @@ fn query_intent_rows<S: StoragePort + ?Sized>(
     Ok(exec_sql(storage, &sql, vec![SqlValue::Integer(lim)])?.rows)
 }
 
-pub(super) fn query_local_intents_bounded<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    where_clause: &str,
-    limit: usize,
-) -> Result<Vec<LocalIntentRecord>, RepoError> {
-    query_intent_rows(storage, where_clause, limit)?
-        .iter()
-        .map(decode_local_intent)
-        .collect()
-}
-
 /// Lists the rows in `local_intents` as [`list_all_local_intents`] does, without those that
 /// cannot be read.
 /// # Errors
@@ -319,7 +308,32 @@ pub fn list_all_local_intents<S: StoragePort + ?Sized>(
     storage: &mut S,
     limit: usize,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
-    query_local_intents_bounded(storage, "", limit)
+    let rows = query_intent_rows(storage, "", limit)?;
+    rows.iter().map(decode_local_intent).collect()
+}
+
+/// Lists unsynced (`sync_status <> 'synced'`) `local_intents` in FIFO order. `only` is a JSON
+/// array of local and server IDs: it leaves out the intents about anything else.
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_unsynced_local_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    limit: usize,
+    only: Option<&str>,
+) -> Result<Vec<LocalIntentRecord>, RepoError> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let sql = format!(
+        "WITH only_these AS (SELECT value FROM json_each(?2))
+         SELECT {SELECT_INTENT_COLS} FROM local_intents WHERE sync_status <> 'synced'
+         AND (?2 IS NULL OR local_id IN only_these OR subject_id IN only_these)
+         ORDER BY created_at ASC, id ASC LIMIT ?1"
+    );
+    let found = exec_sql(
+        storage,
+        &sql,
+        vec![SqlValue::Integer(limit), opt_text_bind(only)],
+    )?;
+    found.rows.iter().map(decode_local_intent).collect()
 }
 
 /// Lists intents for `(lane, sync_status)` in FIFO `created_at` order.

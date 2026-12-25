@@ -29,6 +29,7 @@ use crate::crdt::{
     export_full_history_snapshot,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
+use crate::sync::attachments::seed_file_key;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
@@ -287,7 +288,7 @@ where
     let mut blob_records = Vec::with_capacity(build_input.attachments.len());
     let mut newly_written_keys: Vec<String> = Vec::new();
     for att in build_input.attachments {
-        let storage_key = format!("blob-seed-{}", att.intent.content_sha256);
+        let storage_key = seed_file_key(&att.intent.content_sha256);
         let existed = blob_store.open_byte_source(&storage_key)?.is_some();
         if let Err(err) = blob_store.write_blob(&storage_key, &att.bytes) {
             for key in newly_written_keys.iter().rev() {

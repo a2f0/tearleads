@@ -1,7 +1,7 @@
 //! Co-located browser Dedicated Worker WASM runtime over `tearleads-engine`,
 //! `tearleads-client`, and `tearleads-core`.
 //!
-//! Runs full 87-table SQLite migrations, Loro CRDT document editing, all 26
+//! Runs full 88-table SQLite migrations, Loro CRDT document editing, all 26
 //! document projectors, single-savepoint SQLite materialization, FTS5 hybrid
 //! search, calendar queries, and verified `.tbu` v19 backup/restore
 //! synchronously in-thread over the Dedicated Worker's co-located
@@ -34,6 +34,7 @@ mod commands_document_summaries;
 mod commands_documents;
 mod commands_enrolled_signer;
 mod commands_held_places;
+mod commands_item_window;
 mod commands_leave_request_check;
 mod commands_org;
 mod commands_org_read_model;
@@ -46,6 +47,7 @@ mod commands_query_scope;
 mod commands_remote;
 mod commands_remote_auth;
 mod commands_remote_auth_devices;
+mod commands_remote_auth_key;
 mod commands_remote_auth_login;
 mod commands_remote_auth_pairing;
 mod commands_remote_auth_pairing_handoff;
@@ -78,10 +80,10 @@ mod commands_remote_recover_attachments;
 mod commands_remote_reset;
 mod commands_remote_root;
 mod commands_remote_rotation_marker;
+mod commands_remote_stepped_read;
 mod commands_remote_tape_step;
 #[cfg(test)]
 mod commands_remote_test_json;
-mod commands_remote_verify_history;
 mod commands_search;
 #[cfg(feature = "dev-services")]
 mod commands_seed;
@@ -115,6 +117,7 @@ pub mod proto_dispatch;
 mod proto_documents;
 mod proto_documents_encode;
 mod proto_documents_mutations;
+mod proto_identity;
 mod proto_org;
 mod proto_org_encode;
 mod proto_queries;
@@ -186,7 +189,6 @@ mod sync_step_lanes;
 mod sync_step_setup;
 mod sync_stored_device;
 mod sync_workflow_codec;
-mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi;
 

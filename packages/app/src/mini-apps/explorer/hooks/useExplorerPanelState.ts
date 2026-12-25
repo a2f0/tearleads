@@ -279,7 +279,6 @@ export function useExplorerPanelState(params: {
     expandNode: selection.expandNode,
     logError: appData.util.logError,
     mergeDocumentSummary,
-    nodes: explorer.nodes,
     onDocumentLinksChanged,
     reportBackgroundError,
     selectedDocumentId: selection.selectedDocument?.id ?? null,

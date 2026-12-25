@@ -4,7 +4,6 @@ import type { DomainScope } from "../../data/shared/domainScope";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
 import { createIdentityLink } from "../../data/trustedUserIdentity/identityLink";
 import { validateLocalUserIdentity } from "../../data/trustedUserIdentity/validation";
-import { loadContainerInfo } from "../../workflows/container-contents/info/containerInfo";
 import {
   createFallbackLocalDocumentInfo,
   loadRemoteDocumentInfo,
@@ -216,27 +215,6 @@ export function createShellDocuments(input: {
   };
 }
 
-function loadShellContainerInfo(
-  apiClient: ApiClient,
-  infoInput: Parameters<ContainerContents["loadContainerInfo"]>[0],
-) {
-  if (infoInput.remoteInfoMode !== "never") {
-    apiClient.evictContainerWriterProjection(infoInput.containerId);
-  }
-  return loadContainerInfo({
-    apiClient,
-    containerId: infoInput.containerId,
-    execSql: null,
-    loadOrganizationGroups:
-      infoInput.loadOrganizationGroups ?? (async () => []),
-    ...(infoInput.localContainerInfo
-      ? { localContainerInfo: infoInput.localContainerInfo }
-      : {}),
-    parentId: infoInput.parentId ?? null,
-    remoteInfoMode: infoInput.remoteInfoMode,
-  });
-}
-
 export function createShellContainerContents(input: {
   readonly apiClient: ApiClient;
   readonly containerRuntime: () => ContainerContentsStoreRuntime;
@@ -278,8 +256,6 @@ export function createShellContainerContents(input: {
     ),
     listBlobInfo: EMPTY_BLOB_INFO,
     listCalendarSources: EMPTY_CALENDAR_SOURCES,
-    loadContainerInfo: (infoInput) =>
-      loadShellContainerInfo(apiClient, infoInput),
     loadDocumentAttributionRanges: (query) =>
       loadShellDocumentAttributionRanges(
         apiClient,

@@ -144,22 +144,12 @@ impl BlobStorePort for FaultyStore {
 }
 
 #[test]
-fn only_a_new_attachment_file_is_queued_when_the_app_stores_it() {
+fn only_a_new_file_is_queued_before_it_is_stored() {
     let (mut db, mut blobs) = (open_db(), MemoryBlobStore::new());
     let here = local_key('b');
     blobs.write_blob(&here, FILE).unwrap();
-    for storage_key in [
-        "shell/desktop-state.json",
-        &format!("{}@small", local_key('a')),
-        &format!("blob-local-{}", "A".repeat(64)),
-        "blob-local-short",
-        "blob-44444444-4444-4444-8444-4444444444aa",
-        &"a".repeat(64),
-        &here,
-    ] {
-        queue_file_before_storing(&mut db, &mut blobs, storage_key);
-        assert_eq!(queued(&mut db), Vec::<String>::new(), "{storage_key}");
-    }
+    queue_file_before_storing(&mut db, &mut blobs, &here);
+    assert_eq!(queued(&mut db), Vec::<String>::new());
     queue_file_before_storing(&mut db, &mut blobs, &local_key('a'));
     assert_eq!(queued(&mut db), [local_key('a')]);
 }

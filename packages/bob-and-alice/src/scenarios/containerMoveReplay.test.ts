@@ -3,6 +3,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
+import { readServedKeyEpoch } from "../harness/servedFolder";
 import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
@@ -73,15 +74,7 @@ test("a lost container move response settles from the verified head without a se
   // Check the API's committed key epoch from a fresh observer so Alice's
   // offline device stays untouched until restart.
   const observer = await world.newDevice(alice);
-  const epochAfterCommit = await (async () => {
-    const info = await observer.sdk.containerContents.loadContainerInfo({
-      containerId: child.id,
-      remoteInfoMode: "always",
-    });
-    const epoch = info.remoteInfo?.security?.currentContainerKeyEpoch;
-    if (epoch === undefined) throw new Error("Expected committed key epoch");
-    return epoch;
-  })();
+  const epochAfterCommit = await readServedKeyEpoch(observer, child);
   expect(epochAfterCommit).toBe(epochBefore + 1);
   world.model.moveContainer(child.id, archive.id);
 

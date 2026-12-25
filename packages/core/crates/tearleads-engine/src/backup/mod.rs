@@ -331,4 +331,7 @@ pub struct RestoreLocalBackupResult {
     pub rebuilt_fts_tables: usize,
     /// Number of moves and links that waited in the file to be sent, and were left out.
     pub dropped_move_count: usize,
+    /// Number of attachments that waited in the file to be uploaded, and were left out, as the
+    /// file does not have their content.
+    pub dropped_file_count: usize,
 }

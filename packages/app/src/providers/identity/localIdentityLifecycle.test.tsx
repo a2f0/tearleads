@@ -7,6 +7,7 @@ import {
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
+import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 import { localIdentityScope } from "../local-keyring/localKeyringScopes";
 import { useTearleadsStoreSnapshot } from "../sdk/useTearleadsSubscription";
 import { useGenerateKey } from "./localIdentityGeneration";
@@ -59,6 +60,7 @@ test("identity generation stays in flight until registry persistence finishes", 
       ensureIdentityDatabaseReady: async () => undefined,
       generationIdRef,
       generationInFlight,
+      identityKeys: testEngineIdentityKeys,
       persistLocalIdentity: async () => {
         persistenceStarted.resolve();
         await releasePersistence.promise;
@@ -114,6 +116,7 @@ test("generates an identity key pair with the network down (offline)", async () 
         ensureIdentityDatabaseReady: async () => undefined,
         generationIdRef,
         generationInFlight,
+        identityKeys: testEngineIdentityKeys,
         persistLocalIdentity: async () => undefined,
         tearleads,
       }),

@@ -15,7 +15,7 @@ use super::*;
 use crate::tests_remote_mutations_fixtures::bundle_after;
 
 #[path = "tests_remote_org_group_folders_below.rs"]
-mod below;
+pub(super) mod below;
 
 /// The group's version in [`SharedFolder::back`]: it was made, it got the folder, and Bob
 /// came and went.
@@ -64,7 +64,7 @@ impl SharedFolder {
 
     /// The server gives a folder the new key that `change` asks for. Returns what the
     /// engine asks for next.
-    fn take_new_key(&mut self, change: &Change) -> Change {
+    pub(super) fn take_new_key(&mut self, change: &Change) -> Change {
         let Change { id, url, body } = change;
         let folder = body["event"]["objectId"].as_str().unwrap();
         assert!(url.ends_with(&format!("/{folder}/rekey")), "{url}");
@@ -78,6 +78,8 @@ impl SharedFolder {
     pub(super) fn change_folder(&mut self, body: &Value) -> Value {
         let (folder, depth) = if body["event"]["objectId"] == BELOW_ID {
             (self.below.as_mut().unwrap(), LEVEL + 1)
+        } else if body["event"]["objectId"] == SECOND_ID {
+            (self.second.as_mut().unwrap(), LEVEL)
         } else {
             (&mut self.folder, LEVEL)
         };
@@ -148,22 +150,6 @@ pub(super) fn change_of<'a>(id: &str, commit: &'a Change, policy: &str) -> &'a V
     changes
         .find(|change| change["event"]["objectId"] == id)
         .unwrap()
-}
-
-/// The folder `id`, which Alice has made in the folder `above`.
-fn folder_in(
-    host: &NativeCallbackHost,
-    above: (&str, &ContainerFixture),
-    id: &str,
-    alice: &LiveActor,
-) -> Value {
-    let made = container(host, id, Some(above), None, alice);
-    let mut folder = made.proj_wire;
-    let mut path = above.1.above.clone();
-    path.extend([above.1.bundle.clone(), made.bundle]);
-    folder["path"] = Value::Array(path);
-    folder["policyEvidence"] = json!({ "organizationPayloads": [] });
-    folder
 }
 
 /// A secret key and its fingerprint.

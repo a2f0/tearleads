@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { UnverifiedUserIdentityError } from "@tearleads/client-sdk";
+import { runEngineReadFolderAccess } from "@tearleads/client-sdk/engine-workflows";
 import type { AccessLevel } from "../harness/accessModel";
 import type { Device } from "../harness/device";
 import {
@@ -67,6 +68,13 @@ async function expectNoDirectTrust(device: Device, users: readonly User[]) {
   }
 }
 
+/** Who can open the folder, as `device` has checked it. */
+async function readGrants(device: Device, folder: Folder) {
+  const access = await runEngineReadFolderAccess(device.engine, folder.id);
+  if (access.status !== "read") throw device.failure("gets no such folder");
+  return access.grants;
+}
+
 async function shareFromRoster(
   current: World,
   device: Device,
@@ -83,14 +91,12 @@ async function shareFromRoster(
     ),
   ).toBe(true);
   await device.idle();
-  const info = await device.sdk.containerContents.loadContainerInfo({
-    containerId: folder.id,
-    remoteInfoMode: "always",
-  });
-  expect(info.remoteInfo?.grants).toContainEqual({
-    subjectType: "user",
-    subjectId: recipient.userId,
+  expect(await readGrants(device, folder)).toContainEqual({
     accessLevel,
+    inherited: false,
+    sourceContainerId: folder.id,
+    subjectId: recipient.userId,
+    subjectType: "user",
   });
   current.model.grant(
     folder.id,
@@ -234,12 +240,9 @@ test("a roster and admin access cannot replace an independent identity-chain anc
   expect(members?.members.some((entry) => entry.userId === dave.userId)).toBe(
     false,
   );
-  const info = await fresh.sdk.containerContents.loadContainerInfo({
-    containerId: folder.id,
-    remoteInfoMode: "always",
-  });
+  const grants = await readGrants(fresh, folder);
   expect(
-    info.remoteInfo?.grants.some(
+    grants.some(
       (grant) =>
         grant.subjectType === "user" && grant.subjectId === dave.userId,
     ),

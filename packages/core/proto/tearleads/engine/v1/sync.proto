@@ -16,10 +16,6 @@ service EngineSyncService {
   rpc SyncRequestDocumentSync(SyncRequestDocumentSyncRequest) returns (SyncRequestDocumentSyncResponse);
   rpc SyncRequestAttachmentSync(SyncRequestAttachmentSyncRequest) returns (SyncRequestAttachmentSyncResponse);
   rpc SyncWantGroupNames(SyncWantGroupNamesRequest) returns (SyncWantGroupNamesResponse);
-  rpc SyncPullDocumentPage(SyncPullDocumentPageRequest) returns (SyncPullDocumentPageResponse);
-  rpc SyncFetchPurgeProof(SyncFetchPurgeProofRequest) returns (SyncFetchPurgeProofResponse);
-  rpc SyncListDocumentAttachments(SyncListDocumentAttachmentsRequest) returns (SyncListDocumentAttachmentsResponse);
-  rpc SyncQueryContainerProjections(SyncQueryContainerProjectionsRequest) returns (SyncQueryContainerProjectionsResponse);
   rpc SyncSetOnline(SyncSetOnlineRequest) returns (SyncSetOnlineResponse);
   rpc GetSyncStatus(GetSyncStatusRequest) returns (GetSyncStatusResponse);
   rpc SyncStep(SyncStepRequest) returns (SyncStepResponse);
@@ -188,50 +184,6 @@ message SyncWantGroupNamesRequest {
 }
 
 message SyncWantGroupNamesResponse {
-  SyncStatus status = 1;
-}
-
-message SyncPullDocumentPageRequest {
-  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
-  uint32 content_key_epoch = 2;
-  string expected_link_set_manifest_hash = 3 [(tearleads.core.v1.require_well_formed) = true];
-  string expected_target_hash = 4 [(tearleads.core.v1.require_well_formed) = true];
-  optional string local_version_vector = 5 [(tearleads.core.v1.require_well_formed) = true];
-  optional uint32 max_page_updates = 6;
-  optional string min_lsn = 7 [(tearleads.core.v1.require_well_formed) = true];
-  optional string processed_through_update_id = 8 [(tearleads.core.v1.require_well_formed) = true];
-  optional string pull_cursor = 9 [(tearleads.core.v1.require_well_formed) = true];
-}
-
-message SyncPullDocumentPageResponse {
-  SyncStatus status = 1;
-}
-
-message SyncFetchPurgeProofRequest {
-  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
-  optional string checkpoint_manifest_hash = 2 [(tearleads.core.v1.require_well_formed) = true];
-}
-
-message SyncFetchPurgeProofResponse {
-  SyncStatus status = 1;
-}
-
-message SyncListDocumentAttachmentsRequest {
-  string document_id = 1 [(tearleads.core.v1.require_well_formed) = true];
-}
-
-message SyncListDocumentAttachmentsResponse {
-  SyncStatus status = 1;
-}
-
-message SyncQueryContainerProjectionsRequest {
-  repeated string container_ids = 1 [(tearleads.core.v1.require_well_formed) = true];
-  bool include_metadata_document = 2;
-  reserved 3;
-  reserved "bypass_cache";
-}
-
-message SyncQueryContainerProjectionsResponse {
   SyncStatus status = 1;
 }
 

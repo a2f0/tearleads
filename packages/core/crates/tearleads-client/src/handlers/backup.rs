@@ -238,11 +238,15 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
         };
 
         let result = match kind {
+            // The answer is the table of this device. What the file says beyond it is no
+            // checkpoint, and only the restore of a whole file keeps it.
             SecurityAnchorKind::AccessManifestCheckpoints => {
                 merge_access_manifest_checkpoints(current.as_ref(), restored.as_ref())
+                    .map(|merged| merged.own)
             }
             SecurityAnchorKind::PrincipalPolicyCheckpoints => {
                 merge_principal_policy_checkpoints(current.as_ref(), restored.as_ref())
+                    .map(|merged| merged.own)
             }
             SecurityAnchorKind::TrustedUserIdentityPins => {
                 merge_trusted_identity_pins(current.as_ref(), restored.as_ref())

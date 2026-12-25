@@ -23,11 +23,7 @@ type SyncExtraCommand = Extract<
     readonly method:
       | "syncRequestDocumentSync"
       | "syncRequestAttachmentSync"
-      | "syncWantGroupNames"
-      | "syncPullDocumentPage"
-      | "syncFetchPurgeProof"
-      | "syncQueryContainerProjections"
-      | "syncListDocumentAttachments";
+      | "syncWantGroupNames";
   }
 >;
 
@@ -46,7 +42,6 @@ type IdentityOrQueryCommand = Extract<
       | "setIdentityAccountBinding"
       | "getDatabaseCharacteristics"
       | "listLocalOrganizations"
-      | "listAllDocuments"
       | "loadDocumentSummary"
       | "findDocumentSummary"
       | "searchDocumentsDetailed"
@@ -55,19 +50,21 @@ type IdentityOrQueryCommand = Extract<
   }
 >;
 
-type DocumentDigestCommand = Extract<
+type DocumentListCommand = Extract<
   LocalQueryCommand,
   {
     readonly method:
       | "digestDocumentFolders"
       | "digestDocuments"
-      | "listDocumentFinalVoidUpdateIds";
+      | "listAllDocuments"
+      | "listDocumentFinalVoidUpdateIds"
+      | "listItemWindow";
   }
 >;
 
 type QueueOrThumbnailCommand = Exclude<
   LocalQueryCommand,
-  DocumentDigestCommand | IdentityOrQueryCommand
+  DocumentListCommand | IdentityOrQueryCommand
 >;
 
 type QueryAndSyncMethods = EngineQueryMethods & EngineWasmSyncMethods;
@@ -142,11 +139,6 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
         kind: "localOrganizations",
         organizations,
       }));
-    case "listAllDocuments":
-      return finish(engine.listAllDocuments(request.options), (result) => ({
-        kind: "allDocuments",
-        result,
-      }));
     case "loadDocumentSummary":
       return finish(
         engine.loadDocumentSummary(
@@ -183,12 +175,22 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
   }
 }
 
-function dispatchDocumentDigest<M extends DispatchMode>(
+function dispatchDocumentList<M extends DispatchMode>(
   engine: EngineForMode<M>,
-  request: DocumentDigestCommand,
+  request: DocumentListCommand,
   finish: QueryFinisher<M>,
 ): ModeValue<M, QueryOrSyncDispatchResult> {
   switch (request.method) {
+    case "listAllDocuments":
+      return finish(engine.listAllDocuments(request.options), (result) => ({
+        kind: "allDocuments",
+        result,
+      }));
+    case "listItemWindow":
+      return finish(engine.listItemWindow(request.input), (result) => ({
+        kind: "itemWindow",
+        result,
+      }));
     case "digestDocuments":
       return finish(engine.digestDocuments(request.options), (shards) => ({
         kind: "documentDigests",
@@ -292,8 +294,10 @@ function dispatchLocalQuery<M extends DispatchMode>(
       return dispatchQueueOrThumbnail(engine, request, finish);
     case "digestDocuments":
     case "digestDocumentFolders":
+    case "listAllDocuments":
     case "listDocumentFinalVoidUpdateIds":
-      return dispatchDocumentDigest(engine, request, finish);
+    case "listItemWindow":
+      return dispatchDocumentList(engine, request, finish);
     default:
       return dispatchIdentityOrQuery(engine, request, finish);
   }
@@ -340,29 +344,6 @@ function dispatchExtraSyncCommand<M extends DispatchMode>(
         ),
         wrapStatus,
       );
-    case "syncPullDocumentPage":
-      return finish(engine.syncPullDocumentPage(request.frontier), wrapStatus);
-    case "syncFetchPurgeProof":
-      return finish(
-        engine.syncFetchPurgeProof(
-          request.documentId,
-          request.checkpointManifestHash,
-        ),
-        wrapStatus,
-      );
-    case "syncQueryContainerProjections":
-      return finish(
-        engine.syncQueryContainerProjections(
-          request.containerIds,
-          request.includeMetadataDocument,
-        ),
-        wrapStatus,
-      );
-    case "syncListDocumentAttachments":
-      return finish(
-        engine.syncListDocumentAttachments(request.documentId),
-        wrapStatus,
-      );
   }
 }
 
@@ -377,10 +358,6 @@ function dispatchQueryOrSyncShared<M extends DispatchMode>(
     case "syncRequestDocumentSync":
     case "syncRequestAttachmentSync":
     case "syncWantGroupNames":
-    case "syncPullDocumentPage":
-    case "syncFetchPurgeProof":
-    case "syncQueryContainerProjections":
-    case "syncListDocumentAttachments":
       return dispatchExtraSyncCommand(
         engine,
         request,

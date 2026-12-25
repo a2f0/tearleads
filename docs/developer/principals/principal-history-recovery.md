@@ -107,8 +107,10 @@ open database can change it.
 
 A [backup](../../backup-and-restore.md#what-a-restore-does-not-take-from-the-file)
 carries no saved history, and a restore ignores one in the file. After a restore
-the device holds none, reads each one from the first page again, and compares it
-with the checkpoints that the restore has merged.
+the device holds none, and reads each one from the first page again. It refuses
+one that contradicts its own checkpoints. If one contradicts only [what the file
+says](../../backup-and-restore.md#how-far-the-server-had-got), the device follows
+the server and records an incident.
 
 A saved policy that does not match its own state counts as none. It is read from
 the server again, and the verified one takes its place

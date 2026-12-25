@@ -1,3 +1,5 @@
+import type { EngineClient } from "@tearleads/client-sdk";
+import { runEngineReadFolderAccess } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useMemo, useRef } from "react";
 import { useIdentityEngineClient } from "../providers/engine/useIdentityEngineClient";
 import { useLog } from "../providers/logging/LogProvider";
@@ -9,6 +11,7 @@ import {
   attemptPeerRootShareSeed,
   hasReadyPersonalRootContainer,
   type PeerRootShareSeedActions,
+  type RootContainerGrant,
   shouldAttemptRootShareSeed,
 } from "./demoPeerRootShareSeed";
 
@@ -160,44 +163,14 @@ function usePersonalRootShareSeedLoop(input: {
   }, [actions, enabled, log, logError, peerUserId, rootContainerId, scopeKey]);
 }
 
-async function loadEngineContainerGrantsInfo(input: {
-  readonly containerId: string;
-  readonly engineClient: NonNullable<
-    ReturnType<typeof useIdentityEngineClient>
-  >;
-  readonly organizationId: string | null;
-  readonly userId: string | null;
-}): Promise<{
-  readonly remoteInfo: {
-    readonly grants: ReadonlyArray<{
-      readonly subjectId: string;
-      readonly subjectType: "group" | "user";
-    }>;
-  };
-} | null> {
-  if (!input.organizationId) return null;
-  const res = await input.engineClient.dispatch({
-    method: "getOrgReadModel",
-    organizationId: input.organizationId,
-    ...(input.userId ? { requesterUserId: input.userId } : {}),
-  });
-  if (res.kind !== "orgReadModel") return null;
-  const grants: Array<{
-    readonly subjectId: string;
-    readonly subjectType: "group" | "user";
-  }> = [];
-  for (const grant of res.readModel.grants) {
-    if (
-      grant.containerId === input.containerId &&
-      (grant.subjectType === "user" || grant.subjectType === "group")
-    ) {
-      grants.push({
-        subjectId: grant.subjectId,
-        subjectType: grant.subjectType,
-      });
-    }
-  }
-  return { remoteInfo: { grants } };
+async function readDirectGrants(
+  engineClient: EngineClient,
+  containerId: string,
+): Promise<ReadonlyArray<RootContainerGrant> | null> {
+  const access = await runEngineReadFolderAccess(engineClient, containerId);
+  return access.status === "read"
+    ? access.grants.filter((grant) => !grant.inherited)
+    : null;
 }
 
 /**
@@ -237,30 +210,12 @@ export function DemoPeerRootShareSeeder({
   });
   const actions = useMemo<PeerRootShareSeedActions>(
     () => ({
-      loadContainerInfo: (containerId) => {
-        const containerOrgId =
-          containerStore
-            .getSnapshot()
-            .nodes.find((node) => node.id === containerId)?.organizationId ??
-          runtime.auth.organizationId;
-        return engineClient
-          ? loadEngineContainerGrantsInfo({
-              containerId,
-              engineClient,
-              organizationId: containerOrgId,
-              userId: runtime.auth.userId,
-            })
-          : Promise.resolve(null);
-      },
+      readDirectGrants: async (containerId) =>
+        engineClient ? readDirectGrants(engineClient, containerId) : null,
       shareWithUser: (containerId, userId, accessLevel) =>
         containerStore.shareWithUser(containerId, userId, accessLevel),
     }),
-    [
-      containerStore,
-      engineClient,
-      runtime.auth.organizationId,
-      runtime.auth.userId,
-    ],
+    [containerStore, engineClient],
   );
 
   usePersonalRootShareSeedLoop({

@@ -15,6 +15,10 @@ use crate::tests_remote_auth_ops::{
 /// Drain lease plus a margin.
 const PAST_LEASE_MS: u64 = 2_001;
 
+fn list_sessions() -> Value {
+    json!({ "operation": "listSessions" })
+}
+
 pub(crate) struct Sync {
     pub(crate) host: NativeCallbackHost,
     pub(crate) state: WasmEngineState,
@@ -51,13 +55,13 @@ impl Sync {
         deliver_json(&self.host, &mut self.state, request_id, status, body)
     }
 
-    /// Starts a read that never replays, returning its request ID.
-    pub(crate) fn start_read(&mut self, container_id: &str) -> u64 {
-        let started = self.call(
-            "syncQueryContainerProjections",
-            &json!({ "containerIds": [container_id] }),
-        );
-        first_http(&started).0
+    /// Starts a read that keeps nothing, returning its request ID.
+    pub(crate) fn start_read(&mut self) -> u64 {
+        first_http(&self.call("remoteAuthWorkflow", &list_sessions())).0
+    }
+
+    fn refuse_read(&mut self) -> String {
+        self.refuse("remoteAuthWorkflow", &list_sessions())
     }
 
     fn refuse(&mut self, method: &str, params: &Value) -> String {
@@ -110,9 +114,7 @@ pub(crate) fn timer(status: &Value) -> (u64, u64) {
 #[test]
 fn reads_start_beside_background_sync_until_the_pool_is_full() {
     let (mut sync, ticket) = Sync::with_background_request();
-    let reads: Vec<u64> = (0..4)
-        .map(|i| sync.start_read(&format!("ctr-{i}")))
-        .collect();
+    let reads: Vec<u64> = (0..4).map(|_| sync.start_read()).collect();
 
     let status = sync.call("syncStatus", &json!({}));
     assert_eq!(
@@ -122,22 +124,19 @@ fn reads_start_beside_background_sync_until_the_pool_is_full() {
     assert_eq!(status["activeForegroundWorkflowIds"], json!(reads));
     assert_eq!(status["pendingHttpRequestId"], json!(ticket));
     assert_eq!(status["canStartForegroundConcurrent"], false);
-    sync.refuse(
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": ["ctr-5"] }),
-    );
+    let _ = sync.refuse_read();
 
     // Answers settle in any order, each for its own caller.
     let settled = sync.deliver(reads[2], 500, &json!({ "error": "no" }));
     assert_eq!(settled["lastWorkflowResult"]["requestId"], json!(reads[2]));
     assert_eq!(settled["canStartForegroundConcurrent"], true);
-    sync.start_read("ctr-5");
+    sync.start_read();
 }
 
 #[test]
 fn background_sync_continues_beside_a_read() {
     let (mut sync, ticket) = Sync::with_background_request();
-    let read = sync.start_read("ctr-1");
+    let read = sync.start_read();
     let next = sync.deliver(ticket, 200, &Sync::ticket_answer());
     sync.call("syncOnWsOpen", &json!({}));
     let crawl = sync.call("syncRefreshRootLane", &json!({}));
@@ -151,15 +150,12 @@ fn background_sync_continues_beside_a_read() {
 #[test]
 fn a_refused_exclusive_workflow_gets_the_next_turn() {
     let (mut sync, ticket) = Sync::with_background_request();
-    let read = sync.start_read("ctr-1");
+    let read = sync.start_read();
     sync.call("syncRequestCrawl", &json!({}));
     sync.refuse_exclusive();
 
     // Nothing new starts while the work in flight drains.
-    sync.refuse(
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": ["ctr-2"] }),
-    );
+    let _ = sync.refuse_read();
     let drained = sync.deliver(ticket, 200, &Sync::ticket_answer());
     assert!(!sends_http(&drained), "{drained}");
     assert_eq!(drained["canStartExclusive"], false);
@@ -170,10 +166,7 @@ fn a_refused_exclusive_workflow_gets_the_next_turn() {
     let started = sync.try_exclusive();
     let (exclusive, _, url, _) = first_http(&started["result"]);
     assert!(url.contains("/auth/sessions/"), "{url}");
-    sync.refuse(
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": ["ctr-2"] }),
-    );
+    let _ = sync.refuse_read();
 
     let resumed = sync.deliver(exclusive, 200, &json!({}));
     assert!(sends_http(&resumed), "{resumed}");
@@ -234,9 +227,7 @@ fn one_pass_at_a_time_reads_an_organization() {
 #[test]
 fn going_offline_answers_every_waiting_caller() {
     let (mut sync, _) = Sync::with_background_request();
-    let reads: Vec<u64> = (0..3)
-        .map(|i| sync.start_read(&format!("ctr-{i}")))
-        .collect();
+    let reads: Vec<u64> = (0..3).map(|_| sync.start_read()).collect();
     let offline = sync.call("syncSetOnline", &json!({ "online": false }));
     let cancelled: Vec<Value> = offline["cancelledWorkflowResults"]
         .as_array()
@@ -266,7 +257,7 @@ fn both_ways_of_signing_out_overtake_other_work() {
         ("remoteAuthWorkflow", json!({ "operation": "logout" })),
     ] {
         let (mut sync, _) = Sync::with_background_request();
-        let reads = [sync.start_read("ctr-1"), sync.start_read("ctr-2")];
+        let reads = [sync.start_read(), sync.start_read()];
         let out = sync.call(method, &params);
         let (logout, _, url, _) = first_http(&out);
         assert!(url.ends_with("/auth/logout"), "{url}");
@@ -277,7 +268,7 @@ fn both_ways_of_signing_out_overtake_other_work() {
         assert_eq!(out["activeHttpRequestIds"], json!([logout]));
         let done = sync.deliver(logout, 200, &json!({}));
         assert_eq!(done["lifecycle"], "logged_out", "{method}");
-        let late = sync.deliver(reads[0], 200, &json!({ "results": [] }));
+        let late = sync.deliver(reads[0], 200, &json!({ "sessions": [] }));
         assert!(late["lastWorkflowResult"].is_null());
     }
 }
@@ -285,12 +276,12 @@ fn both_ways_of_signing_out_overtake_other_work() {
 #[test]
 fn a_read_never_answers_another_users_session() {
     let (mut sync, _) = Sync::with_background_request();
-    let read = sync.start_read("ctr-1");
+    let read = sync.start_read();
     let engine = &mut sync.state.sync.as_mut().unwrap().engine;
     let mut other = engine.session().unwrap().clone();
     other.user_id = "u-2".to_owned();
     engine.replace_session_snapshot(Some(other));
-    let settled = sync.deliver(read, 200, &json!({ "results": [] }));
+    let settled = sync.deliver(read, 200, &json!({ "sessions": [] }));
     let result = &settled["lastWorkflowResult"];
     assert_eq!(result["requestId"], json!(read));
     assert_eq!(result["ok"], false);
@@ -300,23 +291,19 @@ fn a_read_never_answers_another_users_session() {
 #[test]
 fn two_refusals_of_one_session_renew_it_once() {
     let (mut sync, ticket) = Sync::with_background_request();
-    let read = sync.start_read("ctr-1");
+    let read = sync.start_read();
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
 
     let first = sync.deliver(read, 401, &expired);
     assert_eq!(first["sessionStanding"], "renewing");
     assert_eq!(first["lastWorkflowResult"]["ok"], false);
-    // The refused read says so in the words of one cut short for the renewal,
-    // since its result has no error code for its caller to go by.
+    // The caller of the refused read tells it by this from any other failure.
     assert_eq!(
-        first["lastWorkflowResult"]["error"],
-        "the session is being renewed"
+        first["lastWorkflowResult"]["errorCode"],
+        "session_refresh_required"
     );
     assert!(!sends_http(&first), "renewal waits for the other request");
-    let message = sync.refuse(
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": ["ctr-2"] }),
-    );
+    let message = sync.refuse_read();
     assert!(message.contains("being renewed"), "{message}");
 
     let second = sync.deliver(ticket, 401, &expired);

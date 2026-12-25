@@ -13,6 +13,10 @@ use super::recipient_checkpoints::Recipient;
 use crate::blobs::BlobError;
 use crate::crdt::EngineCrdtError;
 
+#[path = "own_device_fault.rs"]
+mod own_device_fault;
+pub use own_device_fault::OwnDeviceFault;
+
 /// Structured error returned by sync transport, cryptographic verification,
 /// identity/device-chain sync, and principal policy sync.
 #[derive(Debug, Error)]
@@ -204,39 +208,6 @@ pub enum SyncError {
     /// Loro CRDT runtime error.
     #[error(transparent)]
     Crdt(#[from] EngineCrdtError),
-}
-
-/// Why this install must not sign for its user.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum OwnDeviceFault {
-    /// Its device was removed. A root key that it still holds signs nothing.
-    #[error("this device was removed from the user's devices")]
-    Removed {
-        /// The user whose devices no longer list it.
-        user_id: String,
-    },
-    /// It has no enrolled device, and was not given a key that may sign instead.
-    #[error("this device is not enrolled, so it cannot sign for its user")]
-    NotEnrolled,
-    /// Its device is in use, so a pairing puts no other one in its place.
-    #[error("this device is still registered with its account")]
-    StillRegistered,
-    /// What it stored of its device cannot be read, so it may have been removed.
-    #[error("the stored keys of this device cannot be read: {0}")]
-    Unreadable(String),
-}
-
-impl OwnDeviceFault {
-    /// The code that a host tells them apart by.
-    #[must_use]
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::Removed { .. } => "device_removed",
-            Self::NotEnrolled => "enrollment_required",
-            Self::StillRegistered => "device_still_registered",
-            Self::Unreadable(_) => "device_unreadable",
-        }
-    }
 }
 
 impl From<KeyingRefusal> for SyncError {

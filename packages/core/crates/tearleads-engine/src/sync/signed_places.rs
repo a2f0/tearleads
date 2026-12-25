@@ -19,7 +19,7 @@ use super::refuted_roles::fetch_and_verify_destination;
 use super::step_recipient_refresh::MutationPorts;
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 
-fn list<'v>(value: &'v Value, name: &str) -> &'v [Value] {
+pub(super) fn list<'v>(value: &'v Value, name: &str) -> &'v [Value] {
     value
         .get(name)
         .and_then(Value::as_array)

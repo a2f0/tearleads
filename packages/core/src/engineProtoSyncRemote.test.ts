@@ -54,7 +54,7 @@ function runAllTenSliceSnapshots(engine: FullSyncHost): void {
 
   const rt = engine.getSliceSnapshot("runtime");
   expect(rt.slice).toBe("runtime");
-  expect(rt.state.tableCount).toBe(87);
+  expect(rt.state.tableCount).toBe(88);
 
   const ex = engine.getSliceSnapshot("explorer", {
     containerId: root,
@@ -97,7 +97,7 @@ function runAllTenSliceSnapshots(engine: FullSyncHost): void {
   expect(fav.state.containers).toHaveLength(1);
   expect(fav.state.documents).toHaveLength(1);
   expect(engine.getSliceSnapshot("contacts").state.contacts).toEqual([]);
-  expect(engine.getSliceSnapshot("system-monitor").state.tableCount).toBe(87);
+  expect(engine.getSliceSnapshot("system-monitor").state.tableCount).toBe(88);
 }
 
 function drainPendingHttp(engine: FullSyncHost): void {
@@ -140,28 +140,11 @@ function runSyncAndRemoteWorkflows(
   expect(creds.credentialsInstalled).toBe(true);
 
   drainPendingHttp(engine);
-  const pull = engine.syncPullDocumentPage({
-    contentKeyEpoch: 1,
-    documentId: "srv-doc-sr",
-    expectedLinkSetManifestHash: "a".repeat(64),
-    expectedTargetHash: "b".repeat(64),
-  });
-  expect(pull.pendingHttpRequestId).not.toBeNull();
-  drainPendingHttp(engine);
-
   expect(
-    engine.syncFetchPurgeProof("srv-doc-sr").pendingHttpRequestId,
-  ).not.toBeNull();
-  drainPendingHttp(engine);
-
-  expect(
-    engine.syncListDocumentAttachments("srv-doc-sr").pendingHttpRequestId,
-  ).not.toBeNull();
-  drainPendingHttp(engine);
-
-  expect(
-    engine.syncQueryContainerProjections(["root-sr"], false)
-      .pendingHttpRequestId,
+    engine.remoteContainerMutation({
+      containerId: "root-sr",
+      operation: "readFolderAccess",
+    }).pendingHttpRequestId,
   ).not.toBeNull();
   drainPendingHttp(engine);
 

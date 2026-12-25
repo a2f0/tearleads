@@ -1,0 +1,69 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/identity.proto";
+import "tearleads/core/v1/rpc.proto";
+
+// The keys of an identity, before any database is open. No call reads or writes
+// local data, needs a session, or sends a request.
+service EngineIdentityService {
+  rpc CreateIdentity(CreateIdentityRequest) returns (CreateIdentityResponse);
+  rpc DeriveIdentity(DeriveIdentityRequest) returns (DeriveIdentityResponse);
+  rpc CheckIdentity(CheckIdentityRequest) returns (CheckIdentityResponse);
+}
+
+// Draws a new seed phrase from the host's random source and derives its keys.
+message CreateIdentityRequest {}
+
+message CreateIdentityResponse {
+  string seed_phrase = 1 [(tearleads.core.v1.zeroize) = true];
+  tearleads.core.v1.IdentityKeyPairs key_pairs = 2;
+  // Lowercase hex SHA-256 of the signing public key.
+  string signing_fingerprint = 3;
+}
+
+message DeriveIdentityRequest {
+  string seed_phrase = 1 [(tearleads.core.v1.zeroize) = true];
+  // Leaves the secret keys and the phrase out of the answer.
+  bool public_only = 2;
+}
+
+// Everything but `status` is set only when `status` is `SEED_PHRASE_STATUS_VALID`.
+message DeriveIdentityResponse {
+  tearleads.core.v1.SeedPhraseStatus status = 1;
+  // The phrase in lowercase, with its words joined by single spaces.
+  string seed_phrase = 2 [(tearleads.core.v1.zeroize) = true];
+  tearleads.core.v1.IdentityKeyPairs key_pairs = 3;
+  string signing_fingerprint = 4;
+}
+
+// What a check of saved keys found. It reports the first failure in this order.
+enum IdentityCheckStatus {
+  IDENTITY_CHECK_STATUS_UNSPECIFIED = 0;
+  IDENTITY_CHECK_STATUS_VALID = 1;
+  // The signing secret key cannot sign.
+  IDENTITY_CHECK_STATUS_SIGNING_KEY_UNUSABLE = 2;
+  // The signing secret key belongs to another public key.
+  IDENTITY_CHECK_STATUS_SIGNING_KEYS_DIFFER = 3;
+  // The encapsulation secret key is unusable or belongs to another public key.
+  IDENTITY_CHECK_STATUS_ENCAPSULATION_KEYS_DIFFER = 4;
+  IDENTITY_CHECK_STATUS_SEED_PHRASE_INVALID = 5;
+  // The phrase derives other keys.
+  IDENTITY_CHECK_STATUS_SEED_PHRASE_DIFFERS = 6;
+}
+
+// Checks that saved keys belong together, and to the phrase if there is one.
+message CheckIdentityRequest {
+  tearleads.core.v1.IdentityKeyPairs key_pairs = 1;
+  optional string seed_phrase = 2 [(tearleads.core.v1.zeroize) = true];
+}
+
+message CheckIdentityResponse {
+  IdentityCheckStatus status = 1;
+  // Of the signing public key as it was given, whatever `status` says.
+  string signing_fingerprint = 2;
+  // The given phrase in lowercase, with its words joined by single spaces, when
+  // `status` is `IDENTITY_CHECK_STATUS_VALID` and there was one.
+  optional string seed_phrase = 3 [(tearleads.core.v1.zeroize) = true];
+}

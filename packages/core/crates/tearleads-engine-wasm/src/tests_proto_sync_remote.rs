@@ -3,30 +3,27 @@
 
 use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_proto::engine::v1::{
-    BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse, CalendarSliceParams,
-    ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, ContactsSliceParams,
-    DocumentHistorySliceParams, DocumentSessionSliceParams, ExplorerSliceParams,
-    FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse, GetSyncStatusRequest,
-    GetSyncStatusResponse, OrgManagerSliceParams, RemoteAuthWorkflowOperation,
-    RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse, RemoteContainerMutationRequest,
+    self as pb, BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse,
+    CalendarSliceParams, ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse,
+    ContactsSliceParams, DocumentHistorySliceParams, DocumentSessionSliceParams,
+    ExplorerSliceParams, FavoritesSliceParams, GetSliceSnapshotRequest, GetSliceSnapshotResponse,
+    GetSyncStatusRequest, GetSyncStatusResponse, OrgManagerSliceParams,
+    RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteAuthWorkflowResponse,
     RemoteOrgWorkflowRequest, RemoteRootAdminRequest, RemoteRootAdminResponse, RootAdminOperation,
     RuntimeSliceParams, SaveDocumentRequest, SaveDocumentResponse, SyncAuthorCredentials,
     SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest,
-    SyncDeliverHttpResponseResponse, SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse,
-    SyncHttpHeader, SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
-    SyncInstallCredentialsResponse, SyncLifecycle, SyncListDocumentAttachmentsRequest,
-    SyncListDocumentAttachmentsResponse, SyncLoginWsTicket, SyncLogoutRequest, SyncLogoutResponse,
-    SyncOnTimerRequest, SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse,
-    SyncOnWsFrameRequest, SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse,
-    SyncPullDocumentPageRequest, SyncPullDocumentPageResponse,
-    SyncQueryContainerProjectionsRequest, SyncQueryContainerProjectionsResponse,
-    SyncQueuesSliceParams, SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse,
-    SyncRequestAttachmentSyncRequest, SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest,
-    SyncRequestCrawlResponse, SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse,
-    SyncSetOnlineRequest, SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse,
-    SyncStatus, SyncStepRequest, SyncStepResponse, SystemMonitorSliceParams,
-    TakeRemoteWorkflowResultRequest, TakeRemoteWorkflowResultResponse, get_slice_snapshot_request,
-    get_slice_snapshot_response, host_effect,
+    SyncDeliverHttpResponseResponse, SyncHttpHeader, SyncInitRequest, SyncInitResponse,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncLifecycle,
+    SyncLoginWsTicket, SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest,
+    SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest,
+    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncQueuesSliceParams,
+    SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
+    SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest, SyncRequestCrawlResponse,
+    SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncSetOnlineRequest,
+    SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStatus,
+    SyncStepRequest, SyncStepResponse, SystemMonitorSliceParams, TakeRemoteWorkflowResultRequest,
+    TakeRemoteWorkflowResultResponse, get_slice_snapshot_request, get_slice_snapshot_response,
+    host_effect,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -72,6 +69,29 @@ pub(crate) fn init_authed_sync(h: &mut ProtoHarness) -> TestRes<()> {
         },
     )?;
     assert!(sess.status.as_ref().is_some_and(|s| s.authenticated));
+    Ok(())
+}
+
+fn install_credentials(h: &mut ProtoHarness) -> TestRes<()> {
+    let (pk, sk) = ml_dsa87_keygen(&[0x33; 32])?;
+    let mut cred_req = SyncInstallCredentialsRequest::default();
+    cred_req.author = Some(SyncAuthorCredentials {
+        organization_id: "org-1".to_owned(),
+        signer_user_id: "alice".to_owned(),
+        signer_device_id: Some("dev-a".to_owned()),
+        use_enrolled_device_signer: false,
+        signer_public_key: Some(pk),
+        signer_secret_key: Some(sk),
+    });
+    cred_req.runtime_peer_seed = "seed-1".to_owned();
+    let creds: SyncInstallCredentialsResponse =
+        h.call(&sync_rpc("SyncInstallCredentials"), &cred_req)?;
+    assert!(
+        creds
+            .status
+            .as_ref()
+            .is_some_and(|s| s.credentials_installed)
+    );
     Ok(())
 }
 
@@ -237,26 +257,7 @@ fn sync_service_lifecycle_credentials_events_and_reset() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     init_authed_sync(&mut h)?;
 
-    let (pk, sk) = ml_dsa87_keygen(&[0x33; 32])?;
-    let mut cred_req = SyncInstallCredentialsRequest::default();
-    cred_req.author = Some(SyncAuthorCredentials {
-        organization_id: "org-1".to_owned(),
-        signer_user_id: "alice".to_owned(),
-        signer_device_id: Some("dev-a".to_owned()),
-        use_enrolled_device_signer: false,
-        signer_public_key: Some(pk),
-        signer_secret_key: Some(sk),
-    });
-    cred_req.runtime_peer_seed = "seed-1".to_owned();
-    let creds: SyncInstallCredentialsResponse =
-        h.call(&sync_rpc("SyncInstallCredentials"), &cred_req)?;
-    assert!(
-        creds
-            .status
-            .as_ref()
-            .is_some_and(|s| s.credentials_installed)
-    );
-
+    install_credentials(&mut h)?;
     let _: SyncRequestCrawlResponse = h.call(
         &sync_rpc("SyncRequestCrawl"),
         &SyncRequestCrawlRequest {
@@ -341,43 +342,13 @@ fn sync_service_workflow_queries() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     init_authed_sync(&mut h)?;
 
-    let pull: SyncPullDocumentPageResponse = h.call(
-        &sync_rpc("SyncPullDocumentPage"),
-        &SyncPullDocumentPageRequest {
-            document_id: "doc-p1".to_owned(),
-            content_key_epoch: 1,
-            expected_link_set_manifest_hash: "a".repeat(64),
-            expected_target_hash: "b".repeat(64),
-            ..Default::default()
-        },
-    )?;
-    cancel_pending_http(&mut h, pull.status.as_ref(), "pull")?;
-
-    let proof: SyncFetchPurgeProofResponse = h.call(
-        &sync_rpc("SyncFetchPurgeProof"),
-        &SyncFetchPurgeProofRequest {
-            document_id: "doc-p1".to_owned(),
-            checkpoint_manifest_hash: None,
-        },
-    )?;
-    cancel_pending_http(&mut h, proof.status.as_ref(), "proof")?;
-
-    let atts: SyncListDocumentAttachmentsResponse = h.call(
-        &sync_rpc("SyncListDocumentAttachments"),
-        &SyncListDocumentAttachmentsRequest {
-            document_id: "doc-p1".to_owned(),
-        },
-    )?;
-    cancel_pending_http(&mut h, atts.status.as_ref(), "attachments")?;
-
-    let proj: SyncQueryContainerProjectionsResponse = h.call(
-        &sync_rpc("SyncQueryContainerProjections"),
-        &SyncQueryContainerProjectionsRequest {
-            container_ids: vec!["ctr-1".to_owned()],
-            include_metadata_document: false,
-        },
-    )?;
-    cancel_pending_http(&mut h, proj.status.as_ref(), "projections")?;
+    install_credentials(&mut h)?;
+    let mut read = pb::RemoteContainerMutationRequest::default();
+    read.operation = pb::RemoteContainerMutationOperation::ReadFolderAccess.into();
+    read.container_id = Some("ctr-1".to_owned());
+    let asked: pb::RemoteContainerMutationResponse =
+        h.call(&remote_rpc("RemoteContainerMutation"), &read)?;
+    cancel_pending_http(&mut h, asked.status.as_ref(), "folder access")?;
 
     Ok(())
 }
@@ -421,7 +392,7 @@ fn remote_service_workflows_and_claim() -> TestRes<()> {
 
     h.expect_err(
         &remote_rpc("RemoteContainerMutation"),
-        &RemoteContainerMutationRequest::default(),
+        &pb::RemoteContainerMutationRequest::default(),
         ErrorCode::InvalidArgument,
     )?;
     h.expect_err(

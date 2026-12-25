@@ -45,7 +45,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         "async-proto-seed",
       );
 
-      expect((await asyncHost.version()).tableCount).toBe(87);
+      expect((await asyncHost.version()).tableCount).toBe(88);
       expect((await asyncHost.migrateSchema()).schemaVersion).toBe(29);
       expect((await asyncHost.getDatabaseCharacteristics()).tableCount).toBe(
         native.getDatabaseCharacteristics().tableCount,
@@ -236,6 +236,14 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
 
       // Query + Org Protobuf methods also route over CoreAsyncTransport with zero JSON calls.
       expect((await asyncHost.listAllDocuments()).totalCount).toBe(0);
+      expect(
+        await asyncHost.listItemWindow({
+          containerId: null,
+          limit: 10,
+          offset: 0,
+          sort: { direction: "asc", key: "type" },
+        }),
+      ).toEqual({ items: [], totalCount: 0 });
       expect(await asyncHost.loadDocumentSummary("missing-doc")).toBeNull();
       expect(await asyncHost.findDocumentSummary("missing-doc")).toBeNull();
       expect(await asyncHost.digestDocuments()).toEqual([]);

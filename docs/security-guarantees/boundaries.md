@@ -7,7 +7,7 @@ Part of the [security guarantees](../security-guarantees.md).
 | Boundary | Protocol Defense | Residual Outside Guarantee |
 | --- | --- | --- |
 | **Compromised server** | Client-side signature, hash-chain, manifest, and target-hash verification fail closed | No universal detection of withholding, omission, split views without witnessing, or unanchored first-contact key substitution |
-| **Rollback & split-view** | Local monotonic checkpoints, exact identity pins, atomic org group directory, terminal org/container reservation | Cold-start replay of a self-consistent older org/Admins/group snapshot or user device chain to a client with no checkpoint; split views without gossip or witnessing |
+| **Rollback & split-view** | Local monotonic checkpoints, exact identity pins, atomic org group directory, terminal org/container reservation | Cold-start replay of a self-consistent older org/Admins/group snapshot or user device chain to a client with no checkpoint, such as a new device, also if it [restores a backup](../backup-and-restore.md#how-far-the-server-had-got); split views without gossip or witnessing |
 | **First-contact identity trust** | Exact durable full-bundle pins (`self`/`link`), signed `identityBundleFingerprint` in `projectionRoot`, anchored `Members` vouching chains | Observed first-sight pins for signers; careless or malicious vouching admins; a restored backup, which adds identities only as `observed` pins, but whose [waiting work](../backup-and-restore.md#restore-a-backup) the device signs and sends (a password keeps out changes by anybody who does not know it, but shows only that the writer of the file knew it) |
 | **Projection rows** | Derived targets recomputed from signed manifests and verified principal policies | Clients that trust projection rows directly remain outside the guarantee |
 | **Principal shrink atomicity** | Client authors complete container batch; API compares signed `grantRoot` union and rejects incomplete batches atomically | Removed members retain already-learned historical keys |
@@ -358,6 +358,14 @@ all verify.
 Result: detected and fail closed for clients that require the verifier outputs
 before encrypting. Clients that trust projection rows directly remain outside
 this guarantee.
+
+The app's Get Info shows who can open a folder by the same rule: the engine
+checks the folder and each one above it before the page gets a name. An answer
+that leaves a grant out no longer fits its signature, so Get Info shows an error
+and the app records a security incident. A server can still withhold a newer
+state, as [above](#rollback-and-split-view). Get Info of a document is not
+checked this way yet. What it shows of the document's folders, keys and
+attachments is what the server says, and the app encrypts nothing by it.
 
 ### Substituted First-Contact Signer Key
 

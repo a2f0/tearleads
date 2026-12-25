@@ -5,8 +5,9 @@ use std::collections::HashMap;
 
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
-use tearleads_client::repos::intent_ops::list_unsynced_local_intents;
-use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord, LocalIntentSyncStatus};
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentRecord, LocalIntentSyncStatus, list_unsynced_local_intents,
+};
 use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::canonical::StringSet;
@@ -77,6 +78,57 @@ pub(crate) struct PendingWritesCoreResult {
     pub(crate) intent_leavers: HashMap<String, PendingLeaver>,
 }
 
+pub(crate) fn opt_text(value: Option<&str>) -> SqlValue {
+    value.map_or(SqlValue::Null, |it| SqlValue::Text(it.to_owned()))
+}
+
+/// What waits to be sent, with the reason if it cannot be.
+pub(crate) struct WaitingWrites {
+    pub(crate) queued_updates: Vec<QueuedUpdateRow>,
+    pub(crate) pending_attachments: Vec<PendingAttachmentRow>,
+    pub(crate) local_intents: Vec<LocalIntentRecord>,
+    held_places: Vec<PendingHeldPlace>,
+    held_only_count: usize,
+}
+
+/// Lists at most `limit` of each kind of write that waits. `only` is a JSON array of local and
+/// server IDs: it leaves out what is about anything else.
+#[inline(never)]
+pub(crate) fn list_waiting_writes<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    limit: usize,
+    only: Option<&str>,
+) -> Result<WaitingWrites, (&'static str, String)> {
+    let bindings = [
+        SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+        opt_text(only),
+    ];
+    let mut queued_updates = query_queued_updates(storage, &bindings)?;
+    let mut pending_attachments = query_pending_attachments(storage, &bindings)?;
+    let mut local_intents =
+        list_unsynced_local_intents(storage, limit, only).map_err(crate::cmd_errors::repo_err)?;
+    let (held_places, held_only_count) = name_held_places(
+        storage,
+        only,
+        &mut queued_updates,
+        &mut pending_attachments,
+        &mut local_intents,
+    )?;
+    name_refused_folder_moves(
+        storage,
+        &mut queued_updates,
+        &mut pending_attachments,
+        &mut local_intents,
+    )?;
+    Ok(WaitingWrites {
+        queued_updates,
+        pending_attachments,
+        local_intents,
+        held_places,
+        held_only_count,
+    })
+}
+
 fn count_sql_rows<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     sql: &str,
@@ -124,7 +176,13 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     let lim_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut storage = HostStoragePort::new(host);
 
-    let mut queued_updates = query_queued_updates(&mut storage, lim_i64)?;
+    let WaitingWrites {
+        queued_updates,
+        pending_attachments,
+        local_intents,
+        held_places,
+        held_only_count,
+    } = list_waiting_writes(&mut storage, limit, None)?;
     let queued_updates_total = count_sql_rows(
         &mut storage,
         r#"SELECT COUNT(*) AS cnt FROM (
@@ -132,21 +190,6 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
              WHERE update_id IS NOT NULL
              GROUP BY app_kind, local_id
            )"#,
-    )?;
-    let mut pending_attachments = query_pending_attachments(&mut storage, lim_i64)?;
-    let mut local_intents =
-        list_unsynced_local_intents(&mut storage, limit).map_err(crate::cmd_errors::repo_err)?;
-    let (held_places, held_only_count) = name_held_places(
-        &mut storage,
-        &mut queued_updates,
-        &mut pending_attachments,
-        &mut local_intents,
-    )?;
-    name_refused_folder_moves(
-        &mut storage,
-        &mut queued_updates,
-        &mut pending_attachments,
-        &mut local_intents,
     )?;
     let pending_attachments_total = count_sql_rows(
         &mut storage,
@@ -195,7 +238,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
 #[inline(never)]
 fn query_queued_updates<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    lim_i64: i64,
+    limit_and_only: &[SqlValue; 2],
 ) -> Result<Vec<QueuedUpdateRow>, (&'static str, String)> {
     let upd_res = storage
         .exec(&SqlQuery {
@@ -216,11 +259,12 @@ fn query_queued_updates<H: EngineHostCallbacks>(
                     LEFT JOIN "containers" c
                       ON c.id = COALESCE(p.container_id, u.local_id)
                     WHERE u.update_id IS NOT NULL
+                      AND (?2 IS NULL OR u.local_id IN (SELECT value FROM json_each(?2)))
                     GROUP BY u.app_kind, u.local_id
                     ORDER BY oldest_created_at ASC, u.local_id ASC
                     LIMIT ?1"#
                 .to_owned(),
-            bindings: vec![SqlValue::Integer(lim_i64)],
+            bindings: limit_and_only.to_vec(),
         })
         .map_err(crate::cmd_errors::repo_err)?;
     Ok(upd_res
@@ -249,7 +293,7 @@ fn query_queued_updates<H: EngineHostCallbacks>(
 #[inline(never)]
 fn query_pending_attachments<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    lim_i64: i64,
+    limit_and_only: &[SqlValue; 2],
 ) -> Result<Vec<PendingAttachmentRow>, (&'static str, String)> {
     let att_res = storage
         .exec(&SqlQuery {
@@ -264,10 +308,11 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
                       ON d.app_kind = 'documents' AND d.local_id = a.local_id
                     LEFT JOIN "document_projection" p ON p.local_id = a.local_id
                     LEFT JOIN "containers" c ON c.id = p.container_id
+                    WHERE ?2 IS NULL OR a.local_id IN (SELECT value FROM json_each(?2))
                     ORDER BY a.created_at ASC, a.local_id ASC, a.slot_id ASC
                     LIMIT ?1"#
                 .to_owned(),
-            bindings: vec![SqlValue::Integer(lim_i64)],
+            bindings: limit_and_only.to_vec(),
         })
         .map_err(crate::cmd_errors::repo_err)?;
     Ok(att_res
@@ -323,8 +368,8 @@ fn name_refused_folder_moves<H: EngineHostCallbacks>(
     attachments: &mut [PendingAttachmentRow],
     intents: &mut [LocalIntentRecord],
 ) -> Result<(), (&'static str, String)> {
-    // A refused move is among the entries itself.
-    if intents.is_empty() {
+    // The refused move itself may be of a folder that was not asked for.
+    if updates.is_empty() && attachments.is_empty() && intents.is_empty() {
         return Ok(());
     }
     for (kind, code) in [

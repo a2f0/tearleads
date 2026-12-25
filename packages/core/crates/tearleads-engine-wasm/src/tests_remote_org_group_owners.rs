@@ -87,35 +87,25 @@ fn forged_policies(groups: &Groups, eve: &TestKeys) -> NativeCallbackHost {
     server
 }
 
-/// Asks for a group's history as the page does, at the state that is `listed`.
-fn ask_for_history(groups: &mut Groups, eve: &TestKeys, group_id: &str, listed: &Value) -> Value {
-    let signers = [(USER_ID, &groups.fx.alice), (EVE_ID, eve)].map(|(user_id, keys)| {
-        json!({
-            "userId": user_id,
-            "signingPublicKeyBase64": encode_canonical_base64(&keys.verify_key),
-        })
-    });
+/// Asks for a group's history as the page does, at the state that is `listed`. The device
+/// knows who its own user is.
+fn ask_for_history(groups: &mut Groups, group_id: &str, listed: &Value) -> Value {
+    pin_identity(&groups.host, USER_ID, &groups.fx.alice);
     let request = json!({
         "operation": "loadPolicyHistoryPage",
         "organizationId": ORG_ID,
         "principalType": "group",
         "principalId": group_id,
         "pinnedStateHash": listed,
-        "signers": signers,
     });
     let Groups { host, state, .. } = groups;
     call_ok(host, state, "remoteOrgWorkflow", &request)
 }
 
 /// Reads a group's history as the page does, at the state that `server` lists.
-fn load_history(
-    groups: &mut Groups,
-    server: &NativeCallbackHost,
-    eve: &TestKeys,
-    group_id: &str,
-) -> Value {
+fn load_history(groups: &mut Groups, server: &NativeCallbackHost, group_id: &str) -> Value {
     let listed = &served_policy(server, group_id)["currentState"]["stateHash"];
-    let mut next = ask_for_history(groups, eve, group_id, listed);
+    let mut next = ask_for_history(groups, group_id, listed);
     let Groups { host, state, .. } = groups;
     while next["activeHttpRequestIds"] != json!([]) {
         let (id, _, url, _) = first_http(&next);
@@ -141,8 +131,9 @@ fn a_group_that_the_page_reads_is_not_stored_in_a_state_from_outside() {
     let server = forged_policies(&groups, &eve);
 
     let before = served_policy(&groups.host, MEMBER_GRP);
-    let _ = load_history(&mut groups, &server, &eve, FOREIGN);
-    let members = load_history(&mut groups, &server, &eve, MEMBER_GRP);
+    pin_identity(&groups.host, EVE_ID, &eve);
+    let _ = load_history(&mut groups, &server, FOREIGN);
+    let members = load_history(&mut groups, &server, MEMBER_GRP);
     assert_eq!(members["ok"], false, "{members}");
     assert_eq!(served_policy(&groups.host, MEMBER_GRP), before);
 }
@@ -181,8 +172,9 @@ fn a_stored_state_from_outside_is_reported_once_for_its_group() {
     let forged = forged.unwrap().unwrap();
     accept(&groups.host, &forged, 2);
 
+    pin_identity(&groups.host, EVE_ID, &eve);
     for _ in 0..2 {
-        let refused = load_history(&mut groups, &server, &eve, MEMBER_GRP);
+        let refused = load_history(&mut groups, &server, MEMBER_GRP);
         assert_eq!(refused["ok"], false, "{refused}");
     }
     assert_reported(&groups.host, MEMBER_GRP);
@@ -237,8 +229,7 @@ fn a_false_state_is_found_in_every_group() {
         let (mut groups, server) = with_a_custom_group();
         accept_from_outside(&groups.host, &server, group);
 
-        let nobody = gen_keys(0xa1);
-        let refused = load_history(&mut groups, &server, &nobody, group);
+        let refused = load_history(&mut groups, &server, group);
         assert_eq!(
             refused["errorCode"], "false_group_policy",
             "{group}: {refused}"
@@ -263,28 +254,15 @@ fn record_owner(host: &NativeCallbackHost, organization_id: &str) {
     record(host, sql, [organization_id, GROUP_ID]);
 }
 
-/// Alice signs in on a new device, opens a folder and shares it with Bob. The
-/// answer to the query has nothing about the group that the folder names, so the share
-/// reads that first.
+/// Alice signs in on a new device and shares a folder with Bob. The server's answer about
+/// the folder has nothing about the group that the folder names, so the share reads that
+/// first.
 #[test]
 fn a_new_device_shares_a_folder_of_a_group_that_it_has_not_read() {
     let elsewhere = Shared::new();
     let mut groups = Groups::live();
     pin_identity(&groups.host, USER_ID, &groups.fx.alice);
-    let query = json!({ "containerIds": [CONTAINER_ID] });
-    let asked = call_ok(
-        &groups.host,
-        &mut groups.state,
-        "syncQueryContainerProjections",
-        &query,
-    );
-    let (id, _, url, _) = first_http(&asked);
-    assert!(url.ends_with("/writer-projections/query"), "{url}");
-    let answer = served(&elsewhere.renewed);
-    let found = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
-    let folder = &found["lastWorkflowResult"]["results"][0]["projection"];
-    assert_eq!(folder["containerId"], CONTAINER_ID, "{found}");
-
+    let folder = &elsewhere.renewed;
     let with_bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
     let asked = groups.ask_container("share", folder, &with_bob);
     let (next, read) = groups.serve_policies(&elsewhere.server, asked);

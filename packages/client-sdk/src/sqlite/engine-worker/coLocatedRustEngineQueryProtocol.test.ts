@@ -159,38 +159,15 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "syncRequestAttachmentSync",
       },
       {
-        frontier: {
-          contentKeyEpoch: 1,
-          documentId: "srv-doc-1",
-          expectedLinkSetManifestHash: "a".repeat(64),
-          expectedTargetHash: "b".repeat(64),
-        },
-        id: 21,
-        method: "syncPullDocumentPage",
-      },
-      {
-        checkpointManifestHash: "c".repeat(64),
-        documentId: "srv-doc-1",
-        id: 22,
-        method: "syncFetchPurgeProof",
-      },
-      {
-        containerIds: ["ctr-1", "ctr-2"],
         id: 23,
-        includeMetadataDocument: true,
-        method: "syncQueryContainerProjections",
-      },
-      {
-        documentId: "srv-doc-1",
-        id: 24,
-        method: "syncListDocumentAttachments",
+        input: { containerId: "ctr-1", operation: "readFolderAccess" },
+        method: "remoteContainerMutation",
       },
       {
         id: 25,
         input: {
           claimToken: CLAIM_TOKEN,
           operation: "login",
-          useEnrolledDeviceKey: true,
           userId: "u-1",
         },
         method: "remoteAuthWorkflow",
@@ -317,14 +294,9 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         storageKey: "blob-1",
       },
       {
-        containerIds: [],
         id: 106,
-        method: "syncQueryContainerProjections",
-      },
-      {
-        frontier: { contentKeyEpoch: -1, documentId: "d1" },
-        id: 107,
-        method: "syncPullDocumentPage",
+        input: { containerId: "ctr-1", operation: "readAnything" },
+        method: "remoteContainerMutation",
       },
       // Secret auth ops MUST fail validation without claimToken.
       { id: 108, input: { operation: "login" }, method: "remoteAuthWorkflow" },

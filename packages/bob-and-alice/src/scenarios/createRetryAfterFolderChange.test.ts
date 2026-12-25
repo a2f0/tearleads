@@ -391,10 +391,9 @@ test("canceling a refused move reconciled to a peer-moved folder does not re-lin
     .cancelDocumentMove({ localId });
   expect(cancelled).toEqual({
     cancelled: true,
-    linkedContainerIds: [peerFolder.id],
-    mode: "reconciled_partial",
     restoredContainerId: peerFolder.id,
   });
+  await expectLinkedIds(bobDevice, documentId, [peerFolder.id]);
   await bobDevice.idle();
   expect(bobDevice.failedLanes()).toEqual([]);
   await expectLinkedIds(bobDevice, documentId, [peerFolder.id]);
@@ -461,10 +460,9 @@ test("canceling a Keep+Unlink move preserves the peer's destination link", async
     .cancelDocumentMove({ localId });
   expect(cancelled).toEqual({
     cancelled: true,
-    linkedContainerIds: expectedBoth,
-    mode: "reverted",
     restoredContainerId: drafts.id,
   });
+  await expectLinkedIds(device, documentId, expectedBoth);
   device.setOnline(true);
   await device.idle();
   expect(device.failedLanes()).toEqual([]);
