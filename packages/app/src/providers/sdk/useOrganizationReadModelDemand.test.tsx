@@ -26,7 +26,6 @@ function readModelWith(name: string) {
     membersStateHash: null,
     name,
     nameUnreadable: false,
-    sortOrder: 0,
     stateHash: "a".repeat(64),
     stateVersion: 1,
   };
@@ -39,6 +38,7 @@ function readModelWith(name: string) {
     groups: [group],
     organizationId: ORGANIZATION_ID,
     paused: false,
+    requesterIsAdmin: false,
     state: {
       cursor: "cursor-1",
       memberGroupId: "members",

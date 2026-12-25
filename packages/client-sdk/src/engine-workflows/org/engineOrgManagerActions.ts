@@ -94,23 +94,6 @@ async function fetchEngineOrgReadModel(
   return response.kind === "orgReadModel" ? response.readModel : null;
 }
 
-async function fetchContainerDisplayNames(
-  client: EngineClient,
-  organizationId: string,
-): Promise<Map<string, string | null>> {
-  const response = await client.dispatch({
-    method: "listContainers",
-    organizationId,
-  });
-  const map = new Map<string, string | null>();
-  if (response.kind === "containers") {
-    for (const container of response.containers) {
-      map.set(container.id, container.displayName ?? null);
-    }
-  }
-  return map;
-}
-
 function parseRosterUser(value: unknown): OrganizationDirectoryUser | null {
   const parsed = OrganizationDirectoryUserResponseSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
@@ -155,22 +138,14 @@ async function syncEngineOrgReadModel(
   return showStoredDirectoryAndGroups(client, tearleads, apiBaseUrl);
 }
 
-async function withOrgReadModelAndNames<T>(
+async function withOrgReadModel<T>(
   client: EngineClient,
   tearleads: Tearleads,
-  project: (
-    readModel: EngineOrgReadModelResult,
-    names: ReadonlyMap<string, string | null>,
-    scope: ActiveOrgScope,
-  ) => T,
+  project: (readModel: EngineOrgReadModelResult, scope: ActiveOrgScope) => T,
 ): Promise<T | null> {
   const scope = activeOrgScope(tearleads);
-  if (!scope) return null;
-  const [readModel, names] = await Promise.all([
-    fetchEngineOrgReadModel(client, scope),
-    fetchContainerDisplayNames(client, scope.organizationId),
-  ]);
-  return readModel ? project(readModel, names, scope) : null;
+  const readModel = scope && (await fetchEngineOrgReadModel(client, scope));
+  return readModel ? project(readModel, scope) : null;
 }
 
 function createEngineOrgDirectoryReadActions(
@@ -193,12 +168,10 @@ function createEngineOrgDirectoryReadActions(
     loadDirectoryAndGroups,
     loadDirectoryAndGroupsAfterMutation: loadDirectoryAndGroups,
     loadGrants: () =>
-      withOrgReadModelAndNames(client, tearleads, (readModel, names) =>
-        projectEngineContainerGrants(readModel, names),
-      ),
+      withOrgReadModel(client, tearleads, projectEngineContainerGrants),
     loadGroupContainers: (groupId) =>
-      withOrgReadModelAndNames(client, tearleads, (readModel, names) =>
-        projectEngineGroupContainers(readModel, groupId, names),
+      withOrgReadModel(client, tearleads, (readModel) =>
+        projectEngineGroupContainers(readModel, groupId),
       ),
     async loadGroupMembers(groupId, options) {
       const scope = activeOrgScope(tearleads);
@@ -217,8 +190,8 @@ function createEngineOrgDirectoryReadActions(
     loadLocalDirectoryAndGroups: () =>
       showStoredDirectoryAndGroups(client, tearleads, apiBaseUrl),
     loadUserDetail: (userId) =>
-      withOrgReadModelAndNames(client, tearleads, (readModel, names, scope) =>
-        projectEngineUserDetail(readModel, userId, scope.userId, names),
+      withOrgReadModel(client, tearleads, (readModel, scope) =>
+        projectEngineUserDetail(readModel, userId, scope.userId),
       ),
   };
 }
