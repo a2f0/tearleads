@@ -15,8 +15,7 @@ const THEIR_ID: &str = "34343434-3434-4434-8434-343434343434";
 /// What the page asks for. It has read nothing.
 fn group_named(group_id: &str, name: &str) -> Value {
     json!({
-        "groupId": group_id, "name": name, "organizationStateHash": null,
-        "userTargets": [], "signerPublicKeys": [],
+        "groupId": group_id, "name": name,
     })
 }
 
@@ -31,7 +30,9 @@ impl SharedFolder {
 
     /// Asks for a group by its name.
     fn create_plainly(&mut self, group_id: &str, name: &str) -> (Vec<Value>, Value) {
-        let asked = self.groups.ask("createGroup", &group_named(group_id, name));
+        let asked = self
+            .groups
+            .ask_plainly("createGroup", &group_named(group_id, name));
         self.answer_reads(asked)
     }
 
@@ -61,6 +62,14 @@ impl SharedFolder {
 pub(super) fn with_the_names_folder() -> SharedFolder {
     let shared = signed_in();
     shared.holds(FOLDER_ID, Some(&metadata_slot(ORG_ID)), None);
+    shared
+}
+
+/// A signed-in device that has not listed the folder.
+fn without_the_names_folder() -> SharedFolder {
+    let shared = signed_in();
+    let forget = format!(r#"DELETE FROM "containers" WHERE id = '{FOLDER_ID}';"#);
+    run_sql(&shared.groups.host, &forget);
     shared
 }
 
@@ -140,7 +149,7 @@ fn a_name_that_another_group_has_is_refused() {
 #[test]
 fn a_folder_that_admins_do_not_list_is_not_asked_for() {
     let slot = metadata_slot(ORG_ID);
-    let mut shared = signed_in();
+    let mut shared = without_the_names_folder();
     shared.holds(OTHER_ID, Some(&slot), Some(&slot));
     shared.holds(FOLDER_ID, None, Some(&slot));
     let (folders, step) = shared.create_plainly(NEW_ID, "Book Club");
@@ -165,7 +174,7 @@ fn a_folder_that_others_open_too_seals_no_name() {
 
 #[test]
 fn a_device_without_the_names_folder_creates_no_group() {
-    let mut shared = signed_in();
+    let mut shared = without_the_names_folder();
     let (folders, why) = shared.refused_creation();
     assert_eq!(folders, [""; 0]);
     assert!(why.contains("does not know"), "{why}");

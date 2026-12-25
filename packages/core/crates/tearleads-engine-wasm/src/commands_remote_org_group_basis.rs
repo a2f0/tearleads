@@ -1,6 +1,5 @@
-//! What a group change builds on. The page either names the state of the organization that it
-//! has read, or leaves the reading to the engine, which then also plans the change again if
-//! somebody else was faster.
+//! What a group change builds on. The engine reads it, and plans the change again if somebody
+//! else was faster.
 
 use serde_json::Value;
 use tearleads_core::canonical::StringSet;
@@ -13,6 +12,7 @@ use tearleads_engine::admin::policy_history_directory::GroupRole;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::current_folder::is_overtaken;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::Recipient;
 use tearleads_engine::sync::{MutationPorts, SyncError};
@@ -39,24 +39,25 @@ type Answer = (Value, Vec<&'static str>);
 
 /// Where a run stands with what its change builds on.
 pub(crate) enum ChangeBasis {
-    /// To be read by the engine. So many times, somebody else was faster.
+    /// To be read. So many times, somebody else was faster.
     Unread {
         conflicts: u8,
         /// What the change built on when the server refused it without saying why.
         refused_on: Option<String>,
     },
-    /// The state of the organization, as the engine has read it.
+    /// The state of the organization, as it was read.
     Read { state_hash: String, conflicts: u8 },
-    /// The state of the organization that the page named.
-    Given { state_hash: String },
 }
 
 /// What is there after [`ChangeBasis::settle`].
 pub(crate) enum Settled {
     /// The change can be authored.
     Ready,
-    /// There is nothing to author in this run, and this is what the page hears.
+    /// There is nothing to author, and this is what the page hears.
     Answered(Answer),
+    /// This run has read as much as it may. What it has read is kept, so another one gets
+    /// further.
+    Unfinished,
     /// Nobody was faster, so the server would refuse the change again.
     Refused,
 }
@@ -113,29 +114,26 @@ const fn may_read_another(read: usize, sent: usize) -> bool {
     read == 0 || sent < REQUESTS_FOR_READS
 }
 
-/// The page asks again. What this run has read is kept, so the next one gets further.
-fn in_another_run() -> Settled {
-    let answer = tearleads_engine::json_obj! { "outcome": "continue" };
-    Settled::Answered((answer, Vec::new()))
+/// The key that this device signs the change with.
+fn own_key(spec: &GroupCommitSpec) -> Result<PrincipalPolicySignerKey, SyncError> {
+    let author = spec.author.loaded()?;
+    Ok(PrincipalPolicySignerKey {
+        user_id: author.signer_user_id.clone(),
+        signing_key_fingerprint: author.signer_key_fingerprint(),
+        signing_public_key: author.signer_public_key.clone(),
+    })
 }
 
 impl ChangeBasis {
-    pub(crate) fn of(spec: &GroupCommitSpec) -> Self {
-        match &spec.organization_state_hash {
-            Some(state_hash) => Self::Given {
-                state_hash: state_hash.clone(),
-            },
-            None => Self::Unread {
-                conflicts: 0,
-                refused_on: None,
-            },
-        }
-    }
+    pub(crate) const NOTHING_READ: Self = Self::Unread {
+        conflicts: 0,
+        refused_on: None,
+    };
 
     /// The state of the organization to build on.
     pub(crate) fn state_hash(&self) -> Result<&str, SyncError> {
         match self {
-            Self::Given { state_hash } | Self::Read { state_hash, .. } => Ok(state_hash),
+            Self::Read { state_hash, .. } => Ok(state_hash),
             Self::Unread { .. } => Err(SyncError::protocol("the organization has not been read")),
         }
     }
@@ -176,7 +174,7 @@ impl ChangeBasis {
         is_unexplained(err) && *conflicts <= MAX_CONFLICTS
     }
 
-    /// Reads what the change builds on, if the engine has to and has not yet.
+    /// Reads what the change builds on, unless that is done.
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(crate) fn settle<H: EngineHostCallbacks>(
@@ -185,7 +183,7 @@ impl ChangeBasis {
         client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
         rng: &mut HostRng<'_, H>,
         held: &mut HeldProjectionCitations,
-        executor: Option<&mut DefaultSyncLaneExecutor>,
+        exec: &mut DefaultSyncLaneExecutor,
         spec: &GroupCommitSpec,
         now_iso: &str,
     ) -> Result<Settled, SyncError> {
@@ -197,14 +195,16 @@ impl ChangeBasis {
             return Ok(Settled::Ready);
         };
         let conflicts = *conflicts;
-        let exec = executor
-            .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
         let organization_id = &spec.scope.organization_id;
         let group_id = &spec.group_id;
         let limit = REQUESTS_FOR_READS;
+        let (wanted, own) = (
+            (organization_id.as_str(), group_id.as_str()),
+            own_key(spec)?,
+        );
         let (organization, group) = match &spec.change {
             RequestedGroupChange::Edit(GroupCommitChange::Delete) => {
-                match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
+                match read_directory_of(storage, client, wanted, &own, now_iso)? {
                     // A deletion builds on nothing else.
                     Some(now) if refused_on.as_ref() == Some(&now.state_hash) => {
                         return Ok(Settled::Refused);
@@ -214,18 +214,23 @@ impl ChangeBasis {
                 }
             }
             RequestedGroupChange::Create { .. } => {
-                let read =
-                    read_directory_with_groups(storage, client, organization_id, limit, now_iso)?;
+                let read = read_directory_with_groups(
+                    storage,
+                    client,
+                    organization_id,
+                    &own,
+                    limit,
+                    now_iso,
+                )?;
                 let Some(organization) = read else {
-                    return Ok(in_another_run());
+                    return Ok(Settled::Unfinished);
                 };
                 (organization, None)
             }
             _ => {
-                let read =
-                    read_group_now(storage, client, organization_id, group_id, limit, now_iso)?;
+                let read = read_group_now(storage, client, wanted, &own, limit, now_iso)?;
                 let Some(group) = read else {
-                    return Ok(in_another_run());
+                    return Ok(Settled::Unfinished);
                 };
                 (group.organization.clone(), Some(group))
             }
@@ -252,12 +257,12 @@ impl ChangeBasis {
         let unread = ports.people_without_key(&people)?;
         for (read, user_id) in unread.iter().enumerate() {
             if !may_read_another(read, ports.client.requests_sent()) {
-                return Ok(in_another_run());
+                return Ok(Settled::Unfinished);
             }
             let _ = ports.newest_key_of(user_id, now_iso)?;
         }
         if unread.len() > FEW_PEOPLE {
-            return Ok(in_another_run());
+            return Ok(Settled::Unfinished);
         }
         *self = Self::Read {
             state_hash: organization.state_hash,

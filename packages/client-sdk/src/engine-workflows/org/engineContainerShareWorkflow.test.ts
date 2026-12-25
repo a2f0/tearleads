@@ -54,9 +54,6 @@ describe("runEngineShareContainerWithGroup", () => {
       groupId: GROUP_ID,
       scope: { identityTrustDomain: CANONICAL_ORIGIN, organizationId: ORG_ID },
     });
-    for (const read of ["organizationStateHash", "userTargets", "callerKeys"]) {
-      expect(sent).not.toHaveProperty(read);
-    }
   });
 
   test("asks again until the engine has read everyone", async () => {

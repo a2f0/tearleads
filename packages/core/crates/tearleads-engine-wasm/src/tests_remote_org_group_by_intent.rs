@@ -16,8 +16,7 @@ mod share;
 /// What the page asks for. It has read nothing.
 fn revoke_from(group_id: &str, container_id: &str) -> Value {
     json!({
-        "groupId": group_id, "containerId": container_id, "organizationStateHash": null,
-        "userTargets": [], "signerPublicKeys": [],
+        "groupId": group_id, "containerId": container_id,
     })
 }
 
@@ -26,7 +25,7 @@ impl SharedFolder {
     fn revoke_plainly(&mut self, group_id: &str) -> Change {
         let asked = self
             .groups
-            .ask("revokeGrant", &revoke_from(group_id, CONTAINER_ID));
+            .ask_plainly("revokeGrant", &revoke_from(group_id, CONTAINER_ID));
         self.next_change(asked)
     }
 
@@ -116,7 +115,7 @@ fn a_group_loses_a_folder_without_anything_from_the_page() {
     // Asked again, it finds that the group has lost the folder.
     let asked = shared
         .groups
-        .ask("revokeGrant", &revoke_from(GROUP_ID, CONTAINER_ID));
+        .ask_plainly("revokeGrant", &revoke_from(GROUP_ID, CONTAINER_ID));
     let done = shared.finish(asked);
     assert_eq!(done["data"]["outcome"], "already_so", "{done}");
 }
@@ -124,8 +123,9 @@ fn a_group_loses_a_folder_without_anything_from_the_page() {
 /// The policy of the group does not list the folder any more, but the folder names the group.
 #[test]
 fn a_group_loses_a_folder_that_only_names_the_group() {
-    let mut shared = signed_in();
+    let mut shared = SharedFolder::new();
     let _ = shared.commit_without_the_folder("addUserToGroup", &add_bob());
+    shared.groups.sign_in();
     shared.server_knows(BOB_ID, &gen_keys(0x91));
     let commit = shared.revoke_plainly(GROUP_ID);
     assert_eq!(rewritten_by(&commit.body["groupPolicy"]), 1);
@@ -178,18 +178,6 @@ fn a_refusal_that_is_no_conflict_ends_the_change() {
     }
 }
 
-/// The page names the state that it has shown the admin, so the engine keeps to it.
-#[test]
-fn a_change_of_a_named_state_does_not_start_over() {
-    let mut shared = signed_in();
-    let change = json!({ "containerId": CONTAINER_ID });
-    let asked = shared.groups.ask("revokeGrant", &change);
-    let commit = shared.next_change(asked);
-    let done = shared.refuse(&commit, 409, None);
-    let data = &done["lastWorkflowResult"]["data"];
-    assert_eq!(data["outcome"], "initial_refusal", "{done}");
-}
-
 /// Whom the new key of `change` is wrapped for.
 fn recipients(change: &Change) -> Vec<String> {
     let wrapped = change.body["groupPolicy"]["memberEnvelopes"].as_array();
@@ -229,7 +217,7 @@ fn a_member_gets_no_key_under_another_identity_than_the_group_names() {
     ]);
     let asked = shared
         .groups
-        .ask("revokeGrant", &revoke_from(MEMBER_GRP, CONTAINER_ID));
+        .ask_plainly("revokeGrant", &revoke_from(MEMBER_GRP, CONTAINER_ID));
     let done = shared.finish(asked);
     assert_eq!(done["ok"], false, "{done}");
     let why = done["error"].as_str().unwrap();
@@ -264,7 +252,7 @@ fn a_change_of_a_large_group_takes_several_runs() {
         shared.server_knows(id, keys);
     }
     let revoke = revoke_from(MEMBER_GRP, CONTAINER_ID);
-    let asked = shared.groups.ask("revokeGrant", &revoke);
+    let asked = shared.groups.ask_plainly("revokeGrant", &revoke);
     let done = shared.finish(asked);
     assert_eq!(done["data"]["outcome"], "continue", "{done}");
     let unread = shared.known_of_deleter.len();
@@ -284,10 +272,9 @@ impl SharedFolder {
     /// Asks for the deletion of a group by intent.
     fn delete_plainly(&mut self, group_id: &str) -> Value {
         let nothing_read = json!({
-            "groupId": group_id, "organizationStateHash": null,
-            "userTargets": [], "signerPublicKeys": [],
+            "groupId": group_id,
         });
-        self.groups.ask("deleteGroup", &nothing_read)
+        self.groups.ask_plainly("deleteGroup", &nothing_read)
     }
 
     /// The server does not say anything about the group, and this device has forgotten it.
@@ -410,7 +397,7 @@ fn a_change_in_an_organization_with_many_groups_takes_several_runs() {
     for left in [1..58, 0..1] {
         let asked = shared
             .groups
-            .ask("revokeGrant", &revoke_from(GROUP_ID, CONTAINER_ID));
+            .ask_plainly("revokeGrant", &revoke_from(GROUP_ID, CONTAINER_ID));
         let done = shared.finish(asked);
         assert_eq!(done["data"]["outcome"], "continue", "{done}");
         assert!(shared.known_of_deleter.len() < unread);
@@ -419,4 +406,23 @@ fn a_change_in_an_organization_with_many_groups_takes_several_runs() {
     }
     let commit = shared.revoke_plainly(GROUP_ID);
     assert_eq!(rewritten_by(&commit.body["groupPolicy"]), 1);
+}
+
+/// Another run would count its conflicts from zero.
+#[test]
+fn a_change_that_met_a_conflict_asks_for_no_other_run() {
+    let mut elsewhere = signed_in();
+    elsewhere.add_unread_groups(58);
+    let theirs = policy_of(&elsewhere.groups.host, ORG_ID);
+
+    let mut shared = signed_in();
+    let change = shared.revoke_plainly(GROUP_ID);
+    shared.known_of_deleter = elsewhere.known_of_deleter;
+    let _ = shared
+        .known_of_deleter
+        .insert(format!("/{ORG_ID}/"), theirs);
+    let next = shared.refuse(&change, 409, None);
+    let done = shared.finish(next);
+    assert_eq!(done["data"]["outcome"], "initial_refusal", "{done}");
+    assert!(shared.known_of_deleter.len() < 58);
 }
