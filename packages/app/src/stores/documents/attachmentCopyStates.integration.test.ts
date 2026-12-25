@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { EngineClient } from "@tearleads/client-sdk";
-import { localAttachmentStorageKey } from "@tearleads/client-sdk/engine-workflows";
+import {
+  createEngineDocumentLinks,
+  localAttachmentStorageKey,
+} from "@tearleads/client-sdk/engine-workflows";
 import { sha256Hex } from "@tearleads/crypto";
 import {
   createNoteVault,
@@ -34,17 +37,19 @@ function shownFile(note: Note) {
   ];
 }
 
-function signIn(): void {
+function setSignedIn(isAuthenticated: boolean): void {
   vault.tearleads.session.setContext({
-    authToken: "token",
+    authToken: isAuthenticated ? "token" : null,
     containerId: vault.folderId,
     defaultOrganizationId: "organization",
-    isAuthenticated: true,
+    isAuthenticated,
     isRoot: false,
     organizationId: "organization",
-    userId: "alice",
+    userId: isAuthenticated ? "alice" : null,
   });
 }
+
+const signIn = () => setSignedIn(true);
 
 /** The same engine after a sync that has changed what it says about the file. */
 function engineSaying(copy: "differs" | undefined): EngineClient {
@@ -69,10 +74,34 @@ test("a file that waits for its upload is shown as syncing", async () => {
   expect(shownFile(reopened)).toEqual(["syncing", STORAGE_KEY]);
 });
 
-test("without a sign-in nothing is syncing", async () => {
+function syncRuntime(note: Note): void {
+  const runtime = createEngineDocumentLinks(vault.client, vault.tearleads, {
+    dbStatus: "ready",
+    execSql: async () => [],
+  }).documentRuntime(vault.folderId);
+  note.updateRuntime(runtime);
+}
+
+test("without a sign-in nothing is syncing, and signing in or out updates open notes", async () => {
   const note = await openNote(vault.client);
   await note.attachFiles([UPLOAD]);
   expect(shownFile(note)).toEqual([undefined, STORAGE_KEY]);
+
+  let notifications = 0;
+  const unsubscribe = note.subscribe(() => {
+    notifications += 1;
+  });
+
+  signIn();
+  syncRuntime(note);
+  expect(notifications).toBe(1);
+  expect(shownFile(note)).toEqual(["syncing", STORAGE_KEY]);
+
+  setSignedIn(false);
+  syncRuntime(note);
+  expect(notifications).toBe(2);
+  expect(shownFile(note)).toEqual([undefined, STORAGE_KEY]);
+  unsubscribe();
 });
 
 for (const [copy, status] of [
@@ -89,19 +118,32 @@ for (const [copy, status] of [
   });
 }
 
-test("a waiting file that is lost is shown as lost, until it is attached again", async () => {
+test("a waiting file that is lost is shown as lost, until it returns or is attached again", async () => {
   signIn();
   const note = await openNote(vault.client);
   await note.attachFiles([UPLOAD]);
-  await vault.client.dispatch({
-    method: "deleteBlob",
-    storageKey: STORAGE_KEY,
-  });
-  await note.checkHeldAttachments();
-  expect(shownFile(note)).toEqual(["unavailable", undefined]);
+  const lose = async () => {
+    await vault.client.dispatch({
+      method: "deleteBlob",
+      storageKey: STORAGE_KEY,
+    });
+    await note.checkHeldAttachments();
+    expect(shownFile(note)).toEqual(["unavailable", undefined]);
+  };
+
+  await lose();
   await note.setText("An edit does not bring it back");
   expect(shownFile(note)).toEqual(["unavailable", undefined]);
 
+  await vault.client.dispatch({
+    bytes: BYTES,
+    method: "writeBlob",
+    storageKey: STORAGE_KEY,
+  });
+  await note.checkHeldAttachments();
+  expect(shownFile(note)).toEqual(["syncing", STORAGE_KEY]);
+
+  await lose();
   const slotId = note.getSnapshot().attachments[0]?.slotId ?? "";
   await note.replaceAttachment(slotId, UPLOAD);
   expect(shownFile(note)).toEqual(["syncing", STORAGE_KEY]);

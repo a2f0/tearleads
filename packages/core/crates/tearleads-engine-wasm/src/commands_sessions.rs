@@ -94,14 +94,9 @@ pub(crate) fn recorded_files<H: EngineHostCallbacks>(
         .into_iter()
         .filter(|row| row.detached_at.is_none())
         .map(|row| (row.slot_id, row.storage_key, row.content_sha256, false));
-    let waiting = waiting.iter().map(|row| {
-        (
-            row.slot_id.clone(),
-            row.storage_key.clone(),
-            row.content_sha256.clone(),
-            true,
-        )
-    });
+    let waiting = waiting
+        .into_iter()
+        .map(|row| (row.slot_id, row.storage_key, row.content_sha256, true));
     let mut recorded = StringMap::new();
     for (slot_id, storage_key, content_sha256, waits_for_upload) in settled.chain(waiting) {
         let _ = recorded.insert(

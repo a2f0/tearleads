@@ -57,7 +57,7 @@ function stillLostFiles(
  * That a file is lost says more than that it waits. Without a sign-in nothing is
  * syncing, however long a file waits.
  */
-function attachmentStatuses(
+export function attachmentStatuses(
   state: EngineDocumentStoreState,
   session: EngineDocumentSessionSnapshot,
   lostFiles: ReadonlySet<string>,
