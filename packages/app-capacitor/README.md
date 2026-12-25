@@ -88,7 +88,8 @@ the real Apple/Google sandbox checklist are in
 Store releases run through fastlane from this package, in the layout, lane
 names, and secrets that a2f0/matrix's
 [fastlane standard](https://github.com/a2f0/matrix/blob/main/docs/fastlane.md)
-sets for every repository. Install the repo-managed tools and Ruby gems once:
+sets for every repository. iOS builds need Xcode 27 or later. Install the
+repo-managed tools and Ruby gems once:
 
 ```sh
 mise install

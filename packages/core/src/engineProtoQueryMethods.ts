@@ -10,6 +10,7 @@ import {
 } from "./engineProtoDocumentShared";
 import {
   buildListContactIdentityCandidatesRequest,
+  buildListPendingWritesRequest,
   mapCompletedDownloadItem,
   mapContactSummary,
   mapIdentityCandidate,
@@ -194,9 +195,7 @@ function createPendingQueueProtoMethods(
     listPendingWrites(options) {
       return mapPendingWritesResponse(
         clients.queries.listPendingWrites(
-          options?.limit !== undefined
-            ? { limit: toOptionalUint32(options.limit, "limit") }
-            : {},
+          buildListPendingWritesRequest(options),
         ),
       );
     },
@@ -242,9 +241,7 @@ function createAsyncPendingQueueProtoMethods(
     async listPendingWrites(options) {
       return mapPendingWritesResponse(
         await clients.queries.listPendingWrites(
-          options?.limit !== undefined
-            ? { limit: toOptionalUint32(options.limit, "limit") }
-            : {},
+          buildListPendingWritesRequest(options),
         ),
       );
     },

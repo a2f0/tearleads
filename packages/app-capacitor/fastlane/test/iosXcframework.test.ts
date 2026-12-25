@@ -167,14 +167,15 @@ end)
 `,
     [join(iosAppDir, "App.xcodeproj")],
   );
-  // The patched Capacitor CLI writes the App target's deployment target here.
+  // The Capacitor CLI writes the App target's deployment target here.
   const packageSwift = await readFile(
     join(iosAppDir, "CapApp-SPM/Package.swift"),
     "utf8",
   );
-  const platform = packageSwift.match(/\.iOS\("([\d.]+)"\)/)?.[1];
+  const major = packageSwift.match(/\.iOS\(\.v(\d+)\)/)?.[1];
 
-  expect(platform).toBeDefined();
+  expect(major).toBeDefined();
+  const platform = `${major}.0`;
   expect(targets).toEqual({ Release: platform, "Release-Staging": platform });
 });
 
