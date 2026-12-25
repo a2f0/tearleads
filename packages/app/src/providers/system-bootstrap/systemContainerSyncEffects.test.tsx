@@ -92,7 +92,7 @@ async function advance(ms: number): Promise<void> {
 async function waitForLog(log: ReturnType<typeof mock>, expected = 1) {
   await flush();
   for (let tick = 0; tick <= PROVISIONED_PULL_TICK_LIMIT; tick += 1) {
-    if (log.mock.calls.length >= expected) return;
+    if (log.mock.calls.length >= expected) break;
     await advance(PROVISIONED_PULL_INTERVAL_MS);
   }
   expect(log).toHaveBeenCalledTimes(expected);

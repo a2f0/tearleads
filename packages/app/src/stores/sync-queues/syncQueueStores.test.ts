@@ -12,8 +12,11 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-// Longer than either queue's coalescing window.
+// Longer than either queue's coalescing window. Drain pending microtasks first
+// so any read that settles and arms a delayed follow-up is caught by the clock.
 async function afterCoalescing() {
+  await Promise.resolve();
+  await Promise.resolve();
   jest.advanceTimersByTime(900);
   await Promise.resolve();
   await Promise.resolve();
