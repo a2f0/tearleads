@@ -62,7 +62,9 @@ const WAITING: &[&str] = &[
 #[test]
 fn each_item_tells_what_of_it_waits() -> TestRes {
     let mut h = with_rows(WAITING)?;
-    let window = list(&mut h, &in_folder("folder"))?;
+    let mut request = in_folder("folder");
+    request.limit = 20;
+    let window = list(&mut h, &request)?;
     let quiet = ItemSyncState::default;
     let mut edited = quiet();
     edited.blocked = true;
