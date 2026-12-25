@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   createDomainScope,
@@ -8,9 +8,18 @@ import {
   getOrCreatePendingWriteQueueStore,
 } from "./syncQueueStores";
 
-// Longer than either queue's coalescing window.
-function afterCoalescing() {
-  return new Promise((resolve) => setTimeout(resolve, 900));
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+// Longer than either queue's coalescing window. Drain pending microtasks first
+// so any read that settles and arms a delayed follow-up is caught by the clock.
+async function afterCoalescing() {
+  await Promise.resolve();
+  await Promise.resolve();
+  jest.advanceTimersByTime(900);
+  await Promise.resolve();
+  await Promise.resolve();
 }
 
 function countingQueries(counter: { reads: number }): ContainerDocumentQueries {
@@ -27,6 +36,7 @@ function countingQueries(counter: { reads: number }): ContainerDocumentQueries {
 }
 
 test("engine revision advances read the write queue once for every watcher", async () => {
+  jest.useFakeTimers();
   const domainScope = createDomainScope();
   const store = getOrCreatePendingWriteQueueStore(domainScope);
   expect(getOrCreatePendingWriteQueueStore(domainScope)).toBe(store);
@@ -56,6 +66,7 @@ test("engine revision advances read the write queue once for every watcher", asy
 });
 
 test("engine revision advances re-read the download queue once", async () => {
+  jest.useFakeTimers();
   const domainScope = createDomainScope();
   const store = getOrCreatePendingDownloadQueueStore(domainScope);
   const counter = { reads: 0 };
