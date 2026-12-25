@@ -164,6 +164,26 @@ impl WantedGroupNames {
         }
     }
 
+    /// Notes the names that were refused in `pass`, which goes on in another one.
+    /// Returns whether there were any.
+    pub(crate) fn note_refused(
+        &mut self,
+        organization_id: &str,
+        pass: u64,
+        found: &NamesPass,
+        now_ms: u64,
+    ) -> bool {
+        let names = self.organizations.get_mut(organization_id);
+        let Some(names) = names.filter(|it| it.status.is_reading(pass)) else {
+            return false;
+        };
+        let refused: Vec<_> = found.refused().cloned().collect();
+        let asked: Vec<_> = refused.iter().map(|(name, _)| name.clone()).collect();
+        let schedule = &mut names.schedule;
+        schedule.settle(&found.unread, &asked, &refused, &found.key_states, now_ms);
+        !refused.is_empty()
+    }
+
     /// Ends `pass` with what it `found`, or with nothing if it came to no result.
     pub(crate) fn finish(
         &mut self,
@@ -233,6 +253,16 @@ impl NamesPass {
     /// Whether it may have stored policies, and moved their checkpoints with that.
     pub(crate) const fn kept_policies(&self) -> bool {
         self.kept_policies
+    }
+
+    /// The names that no pass asks for again, unless something changes.
+    fn refused(&self) -> impl Iterator<Item = &(UnreadGroupName, NameMiss)> {
+        let missed = self.missed.iter();
+        missed.filter(|(_, miss)| *miss == NameMiss::Refused)
+    }
+
+    pub(crate) fn has_refused(&self, group_id: &str) -> bool {
+        self.refused().any(|(name, _)| name.group_id == group_id)
     }
 }
 
@@ -322,7 +352,7 @@ impl WasmSyncRuntime {
         )?;
         Ok(CheckReport {
             settled: report.stored,
-            refusal: report.refusal,
+            refusals: report.refusals,
             names: Some(NamesPass {
                 unread,
                 asked,
