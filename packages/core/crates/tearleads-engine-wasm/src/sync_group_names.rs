@@ -164,7 +164,7 @@ impl WantedGroupNames {
         }
     }
 
-    /// Notes the names that the server refused in `pass`, which goes on in another one.
+    /// Notes the names that were refused in `pass`, which goes on in another one.
     /// Returns whether there were any.
     pub(crate) fn note_refused(
         &mut self,
@@ -177,9 +177,7 @@ impl WantedGroupNames {
         let Some(names) = names.filter(|it| it.status.is_reading(pass)) else {
             return false;
         };
-        let missed = found.missed.iter();
-        let refused = missed.filter(|(_, miss)| *miss == NameMiss::Refused);
-        let refused: Vec<_> = refused.cloned().collect();
+        let refused: Vec<_> = found.refused().cloned().collect();
         let asked: Vec<_> = refused.iter().map(|(name, _)| name.clone()).collect();
         let schedule = &mut names.schedule;
         schedule.settle(&found.unread, &asked, &refused, &found.key_states, now_ms);
@@ -255,6 +253,16 @@ impl NamesPass {
     /// Whether it may have stored policies, and moved their checkpoints with that.
     pub(crate) const fn kept_policies(&self) -> bool {
         self.kept_policies
+    }
+
+    /// The names that no pass asks for again, unless something changes.
+    fn refused(&self) -> impl Iterator<Item = &(UnreadGroupName, NameMiss)> {
+        let missed = self.missed.iter();
+        missed.filter(|(_, miss)| *miss == NameMiss::Refused)
+    }
+
+    pub(crate) fn has_refused(&self, group_id: &str) -> bool {
+        self.refused().any(|(name, _)| name.group_id == group_id)
     }
 }
 

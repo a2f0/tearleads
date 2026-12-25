@@ -53,10 +53,21 @@ pub struct GroupNamesReport {
     pub stored: usize,
     /// The names that it did not read, and why.
     pub missed: Vec<(UnreadGroupName, NameMiss)>,
-    /// The first refusal of what the server sent, and the group it is about.
+    /// A refusal of what the server sent, and the group it is about: the first one, or one
+    /// that no other pass comes across.
     pub refusal: Option<(String, SyncError)>,
     /// Whether it may have stored policies, and moved their checkpoints with that.
     pub kept_policies: bool,
+}
+
+impl GroupNamesReport {
+    fn keep_refusal(&mut self, group_id: &str, err: SyncError, miss: NameMiss) {
+        // Nobody asks for that name again, so this is the only time to record why.
+        let is_final = matches!(miss, NameMiss::Refused);
+        if keying_incident_code(&err).is_some() && (is_final || self.refusal.is_none()) {
+            self.refusal = Some((group_id.to_owned(), err));
+        }
+    }
 }
 
 /// Reads `names` and stores each as soon as it has it. A pass that lacks an answer
@@ -107,9 +118,7 @@ where
                 }
                 report.kept_policies |= !matches!(err, SyncError::Port(_));
                 report.missed.push((group.clone(), miss));
-                if report.refusal.is_none() && keying_incident_code(&err).is_some() {
-                    report.refusal = Some((group.group_id.clone(), err));
-                }
+                report.keep_refusal(&group.group_id, err, miss);
                 continue;
             }
         };
@@ -251,5 +260,39 @@ where
                 keys
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+
+    use super::*;
+
+    #[test]
+    fn the_refusal_that_nobody_comes_across_again_is_kept() {
+        let outdated = || {
+            let code = KeyingVerificationCode::Rollback;
+            SyncError::Keying(KeyingRefusal::verification(code, "older"))
+        };
+        let is_false = || {
+            SyncError::Repo(RepoError::FalseGroupPolicy {
+                organization_id: "org".to_owned(),
+                group_id: "false".to_owned(),
+            })
+        };
+        let mut report = GroupNamesReport::default();
+        let mut keep = |id: &str, err, miss| {
+            report.keep_refusal(id, err, miss);
+            report.refusal.as_ref().map(|(id, _)| id.clone())
+        };
+        let hidden = SyncError::protocol("no signature is wrong");
+        assert_eq!(keep("hidden", hidden, NameMiss::Refused), None);
+        let first = Some("first".to_owned());
+        assert_eq!(keep("first", outdated(), NameMiss::Missed), first);
+        assert_eq!(keep("second", outdated(), NameMiss::Missed), first);
+        let is_final = Some("false".to_owned());
+        assert_eq!(keep("false", is_false(), NameMiss::Refused), is_final);
+        assert_eq!(keep("last", outdated(), NameMiss::Missed), is_final);
     }
 }

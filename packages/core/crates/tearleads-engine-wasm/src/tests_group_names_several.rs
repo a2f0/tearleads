@@ -54,30 +54,70 @@ fn times(asked: &[String], id: &str) -> usize {
     asked.iter().filter(|it| *it == id).count()
 }
 
-/// They cost more requests than one pass may send.
+/// So many groups that the server hides them in more answers than one pass may ask for.
+fn hidden_groups() -> Vec<String> {
+    let ids = (10..80).map(|n| format!("{HIDDEN}0000-4000-8000-0000000000{n}"));
+    ids.collect()
+}
+
+impl Names {
+    /// The list has the groups `hidden`, too, and before the others.
+    fn list_hidden(&mut self, hidden: &[String], hash: &str) {
+        for id in hidden {
+            self.sql(
+                r#"INSERT INTO "organization_read_model_groups"
+                     (organization_id, group_id, sort_order, name, created_at, is_builtin,
+                      state_hash, state_version, key_epoch, key_fingerprint, member_count)
+                   VALUES (?1, ?2, -1, '', ?3, 0, ?4, 1, 1, ?4, 1)"#,
+                &[ORG_ID, id, NOW_ISO, hash],
+            );
+        }
+        self.refusal = Some((403, json!({ "error": "no", "code": "forbidden" })));
+        self.is_refused = |id| id.starts_with(HIDDEN);
+    }
+
+    /// Runs sync until it has asked for all of `hidden`, each of them once.
+    fn ask_for_all(&mut self, hidden: &[String]) {
+        self.want();
+        let asked: Vec<_> = (0..4).flat_map(|_| self.step()).collect();
+        for id in hidden {
+            assert_eq!(times(&asked, id), 1, "{id}");
+        }
+    }
+}
+
 #[test]
 fn many_groups_that_the_server_hides_do_not_hold_up_the_others() {
-    let hash = "a".repeat(64);
-    let hidden = (10..80).map(|n| format!("{HIDDEN}0000-4000-8000-0000000000{n}"));
-    let hidden: Vec<_> = hidden.collect();
+    let (hidden, hash) = (hidden_groups(), "a".repeat(64));
     let mut names = Names::on(organization_with(&hidden, &hash), USER_ID);
-    for id in &hidden {
-        names.sql(
-            r#"INSERT INTO "organization_read_model_groups"
-                 (organization_id, group_id, sort_order, name, created_at, is_builtin,
-                  state_hash, state_version, key_epoch, key_fingerprint, member_count)
-               VALUES (?1, ?2, -1, '', ?3, 0, ?4, 1, 1, ?4, 1)"#,
-            &[ORG_ID, id, NOW_ISO, &hash],
-        );
-    }
-    names.refusal = Some((403, json!({ "error": "no", "code": "forbidden" })));
-    names.is_refused = |id| id.starts_with(HIDDEN);
-    names.want();
-    let asked: Vec<_> = (0..4).flat_map(|_| names.step()).collect();
+    names.list_hidden(&hidden, &hash);
+    names.ask_for_all(&hidden);
     assert_eq!(names.shown(), family());
-    for id in &hidden {
-        assert_eq!(times(&asked, id), 1, "{id}");
-    }
+}
+
+/// An earlier version stored a policy of the group that nobody vouches for. The pass that
+/// finds it stops at its limit, and no later one asks for that group again.
+#[test]
+fn a_false_policy_is_recorded_by_a_pass_that_has_to_stop() {
+    let (hidden, hash) = (hidden_groups(), "a".repeat(64));
+    let mut names = Names::on(organization_with(&hidden, &hash), USER_ID);
+    names.want();
+    let _ = names.step();
+    assert_eq!(names.shown(), family());
+
+    accept_from_outside(&names.device.host, &names.server.host, GROUP_ID);
+    names.sql(
+        r#"DELETE FROM "organization_group_names" WHERE group_id = ?1"#,
+        &[GROUP_ID],
+    );
+    names.sql(
+        r#"UPDATE "organization_read_model_groups" SET sort_order = -2 WHERE group_id = ?1"#,
+        &[GROUP_ID],
+    );
+    names.list_hidden(&hidden, &hash);
+    names.ask_for_all(&hidden);
+    assert_eq!(names.shown(), unread());
+    assert_reported(&names.device.host, GROUP_ID);
 }
 
 /// What the pass verified itself is no reason to ask for the others again.
