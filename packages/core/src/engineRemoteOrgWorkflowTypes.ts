@@ -171,15 +171,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
-      readonly operation: "loadPolicyHistory";
-      readonly organizationId: string;
-      readonly principalType: string;
-      readonly principalId: string;
-      readonly pinnedStateHash?: string;
-      readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-      readonly nowIso?: string;
-    }
-  | {
       /** One page of a verified history, described for display. */
       readonly operation: "loadPolicyHistoryPage";
       readonly organizationId: string;

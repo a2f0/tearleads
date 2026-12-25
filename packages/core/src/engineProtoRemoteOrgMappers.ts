@@ -107,18 +107,6 @@ function applyLeaveOrgFields(
   }
 }
 
-function applyPolicyHistoryFields(
-  req: OrgReqInit,
-  input: OrgOp<"loadPolicyHistory">,
-): void {
-  req.operation = RemoteOrgWorkflowOperation.LOAD_POLICY_HISTORY;
-  req.organizationId = input.organizationId;
-  req.principalId = input.principalId;
-  req.principalType = input.principalType;
-  req.policySigners = encodePolicySigners(input.signers);
-  copyOptStringFields(req, input, ["pinnedStateHash"]);
-}
-
 function applyPolicyHistoryPageFields(
   req: OrgReqInit,
   input: OrgOp<"loadPolicyHistoryPage">,
@@ -289,9 +277,6 @@ function applyOrgGroupsAndPolicy(
       req.organizationId = payload.organizationId;
       req.userId = payload.userId;
       req.required = payload.required;
-      return;
-    case "loadPolicyHistory":
-      applyPolicyHistoryFields(req, payload);
       return;
     case "loadPolicyHistoryPage":
       applyPolicyHistoryPageFields(req, payload);

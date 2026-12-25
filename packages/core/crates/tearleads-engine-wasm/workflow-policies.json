@@ -61,7 +61,6 @@
     "leaveOrganization": "exclusive",
     "listPendingBlobDeletions": "concurrent",
     "listUserOrganizations": "concurrent",
-    "loadPolicyHistory": "concurrent",
     "loadPolicyHistoryPage": "concurrent",
     "policyJournalRecover": "exclusive",
     "provisionOrganization": "exclusive",

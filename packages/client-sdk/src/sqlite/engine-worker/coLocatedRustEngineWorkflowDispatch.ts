@@ -189,20 +189,19 @@ function dispatchRemoteWorkflowCommand(
   }
 }
 
-type PolicyOrKeyCommand = Extract<
+type PolicyJournalCommand = Extract<
   ProjectionAndRemoteCommand,
   {
     readonly method:
       | "getPolicyJournalStatus"
       | "abandonPolicyJournal"
-      | "discardUnreadablePolicyJournal"
-      | "openGroupName";
+      | "discardUnreadablePolicyJournal";
   }
 >;
 
-function dispatchPolicyOrKeyCommand(
+function dispatchPolicyJournalCommand(
   engine: EngineDomainMethods & EngineWasmSyncMethods,
-  request: PolicyOrKeyCommand,
+  request: PolicyJournalCommand,
 ): WorkflowDispatchResult {
   switch (request.method) {
     case "getPolicyJournalStatus":
@@ -224,11 +223,6 @@ function dispatchPolicyOrKeyCommand(
           .discarded,
         kind: "policyJournalDiscarded",
       };
-    case "openGroupName":
-      return {
-        ...engine.openGroupName(request.params),
-        kind: "groupNameOpened",
-      };
   }
 }
 
@@ -249,8 +243,7 @@ function dispatchProjectionAndRemoteCommand(
     case "getPolicyJournalStatus":
     case "abandonPolicyJournal":
     case "discardUnreadablePolicyJournal":
-    case "openGroupName":
-      return dispatchPolicyOrKeyCommand(engine, request);
+      return dispatchPolicyJournalCommand(engine, request);
     case "setContainerPrimaryDocument": {
       const result = editFolderThenKickSync(engine, syncRunner, () =>
         engine.setContainerPrimaryDocument(

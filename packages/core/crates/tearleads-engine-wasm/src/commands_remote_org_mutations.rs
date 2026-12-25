@@ -1,7 +1,6 @@
 //! Step-driven remote organization mutation & query workflow executors for
 //! `createOrganization`, `leaveOrganization`, `listUserOrganizations`,
-//! `updateOrgProfile`, `updateRosterEntry`,
-//! `setRosterTwoFactorRequired`, `loadPolicyHistory`, and `importVerifiedUser`
+//! `updateOrgProfile`, `updateRosterEntry`, and `setRosterTwoFactorRequired`
 //! (delegating group commits to `commands_remote_org_groups`).
 
 use serde_json::Value;
@@ -299,11 +298,11 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         | OrgWorkflowSpec::SetRosterTwoFactorRequired { .. } => {
             exec_org_grant_or_roster(storage, client, spec)
         }
-        OrgWorkflowSpec::LoadPolicyHistory { .. }
-        | OrgWorkflowSpec::LoadPolicyHistoryPage(_)
-        | OrgWorkflowSpec::ImportVerifiedUser { .. } => Err(SyncError::Protocol(
-            "verified reads do not run as replayed workflows".to_owned(),
-        )),
+        OrgWorkflowSpec::LoadPolicyHistoryPage(_) | OrgWorkflowSpec::ImportVerifiedUser { .. } => {
+            Err(SyncError::Protocol(
+                "verified reads do not run as replayed workflows".to_owned(),
+            ))
+        }
         OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_settled_personal_org_rotation(
             storage, client, rng, held, executor, inner, now_ms, now_iso,
         ),

@@ -6,27 +6,26 @@ use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 use tearleads_proto::engine::v1::{
     ClearRemoteSyncStateRequest, ClearRemoteSyncStateResponse, EngineSyncServiceHandler,
-    GetSyncStatusRequest, GetSyncStatusResponse, OpenGroupNameRequest, OpenGroupNameResponse,
-    SyncDeliverHttpErrorRequest, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest,
-    SyncDeliverHttpResponseResponse, SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse,
-    SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
-    SyncInstallCredentialsResponse, SyncListDocumentAttachmentsRequest,
-    SyncListDocumentAttachmentsResponse, SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest,
-    SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest,
-    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncPullDocumentPageRequest,
-    SyncPullDocumentPageResponse, SyncQueryContainerProjectionsRequest,
-    SyncQueryContainerProjectionsResponse, SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse,
-    SyncRequestAttachmentSyncRequest, SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest,
-    SyncRequestCrawlResponse, SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse,
-    SyncSetOnlineRequest, SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse,
-    SyncStepRequest, SyncStepResponse, SyncWantGroupNamesRequest, SyncWantGroupNamesResponse,
+    GetSyncStatusRequest, GetSyncStatusResponse, SyncDeliverHttpErrorRequest,
+    SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse,
+    SyncFetchPurgeProofRequest, SyncFetchPurgeProofResponse, SyncInitRequest, SyncInitResponse,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse,
+    SyncListDocumentAttachmentsRequest, SyncListDocumentAttachmentsResponse, SyncLogoutRequest,
+    SyncLogoutResponse, SyncOnTimerRequest, SyncOnTimerResponse, SyncOnWsCloseRequest,
+    SyncOnWsCloseResponse, SyncOnWsFrameRequest, SyncOnWsFrameResponse, SyncOnWsOpenRequest,
+    SyncOnWsOpenResponse, SyncPullDocumentPageRequest, SyncPullDocumentPageResponse,
+    SyncQueryContainerProjectionsRequest, SyncQueryContainerProjectionsResponse,
+    SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
+    SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest, SyncRequestCrawlResponse,
+    SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncSetOnlineRequest,
+    SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStepRequest,
+    SyncStepResponse, SyncWantGroupNamesRequest, SyncWantGroupNamesResponse,
 };
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
 };
-use crate::proto_group_names::handle_open_group_name;
 use crate::proto_sync_creds::handle_install_credentials;
 pub(crate) use crate::proto_sync_helpers::{
     SYNC_LIFECYCLE_SLICES, decode_http_response_proto, encode_current_status,
@@ -421,12 +420,5 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         request: ClearRemoteSyncStateRequest,
     ) -> Result<ClearRemoteSyncStateResponse, Self::Error> {
         handle_clear_remote_sync_state(self, &request)
-    }
-
-    fn open_group_name(
-        &mut self,
-        request: OpenGroupNameRequest,
-    ) -> Result<OpenGroupNameResponse, Self::Error> {
-        handle_open_group_name(self, &request)
     }
 }

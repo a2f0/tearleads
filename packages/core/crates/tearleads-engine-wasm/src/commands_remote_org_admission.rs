@@ -29,7 +29,7 @@ use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-use crate::commands::{opt_str, req_str};
+use crate::commands::req_str;
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
 #[cfg(test)]
 use crate::commands_remote_auth_parse::parse_device_actor;

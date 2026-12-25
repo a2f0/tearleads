@@ -98,7 +98,6 @@ export const ENGINE_WORKFLOW_POLICIES: {
     leaveOrganization: "exclusive",
     listPendingBlobDeletions: "concurrent",
     listUserOrganizations: "concurrent",
-    loadPolicyHistory: "concurrent",
     loadPolicyHistoryPage: "concurrent",
     policyJournalRecover: "exclusive",
     provisionOrganization: "exclusive",

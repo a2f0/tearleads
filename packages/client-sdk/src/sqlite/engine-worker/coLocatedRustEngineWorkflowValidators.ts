@@ -31,7 +31,6 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "remoteBillingWorkflow",
   "remoteRootBillingAdmin",
   "takeRemoteWorkflowResult",
-  "openGroupName",
 ]);
 
 function prop(obj: Record<string, unknown>, key: string): unknown {
@@ -349,20 +348,6 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
         isNonEmptyString(prop(params, "signingPublicKeyBase64")) &&
         isNonEmptyString(prop(params, "expectedRecordId")) &&
         typeof prop(params, "acknowledgeUnknownOutcome") === "boolean"
-      );
-    },
-  ],
-  [
-    "openGroupName",
-    (obj) => {
-      const params = prop(obj, "params");
-      return (
-        isPlainRecord(params) &&
-        ["groupId", "organizationId", "stateHash"].every((field) =>
-          isNonEmptyString(prop(params, field)),
-        ) &&
-        (prop(params, "projection") === undefined ||
-          isPlainRecord(prop(params, "projection")))
       );
     },
   ],

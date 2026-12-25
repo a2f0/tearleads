@@ -7,8 +7,6 @@
 
 use serde_json::json;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
-use tearleads_core::hash::sha256_bytes;
-use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     IdentityPinProvenance as ProtoPinProvenance, PolicyJournalScope, RemoteOrgWorkflowOperation,
     RemoteOrgWorkflowRequest, RemotePolicyHistorySigner, RemotePrincipalSigner,
@@ -311,46 +309,7 @@ fn org_decoder_preserves_all_leave_and_profile_modes() {
 }
 
 #[test]
-fn org_decoder_preserves_policy_history_and_verified_user_fields() {
-    let signer_pub = vec![0x42; 8];
-    let signer_fp = hex_lower(&sha256_bytes(&signer_pub));
-    let policy_signer = RemotePolicyHistorySigner {
-        user_id: "u-1".to_owned(),
-        signing_public_key: signer_pub,
-        signing_key_fingerprint: Some(signer_fp.clone()),
-    };
-
-    let OrgWorkflowSpec::LoadPolicyHistory {
-        organization_id,
-        principal_type,
-        principal_id,
-        pinned_state_hash,
-        signers,
-    } = decode_spec(&org_req(
-        RemoteOrgWorkflowOperation::LoadPolicyHistory,
-        |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.principal_type = Some("group".to_owned());
-            r.principal_id = Some("grp-1".to_owned());
-            r.pinned_state_hash = Some(HEX64_A.to_owned());
-            r.policy_signers = vec![policy_signer];
-        },
-    ))
-    else {
-        panic!("expected LoadPolicyHistory");
-    };
-    assert_eq!(
-        (
-            organization_id.as_str(),
-            principal_type.as_str(),
-            principal_id.as_str()
-        ),
-        ("org-1", "group", "grp-1")
-    );
-    assert_eq!(pinned_state_hash.as_deref(), Some(HEX64_A));
-    assert_eq!(signers.len(), 1);
-    assert_eq!(signers[0].signing_key_fingerprint, signer_fp);
-
+fn org_decoder_preserves_verified_user_fields() {
     let OrgWorkflowSpec::ImportVerifiedUser {
         organization_id,
         user_id,

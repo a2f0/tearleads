@@ -19,8 +19,6 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{DEFAULT_MAX_PREPARATION_ATTEMPTS, SessionContext};
 use tearleads_engine::sync::http_preparation::is_preparation_pending;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
-use tearleads_engine::sync::step_projection_checkpoints::keying_incident_code;
-use tearleads_engine::sync::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
 use zeroize::Zeroizing;
 
 use crate::commands_remote::RemoteTapeRawOutput;
@@ -50,9 +48,6 @@ pub(crate) struct AnsweredWorkflow {
     answers: Vec<RecordedHttpStep>,
     /// Randomness drawn so far, so that a run repeats the requests before it.
     rng_tape: Zeroizing<Vec<u8>>,
-    /// Trust epoch when the first of `answers` was asked for.
-    asked_at_epoch: u64,
-    restarts: u8,
 }
 
 /// A workflow whose request is in flight.
@@ -80,12 +75,6 @@ impl fmt::Debug for AnsweredWorkflowOpState {
 /// that was `asked` carries the count on; another request starts a fresh one.
 pub(crate) fn attempts_for(asked: [u8; 32], next: [u8; 32], attempts: u32) -> u32 {
     if next == asked { attempts } else { 1 }
-}
-
-/// Whether a workflow with these answers may discard them and start over.
-/// Starting over would repeat a request that changed the server.
-pub(crate) fn may_start_over(answers: &[RecordedHttpStep]) -> bool {
-    !answers.iter().any(|answer| answer.mutating)
 }
 
 enum AnsweredRun {
@@ -183,8 +172,6 @@ impl WasmSyncRuntime {
             now_iso: start.now_iso,
             answers: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
-            asked_at_epoch: self.trust_epoch(),
-            restarts: 0,
         };
         match self.run_answered_workflow(host, &mut workflow, None, &mut effects) {
             AnsweredRun::Finished(result) => Ok((effects, Some(result))),
@@ -252,55 +239,40 @@ impl WasmSyncRuntime {
         workflow_id: Option<u64>,
         effects: &mut Vec<HostEffect>,
     ) -> AnsweredRun {
-        loop {
-            let overtaken = self.trust_epoch() != st.asked_at_epoch
-                && st.restarts < MAX_VERIFIED_READ_RESTARTS
-                && may_start_over(&st.answers);
-            let Some(outcome) = self.run_once(host, st, overtaken) else {
-                // Another operation verified something newer than these answers.
-                st.restarts += 1;
-                st.answers.clear();
-                st.rng_tape.clear();
-                st.asked_at_epoch = self.trust_epoch();
-                continue;
-            };
-            let (ok, payload, slices) = match outcome {
-                RemoteStepOutcome::Yield(request) => return AnsweredRun::Asks(request),
-                RemoteStepOutcome::Finished {
-                    ok,
-                    payload,
-                    invalidate_slices,
-                } => (ok, payload, invalidate_slices),
-                // Only a tape can diverge.
-                RemoteStepOutcome::Diverged { message, .. } => (
-                    false,
-                    encode_sync_error_payload(&SyncError::Protocol(message), false),
-                    Vec::new(),
-                ),
-            };
-            push_invalidation_effect(effects, &slices);
-            return AnsweredRun::Finished(self.sensitive_workflow_results.finalize_result(
-                || self.driver.alloc_request_id(),
-                RemoteResultMeta {
-                    kind: st.spec.workflow_kind(),
-                    operation: st.spec.operation_name(),
-                    workflow_id,
-                    claim_token_digest: st.claim_token_digest,
-                },
+        let (ok, payload, slices) = match self.run_once(host, st) {
+            RemoteStepOutcome::Yield(request) => return AnsweredRun::Asks(request),
+            RemoteStepOutcome::Finished {
                 ok,
                 payload,
-            ));
-        }
+                invalidate_slices,
+            } => (ok, payload, invalidate_slices),
+            // Only a tape can diverge.
+            RemoteStepOutcome::Diverged { message, .. } => (
+                false,
+                encode_sync_error_payload(&SyncError::Protocol(message), false),
+                Vec::new(),
+            ),
+        };
+        push_invalidation_effect(effects, &slices);
+        AnsweredRun::Finished(self.sensitive_workflow_results.finalize_result(
+            || self.driver.alloc_request_id(),
+            RemoteResultMeta {
+                kind: st.spec.workflow_kind(),
+                operation: st.spec.operation_name(),
+                workflow_id,
+                claim_token_digest: st.claim_token_digest,
+            },
+            ok,
+            payload,
+        ))
     }
 
-    /// Runs the workflow with the answers it has. Returns `None` if one of them is
-    /// older than a checkpoint that another operation moved meanwhile.
+    /// Runs the workflow with the answers it has.
     fn run_once<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         st: &mut AnsweredWorkflow,
-        overtaken: bool,
-    ) -> Option<RemoteStepOutcome> {
+    ) -> RemoteStepOutcome {
         let api_origin = self.engine.config().api_origin.clone();
         let session = self.engine.session().cloned();
         let mut auth_scratch = match &st.spec {
@@ -314,7 +286,7 @@ impl WasmSyncRuntime {
             let response = answer.response.as_ref().ok()?;
             Some(Zeroizing::new(response.body.clone()))
         });
-        let mut failure = None;
+        let mut refusal = None;
         let keeps_rows = st.keeps_rows();
         // Local work may unwrap keys with the installed credentials. A read gets
         // none, since nothing it changed in them would be kept.
@@ -325,7 +297,6 @@ impl WasmSyncRuntime {
             api_origin: &api_origin,
             session: session.as_ref(),
             last_ok_body: last_ok_body.as_deref().map(Vec::as_slice),
-            overtaken,
         };
         let mut storage = HostStoragePort::new(host);
         let mut outcome = run_in_savepoint_keeping(&mut storage, keeps_rows, |tx| {
@@ -336,19 +307,11 @@ impl WasmSyncRuntime {
                 &input,
                 executor.as_mut(),
                 auth_scratch.as_mut(),
-                &mut failure,
+                &mut refusal,
             )
         });
-        match &failure {
-            Some(AnsweredFailure::Overtaken) => return None,
-            Some(AnsweredFailure::Incident(err)) => record_workflow_keying_incident(
-                &mut storage,
-                &api_origin,
-                &st.spec,
-                err,
-                &st.now_iso,
-            ),
-            None => {}
+        if let Some(err) = &refusal {
+            record_workflow_keying_incident(&mut storage, &api_origin, &st.spec, err, &st.now_iso);
         }
         if let RemoteStepOutcome::Finished {
             ok: true, payload, ..
@@ -368,7 +331,7 @@ impl WasmSyncRuntime {
                 self.on_list_user_organizations_committed(host, payload);
             }
         }
-        Some(outcome)
+        outcome
     }
 }
 
@@ -377,30 +340,10 @@ struct AnswerInput<'a> {
     api_origin: &'a str,
     session: Option<&'a SessionContext>,
     last_ok_body: Option<&'a [u8]>,
-    /// Whether another operation moved a checkpoint since the first answer.
-    overtaken: bool,
 }
 
-/// A failure that needs more than a failed result.
-#[derive(Debug)]
-pub(crate) enum AnsweredFailure {
-    /// An answer is older than the checkpoint that another operation moved.
-    Overtaken,
-    /// A security incident. It is written once everything that the run wrote is taken back.
-    Incident(SyncError),
-}
-
-impl AnsweredFailure {
-    /// What the run that ended with `err` leaves behind besides its result.
-    pub(crate) fn of(err: SyncError, is_overtaken: bool) -> Option<Self> {
-        if is_overtaken {
-            return Some(Self::Overtaken);
-        }
-        let is_incident = keying_incident_code(&err).is_some();
-        is_incident.then_some(Self::Incident(err))
-    }
-}
-
+/// Runs the workflow once. The error that it ends with is left in `refusal`: an incident is
+/// written only after everything that the run wrote is taken back.
 fn evaluate<H: EngineHostCallbacks>(
     host: &H,
     tx: &mut HostStoragePort<'_, H>,
@@ -408,7 +351,7 @@ fn evaluate<H: EngineHostCallbacks>(
     input: &AnswerInput<'_>,
     executor: Option<&mut DefaultSyncLaneExecutor>,
     auth_scratch: Option<&mut AuthRuntimeScratch>,
-    failure: &mut Option<AnsweredFailure>,
+    refusal: &mut Option<SyncError>,
 ) -> RemoteStepOutcome {
     let mut http = StepHttpPort::answered(std::mem::take(&mut st.answers));
     let mut rng = HostRng::with_tape(host, &mut st.rng_tape);
@@ -437,7 +380,6 @@ fn evaluate<H: EngineHostCallbacks>(
     if let Some(request) = wanted {
         return RemoteStepOutcome::Yield(request);
     }
-    let overtaken = |err: &SyncError| input.overtaken && is_rollback_refusal(err);
     match result {
         Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
             ok: true,
@@ -446,8 +388,7 @@ fn evaluate<H: EngineHostCallbacks>(
         },
         Err(err) => {
             let payload = encode_sync_error_payload(&err, st.server_may_have_committed());
-            let is_overtaken = overtaken(&err);
-            *failure = AnsweredFailure::of(err, is_overtaken);
+            *refusal = Some(err);
             RemoteStepOutcome::Finished {
                 ok: false,
                 payload,
