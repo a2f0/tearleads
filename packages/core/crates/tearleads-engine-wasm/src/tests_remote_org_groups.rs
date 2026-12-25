@@ -32,8 +32,6 @@ use crate::tests_remote_mutations_fixtures::build_share_ack;
 use crate::tests_remote_org_identities::live_actor;
 use crate::tests_remote_org_mutations::{API, TestKeys, gen_keys};
 
-#[path = "tests_remote_org_group_asking.rs"]
-mod asking;
 #[path = "tests_remote_org_group_checkpoints.rs"]
 mod checkpoints;
 #[path = "tests_remote_org_group_deleted_folders.rs"]
@@ -54,6 +52,9 @@ const USER_ID: &str = "u-1";
 const BOB_ID: &str = "44444444-4444-4444-8444-444444444444";
 const CONTAINER_ID: &str = "55555555-5555-4555-8555-555555555555";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
+
+#[path = "tests_remote_org_group_asking.rs"]
+mod asking;
 
 type GroupMember = (PrincipalProjectionEntry, MemberEncryptionTarget);
 
