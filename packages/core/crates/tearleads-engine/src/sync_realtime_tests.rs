@@ -271,6 +271,16 @@ fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add(
             attempts: 3
         }
     ));
+
+    // A close that arrives after that is about a socket that is already gone.
+    rt.on_socket_close(23_500);
+    assert!(matches!(
+        rt.connection_state(),
+        RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms: 27_000,
+            attempts: 3
+        }
+    ));
 }
 
 #[test]

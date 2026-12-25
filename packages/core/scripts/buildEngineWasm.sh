@@ -64,6 +64,9 @@ build_engine() {
   fi
   bun "$PKG_ROOT/scripts/wasmMemoryLayout.ts" "$built_wasm"
   cp "$built_wasm" "$wasm_file"
+  # Rust links the code that prints the frames of a backtrace, though there are
+  # none on WebAssembly (~10 KB of gzip).
+  bun "$PKG_ROOT/scripts/wasmBacktracePrinter.ts" "$wasm_file"
   wasm-opt -Oz \
     --converge \
     --merge-similar-functions \

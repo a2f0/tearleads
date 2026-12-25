@@ -67,6 +67,14 @@ remove them when the stated checks pass without the pin.
   workspace and `hoistPattern`. Keep the dependency-cruiser case in
   [`typescriptVersions.test.ts`](../scripts/checks/staticAnalysis/typescriptVersions.test.ts):
   `@bufbuild/protoplugin` still installs 5.4.5, which must not be hoisted either.
+- `@sentry/cli` stays on 3.x. Version 4 is a rewrite in JavaScript, and the
+  [desktop upload](../packages/app-electrobun/scripts/sentryCliUpload.ts) gives
+  its token only to the pinned native binary, whose environment and
+  configuration handling it has checked. Repeat those isolation checks before
+  moving.
+- PGlite stays on 0.5.x, which runs PostgreSQL 18 like the `postgres` image in
+  [CI](../.github/workflows/ci.yml). Version 0.6 runs PostgreSQL 19; move both
+  together, after checking what the deployed PlanetScale databases run.
 - dependency-cruiser runs in Node because `typescript/sync` does not start in
   Bun ([oven-sh/bun#39747](https://github.com/oven-sh/bun/issues/39747)). Go back
   to calling it from Bun, and drop Node from CI's `Lint` job, when
@@ -105,6 +113,14 @@ remove them when the stated checks pass without the pin.
   move from 1.16.4 assumed a [greenfield reset](./developer/operations/greenfield-reset.md):
   1.16.4 kept the first of two contents stored at one operation id, and 1.19.1
   refuses to open a store that already holds such a pair.
+  Skip 1.21.0 to 1.21.2, where forking or snapshotting at an earlier version is
+  broken. 1.21 also refuses more malformed input on import, such as tree move
+  cycles, unknown container types, and wrong change lengths, so the import
+  refusals need cases for those before the pin moves. Take 1.21.3 or later in
+  one step rather than stopping at 1.20, because each version changes the
+  decoder identity. Move the Rust `loro` crate in the same change. A plain
+  `cargo update` moves it and the `loro-*` crates it is built from, so name the
+  crates to update and check that those still read 1.20.0 in `Cargo.lock`.
   The [SDK publish manifest](../packages/client-sdk/scripts/publishManifest.ts)
   publishes the exact version resolved from the declaring catalog; unrelated
   externals retain caret ranges. The
@@ -120,6 +136,9 @@ remove them when the stated checks pass without the pin.
   Keep the paired toolchain and Windows host-transport fix; validate macOS,
   Linux, and Windows when changing the pair, including the
   [Windows port-conflict regression](../packages/app-electrobun/README.md#native-persistence-checks).
+  CI validates only Windows, so moving past Electrobun 2.0.4 needs the macOS
+  and Linux checks by hand. 2.0.8 adds a usage reporter that starts only when
+  the app config has an `insights` section; leave that section out.
 - RevenueCat native SDK pins follow the Capacitor purchase bridge's dependency
   chain, including the direct Xcode package pin. Align those pins before
   rebuilding both native platforms; do not update transitive SDKs independently.
@@ -154,7 +173,7 @@ remove them when the stated checks pass without the pin.
   with those applies.
 - LocalStack 4.14.0 supports the local workflow without account credentials.
   Preserve that workflow when considering a newer release.
-- CI uses PostgreSQL 18.6; staging and production each use an independent
+- CI uses PostgreSQL 18.7; staging and production each use an independent
   PlanetScale PostgreSQL stack. Validate each affected deployment's supported
   database version when changing this matrix.
 - Capacitor 9 builds iOS only with Xcode 27, so CI compiles the app on GitHub's
