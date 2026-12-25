@@ -134,6 +134,7 @@ test("generates an identity key pair with the network down (offline)", async () 
 
 test("persisted identity restore completes after its key import rerenders", async () => {
   const repository = new LocalIdentityRepository({
+    identityKeys: testEngineIdentityKeys,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("restore-rerender-test"),
     storage: createMemoryStorage(),
@@ -176,6 +177,7 @@ test("persisted identity restore completes after its key import rerenders", asyn
 
 test("unlock reloads identity choices without replacing the live identity", async () => {
   const repository = new LocalIdentityRepository({
+    identityKeys: testEngineIdentityKeys,
     keyring: createSharedMemoryLocalKeyringFactory()(),
     scope: localIdentityScope("unlock-registry-test"),
     storage: createMemoryStorage(),

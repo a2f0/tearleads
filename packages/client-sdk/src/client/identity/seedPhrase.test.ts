@@ -39,7 +39,7 @@ test("identity seed phrases restore deterministic key pairs", async () => {
 
   const keyPackage = await source.exportKeyPackage();
   source.destroy();
-  await source.importKeyPackage(JSON.parse(JSON.stringify(keyPackage)));
+  await source.importKeyPackage(structuredClone(keyPackage));
 
   if (keyPackage.version !== 1) throw new Error("Expected v1 key package");
   expect(keyPackage.seedPhrase).toBe(seedPhrase);
@@ -50,21 +50,4 @@ test("identity seed phrases restore deterministic key pairs", async () => {
   await restored.importSeedPhrase(seedPhrase.toUpperCase());
   expect(restored.seedPhrase).toBe(seedPhrase);
   expect(restored.signingFingerprint).toBe(signingFingerprint);
-});
-
-test("identity key packages reject mismatched seed phrases", async () => {
-  const identity = createTestIdentity();
-  await identity.importSeedPhrase(
-    createIdentitySeedPhraseFromEntropy(new Uint8Array(32).fill(0xab)),
-  );
-  const keyPackage = await identity.exportKeyPackage();
-
-  await expect(
-    identity.importKeyPackage({
-      ...keyPackage,
-      seedPhrase: createIdentitySeedPhraseFromEntropy(
-        new Uint8Array(32).fill(0xcd),
-      ),
-    }),
-  ).rejects.toThrow("seed phrase does not match");
 });

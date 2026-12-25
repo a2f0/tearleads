@@ -15,6 +15,7 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "./paneTestUtils";
 import { createPersistedPaneStorage } from "./persistedPaneStorage";
+import { testEngineIdentityKeys } from "./testEngineIdentityKeys";
 
 /**
  * A device that signed in, enrolled its device key, and then holds what a
@@ -43,6 +44,7 @@ export async function createDeviceKeyOnlyInstall(namespace: string) {
   });
   const paneNamespace = `${namespace}.left`;
   await new LocalIdentityRepository({
+    identityKeys: testEngineIdentityKeys,
     keyring: createLocalKeyring(),
     scope: localIdentityScope(paneNamespace),
     storage: globalThis.localStorage,
