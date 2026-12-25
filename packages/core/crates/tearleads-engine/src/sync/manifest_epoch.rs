@@ -65,7 +65,8 @@ mod tests {
         RestoredCheckpoint, list_restored_checkpoints, replace_restored_checkpoints,
     };
 
-    use super::super::purge_world::{TRASH, World};
+    use super::super::content_key_signer_fixture::DOC;
+    use super::super::purge_world::{CAROL_, OLD, TRASH, World};
     use super::super::purge_world_people::hash_of;
     use super::*;
     use crate::admin_roster_vouching_fixtures::ORG_ID;
@@ -103,35 +104,109 @@ mod tests {
         assert_eq!(hash_at_epoch("a", 1, &shown), None);
     }
 
+    /// What a restored file says of a folder or a note.
+    fn says(world: &mut World, (kind, id): (&str, &str), position: i64, hash: &str) {
+        let in_file = RestoredCheckpoint {
+            object_kind: kind.to_owned(),
+            object_id: id.to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            position,
+            hash: hash.to_owned(),
+        };
+        replace_restored_checkpoints(&mut world.db, &[in_file]).unwrap();
+    }
+
+    fn assert_found(world: &mut World, codes: &[&str], open: usize, case: &str) {
+        let found = list_security_incidents(&mut world.db, 10).unwrap();
+        let found: Vec<String> = found.into_iter().map(|it| it.code).collect();
+        assert_eq!(found, codes, "{case}");
+        let mut left = 0;
+        for (kind, id) in [FOLDER, NOTE] {
+            left += list_restored_checkpoints(&mut world.db, kind, id)
+                .unwrap()
+                .len();
+        }
+        assert_eq!(left, open, "{case}");
+    }
+
+    fn head_of_trash(world: &World) -> String {
+        let folder = world.folder(TRASH);
+        hash_of(folder["path"].as_array().unwrap().last().unwrap())
+    }
+
+    const FOLDER: (&str, &str) = ("container", TRASH);
+    const NOTE: (&str, &str) = ("document", DOC);
+
     /// A restored file names an earlier state of a folder than the server has now.
     #[test]
     fn a_folder_that_has_changed_since_the_backup_is_compared_along_its_history() {
-        for (is_right, codes) in [(true, vec![]), (false, vec!["equivocation".to_owned()])] {
+        for (case, codes) in [("right", &[][..]), ("wrong", &["equivocation"])] {
             let mut world = World::new();
-            let first = hash_of(
-                world.folder(TRASH)["path"]
-                    .as_array()
-                    .unwrap()
-                    .last()
-                    .unwrap(),
-            );
+            let first = head_of_trash(&world);
             world.rekey(TRASH);
-            let in_file = RestoredCheckpoint {
-                object_kind: "container".to_owned(),
-                object_id: TRASH.to_owned(),
-                organization_id: ORG_ID.to_owned(),
-                position: 1,
-                hash: if is_right { first } else { "ab".repeat(32) },
-            };
-            replace_restored_checkpoints(&mut world.db, &[in_file]).unwrap();
+            let other = "ab".repeat(32);
+            let hash = if case == "right" { &first } else { &other };
+            says(&mut world, FOLDER, 1, hash);
 
             world.read_folder(TRASH).unwrap();
-            assert_eq!(world.verified_epoch(TRASH), Some(2), "{is_right}");
-            let found = list_security_incidents(&mut world.db, 10).unwrap();
-            let found: Vec<String> = found.into_iter().map(|it| it.code).collect();
-            assert_eq!(found, codes, "{is_right}");
-            let open = list_restored_checkpoints(&mut world.db, "container", TRASH);
-            assert_eq!(open.unwrap(), [], "{is_right}");
+            assert_eq!(world.verified_epoch(TRASH), Some(2), "{case}");
+            assert_found(&mut world, codes, 0, case);
         }
+    }
+
+    /// Carol has deleted the note in the Trash, which got a new key later. The proof shows
+    /// the Trash as it was, and that says nothing about how far the server is.
+    #[test]
+    fn a_folder_in_a_proof_is_not_behind_a_file() {
+        for (case, codes) in [("right", &[][..]), ("ahead", &["rollback"])] {
+            let mut world = World::new();
+            world.trust(&CAROL_);
+            world.sync_note();
+            world.move_note(&CAROL_, TRASH);
+            world.delete_note(&CAROL_);
+            world.rekey(TRASH);
+            let newest = head_of_trash(&world);
+            let epoch = if case == "right" { 2 } else { 9 };
+            says(&mut world, FOLDER, epoch, &newest);
+
+            world.ask_for_proof().unwrap();
+            assert_eq!(world.verified_epoch(TRASH), Some(1), "{case}");
+            assert_found(&mut world, &[], 1, case);
+
+            world.read_folder(TRASH).unwrap();
+            assert_eq!(world.verified_epoch(TRASH), Some(2), "{case}");
+            assert_found(&mut world, codes, 0, case);
+        }
+    }
+
+    /// Nothing comes after a deletion, so a file that names a later state is wrong.
+    #[test]
+    fn a_deleted_note_is_behind_a_file_that_names_a_later_state() {
+        let mut world = World::new();
+        world.trust(&CAROL_);
+        world.sync_note();
+        world.move_note(&CAROL_, TRASH);
+        world.delete_note(&CAROL_);
+        says(&mut world, NOTE, 9, &"ab".repeat(32));
+        world.ask_for_proof().unwrap();
+        assert_found(&mut world, &["rollback"], 0, "deleted");
+    }
+
+    /// A change can start from a folder that was read a while ago.
+    #[test]
+    fn a_folder_that_was_held_in_memory_is_not_behind_a_file() {
+        let mut world = World::new();
+        // This device knows the group that all of them are shared with.
+        world.read_folder(OLD).unwrap();
+        let held = world.folder(TRASH);
+        world.rekey(TRASH);
+        let newest = head_of_trash(&world);
+        says(&mut world, FOLDER, 2, &newest);
+
+        world.accept_held(&held).unwrap();
+        assert_eq!(world.verified_epoch(TRASH), Some(1));
+        assert_found(&mut world, &[], 1, "held");
+        world.read_folder(TRASH).unwrap();
+        assert_found(&mut world, &[], 0, "read");
     }
 }

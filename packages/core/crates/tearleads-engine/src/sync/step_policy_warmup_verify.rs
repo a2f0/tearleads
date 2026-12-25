@@ -73,6 +73,7 @@ impl GroupPolicyWarmupStep {
             PolicyPage::Whole(read, bundle) => (read, bundle),
         };
         self.note_length(&read);
+        self.staged.note_newest(&bundle);
         let PolicyRead {
             kind, existing_cp, ..
         } = *read;

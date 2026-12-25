@@ -79,10 +79,11 @@ server for good. `RecordContradictions = FALSE` follows a server that contradict
 the file without an incident, and violates `ContradictionsAreRecorded`. A backup
 with a different hash at the local checkpoint's position refuses the whole restore.
 
-`Verify` stands for a state that the server gives as its newest. A state that a
-device asks for by its hash, as the pages of an organization's history do, says
-nothing about how far the server is. Below the claim it is no contradiction and
-leaves the claim open.
+`Verify` stands for a state that the server gives as its newest. Other verified
+states say nothing about how far the server is: one that a device asks for by its
+hash, as the pages of an organization's history do, a folder as the proof of a
+deletion shows it, or a state that the device held already. Below the claim such
+a state is no contradiction and leaves the claim open.
 
 The model does not say that a restored device is safe from an older state. It is
 not: a new device that restores a file accepts an older state that the server

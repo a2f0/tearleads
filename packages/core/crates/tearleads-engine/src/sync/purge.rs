@@ -10,7 +10,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePo
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::calendar::delete_document_calendar;
 use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
+    AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint_along,
     record_document_purge_checkpoint,
 };
 use tearleads_client::repos::documents::{
@@ -341,17 +341,16 @@ pub(super) fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + 
         }
         settle_path(tx, path, expected_organization_id, grounds, now_iso)?;
         settle_false_records(tx, false_records, now_iso)?;
-        let _ = advance_access_manifest_checkpoint(
-            tx,
-            &AccessManifestCheckpoint {
-                object_kind: "document".to_owned(),
-                organization_id: expected_organization_id.to_owned(),
-                object_id: expected_document_id.to_owned(),
-                epoch: extracted.doc_epoch,
-                manifest_hash: extracted.doc_manifest_hash.to_owned(),
-                updated_at: now_iso.to_owned(),
-            },
-        )?;
+        // Nothing comes after the state that was deleted.
+        let last = AccessManifestCheckpoint {
+            object_kind: "document".to_owned(),
+            organization_id: expected_organization_id.to_owned(),
+            object_id: expected_document_id.to_owned(),
+            epoch: extracted.doc_epoch,
+            manifest_hash: extracted.doc_manifest_hash.to_owned(),
+            updated_at: now_iso.to_owned(),
+        };
+        let _ = advance_access_manifest_checkpoint_along(tx, &last, true, |_| None)?;
         let recorded = record_document_purge_checkpoint(tx, &pin)?;
         replace_document_container_links(tx, expected_document_id, &[], now_iso)?;
         if let Some(doc_row) = find_document_by_server_id(tx, app_kind, expected_document_id)? {

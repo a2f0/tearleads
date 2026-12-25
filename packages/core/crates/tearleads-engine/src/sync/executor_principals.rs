@@ -7,9 +7,10 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
-    advance_principal_policy_checkpoint, pin_principal_policy_owner,
+    advance_principal_policy_checkpoint_along, pin_principal_policy_owner,
 };
 use tearleads_client::repos::principal_policy::PrincipalPolicyBundle;
+use tearleads_client::repos::restored_checkpoints::VerifiedState;
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{
@@ -48,6 +49,9 @@ pub(super) struct StagedGroupPolicyWarmup {
     pub(super) group_secret_keys_by_epoch_id:
         tearleads_core::canonical::StringMap<Zeroizing<Vec<u8>>>,
     pub(super) checkpoints: Vec<StagedPolicyCheckpoint>,
+    /// The hashes of the states that the server gave as its newest ones in this pass. The
+    /// others were stored here, and it may have later ones.
+    pub(super) newest: StringSet,
     /// Verified policies to store if their checkpoint is.
     pub(super) histories: Vec<PrincipalPolicyBundle>,
     pub(super) authority_parents: StringMap<String>,
@@ -61,6 +65,14 @@ pub(super) struct StagedGroupPolicyWarmup {
 }
 
 impl StagedGroupPolicyWarmup {
+    /// The server has answered a request for the current policy with `bundle`.
+    pub(super) fn note_newest(&mut self, bundle: &Value) {
+        let hash = bundle.pointer("/currentState/stateHash");
+        if let Some(hash) = hash.and_then(Value::as_str) {
+            let _ = self.newest.insert(hash.to_owned());
+        }
+    }
+
     /// The organization that this pass verified the group for.
     pub(super) fn organization_of(&self, group_id: &str) -> Option<&str> {
         self.checkpoints
@@ -124,15 +136,16 @@ pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
             &cp.principal_id,
             &cp.organization_id,
         )?;
-        let _ = advance_principal_policy_checkpoint(
-            tx,
-            cp.principal_type,
-            &cp.principal_id,
-            &cp.organization_id,
-            cp.version,
-            &cp.state_hash,
+        let verified = VerifiedState {
+            object_kind: cp.principal_type,
+            object_id: &cp.principal_id,
+            organization_id: &cp.organization_id,
+            position: cp.version,
+            hash: &cp.state_hash,
+            is_newest: staged.newest.contains(&cp.state_hash),
             now_iso,
-        )?;
+        };
+        let _ = advance_principal_policy_checkpoint_along(tx, &verified, |_| None)?;
         let history = staged.histories.iter().find(|it| {
             it.principal_type == cp.principal_type
                 && it.principal_id == cp.principal_id

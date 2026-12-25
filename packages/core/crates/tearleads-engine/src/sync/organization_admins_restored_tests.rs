@@ -1,16 +1,27 @@
 //! A backup says how far another device had read a group. This device compares that with
 //! the history that it reads, and is not stopped by it.
 
+use serde_json::json;
 use tearleads_client::repos::restored_checkpoints::{
     RESTORED_CHECKPOINT_CONTRADICTED, RestoredCheckpoint, list_restored_checkpoints,
     replace_restored_checkpoints,
 };
+use tearleads_core::canonical::StringMap;
 
 use super::*;
 use crate::admin::policy_history::PolicyHistoryReadStep;
 use crate::backup::pipeline::{export_local_backup, restore_local_backup};
 use crate::backup::{BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions};
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::executor_principals::{
+    StagedGroupPolicyWarmup, StagedPolicyCheckpoint, persist_warmed_group_policies,
+};
+use crate::sync::held_people::HeldPeople;
+use crate::sync::principal_sync::{
+    PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
+};
+use crate::sync::vouched_users::VouchedUsers;
+use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 
 impl Install {
     /// The restored file had `group` at `version`, with this `hash`.
@@ -41,6 +52,17 @@ impl Install {
         list_restored_checkpoints(&mut self.db, "group", self.group)
             .unwrap()
             .len()
+    }
+}
+
+impl Install {
+    /// Reads the group up to the state with `hash`. Returns the version of that.
+    fn read_named(&mut self, hash: &str) -> u64 {
+        let read = self.history_up_to(hash.to_owned(), self.group, false);
+        let mut named = PolicyHistoryReadStep::new(read);
+        let mut client = authed_mock_client(&mut self.server, &CLOCK);
+        let read = run_verified_read(&mut named, &mut self.db, &mut client, NOW_ISO);
+        read.unwrap().head.version
     }
 }
 
@@ -135,17 +157,72 @@ fn a_state_that_is_asked_for_by_name_is_not_behind_a_file() {
     let second = install.add(&[CAROL]);
     install.restored_with(9, &"ab".repeat(32));
 
-    let hash = second.head.state_hash.clone();
-    let mut named = PolicyHistoryReadStep::new(install.history_up_to(hash, MEMBER_GRP, false));
-    let mut client = authed_mock_client(&mut install.server, &CLOCK);
-    let read = run_verified_read(&mut named, &mut install.db, &mut client, NOW_ISO);
-    assert_eq!(read.unwrap().head.version, 2);
+    assert_eq!(install.read_named(&second.head.state_hash), 2);
     assert_eq!(install.contradictions(MEMBER_GRP), Vec::<String>::new());
     assert_eq!(install.open_claims(), 1);
 
     install.name_in_the_directory(&second);
     let read = install.load_for_the_sync(MEMBER_GRP);
     assert!(read.is_ok(), "{read:?}");
+    assert_eq!(install.contradictions(MEMBER_GRP), ["rollback"]);
+    assert_eq!(install.open_claims(), 0);
+}
+
+/// Sync can take the state that a folder names out of the database. The server can have
+/// later ones by then, so only a state that it has just sent counts as its newest.
+#[test]
+fn a_group_is_behind_a_file_only_if_the_server_has_just_sent_it() {
+    let mut install = Install::new("group-restored-stored", MEMBER_GRP);
+    let hash = install.held.head.state_hash.clone();
+    for (is_served, found) in [(false, vec![]), (true, vec!["rollback".to_owned()])] {
+        install.restored_with(9, &"ab".repeat(32));
+        let mut staged = StagedGroupPolicyWarmup::default();
+        let _ = staged.stage_checkpoint(StagedPolicyCheckpoint {
+            principal_type: "group",
+            principal_id: MEMBER_GRP.to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            version: 1,
+            state_hash: hash.clone(),
+        });
+        if is_served {
+            staged.note_newest(&json!({ "currentState": { "stateHash": hash } }));
+        }
+        let nobody = VouchedUsers::compared(&[], &HeldPeople::default(), &StringMap::new());
+        let (db, nobody) = (&mut install.db, nobody.unwrap());
+        let _ = persist_warmed_group_policies(db, &mut staged, &nobody, NOW_ISO).unwrap();
+        assert_eq!(install.contradictions(MEMBER_GRP), found, "{is_served}");
+        assert_eq!(install.open_claims(), usize::from(!is_served));
+    }
+
+    install.on_a_new_device();
+    install.restored_with(9, &"ab".repeat(32));
+    install.read_folder();
+    assert_eq!(install.contradictions(MEMBER_GRP), ["rollback"]);
+    assert_eq!(install.open_claims(), 0);
+}
+
+/// Nothing is newer than the state that the server calls unchanged.
+#[test]
+fn a_state_that_is_unchanged_is_behind_a_file_that_names_a_later_one() {
+    let mut install = Install::new("group-restored-unchanged", MEMBER_GRP);
+    install.restored_with(9, &"ab".repeat(32));
+    let head = json!({ "version": 1, "stateHash": install.held.head.state_hash });
+    let answer = json_resp(200, &json!({ "unchanged": true, "head": head }));
+    let mut http = ScriptedHttp::new(vec![answer]);
+    let read = sync_principal_policy(
+        &mut install.db,
+        &mut authed_mock_client(&mut http, &CLOCK),
+        &PrincipalPolicySyncRequest {
+            organization_id: ORG_ID,
+            principal_type: "group",
+            principal_id: MEMBER_GRP,
+            signers: &[],
+            expected_reference: None,
+            now_iso: NOW_ISO,
+        },
+    );
+    let is_unchanged = matches!(read, Ok(PrincipalPolicySyncOutcome::Unchanged { .. }));
+    assert!(is_unchanged, "{read:?}");
     assert_eq!(install.contradictions(MEMBER_GRP), ["rollback"]);
     assert_eq!(install.open_claims(), 0);
 }

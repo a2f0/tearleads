@@ -205,7 +205,8 @@ impl Device {
 
     /// Verifies `head` and stores what it says, like every read of the note.
     pub(super) fn read(&mut self, note: &Note, head: &Value) {
-        advance_document_manifest_checkpoint(&mut self.world.db, head, None, &after(0)).unwrap();
+        advance_document_manifest_checkpoint(&mut self.world.db, head, None, true, &after(0))
+            .unwrap();
         self.settle(note, head);
     }
 

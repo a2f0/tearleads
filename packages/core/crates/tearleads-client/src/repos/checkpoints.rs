@@ -143,14 +143,15 @@ pub fn advance_access_manifest_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     candidate: &AccessManifestCheckpoint,
 ) -> Result<AccessManifestCheckpoint, RepoError> {
-    advance_access_manifest_checkpoint_along(storage, candidate, |_| None)
+    advance_access_manifest_checkpoint_along(storage, candidate, false, |_| None)
 }
 
 /// Monotonically advances an `access_manifest_checkpoints` pin inside a
 /// savepoint. Refuses rollbacks (`epoch < stored`) and same-epoch equivocation.
 ///
 /// Compares `candidate` also with what a restored file says, which refuses nothing.
-/// `shown_at` gives the manifest hash at an earlier epoch, if its history shows it.
+/// `is_newest` is as in [`VerifiedState`]. `shown_at` gives the manifest hash at an
+/// earlier epoch, if its history shows it.
 ///
 /// # Errors
 /// Returns [`RepoError::RollbackDetected`], [`RepoError::EquivocationDetected`],
@@ -158,6 +159,7 @@ pub fn advance_access_manifest_checkpoint<S: StoragePort + ?Sized>(
 pub fn advance_access_manifest_checkpoint_along<S: StoragePort + ?Sized>(
     storage: &mut S,
     candidate: &AccessManifestCheckpoint,
+    is_newest: bool,
     shown_at: impl Fn(i64) -> Option<String>,
 ) -> Result<AccessManifestCheckpoint, RepoError> {
     let verified = VerifiedState {
@@ -166,7 +168,7 @@ pub fn advance_access_manifest_checkpoint_along<S: StoragePort + ?Sized>(
         organization_id: &candidate.organization_id,
         position: candidate.epoch,
         hash: &candidate.manifest_hash,
-        is_newest: true,
+        is_newest,
         now_iso: &candidate.updated_at,
     };
     if candidate.epoch < 1 {

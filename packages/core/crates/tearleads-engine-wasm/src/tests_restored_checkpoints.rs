@@ -3,12 +3,12 @@
 
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, PrincipalPolicyPin, advance_access_manifest_checkpoint,
-    advance_principal_policy_checkpoint, get_access_manifest_checkpoint,
-    get_principal_policy_checkpoint,
+    advance_principal_policy_checkpoint, advance_principal_policy_checkpoint_along,
+    get_access_manifest_checkpoint, get_principal_policy_checkpoint,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
 use tearleads_client::repos::restored_checkpoints::{
-    RESTORED_CHECKPOINT_CONTRADICTED, list_restored_checkpoints,
+    RESTORED_CHECKPOINT_CONTRADICTED, VerifiedState, list_restored_checkpoints,
 };
 
 use super::*;
@@ -118,8 +118,16 @@ fn a_group_that_a_file_has_ahead_is_read_from_its_first_state() {
     file_that_is_ahead().restore_onto(&host);
     let storage = &mut HostStoragePort::new(&host);
     let hash = "ef".repeat(32);
-    let _ = advance_principal_policy_checkpoint(storage, "group", GROUP, ORG_ID, 1, &hash, NOW)
-        .unwrap();
+    let first = VerifiedState {
+        object_kind: "group",
+        object_id: GROUP,
+        organization_id: ORG_ID,
+        position: 1,
+        hash: &hash,
+        is_newest: true,
+        now_iso: NOW,
+    };
+    let _ = advance_principal_policy_checkpoint_along(storage, &first, |_| None).unwrap();
     let known = get_principal_policy_checkpoint(storage, "group", GROUP).unwrap();
     assert!(matches!(
         known.unwrap().pin,

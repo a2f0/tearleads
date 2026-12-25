@@ -197,8 +197,8 @@ pub fn pin_principal_policy_owner<S: StoragePort + ?Sized>(
     })
 }
 
-/// [`advance_principal_policy_checkpoint_along`] for the newest state that the server has,
-/// without its history.
+/// [`advance_principal_policy_checkpoint_along`] for a state that need not be the newest one
+/// of the server, without its history.
 ///
 /// # Errors
 /// Like [`advance_principal_policy_checkpoint_along`].
@@ -211,16 +211,16 @@ pub fn advance_principal_policy_checkpoint<S: StoragePort + ?Sized>(
     state_hash: &str,
     updated_at: &str,
 ) -> Result<PrincipalPolicyCheckpoint, RepoError> {
-    let newest = VerifiedState {
+    let verified = VerifiedState {
         object_kind: principal_type,
         object_id: principal_id,
         organization_id,
         position: version,
         hash: state_hash,
-        is_newest: true,
+        is_newest: false,
         now_iso: updated_at,
     };
-    advance_principal_policy_checkpoint_along(storage, &newest, |_| None)
+    advance_principal_policy_checkpoint_along(storage, &verified, |_| None)
 }
 
 /// Advances a `principal_policy_checkpoints` pin to `verified` monotonically while

@@ -5,8 +5,10 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
-    PrincipalPolicyPin, advance_principal_policy_checkpoint, pin_principal_policy_owner,
+    PrincipalPolicyCheckpoint, PrincipalPolicyPin, advance_principal_policy_checkpoint_along,
+    pin_principal_policy_owner,
 };
+use tearleads_client::repos::restored_checkpoints::VerifiedState;
 
 use super::http::SyncHttpClient;
 use super::principal_sync::{
@@ -82,6 +84,14 @@ where
     let bundle = client.get_json(&path, true)?;
     if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
         verify_unchanged_policy_response(&bundle, &existing_cp.pin, sent_conditional)?;
+        if let PrincipalPolicyPin::Pinned {
+            version,
+            state_hash,
+            ..
+        } = &existing_cp.pin
+        {
+            let _ = advance_to_newest(storage, req, *version, state_hash)?;
+        }
         return Ok(PrincipalPolicySyncOutcome::Unchanged {
             checkpoint: existing_cp,
         });
@@ -96,21 +106,35 @@ where
     )?;
     let ver_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
-    let checkpoint = advance_principal_policy_checkpoint(
-        storage,
-        req.principal_type,
-        req.principal_id,
-        req.organization_id,
-        ver_i64,
-        &head.state_hash,
-        req.now_iso,
-    )
-    .map_err(SyncError::from)?;
+    let checkpoint = advance_to_newest(storage, req, ver_i64, &head.state_hash)?;
     Ok(PrincipalPolicySyncOutcome::Updated {
         head,
         checkpoint,
         bundle,
     })
+}
+
+/// Takes over the state that the server has just given as its newest one.
+fn advance_to_newest<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    req: &PrincipalPolicyResolveSyncRequest<'_>,
+    version: i64,
+    state_hash: &str,
+) -> Result<PrincipalPolicyCheckpoint, SyncError> {
+    let newest = VerifiedState {
+        object_kind: req.principal_type,
+        object_id: req.principal_id,
+        organization_id: req.organization_id,
+        position: version,
+        hash: state_hash,
+        is_newest: true,
+        now_iso: req.now_iso,
+    };
+    Ok(advance_principal_policy_checkpoint_along(
+        storage,
+        &newest,
+        |_| None,
+    )?)
 }
 
 fn build_policy_fetch_path(

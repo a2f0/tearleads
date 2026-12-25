@@ -46,8 +46,9 @@ pub struct VerifiedState<'a> {
     pub position: i64,
     /// The hash of the state at `position`.
     pub hash: &'a str,
-    /// Whether the server gave this as its newest state. Only then can it be behind a file:
-    /// a state that was asked for by its hash says nothing about how far the server is.
+    /// Whether the server has given this as its newest state since the restore. Only then can
+    /// it be behind a file. A state that was asked for by its hash, that a proof shows as it
+    /// was, or that this device held already says nothing about how far the server is.
     pub is_newest: bool,
     /// Now, as ISO-8601 text.
     pub now_iso: &'a str,
