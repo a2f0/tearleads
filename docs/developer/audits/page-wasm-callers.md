@@ -70,7 +70,7 @@ would take 38 ms or more in place of 7 ms.
 
 | Caller | Reached from | Sync | RPC |
 | --- | --- | --- | --- |
-| Seed phrase check | `useDevicePairingAndRecoveryActions.ts:350`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
+| Seed phrase check | `useDevicePairingAndRecoveryActions.ts:354`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
 | Seed account key pairs (manual seeding) | [`engineSeedAccounts.ts:57`](../../../packages/app/src/providers/seed/engineSeedAccounts.ts) | no | none |
 
 The worker cannot take these over yet, for two reasons:
@@ -125,7 +125,6 @@ proposes no change to them.
 
 | File | Reaches the WASM for |
 | --- | --- |
-| `auth/engineSeedRecoveryOrchestrator.ts` | key pairs from a seed phrase, for recovery |
 | `documents/engineDocumentStoreHelpers.ts:140` | SHA-256 of an attachment |
 | `documents/engineDocumentQueries.ts:187`, `:202`, `documents/engineDocumentQueryMappers.ts:226`, `:364`, `documents/engineContainerItemWindow.ts:104`, `:141` | sync refusal class |
 | `org/engineLocalOrganizations.ts:133` | metadata slot |

@@ -6,6 +6,7 @@ import {
   describeBrokenWorker,
   isCoLocatedRustWorkerResponse,
   transferableBuffer,
+  zeroFrame,
 } from "./coLocatedRustWorkerProtocol";
 
 export const DEFAULT_RUST_ENGINE_WORKER_URL = "/engine-worker.js";
@@ -50,31 +51,60 @@ export async function askShortLivedRustEngineWorker(
     { type: "module" },
   );
   const answer = Promise.withResolvers<CoLocatedRustWorkerResultPayload>();
+  // Prevent an unhandled rejection if `onError` fires synchronously before
+  // `postMessage` throws or another error settles first.
+  answer.promise.catch(() => undefined);
+  let settled = false;
+  const resolveOnce = (payload: CoLocatedRustWorkerResultPayload) => {
+    if (settled) {
+      if (payload.kind === "rawProto") zeroFrame(payload.bytes);
+      return;
+    }
+    settled = true;
+    answer.resolve(payload);
+  };
+  const rejectOnce = (error: Error) => {
+    if (settled) return;
+    settled = true;
+    answer.reject(error);
+  };
   const onMessage = ({ data }: MessageEvent<unknown>) => {
-    if (!isCoLocatedRustWorkerResponse(data) || data.id !== request.id) return;
-    if (data.ok) answer.resolve(data.payload);
-    else answer.reject(new Error(data.error));
+    if (!isCoLocatedRustWorkerResponse(data)) return;
+    if (data.id !== request.id) {
+      if (data.ok && data.payload.kind === "rawProto") {
+        zeroFrame(data.payload.bytes);
+      }
+      return;
+    }
+    if (data.ok) resolveOnce(data.payload);
+    else rejectOnce(new Error(data.error));
   };
   const onError = (event: Event) =>
-    answer.reject(new Error(describeBrokenWorker(event)));
+    rejectOnce(new Error(describeBrokenWorker(event)));
   const timeoutId = setTimeout(
     () =>
-      answer.reject(
-        new Error(`${description} timed out after ${timeoutMs}ms.`),
-      ),
+      rejectOnce(new Error(`${description} timed out after ${timeoutMs}ms.`)),
     timeoutMs,
   );
+  const frame = request.method === "rawProto" ? request.bytes : undefined;
   try {
     worker.addEventListener("message", onMessage);
     worker.addEventListener("error", onError);
-    worker.postMessage(
-      request,
-      transferableBuffer(
-        request.method === "rawProto" ? request.bytes : undefined,
-      ),
-    );
+    try {
+      const transfer = transferableBuffer(frame);
+      if (transfer.length > 0) {
+        worker.postMessage(request, transfer);
+      } else {
+        worker.postMessage(request);
+      }
+    } finally {
+      // A transferred frame is already gone from this thread; one that was
+      // copied, or never posted, is zeroed here.
+      zeroFrame(frame);
+    }
     return await answer.promise;
   } finally {
+    settled = true;
     clearTimeout(timeoutId);
     worker.removeEventListener("message", onMessage);
     worker.removeEventListener("error", onError);

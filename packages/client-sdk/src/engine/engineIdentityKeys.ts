@@ -187,7 +187,12 @@ export function createNativeEngineIdentityKeys(
     try {
       return await connections.call(connectionId, requestBytes);
     } finally {
-      await connections.close(connectionId);
+      try {
+        await connections.close(connectionId);
+      } catch {
+        // Best-effort close of the empty in-memory engine so a close error
+        // neither masks a call error nor drops `responseBytes` unzeroed.
+      }
     }
   });
 }
