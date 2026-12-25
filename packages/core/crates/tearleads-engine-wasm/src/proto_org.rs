@@ -47,8 +47,8 @@ use crate::proto_dispatch::{
 };
 use crate::proto_org_encode::{
     decode_authored_mutation_proto, decode_journal_scope_proto, decode_pin_provenance,
-    encode_authored_mutation_proto, encode_local_intent_proto, encode_local_sync_notice_proto,
-    encode_org_read_model_proto, encode_pin_provenance, encode_security_incident_proto,
+    encode_authored_mutation_proto, encode_identity_account_binding, encode_local_intent_proto,
+    encode_local_sync_notice_proto, encode_org_read_model_proto, encode_security_incident_proto,
     encode_unreadable_reason_proto, encode_usage_category,
 };
 
@@ -108,14 +108,7 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         // The pin may also be what a root verified earlier has waited for.
         self.state
             .bump_slices(&[SliceId::Runtime, SliceId::Explorer, SliceId::SystemMonitor]);
-        Ok(SetIdentityAccountBindingResponse {
-            identity_trust_domain: saved.identity_trust_domain,
-            user_id: saved.user_id,
-            signing_key_fingerprint: saved.signing_key_fingerprint,
-            encapsulation_key_fingerprint: saved.encapsulation_key_fingerprint,
-            provenance: encode_pin_provenance(saved.provenance),
-            first_seen_at: saved.first_seen_at,
-        })
+        encode_identity_account_binding(saved)
     }
 
     fn get_organization_root(

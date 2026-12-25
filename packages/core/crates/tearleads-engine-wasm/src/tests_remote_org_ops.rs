@@ -2,6 +2,7 @@
 
 use serde_json::json;
 use tearleads_core::hash::sha256_bytes;
+use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::hex_lower;
@@ -164,6 +165,25 @@ fn remote_org_import_verified_user_rolls_back_on_fingerprint_mismatch() {
     let (greq, _, _, _) = first_http(&good_imp);
     let good_done = deliver_json(&host, &mut state, greq, 200, &user_id_resp);
     assert_eq!(good_done["lastWorkflowResult"]["ok"], true);
+    // A link to Bob names this fingerprint, and so does the pin on its own.
+    let fingerprint =
+        user_identity_bundle_fingerprint("https://api.example", "u-bob", &bob_pk, &bob_kem);
+    let imported = &good_done["lastWorkflowResult"]["data"];
+    assert_eq!(imported["bundleFingerprint"], fingerprint.as_str());
+    let pinned = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "importVerifiedUser",
+            "userId": "u-bob",
+            "provenance": "link",
+            "pinOnly": true
+        }),
+    );
+    let pinned = &pinned["lastWorkflowResult"]["data"];
+    assert_eq!(pinned["found"], true);
+    assert_eq!(pinned["bundleFingerprint"], fingerprint.as_str());
     let check_pinned = call_ok(
         &host,
         &mut state,
