@@ -12,12 +12,9 @@ import {
   getProxiedApiNetworkActivitySnapshot,
   listProxiedApiRequests,
 } from "../msw/server";
-import { summarizeProxiedApiRequestVolume } from "../proxiedApiRequestBudget";
 import { waitForCondition } from "../waitForCondition";
 import {
-  formatExplorerWindowDebug,
   getExplorerSidebarItem,
-  getExplorerWindowRoot,
   interact,
   openWindowMenuDialog,
   POST_SHARE_NETWORK_IDLE_QUIET_MS,
@@ -105,22 +102,6 @@ export async function openContainerInfoSharingTab(pane: HTMLElement) {
   });
   await waitFor(() => {
     expect(sharingTab.getAttribute("aria-selected")).toBe("true");
-  });
-}
-
-export async function clickShareWithPeer(pane: HTMLElement) {
-  const shareWithPeerButton = await within(pane).findByRole("button", {
-    name: "Share With Peer",
-  });
-  invariant(
-    shareWithPeerButton instanceof HTMLButtonElement,
-    "Expected share with peer button.",
-  );
-  await waitFor(() => {
-    expect(shareWithPeerButton.disabled).toBe(false);
-  });
-  await interact(() => {
-    fireEvent.click(shareWithPeerButton);
   });
 }
 
@@ -449,37 +430,4 @@ export async function createOrganizationGroup(
       timeout: ORG_MANAGER_ADD_USER_TIMEOUT_MS,
     },
   );
-}
-
-export async function findExplorerInfoGrantRow(
-  pane: HTMLElement,
-  groupId: string,
-  groupName: string,
-  accessLevel: string,
-): Promise<HTMLTableRowElement> {
-  let row: HTMLTableRowElement | null = null;
-  await waitForCondition(
-    () => {
-      const explorerWindow = getExplorerWindowRoot(pane);
-      row =
-        Array.from(
-          explorerWindow.querySelectorAll<HTMLTableRowElement>("tr"),
-        ).find((candidate) => {
-          const text = candidate.textContent ?? "";
-          const hasGroupSubject =
-            text.includes(groupName) ||
-            Array.from(candidate.querySelectorAll("td")).some(
-              (cell) => cell.getAttribute("title") === groupId,
-            );
-          return hasGroupSubject && text.includes(accessLevel);
-        }) ?? null;
-      return row !== null;
-    },
-    () =>
-      `Explorer info grant row did not appear.\n${formatExplorerWindowDebug(pane)}\nrequest volume=\n${summarizeProxiedApiRequestVolume(listProxiedApiRequests())}`,
-    15_000,
-  );
-
-  invariant(row, `Expected grant row for "${groupName}".`);
-  return row;
 }

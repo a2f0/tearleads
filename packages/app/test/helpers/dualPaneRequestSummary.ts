@@ -1,4 +1,3 @@
-import { expect } from "bun:test";
 import { listProxiedApiRequests } from "./msw/server";
 
 const MAX_REQUEST_SUMMARY_BODY_LENGTH = 500;
@@ -46,24 +45,4 @@ export function summarizeProxiedApiRequests(
         `${request.method} ${request.status} ${requestPath(request.url)} request=${summarizeRequestBody(request.requestBody)} response=${truncateText(request.responseBody)}`,
     )
     .join("\n");
-}
-
-export function expectGrantLocalProjectionRequestBoundary(
-  requests: readonly ProxiedApiRequest[],
-): void {
-  const requestSummary = summarizeProxiedApiRequests(requests);
-  expect(
-    requests.filter(
-      (request) =>
-        request.method === "GET" &&
-        /^\/organizations\/[^/]+\/read-model$/u.test(requestPath(request.url)),
-    ),
-    `Grant detail should open from the local projection without read-model reconciliation.\nrequests=\n${requestSummary}`,
-  ).toEqual([]);
-  expect(
-    requests.filter((request) =>
-      /^\/organizations\/[^/]+\/grants$/u.test(requestPath(request.url)),
-    ),
-    `Grant detail must not use the removed grants endpoint.\nrequests=\n${requestSummary}`,
-  ).toEqual([]);
 }

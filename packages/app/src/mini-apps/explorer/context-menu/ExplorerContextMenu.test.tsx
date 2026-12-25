@@ -75,6 +75,14 @@ const userFolderNode: ContainerNode = {
   parentId: rootNode.id,
 };
 
+// Somebody shared this one for writing. The folder that it is in stays hidden.
+const sharedForWriting: ContainerNode = {
+  ...userFolderNode,
+  effectiveAccessLevel: "write",
+  id: "shared-for-writing",
+  parentId: "hidden-root",
+};
+
 const systemRulesContext = createExplorerContainerRulesContext({
   contactsContainerId: contactsNode.id,
   contactsSystemSlot: "contacts-slot",
@@ -155,6 +163,7 @@ function ContainerContextMenuVariantHarness(params: {
       trashNode,
       trashChildNode,
       userFolderNode,
+      sharedForWriting,
     ],
     () => {},
     params.rulesContext ?? systemRulesContext,
@@ -279,6 +288,8 @@ test("container move-to-trash gate offers Move to Trash only for a normal folder
     { label: "contacts", nodeId: contactsNode.id, can: "false" },
     // Root cannot be trashed.
     { label: "root", nodeId: rootNode.id, can: "false" },
+    // Moving a folder takes admin access.
+    { label: "folder to write in", nodeId: sharedForWriting.id, can: "false" },
   ];
 
   for (const { nodeId, can } of expectations) {
