@@ -119,6 +119,7 @@ export type {
   EngineListCalendarSourcesInput,
   EngineListCalendarSourcesResult,
   EngineListContactIdentityCandidatesOptions,
+  EngineListPendingWritesInput,
   EngineLocalOrganizationSummary,
   EngineOrganizationRootInput,
   EngineOrganizationRootResult,

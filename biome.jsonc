@@ -17,6 +17,9 @@
       "!!packages/validators/src/operation/generatedOpenApi.ts",
       "!!packages/core/src/generated",
       "!!packages/core/pkg",
+      // Created by `cap sync` as a symlink into node_modules; do not traverse
+      // or let Biome formatters rewrite installed Capacitor files through it.
+      "!!**/CapApp-SPM/symlinks",
       "!!packages/app/src/components/icons/generatedBundledIcons.json",
       "!!packages/app/src/components/icons/generatedBundledIcons.ts",
       "!!packages/app/src/components/icons/generatedBundledIconSlugs.ts",
