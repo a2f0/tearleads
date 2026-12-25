@@ -1,8 +1,6 @@
 //! A folder is taken away from a group by a request that names only the two. The engine reads
 //! the policies and the people itself, and starts over if somebody else was faster.
 
-use tearleads_engine::sync::mutations::UserEncryptionTarget;
-
 use super::by_others::{CAROL_ID, made_on_the_phone, with_carol};
 use super::returned::change_of;
 use super::*;
@@ -198,25 +196,27 @@ fn key_of_carol(change: &Change) -> &Value {
     &wrapped.find(|it| it["userId"] == CAROL_ID).unwrap()["memberKeyFingerprint"]
 }
 
-/// The server refuses a key that is wrapped for an older key of hers, and says whose it is.
+/// Carol renews her key after this device has read of it. The server refuses what is wrapped
+/// for the older one, and says whose it is.
 #[test]
 fn a_member_with_a_newer_key_is_read_again_after_the_refusal() {
     let (mut shared, _) = with_carol();
     shared.groups.sign_in();
     shared.share_with_members();
-    let devices = &shared.known_of_deleter[&format!("/auth/device-states/{CAROL_ID}")];
-    let state_hash = devices["head"]["stateHash"].as_str().unwrap().to_owned();
-    let newest = devices["links"][0]["state"]["userEncryptionKeyFingerprint"].clone();
-    let older = LiveActor::new(0x21, ORG_ID, CAROL_ID, "dev-c").target;
-    let executor = shared.groups.state.sync.as_mut().unwrap();
-    let executor = executor.executor.as_mut().unwrap();
-    executor.register_user_target(UserEncryptionTarget {
-        user_device_state_hash: state_hash,
-        ..older.clone()
-    });
+    let path = format!("/auth/device-states/{CAROL_ID}");
+    let key_in = |devices: &Value| {
+        let state = &devices["links"][0]["state"];
+        state["userEncryptionKeyFingerprint"].clone()
+    };
+    let older = key_in(&shared.known_of_deleter[&path]);
     let first = shared.revoke_plainly(MEMBER_GRP);
-    assert_eq!(*key_of_carol(&first), older.key_fingerprint);
+    assert_eq!(*key_of_carol(&first), older);
 
+    let epoch_secret = gen_keys(0xC9).epoch_secret[0];
+    let devices = gen_keys(0xC1).renewed_key(CAROL_ID, epoch_secret, 0xCA);
+    let newest = key_in(&devices);
+    assert_ne!(newest, older);
+    let _ = shared.known_of_deleter.insert(path, devices);
     let refusal = json!({
         "error": "stale", "code": "user_key_epoch_stale", "userIds": [CAROL_ID, BOB_ID],
     });
