@@ -35,7 +35,8 @@ fn metadata_container_state<'a>(
     let path = projection.get("path").and_then(Value::as_array);
     let state = match path.map(Vec::as_slice) {
         Some([container]) => {
-            // Verification would take the history's version of the same state.
+            // Verification would take the history's version of the same state. The decoder of
+            // the answer has only one per hash, but no name is sealed on that ground alone.
             let another = |bundle: &Value| {
                 bundle.get("manifestHash") == container.get("manifestHash")
                     && bundle.get("state") != container.get("state")
@@ -115,7 +116,7 @@ fn earlier_states(projection: &Value) -> impl Iterator<Item = &Value> {
     history.and_then(Value::as_array).into_iter().flatten()
 }
 
-/// The page has to load the directory again, so it asks for this once more.
+/// The change has to read the directory again, and starts over with that.
 fn directory_is_stale(directory: &DirectoryGroups) -> SyncError {
     SyncError::RecipientBehind(Recipient::Organization(directory.organization_id.clone()))
 }
@@ -181,9 +182,10 @@ fn assert_key_is_from_admins(
 /// Verifies the organization's metadata container and returns it with the current
 /// keys of Admins and Members. The caller may seal a name for it.
 ///
-/// `projection` is the server's answer as the page holds it, which nothing has
-/// verified. It may be from before someone left without the server being at fault,
-/// so this asks once more and judges only that answer.
+/// `projection` is what [`find_metadata_container`] was answered, which nothing has
+/// verified. An earlier run of the change may have asked for it, and somebody may have
+/// left since then without the server being at fault. So this asks once more and judges
+/// only that answer.
 ///
 /// # Errors
 /// Returns [`SyncError::RecipientBehind`] if `directory` is older than what this
@@ -240,4 +242,53 @@ where
     let policies = &directory.policies;
     accept_container_projection(storage, &container, author, signers, policies, now_iso)?;
     Ok(container)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tearleads_core::canonical::{StringMap, StringSet};
+
+    use super::*;
+
+    /// Whoever checks the signatures takes the state from the history, and the name would be
+    /// sealed for the one in the path.
+    #[test]
+    fn two_versions_of_one_state_are_refused() {
+        let [org, admins, members, folder] = ["org-1", "admins", "members", "folder-1"];
+        let mut admins_containers = StringSet::new();
+        admins_containers.extend([folder.to_owned()]);
+        let directory = DirectoryGroups {
+            organization_id: org.to_owned(),
+            admin_group_id: admins.to_owned(),
+            member_group_id: members.to_owned(),
+            policies: StringMap::new(),
+            administrators: StringSet::new(),
+            admins_containers,
+        };
+        let slot = derive_organization_metadata_container_system_slot(org).unwrap();
+        let state = |epoch: u64| {
+            json!({
+                "containerId": folder,
+                "organizationId": org,
+                "systemSlot": &*slot,
+                "epoch": epoch,
+                "directGrants": [
+                    { "subjectType": "group", "subjectId": admins, "accessLevel": "admin" },
+                    { "subjectType": "group", "subjectId": members, "accessLevel": "read" },
+                ],
+            })
+        };
+        let answer = |earlier: Value| {
+            json!({
+                "path": [{ "manifestHash": "h2", "state": state(2) }],
+                "containerKeks": [{ "containerManifestHistory": [earlier] }],
+            })
+        };
+        for (hash, epoch, is_taken) in [("h1", 1, true), ("h2", 2, true), ("h2", 1, false)] {
+            let answer = answer(json!({ "manifestHash": hash, "state": state(epoch) }));
+            let taken = metadata_container_state(&answer, &directory).is_ok();
+            assert_eq!(taken, is_taken, "{hash} {epoch}");
+        }
+    }
 }
