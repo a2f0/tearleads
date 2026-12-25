@@ -75,7 +75,10 @@ export async function linkDocumentToFoldersBatch(
       if (!linked) throw device.failure(`could not link into ${folder.name}`);
     }
   } finally {
-    await setEngineSyncOnline(device.engine, true);
+    await setEngineSyncOnline(
+      device.engine,
+      device.sdk.network.online && device.sdk.session.syncEnabled,
+    );
   }
   await device.idle();
   for (const folder of folders) {

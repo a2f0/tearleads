@@ -100,7 +100,12 @@ function applyTestLaneBackoff(
   req.set(payload, pos);
   const resp = host.callRawProto(req);
   if (resp[0] !== 0x0a) {
-    throw new Error("EngineTestControl/SetLaneBackoff failed");
+    const detail = new TextDecoder()
+      .decode(resp)
+      .replace(/[^\x20-\x7e]+/gu, " ");
+    throw new Error(
+      `EngineTestControl/SetLaneBackoff failed${detail.trim() ? `: ${detail.trim()}` : ""}`,
+    );
   }
 }
 

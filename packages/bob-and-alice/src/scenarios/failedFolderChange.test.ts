@@ -17,9 +17,9 @@ import {
   World,
 } from "../harness/world";
 
-// A folder change that fails is tried again after a pause that grows to a minute.
-// Other folders must not wait for it, and nothing may go out under a key that the
-// change has already replaced on the server.
+// A folder change that fails is tried again after exponential backoff (capped
+// at 1 s here via `fastLaneBackoff`). Other folders must not wait for it, and
+// nothing may go out under a key that the change has already replaced.
 
 const TIMEOUT_MS = 240_000;
 
@@ -67,7 +67,7 @@ test(
     expect(note.getSnapshot().documentId ?? null).toBeNull();
 
     creation.active = false;
-    // Nothing is restarted: the next try comes within a minute.
+    // Nothing is restarted: the next try comes after backoff.
     await until(
       () => Boolean(note.getSnapshot().documentId),
       "the folder and its note to be created",
@@ -156,7 +156,8 @@ for (const [moved, refusal] of [
 
       await other.editReachesBob();
       await store.setText("private, corrected");
-      await until(() => move.count > 2, "two more tries", 30_000);
+      const tries = move.count;
+      await until(() => move.count >= tries + 2, "two more tries", 30_000);
       const isWrite = documentWrite(note.documentId);
       const sent = (exchange: ObservedRequest) =>
         isWrite(exchange) ||

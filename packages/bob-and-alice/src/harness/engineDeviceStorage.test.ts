@@ -234,8 +234,39 @@ describe("a scenario file that keeps the WASM engine host", () => {
   test("a reason is required", () => {
     expect(() => keepWasmEngineHost(" ")).toThrow("needs the reason");
   });
+
+  test("rejects fastLaneBackoff on the WASM host", () => {
+    expect(() =>
+      createDeviceStorage(
+        "http://127.0.0.1:1",
+        "wasm-backoff",
+        (origin) => new DeviceTransport(origin, "wasm-backoff"),
+        undefined,
+        true,
+      ),
+    ).toThrow("fastLaneBackoff requires the native engine host");
+  });
 });
 
 test("the next file's devices are back on native", () => {
   expect(engineHostForNewDevices()).toBe("native");
+});
+
+test("native backing opens, closes, and reopens with fastLaneBackoff", async () => {
+  const backing = createNativeDeviceBacking(
+    {
+      blobKey: new Uint8Array(32),
+      databaseId: "fast-backoff-reopen",
+      runtimePeerSeed: "seed",
+    },
+    { fastLaneBackoff: true },
+  );
+  try {
+    const first = await backing.openEngineHost();
+    first.close?.();
+    const second = await backing.openEngineHost();
+    second.close?.();
+  } finally {
+    backing.destroy();
+  }
 });
