@@ -2,7 +2,7 @@
 //! has missed in the meantime.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use tearleads_client::ports::{HttpRequest, SqlQuery, StoragePort as _};
+use tearleads_client::ports::{HttpRequest, SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, get_document_projection,
 };
@@ -28,6 +28,7 @@ use super::purge_world::{
     ALICE_, CAROL_, DAVE_, DEEP, OLD, Person, SUB, TRASH, World, WorldPorts, forge_signature,
 };
 use super::step_doc_purge::RecoverDocumentPurgeStep;
+use super::step_doc_purge_kept_tests::forget;
 use super::step_http::StepRuntimeDeps;
 use super::{SyncError, WriterKeyMap, hex_lower};
 
@@ -146,6 +147,35 @@ fn a_restored_device_reads_the_team_again_before_a_new_person_may_delete() {
     let mut world = goes(world, "the server has the team again");
     assert!(world.trusts(&CAROL_));
     assert!(world.reads_of(POLICY) > 0, "{:?}", world.asked);
+}
+
+/// The row of the note comes with the file and names its last state. The new device has
+/// verified nothing of it, so it needs the states before that one too, and the server
+/// leaves those out if the device names the last one.
+#[test]
+fn a_note_out_of_a_backup_goes_from_a_new_device() {
+    let mut world = World::new();
+    world.trust(&CAROL_);
+    world.move_note(&CAROL_, TRASH);
+    world.sync_note();
+    let head = world.head_of_note();
+    let _ = world
+        .db
+        .exec(&SqlQuery {
+            sql: "UPDATE \"documents\" SET access_state_hash = ?1".to_owned(),
+            bindings: vec![SqlValue::Text(head)],
+        })
+        .unwrap();
+    let file = PreparedFile::of(&mut world.db);
+    forget(&mut world, "access_manifest_checkpoints", "true");
+    file.restore_onto(&mut world.db).unwrap();
+    world.restart();
+    world.delete_note(&CAROL_);
+    assert!(world.ask_for_proof().is_err(), "no folder is known yet");
+    assert!(world.has_note());
+
+    world.read_folder(TRASH).unwrap();
+    let _ = goes(world, "the folder is known");
 }
 
 #[test]

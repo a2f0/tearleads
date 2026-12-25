@@ -13,11 +13,13 @@
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
 use super::document_stale_heal_support::req_field;
 use super::served_organization::{FalseRecord, hold_to_known_organization};
+use super::step_projection_checkpoints::collect_manifest_links;
 
 /// The operation of an incident about a proof that contradicts this device.
 pub(super) const DELETION_REFUSED: &str = "document.deletion";
@@ -45,6 +47,22 @@ pub(super) struct PurgeGrounds {
     /// `{ path }` as this device has read it now, under which the signer may still
     /// delete. Needed if this device had verified a later state than the proof names.
     pub(super) current_path: Option<Value>,
+}
+
+impl PurgeGrounds {
+    /// The verified states of the document that this device had missed. Each names the one
+    /// before it.
+    pub(super) fn links_of_document(&self) -> StringMap<(Option<String>, i64)> {
+        let mut links = StringMap::new();
+        if let Some(history) = &self.history {
+            let earlier = history.get("documentManifestHistory");
+            let earlier = earlier.and_then(Value::as_array);
+            collect_manifest_links(earlier.map_or(&[], Vec::as_slice), &mut links);
+            let last = history.get("documentManifest");
+            collect_manifest_links(last.map_or(&[], std::slice::from_ref), &mut links);
+        }
+        links
+    }
 }
 
 /// Compares the document of `proof` with what this device has verified of it.

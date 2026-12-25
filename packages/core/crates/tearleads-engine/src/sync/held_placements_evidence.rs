@@ -18,7 +18,8 @@ pub(super) const MAX_REFUSED_HEAD_READS: i64 = 8;
 /// A batched read can verify a head before the rows of the note are written, so
 /// `row_hash`, which is written together with the links, has to match as well.
 /// `verified` holds the last head verified in each organization that the note was
-/// seen in. Only rows of a note adopted from a lost answer have none of it.
+/// seen in. Rows of a note adopted from a lost answer have none of it, and neither have
+/// those that a new device has out of a backup.
 pub(super) fn is_listed_head_proven<'a>(
     listed_hash: &str,
     row_hash: Option<&str>,

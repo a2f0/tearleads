@@ -20,9 +20,6 @@ use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, CAROL, DAVE, EVE, MEMBER_GRP, NOW_ISO, ORG_ID, RosterUser, add_member, init_group,
 };
-use crate::backup::pipeline::{export_local_backup, restore_local_backup};
-use crate::backup::{BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions};
-use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::organization_admins_tests::{
     FOREIGN, Install, group_ref, opens, read_on_the_page, read_on_the_page_as, signed_from_outside,
 };
@@ -33,6 +30,9 @@ use crate::sync::{SyncError, hex_lower};
 use crate::sync_container_test_helpers::authed_mock_client;
 use crate::test_support::{FixedClock, TestRng, open_chacha_db};
 
+#[path = "organization_admins_restored_tests.rs"]
+mod restored;
+
 impl Install {
     /// Loads a group as the page does, at the state that the server lists. The
     /// keys are those of the people in its directory.
@@ -41,6 +41,14 @@ impl Install {
         group: &str,
         with_eve: bool,
     ) -> Result<GroupHistory, SyncError> {
+        let listed = group_ref(&self.server, group).state_hash;
+        let mut step = GroupHistoryReadStep::new(self.history_up_to(listed, group, with_eve));
+        let mut client = authed_mock_client(&mut self.server, &CLOCK);
+        run_verified_read(&mut step, &mut self.db, &mut client, NOW_ISO)
+    }
+
+    /// The history of a group up to the state with `state_hash`.
+    fn history_up_to(&self, state_hash: String, group: &str, with_eve: bool) -> PolicyHistoryRead {
         let people = [Some(&self.founder), with_eve.then_some(&self.eve)];
         let signers = people.into_iter().flatten().map(|user| {
             let key = &user.root.signing_public_key;
@@ -50,22 +58,19 @@ impl Install {
                 signing_public_key: key.clone(),
             }
         });
-        let listed = group_ref(&self.server, group).state_hash;
-        let mut step = GroupHistoryReadStep::new(PolicyHistoryRead {
+        PolicyHistoryRead {
             organization_id: ORG_ID.to_owned(),
             principal_type: "group".to_owned(),
             principal_id: group.to_owned(),
             source: PolicyHistorySource::Principal {
-                pinned_state_hash: Some(listed),
+                pinned_state_hash: Some(state_hash),
                 stage_id: None,
             },
             signers: signers.collect(),
             external_authority: None,
             expected_references: Vec::new(),
             now_epoch_ms: 1_775_100_000_000,
-        });
-        let mut client = authed_mock_client(&mut self.server, &CLOCK);
-        run_verified_read(&mut step, &mut self.db, &mut client, NOW_ISO)
+        }
     }
 
     /// Loads a group, and gives it to the sync as the app does.
@@ -205,57 +210,6 @@ fn a_forged_state_that_an_earlier_version_stored_is_refused() {
     for group in [ADMIN_GRP, MEMBER_GRP] {
         let mut install = Install::with_the_forgery_stored("group-authority-page-stored", group);
         install.assert_the_stored_forgery_is_refused();
-    }
-}
-
-/// The backup leaves the state out. It says how far this device has read the group, and
-/// the server has nothing that is as new.
-#[test]
-fn a_backup_of_a_forged_state_gives_nobody_a_key() {
-    for group in [ADMIN_GRP, MEMBER_GRP] {
-        let mut install = Install::with_the_forgery_stored("group-authority-page-backup", group);
-        let mut blobs = MemoryBlobStore::new();
-        let backup = export_local_backup(
-            &mut install.db,
-            &mut blobs,
-            &PureRustBulkCrypto,
-            &mut TestRng(13),
-            &ExportLocalBackupOptions {
-                password: None,
-                kdf_iterations: None,
-                include_blobs: false,
-                created_at: NOW_ISO,
-                source: BackupSourceMetadata {
-                    database_id: None,
-                    signing_fingerprint: None,
-                    user_agent: None,
-                },
-            },
-        )
-        .unwrap();
-        install.db = open_chacha_db(&install.dir, "restored.db", 0x23);
-        let _ = restore_local_backup(
-            &mut install.db,
-            &mut blobs,
-            &PureRustBulkCrypto,
-            &mut TestRng(14),
-            &FixedClock(1_775_100_000_000),
-            &backup.bytes,
-            &RestoreLocalBackupOptions {
-                password: None,
-                trust_domain: None,
-                now_iso: NOW_ISO,
-            },
-        )
-        .unwrap();
-        install.restart();
-        assert_eq!(install.checkpoint(group), Some(2));
-        let read = install.load_for_the_sync(group);
-        assert!(
-            matches!(&read, Err(err) if is_rollback_refusal(err)),
-            "{read:?}"
-        );
-        install.assert_nobody_gets_a_key_by_the_forgery();
     }
 }
 
