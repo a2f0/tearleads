@@ -72,8 +72,8 @@ use crate::{
     },
     commands_sync_creds::cmd_sync_install_credentials,
     commands_thumbnails::{
-        cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail, cmd_list_blobs_needing_thumbnails,
-        cmd_record_blob_thumbnail,
+        cmd_clear_blob_thumbnails, cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail,
+        cmd_list_blobs_needing_thumbnails, cmd_record_blob_thumbnail,
     },
     remote_secrets::cmd_take_remote_workflow_result,
     sync_download_history::{cmd_clear_download_history, cmd_list_download_history},
@@ -169,6 +169,7 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "getBlobThumbnail" => cmd_get_blob_thumbnail(host, params),
         "recordBlobThumbnail" => cmd_record_blob_thumbnail(host, params),
         "deleteBlobThumbnail" => cmd_delete_blob_thumbnail(host, params),
+        "clearBlobThumbnails" => cmd_clear_blob_thumbnails(host),
         "listBlobsNeedingThumbnails" => cmd_list_blobs_needing_thumbnails(host, params),
         "listBlobInfo" => cmd_list_blob_info(host, params),
         "listSliceRevisions" => Ok(cmd_list_slice_revisions(state)),

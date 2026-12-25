@@ -285,7 +285,6 @@ These files stay on the device until log-out:
   up or dropped by Rebuild Sync State.
 - Files of a folder's documents, when the user deletes the folder. The rows of the
   synced documents stay, and still name the files.
-- Thumbnails, also when the attachment file is deleted.
 - With the [command line](../../packages/core/crates/tearleads-cli/README.md), all
   queued files. It does not go through the queue.
 

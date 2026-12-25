@@ -30,7 +30,8 @@
     "add_search_type_text",
     "add_device_chain_progress",
     "add_document_create_target_container_ids",
-    "add_directory_user_key_epoch"
+    "add_directory_user_key_epoch",
+    "add_blob_thumbnail_retry_budget"
   ],
   "tables": [
     {
@@ -123,7 +124,7 @@
       "name": "blob_thumbnails",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/document_attachments.rs",
-      "description": "Which local blobs have thumbnails in the identity's thumbnail namespace.\n\nA row is written after a source's thumbnails are, so a crash between the two\nleaves a source without a row, which the thumbnail backfill draws again. A\nrow goes when orphan reclaim deletes its source's bytes. The thumbnails are\nthis device's cache, so backups neither carry nor replace this table.",
+      "description": "Which local blobs have thumbnails in the identity's thumbnail namespace.\n\nA row is written after a source's thumbnails are, so a crash between the two\nleaves a source without a row, which the thumbnail backfill draws again. A\nrow goes when orphan reclaim deletes its source's bytes, or when a backup\nrestore replaces local attachments. The thumbnails are this device's cache,\nso backups neither carry nor restore this table.",
       "columns": [
         {
           "name": "storage_key",
@@ -143,7 +144,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "`ready` when every size was written; `unrenderable` when the\nrenderer could not draw the source, so the backfill does not try again."
+          "description": "`ready` when every size was written; `retryable` when a\ntransient failure (such as OOM or a worker failure) can be tried again\nuntil the retry budget is exhausted; `unrenderable` when the renderer\nrefused the source or retries were exhausted."
         },
         {
           "name": "mime_type",
@@ -153,7 +154,37 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Encoding shared by the source's thumbnails; null when\n`unrenderable`."
+          "description": "Encoding shared by the source's thumbnails; null unless\n`ready`."
+        },
+        {
+          "name": "renderer_version",
+          "type": "integer",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Monotonic host renderer version that recorded this\noutcome; bumping it lets `unrenderable` and `retryable` rows try again."
+        },
+        {
+          "name": "attempt_count",
+          "type": "integer",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Number of failed retryable attempts recorded under the\ncurrent `renderer_version` (`0` for `ready` and permanent refusals)."
+        },
+        {
+          "name": "next_retry_at_ms",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "UTC epoch milliseconds after which a `retryable` row\nis eligible for another attempt; null unless `retryable`."
         }
       ],
       "primaryKeys": [],
@@ -162,7 +193,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"blob_thumbnails\" (\n  \"storage_key\" TEXT NOT NULL PRIMARY KEY,\n  \"status\" TEXT NOT NULL,\n  \"mime_type\" TEXT\n)"
+        "CREATE TABLE IF NOT EXISTS \"blob_thumbnails\" (\n  \"storage_key\" TEXT NOT NULL PRIMARY KEY,\n  \"status\" TEXT NOT NULL,\n  \"mime_type\" TEXT,\n  \"renderer_version\" INTEGER NOT NULL DEFAULT 0,\n  \"attempt_count\" INTEGER NOT NULL DEFAULT 0,\n  \"next_retry_at_ms\" INTEGER\n)"
       ]
     },
     {

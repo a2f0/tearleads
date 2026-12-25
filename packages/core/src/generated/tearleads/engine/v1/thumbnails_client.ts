@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { DeleteBlobThumbnailResponse, GetBlobThumbnailResponse, ListBlobsNeedingThumbnailsResponse, RecordBlobThumbnailResponse } from "./thumbnails_pb";
-import { DeleteBlobThumbnailRequestSchema, DeleteBlobThumbnailResponseSchema, GetBlobThumbnailRequestSchema, GetBlobThumbnailResponseSchema, ListBlobsNeedingThumbnailsRequestSchema, ListBlobsNeedingThumbnailsResponseSchema, RecordBlobThumbnailRequestSchema, RecordBlobThumbnailResponseSchema } from "./thumbnails_pb";
+import type { ClearBlobThumbnailsResponse, DeleteBlobThumbnailResponse, GetBlobThumbnailResponse, ListBlobsNeedingThumbnailsResponse, RecordBlobThumbnailResponse } from "./thumbnails_pb";
+import { ClearBlobThumbnailsRequestSchema, ClearBlobThumbnailsResponseSchema, DeleteBlobThumbnailRequestSchema, DeleteBlobThumbnailResponseSchema, GetBlobThumbnailRequestSchema, GetBlobThumbnailResponseSchema, ListBlobsNeedingThumbnailsRequestSchema, ListBlobsNeedingThumbnailsResponseSchema, RecordBlobThumbnailRequestSchema, RecordBlobThumbnailResponseSchema } from "./thumbnails_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -17,6 +17,7 @@ export interface EngineThumbnailServiceClient {
   readonly getBlobThumbnail: (request?: MessageInitShape<typeof GetBlobThumbnailRequestSchema>) => GetBlobThumbnailResponse;
   readonly recordBlobThumbnail: (request?: MessageInitShape<typeof RecordBlobThumbnailRequestSchema>) => RecordBlobThumbnailResponse;
   readonly deleteBlobThumbnail: (request?: MessageInitShape<typeof DeleteBlobThumbnailRequestSchema>) => DeleteBlobThumbnailResponse;
+  readonly clearBlobThumbnails: (request?: MessageInitShape<typeof ClearBlobThumbnailsRequestSchema>) => ClearBlobThumbnailsResponse;
   readonly listBlobsNeedingThumbnails: (request?: MessageInitShape<typeof ListBlobsNeedingThumbnailsRequestSchema>) => ListBlobsNeedingThumbnailsResponse;
 }
 
@@ -35,6 +36,9 @@ export function createEngineThumbnailServiceClient(transport: CoreWasmTransport)
       assertWellFormedString("storage key", request?.storageKey);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineThumbnailService/DeleteBlobThumbnail", DeleteBlobThumbnailRequestSchema, DeleteBlobThumbnailResponseSchema, request);
     },
+    clearBlobThumbnails(request) {
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineThumbnailService/ClearBlobThumbnails", ClearBlobThumbnailsRequestSchema, ClearBlobThumbnailsResponseSchema, request);
+    },
     listBlobsNeedingThumbnails(request) {
       assertWellFormedString("after", request?.after);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineThumbnailService/ListBlobsNeedingThumbnails", ListBlobsNeedingThumbnailsRequestSchema, ListBlobsNeedingThumbnailsResponseSchema, request);
@@ -51,6 +55,7 @@ export interface AsyncEngineThumbnailServiceClient {
   readonly getBlobThumbnail: (request?: MessageInitShape<typeof GetBlobThumbnailRequestSchema>) => Promise<GetBlobThumbnailResponse>;
   readonly recordBlobThumbnail: (request?: MessageInitShape<typeof RecordBlobThumbnailRequestSchema>) => Promise<RecordBlobThumbnailResponse>;
   readonly deleteBlobThumbnail: (request?: MessageInitShape<typeof DeleteBlobThumbnailRequestSchema>) => Promise<DeleteBlobThumbnailResponse>;
+  readonly clearBlobThumbnails: (request?: MessageInitShape<typeof ClearBlobThumbnailsRequestSchema>) => Promise<ClearBlobThumbnailsResponse>;
   readonly listBlobsNeedingThumbnails: (request?: MessageInitShape<typeof ListBlobsNeedingThumbnailsRequestSchema>) => Promise<ListBlobsNeedingThumbnailsResponse>;
 }
 
@@ -68,6 +73,9 @@ export function createAsyncEngineThumbnailServiceClient(transport: CoreAsyncTran
     async deleteBlobThumbnail(request) {
       assertWellFormedString("storage key", request?.storageKey);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineThumbnailService/DeleteBlobThumbnail", DeleteBlobThumbnailRequestSchema, DeleteBlobThumbnailResponseSchema, request);
+    },
+    clearBlobThumbnails(request) {
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineThumbnailService/ClearBlobThumbnails", ClearBlobThumbnailsRequestSchema, ClearBlobThumbnailsResponseSchema, request);
     },
     async listBlobsNeedingThumbnails(request) {
       assertWellFormedString("after", request?.after);

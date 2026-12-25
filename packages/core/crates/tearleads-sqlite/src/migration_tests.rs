@@ -2,7 +2,7 @@
 
 use tearleads_client::persistence::migrations::LocalSchemaState;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::schema::migrate_local_schema;
+use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, migrate_local_schema};
 
 use crate::NativeSqliteConnection;
 
@@ -333,7 +333,7 @@ fn assert_migrated_watermarks_windows_and_projections(conn: &mut NativeSqliteCon
 }
 
 #[test]
-fn legacy_database_migrates_through_every_step_v2_to_v29() {
+fn legacy_database_migrates_through_every_step_to_latest() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     seed_legacy_directory_documents_and_watermarks(&mut conn);
     seed_legacy_revalidations_intents_containers_and_calendar(&mut conn);
@@ -382,11 +382,13 @@ fn legacy_database_migrates_through_every_step_v2_to_v29() {
         .unwrap();
     assert_eq!(
         ledger_count.rows[0].columns.get("n"),
-        Some(&SqlValue::Integer(29))
+        Some(&SqlValue::Integer(i64::from(LOCAL_SCHEMA_LATEST_VERSION)))
     );
     assert_eq!(
         migrate_local_schema(&mut conn, 1_765_000_001_000).unwrap(),
-        LocalSchemaState::Current { version: 29 }
+        LocalSchemaState::Current {
+            version: LOCAL_SCHEMA_LATEST_VERSION
+        }
     );
 }
 
@@ -490,6 +492,8 @@ fn step_28_adds_create_target_container_ids_and_round_trips_targets() {
     ensure_all_client_tables(&mut fresh, 3000).unwrap();
     assert_eq!(
         migrate_local_schema(&mut fresh, 4000).unwrap(),
-        LocalSchemaState::Current { version: 29 }
+        LocalSchemaState::Current {
+            version: LOCAL_SCHEMA_LATEST_VERSION
+        }
     );
 }

@@ -139,37 +139,40 @@ a file moved to another key, or a chunk moved within a file, fails to decrypt.
 The key is derived from the local keyring for the purpose
 `blob-store:<fingerprint>`, one per namespace.
 
-### The thumbnail namespace
+### Thumbnail storage
 
 While the device's **Generate thumbnails** setting is on (the default), the
-SDK draws two thumbnails of each image or PDF attachment (an image's pixels or
-a PDF's first page) and keeps them in a sibling namespace,
-`/tearleads/<fingerprint>.thumbnails/`. Thumbnails are never synced: every
-device draws its own from the bytes it holds.
+app draws two thumbnails of each image or PDF attachment (an image's pixels or
+a PDF's first page). In the Rust engine, thumbnails are encrypted and stored
+under derived keys in the identity's main blob store alongside attachments
+(legacy browser installs used a sibling `/tearleads/<fingerprint>.thumbnails/`
+namespace, still cleaned on identity purge). Thumbnails are never synced:
+every device draws its own from the bytes it holds.
 
-| Storage key | File | What it is |
-| --- | --- | --- |
-| `<source key>@small` | `<source key>%40small.blob` | Fits a 192-pixel square, for lists and avatars |
-| `<source key>@large` | `<source key>%40large.blob` | Fits a 640-pixel square, for tiles and previews |
+| Storage key | What it is |
+| --- | --- |
+| `<source key>@small` | Fits a 192-pixel square, for lists and avatars |
+| `<source key>@large` | Fits a 640-pixel square, for tiles and previews |
 
-The source key is the attachment's storage key in the blob namespace. The files
-use the same encrypted format under the namespace's own key
-(`blob-store:<fingerprint>.thumbnails`). Native shells hash the namespace like
-any other, so thumbnails get their own `<sha256(namespace)>` directory.
+The source key is the attachment's storage key in the identity's blob store.
+Because derived thumbnail keys are written beside attachment blobs in the same
+encrypted store, `list_blobs_needing_thumbnails` selects only from attachment
+tables so thumbnail blobs are never queued as thumbnail sources.
 
 The device-local `blob_thumbnails` table records, per source key, whether its
-thumbnails are `ready` (with their encoding) or the source is `unrenderable`
-(too large, of a type that gets none, or the host could not draw it), so
-neither is drawn again. Backups skip the table and the namespace. The SDK
-queues thumbnails when it commits an upload or a download and draws them in
-the background. A backfill pass draws
-every held source without a row when a database opens or the setting is turned
-on. Turning the setting off stops drawing and keeps what was drawn. Reclaiming
-an orphaned source deletes its thumbnails and row under the same per-blob lock
+thumbnails are `ready` (with their encoding), `retryable` (a transient failure
+with `attempt_count` and cooldown `next_retry_at_ms`, promoted to
+`unrenderable` after three attempts), or `unrenderable` (refused by the
+renderer or retries exhausted under `renderer_version`). `ready` entries stay
+cached until cleared, and `unrenderable` entries wait until `renderer_version`
+bumps or the cache is cleared. Backups skip the table and thumbnails; committing
+a backup restore clears `blob_thumbnails` and removes prior thumbnail files so
+restored attachments are redrawn fresh. Reclaiming an orphaned source or
+purging a document's unreferenced blobs removes its thumbnail files and row
 ([`blob_thumbnails.rs`](../packages/core/crates/tearleads-client/src/repos/blob_thumbnails.rs)).
-Nothing else refers to them, so deleting the namespace and the table's rows
-clears the cache without losing data, and the next backfill draws it again.
-Hosts without a renderer, such as the CLI, draw none.
+Nothing else refers to them, so clearing the cache loses no data and the next
+backfill draws them again. Hosts without a renderer, such as the CLI, draw
+none.
 
 ### Co-located Rust engine worker dual-pack blobs
 
