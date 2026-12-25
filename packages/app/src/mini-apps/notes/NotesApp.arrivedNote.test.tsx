@@ -7,18 +7,20 @@ import {
   useTestApiAppHandlers,
 } from "../../../test/helpers/msw/server";
 import {
+  listLifecyclePendingWritesCount,
   renderLifecyclePane,
   waitForLifecycleQuiet,
 } from "../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
+  createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+  waitForPaneRuntimeToSettle,
 } from "../../../test/helpers/paneTestUtils";
 import {
-  createAccount,
   type Install,
-  installConfig,
   pairInstall,
+  signedIn,
   TIMEOUT,
 } from "../../../test/helpers/removedInstallKit";
 import {
@@ -36,10 +38,22 @@ afterEach(() => window.history.replaceState(null, "", "/"));
 
 async function goOnline(install: Install, online: boolean): Promise<void> {
   await interact(() => install.sdk().network.setOnline(online));
-  await waitForLifecycleQuiet();
+  if (online) {
+    await waitFor(
+      async () =>
+        expect(
+          await listLifecyclePendingWritesCount(
+            install.sdk(),
+            install.engineClient(),
+          ),
+        ).toBe(0),
+      TIMEOUT,
+    );
+  }
+  await waitForPaneRuntimeToSettle();
 }
 
-/** Writes the note as the install does whose address the other one has. */
+/** Writes the note on a signed-in install and pushes it to the server. */
 async function writeAtHome(install: Install, localId: string, text: string) {
   const { documentContainerId, organizationId } = install.sdk().session;
   if (!documentContainerId || !organizationId) throw new Error("No account.");
@@ -56,15 +70,58 @@ async function writeAtHome(install: Install, localId: string, text: string) {
   await engineOf(install).dispatch({ method: "syncNow" });
 }
 
+/** Writes the note directly into a local-only install's engine. */
+async function writeLocalNote(install: Install, localId: string, text: string) {
+  const { documentContainerId } = install.sdk().session;
+  if (!documentContainerId) throw new Error("No root container.");
+  await engineOf(install).dispatch({
+    method: "saveDocument",
+    params: {
+      containerId: documentContainerId,
+      documentKind: "note",
+      localId,
+      text,
+    },
+  });
+}
+
+/** Writes a note into a local-only install and waits for it to appear in the UI list. */
+async function deliverLocalNote(
+  install: Install,
+  localId: string,
+  text: string,
+) {
+  await writeLocalNote(install, localId, text);
+  await within(install.pane).findByRole("button", { name: text }, TIMEOUT);
+}
+
+async function expectEditorValue(pane: HTMLElement, value: string) {
+  await waitFor(
+    async () => expect((await findNoteEditor(pane)).value).toBe(value),
+    TIMEOUT,
+  );
+}
+
 /** An address that the laptop made, opened on the phone before the note is there. */
 async function openAddressEarly() {
   useTestApiAppHandlers();
   const noteId = crypto.randomUUID();
-  const laptop = renderLifecyclePane(installConfig("laptop", false));
-  await createAccount(laptop);
-  const phone = renderLifecyclePane(installConfig("phone", false), {
-    address: `/app/notes/note/${noteId}`,
-  });
+  const laptop = renderLifecyclePane(
+    createTestHostConfig({
+      autoProvisionIdentity: true,
+      reopenableEngineVaults: false,
+    }),
+  );
+  await waitFor(() => expect(signedIn(laptop)).toBe(true), TIMEOUT);
+  await waitForPaneRuntimeToSettle();
+  const phone = renderLifecyclePane(
+    createTestHostConfig({
+      autoProvisionIdentity: true,
+      promptAccountName: true,
+      reopenableEngineVaults: false,
+    }),
+    { address: `/app/notes/note/${noteId}` },
+  );
   await pairInstall(phone, laptop);
   const editor = await findNoteEditor(phone.pane);
   await waitFor(() => expect(editor.disabled).toBe(false), TIMEOUT);
@@ -106,19 +163,26 @@ async function goTo(address: string): Promise<void> {
     window.history.pushState(null, "", address);
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
-  await waitForLifecycleQuiet();
+  await waitForPaneRuntimeToSettle();
 }
 
 async function openBlankAddress() {
-  useTestApiAppHandlers();
   const noteId = crypto.randomUUID();
   const address = `/app/notes/note/${noteId}`;
-  const phone = renderLifecyclePane(installConfig("phone", false), {
-    address,
+  const phone = renderLifecyclePane(createTestHostConfig(), { address });
+  const generateButton = await within(phone.pane).findByRole(
+    "button",
+    { name: "Generate Key Pair" },
+    TIMEOUT,
+  );
+  await interact(() => {
+    fireEvent.click(generateButton);
   });
-  await createAccount(phone);
   const editor = await findNoteEditor(phone.pane);
-  await waitFor(() => expect(editor.disabled).toBe(false), TIMEOUT);
+  await waitFor(() => {
+    expect(editor.disabled).toBe(false);
+    expect(phone.sdk().session.documentContainerId).toBeTruthy();
+  }, TIMEOUT);
   return { address, noteId, phone };
 }
 
@@ -126,19 +190,16 @@ test(
   "a note that another tab stores is edited on the page that was blank",
   async () => {
     const { noteId, phone } = await openBlankAddress();
-    await writeAtHome(phone, noteId, "From the other tab.");
+    await writeLocalNote(phone, noteId, "From the other tab.");
+    await expectEditorValue(phone.pane, "From the other tab.");
+    await typeNote(phone.pane, "From the other tab. And here.");
     await waitFor(
       async () =>
-        expect((await findNoteEditor(phone.pane)).value).toBe(
-          "From the other tab.",
-        ),
+        expect(await storedNoteTexts(phone)).toEqual([
+          "From the other tab. And here.",
+        ]),
       TIMEOUT,
     );
-    await typeNote(phone.pane, "From the other tab. And here.");
-    await waitForLifecycleQuiet();
-    expect(await storedNoteTexts(phone)).toEqual([
-      "From the other tab. And here.",
-    ]);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );
@@ -154,15 +215,11 @@ test(
       if (creates) await stored.promise;
     });
     await typeNote(phone.pane, "Typed here.");
-    // The way sync stores a note of another device.
+    // Wait until the UI's note directory has actually observed the arrived note
+    // so `useArrivedNote` has had its chance to switch routes if the guard broke.
     const arrivedId = await deriveStableDocumentId(noteId);
-    await writeAtHome(phone, arrivedId, "From the laptop.");
-    await waitFor(
-      async () =>
-        expect(await storedNoteTexts(phone)).toEqual(["From the laptop."]),
-      TIMEOUT,
-    );
-    await waitForLifecycleQuiet();
+    await deliverLocalNote(phone, arrivedId, "From the laptop.");
+    await waitForPaneRuntimeToSettle();
     expect(window.location.pathname).toBe(address);
     expect((await findNoteEditor(phone.pane)).value).toBe("Typed here.");
     stored.resolve();
@@ -180,31 +237,25 @@ test.each(["slow", "refused"] as const)(
     const { phone } = await openBlankAddress();
     const noteId = crypto.randomUUID();
     const arrivedId = await deriveStableDocumentId(noteId);
-    // The server would take this for a new note, and give it another ID.
-    await goOnline(phone, false);
-    await writeAtHome(phone, arrivedId, "From the laptop.");
-    await waitForLifecycleQuiet();
+    await deliverLocalNote(phone, arrivedId, "From the laptop.");
 
+    const opened = Promise.withResolvers<void>();
     const answered = Promise.withResolvers<void>();
     beforeOpening(phone, noteId, async () => {
+      opened.resolve();
       if (fate === "refused") throw new Error("disk failure");
       await answered.promise;
     });
     const address = `/app/notes/note/${noteId}`;
     await goTo(address);
+    await opened.promise;
     expect(hasNoteEditor(phone.pane)).toBe(false);
     // Nobody knows yet whether a note is stored under this address.
     expect(window.location.pathname).toBe(address);
     if (fate === "refused") return;
 
     answered.resolve();
-    await waitFor(
-      async () =>
-        expect((await findNoteEditor(phone.pane)).value).toBe(
-          "From the laptop.",
-        ),
-      TIMEOUT,
-    );
+    await expectEditorValue(phone.pane, "From the laptop.");
     expect(window.location.pathname).toEndWith(`/note/${arrivedId}`);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
@@ -214,28 +265,18 @@ test(
   "a note that arrived while another one was open is there after Back",
   async () => {
     const { address, noteId, phone } = await openBlankAddress();
-    // The server would take the notes for new ones, and give them other IDs.
-    await goOnline(phone, false);
-    await writeAtHome(phone, crypto.randomUUID(), "Another note.");
     const name = "Another note.";
+    await deliverLocalNote(phone, crypto.randomUUID(), name);
     const row = await within(phone.pane).findByRole("button", { name });
     await interact(() => {
       fireEvent.click(row);
     });
-    await waitForLifecycleQuiet();
-    expect((await findNoteEditor(phone.pane)).value).toBe(name);
+    await expectEditorValue(phone.pane, name);
 
     const arrivedId = await deriveStableDocumentId(noteId);
-    await writeAtHome(phone, arrivedId, "From the laptop.");
-    await waitForLifecycleQuiet();
+    await deliverLocalNote(phone, arrivedId, "From the laptop.");
     await goTo(address);
-    await waitFor(
-      async () =>
-        expect((await findNoteEditor(phone.pane)).value).toBe(
-          "From the laptop.",
-        ),
-      TIMEOUT,
-    );
+    await expectEditorValue(phone.pane, "From the laptop.");
     expect(window.location.pathname).toEndWith(`/note/${arrivedId}`);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
@@ -254,13 +295,19 @@ test.each(["stored", "refused"] as const)(
       window.history.pushState(null, "", "/app/notes/note/another-note");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    await waitForLifecycleQuiet();
-    expect((await findNoteEditor(phone.pane)).value).toBe("");
-    expect(await storedNoteTexts(phone)).toEqual(
-      fate === "stored" ? ["Typed here."] : [],
-    );
+    await expectEditorValue(phone.pane, "");
+    if (fate === "stored") {
+      await waitFor(
+        async () =>
+          expect(await storedNoteTexts(phone)).toEqual(["Typed here."]),
+        TIMEOUT,
+      );
+    } else {
+      await waitForPaneRuntimeToSettle();
+      expect(await storedNoteTexts(phone)).toEqual([]);
+    }
     await goTo(address);
-    expect((await findNoteEditor(phone.pane)).value).toBe("Typed here.");
+    await expectEditorValue(phone.pane, "Typed here.");
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );
@@ -280,15 +327,22 @@ test(
     const folder = `/app/notes/containers/${documentContainerId}`;
     await goTo(`${folder}/documents/${noteId}/remote/${documentId}`);
     await typeNote(phone.pane, "Typed here.");
+    await waitFor(() => expect(createdAs).toEqual([documentId]), TIMEOUT);
     await goTo(address);
     const name = "Untitled note";
-    const rows = within(phone.pane).getAllByRole("button", { name });
-    expect(rows).toHaveLength(2);
+    const rows = await waitFor(() => {
+      const found = within(phone.pane).getAllByRole("button", { name });
+      expect(found).toHaveLength(2);
+      return found;
+    }, TIMEOUT);
     await interact(() => {
       fireEvent.click(rows[1] as HTMLElement);
     });
-    await waitForLifecycleQuiet();
-    expect((await findNoteEditor(phone.pane)).value).toBe("Typed here.");
+    await waitFor(
+      async () =>
+        expect((await findNoteEditor(phone.pane)).value).toBe("Typed here."),
+      TIMEOUT,
+    );
     await typeNote(phone.pane, "Typed here again.");
     await waitFor(
       () => expect(createdAs).toEqual([documentId, documentId]),
@@ -309,7 +363,7 @@ test(
         }),
       );
     });
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     await typeNote(phone.pane, "New here.");
     await writeAtHome(laptop, noteId, "From the laptop.");
     await waitFor(async () => {
@@ -328,6 +382,10 @@ test.each(["laptop", "phone"] as const)(
     await goOnline(laptop, false);
     await writeAtHome(laptop, noteId, "From the laptop.");
     await typeNote(phone.pane, "Typed here.");
+    await waitFor(
+      async () => expect(await storedNoteTexts(phone)).toEqual(["Typed here."]),
+      TIMEOUT,
+    );
     const order = first === "laptop" ? [laptop, phone] : [phone, laptop];
     for (const install of order) await goOnline(install, true);
 
