@@ -11,11 +11,26 @@ import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
+import * as historyReads from "../../access/read/principalHistoryProgress";
 import { memoizedTransactionPrincipalPolicies } from "../../access/read/principalStateStore";
 import { forgetPrincipalTransactionMemo } from "../../access/write/principalStateStore";
 import { resolveContainerReaderKeyingPath } from "../containers/writerProjection";
 import * as directories from "./projectionDirectoryBindings";
 import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";
+
+/** How many stored history entries `work` reads to verify them. */
+async function verifiedEntries<T>(work: () => Promise<T>) {
+  const reads = spyOn(historyReads, "readPrincipalHistoryEntryBatch");
+  try {
+    const result = await work();
+    return {
+      result,
+      entries: reads.mock.calls.reduce((sum, [, keys]) => sum + keys.length, 0),
+    };
+  } finally {
+    reads.mockRestore();
+  }
+}
 
 test("projection evidence rejects foreign manifests and missing group bindings", async () => {
   const owner = createTestUser();
@@ -105,20 +120,24 @@ test("projection evidence reuses matching policies only within the same transact
   );
 
   const reusedCounter = { statements: 0 };
-  const reused = await db.transaction(async (tx) => {
-    await resolveContainerReaderKeyingPath({
-      containerId: root.kekState.containerId,
-      executor: tx,
-      userId: owner.userId,
-    });
-    return withDatabaseStatementCounter(reusedCounter, () =>
-      loadProjectionPolicyEvidence({
+  const { result: reused, entries: reusedEntries } = await db.transaction(
+    async (tx) => {
+      await resolveContainerReaderKeyingPath({
+        containerId: root.kekState.containerId,
         executor: tx,
-        scope,
-        bundles: [rootBundle],
-      }),
-    );
-  });
+        userId: owner.userId,
+      });
+      return verifiedEntries(() =>
+        withDatabaseStatementCounter(reusedCounter, () =>
+          loadProjectionPolicyEvidence({
+            executor: tx,
+            scope,
+            bundles: [rootBundle],
+          }),
+        ),
+      );
+    },
+  );
   expect(reusedCounter.statements).toBeLessThan(uncachedCounter.statements);
   expect(reused).toEqual(uncached);
 
@@ -133,19 +152,14 @@ test("projection evidence reuses matching policies only within the same transact
     expect(memoizedTransactionPrincipalPolicies(tx).length).toBeGreaterThan(0);
     forgetPrincipalTransactionMemo(tx);
     expect(memoizedTransactionPrincipalPolicies(tx)).toEqual([]);
-    const afterForgetCounter = { statements: 0 };
-    const afterForget = await withDatabaseStatementCounter(
-      afterForgetCounter,
-      () =>
-        loadProjectionPolicyEvidence({
-          executor: tx,
-          scope,
-          bundles: [rootBundle],
-        }),
+    const { result: afterForget, entries } = await verifiedEntries(() =>
+      loadProjectionPolicyEvidence({
+        executor: tx,
+        scope,
+        bundles: [rootBundle],
+      }),
     );
-    expect(afterForgetCounter.statements).toBeGreaterThan(
-      reusedCounter.statements,
-    );
+    expect(entries).toBeGreaterThan(reusedEntries);
     expect(afterForget).toEqual(uncached);
   });
 
