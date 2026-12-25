@@ -8,7 +8,7 @@ import type { EngineClient, EngineClientCommand } from "../engine";
 const WORKFLOW_METHODS: ReadonlySet<string> = new Set([
   "emptyTrash",
   "remoteAuthWorkflow",
-  "syncQueryContainerProjections",
+  "remoteContainerMutation",
 ]);
 
 /** The workflows in flight, by request ID. */
@@ -32,7 +32,7 @@ function fakeStatus(
 
 /**
  * A fake engine for tests of how workflows are dispatched. An auth workflow, a
- * container query or emptying the Trash starts a request, unless `refuses`
+ * container operation or emptying the Trash starts a request, unless `refuses`
  * gives an error for it, and stays in flight until the test ends it. Any other
  * command is answered with the status alone. `describe` supplies the parts of
  * every status that a test is about.
@@ -70,7 +70,8 @@ export function fakeWorkflowEngine(options: {
         return Promise.resolve({ kind: "remoteWorkflowResult", result });
       }
       const operation =
-        command.method === "remoteAuthWorkflow"
+        command.method === "remoteAuthWorkflow" ||
+        command.method === "remoteContainerMutation"
           ? command.input.operation
           : command.method;
       dispatched.push(operation);

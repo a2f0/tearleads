@@ -34,6 +34,28 @@ export interface EngineDeleteDocumentResult {
 /** What a local copy still has to be when `deleteDocument` deletes it: without a copy on the server, or shown in no folder. */
 export type EngineLocalCopyCondition = "never-sent" | "without-folder";
 
+/** A file by the slot that names it and by its content. */
+export interface EngineDocumentFileRef {
+  readonly slotId: string;
+  readonly contentSha256: string;
+}
+
+/**
+ * Whether this device has a file. `lost`: the slot has a file on record, and that
+ * is gone. `not-yet-here`: the sync still has to download it. `unreadable`: it
+ * could not be opened, which says nothing about whether it is lost.
+ */
+export type EngineCheckedDocumentFile =
+  | {
+      readonly slotId: string;
+      readonly state: "held";
+      readonly storageKey: string;
+    }
+  | {
+      readonly slotId: string;
+      readonly state: "lost" | "not-yet-here" | "unreadable";
+    };
+
 export interface EngineDocumentHistoryItem {
   readonly id: string;
   readonly status: string;
@@ -255,6 +277,11 @@ export interface EngineDomainMethods
       readonly purgeBlobs?: boolean;
     },
   ): EngineDeleteDocumentResult;
+  /** Which of a document's files this device has. Reads none of them. */
+  checkDocumentFiles(
+    localId: string,
+    files: ReadonlyArray<EngineDocumentFileRef>,
+  ): ReadonlyArray<EngineCheckedDocumentFile>;
   listDocumentContainerLinks(localId: string): ReadonlyArray<string>;
   listDocumentHistory(
     localId: string,

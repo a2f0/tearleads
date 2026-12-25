@@ -40,16 +40,19 @@ higher-level helpers.
 
 `tearleads.containerContents.documentQueries().listPendingWrites()` returns an
 identity-wide, locally derived view of durable writes that have not converged.
-Rows are grouped by logical container, document, or unknown document namespace
-and include safe navigation metadata plus aggregate operation counts, attachment
-bytes, move targets, status, and persisted intent errors. A document whose
-read-only revalidation was refused surfaces as a diagnostic `revalidation`
-item even with zero queued writes, so a document that can never refresh is
-visible; such items carry no local data and never offer the destructive
-discard. Serialized Loro updates, local blob storage keys, and upload
-cryptographic material stay private. This view answers what remains pending;
-sync snapshots show scheduler work and `blobStorageKey` navigation into Blob
-Browser.
+Pass `{ withLeavers: true }` only when the caller displays what has to leave a
+folder before its move goes out (the write queue); leaving it unset defaults to
+`false` (`leaver: null`) so always-mounted status indicators and contact guards
+avoid that extra scan. Rows are grouped by logical container, document, or
+unknown document namespace and include safe navigation metadata plus aggregate
+operation counts, attachment bytes, move targets, status, and persisted intent
+errors. A document whose read-only revalidation was refused surfaces as a
+diagnostic `revalidation` item even with zero queued writes, so a document that
+can never refresh is visible; such items carry no local data and never offer the
+destructive discard. Serialized Loro updates, local blob storage keys, and
+upload cryptographic material stay private. This view answers what remains
+pending; sync snapshots show scheduler work and `blobStorageKey` navigation into
+Blob Browser.
 
 Two per-row recovery actions pair with that view.
 `documentQueries().retryPendingWriteItem(...)` resets the item's parked retry

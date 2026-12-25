@@ -88,11 +88,10 @@ export function hasDirectUserGrant(
 export type PeerRootShareSeedOutcome = "settled" | "unsettled" | "busy";
 
 export interface PeerRootShareSeedActions {
-  readonly loadContainerInfo: (containerId: string) => Promise<{
-    readonly remoteInfo: {
-      readonly grants: ReadonlyArray<RootContainerGrant>;
-    } | null;
-  } | null>;
+  /** The folder's own grants, or `null` if they cannot be read yet. */
+  readonly readDirectGrants: (
+    containerId: string,
+  ) => Promise<ReadonlyArray<RootContainerGrant> | null>;
   readonly shareWithUser: (
     containerId: string,
     targetUserId: string,
@@ -108,9 +107,9 @@ function guardRootShareSeedActions(
     return actions;
   }
   return {
-    loadContainerInfo: (containerId) =>
+    readDirectGrants: (containerId) =>
       isCurrent()
-        ? actions.loadContainerInfo(containerId)
+        ? actions.readDirectGrants(containerId)
         : Promise.resolve(null),
     shareWithUser: (containerId, targetUserId, accessLevel) =>
       isCurrent()
@@ -124,12 +123,11 @@ async function seedPeerRootReadGrant(
   rootContainerId: string,
   peerUserId: string,
 ): Promise<boolean> {
-  const info = await actions.loadContainerInfo(rootContainerId);
-  const remoteInfo = info?.remoteInfo ?? null;
-  if (!remoteInfo) {
+  const grants = await actions.readDirectGrants(rootContainerId);
+  if (!grants) {
     return false;
   }
-  if (hasDirectUserGrant(remoteInfo.grants, peerUserId)) {
+  if (hasDirectUserGrant(grants, peerUserId)) {
     return true;
   }
   return actions.shareWithUser(rootContainerId, peerUserId, "read");

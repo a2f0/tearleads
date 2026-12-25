@@ -45,7 +45,9 @@ Local reads are network-free.
 ([`engineDocumentQueries.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts),
 [`engineContainerItemWindow.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineContainerItemWindow.ts))
 reads purely from SQLite, and the projection it reads is authoritative for first
-paint.
+paint. The engine sorts and counts what a folder shows and returns one page of
+it (`ListItemWindow`), with the sync state of exactly those rows. So a folder of
+any size is listed to its end.
 
 Ordinary container topology/metadata writes resolve after local persistence and
 durable queueing; document-store edits follow the same rule. Operations that

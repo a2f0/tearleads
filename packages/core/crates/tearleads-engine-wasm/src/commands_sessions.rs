@@ -6,6 +6,7 @@ use tearleads_core::canonical::StringMap;
 
 #[cfg(test)]
 use serde_json::Value;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections, list_pending_attachments,
 };
@@ -51,7 +52,7 @@ pub(crate) struct OpenDocumentSessionCoreInput<'a> {
 
 pub(crate) struct OpenDocumentSessionCoreOutput {
     pub(crate) snapshot: DocumentSessionSnapshot,
-    pub(crate) storage_keys: StringMap<String>,
+    pub(crate) files: StringMap<RecordedFile>,
     pub(crate) created: bool,
 }
 
@@ -64,7 +65,7 @@ pub(crate) enum SessionActionKind {
 
 pub(crate) struct ApplySessionCoreOutput {
     pub(crate) snapshot: DocumentSessionSnapshot,
-    pub(crate) storage_keys: StringMap<String>,
+    pub(crate) files: StringMap<RecordedFile>,
     pub(crate) persisted: bool,
     /// The edit was made for an older version of the document.
     pub(crate) overtaken: bool,
@@ -75,28 +76,50 @@ pub(crate) struct CloseSessionCoreOutput {
     pub(crate) discarded_unsaved_edits: bool,
 }
 
-fn load_attachment_storage_keys<H: EngineHostCallbacks>(
+/// The local file that a document's rows name for a slot.
+pub(crate) struct RecordedFile {
+    pub(crate) storage_key: String,
+    pub(crate) content_sha256: String,
+    pub(crate) waits_for_upload: bool,
+}
+
+/// The files on record by slot. One that waits for its upload is the newer one.
+pub(crate) fn recorded_files<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+) -> Result<StringMap<RecordedFile>, RepoError> {
+    let settled = list_attachment_blob_projections(storage, local_id)?;
+    let waiting = list_pending_attachments(storage, local_id)?;
+    let settled = settled
+        .into_iter()
+        .filter(|row| row.detached_at.is_none())
+        .map(|row| (row.slot_id, row.storage_key, row.content_sha256, false));
+    let waiting = waiting
+        .into_iter()
+        .map(|row| (row.slot_id, row.storage_key, row.content_sha256, true));
+    let mut recorded = StringMap::new();
+    for (slot_id, storage_key, content_sha256, waits_for_upload) in settled.chain(waiting) {
+        let _ = recorded.insert(
+            slot_id,
+            RecordedFile {
+                storage_key,
+                content_sha256,
+                waits_for_upload,
+            },
+        );
+    }
+    Ok(recorded)
+}
+
+fn load_session_files<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
     has_attachments: bool,
-) -> StringMap<String> {
-    let mut map = StringMap::new();
+) -> StringMap<RecordedFile> {
     if !has_attachments {
-        return map;
+        return StringMap::new();
     }
-    if let Ok(projections) = list_attachment_blob_projections(storage, local_id) {
-        for proj in projections {
-            if proj.detached_at.is_none() {
-                let _ = map.insert(proj.slot_id, proj.storage_key);
-            }
-        }
-    }
-    if let Ok(pending) = list_pending_attachments(storage, local_id) {
-        for row in pending {
-            let _ = map.insert(row.slot_id, row.storage_key);
-        }
-    }
-    map
+    recorded_files(storage, local_id).unwrap_or_default()
 }
 
 pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(
@@ -183,14 +206,14 @@ pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(
     {
         sync.plan_birth_release(host.now_ms());
     }
-    let storage_keys = load_attachment_storage_keys(
+    let files = load_session_files(
         &mut storage,
         input.local_id,
         !snapshot.attachments.is_empty(),
     );
     Ok(OpenDocumentSessionCoreOutput {
         snapshot,
-        storage_keys,
+        files,
         created: !existed_before,
     })
 }
@@ -284,11 +307,10 @@ pub(crate) fn apply_session_action_core<H: EngineHostCallbacks>(
             );
         }
     }
-    let storage_keys =
-        load_attachment_storage_keys(&mut storage, local_id, !snapshot.attachments.is_empty());
+    let files = load_session_files(&mut storage, local_id, !snapshot.attachments.is_empty());
     Ok(ApplySessionCoreOutput {
         snapshot,
-        storage_keys,
+        files,
         persisted,
         overtaken: false,
     })
@@ -367,14 +389,14 @@ pub(crate) fn apply_session_edit_core<H: EngineHostCallbacks>(
             attachment_touched,
         );
     }
-    let storage_keys = load_attachment_storage_keys(
+    let files = load_session_files(
         &mut storage,
         input.local_id,
         !snapshot.attachments.is_empty(),
     );
     Ok(ApplySessionCoreOutput {
         snapshot,
-        storage_keys,
+        files,
         persisted,
         overtaken,
     })

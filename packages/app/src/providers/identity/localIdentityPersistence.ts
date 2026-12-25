@@ -1,4 +1,8 @@
-import type { LocalKeyring, Tearleads } from "@tearleads/client-sdk";
+import type {
+  EngineIdentityKeys,
+  LocalKeyring,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import {
   type MutableRefObject,
   useCallback,
@@ -25,6 +29,7 @@ function localIdentityRegistryStorageKey(namespace: string): string {
 
 export function useLocalIdentityPersistence(input: {
   readonly createLocalKeyring: (() => LocalKeyring) | undefined;
+  readonly identityKeys: Pick<EngineIdentityKeys, "checkPackage">;
   readonly namespace: string | null;
 }): LocalIdentityRepository | null {
   const localIdentityStorage = useMemo(
@@ -48,12 +53,18 @@ export function useLocalIdentityPersistence(input: {
     }
 
     return new LocalIdentityRepository({
+      identityKeys: input.identityKeys,
       keyring: localIdentityKeyring,
       scope: localIdentityScope(input.namespace),
       storage: localIdentityStorage,
       storageKey: localIdentityRegistryStorageKey(input.namespace),
     });
-  }, [input.namespace, localIdentityKeyring, localIdentityStorage]);
+  }, [
+    input.identityKeys,
+    input.namespace,
+    localIdentityKeyring,
+    localIdentityStorage,
+  ]);
 }
 
 async function restorePersistedLocalIdentity(input: {

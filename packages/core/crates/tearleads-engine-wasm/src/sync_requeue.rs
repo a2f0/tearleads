@@ -235,7 +235,6 @@ impl WasmSyncRuntime {
                     }
                 }
             }
-            waiting => return Some(waiting),
         }
         None
     }

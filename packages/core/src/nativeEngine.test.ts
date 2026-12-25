@@ -82,22 +82,26 @@ describe("@tearleads/core/native unified Rust engine", () => {
         token: "tok-1",
         userId: "user-1",
       });
-      expect(() => engine.syncFetchPurgeProof("doc-server-1")).toThrow(
-        /org_sync_paused/,
-      );
+      expect(() =>
+        engine.remoteContainerMutation({
+          containerId: "root-1",
+          operation: "readFolderAccess",
+        }),
+      ).toThrow(/org_sync_paused/);
       expect(engine.setOrgSyncPause("org-1", false).paused).toBe(false);
-      const fetchStart = engine.syncFetchPurgeProof("doc-server-1");
+      const fetchStart = engine.remoteAuthWorkflow({
+        operation: "listSessions",
+      });
       expect(fetchStart.pendingHttpRequestId).not.toBeNull();
       const reqId = fetchStart.pendingHttpRequestId ?? 0;
       const delivered = engine.syncDeliverHttpResponse(reqId, {
-        body: new TextEncoder().encode(
-          JSON.stringify({ documentId: "doc-server-1", purged: true }),
-        ),
+        body: new TextEncoder().encode(JSON.stringify({ sessions: [] })),
         headers: [{ name: "content-type", value: "application/json" }],
         status: 200,
       });
       expect(delivered.lastWorkflowResult).toMatchObject({
-        kind: "purgeProofFetch",
+        data: { sessions: [] },
+        kind: "remoteAuthWorkflow",
         ok: true,
       });
       // Workflow result is one-shot (not re-sent on subsequent syncStatus ticks).

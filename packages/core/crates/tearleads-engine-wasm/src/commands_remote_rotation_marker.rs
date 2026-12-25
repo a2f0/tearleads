@@ -2,8 +2,8 @@
 //!
 //! A tape step undoes its SQLite writes when it sends a request, so that the
 //! next pass can replay cleanly. Certain handoff rows have to outlive that:
-//! - A key-rotation marker (`RemoveDevice` / `RotateDeviceKeyEpoch`), so an app
-//!   that closes before the answer arrives still rotates the user's groups.
+//! - A key-rotation marker (`RemoveDevice`), so an app that closes before the
+//!   answer arrives still rotates the user's groups.
 //! - An organization provisioning attempt (`ProvisionOrganization`), so an app
 //!   that closes while `POST /organizations` is in flight replays the same
 //!   signed request instead of creating a second organization.
@@ -221,8 +221,7 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
 ) -> Result<Option<YieldPrecommit>, SyncError> {
     match spec {
         RemoteTapeSpec::AuthWorkflow(auth) => match &**auth {
-            AuthWorkflowSpec::RemoveDevice { user_id, .. }
-            | AuthWorkflowSpec::RotateDeviceKeyEpoch { user_id, .. } => {
+            AuthWorkflowSpec::RemoveDevice { user_id, .. } => {
                 if !is_mutating_http_request(request) {
                     return Ok(None);
                 }
@@ -323,6 +322,13 @@ pub(crate) fn keep_yield_precommit<S: StoragePort + ?Sized>(
             )
         }
         YieldPrecommit::GroupChange(row) => {
+            // What an earlier run saved goes out again. It stays saved until this run ends,
+            // which knows then what became of it.
+            if replay.group_change.is_none()
+                && get_principal_mutation_journal(storage, &row.scope_id)?.as_ref() == Some(&**row)
+            {
+                return Ok(());
+            }
             run_in_commit_savepoint(storage, |tx| {
                 // An attempt that was refused may have been authored again.
                 if let Some(kept) = replay.group_change.as_deref() {

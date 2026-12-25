@@ -6,7 +6,8 @@ use tearleads_engine::editing::{
     DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT,
 };
 use tearleads_proto::engine::v1::{
-    DeleteDocumentRequest, DeleteDocumentResponse, DocumentHistoryItem,
+    CheckDocumentFilesRequest, CheckDocumentFilesResponse, CopyDocumentRequest,
+    CopyDocumentResponse, DeleteDocumentRequest, DeleteDocumentResponse, DocumentHistoryItem,
     EngineDocumentServiceHandler, InspectDocumentBlameRequest, InspectDocumentBlameResponse,
     ListDocumentContainerLinksRequest, ListDocumentContainerLinksResponse,
     ListDocumentHistoryRequest, ListDocumentHistoryResponse, ListDocumentsRequest,
@@ -38,6 +39,11 @@ use crate::proto_documents_mutations::{
 };
 use crate::read_transaction::ReadTransaction;
 
+#[path = "proto_document_copy.rs"]
+mod copy;
+#[path = "proto_document_files.rs"]
+mod files;
+
 const DELETE_DOCUMENT_SLICES: &[SliceId] = &[
     SliceId::Explorer,
     SliceId::DocumentSession,
@@ -59,6 +65,20 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         request: SaveDocumentRequest,
     ) -> Result<SaveDocumentResponse, Self::Error> {
         handle_save_document(self, &request)
+    }
+
+    fn copy_document(
+        &mut self,
+        request: CopyDocumentRequest,
+    ) -> Result<CopyDocumentResponse, Self::Error> {
+        copy::handle_copy_document(self, &request)
+    }
+
+    fn check_document_files(
+        &mut self,
+        request: CheckDocumentFilesRequest,
+    ) -> Result<CheckDocumentFilesResponse, Self::Error> {
+        files::handle_check_document_files(self, &request)
     }
 
     fn read_document(

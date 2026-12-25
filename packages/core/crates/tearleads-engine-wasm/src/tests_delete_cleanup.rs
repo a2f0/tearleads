@@ -13,6 +13,7 @@ use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
+use crate::tests_live_sync_fixtures::LiveActor;
 
 fn call_state(
     host: &NativeCallbackHost,
@@ -69,6 +70,11 @@ fn init_sync_session(host: &NativeCallbackHost, state: &mut WasmEngineState) {
             "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
         }),
     );
+}
+
+fn install_credentials(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let credentials = LiveActor::new(7, "org-1", "u-1", "d-1").credentials_json("seed");
+    let _ = call_ok(host, state, "syncInstallCredentials", &credentials);
 }
 
 fn pending_placement_intent(
@@ -241,13 +247,14 @@ fn delete_drops_parked_lanes_and_inflight_pause_blocks_projection_delivery() {
         &json!({ "localId": "doc-p", "containerId": "ctr-p", "runtimePeerSeed": "s1", "text": "x" }),
     );
     init_sync_session(&host, &mut state);
+    install_credentials(&host, &mut state);
 
-    // Start container projection query while org-p is unpaused, then pause org-p BEFORE delivery.
+    // Ask who can open the container while org-p is unpaused, then pause org-p BEFORE delivery.
     let started = call_ok(
         &host,
         &mut state,
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": ["ctr-p"] }),
+        "remoteContainerMutation",
+        &json!({ "operation": "readFolderAccess", "containerId": "ctr-p" }),
     );
     let req_id = started["result"]["pendingHttpRequestId"].as_u64().unwrap();
     let _ = call_ok(
@@ -386,7 +393,7 @@ fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob()
 }
 
 #[test]
-fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_pull_pause() {
+fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_read_pause() {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
@@ -446,27 +453,23 @@ fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_pull_
     assert_eq!(rm["result"]["appliedCursor"], "cur-42");
 
     init_sync_session(&host, &mut state);
-    let empty_proj = call_state(
+    install_credentials(&host, &mut state);
+    let unnamed = call_state(
         &host,
         &mut state,
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": [] }),
+        "remoteContainerMutation",
+        &json!({ "operation": "readFolderAccess", "containerId": "" }),
     );
-    assert_eq!(empty_proj["ok"], false);
-    assert_eq!(empty_proj["code"], "invalid_params");
+    assert_eq!(unnamed["ok"], false);
+    assert_eq!(unnamed["code"], "invalid_params");
 
-    let pull = call_ok(
+    let read = call_ok(
         &host,
         &mut state,
-        "syncPullDocumentPage",
-        &json!({
-            "documentId": "doc-1",
-            "contentKeyEpoch": 1,
-            "expectedLinkSetManifestHash": "a".repeat(64),
-            "expectedTargetHash": "b".repeat(64)
-        }),
+        "remoteContainerMutation",
+        &json!({ "operation": "readFolderAccess", "containerId": "ctr-1" }),
     );
-    let req_id = pull["result"]["pendingHttpRequestId"].as_u64().unwrap();
+    let req_id = read["result"]["pendingHttpRequestId"].as_u64().unwrap();
     let _ = call_ok(
         &host,
         &mut state,
@@ -484,5 +487,7 @@ fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_pull_
             "bodyBase64": encode_canonical_base64(b"{}")
         }),
     );
-    assert_eq!(done["result"]["lastWorkflowResult"]["ok"], false);
+    let refused = &done["result"]["lastWorkflowResult"];
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["error"], "sync is paused for container 'ctr-1'");
 }

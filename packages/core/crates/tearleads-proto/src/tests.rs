@@ -228,6 +228,11 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::SeedLocalContinuityRequest>();
     assert_zeroize_on_drop::<engine_v1::SeedLocalSyncRefusalsRequest>();
     assert_zeroize_on_drop::<engine_v1::SeedVerifyLocalRequest>();
+    assert_zeroize_on_drop::<engine_v1::CreateIdentityResponse>();
+    assert_zeroize_on_drop::<engine_v1::DeriveIdentityRequest>();
+    assert_zeroize_on_drop::<engine_v1::DeriveIdentityResponse>();
+    assert_zeroize_on_drop::<engine_v1::CheckIdentityRequest>();
+    assert_zeroize_on_drop::<engine_v1::CheckIdentityResponse>();
     #[cfg(feature = "billing")]
     {
         assert_zeroize_on_drop::<super::engine::billing::v1::RemoteBillingWorkflowRequest>();

@@ -99,12 +99,18 @@ test("disabling somebody takes them out of each of their groups, and out of Memb
   expect(done.setError).toHaveBeenLastCalledWith(null);
 });
 
-test("somebody who could not be taken out of Members is not shown as disabled", async () => {
+test("somebody who could not be taken out of Members is shown without the groups that they left", async () => {
   const done = await disableBob(async (groupId) => {
     if (groupId === "members") throw new Error("The server refused");
     return withoutBobIn(groupId);
   });
   expect(done.removed).toHaveLength(2);
-  expect(done.refreshed).toEqual([]);
+  expect(done.refreshed).toEqual([
+    {
+      afterMutation: true,
+      mutationResult: withoutBobIn("admins"),
+      skipNextGroupDetailsEffect: true,
+    },
+  ]);
   expect(done.setError).toHaveBeenLastCalledWith("The server refused");
 });

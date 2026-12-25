@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type {
-  ContainerContentsSnapshot,
-  ContainerInfo,
-} from "@tearleads/client-sdk";
+import type { ContainerContentsSnapshot } from "@tearleads/client-sdk";
+import type { EngineFolderAccess } from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
-import { createMockEngineClient } from "../../test/helpers/mockEngineClient";
+import {
+  createIdleEngineSyncStatus,
+  createMockEngineClient,
+} from "../../test/helpers/mockEngineClient";
 import * as CryptoSessionProvider from "../providers/crypto/CryptoSessionProvider";
 import * as UseIdentityEngineClient from "../providers/engine/useIdentityEngineClient";
 import * as LogProvider from "../providers/logging/LogProvider";
@@ -100,30 +101,10 @@ function createContainerSnapshot(input: {
   };
 }
 
-function createRemoteRootInfo(
-  grants: ReadonlyArray<{
-    readonly accessLevel: "read" | "write" | "admin";
-    readonly subjectId: string;
-    readonly subjectType: "group" | "user";
-  }> = [],
-): ContainerInfo {
-  return {
-    local: {
-      createdAt: null,
-      updatedAt: null,
-    },
-    remoteInfo: {
-      grantRows: grants.map((grant) => ({
-        ...grant,
-        inherited: false,
-        sourceContainerId: "personal-org-root",
-      })),
-      grants: [...grants],
-      groups: [],
-      syncCursors: [],
-    },
-  };
-}
+type RootGrant = Pick<
+  Extract<EngineFolderAccess, { readonly status: "read" }>["grants"][number],
+  "accessLevel" | "subjectId" | "subjectType"
+>;
 
 function setupDemoBootstrapMocks(input: {
   readonly actions: ReturnType<typeof fakeRosterSeedActions>["actions"];
@@ -131,9 +112,8 @@ function setupDemoBootstrapMocks(input: {
   readonly getRuntime: () => ReturnType<
     typeof TearleadsProvider.useTearleadsRuntime
   >;
-  readonly loadContainerInfo?:
-    | ((containerId: string) => Promise<ContainerInfo>)
-    | undefined;
+  /** What the engine answers when it is asked who can open the root. */
+  readonly readGrants?: (() => Promise<ReadonlyArray<RootGrant>>) | undefined;
   readonly shareWithUser?:
     | ((
         containerId: string,
@@ -151,36 +131,26 @@ function setupDemoBootstrapMocks(input: {
     shareWithUser: input.shareWithUser ?? (async () => true),
     subscribe: () => () => undefined,
   };
-  const tearleads = {
-    containerContents: {
-      loadContainerInfo: async ({ containerId }: { containerId: string }) =>
-        input.loadContainerInfo
-          ? input.loadContainerInfo(containerId)
-          : createRemoteRootInfo(),
-    },
-  };
   const mockEngine = createMockEngineClient({
     dispatch: async (command) => {
-      if (command.method === "getOrgReadModel") {
-        const rootId =
-          input.getRuntime().auth.rootContainerId ??
-          input.getRuntime().state.containerId ??
-          "personal-org-root";
-        const info = input.loadContainerInfo
-          ? await input.loadContainerInfo(rootId)
-          : createRemoteRootInfo();
-        const grants = (info.remoteInfo?.grants ?? []).map((grant) => ({
-          accessLevel: grant.accessLevel,
-          containerId: rootId,
-          subjectId: grant.subjectId,
-          subjectType: grant.subjectType,
-        }));
-        return {
-          kind: "orgReadModel",
-          readModel: { grants, groups: [], state: null, users: [] },
-        };
-      }
-      return undefined;
+      if (command.method !== "remoteContainerMutation") return undefined;
+      const grants = ((await input.readGrants?.()) ?? []).map((grant) => ({
+        ...grant,
+        inherited: false,
+        sourceContainerId: "personal-org-root",
+      }));
+      return {
+        kind: "syncStatus",
+        status: createIdleEngineSyncStatus({
+          lastWorkflowResult: {
+            data: { grants, levels: [], status: "read" },
+            kind: "remoteContainerMutation",
+            ok: true,
+            operation: "readFolderAccess",
+            requestId: 1,
+          },
+        }),
+      };
     },
   });
 
@@ -218,7 +188,7 @@ function setupDemoBootstrapMocks(input: {
       >,
     ),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
-      tearleads as unknown as ReturnType<typeof TearleadsProvider.useTearleads>,
+      {} as ReturnType<typeof TearleadsProvider.useTearleads>,
     ),
     spyOn(TearleadsProvider, "useTearleadsRuntime").mockImplementation(
       input.getRuntime,
@@ -382,9 +352,9 @@ describe("DemoPeerBootstrap", () => {
     setupDemoBootstrapMocks({
       actions: fixture.actions,
       getRuntime: () => runtime,
-      loadContainerInfo: async () => {
+      readGrants: async () => {
         infoLoads += 1;
-        return createRemoteRootInfo();
+        return [];
       },
       shareWithUser: async () => {
         shareCalls += 1;
@@ -420,10 +390,10 @@ describe("DemoPeerBootstrap", () => {
     setupDemoBootstrapMocks({
       actions: fixture.actions,
       getRuntime: () => runtime,
-      loadContainerInfo: async () => {
+      readGrants: async () => {
         infoStarted();
         await infoGate;
-        return createRemoteRootInfo();
+        return [];
       },
       shareWithUser: async () => {
         shareCalls += 1;
@@ -460,15 +430,15 @@ describe("DemoPeerBootstrap", () => {
     setupDemoBootstrapMocks({
       actions: fixture.actions,
       getRuntime: () => runtime,
-      loadContainerInfo: async () => {
+      readGrants: async () => {
         infoLoads += 1;
-        return createRemoteRootInfo([
+        return [
           {
             accessLevel: "write",
             subjectId: "peer-user-2",
             subjectType: "user",
           },
-        ]);
+        ];
       },
       shareWithUser: async () => {
         shareCalls += 1;

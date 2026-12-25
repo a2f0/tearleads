@@ -335,3 +335,98 @@ test("hides while onboarding backup confirmation is pending and shows once confi
   );
   expect(view.getByRole("button", { name: "Pair Device" })).toBeTruthy();
 });
+
+test("hides while onboarding creation or auto-generation is in flight and closes open dialogs", async () => {
+  type Phase = "idle" | "creating-identity" | "confirming-backup" | "auto";
+  const request = Symbol("creating");
+
+  function ProvisioningHarness({ children }: { readonly children: ReactNode }) {
+    const [phase, setPhase] = useState<Phase>("idle");
+    const onboarding =
+      phase === "creating-identity"
+        ? {
+            agreeToTerms: () => {},
+            completePairing: () => {},
+            confirmBackup: () => {},
+            navigate: () => {},
+            state: { request, status: "creating-identity" as const },
+            submit: () => {},
+          }
+        : phase === "confirming-backup"
+          ? {
+              agreeToTerms: () => {},
+              completePairing: () => {},
+              confirmBackup: () => {},
+              navigate: () => {},
+              state: { status: "confirming-backup" as const },
+              submit: () => {},
+            }
+          : null;
+    const generation =
+      phase === "auto"
+        ? ({ status: "running" } as const)
+        : AUTO_PROVISIONING_IDLE;
+
+    return (
+      <AutoProvisioningStatusContext.Provider
+        value={{
+          accountNaming: ACCOUNT_NAMING_IDLE,
+          accountNamingSettled: true,
+          enabled: false,
+          generation,
+          legalTerms: "not-required",
+          onboarding,
+          registration: AUTO_PROVISIONING_IDLE,
+          submitAccountName: () => {},
+        }}
+      >
+        <button onClick={() => setPhase("creating-identity")} type="button">
+          Start Onboarding Creation
+        </button>
+        <button onClick={() => setPhase("confirming-backup")} type="button">
+          Enter Backup Confirmation
+        </button>
+        <button onClick={() => setPhase("auto")} type="button">
+          Start Auto Generation
+        </button>
+        <button onClick={() => setPhase("idle")} type="button">
+          Finish Provisioning
+        </button>
+        {children}
+      </AutoProvisioningStatusContext.Provider>
+    );
+  }
+
+  const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp, 0x39, {
+    wrapTray: (node) => <ProvisioningHarness>{node}</ProvisioningHarness>,
+  });
+
+  openPairDeviceDialog(view);
+  expect(view.getByRole("dialog", { name: "Pair Device" })).toBeTruthy();
+
+  fireEvent.click(
+    view.getByRole("button", { name: "Start Onboarding Creation" }),
+  );
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
+
+  fireEvent.click(
+    view.getByRole("button", { name: "Enter Backup Confirmation" }),
+  );
+  expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
+
+  fireEvent.click(view.getByRole("button", { name: "Finish Provisioning" }));
+  expect(view.getByRole("button", { name: "Pair Device" })).toBeTruthy();
+  expect(view.queryByRole("dialog")).toBeNull();
+
+  openPairDeviceDialog(view);
+  expect(view.getByRole("dialog", { name: "Pair Device" })).toBeTruthy();
+
+  fireEvent.click(view.getByRole("button", { name: "Start Auto Generation" }));
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
+
+  fireEvent.click(view.getByRole("button", { name: "Finish Provisioning" }));
+  expect(view.getByRole("button", { name: "Pair Device" })).toBeTruthy();
+  expect(view.queryByRole("dialog")).toBeNull();
+});

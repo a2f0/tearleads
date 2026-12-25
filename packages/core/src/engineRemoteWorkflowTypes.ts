@@ -76,6 +76,15 @@ export type EngineRemoteContainerMutationInput =
     })
   | {
       readonly claimToken?: string;
+      /**
+       * Reads who can open a folder. Answers with the `status` "read" and what the engine
+       * has checked, or "unavailable" if the server does not hand out the folder.
+       */
+      readonly operation: "readFolderAccess";
+      readonly containerId: string;
+    }
+  | {
+      readonly claimToken?: string;
       readonly operation: "verifyDocumentHistory";
       readonly localId: string;
       readonly documentId: string;
@@ -95,6 +104,20 @@ export type EngineRemoteContainerMutationInput =
       }>;
     };
 
+/**
+ * The root key, which an install offers whenever it holds it. The engine decides by the
+ * device that it has stored whether to use it.
+ */
+type EngineLoginRootKey =
+  | {
+      readonly signingPublicKeyBase64: string;
+      readonly signingSecretKeyBase64: string;
+    }
+  | {
+      readonly signingPublicKeyBase64?: undefined;
+      readonly signingSecretKeyBase64?: undefined;
+    };
+
 export type EngineRemoteAuthWorkflowInput = {
   /**
    * Optional high-entropy initiator nonce (16..=256 characters) required to
@@ -102,31 +125,21 @@ export type EngineRemoteAuthWorkflowInput = {
    */
   readonly claimToken?: string;
 } & (
-  | {
+  | ({
       readonly operation: "login";
       readonly claimToken: string;
-      readonly useEnrolledDeviceKey: true;
+      /** Without it, the engine looks the account up by the root key. */
       readonly userId?: string;
+      /** Names the root key to an engine that is not given it. */
       readonly rootSigningKeyFingerprint?: string;
+      /** A person asked to use this install with the account. */
+      readonly addDevice?: boolean;
       readonly challengeHex?: string;
       readonly twoFactor?: EngineRemoteTwoFactorInput;
       readonly twoFactorDeviceToken?: string;
       readonly installSession?: boolean;
       readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "login";
-      readonly claimToken: string;
-      readonly useEnrolledDeviceKey?: false;
-      readonly userId?: string;
-      readonly signingPublicKeyBase64: string;
-      readonly signingSecretKeyBase64: string;
-      readonly challengeHex?: string;
-      readonly twoFactor?: EngineRemoteTwoFactorInput;
-      readonly twoFactorDeviceToken?: string;
-      readonly installSession?: boolean;
-      readonly nowIso?: string;
-    }
+    } & EngineLoginRootKey)
   | { readonly operation: "logout"; readonly nowIso?: string }
   | {
       readonly operation: "startDevicePairing";
@@ -213,15 +226,6 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
-      readonly operation: "deviceStateRead";
-      readonly userId: string;
-      readonly rootSigningPublicKeyBase64: string;
-      readonly rootRecoveryPublicKeyBase64: string;
-      readonly selfPinRoot?: boolean;
-      readonly useCachedEnrollment?: boolean;
-      readonly nowIso?: string;
-    }
-  | {
       readonly operation: "enrollDevice";
       readonly userId: string;
       readonly rootKeys: EngineRemoteRootKeysInput;
@@ -266,14 +270,6 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly rootRecoveryPublicKeyBase64: string;
       readonly actor: EngineRemoteDeviceActorInput;
       readonly targetDeviceId: string;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "rotateDeviceKeyEpoch";
-      readonly userId: string;
-      readonly rootSigningPublicKeyBase64: string;
-      readonly rootRecoveryPublicKeyBase64: string;
-      readonly actor: EngineRemoteDeviceActorInput;
       readonly nowIso?: string;
     }
   | { readonly operation: "twoFactorStatus"; readonly nowIso?: string }

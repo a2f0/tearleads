@@ -150,15 +150,24 @@ const DOCUMENT_RECORDED_ATTACHMENT_SLOTS: TableDefinition = TableDefinition {
 ///
 /// A row is written after a source's thumbnails are, so a crash between the two
 /// leaves a source without a row, which the thumbnail backfill draws again. A
-/// row goes when orphan reclaim deletes its source's bytes. The thumbnails are
-/// this device's cache, so backups neither carry nor replace this table.
+/// row goes when orphan reclaim deletes its source's bytes, or when a backup
+/// restore replaces local attachments. The thumbnails are this device's cache,
+/// so backups neither carry nor restore this table.
 ///
 /// Columns:
 /// - `storage_key`: Local blob storage key of the source attachment.
-/// - `status`: `ready` when every size was written; `unrenderable` when the
-///   renderer could not draw the source, so the backfill does not try again.
-/// - `mime_type`: Encoding shared by the source's thumbnails; null when
-///   `unrenderable`.
+/// - `status`: `ready` when every size was written; `retryable` when a
+///   transient failure (such as OOM or a worker failure) can be tried again
+///   until the retry budget is exhausted; `unrenderable` when the renderer
+///   refused the source or retries were exhausted.
+/// - `mime_type`: Encoding shared by the source's thumbnails; null unless
+///   `ready`.
+/// - `renderer_version`: Monotonic host renderer version that recorded this
+///   outcome; bumping it lets `unrenderable` and `retryable` rows try again.
+/// - `attempt_count`: Number of failed retryable attempts recorded under the
+///   current `renderer_version` (`0` for `ready` and permanent refusals).
+/// - `next_retry_at_ms`: UTC epoch milliseconds after which a `retryable` row
+///   is eligible for another attempt; null unless `retryable`.
 const BLOB_THUMBNAILS: TableDefinition = TableDefinition {
     name: "blob_thumbnails",
     kind: TableKind::Table,
@@ -166,7 +175,10 @@ const BLOB_THUMBNAILS: TableDefinition = TableDefinition {
     create_sql: r#"CREATE TABLE IF NOT EXISTS "blob_thumbnails" (
   "storage_key" TEXT NOT NULL PRIMARY KEY,
   "status" TEXT NOT NULL,
-  "mime_type" TEXT
+  "mime_type" TEXT,
+  "renderer_version" INTEGER NOT NULL DEFAULT 0,
+  "attempt_count" INTEGER NOT NULL DEFAULT 0,
+  "next_retry_at_ms" INTEGER
 )"#,
     indexes: &[],
     required_columns: &[],

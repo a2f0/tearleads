@@ -61,14 +61,8 @@ describe.if(hasNative)(
             { headers: { "content-type": "application/json" }, status: 200 },
           );
         }
-        if (url.includes("/documents/srv-doc-1/attachments")) {
-          return new Response(JSON.stringify({ attachments: [] }), {
-            headers: { "content-type": "application/json" },
-            status: 200,
-          });
-        }
-        if (url.endsWith("/containers/projections")) {
-          return new Response(JSON.stringify({ results: [] }), {
+        if (url.endsWith("/auth/sessions")) {
+          return new Response(JSON.stringify({ sessions: [] }), {
             headers: { "content-type": "application/json" },
             status: 200,
           });
@@ -228,34 +222,28 @@ describe.if(hasNative)(
         await waitFor(() =>
           statuses.findLast((s) => s.pendingHttpRequestId === null),
         );
-        await client.dispatch({
-          documentId: "srv-doc-1",
-          method: "syncListDocumentAttachments",
-        });
-        await waitFor(() =>
-          statuses.find(
-            (s) =>
-              s.lastWorkflowResult?.kind === "documentAttachmentsList" &&
-              s.pendingHttpRequestId === null,
-          ),
-        );
-        expect(
-          seenUrls.some((u) => u.includes("/documents/srv-doc-1/attachments")),
-        ).toBe(true);
-
-        await client.dispatch({
-          input: { operation: "listUserOrganizations" },
-          method: "remoteOrgWorkflow",
-        });
-        const orgWf = await waitFor(() =>
-          statuses.find(
-            (s) =>
-              s.lastWorkflowResult?.kind === "remoteOrgWorkflow" &&
-              s.lastWorkflowResult.operation === "listUserOrganizations" &&
-              s.pendingHttpRequestId === null,
-          ),
-        );
-        expect(orgWf.lastWorkflowResult?.ok).toBe(true);
+        for (const read of [
+          {
+            input: { operation: "listSessions" },
+            method: "remoteAuthWorkflow",
+          },
+          {
+            input: { operation: "listUserOrganizations" },
+            method: "remoteOrgWorkflow",
+          },
+        ] as const) {
+          await client.dispatch(read);
+          const ended = await waitFor(() =>
+            statuses.find(
+              (s) =>
+                s.lastWorkflowResult?.kind === read.method &&
+                s.lastWorkflowResult.operation === read.input.operation &&
+                s.pendingHttpRequestId === null,
+            ),
+          );
+          expect(ended.lastWorkflowResult?.ok).toBe(true);
+        }
+        expect(seenUrls.some((u) => u.endsWith("/auth/sessions"))).toBe(true);
 
         // 6) Invalid seed phrase refuses locally with zero HTTP requests.
         const callsBefore = seenUrls.length;

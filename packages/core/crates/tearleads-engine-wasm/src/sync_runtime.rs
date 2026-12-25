@@ -354,14 +354,6 @@ impl WasmSyncRuntime {
         } else {
             op
         };
-        if op.reads_for_another_user(self.engine.session().map(|s| s.user_id.as_str())) {
-            return cancel_workflow(host, op, CancelReason::UserChanged, effects);
-        }
-        // Its result has no error code, so it ends the way a read cut short for
-        // the renewal does, which its caller can tell from any other failure.
-        if session_refused && op.reports_refused_session_by_message() {
-            return cancel_workflow(host, op, CancelReason::SessionRefused, effects);
-        }
         match op {
             PendingHttpOp::MintWsTicket { .. } => {
                 self.finish_mint_ws_ticket(host, response, effects);
@@ -390,18 +382,6 @@ impl WasmSyncRuntime {
             PendingHttpOp::SignedRead(op) => {
                 self.finish_signed_read(host, *op, response, effects);
                 None
-            }
-            PendingHttpOp::DocumentPullPage(op) => {
-                Some(self.finish_document_pull_page(host, &op, response))
-            }
-            PendingHttpOp::PurgeProofFetch(op) => {
-                Some(self.finish_purge_proof_fetch(host, &op, response))
-            }
-            PendingHttpOp::ContainerProjectionsQuery(op) => {
-                self.finish_container_projections_query(host, &op, response, effects)
-            }
-            PendingHttpOp::DocumentAttachmentsList(op) => {
-                Some(self.finish_document_attachments_list(host, &op, response))
             }
             PendingHttpOp::RemoteWorkflow(op) if renews_session => {
                 self.deliver_session_renewal(

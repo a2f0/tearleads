@@ -102,7 +102,7 @@ export interface WorkflowTransportHarness {
   readonly emitSyncStatus: (status: EngineWasmSyncStatus) => void;
 }
 
-export function makeDeviceEnrollmentFixture(overrides: {
+function makeDeviceEnrollmentFixture(overrides: {
   readonly deviceId: string;
   readonly identityTrustDomain: string;
   readonly status: "enrolled" | "pending" | "removed";

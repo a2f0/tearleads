@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::blob_thumbnails::{
     BlobThumbnailRecord, BlobThumbnailStatus, delete_blob_thumbnail, get_blob_thumbnail,
-    record_blob_thumbnail,
+    list_blob_thumbnail_keys, record_blob_thumbnail,
 };
 use tearleads_client::repos::document_runtime::{
     DocumentLoroWindow, IntentLinkOperation, LoroWindowKind, delete_document_loro_state,
@@ -181,6 +181,9 @@ fn blob_thumbnails_record_replace_read_and_delete() {
         storage_key: "photo".to_owned(),
         status: BlobThumbnailStatus::Unrenderable,
         mime_type: None,
+        renderer_version: 1,
+        attempt_count: 0,
+        next_retry_at_ms: None,
     };
     record_blob_thumbnail(&mut db, &unrenderable).unwrap();
     assert_eq!(
@@ -192,10 +195,14 @@ fn blob_thumbnails_record_replace_read_and_delete() {
         storage_key: "photo".to_owned(),
         status: BlobThumbnailStatus::Ready,
         mime_type: Some("image/webp".to_owned()),
+        renderer_version: 1,
+        attempt_count: 0,
+        next_retry_at_ms: None,
     };
     record_blob_thumbnail(&mut db, &ready).unwrap();
     assert_eq!(get_blob_thumbnail(&mut db, "photo").unwrap(), Some(ready));
 
+    assert_eq!(list_blob_thumbnail_keys(&mut db).unwrap(), vec!["photo"]);
     assert!(delete_blob_thumbnail(&mut db, "photo").unwrap());
     assert!(!delete_blob_thumbnail(&mut db, "photo").unwrap());
     assert_eq!(get_blob_thumbnail(&mut db, "photo").unwrap(), None);
@@ -279,6 +286,8 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "organization_group_names",
     // repos/leave_request_checks.rs (1)
     "organization_leave_request_checks",
+    // repos/restored_checkpoints.rs (1)
+    "restored_checkpoints",
     // repos/org_anchors.rs (2)
     "organization_founders",
     "principal_grant_retirements",
@@ -352,7 +361,7 @@ fn file_references_table_in_sql(source: &str, table: &str) -> bool {
 fn all_canonical_sqlite_tables_have_rust_repository_coverage() {
     let covered: BTreeSet<&str> = EXPECTED_COVERED_TABLES.iter().copied().collect();
     let canonical: BTreeSet<&str> = all_tables().into_iter().map(|t| t.name).collect();
-    assert_eq!(canonical.len(), 87);
+    assert_eq!(canonical.len(), 88);
     assert_eq!(
         covered, canonical,
         "every canonical SQLite table must be owned by a Rust repository"

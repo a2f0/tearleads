@@ -124,12 +124,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("principal type", request?.principalType);
       assertWellFormedString("principal id", request?.principalId);
       assertWellFormedString("pinned state hash", request?.pinnedStateHash);
-      for (const item of request?.policySigners ?? []) {
-        assertWellFormedString("policy signers.user id", item?.userId);
-      }
-      for (const item of request?.policySigners ?? []) {
-        assertWellFormedString("policy signers.signing key fingerprint", item?.signingKeyFingerprint);
-      }
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
       assertWellFormedString("expected bundle fingerprint", request?.expectedBundleFingerprint);
@@ -309,12 +303,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("principal type", request?.principalType);
       assertWellFormedString("principal id", request?.principalId);
       assertWellFormedString("pinned state hash", request?.pinnedStateHash);
-      for (const item of request?.policySigners ?? []) {
-        assertWellFormedString("policy signers.user id", item?.userId);
-      }
-      for (const item of request?.policySigners ?? []) {
-        assertWellFormedString("policy signers.signing key fingerprint", item?.signingKeyFingerprint);
-      }
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
       assertWellFormedString("expected bundle fingerprint", request?.expectedBundleFingerprint);

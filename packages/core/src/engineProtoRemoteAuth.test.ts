@@ -197,17 +197,6 @@ describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow opera
         ],
         [
           {
-            operation: "deviceStateRead",
-            rootRecoveryPublicKeyBase64: KEM_PUB_B64,
-            rootSigningPublicKeyBase64: SIG_PUB_B64,
-            selfPinRoot: true,
-            userId: USER_ID,
-          },
-          "GET",
-          `/auth/device-states/${USER_ID}`,
-        ],
-        [
-          {
             descriptor: { platform: "web" },
             label: "Laptop",
             operation: "enrollDevice",
@@ -280,7 +269,6 @@ describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow opera
           {
             claimToken: CLAIM,
             operation: "login",
-            useEnrolledDeviceKey: true,
             userId: USER_ID,
           },
           { operation: "pollDevicePairingStatus", pairingId: "missing-pair" },
@@ -342,13 +330,6 @@ describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow opera
             ...DEVICE_TARGET,
             actor: { kind: "root", ...ROOT_KEYS },
             operation: "removeDevice",
-          },
-          {
-            actor: ENROLLED_ACTOR,
-            operation: "rotateDeviceKeyEpoch",
-            rootRecoveryPublicKeyBase64: KEM_PUB_B64,
-            rootSigningPublicKeyBase64: SIG_PUB_B64,
-            userId: USER_ID,
           },
         ];
 

@@ -1,4 +1,8 @@
-import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
+import type {
+  EngineCheckedDocumentFile,
+  EngineDocumentFileRef,
+  EngineDocumentSessionSnapshot,
+} from "@tearleads/core/engine-wasm";
 import { sha256Hex } from "@tearleads/crypto";
 import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import type { EngineClientCommand } from "../../engine";
@@ -146,4 +150,17 @@ function restoreFakeAttachments(
     }
   }
   return next;
+}
+
+/** Which files are here. The fake engine keeps no record of a lost one. */
+export function checkFakeFiles(
+  blobs: ReadonlyMap<string, Uint8Array>,
+  files: ReadonlyArray<EngineDocumentFileRef>,
+): ReadonlyArray<EngineCheckedDocumentFile> {
+  return files.map(({ contentSha256, slotId }) => {
+    const storageKey = localAttachmentStorageKey(contentSha256);
+    return blobs.has(storageKey)
+      ? { slotId, state: "held", storageKey }
+      : { slotId, state: "not-yet-here" };
+  });
 }

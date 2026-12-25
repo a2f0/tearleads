@@ -6,7 +6,6 @@ import {
 import {
   enqueueClientWorkflow,
   runEngineRemoteAuthWorkflow,
-  runEngineSyncPullDocumentPage,
 } from "./engineRemoteWorkflow";
 import { WorkflowNotStartedError } from "./engineRemoteWorkflowError";
 import { fakeWorkflowEngine } from "./engineWorkflowFake.testFixtures";
@@ -327,11 +326,9 @@ test("an attempt never begins for a caller that already gave up", async () => {
 
 test("a read that may not start any more never reaches the engine", async () => {
   const engine = syncingEngine();
-  const read = runEngineSyncPullDocumentPage(
+  const read = runEngineRemoteAuthWorkflow(
     engine.client,
-    { documentId: "doc-1" } as Parameters<
-      typeof runEngineSyncPullDocumentPage
-    >[1],
+    { operation: "listSessions" },
     { mayStart: () => false },
   );
   await expect(read).rejects.toBeInstanceOf(WorkflowNotStartedError);

@@ -16,6 +16,10 @@ use super::step_recipient_refresh::MutationPorts;
 use super::verified_read::as_contradiction;
 use super::vouched_users::of_devices;
 
+/// Who can open a folder, for a page that shows it.
+#[path = "folder_access.rs"]
+pub mod folder_access;
+
 /// How often a folder is read again because somebody else changed it in the meantime.
 const MAX_CONFLICTS: u8 = 3;
 

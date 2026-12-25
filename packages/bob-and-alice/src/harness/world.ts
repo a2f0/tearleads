@@ -6,6 +6,7 @@ import {
 import { startApiServer } from "./apiServer";
 import { Device } from "./device";
 import { readDocument } from "./documentReads";
+import { readServedKeyEpoch } from "./servedFolder";
 import { trace } from "./trace";
 import type { Folder, Group, SharedDocument, User } from "./worldTypes";
 
@@ -106,9 +107,9 @@ export class World {
     return device;
   }
 
-  /** A blank unauthenticated install connected to this world's API. */
-  openBlankDevice(label: string): Promise<Device> {
-    return Device.openBlank(this.origin, label);
+  /** An install that has not signed in, with an empty database and no key but `user`'s. */
+  openBlankDevice(label: string, user?: User): Promise<Device> {
+    return Device.openBlank(this.origin, label, user?.keys);
   }
 
   /** Registers a newly paired or recovered device under `user`. */
@@ -423,22 +424,10 @@ export class World {
     this.model.revoke(folder.id, grant);
   }
 
-  /** The container's current key epoch, as `actor` verifies it. */
-  async keyEpoch(actor: User, folder: Folder): Promise<number> {
+  /** The folder's current key epoch, as the API serves it to `actor`. */
+  keyEpoch(actor: User, folder: Folder): Promise<number> {
     trace(`keyEpoch`);
-    const { containerContents } = primary(actor).sdk;
-    // Read what the API holds now: without realtime hints, nothing evicts a
-    // projection this device cached before another device rotated the folder.
-    containerContents
-      .workflowRuntime()
-      .apiClient.evictContainerWriterProjection(folder.id);
-    const info = await containerContents.loadContainerInfo({
-      containerId: folder.id,
-      remoteInfoMode: "always",
-    });
-    const epoch = info.remoteInfo?.security?.currentContainerKeyEpoch;
-    if (epoch === undefined) throw new Error(`No key epoch for ${folder.name}`);
-    return epoch;
+    return readServedKeyEpoch(primary(actor), folder);
   }
 
   /** The document's current content-key epoch, as `actor` verifies it. */

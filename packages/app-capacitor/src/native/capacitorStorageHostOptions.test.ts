@@ -62,6 +62,7 @@ describe("resolveCapacitorStorageHostOptions", () => {
     expect(options.storagePersistence).toBe(PERSISTENT_STORAGE_POLICY);
     expect(options.createEngineClient).toBeDefined();
     expect(options.deleteEngineDatabase).toBeDefined();
+    expect(options.engineIdentityKeys).toBeDefined();
     expect(options.createWrappingKeyKeystore?.().provider).toBe("ios-keychain");
 
     const client = await options.createEngineClient?.({
@@ -88,6 +89,7 @@ describe("resolveCapacitorStorageHostOptions", () => {
     expect(options.releaseDatabaseOnPageHide).toBe(true);
     expect(options.createEngineClient).toBeFunction();
     expect(options.deleteEngineDatabase).toBeFunction();
+    expect(options.engineIdentityKeys).toBeDefined();
     expect(options.createWrappingKeyKeystore).toBeUndefined();
   });
 

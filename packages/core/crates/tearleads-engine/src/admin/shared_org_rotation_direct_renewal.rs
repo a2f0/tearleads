@@ -238,7 +238,7 @@ where
         let mut signers = Vec::new();
         for batch in folder_ids.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
             let client = self.client.as_sync_client_mut();
-            let served = query_container_writer_projections(client, batch, false, self.held)?;
+            let served = query_container_writer_projections(client, batch, self.held)?;
             for item in served.results {
                 if let DecodedContainerProjectionItem::Projection { projection, .. } = item {
                     let known = &self.trust.writer_signers;

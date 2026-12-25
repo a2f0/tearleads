@@ -135,6 +135,35 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
   expect(shard.shards).toEqual(inSub);
   expect(engine.listAllDocuments({ shards: [] }).totalCount).toBe(0);
 
+  const window = engine.listItemWindow({
+    containerId: root,
+    limit: 2,
+    offset: 0,
+    sort: { direction: "asc", key: "name" },
+  });
+  expect(window.totalCount).toBe(4);
+  expect(window.items).toMatchObject([
+    {
+      folder: { displayName: "Projects", id: sub },
+      kind: "folder",
+      syncState: { blocked: false, localOnly: true },
+    },
+    {
+      document: { localId: "doc-alpha", title: "Alpha Design" },
+      kind: "document",
+      syncState: { localOnly: true, pendingUpdateCount: 1, refusalCode: null },
+    },
+  ]);
+  const nowhere = engine.listItemWindow({
+    containerId: null,
+    documentKind: "note",
+    documentsOnly: true,
+    limit: 10,
+    offset: 0,
+    sort: { direction: "desc", key: "modified" },
+  });
+  expect(nowhere).toEqual({ items: [], totalCount: 0 });
+
   expect(engine.searchDocuments("Query proto coverage")).toEqual(
     expect.arrayContaining(["doc-alpha", "doc-beta"]),
   );

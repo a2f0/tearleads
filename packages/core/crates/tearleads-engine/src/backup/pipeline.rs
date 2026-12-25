@@ -4,10 +4,12 @@
 
 use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, RngPort, SqlQuery, StoragePort};
+use tearleads_client::repos::blob_thumbnails::list_blob_thumbnail_keys;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::{BlobByteSource, BlobError, BlobStorePort, SliceBlobSource};
+use crate::sync::attachments::cleanup_prior_thumbnails;
 use crate::sync::hex_lower;
 
 use super::codec::{
@@ -363,6 +365,7 @@ where
         return Err(err);
     }
 
+    let prior_thumbnail_keys = list_blob_thumbnail_keys(storage)?;
     let reserved_keys: StringSet = tearleads_core::canonical::StringSet::from_iter(
         decoded.blobs.iter().map(|blob| blob.storage_key.clone()),
     );
@@ -413,11 +416,13 @@ where
     match restore_outcome {
         Ok(database) => {
             cleanup_staged_undo_blobs(blob_store, &undo);
+            cleanup_prior_thumbnails(storage, blob_store, &prior_thumbnail_keys);
             Ok(RestoreLocalBackupResult {
                 manifest: decoded.manifest,
                 restored_blob_count: decoded.blobs.len(),
                 rebuilt_fts_tables: database.rebuilt_fts_tables,
                 dropped_move_count: database.dropped_move_count,
+                dropped_file_count: database.dropped_file_count,
             })
         }
         Err(err) => {

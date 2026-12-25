@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { INITIAL_QUEUE_READ, type QueueReadState } from "./queueReadMachine";
-import type { QueueReadStore } from "./queueReadStore";
+import type { QueueReadStore, QueueReadWatchOptions } from "./queueReadStore";
 import { useSyncQueuesEngineSlice } from "./useSyncQueuesEngineSlice";
 
 /**
@@ -15,14 +15,19 @@ import { useSyncQueuesEngineSlice } from "./useSyncQueuesEngineSlice";
 export function useQueueRead<TSource, TItem>(
   store: QueueReadStore<TSource, TItem>,
   source: TSource | null,
+  options?: QueueReadWatchOptions,
 ): QueueReadState<TItem> {
+  const detailed = options?.detailed === true;
   const engineSlice = useSyncQueuesEngineSlice();
   const engineRevision =
     engineSlice?.status === "ready" ? engineSlice.revision : null;
 
   useEffect(
-    () => (source === null ? undefined : store.watch(source)),
-    [source, store],
+    () =>
+      source === null
+        ? undefined
+        : store.watch(source, detailed ? { detailed: true } : undefined),
+    [detailed, source, store],
   );
 
   useEffect(() => {

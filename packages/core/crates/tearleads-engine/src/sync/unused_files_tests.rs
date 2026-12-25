@@ -144,22 +144,12 @@ impl BlobStorePort for FaultyStore {
 }
 
 #[test]
-fn only_a_new_attachment_file_is_queued_when_the_app_stores_it() {
+fn only_a_new_file_is_queued_before_it_is_stored() {
     let (mut db, mut blobs) = (open_db(), MemoryBlobStore::new());
     let here = local_key('b');
     blobs.write_blob(&here, FILE).unwrap();
-    for storage_key in [
-        "shell/desktop-state.json",
-        &format!("{}@small", local_key('a')),
-        &format!("blob-local-{}", "A".repeat(64)),
-        "blob-local-short",
-        "blob-44444444-4444-4444-8444-4444444444aa",
-        &"a".repeat(64),
-        &here,
-    ] {
-        queue_file_before_storing(&mut db, &mut blobs, storage_key);
-        assert_eq!(queued(&mut db), Vec::<String>::new(), "{storage_key}");
-    }
+    queue_file_before_storing(&mut db, &mut blobs, &here);
+    assert_eq!(queued(&mut db), Vec::<String>::new());
     queue_file_before_storing(&mut db, &mut blobs, &local_key('a'));
     assert_eq!(queued(&mut db), [local_key('a')]);
 }
@@ -356,4 +346,90 @@ fn the_file_of_an_adopted_duplicate_goes() {
     );
     assert!(is_gone.unwrap());
     assert_file_goes(&mut db, &mut blobs, "the user's own contact");
+}
+
+fn seed_file_with_thumbnails(
+    db: &mut NativeSqliteConnection,
+    blobs: &mut dyn BlobStorePort,
+    key: &str,
+) -> [String; 2] {
+    use tearleads_client::repos::blob_thumbnails::{
+        BlobThumbnailRecord, BlobThumbnailStatus, blob_thumbnail_storage_keys,
+        record_blob_thumbnail,
+    };
+
+    let thumbs = blob_thumbnail_storage_keys(key);
+    blobs.write_blob(key, FILE).unwrap();
+    blobs.write_blob(&thumbs[0], b"sm").unwrap();
+    blobs.write_blob(&thumbs[1], b"lg").unwrap();
+    record_blob_thumbnail(
+        db,
+        &BlobThumbnailRecord {
+            storage_key: key.to_owned(),
+            status: BlobThumbnailStatus::Ready,
+            mime_type: Some("image/webp".to_owned()),
+            renderer_version: 1,
+            attempt_count: 0,
+            next_retry_at_ms: None,
+        },
+    )
+    .unwrap();
+    thumbs
+}
+
+#[test]
+fn reclaiming_an_unnamed_file_also_removes_its_thumbnails_and_row() {
+    use tearleads_client::repos::blob_thumbnails::get_blob_thumbnail;
+
+    let mut db = open_db();
+    let mut blobs = MemoryBlobStore::new();
+    let key = "blob-b1";
+    let [small, large] = seed_file_with_thumbnails(&mut db, &mut blobs, key);
+
+    // Still referenced by another document: neither the file nor its thumbnails go.
+    seed_document_stub(&mut db, DOCUMENTS_APP_KIND, "loc-keep", "doc-keep");
+    upsert_attachment_blob_projection(&mut db, &settled("loc-keep", "s1", key, Some("b1")))
+        .unwrap();
+    queue(&mut db, key);
+    clean_up(&mut db, &mut blobs);
+    assert!(blobs.read_blob(&small).unwrap().is_some());
+    assert!(blobs.read_blob(&large).unwrap().is_some());
+    assert!(get_blob_thumbnail(&mut db, key).unwrap().is_some());
+
+    // Once unreferenced, reclaiming the source deletes both thumbnail blobs and the row.
+    purge_local_document_rows(&mut db, "loc-keep").unwrap();
+    clean_up(&mut db, &mut blobs);
+    assert!(blobs.read_blob(key).unwrap().is_none());
+    assert!(blobs.read_blob(&small).unwrap().is_none());
+    assert!(blobs.read_blob(&large).unwrap().is_none());
+    assert_eq!(get_blob_thumbnail(&mut db, key).unwrap(), None);
+}
+
+#[test]
+fn a_thumbnail_that_cannot_be_deleted_stays_tracked_and_retries() {
+    use tearleads_client::repos::blob_thumbnails::{BlobThumbnailStatus, get_blob_thumbnail};
+
+    let (mut db, mut blobs) = (open_db(), FaultyStore::default());
+    let key = "blob-b1";
+    let [small, large] = seed_file_with_thumbnails(&mut db, &mut blobs, key);
+    queue(&mut db, key);
+
+    blobs.undeletable = Some("blob-b1@large");
+    clean_up(&mut db, &mut blobs);
+    assert_eq!(blobs.files.raw_bytes(key), None);
+    assert_eq!(blobs.files.raw_bytes(&small), None);
+    assert_eq!(blobs.files.raw_bytes(&large), Some(b"lg".as_slice()));
+    // Row stays tracked as non-ready and the reclaim stays queued to retry.
+    assert_eq!(
+        get_blob_thumbnail(&mut db, key).unwrap().unwrap().status,
+        BlobThumbnailStatus::Retryable
+    );
+    assert_eq!(queued(&mut db), [key]);
+
+    // Once the store recovers, the next pass removes the remaining file and row.
+    blobs.undeletable = None;
+    clean_up(&mut db, &mut blobs);
+    assert_eq!(blobs.files.raw_bytes(&large), None);
+    assert_eq!(get_blob_thumbnail(&mut db, key).unwrap(), None);
+    assert_eq!(queued(&mut db), Vec::<String>::new());
 }

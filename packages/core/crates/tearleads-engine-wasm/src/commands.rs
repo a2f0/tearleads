@@ -64,17 +64,16 @@ use crate::{
     },
     commands_slices::{cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command},
     commands_sync::{
-        cmd_clear_session, cmd_install_blob_key, cmd_sync_fetch_purge_proof, cmd_sync_http_error,
-        cmd_sync_http_response, cmd_sync_init, cmd_sync_list_document_attachments, cmd_sync_logout,
-        cmd_sync_pull_document_page, cmd_sync_query_container_projections,
-        cmd_sync_refresh_root_lane, cmd_sync_request_attachment, cmd_sync_request_crawl,
-        cmd_sync_request_document, cmd_sync_set_online, cmd_sync_set_session, cmd_sync_status,
-        cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
+        cmd_clear_session, cmd_install_blob_key, cmd_sync_http_error, cmd_sync_http_response,
+        cmd_sync_init, cmd_sync_logout, cmd_sync_refresh_root_lane, cmd_sync_request_attachment,
+        cmd_sync_request_crawl, cmd_sync_request_document, cmd_sync_set_online,
+        cmd_sync_set_session, cmd_sync_status, cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close,
+        cmd_sync_ws_frame, cmd_sync_ws_open,
     },
     commands_sync_creds::cmd_sync_install_credentials,
     commands_thumbnails::{
-        cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail, cmd_list_blobs_needing_thumbnails,
-        cmd_record_blob_thumbnail,
+        cmd_clear_blob_thumbnails, cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail,
+        cmd_list_blobs_needing_thumbnails, cmd_record_blob_thumbnail,
     },
     remote_secrets::cmd_take_remote_workflow_result,
     sync_download_history::{cmd_clear_download_history, cmd_list_download_history},
@@ -170,6 +169,7 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "getBlobThumbnail" => cmd_get_blob_thumbnail(host, params),
         "recordBlobThumbnail" => cmd_record_blob_thumbnail(host, params),
         "deleteBlobThumbnail" => cmd_delete_blob_thumbnail(host, params),
+        "clearBlobThumbnails" => cmd_clear_blob_thumbnails(host),
         "listBlobsNeedingThumbnails" => cmd_list_blobs_needing_thumbnails(host, params),
         "listBlobInfo" => cmd_list_blob_info(host, params),
         "listSliceRevisions" => Ok(cmd_list_slice_revisions(state)),
@@ -286,12 +286,6 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncRefreshRootLane" => cmd_sync_refresh_root_lane(host, state, params),
         "syncRequestDocumentSync" => cmd_sync_request_document(host, state, params),
         "syncRequestAttachmentSync" => cmd_sync_request_attachment(state, params),
-        "syncPullDocumentPage" => cmd_sync_pull_document_page(host, state, params),
-        "syncFetchPurgeProof" => cmd_sync_fetch_purge_proof(host, state, params),
-        "syncQueryContainerProjections" => {
-            cmd_sync_query_container_projections(host, state, params)
-        }
-        "syncListDocumentAttachments" => cmd_sync_list_document_attachments(host, state, params),
         "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
@@ -368,8 +362,6 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
         | "syncStep"
         | "syncDeliverHttpResponse"
         | "syncOnWsFrame"
-        | "syncPullDocumentPage"
-        | "syncFetchPurgeProof"
             if !state.editing_sessions.is_empty() =>
         {
             let before_count = state.editing_sessions.len();

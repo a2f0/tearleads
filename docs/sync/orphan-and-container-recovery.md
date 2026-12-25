@@ -252,8 +252,10 @@ needed. Two things put a file in the queue:
   its folder, or it was the duplicate of another copy. A purge by the user counts
   too. This queues the files that were downloaded for the document
   (`blob-<blob id>`), in the same transaction, unless another row names them.
-- The app stores a new attachment file (`blob-local-<sha256>`) before the edit
-  that adds it to a document. Without that edit, nothing would ever name it.
+- An edit attaches a file. It brings the bytes, and the engine stores them as
+  `blob-local-<sha256>` right before it applies the edit
+  ([`proto_session_files.rs`](../../packages/core/crates/tearleads-engine-wasm/src/proto_session_files.rs)).
+  If the document does not take the edit, nothing would ever name the file.
 
 Writing any row that names a file takes it out of the queue in the same
 transaction, and so does [recovering](./attachment-retention.md) an old file. So
@@ -264,8 +266,8 @@ it, and the device can hold the only copy.
 The engine goes through the queue
 ([`sync_unused_files.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_unused_files.rs))
 eight files at a time, only while no request is in flight, and not in the first
-five minutes of a session. Files that the app stored in this session stay until
-the next one, because an import can still be about to attach them. Before each
+five minutes of a session. The file of an edit that an open document has not saved
+yet stays. Before each
 deletion the engine reads the rows again: a file that one names leaves the queue
 and stays. A file leaves the queue only once its bytes are gone, so a failed
 deletion is tried again in a later round.
@@ -283,7 +285,6 @@ These files stay on the device until log-out:
   up or dropped by Rebuild Sync State.
 - Files of a folder's documents, when the user deletes the folder. The rows of the
   synced documents stay, and still name the files.
-- Thumbnails, also when the attachment file is deleted.
 - With the [command line](../../packages/core/crates/tearleads-cli/README.md), all
   queued files. It does not go through the queue.
 

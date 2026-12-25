@@ -31,6 +31,36 @@ fn call_ok(
     val
 }
 
+fn list_sessions(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
+    let read = json!({ "operation": "listSessions" });
+    call_state(host, state, "remoteAuthWorkflow", &read)
+}
+
+fn read_folder(host: &NativeCallbackHost, state: &mut WasmEngineState, id: &str) -> Value {
+    let read = json!({ "operation": "readFolderAccess", "containerId": id });
+    call_state(host, state, "remoteContainerMutation", &read)
+}
+
+/// Answers the read `request_id`: nobody is signed in.
+fn answer_sessions(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    request_id: u64,
+) -> Value {
+    let body = serde_json::to_vec(&json!({ "sessions": [] })).unwrap();
+    call_state(
+        host,
+        state,
+        "syncDeliverHttpResponse",
+        &json!({
+            "requestId": request_id,
+            "status": 200,
+            "headers": [{ "name": "content-type", "value": "application/json" }],
+            "bodyBase64": encode_canonical_base64(&body)
+        }),
+    )
+}
+
 fn setup_authenticated_sync() -> (NativeCallbackHost, WasmEngineState) {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
@@ -78,22 +108,12 @@ fn setup_paused_and_active_orgs() -> (NativeCallbackHost, WasmEngineState) {
 fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
     let (host, mut state) = setup_authenticated_sync();
 
-    let started = call_state(
-        &host,
-        &mut state,
-        "syncFetchPurgeProof",
-        &json!({ "documentId": "doc-1" }),
-    );
+    let started = list_sessions(&host, &mut state);
     assert_eq!(started["ok"], true);
     let req_id = started["result"]["pendingHttpRequestId"].as_u64().unwrap();
 
     // A second read starts beside it and settles on its own.
-    let beside = call_state(
-        &host,
-        &mut state,
-        "syncListDocumentAttachments",
-        &json!({ "documentId": "doc-1" }),
-    );
+    let beside = list_sessions(&host, &mut state);
     let beside_req = req_id + 1;
     assert_eq!(
         beside["result"]["activeForegroundWorkflowIds"],
@@ -121,22 +141,10 @@ fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
     assert!(mismatched["result"]["lastWorkflowResult"].is_null());
 
     // Valid HTTP delivery returns one-shot workflow result, then clears immediately.
-    let proof_bytes =
-        serde_json::to_vec(&json!({ "documentId": "doc-1", "purged": true })).unwrap();
-    let delivered = call_state(
-        &host,
-        &mut state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": req_id,
-            "status": 200,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&proof_bytes)
-        }),
-    );
+    let delivered = answer_sessions(&host, &mut state, req_id);
     assert_eq!(
         delivered["result"]["lastWorkflowResult"]["kind"],
-        "purgeProofFetch"
+        "remoteAuthWorkflow"
     );
     assert_eq!(delivered["result"]["lastWorkflowResult"]["ok"], true);
     assert!(
@@ -145,38 +153,26 @@ fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
     );
 
     // HTTP error delivery completes the workflow with ok=false and clears in-flight state.
-    let att_start = call_state(
-        &host,
-        &mut state,
-        "syncListDocumentAttachments",
-        &json!({ "documentId": "doc-2" }),
-    );
-    let att_req = att_start["result"]["pendingHttpRequestId"]
-        .as_u64()
-        .unwrap();
-    let att_err = call_state(
+    let failing = list_sessions(&host, &mut state);
+    let failing_req = failing["result"]["pendingHttpRequestId"].as_u64().unwrap();
+    let failed = call_state(
         &host,
         &mut state,
         "syncDeliverHttpError",
-        &json!({ "requestId": att_req, "message": "network timeout" }),
+        &json!({ "requestId": failing_req, "message": "network timeout" }),
     );
     assert_eq!(
-        att_err["result"]["lastWorkflowResult"]["kind"],
-        "documentAttachmentsList"
+        failed["result"]["lastWorkflowResult"]["kind"],
+        "remoteAuthWorkflow"
     );
-    assert_eq!(att_err["result"]["lastWorkflowResult"]["ok"], false);
-    assert!(att_err["result"]["pendingHttpRequestId"].is_null());
+    assert_eq!(failed["result"]["lastWorkflowResult"]["ok"], false);
+    assert!(failed["result"]["pendingHttpRequestId"].is_null());
 }
 
 #[test]
 fn paused_organization_refuses_step_driven_sync_workflows_and_logout_clears() {
     let (host, mut state) = setup_paused_and_active_orgs();
-    let ctr_refused = call_state(
-        &host,
-        &mut state,
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": ["ctr-paused"] }),
-    );
+    let ctr_refused = read_folder(&host, &mut state, "ctr-paused");
     assert_eq!(ctr_refused["ok"], false);
     assert_eq!(ctr_refused["code"], "org_sync_paused");
 
@@ -191,23 +187,17 @@ fn paused_organization_refuses_step_driven_sync_workflows_and_logout_clears() {
             "text": "in paused org"
         }),
     );
-    let resolved_paused_refused = call_state(
-        &host,
-        &mut state,
-        "syncListDocumentAttachments",
-        &json!({ "documentId": "doc-paused-resolved" }),
-    );
-    assert_eq!(resolved_paused_refused["ok"], false);
-    assert_eq!(resolved_paused_refused["code"], "org_sync_paused");
-
-    let unresolved_refused = call_state(
-        &host,
-        &mut state,
-        "syncFetchPurgeProof",
-        &json!({ "documentId": "doc-unresolved" }),
-    );
-    assert_eq!(unresolved_refused["ok"], false);
-    assert_eq!(unresolved_refused["code"], "org_sync_paused");
+    // Neither this document is synced, nor one whose organization is not known.
+    for document_id in ["doc-paused-resolved", "doc-unresolved"] {
+        let _ = call_ok(
+            &host,
+            &mut state,
+            "syncRequestDocumentSync",
+            &json!({ "localId": document_id, "documentId": document_id }),
+        );
+    }
+    let stepped = call_ok(&host, &mut state, "syncStep", &json!({}));
+    assert_eq!(stepped["result"]["pendingDocumentSyncs"], json!([]));
 
     let logged_out = call_state(&host, &mut state, "syncLogout", &json!({}));
     assert!(logged_out["result"]["lastWorkflowResult"].is_null());
@@ -227,21 +217,14 @@ fn pause_gate_blocks_mixed_keys_and_allows_unpaused_org_docs() {
             "text": "in active org"
         }),
     );
-    let active_allowed = call_ok(
-        &host,
-        &mut state,
-        "syncListDocumentAttachments",
-        &json!({ "documentId": "doc-active-only" }),
-    );
-    let active_req = active_allowed["result"]["pendingHttpRequestId"]
-        .as_u64()
-        .unwrap();
-    let _ = call_state(
-        &host,
-        &mut state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": active_req, "message": "done" }),
-    );
+    // Only the keys to check it with are missing here.
+    let active_allowed = read_folder(&host, &mut state, "ctr-active");
+    assert_eq!(active_allowed["code"], "sync_error", "{active_allowed}");
+    // One whose organization is not known may be of the paused one.
+    for refused in ["ctr-paused", "ctr-unknown"] {
+        let refused = read_folder(&host, &mut state, refused);
+        assert_eq!(refused["code"], "org_sync_paused", "{refused}");
+    }
 
     // Mixed-key adversarial case: local_id -> active org, server document_id -> paused org.
     // Must stay blocked (never fail open via &&).
@@ -262,130 +245,13 @@ fn pause_gate_blocks_mixed_keys_and_allows_unpaused_org_docs() {
         )
         .unwrap();
     }
-    let _ = call_state(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "loc-mixed", "documentId": "srv-mixed" }),
-    );
-    let mixed_step = call_state(&host, &mut state, "syncStep", &json!({}));
-    assert_eq!(
-        mixed_step["result"]["pendingDocumentSyncs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0
-    );
-}
-
-#[test]
-fn document_pull_page_and_container_projections_success_decoders() {
-    let (host, mut state) = setup_authenticated_sync();
-    let pull_start = call_state(
-        &host,
-        &mut state,
-        "syncPullDocumentPage",
-        &json!({
-            "documentId": "doc-pull-1",
-            "contentKeyEpoch": 1,
-            "expectedLinkSetManifestHash": "a".repeat(64),
-            "expectedTargetHash": "b".repeat(64)
-        }),
-    );
-    assert_eq!(pull_start["ok"], true);
-    let pull_req = pull_start["result"]["pendingHttpRequestId"]
-        .as_u64()
-        .unwrap();
-    let pull_body = serde_json::to_vec(&json!({
-        "documentId": "doc-pull-1",
-        "acceptedOutgoingUpdateIds": [],
-        "commitLsn": "0/16B3748",
-        "commitLsnMode": "tracked",
-        "contentKeyBundles": [],
-        "pullPage": {
-            "hasMore": false,
-            "nextCursor": null,
-            "throughUpdateCount": 0,
-            "throughUpdateId": null
-        },
-        "updates": []
-    }))
-    .unwrap();
-    let pull_done = call_state(
-        &host,
-        &mut state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": pull_req,
-            "status": 200,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&pull_body)
-        }),
-    );
-    assert_eq!(
-        pull_done["result"]["lastWorkflowResult"]["kind"],
-        "documentPullPage"
-    );
-    assert_eq!(pull_done["result"]["lastWorkflowResult"]["ok"], true);
-    assert_eq!(
-        pull_done["result"]["lastWorkflowResult"]["response"]["commitLsn"],
-        "0/16B3748"
-    );
-    assert_eq!(
-        pull_done["result"]["lastWorkflowResult"]["response"]["pullPage"]["hasMore"],
-        false
-    );
-}
-
-#[test]
-fn container_projections_query_success_decoder() {
-    let (host, mut state) = setup_authenticated_sync();
-    let proj_start = call_state(
-        &host,
-        &mut state,
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": ["ctr-query-1"], "includeMetadataDocument": false }),
-    );
-    assert_eq!(proj_start["ok"], true);
-    let proj_req = proj_start["result"]["pendingHttpRequestId"]
-        .as_u64()
-        .unwrap();
-    let proj_body = serde_json::to_vec(&json!({
-        "bundles": {},
-        "omittedBundles": [],
-        "policyEvidenceByOrganization": {},
-        "results": [
-            {
-                "containerId": "ctr-query-1",
-                "failure": { "status": 404, "code": "not_found", "error": "missing" }
-            }
-        ]
-    }))
-    .unwrap();
-    let proj_done = call_state(
-        &host,
-        &mut state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": proj_req,
-            "status": 200,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&proj_body)
-        }),
-    );
-    assert_eq!(
-        proj_done["result"]["lastWorkflowResult"]["kind"],
-        "containerProjectionsQuery"
-    );
-    assert_eq!(proj_done["result"]["lastWorkflowResult"]["ok"], true);
-    assert_eq!(
-        proj_done["result"]["lastWorkflowResult"]["results"][0]["kind"],
-        "failure"
-    );
-    assert_eq!(
-        proj_done["result"]["lastWorkflowResult"]["results"][0]["containerId"],
-        "ctr-query-1"
-    );
+    let active = json!({ "localId": "doc-active-only", "documentId": "doc-active-only" });
+    let mixed = json!({ "localId": "loc-mixed", "documentId": "srv-mixed" });
+    for request in [&active, &mixed] {
+        let _ = call_ok(&host, &mut state, "syncRequestDocumentSync", request);
+    }
+    let stepped = call_ok(&host, &mut state, "syncStep", &json!({}));
+    assert_eq!(stepped["result"]["pendingDocumentSyncs"], json!([active]));
 }
 
 #[test]
@@ -425,18 +291,6 @@ fn delete_document_prevalidates_blob_store_and_prunes_pending_syncs() {
             .len(),
         1
     );
-    let pull = call_ok(
-        &host,
-        &mut state,
-        "syncPullDocumentPage",
-        &json!({
-            "documentId": "doc-keep",
-            "contentKeyEpoch": 1,
-            "expectedLinkSetManifestHash": "a".repeat(64),
-            "expectedTargetHash": "b".repeat(64)
-        }),
-    );
-    let pull_req = pull["result"]["pendingHttpRequestId"].as_u64().unwrap();
     let deleted = call_ok(
         &host,
         &mut state,
@@ -451,11 +305,4 @@ fn delete_document_prevalidates_blob_store_and_prunes_pending_syncs() {
             .len(),
         0
     );
-    let late = call_ok(
-        &host,
-        &mut state,
-        "syncDeliverHttpResponse",
-        &json!({ "requestId": pull_req, "status": 200, "headers": [], "bodyBase64": encode_canonical_base64(b"{}") }),
-    );
-    assert_eq!(late["result"]["lastWorkflowResult"]["ok"], false);
 }

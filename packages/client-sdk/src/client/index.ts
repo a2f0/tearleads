@@ -132,7 +132,6 @@ export {
   createIdentityKeyPackage,
   IDENTITY_KEY_PACKAGE_FORMAT,
   type IdentityKeyPackage,
-  parseIdentityKeyPackage,
   type RootPublicIdentity,
 } from "./identity/keyPackage";
 export {

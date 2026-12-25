@@ -46,6 +46,7 @@ export async function renderSeededDemo(): Promise<{
   rightPane: HTMLElement;
   leftRuntime: Tearleads;
   rightRuntime: Tearleads;
+  leftEngineClient: EngineClient | null;
   rightEngineClient: EngineClient | null;
 }> {
   const startIndex = listProxiedApiRequests().length;
@@ -127,6 +128,7 @@ export async function renderSeededDemo(): Promise<{
     rightPane,
     leftRuntime: runtimes.left,
     rightRuntime: runtimes.right,
+    leftEngineClient: engineClients.left ?? null,
     rightEngineClient: engineClients.right ?? null,
   };
 }
