@@ -205,6 +205,23 @@ fn a_folder_read_never_answers_another_users_session() {
     assert!(read["error"].as_str().unwrap().contains("user changed"));
 }
 
+#[test]
+fn a_folder_read_stops_if_its_organization_is_paused_meanwhile() {
+    let mut shared = Shared::new();
+    let asked = shared.ask_folder();
+    let _ = call_ok(
+        &shared.groups.host,
+        &mut shared.groups.state,
+        "setOrgSyncPause",
+        &json!({ "organizationId": ORG_ID, "paused": true }),
+    );
+    let folder = served(&shared.projection);
+    let read = shared.serve(&folder, &asked);
+    let read = &read["lastWorkflowResult"];
+    assert_eq!(read["ok"], false, "{read}");
+    assert_eq!(read["errorCode"], "org_sync_paused", "{read}");
+}
+
 /// Nothing can be checked before live sync has started. The SDK knows this refusal by its
 /// text, and waits.
 #[test]
