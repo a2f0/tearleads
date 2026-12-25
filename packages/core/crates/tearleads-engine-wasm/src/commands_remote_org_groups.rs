@@ -433,15 +433,30 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
             }
         }
     };
+    finish_attempt(
+        storage,
+        executor,
+        spec,
+        &mutation,
+        group_head.as_ref(),
+        outcome,
+        now_iso,
+    )
+}
+
+/// What came of the commit that the server has answered, or not.
+fn finish_attempt<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
+    spec: &GroupCommitSpec,
+    mutation: &AuthoredPrincipalMutation,
+    group_head: Option<&PrincipalHeadRef>,
+    outcome: JournalSubmitOutcome,
+    now_iso: &str,
+) -> Result<CommitAttempt, SyncError> {
     match outcome {
         JournalSubmitOutcome::Committed { response } => finish_commit(
-            storage,
-            executor,
-            spec,
-            &mutation,
-            group_head.as_ref(),
-            &response,
-            now_iso,
+            storage, executor, spec, mutation, group_head, &response, now_iso,
         )
         .map(CommitAttempt::Finished),
         JournalSubmitOutcome::InitialRefusal { error } => Ok(CommitAttempt::Refused(error)),
