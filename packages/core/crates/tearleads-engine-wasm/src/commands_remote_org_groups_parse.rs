@@ -68,17 +68,6 @@ pub(crate) struct GroupCommitSpec {
 
 #[cfg(test)]
 #[inline(never)]
-pub(crate) fn req_u64_field(val: &Value, field: &str) -> Result<u64, (&'static str, String)> {
-    val.get(field).and_then(Value::as_u64).ok_or_else(|| {
-        (
-            "invalid_params",
-            format!("missing required non-negative integer '{field}'"),
-        )
-    })
-}
-
-#[cfg(test)]
-#[inline(never)]
 pub(crate) fn req_obj_field<'a>(
     val: &'a Value,
     field: &str,
