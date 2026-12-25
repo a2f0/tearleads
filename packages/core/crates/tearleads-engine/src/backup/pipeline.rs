@@ -418,6 +418,7 @@ where
                 restored_blob_count: decoded.blobs.len(),
                 rebuilt_fts_tables: database.rebuilt_fts_tables,
                 dropped_move_count: database.dropped_move_count,
+                dropped_file_count: database.dropped_file_count,
             })
         }
         Err(err) => {
