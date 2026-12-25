@@ -236,10 +236,11 @@ bun run --cwd packages/bob-and-alice test
 ```
 
 The engine loads from `packages/core/pkg`, so rebuild `@tearleads/core`
-after a Rust edit (`bun run --cwd packages/core build:native` for native-only
-changes). The SDK resolves from `packages/client-sdk/dist`, so rebuild it after
-an SDK edit. The package's test preload ([`test/preload.ts`](test/preload.ts))
-refuses to start when either artifact is missing or older than its source, and
-omits `TEARLEADS_TEST_FAST_SIGNATURES` so scenarios always sign with real
-ML-DSA-87 keys. `bun run check:package @tearleads/bob-and-alice` builds both
-for you.
+after a Rust edit. `bun run --cwd packages/core build:native` renews only the
+native library; the few scenarios on the WASM engine fail with the command to
+run if that one is older than its source. The SDK resolves from
+`packages/client-sdk/dist`, so rebuild it after an SDK edit. The package's test
+preload ([`test/preload.ts`](test/preload.ts)) refuses to start when the
+native library or the SDK is missing or older than its source, and omits
+`TEARLEADS_TEST_FAST_SIGNATURES` so scenarios always sign with real ML-DSA-87
+keys. `bun run check:package @tearleads/bob-and-alice` builds both for you.

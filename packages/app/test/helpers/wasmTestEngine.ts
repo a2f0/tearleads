@@ -1,5 +1,4 @@
 import { Database } from "bun:sqlite";
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   createDirectEngineTransport,
@@ -11,6 +10,7 @@ import {
   type EngineWasmBlobStore,
   type EngineWasmSqliteDatabase,
 } from "@tearleads/core/engine-wasm";
+import { readEngineWasm } from "@tearleads/test-utils";
 import type { TestSyncNetwork } from "./testSyncNetwork";
 
 /**
@@ -48,8 +48,7 @@ export async function loadEngineWasmModule(options?: {
   const path = options?.devServices ? DEV_ENGINE_WASM_PATH : ENGINE_WASM_PATH;
   const cached = cachedWasmModules.get(path);
   if (cached) return cached;
-  const bytes = new Uint8Array(await readFile(path));
-  const module = new WebAssembly.Module(bytes);
+  const module = new WebAssembly.Module(readEngineWasm(path));
   cachedWasmModules.set(path, module);
   return module;
 }
