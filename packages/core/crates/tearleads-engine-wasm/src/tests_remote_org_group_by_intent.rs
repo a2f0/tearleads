@@ -61,8 +61,10 @@ impl SharedFolder {
                 save_current_principal_policy_bundle(storage, &held, version, None, None, &[]);
             assert!(saved.unwrap());
         }
-        for policy in ["initialGroupPolicy", "organizationPolicy"] {
-            cache_policy(&server, &made.body[policy]);
+        for policy in ["initialGroupPolicy", "groupPolicy", "organizationPolicy"] {
+            if made.body[policy].is_object() {
+                cache_policy(&server, &made.body[policy]);
+            }
         }
         self.server = Some(server);
     }

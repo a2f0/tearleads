@@ -283,14 +283,19 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
     let mut basis = ChangeBasis::NOTHING_READ;
     let mut failed = None;
     loop {
-        match basis.settle(storage, client, rng, held, exec, spec, now_iso)? {
-            Settled::Ready => {}
-            Settled::Answered(answer) => return Ok(answer),
+        match basis.settle(storage, client, rng, held, exec, spec, now_iso) {
+            Ok(Settled::Ready) => {}
+            Ok(Settled::Answered(answer)) => return Ok(answer),
             // The page asks again only if nothing was tried yet. Each run counts its conflicts
             // from zero, so the change could start over without end.
-            Settled::Unfinished | Settled::Refused => {
+            Ok(Settled::Unfinished | Settled::Refused) => {
                 return failed.unwrap_or_else(|| Ok(ask_again()));
             }
+            Err(err) if basis.read_again_after(&err) => {
+                failed = Some(Err(err));
+                continue;
+            }
+            Err(err) => return Err(err),
         }
         let on = basis.state_hash()?;
         let (err, report) =

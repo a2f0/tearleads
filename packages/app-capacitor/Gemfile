@@ -5,4 +5,8 @@ source 'https://rubygems.org'
 ruby file: '../../.ruby-version'
 
 gem 'fastlane', '~> 2.243'
+# fastlane and RuboCop load psych without declaring it, and the copy built into
+# Ruby 4.0.10 (5.3.1) has open YAML advisories. Remove this once the pinned Ruby
+# bundles a fixed psych.
+gem 'psych', '~> 5.5', '>= 5.5.4'
 gem 'rubocop', '~> 1.90'

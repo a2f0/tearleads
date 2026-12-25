@@ -218,7 +218,10 @@ fn proto_list_pending_writes_and_confirm_held_place_roundtrip() {
     let pending: ListPendingWritesResponse = h
         .call(
             "tearleads.engine.v1.EngineQueryService/ListPendingWrites",
-            &ListPendingWritesRequest { limit: Some(50) },
+            &ListPendingWritesRequest {
+                limit: Some(50),
+                with_leavers: false,
+            },
         )
         .unwrap();
     assert_eq!(pending.held_places.len(), 1);
@@ -261,7 +264,10 @@ fn proto_list_pending_writes_and_confirm_held_place_roundtrip() {
     let after: ListPendingWritesResponse = h
         .call(
             "tearleads.engine.v1.EngineQueryService/ListPendingWrites",
-            &ListPendingWritesRequest { limit: Some(50) },
+            &ListPendingWritesRequest {
+                limit: Some(50),
+                with_leavers: false,
+            },
         )
         .unwrap();
     assert_eq!(after.held_places.len(), 0);

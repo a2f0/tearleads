@@ -49,7 +49,7 @@ afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 const GROUP = "Readers";
 /** By this, the advice says, the user recognizes the state. */
 const ERROR_IN_ADVICE =
-  "fetched user signingKeyFingerprint does not match expected fingerprint";
+  "user device state does not belong to the pinned root identity";
 
 type Storage = ReturnType<typeof createWasmPersistedPaneStorage>;
 type Install = ReturnType<typeof renderLifecyclePane>;
@@ -73,7 +73,7 @@ function pinOf(
 
 function incidentsOf(storage: Storage) {
   return storage.execEngineSql(
-    'SELECT "code", "operation", "object_kind", "object_id" FROM "security_incidents"',
+    'SELECT "code", "operation", "object_kind", "object_id" FROM "security_incidents" ORDER BY "operation"',
   );
 }
 
@@ -289,17 +289,20 @@ test("a device that remembers wrong keys gets out of it as the advice says", asy
   await waitForMember(phone.pane, aliceId, true);
   await waitForMember(laptop.pane, aliceId, true);
 
-  // The renewal is tried in the background, and the notice follows its result.
+  // The change was recorded. The renewal is tried in the background, and the notice
+  // follows its result.
   await waitFor(
     () =>
-      expect(incidentsOf(storage)).toEqual([
-        {
-          code: "object_mismatch",
-          object_id: bobId,
-          object_kind: "user",
-          operation: "principal.group.rotate",
-        },
-      ]),
+      expect(incidentsOf(storage)).toEqual(
+        ["container.recipient.verify", "principal.group.rotate"].map(
+          (operation) => ({
+            code: "object_mismatch",
+            object_id: bobId,
+            object_kind: "user",
+            operation,
+          }),
+        ),
+      ),
     { timeout: 20_000 },
   );
   await waitFor(

@@ -372,7 +372,7 @@ fn query_service_pending_writes_downloads_history_and_notice_dismissal() -> Test
 
     let pending: ListPendingWritesResponse = h.call(
         &query_rpc("ListPendingWrites"),
-        &ListPendingWritesRequest { limit: Some(50) },
+        &ListPendingWritesRequest::default(),
     )?;
     assert!(pending.total_count >= 1);
     assert!(
