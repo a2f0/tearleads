@@ -3,20 +3,31 @@ import type {
   EngineDocumentSessionEdit,
   EngineDocumentSessionSnapshot,
 } from "@tearleads/core/engine-wasm";
+import { sha256Hex } from "@tearleads/crypto";
 import { remainingDocumentEdit } from "./engineDocumentEditRecovery";
 
-const file = (slotId: string, contentSha256: string) => ({
-  byteLength: 3,
-  contentSha256,
+/** A file that an edit attaches. */
+const file = (slotId: string, content: string) => ({
+  data: new TextEncoder().encode(content),
   mimeType: null,
   name: "a.txt",
   slotId,
 });
 
+/** The same file as the document has it. */
+const heldFile = (slotId: string, content: string) => {
+  const { data, ...attachment } = file(slotId, content);
+  return {
+    ...attachment,
+    byteLength: data.byteLength,
+    contentSha256: sha256Hex(data),
+  };
+};
+
 /** The document as the next engine reads it. */
 const session = (deferInitialUpdate = false) =>
   ({
-    attachments: [file("slot-1", "sha-1")],
+    attachments: [heldFile("slot-1", "one")],
     deferInitialUpdate,
     icon: "lucide:star",
     rows: [{ fields: { title: "One", unit: "kg" }, id: "row-1" }],
@@ -35,7 +46,7 @@ const stored: ReadonlyArray<readonly [string, EngineDocumentSessionEdit]> = [
   ["a file", { attachments: [file("slot-1", "x")], kind: "addAttachments" }],
   [
     "another file in its place",
-    { attachment: file("slot-1", "sha-1"), kind: "replaceAttachment" },
+    { attachment: file("slot-1", "one"), kind: "replaceAttachment" },
   ],
   ["a removed file", { kind: "removeAttachments", slotIds: ["slot-2"] }],
 ];
@@ -54,19 +65,19 @@ const missing: ReadonlyArray<readonly [string, EngineDocumentSessionEdit]> = [
   ["a deleted row", { kind: "deleteRow", rowId: "row-1" }],
   [
     "another file in its place",
-    { attachment: file("slot-1", "sha-2"), kind: "replaceAttachment" },
+    { attachment: file("slot-1", "two"), kind: "replaceAttachment" },
   ],
   [
     "another name for the same file",
     {
-      attachment: { ...file("slot-1", "sha-1"), name: "b.txt" },
+      attachment: { ...file("slot-1", "one"), name: "b.txt" },
       kind: "replaceAttachment",
     },
   ],
   [
     "another type for the same file",
     {
-      attachment: { ...file("slot-1", "sha-1"), mimeType: "text/plain" },
+      attachment: { ...file("slot-1", "one"), mimeType: "text/plain" },
       kind: "replaceAttachment",
     },
   ],
@@ -84,10 +95,10 @@ test("only the missing part of an edit is sent again", () => {
   ).toEqual({ kind: "patchFields", patch: { zip: "3000" } });
   expect(
     left({
-      attachments: [file("slot-1", "sha-1"), file("slot-2", "sha-2")],
+      attachments: [file("slot-1", "one"), file("slot-2", "two")],
       kind: "addAttachments",
     }),
-  ).toEqual({ attachments: [file("slot-2", "sha-2")], kind: "addAttachments" });
+  ).toEqual({ attachments: [file("slot-2", "two")], kind: "addAttachments" });
   expect(
     left({ kind: "removeAttachments", slotIds: ["slot-1", "slot-2"] }),
   ).toEqual({ kind: "removeAttachments", slotIds: ["slot-1"] });
@@ -95,14 +106,14 @@ test("only the missing part of an edit is sent again", () => {
 
 test("a document that still waits for its file is sent with the stored one", () => {
   const replaced: EngineDocumentSessionEdit = {
-    attachment: file("slot-1", "sha-1"),
+    attachment: file("slot-1", "one"),
     kind: "replaceAttachment",
     settleDeferredInitialUpdate: true,
   };
   expect(remainingDocumentEdit(replaced, session(true))).toEqual(replaced);
   expect(remainingDocumentEdit(replaced, session())).toBeNull();
   const added: EngineDocumentSessionEdit = {
-    attachments: [file("slot-1", "sha-1")],
+    attachments: [file("slot-1", "one")],
     kind: "addAttachments",
     settleDeferredInitialUpdate: true,
   };

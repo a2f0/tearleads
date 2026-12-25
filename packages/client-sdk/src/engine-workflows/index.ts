@@ -167,12 +167,10 @@ export {
 export {
   buildEngineRestorePayload,
   createInitialEngineDocumentSnapshot,
-  type EngineAttachmentBlobProbeResult,
   localAttachmentStorageKey,
   mapEngineSessionToDocumentSnapshot,
   normalizeInitialFields,
-  prepareAttachmentUploadPayload,
-  probeEngineAttachmentBlobKey,
+  readAttachmentUpload,
 } from "./documents/engineDocumentStoreHelpers";
 export {
   createDocumentStoreLifecycle,

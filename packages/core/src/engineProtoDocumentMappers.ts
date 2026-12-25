@@ -1,4 +1,5 @@
 import type {
+  EngineCheckedDocumentFile,
   EngineDeleteDocumentResult,
   EngineDocumentHistoryItem,
   EngineLocalCopyCondition,
@@ -34,8 +35,10 @@ import type {
 } from "./engineWorkflowTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import {
+  type CheckedDocumentFile,
   type CopyDocumentResponse,
   type DeleteDocumentResponse,
+  DocumentFileState,
   type DocumentHistoryItem,
   type DocumentRawFieldValue,
   type InspectDocumentBlameResponse,
@@ -108,6 +111,27 @@ export function mapSaveDocumentResponse(
     snapshotEndVersion: res.snapshotEndVersion,
     title: res.title,
   };
+}
+
+export function mapCheckedDocumentFile(
+  file: CheckedDocumentFile,
+): EngineCheckedDocumentFile {
+  const { slotId, storageKey } = file;
+  switch (file.state) {
+    case DocumentFileState.HELD:
+      if (storageKey) return { slotId, state: "held", storageKey };
+      break;
+    case DocumentFileState.LOST:
+      return { slotId, state: "lost" };
+    case DocumentFileState.NOT_YET_HERE:
+      return { slotId, state: "not-yet-here" };
+    case DocumentFileState.UNREADABLE:
+      return { slotId, state: "unreadable" };
+  }
+  throw new TearleadsCoreError(
+    ErrorCode.INTERNAL,
+    `unknown state of a document file: ${file.state}`,
+  );
 }
 
 export function buildCopyDocumentRequest(

@@ -265,11 +265,12 @@ per (slot, binding, intent) so later sync passes do not download it again.
 
 A held row can outlive its file, for example after a device restores a backup.
 A host that opens a document calls `checkHeldAttachments()`, and the store then
-looks for the file of each attachment the document records. If the file that
-the device recorded is gone, the slot reports `unavailable` and withholds its
-storage key. An attachment without a recorded file is not reported, because its
-first download is still due, and a failed read is not a finding. Nothing scans
-the library at startup.
+asks the engine for the file of each attachment the document records
+(`CheckDocumentFiles`, which reads none of them). If the file that the device
+recorded is gone, the slot reports `unavailable` and withholds its storage key.
+An attachment without a recorded file is not reported, because its first
+download is still due, and a file that cannot be opened is not a finding.
+Nothing scans the library at startup.
 
 While online, the store asks for a lost file once per sign-in, because a
 sign-out drops what the engine has not worked on yet. The engine downloads the

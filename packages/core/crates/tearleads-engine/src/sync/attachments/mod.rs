@@ -57,7 +57,7 @@ pub use self::keys::{
     BLOB_CONTENT_KEY_KEM_WRAP_SUITE, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,
     compute_blob_target_hash, unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
 };
-pub use self::local_files::{intact_file_length, local_file_key};
+pub use self::local_files::{intact_file_length, local_file_key, seed_file_key};
 
 pub use self::parts::{
     EncryptedUploadPartsLayout, MAX_MULTIPART_BLOB_PART_BYTES, compute_blob_chunk_count,
