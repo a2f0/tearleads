@@ -62,12 +62,27 @@ pub struct GroupNamesReport {
 impl GroupNamesReport {
     /// Keeps why a name was not read, if that is to be recorded. No later pass comes across
     /// what sets a name aside for good. Anything else comes again, and may well have the same
-    /// cause for every group, so one is enough.
+    /// cause for every group, so one is enough. So it is for a false policy that several
+    /// groups depend on, as that of Admins.
     fn keep_refusal(&mut self, group_id: &str, err: SyncError, miss: NameMiss) {
         let is_final = miss == NameMiss::Refused;
-        if keying_incident_code(&err).is_some() && (is_final || self.refusals.is_empty()) {
+        let cause = false_group(&err);
+        let mut kept = self.refusals.iter();
+        let is_known = cause.is_some() && kept.any(|(_, kept)| false_group(kept) == cause);
+        if keying_incident_code(&err).is_some()
+            && (is_final || self.refusals.is_empty())
+            && !is_known
+        {
             self.refusals.push((group_id.to_owned(), err));
         }
+    }
+}
+
+/// The group of which this device holds a false policy.
+fn false_group(err: &SyncError) -> Option<&str> {
+    match err {
+        SyncError::Repo(RepoError::FalseGroupPolicy { group_id, .. }) => Some(group_id),
+        _ => None,
     }
 }
 
@@ -276,10 +291,10 @@ mod tests {
             let code = KeyingVerificationCode::Rollback;
             SyncError::Keying(KeyingRefusal::verification(code, "older"))
         };
-        let is_false = || {
+        let is_false = |group_id: &str| {
             SyncError::Repo(RepoError::FalseGroupPolicy {
                 organization_id: "org".to_owned(),
-                group_id: "false".to_owned(),
+                group_id: group_id.to_owned(),
             })
         };
         let mut report = GroupNamesReport::default();
@@ -288,12 +303,13 @@ mod tests {
             ("hidden", hidden, NameMiss::Refused),
             ("outdated", outdated(), NameMiss::Missed),
             ("outdated too", outdated(), NameMiss::Missed),
-            ("false", is_false(), NameMiss::Refused),
-            ("false too", is_false(), NameMiss::Refused),
+            ("false", is_false("false"), NameMiss::Refused),
+            ("depends", is_false("admins"), NameMiss::Refused),
+            ("depends too", is_false("admins"), NameMiss::Refused),
         ] {
             report.keep_refusal(id, err, miss);
         }
         let kept: Vec<_> = report.refusals.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(kept, ["outdated", "false", "false too"]);
+        assert_eq!(kept, ["outdated", "false", "depends"]);
     }
 }
