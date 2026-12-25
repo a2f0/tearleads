@@ -109,7 +109,6 @@ async function loginSeedAccountWithEngine(
         signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
           opened.signingKeyPair.signingPrivateKey,
         ),
-        useEnrolledDeviceKey: false,
       },
       { signal: options.signal },
     );

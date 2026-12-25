@@ -11,6 +11,7 @@ use tearleads_client::sync::http_slots::{HttpSlotClass, HttpSlotUse};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
+use crate::commands_remote_auth_key::SignInOffer;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
@@ -334,11 +335,12 @@ impl WasmSyncRuntime {
         // The replaced token proves that a host held this session.
         let claim_token_digest = sha256_bytes(session.token.as_bytes());
         let spec = RemoteTapeSpec::AuthWorkflow(Box::new(AuthWorkflowSpec::Login {
-            user_id: Some(session.user_id.clone()),
-            root_signing_key_fingerprint: None,
-            use_enrolled_device_key: true,
-            signing_public_key: None,
-            signing_secret_key: None,
+            offer: SignInOffer {
+                user_id: Some(session.user_id.clone()),
+                root_key: None,
+                root_fingerprint: None,
+                add_device: false,
+            },
             challenge_hex: None,
             two_factor: None,
             two_factor_device_token: self.session_renewal.trusted_device_for(&session.user_id),

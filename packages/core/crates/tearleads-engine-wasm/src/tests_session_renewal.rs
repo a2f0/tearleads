@@ -338,7 +338,6 @@ fn renewal_presents_the_trusted_device_token() {
             "operation": "login",
             "claimToken": "claim-nonce-0123456789",
             "userId": "u-1",
-            "useEnrolledDeviceKey": true,
             "twoFactorDeviceToken": "trusted-device-1",
         }),
     );
@@ -433,7 +432,6 @@ fn first_sign_in_keeps_the_trusted_device_for_the_engine_that_follows() {
             "operation": "login",
             "claimToken": "claim-nonce-0123456789",
             "userId": "u-1",
-            "useEnrolledDeviceKey": true,
             "twoFactorDeviceToken": "trusted-device-1",
         }),
     );
