@@ -115,7 +115,10 @@ restate the table locally with `unsafe_code = "deny"`:
     `TEARLEADS_DEV_ENGINE_WASM_MAX_GZIP_BYTES` (default `2475000` bytes, adding
     `dev-services`) on `pkg/engine-dev/` after `wasm-opt -Oz --converge` and two
     rounds of `--flatten --rereloop`, which build the control flow of each
-    function again from its basic blocks.
+    function again from its basic blocks. Before that,
+    [wasmBacktracePrinter.ts](../../packages/core/scripts/wasmBacktracePrinter.ts)
+    empties the code of Rust's standard library that prints the frames of a
+    backtrace, because there are none on WebAssembly.
     Both WASM builds pass `--low-memory-unused`, which is safe only while the
     linker puts the stack at the bottom of memory;
     [wasmMemoryLayout.ts](../../packages/core/scripts/wasmMemoryLayout.ts) stops
