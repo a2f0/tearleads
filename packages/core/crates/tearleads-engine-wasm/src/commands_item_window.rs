@@ -26,11 +26,45 @@ use crate::commands_queries::{
 use crate::document_placements::orphaned_documents_from_where;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_containers::encode_container_summary;
+use crate::proto_dispatch::{EngineProtoError, validate_opt_non_empty};
 use crate::session_state::ContainerPrimaryDocCache;
 
 const MAX_ITEMS: usize = 200;
 
 type CmdError = (&'static str, String);
+
+fn validate_string_list(values: &[String], field: &str) -> Result<(), EngineProtoError> {
+    if values.iter().any(String::is_empty) {
+        return Err(EngineProtoError::invalid_argument(format!(
+            "every entry in '{field}' must be a non-empty string"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_item_window(
+    request: &ListItemWindowRequest,
+) -> Result<(), EngineProtoError> {
+    let _ = validate_opt_non_empty(request.container_id.as_deref(), "containerId")?;
+    let _ = validate_opt_non_empty(request.document_kind.as_deref(), "documentKind")?;
+    let _ = validate_opt_non_empty(
+        request.current_organization_id.as_deref(),
+        "currentOrganizationId",
+    )?;
+    validate_string_list(
+        &request.accessible_organization_ids,
+        "accessibleOrganizationIds",
+    )?;
+    validate_string_list(&request.visible_system_slots, "visibleSystemSlots")?;
+    validate_string_list(&request.visible_foreign_names, "visibleForeignNames")?;
+    if ItemWindowSort::try_from(request.sort).is_err() {
+        return Err(EngineProtoError::invalid_argument(format!(
+            "unsupported item window sort '{}'",
+            request.sort
+        )));
+    }
+    Ok(())
+}
 
 /// What decides the place of an item in the list.
 struct Listed {
@@ -273,6 +307,12 @@ pub(crate) fn list_item_window<H: EngineHostCallbacks>(
     let offset = usize::try_from(request.offset).unwrap_or(usize::MAX);
     let limit = usize::try_from(request.limit).map_or(MAX_ITEMS, |it| it.min(MAX_ITEMS));
     let page: Vec<Listed> = items.into_iter().skip(offset).take(limit).collect();
+    if page.is_empty() {
+        return Ok(ListItemWindowResponse {
+            items: Vec::new(),
+            total_count,
+        });
+    }
 
     let mut ids: Vec<String> = page.iter().map(|it| it.id.clone()).collect();
     let mut documents = StringMap::new();

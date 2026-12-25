@@ -151,3 +151,28 @@ fn a_note_waits_behind_the_refused_move_of_a_folder_that_is_not_listed() -> Test
     }
     Ok(())
 }
+
+#[test]
+fn a_note_waiting_on_a_changed_folder_place_is_marked() -> TestRes {
+    let mut h = with_rows(&[
+        "INSERT INTO document_projection (local_id, document_id, container_id, title, updated_at)
+         VALUES ('held', 'server-held', 'folder', 'Held', '1'),
+                ('other', 'server-other', 'elsewhere', 'Other', '1')",
+        "INSERT INTO documents (app_kind, local_id, document_id, snapshot_end_version, updated_at)
+         SELECT 'documents', local_id, document_id, 'v', updated_at FROM document_projection",
+        "INSERT INTO document_history_updates
+           (id, app_kind, local_id, update_data, origin, created_at, update_id)
+         VALUES ('u-held', 'documents', 'held', '', 'local', '1', 'u-held'),
+                ('u-other', 'documents', 'other', '', 'local', '1', 'u-other')",
+        "INSERT INTO document_typed_places (app_kind, local_id, container_id, path, held_path)
+         VALUES ('documents', 'held', 'folder', 'root/a', 'root/b'),
+                ('documents', 'other', 'elsewhere', 'root/c', 'root/d')",
+    ])?;
+    let window = list(&mut h, &in_folder("folder"))?;
+    let state = window.items.first().and_then(|it| it.sync_state.as_ref());
+    assert_eq!(
+        state.map(|it| (it.blocked, it.refusal_code.as_deref())),
+        Some((true, Some("folder_place_changed"))),
+    );
+    Ok(())
+}

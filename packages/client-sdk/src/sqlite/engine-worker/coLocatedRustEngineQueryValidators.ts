@@ -71,7 +71,11 @@ function isOptPosInt(value: unknown): boolean {
 }
 
 function isNonNegInt(value: unknown): boolean {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isUint32(value: unknown): boolean {
+  return isNonNegInt(value) && (value as number) <= 0xffff_ffff;
 }
 
 function isOptNonNegInt(value: unknown): boolean {
@@ -122,7 +126,7 @@ function isValidItemWindowInput(input: unknown): boolean {
     VALID_ITEM_SORT.has(prop(sort, "key")) &&
     (prop(sort, "direction") === "asc" || prop(sort, "direction") === "desc") &&
     isNullableStr(prop(input, "containerId")) &&
-    isNonNegInt(prop(input, "limit")) &&
+    isUint32(prop(input, "limit")) &&
     isNonNegInt(prop(input, "offset")) &&
     isOptStringList(prop(input, "accessibleOrganizationIds")) &&
     isOptNullableStr(prop(input, "currentOrganizationId")) &&

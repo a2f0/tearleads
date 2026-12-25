@@ -20,8 +20,12 @@ type ContainerDocumentSidebarWindow = Awaited<
   ReturnType<ContainerDocumentQueries["listContainerDocumentSidebarWindow"]>
 >;
 
-function wholeNumber(value: number): number {
-  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+const MAX_ITEM_WINDOW_LIMIT = 200;
+
+function wholeNumber(value: number, max = Number.MAX_SAFE_INTEGER): number {
+  return Number.isFinite(value)
+    ? Math.min(max, Math.max(0, Math.floor(value)))
+    : 0;
 }
 
 function shownSyncState(
@@ -93,7 +97,7 @@ async function listItemWindow(
   const response = await client.dispatch({
     input: {
       ...input,
-      limit: wholeNumber(input.limit),
+      limit: wholeNumber(input.limit, MAX_ITEM_WINDOW_LIMIT),
       offset: wholeNumber(input.offset),
     },
     method: "listItemWindow",

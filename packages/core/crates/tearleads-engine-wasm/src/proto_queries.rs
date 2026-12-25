@@ -35,7 +35,7 @@ use crate::commands_contacts::{
 use crate::commands_document_digests::{digest_document_folders, digest_documents};
 use crate::commands_document_summaries::with_security;
 use crate::commands_held_places::confirm_held_place_proto;
-use crate::commands_item_window::list_item_window;
+use crate::commands_item_window::{list_item_window, validate_item_window};
 use crate::commands_pending_writes::list_pending_writes_core;
 use crate::commands_queries::{
     ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, find_document_summary_core,
@@ -101,6 +101,7 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         &mut self,
         request: ListItemWindowRequest,
     ) -> Result<ListItemWindowResponse, Self::Error> {
+        validate_item_window(&request)?;
         // The folders, the documents and what waits have to fit together.
         let _read = ReadTransaction::begin(self.host);
         list_item_window(self.host, &mut self.state.primary_doc_cache, &request)

@@ -319,5 +319,40 @@ fn the_error_belongs_to_the_reason_that_is_shown() {
     }
 }
 
+#[test]
+fn empty_filter_fields_are_refused() -> TestRes {
+    let mut h = with_rows(&[])?;
+    let mut bad_container = in_folder("");
+    bad_container.container_id = Some(String::new());
+    let mut bad_kind = in_folder("folder");
+    bad_kind.document_kind = Some(String::new());
+    let mut bad_org = in_folder("folder");
+    bad_org.current_organization_id = Some(String::new());
+    let mut bad_accessible = in_folder("folder");
+    bad_accessible.accessible_organization_ids = texts(&[""]);
+    let mut bad_slot = in_folder("folder");
+    bad_slot.visible_system_slots = texts(&["contacts", ""]);
+    let mut bad_foreign = in_folder("folder");
+    bad_foreign.visible_foreign_names = texts(&[""]);
+    let mut bad_sort = in_folder("folder");
+    bad_sort.sort = 99;
+    for (name, request) in [
+        ("container_id", bad_container),
+        ("document_kind", bad_kind),
+        ("current_organization_id", bad_org),
+        ("accessible_organization_ids", bad_accessible),
+        ("visible_system_slots", bad_slot),
+        ("visible_foreign_names", bad_foreign),
+        ("sort", bad_sort),
+    ] {
+        let err = list(&mut h, &request).expect_err(name);
+        assert!(
+            err.to_string().contains("unexpected RPC error (2):"),
+            "{name}: {err}"
+        );
+    }
+    Ok(())
+}
+
 #[path = "tests_item_window_waiting.rs"]
 mod waiting;
