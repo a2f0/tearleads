@@ -26,7 +26,6 @@ import {
   type Install,
   installConfig,
   logOut,
-  sendToAccountFolder,
   signedIn,
   storedDevice,
   TIMEOUT,
@@ -237,7 +236,6 @@ for (const withPhrase of [false, true]) {
       await clickSignIn(install, "Login");
       await expectOneAccount(install, closed);
       if (withPhrase) {
-        await sendToAccountFolder(install, note);
         await expectNotes(closed.created, [note]);
         await expectOneAccount(install, closed);
       }
