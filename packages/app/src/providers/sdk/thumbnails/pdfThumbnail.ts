@@ -7,13 +7,13 @@ import { preparePdfjs } from "../../../utils/pdfjs/pdfjsAssets";
 import { encodeThumbnails, releaseCanvas } from "./thumbnailCanvas";
 import { MAX_THUMBNAIL_SOURCE_PIXELS } from "./thumbnailImageSize";
 
-// What pdf.js 6 raises for a file it cannot read. Its worker passes these
-// names on and wraps any other parsing failure (such as a FormatError from a
-// broken page tree) as UnknownErrorException.
+// What pdf.js 6 unambiguously raises for a file it cannot read. Its worker
+// wraps other failures (including transient worker/fetch faults as well as
+// parse errors) as UnknownErrorException, which throws so the engine's bounded
+// retry budget retries transient faults and settles broken files after 3 tries.
 const UNREADABLE_PDF_ERRORS = new Set([
   "InvalidPDFException",
   "PasswordException",
-  "UnknownErrorException",
 ]);
 // What `getPage(1)` rejects with when the document has no pages.
 const NO_PAGE = "Invalid page request.";
@@ -106,8 +106,10 @@ export async function renderPdfThumbnails(
   },
   open: OpenPdf = openWithPdfjs,
 ): Promise<RenderedBlobThumbnails | BlobThumbnailRefusal | null> {
-  const task = open(input.bytes);
+  // Create the canvas before opening the pdf.js task so a failed allocation
+  // never leaves an un-destroyed worker task behind.
   const canvas = window.document.createElement("canvas");
+  const task = open(input.bytes);
   const stop = () => void destroyQuietly(task);
   input.signal?.addEventListener("abort", stop, { once: true });
   try {

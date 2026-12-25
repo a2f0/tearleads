@@ -1,8 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  blobThumbnailNamespace,
-  createMemoryBlobStore,
-} from "@tearleads/client-sdk";
+import { createMemoryBlobStore } from "@tearleads/client-sdk";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import {
   confirmRecoveryKeyBackup,
@@ -176,14 +173,13 @@ test(
       `/app-identity-${identityB}.db`,
       `/app-identity-${identityA}.db`,
     ]);
-    // Each identity opens its attachment namespace and its thumbnail one.
+    // Each identity opens only its own attachment blob namespace (thumbnails
+    // live under derived keys in the engine blob store rather than an eager
+    // sibling namespace).
     expect(collapseConsecutiveDuplicates(initializedBlobNamespaces)).toEqual([
       identityA,
-      blobThumbnailNamespace(identityA),
       identityB,
-      blobThumbnailNamespace(identityB),
       identityA,
-      blobThumbnailNamespace(identityA),
     ]);
     view.unmount();
   },

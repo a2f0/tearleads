@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   initialThumbnailBackfillState,
+  publicThumbnailBackfillPhase,
   type ThumbnailBackfillEvent,
   type ThumbnailBackfillState,
   transitionThumbnailBackfill,
@@ -40,6 +41,11 @@ describe("thumbnail backfill machine", () => {
     expect(state.phase).toEqual({
       done: 1,
       run: 1,
+      status: "running",
+      total: 4,
+    });
+    expect(publicThumbnailBackfillPhase(state.phase)).toEqual({
+      done: 1,
       status: "running",
       total: 4,
     });

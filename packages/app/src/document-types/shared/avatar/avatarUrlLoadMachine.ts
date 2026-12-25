@@ -9,6 +9,14 @@ export type AvatarSlotState =
       readonly storageKey: string;
     }
   | {
+      /**
+       * Source is too large to auto-preview and had no cached thumbnail yet;
+       * stays settled across sync refreshes until `thumbnailChanged` fires.
+       */
+      readonly status: "awaiting-thumbnail";
+      readonly storageKey: string;
+    }
+  | {
       /** A newer read for the same blob, shown once it finishes. */
       readonly reload: object | null;
       readonly status: "published";
@@ -38,6 +46,8 @@ export type AvatarUrlLoadEvent =
       readonly type: "sync";
     }
   | {
+      /** True when a null result is an expected wait for a thumbnail, not a failure. */
+      readonly awaitingThumbnail?: boolean | undefined;
       readonly blobStore: BlobStore;
       readonly id: string;
       readonly request: object;
@@ -82,9 +92,9 @@ export function isCurrentAvatarLoad(
   const slot = state.slots.get(load.id);
   if (state.blobStore !== blobStore || slot?.storageKey !== load.storageKey)
     return false;
-  return slot.status === "loading"
-    ? slot.request === load.request
-    : slot.reload === load.request;
+  if (slot.status === "loading") return slot.request === load.request;
+  if (slot.status === "published") return slot.reload === load.request;
+  return false;
 }
 
 function snapshotPublishedUrls(
@@ -195,11 +205,20 @@ function transitionResolved(
 
   const nextSlots = new Map(state.slots);
   if (event.url === null) {
-    // A failed first read clears the slot so a later sync retries; a failed
-    // reload keeps what is shown.
-    if (slot.status === "published")
+    // A failed reload keeps what is shown. A first read that skipped a too-large
+    // original settles into `awaiting-thumbnail` so repeated syncs do not
+    // re-read until `thumbnailChanged` fires; an unexpected failure clears the
+    // slot so a later sync retries.
+    if (slot.status === "published") {
       nextSlots.set(event.id, { ...slot, reload: null });
-    else nextSlots.delete(event.id);
+    } else if (event.awaitingThumbnail) {
+      nextSlots.set(event.id, {
+        status: "awaiting-thumbnail",
+        storageKey: event.storageKey,
+      });
+    } else {
+      nextSlots.delete(event.id);
+    }
     return {
       state: { ...state, slots: nextSlots },
       toLoad: [],

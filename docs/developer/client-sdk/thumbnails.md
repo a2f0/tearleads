@@ -46,36 +46,35 @@ their own keys, so they last as long as the attachments beside them.
 
 `tearleads.thumbnails`
 ([`Thumbnails`](../../../packages/client-sdk/src/client/blobs/thumbnails.ts))
-holds the per-device setting. The host persists the user's choice, passes it
-as `thumbnailsEnabled` (on by default) when it creates the client, so nothing
-is drawn before it is applied, and applies changes with `setEnabled(enabled)`.
-While it is on and a renderer is present:
+holds the per-device setting and binds to the active Rust engine thumbnail
+backend
+([`engineThumbnailBackfill.ts`](../../../packages/app/src/providers/engine/engineThumbnailBackfill.ts)).
+The host persists the user's choice, passes it as `thumbnailsEnabled` (on by
+default) when it creates the client, so nothing is drawn before it is applied,
+and applies changes with `setEnabled(enabled)`. While it is on and a renderer
+is present:
 
-- Committing an upload or a download queues its thumbnails. Queued draws run
-  one at a time in the background, beside any backfill pass rather than after
-  it, and read each source back from the blob store. The upload or sync does
-  not wait for them. Draws still queued when the setting or the open database
-  changes, or the client is disposed, write nothing.
-- Disposing the client stops queued draws and any pass, as
-  `Tearleads.dispose()` ends that scope's other background work, but keeps
-  the open database. The app disposes the client at every identity change, so
-  the next identity's database starts a pass as it opens, and should the
-  change fail, a requested pass still runs.
-- A backfill pass draws every held attachment that has no thumbnail record.
-  It runs when a database opens or the setting is turned on.
-  `requestBackfill()` starts a pass, or one more after the pass under way.
-- A thumbnail whose file has gone, such as after its namespace was cleared,
-  loses its record when read, so the next pass draws it again.
+- Opening a database binds the engine backend and starts a backfill pass that
+  draws every held image or PDF attachment needing thumbnails under the current
+  `rendererVersion`. Attachment mutations, downloads, restores, and seeds
+  invalidate `sync-queues`, which clears skipped unheld keys and debounces a
+  follow-up pass via `requestBackfill()`, while the runner's own thumbnail
+  writes only bump `explorer` and `document-session` and never self-trigger
+  extra scans.
+- Sources over 64 MiB (`BLOB_THUMBNAIL_MAX_SOURCE_BYTES`) are refused from
+  candidate metadata without reading their bytes across the engine bridge.
+- Disposing the client stops any active pass, as `Tearleads.dispose()` ends
+  that scope's other background work, while leaving the facade reusable for
+  the next identity.
 
 Turning the setting off stops drawing and aborts a running pass. Thumbnails
-already drawn are kept and still read. In the Rust engine, a source the
-renderer refuses, or whose type gets no thumbnail, is recorded as
-`unrenderable` under `renderer_version` and not tried again until the renderer
-version bumps or the cache is cleared; transient failures can be recorded as
-`retryable` with a bounded retry budget (three attempts with cooldown via
-`next_retry_at_ms`) before settling as `unrenderable` (wiring the app runner
-to pass `rendererVersion`, record `retryable`, and schedule cooldown wake-ups
-is tracked as the follow-up app PR). Reclaiming an orphaned attachment, purging
+already drawn are kept and still read. A source the renderer refuses, or
+whose type gets no thumbnail, is recorded as `unrenderable` under the current
+`rendererVersion` and not tried again until the renderer version bumps or the
+cache is cleared; transient failures (including `pdf.js`'s
+`UnknownErrorException`) are recorded as `retryable` with a bounded retry
+budget (three attempts with cooldown via `next_retry_at_ms`, waking on a timer)
+before settling as `unrenderable`. Reclaiming an orphaned attachment, purging
 a document's unreferenced blobs, or restoring a backup removes the affected
 thumbnail files and `blob_thumbnails` rows
 ([`local_files.rs`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/local_files.rs),
@@ -175,7 +174,8 @@ sends errors only, never performance data.
 | Member | What it does |
 | --- | --- |
 | `read(storageKey, size)` | Returns an `AttachmentThumbnail` (`bytes` and `mimeType`) or `null` |
-| `subscribeChanges(listener)` | Calls the listener with a storage key whose thumbnails were drawn or deleted, or with `null` when a database opened or closed, so every earlier read is out of date |
+| `clear()` | Stops any active pass, removes cached thumbnails and `blob_thumbnails` rows for the open database, notifies `subscribeChanges(null)`, and starts a fresh backfill pass when enabled |
+| `subscribeChanges(listener)` | Calls the listener with a storage key whose thumbnails were drawn or deleted, or with `null` when a database opened, closed, or its cache cleared, so every earlier read is out of date |
 | `subscribeDraws(listener)` | Calls the listener with each attempted draw (see [Logs and profiling](#logs-and-profiling)) |
 | `backfill` | A `ThumbnailBackfillPhase`: `off`, `waiting` for a database, `running` with `done` and `total`, or `idle` |
 | `enabled` | The current setting |
@@ -205,13 +205,13 @@ type.
 - **PDFs** load pdf.js on first use, parse in its worker with XFA off, and draw
   the first page once at the largest edge. Embedded images over the same pixel
   limit are skipped (`maxImageSize`). pdf.js 6 runs no document scripts and
-  compiles no fonts with `eval`. A file pdf.js cannot read is refused:
-  `InvalidPDFException` or `UnknownErrorException` (the worker's wrapper for
-  any other parse failure, such as a broken page tree) as `unreadable-pdf`,
+  compiles no fonts with `eval`. Unambiguously unreadable PDFs are refused
+  immediately: `InvalidPDFException` as `unreadable-pdf`,
   `PasswordException` as `password-pdf`, and no first page
-  (`Invalid page request.`) as `no-pages`. Any other failure, such
-  as a worker that failed to load or a canvas the browser would not give
-  while drawing, throws, so the next pass tries again.
+  (`Invalid page request.`) as `no-pages`. `UnknownErrorException` (which the
+  worker uses for both transient faults and generic parse failures) and other
+  runtime/worker/canvas errors throw so the engine's bounded retry budget
+  retries them up to three times before settling as `unrenderable`.
 
 Each size is encoded as WebP, or PNG where the browser cannot encode WebP.
 Only data a decoder rejects as undecodable (`InvalidStateError`, or the
@@ -243,8 +243,11 @@ through its thumbnail. Full-size previews and zoom still read the original.
 
 ## Clearing the cache
 
-`EngineThumbnailService/ClearBlobThumbnails` (`clearBlobThumbnails`) removes
-every tracked thumbnail blob (`@small` and `@large`) and clears the device-local
-`blob_thumbnails` table; committing a backup restore does the same. Nothing else
-refers to them, so clearing the cache loses no data, and the next backfill draws
-them again. Backups skip both.
+Settings > General provides a **Clear thumbnail cache** action beside
+**Generate thumbnails** (`tearleads.thumbnails.clear()`), backed by
+`EngineThumbnailService/ClearBlobThumbnails` (`clearBlobThumbnails`). Clearing
+removes every tracked thumbnail blob (`@small` and `@large`), empties the
+device-local `blob_thumbnails` table, resets mounted displays, and starts a
+fresh backfill pass when generation is enabled; committing a backup restore
+also clears prior thumbnails. Nothing else refers to them, so clearing the
+cache loses no data. Backups skip both.
