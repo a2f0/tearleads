@@ -123,17 +123,7 @@ fn a_false_policy_is_recorded_by_a_pass_that_has_to_stop() {
 /// What the pass verified itself is no reason to ask for the others again.
 #[test]
 fn an_older_state_is_recorded_after_another_name_was_read() {
-    let mut names = Names::of(USER_ID);
-    let old = served_policy(&names.server.host, ORG_ID);
-    let _ = names.server.commit("addUserToGroup", &add_bob());
-    names.list_groups();
-    names.want();
-    let _ = names.step();
-    assert_eq!(names.shown(), family());
-
-    let leave = json!({ "groupId": GROUP_ID, "userId": BOB_ID });
-    let _ = names.server.commit("removeUserFromGroup", &leave);
-    names.list_groups();
+    let (mut names, old) = after_bob_left();
     // Members stands for another group that somebody made. It comes first, and the
     // organization's policy that this device has names its state.
     names.sql(

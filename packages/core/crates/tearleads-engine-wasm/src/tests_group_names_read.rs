@@ -409,9 +409,9 @@ fn the_host_asks_for_the_names_of_one_organization() {
     );
 }
 
-/// Nothing else has verified anything meanwhile, so asking again would bring the same.
-#[test]
-fn an_older_state_is_recorded_without_asking_again() {
+/// Bob has left the group, and this device knows the organization from before that. Also
+/// returns the organization's policy from before he joined.
+fn after_bob_left() -> (Names, Value) {
     let mut names = Names::of(USER_ID);
     let old = served_policy(&names.server.host, ORG_ID);
     let _ = names.server.commit("addUserToGroup", &add_bob());
@@ -420,9 +420,16 @@ fn an_older_state_is_recorded_without_asking_again() {
     let _ = names.step();
     assert_eq!(names.shown(), family());
 
-    let leave = json!({ "groupId": GROUP_ID, "userId": BOB_ID, "signerPublicKeys": [] });
+    let leave = json!({ "groupId": GROUP_ID, "userId": BOB_ID });
     let _ = names.server.commit("removeUserFromGroup", &leave);
     names.list_groups();
+    (names, old)
+}
+
+/// Nothing else has verified anything meanwhile, so asking again would bring the same.
+#[test]
+fn an_older_state_is_recorded_without_asking_again() {
+    let (mut names, old) = after_bob_left();
     names.refusal = Some((200, old));
     names.want();
     assert_eq!(names.step(), [ORG_ID]);
