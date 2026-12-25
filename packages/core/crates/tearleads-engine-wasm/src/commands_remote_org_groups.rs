@@ -4,11 +4,10 @@
 //! write-ahead `principal_mutation_journal`.
 
 use serde_json::Value;
-use tearleads_client::repos::org_anchors::record_principal_grant_retirement;
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 use tearleads_engine::admin::group_commit::{
-    AuthoredGroupCommit, GrantedContainers, GroupCommitChange, GroupCommitInput,
-    author_group_commit, directory_group_policies,
+    AuthoredGroupCommit, GroupCommitChange, GroupCommitInput, author_group_commit,
+    directory_group_policies,
 };
 use tearleads_engine::admin::group_metadata::seal_group_name;
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -23,41 +22,32 @@ use tearleads_engine::admin::policy_journal::{
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, PrincipalSigner};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
-};
+use tearleads_engine::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 
 use crate::commands_remote_containers::{
-    current_user_targets, merge_caller_keys, merge_group_policies, merge_signer_public_keys,
+    current_user_targets, merge_caller_keys, merge_signer_public_keys,
 };
 use crate::commands_remote_org_group_keys::{adopt_committed_groups, keep_new_group_name};
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
-use crate::commands_remote_org_remat::{
-    RewritePlan, persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
-};
-use crate::commands_remote_org_remat_plan::{RematClientPorts, RematMutationInputs};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::encode_sync_error_payload;
 use crate::sync_effects::StepHttpPort;
 
+#[path = "commands_remote_org_group_access.rs"]
+mod access;
 #[path = "commands_remote_org_group_basis.rs"]
 mod basis;
+#[path = "commands_remote_org_group_folders.rs"]
+mod folders;
 
 use basis::{ChangeBasis, Settled};
+use folders::{Submission, submit_with_containers};
 
 type CommitReport = (Value, Vec<&'static str>);
 pub(crate) type CommitResult = Result<CommitReport, SyncError>;
-
-/// What became of a signed commit that rewrites folders.
-enum Submission {
-    Sent(JournalSubmitOutcome),
-    /// Nothing was sent. It has to be signed again without the grants of these folders,
-    /// which were deleted.
-    SignAgain(StringSet),
-}
 
 /// What became of one attempt to commit a group change.
 enum CommitAttempt {
@@ -398,102 +388,4 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
             Ok(CommitAttempt::Finished(report))
         }
     }
-}
-
-/// Submits a commit together with the containers it rewrites, and stores the
-/// containers the server acknowledged.
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-fn submit_with_containers<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
-    spec: &GroupCommitSpec,
-    user_targets: &StringMap<UserEncryptionTarget>,
-    containers: &GrantedContainers,
-    mutation: &mut AuthoredPrincipalMutation,
-    group_head: Option<&PrincipalHeadRef>,
-    now_iso: &str,
-) -> Result<Submission, SyncError> {
-    let group_policies = merge_group_policies(
-        &containers.group_policies,
-        executor
-            .as_deref()
-            .map(DefaultSyncLaneExecutor::group_policies),
-    );
-    let mut signers = merge_signer_public_keys(
-        &spec.signer_public_keys,
-        executor
-            .as_deref()
-            .map(DefaultSyncLaneExecutor::signer_public_keys),
-    );
-    let mut warmed_chains = Vec::new();
-    let inputs = RematMutationInputs {
-        author: spec.author.loaded()?,
-        user_targets,
-        user_chain_histories: executor
-            .as_deref()
-            .map(DefaultSyncLaneExecutor::trusted_chain_histories),
-        caller_keys: &containers.caller_keys,
-        group_policies: &group_policies,
-        now_iso,
-    };
-    let mut ports = RematClientPorts {
-        storage,
-        client,
-        rng,
-        held,
-        signers: &mut signers,
-        warmed_chains: &mut warmed_chains,
-    };
-    let plan = plan_container_rewrite(&mut ports, &inputs, &spec.group_id, containers, mutation)?;
-    let mut rewrite = match plan {
-        RewritePlan::Ready(rewrite) => rewrite,
-        RewritePlan::SignAgain {
-            without_grant,
-            renewed,
-        } => {
-            if let Some(exec) = executor {
-                exec.evict_container_projections(&renewed);
-            }
-            return Ok(Submission::SignAgain(without_grant));
-        }
-    };
-    let outcome = submit_with_carried_retries(
-        &mut ports,
-        &inputs,
-        &mut rewrite,
-        spec,
-        containers.member.is_none(),
-        mutation,
-    )?;
-    let JournalSubmitOutcome::Committed { response } = &outcome else {
-        return Ok(Submission::Sent(outcome));
-    };
-    let evicted = persist_container_rewrite(&mut ports, &inputs, &rewrite, response)?;
-    if let (Some(container_id), Some(head)) = (&containers.revoked_container_id, group_head) {
-        record_principal_grant_retirement(
-            storage,
-            &spec.scope.organization_id,
-            container_id,
-            &spec.group_id,
-            &head.state_hash,
-        )?;
-    }
-    if let Some(exec) = executor {
-        for (root_sig, synced) in &warmed_chains {
-            let _ = exec.register_synced_user_chain(root_sig, synced);
-        }
-        for (epoch_id, kek) in &rewrite.state.temp_keks {
-            let _ = exec
-                .known_container_keks_mut()
-                .insert(epoch_id.clone(), kek.clone());
-        }
-        if !evicted.is_empty() {
-            exec.evict_container_projections(&evicted);
-        }
-    }
-    Ok(Submission::Sent(outcome))
 }

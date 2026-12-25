@@ -134,6 +134,40 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
     Ok((answer, slices))
 }
 
+/// Gives a group access to a folder, as the folder is now. The session holds the group's
+/// policy. If the group has just this access by name already, nothing is sent and the answer
+/// says so.
+pub(crate) fn share_with_group<H: EngineHostCallbacks>(
+    ports: &mut HostMutationPorts<'_, '_, '_, '_, H>,
+    spec: &ContainerMutationSpec,
+    now_iso: &str,
+) -> Result<Answer, SyncError> {
+    let ContainerMutationOp::ShareWithGroup {
+        container_id,
+        group_id,
+        access_level,
+        ..
+    } = &spec.op
+    else {
+        return Err(SyncError::protocol("expected a share with a group"));
+    };
+    ports.change_current_folder(container_id, now_iso, |ports, folder| {
+        if access_by_name(folder, "group", group_id) == Some(access_level) {
+            return Ok(already_so());
+        }
+        attempt_container_mutation(
+            ports.storage,
+            ports.client,
+            ports.rng,
+            ports.held,
+            Some(&mut *ports.exec),
+            spec,
+            folder,
+            now_iso,
+        )
+    })
+}
+
 /// Whom a share gives the folder to, and what the answer goes on from.
 fn recipient_of<'a>(
     op: &'a ContainerMutationOp,

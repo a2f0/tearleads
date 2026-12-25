@@ -2,7 +2,10 @@ import type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
 } from "@tearleads/core/engine-wasm";
-import { PendingPrincipalMutationError } from "../../data/principals/principalMutationJournalRecord";
+import {
+  GroupShareNameMismatchError,
+  PendingPrincipalMutationError,
+} from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import {
   EngineRemoteWorkflowError,
@@ -87,6 +90,8 @@ const MAX_DIVERGED_RUNS = 3;
  * Makes one group change that the engine plans itself: it reads the policies and the
  * people, and starts over if somebody else was faster. It takes several runs if there are
  * many groups or people. Returns null if there was nothing left to change.
+ *
+ * Throws `GroupShareNameMismatchError` if the group is not called what the user chose it by.
  */
 export async function runEngineGroupChange(
   client: EngineClient,
@@ -109,6 +114,11 @@ export async function runEngineGroupChange(
     }
     const answer = readRecordField(outcome, "outcome");
     if (answer === "already_so") return null;
+    if (answer === "other_group_name") {
+      throw new GroupShareNameMismatchError(
+        "The signed name of the group is not the one that was chosen",
+      );
+    }
     if (answer !== "continue") return readCommitted(outcome, failureMessage);
   }
   throw new Error(failureMessage);

@@ -42,6 +42,7 @@ const GROUP_CHANGES: ReadonlyArray<EngineRemoteGroupCommitChange> = [
   { operation: "removeUserFromGroup", userId: OTHER_USER_ID },
   {
     accessLevel: "write",
+    chosenGroupName: "Family",
     containerId: CONTAINER_ID,
     operation: "setGrant",
   },
@@ -165,6 +166,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
   test("each group commit sends only the fields its change names", () => {
     const changeFields = [
       "accessLevel",
+      "chosenGroupName",
       "containerId",
       "identityBundleFingerprint",
       "metadataProjectionJson",

@@ -4,6 +4,7 @@
 
 pub mod granted_folders;
 pub mod group_change_reads;
+pub mod group_choice;
 /// Authoring of one group change as the complete set of policies it commits.
 pub mod group_commit;
 mod group_commit_containers;

@@ -87,6 +87,7 @@ pub(crate) fn decode_group_commit(
             "organizationStateHash",
         )?,
         change,
+        chosen_group_name: opt_string(commit.chosen_group_name.as_deref(), "chosenGroupName")?,
         author,
         caller_keys: decode_caller_keys_proto(commit.caller_keys.as_ref()),
         user_targets: decode_user_targets_proto(&commit.user_targets)?,

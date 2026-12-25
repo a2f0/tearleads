@@ -16,7 +16,7 @@ export interface EngineRemoteGroupCommitBaseInput
   /**
    * The organization policy to build on, as `loadPolicyHistory` verified it. Without it
    * the engine reads the policies and the people's keys itself, which it can do for
-   * `revokeGrant` and `deleteGroup`.
+   * `deleteGroup`, `setGrant` and `revokeGrant`.
    */
   readonly organizationStateHash?: string;
 }
@@ -41,6 +41,11 @@ export type EngineRemoteGroupCommitChange =
       readonly operation: "setGrant";
       readonly containerId: string;
       readonly accessLevel: string;
+      /**
+       * The name by which the user chose the group. The engine needs it if it reads the
+       * policies itself, and shares nothing if the signed name is another one.
+       */
+      readonly chosenGroupName?: string;
     }
   | { readonly operation: "revokeGrant"; readonly containerId: string };
 

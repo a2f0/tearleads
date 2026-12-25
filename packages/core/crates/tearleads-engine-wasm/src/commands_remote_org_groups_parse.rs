@@ -67,6 +67,8 @@ pub(crate) struct GroupCommitSpec {
     /// keys of the people as well.
     pub(crate) organization_state_hash: Option<String>,
     pub(crate) change: RequestedGroupChange,
+    /// The name by which the user chose the group, if the engine has to check it.
+    pub(crate) chosen_group_name: Option<String>,
     pub(crate) author: SyncAuthorInputCore,
     pub(crate) caller_keys: CallerUnwrapKeys,
     pub(crate) user_targets: StringMap<UserEncryptionTarget>,
@@ -147,6 +149,7 @@ pub(crate) fn parse_group_commit_spec(
         read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
         organization_state_hash: opt_str(params, "organizationStateHash")?.map(str::to_owned),
         change,
+        chosen_group_name: opt_str(params, "chosenGroupName")?.map(str::to_owned),
         author: crate::commands_sync_creds::parse_author_input_json(params)?,
         caller_keys: parse_caller_keys(params)?,
         user_targets: parse_user_targets(params)?,

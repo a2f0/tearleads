@@ -228,6 +228,7 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
       assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
+      assertWellFormedString("group commit.chosen group name", request?.groupCommit?.chosenGroupName);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     remoteRootAdmin(request) {
@@ -491,6 +492,7 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
       assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
+      assertWellFormedString("group commit.chosen group name", request?.groupCommit?.chosenGroupName);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     async remoteRootAdmin(request) {

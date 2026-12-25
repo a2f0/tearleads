@@ -18,7 +18,6 @@ const STALE = "HTTP 409 (container_mutation_state_stale): stale";
 async function refusedShare(error: string, errorCode?: string) {
   const alice = await createAuthorRuntime("user-alice");
   const harness = createShareWorkflowHarness({
-    containerId: "folder-1",
     onWorkflow: () => ({ error, errorCode, ok: false }),
   });
   const logged: string[] = [];

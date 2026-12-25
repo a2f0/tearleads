@@ -190,6 +190,7 @@ impl SharedFolder {
         for id in ids.as_array().unwrap() {
             let mut one = match id.as_str().unwrap() {
                 OTHER_ID => projection_batch(ORG_ID, &[&self.other]),
+                FOLDER_ID => projection_batch(ORG_ID, &[&self.groups.folder]),
                 BELOW_ID => match &self.below {
                     Some(below) => served(below),
                     None => failed(BELOW_ID, 404, "container_not_found"),

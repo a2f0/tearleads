@@ -281,20 +281,13 @@ export {
   runEngineSyncQueryContainerProjections,
 } from "./org/engineContainerRemoteWorkflow";
 export {
-  buildGroupShareSigners,
-  loadContainerProjection,
-  type ParsedGroupPolicyHead,
-  parseGroupPolicyHead,
-  parsePolicyHistoryCurrentBundle,
   resolveShareAuthorContext,
-  type ShareAuthorContext,
   verifyEngineRosterRecipient,
 } from "./org/engineContainerShareHelpers";
 export {
   runEngineShareContainerWithGroup,
   runEngineShareContainerWithUser,
 } from "./org/engineContainerShareWorkflow";
-export { commitEngineGroupContainerGrant } from "./org/engineGroupGrantCommit";
 export {
   cacheEngineCustomGroupName,
   engineGroupNameRetryDelay,

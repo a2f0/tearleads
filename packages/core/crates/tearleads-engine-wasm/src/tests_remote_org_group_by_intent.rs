@@ -6,6 +6,9 @@ use super::returned::change_of;
 use super::*;
 use crate::tests_sync_credentials_device::run_sql;
 
+#[path = "tests_remote_org_group_share_by_intent.rs"]
+mod share;
+
 /// What the page asks for. It has read nothing.
 fn revoke_from(group_id: &str, container_id: &str) -> Value {
     json!({

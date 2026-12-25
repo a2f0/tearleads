@@ -7,11 +7,13 @@ use tearleads_engine::admin::group_change_reads::{read_directory_of, read_group_
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::current_folder::{access_by_name, is_overtaken};
+use tearleads_engine::sync::current_folder::is_overtaken;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::recipient_checkpoints::Recipient;
 use tearleads_engine::sync::{MutationPorts, SyncError};
 
+use super::access::answer_without_commit;
 use crate::commands_remote_containers_rotate::already_so;
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
@@ -101,7 +103,9 @@ impl ChangeBasis {
                 ..
             }
         );
-        if !(is_unexplained || is_overtaken(err)) || conflicts > MAX_CONFLICTS {
+        // Whoever reads a group that was out of date reads the organization with it.
+        let is_behind = matches!(err, SyncError::RecipientBehind(Recipient::Organization(_)));
+        if !(is_unexplained || is_behind || is_overtaken(err)) || conflicts > MAX_CONFLICTS {
             return false;
         }
         let refused_on = is_unexplained.then(|| std::mem::take(state_hash));
@@ -141,7 +145,7 @@ impl ChangeBasis {
             &spec.change,
             RequestedGroupChange::Edit(GroupCommitChange::Delete)
         );
-        let (organization, folders) = if is_deletion {
+        let (organization, group) = if is_deletion {
             match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
                 // A deletion builds on nothing else.
                 Some(now) if refused_on.as_ref() == Some(&now.state_hash) => {
@@ -153,10 +157,10 @@ impl ChangeBasis {
         } else {
             let limit = REQUESTS_FOR_READS;
             let read = read_group_now(storage, client, organization_id, group_id, limit, now_iso)?;
-            let Some(now) = read else {
+            let Some(group) = read else {
                 return Ok(in_another_run());
             };
-            (now.organization, Some(now.folders))
+            (group.organization.clone(), Some(group))
         };
         let mut ports = MutationPorts {
             exec,
@@ -166,24 +170,27 @@ impl ChangeBasis {
             rng,
             held,
         };
-        if let RequestedGroupChange::Edit(GroupCommitChange::RevokeGrant { container_id }) =
-            &spec.change
-            && folders.is_some_and(|folders| !folders.contains(container_id))
-        {
-            // A folder can name a group whose policy does not list it any more.
-            let folder = ports.current_folder(container_id, now_iso)?;
-            if access_by_name(&folder, "group", group_id).is_none() {
-                return Ok(Settled::Answered(already_so()));
+        let mut people = organization.admins;
+        if let Some(group) = &group {
+            if let Some(answer) = answer_without_commit(&mut ports, spec, group, now_iso)? {
+                return Ok(Settled::Answered(answer));
+            }
+            if !matches!(
+                spec.change,
+                RequestedGroupChange::Edit(GroupCommitChange::SetGrant(_))
+            ) {
+                // The group may get a new key.
+                people.extend(group.summary.member_user_ids.iter().cloned());
             }
         }
-        let people = ports.people_without_key(&organization.people)?;
-        for user_id in &people {
+        let unread = ports.people_without_key(&people)?;
+        for user_id in &unread {
             if ports.client.requests_sent() >= REQUESTS_FOR_READS {
                 return Ok(in_another_run());
             }
             let _ = ports.newest_key_of(user_id, now_iso)?;
         }
-        if people.len() > FEW_PEOPLE {
+        if unread.len() > FEW_PEOPLE {
             return Ok(in_another_run());
         }
         *self = Self::Read {

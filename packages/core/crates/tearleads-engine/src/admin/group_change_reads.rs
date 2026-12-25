@@ -1,10 +1,12 @@
 //! The signed policies that a change of a group builds on, as the server has them now.
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::http::AdminHttpClient;
 use super::personal_org_rotation_trust::ResolvedRotationTrust;
+use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_history_directory::GroupRole;
 use super::policy_snapshot::parse_snapshot_from_summary;
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group, load_organization};
 use crate::sync::SyncError;
@@ -14,21 +16,28 @@ use crate::sync::SyncError;
 const FEW_REQUESTS: usize = 12;
 
 /// An organization whose policies this device has just verified.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct OrganizationNow {
+    /// The organization.
+    pub organization_id: String,
     /// The state of the organization's policy, which the change names.
     pub state_hash: String,
-    /// Everyone whom the change may wrap new keys for.
-    pub people: StringSet,
+    /// Everyone in Admins. Each change signs a new policy of the organization, whose key is
+    /// wrapped for them.
+    pub admins: StringSet,
 }
 
 /// An organization and one of its groups, whose policies this device has just verified.
 #[derive(Debug)]
 pub struct GroupNow {
-    /// The organization. Its people are everyone in the group and in Admins.
+    /// The organization.
     pub organization: OrganizationNow,
-    /// The folders that the group's policy lists.
-    pub folders: StringSet,
+    /// What the organization's policy says the group is.
+    pub role: GroupRole,
+    /// The group's policy.
+    pub summary: VerifiedPrincipalHistorySummary,
+    /// The access that the group's policy gives it, by folder.
+    pub grants: StringMap<String>,
 }
 
 /// Whoever has signed a policy is read by what the signed lists name of them.
@@ -46,10 +55,11 @@ where
     i64::try_from(client.now_ms()).unwrap_or(i64::MAX)
 }
 
-fn with_admins(organization: LoadedOrganization) -> OrganizationNow {
+fn now(organization: LoadedOrganization) -> OrganizationNow {
     OrganizationNow {
+        organization_id: organization.summary.head.principal_id,
         state_hash: organization.summary.head.state_hash,
-        people: StringSet::from_iter(organization.admins.member_user_ids),
+        admins: StringSet::from_iter(organization.admins.member_user_ids),
     }
 }
 
@@ -95,17 +105,19 @@ where
     if client.as_sync_client().requests_sent() - sent > FEW_REQUESTS {
         return Ok(None);
     }
-    let group = in_group.ok_or_else(|| {
+    let summary = in_group.ok_or_else(|| {
         SyncError::Protocol(format!(
             "group {group_id} is not in the organization directory"
         ))
     })?;
-    let grants = parse_snapshot_from_summary(&group)?.grants.into_iter();
-    let mut organization = with_admins(loaded);
-    organization.people.extend(group.member_user_ids);
+    let grants = parse_snapshot_from_summary(&summary)?.grants.into_iter();
     Ok(Some(GroupNow {
-        organization,
-        folders: StringSet::from_iter(grants.map(|grant| grant.container_id)),
+        role: GroupRole::in_directory(&loaded.descriptor, group_id),
+        organization: now(loaded),
+        grants: grants
+            .map(|it| (it.container_id, it.access_level))
+            .collect(),
+        summary,
     }))
 }
 
@@ -134,5 +146,5 @@ where
     let mut heads = loaded.descriptor.group_heads.iter();
     Ok(heads
         .any(|head| head.principal_id == group_id)
-        .then(|| with_admins(loaded)))
+        .then(|| now(loaded)))
 }
