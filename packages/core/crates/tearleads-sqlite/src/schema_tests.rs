@@ -91,7 +91,7 @@ fn full_canonical_schema_boots_on_persistent_chacha20_sqlite_with_fts5_and_vacuu
 
         let expected_tables: Vec<String> = all_tables().iter().map(|t| t.name.to_owned()).collect();
         assert_eq!(actual_tables, expected_tables);
-        assert_eq!(actual_indexes.len(), 45);
+        assert_eq!(actual_indexes.len(), 46);
 
         // Exercise external-content FTS5 (word + trigram) and confirm survival across VACUUM.
         conn.exec(&SqlQuery {
