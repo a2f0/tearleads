@@ -97,8 +97,6 @@ pub(crate) struct OrganizationCheckRun {
     pub(crate) now_iso: String,
     answers: Vec<RecordedHttpStep>,
     settled: usize,
-    /// What it found with `answers`, while it lacks one.
-    unfinished: Option<CheckReport>,
     /// Trust epoch when the first of `answers` was asked for.
     asked_at_epoch: u64,
     restarts: u8,
@@ -147,7 +145,6 @@ impl WasmSyncRuntime {
             now_iso: format_epoch_ms_iso(now_ms),
             answers: Vec::new(),
             settled: 0,
-            unfinished: None,
             asked_at_epoch: self.trust_epoch(),
             restarts: 0,
         };
@@ -202,12 +199,12 @@ impl WasmSyncRuntime {
         mut run: OrganizationCheckRun,
         effects: &mut Vec<HostEffect>,
     ) {
-        let Some(request) = self.run_organization_check(host, &mut run, effects) else {
+        let Some((request, found)) = self.run_organization_check(host, &mut run, effects) else {
             return;
         };
         if run.answers.len() >= MAX_REMOTE_WORKFLOW_STEPS {
             // What has a result is out of the way, so another pass gets further.
-            if self.note_refused_names(host, &mut run, effects) || run.settled > 0 {
+            if self.note_refused_names(host, &run, found, effects) || run.settled > 0 {
                 self.check_again(run);
             } else {
                 self.finish_names(&run, None, host.now_ms());
@@ -224,13 +221,14 @@ impl WasmSyncRuntime {
         self.schedule_remote_http(op, request, effects);
     }
 
-    /// Runs the check with the answers it has. Returns the request it needs next.
+    /// Runs the check with the answers it has. Returns the request it needs next, and what it
+    /// has found so far.
     fn run_organization_check<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         run: &mut OrganizationCheckRun,
         effects: &mut Vec<HostEffect>,
-    ) -> Option<HttpRequest> {
+    ) -> Option<(HttpRequest, CheckReport)> {
         loop {
             let clock = FixedClock(host.now_ms());
             let mut storage = HostStoragePort::new(host);
@@ -263,9 +261,8 @@ impl WasmSyncRuntime {
                     run.asked_at_epoch = self.trust_epoch();
                 }
             }
-            if wanted.is_some() {
-                run.unfinished = Some(report);
-                return wanted;
+            if let Some(request) = wanted {
+                return Some((request, report));
             }
             let mut refusals = report.refusals.iter();
             if is_overtaken
@@ -290,10 +287,10 @@ impl WasmSyncRuntime {
     fn note_refused_names<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        run: &mut OrganizationCheckRun,
+        run: &OrganizationCheckRun,
+        report: CheckReport,
         effects: &mut Vec<HostEffect>,
     ) -> bool {
-        let report = run.unfinished.take().unwrap_or_default();
         let (OrganizationCheck::GroupNames { pass }, Some(found)) = (run.check, report.names)
         else {
             return false;
