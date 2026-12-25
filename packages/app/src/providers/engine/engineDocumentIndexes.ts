@@ -10,6 +10,7 @@ import { subscribeEngineDocumentListChanges } from "./useEngineSlice";
 const BACKFILL_BATCH_LIMIT = 32;
 const MAX_BACKFILL_BATCHES = 512;
 const BACKFILL_CONTINUATION_DELAY_MS = 20;
+const CHANGE_REFRESH_COALESCE_MS = 200;
 
 const INITIAL_INDEX_SNAPSHOT: DocumentIndexSnapshot = {
   revision: 0,
@@ -36,6 +37,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
   private readonly listeners = new Set<() => void>();
   private retainCount = 0;
   private passState: BackfillPassState = { status: "idle" };
+  private changeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeChanges: (() => void) | null = null;
   private snapshot: DocumentIndexesSnapshot = {
     calendar: INITIAL_INDEX_SNAPSHOT,
@@ -71,11 +73,17 @@ class EngineDocumentIndexes implements DocumentIndexes {
       this.unsubscribeChanges = subscribeEngineDocumentListChanges(
         this.client,
         () => {
-          if (this.retainCount === 0) return;
-          this.publish({
-            revision: this.snapshot.search.revision + 1,
-            state: this.snapshot.search.state,
-          });
+          if (this.retainCount === 0 || this.changeRefreshTimer !== null) {
+            return;
+          }
+          this.changeRefreshTimer = setTimeout(() => {
+            this.changeRefreshTimer = null;
+            if (this.retainCount === 0) return;
+            this.publish({
+              revision: this.snapshot.search.revision + 1,
+              state: this.snapshot.search.state,
+            });
+          }, CHANGE_REFRESH_COALESCE_MS);
         },
       );
       this.scheduleRun(undefined, 0);
@@ -103,6 +111,10 @@ class EngineDocumentIndexes implements DocumentIndexes {
   private transitionToIdle(): void {
     this.unsubscribeChanges?.();
     this.unsubscribeChanges = null;
+    if (this.changeRefreshTimer !== null) {
+      clearTimeout(this.changeRefreshTimer);
+      this.changeRefreshTimer = null;
+    }
     if (this.passState.status === "yielded") {
       clearTimeout(this.passState.timer);
     }

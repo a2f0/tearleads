@@ -53,7 +53,6 @@ function useTrackedDocumentSummarySubscription(params: {
   } = params;
   const engineClient = useIdentityEngineClient();
   const pendingTrackedSummariesRef = useRef(new Map<string, DocumentSummary>());
-  const pendingEngineRefreshRef = useRef(false);
   const flushTrackedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -64,37 +63,29 @@ function useTrackedDocumentSummarySubscription(params: {
   const flushTrackedDocumentSummaries = useCallback(() => {
     flushTrackedTimerRef.current = null;
     const pending = pendingTrackedSummariesRef.current;
-    const hasEngineRefresh = pendingEngineRefreshRef.current;
-    pendingEngineRefreshRef.current = false;
-    if (pending.size === 0 && !hasEngineRefresh) {
+    if (pending.size === 0) {
       return;
     }
 
     const updates = Array.from(pending.values());
     pending.clear();
     setDocumentListRevision((revision) => revision + 1);
-    if (updates.length > 0) {
-      setDocumentSummaries((currentDocumentSummaries) =>
-        applyTrackedDocumentSummaryUpdates(currentDocumentSummaries, updates),
-      );
-    }
+    setDocumentSummaries((currentDocumentSummaries) =>
+      applyTrackedDocumentSummaryUpdates(currentDocumentSummaries, updates),
+    );
   }, [setDocumentListRevision, setDocumentSummaries]);
-
-  const scheduleTrackedFlush = useCallback(() => {
-    if (flushTrackedTimerRef.current === null) {
-      flushTrackedTimerRef.current = setTimeout(
-        flushTrackedDocumentSummaries,
-        TRACKED_SUMMARY_FLUSH_MS,
-      );
-    }
-  }, [flushTrackedDocumentSummaries]);
 
   const mergeTrackedDocumentSummary = useCallback(
     (nextDocument: DocumentSummary) => {
       pendingTrackedSummariesRef.current.set(nextDocument.id, nextDocument);
-      scheduleTrackedFlush();
+      if (flushTrackedTimerRef.current === null) {
+        flushTrackedTimerRef.current = setTimeout(
+          flushTrackedDocumentSummaries,
+          TRACKED_SUMMARY_FLUSH_MS,
+        );
+      }
     },
-    [scheduleTrackedFlush],
+    [flushTrackedDocumentSummaries],
   );
 
   useEffect(() => {
@@ -111,30 +102,34 @@ function useTrackedDocumentSummarySubscription(params: {
         flushTrackedTimerRef.current = null;
       }
       pendingTrackedSummariesRef.current.clear();
-      pendingEngineRefreshRef.current = false;
     };
   }, [containerId, domainScope, mergeTrackedDocumentSummary, tearleads]);
 
+  // Workspace-wide engine changes keep their own timer so switching folders
+  // does not drop a pending refresh for unscoped list consumers (orphaned /
+  // recovery views).
   useEffect(() => {
     if (!engineClient) {
       return undefined;
     }
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = subscribeEngineDocumentListChanges(engineClient, () => {
-      pendingEngineRefreshRef.current = true;
-      scheduleTrackedFlush();
+      if (timer !== null) {
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        setDocumentListRevision((revision) => revision + 1);
+      }, TRACKED_SUMMARY_FLUSH_MS);
     });
     return () => {
       unsubscribe();
-      pendingEngineRefreshRef.current = false;
-      if (
-        pendingTrackedSummariesRef.current.size === 0 &&
-        flushTrackedTimerRef.current !== null
-      ) {
-        clearTimeout(flushTrackedTimerRef.current);
-        flushTrackedTimerRef.current = null;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
       }
     };
-  }, [engineClient, scheduleTrackedFlush]);
+  }, [engineClient, setDocumentListRevision]);
 }
 
 interface ExplorerDocumentSummaryLoadersParams {

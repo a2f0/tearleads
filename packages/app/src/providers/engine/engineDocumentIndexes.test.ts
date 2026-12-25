@@ -7,7 +7,7 @@ import {
 import { waitFor } from "@testing-library/react";
 import { getOrCreateEngineDocumentIndexes } from "./engineDocumentIndexes";
 
-test("EngineDocumentIndexes advances revision on document/attachment invalidations while retained and ignores thumbnail or empty sync ticks", async () => {
+function createTestIndexClient() {
   const pushRef: { current: EngineTransportPushHandlers | null } = {
     current: null,
   };
@@ -40,7 +40,11 @@ test("EngineDocumentIndexes advances revision on document/attachment invalidatio
       };
     },
   };
-  const client = createEngineClient(transport);
+  return { client: createEngineClient(transport), pushRef, seenMethods };
+}
+
+test("EngineDocumentIndexes coalesces document/attachment invalidation bursts and ignores thumbnail or empty sync ticks", async () => {
+  const { client, pushRef, seenMethods } = createTestIndexClient();
   const indexes = getOrCreateEngineDocumentIndexes(client, () => undefined);
   const release = indexes.retain();
   try {
@@ -56,29 +60,61 @@ test("EngineDocumentIndexes advances revision on document/attachment invalidatio
       "sync-queues",
       "system-monitor",
     ]);
+    await new Promise((resolve) => setTimeout(resolve, 260));
     expect(indexes.getSnapshot().search.revision).toBe(settledRevision);
     expect(indexes.getSnapshot().calendar.revision).toBe(settledRevision);
 
-    // Hydrated attachment / synced document invalidation advances revision live.
-    pushRef.current?.onInvalidateSlices?.([
-      "explorer",
-      "favorites",
-      "document-session",
-      "document-history",
-      "calendar",
-      "contacts",
-      "sync-queues",
-    ]);
-    expect(indexes.getSnapshot().search.revision).toBe(settledRevision + 1);
+    // A burst of document/attachment invalidations coalesces into one advance.
+    for (let index = 0; index < 5; index += 1) {
+      pushRef.current?.onInvalidateSlices?.([
+        "explorer",
+        "favorites",
+        "document-session",
+        "document-history",
+        "calendar",
+        "contacts",
+        "sync-queues",
+      ]);
+    }
+    expect(indexes.getSnapshot().search.revision).toBe(settledRevision);
+    await waitFor(() => {
+      expect(indexes.getSnapshot().search.revision).toBe(settledRevision + 1);
+    });
     expect(indexes.getSnapshot().calendar.revision).toBe(settledRevision + 1);
+    // Confirm no second trailing publish fires after the coalesced tick.
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(indexes.getSnapshot().search.revision).toBe(settledRevision + 1);
 
     // No slice snapshot RPCs were needed to observe invalidations.
     expect(seenMethods).toEqual(["runIndexBackfillBatch"]);
-
-    // Releasing detaches the invalidation listener.
+  } finally {
     release();
+    await client.close();
+  }
+});
+
+test("EngineDocumentIndexes cancels a pending coalesced refresh timer on release", async () => {
+  const { client, pushRef } = createTestIndexClient();
+  const indexes = getOrCreateEngineDocumentIndexes(client, () => undefined);
+  const release = indexes.retain();
+  try {
+    await waitFor(() => {
+      expect(indexes.getSnapshot().search.state.status).toBe("ready");
+    });
+    const settledRevision = indexes.getSnapshot().search.revision;
+    let notificationsAfterRelease = 0;
+    const unsubscribe = indexes.subscribe(() => {
+      notificationsAfterRelease += 1;
+    });
+
     pushRef.current?.onInvalidateSlices?.(["explorer", "sync-queues"]);
-    expect(indexes.getSnapshot().search.revision).toBe(settledRevision + 1);
+    release();
+    notificationsAfterRelease = 0;
+
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(notificationsAfterRelease).toBe(0);
+    expect(indexes.getSnapshot().search.revision).toBe(settledRevision);
+    unsubscribe();
   } finally {
     release();
     await client.close();

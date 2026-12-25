@@ -3,15 +3,16 @@ import {
   type ContainerDocumentQueries,
   createDomainScope,
   createEngineClient,
+  type DocumentInfo,
+  type EngineClientCommandResult,
   type EngineTransport,
   type EngineTransportPushHandlers,
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { useExplorerDocumentInfo } from "../../mini-apps/explorer/detail/document/useExplorerDocumentInfo";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
-import { useExplorerDocumentInfoLoader } from "./documentInfo";
-import * as DocumentRuntime from "./documentRuntime";
 import { useExplorerDocumentSummaryState } from "./useExplorerDocumentSummaryState";
 
 const restorers: Array<() => void> = [];
@@ -22,16 +23,47 @@ afterEach(async () => {
   }
 });
 
-function createPushClient() {
-  let pushHandlers: EngineTransportPushHandlers | null = null;
+interface SummaryFixture {
+  avatar: {
+    blobId: string | null;
+    byteLength: number;
+    mimeType: string | null;
+    storageKey: string;
+  } | null;
+  updatedAt: string;
+}
+
+function createPushClient(summaryRef?: { current: SummaryFixture }) {
+  const pushRef: { current: EngineTransportPushHandlers | null } = {
+    current: null,
+  };
   const transport: EngineTransport = {
-    async execute() {
+    async execute(command): Promise<EngineClientCommandResult> {
+      if (command.method === "loadDocumentSummary" && summaryRef) {
+        return {
+          document: {
+            accessStateHash: null,
+            avatar: summaryRef.current.avatar,
+            containerId: "ctr-1",
+            createdAt: "2026-12-25T00:00:00.000Z",
+            documentId: "srv-1",
+            documentKind: "contact",
+            effectiveAccessLevel: "admin",
+            icon: null,
+            localId: command.localId,
+            organizationId: "org-1",
+            title: "Ada",
+            updatedAt: summaryRef.current.updatedAt,
+          },
+          kind: "documentSummary",
+        };
+      }
       return { kind: "closed" };
     },
     subscribePushEvents(handlers) {
-      pushHandlers = handlers;
+      pushRef.current = handlers;
       return () => {
-        pushHandlers = null;
+        pushRef.current = null;
       };
     },
   };
@@ -40,75 +72,125 @@ function createPushClient() {
   return {
     client,
     emitSlices: (slices: ReadonlyArray<string>) => {
-      pushHandlers?.onInvalidateSlices?.(slices);
+      pushRef.current?.onInvalidateSlices?.(slices);
     },
   };
 }
 
-test("useExplorerDocumentInfoLoader refreshes on hydrated attachment invalidations and ignores thumbnail or empty sync ticks", () => {
-  const { client, emitSlices } = createPushClient();
+function makeDocumentInfo(summary: SummaryFixture): DocumentInfo {
+  return {
+    attachments: [],
+    local: {
+      accessEpoch: null,
+      accessStateHash: null,
+      ...(summary.avatar
+        ? {
+            avatar: {
+              byteLength: summary.avatar.byteLength,
+              mimeType: summary.avatar.mimeType,
+              storageKey: summary.avatar.storageKey,
+            },
+          }
+        : {}),
+      containerId: "ctr-1",
+      documentId: "srv-1",
+      documentKind: "contact",
+      icon: null,
+      lastCommitLsn: null,
+      localId: "loc-1",
+      peerPreemptionCount: 0,
+      pendingAttachmentByteLength: 0,
+      pendingAttachmentCount: 0,
+      pendingUpdateCount: 0,
+      syncFailureAttemptedAt: null,
+      syncFailureCode: null,
+      syncFailureMessage: null,
+      syncStatus: "synced",
+      title: "Ada",
+      updatedAt: summary.updatedAt,
+      voidUpdateCount: 0,
+    },
+    remoteInfo: null,
+  };
+}
+
+test("useExplorerDocumentInfo refreshes only when this document's local metadata or avatar changes and preserves in-flight results across bursts", async () => {
+  const summaryRef: { current: SummaryFixture } = {
+    current: { avatar: null, updatedAt: "2026-12-25T00:00:00.000Z" },
+  };
+  const { client, emitSlices } = createPushClient(summaryRef);
   const clientSpy = spyOn(
     UseIdentityEngineClient,
     "useIdentityEngineClient",
   ).mockReturnValue(client);
-  const tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
-    {
-      containerContents: { loadDocumentInfo: async () => ({}) },
-    } as unknown as Tearleads,
-  );
-  const linksSpy = spyOn(
-    DocumentRuntime,
-    "useExplorerDocumentLinks",
-  ).mockReturnValue({
-    openDocument: () => ({
-      getSnapshot: () => ({ syncing: false }),
-      subscribe: () => () => undefined,
-    }),
-  } as unknown as ReturnType<typeof DocumentRuntime.useExplorerDocumentLinks>);
-  restorers.push(
-    () => clientSpy.mockRestore(),
-    () => tearleadsSpy.mockRestore(),
-    () => linksSpy.mockRestore(),
-  );
+  restorers.push(() => clientSpy.mockRestore());
 
-  const appData: Pick<TearleadsProvider.RuntimeSnapshot, "auth" | "state"> = {
-    auth: {
-      authToken: null,
-      defaultOrganizationId: null,
-      isAuthenticated: true,
-      organizationId: null,
-      userId: "user-1",
-    },
-    state: {
-      containerId: "ctr-1",
-      domainScope: createDomainScope(),
-      events: [],
-      online: true,
-      peerScope: null,
-      serverEventsConnected: true,
-      serverEventsConnectionGeneration: 1,
-      serverEventsPendingConnectAttempt: 0,
-    },
+  const resolvers: Array<(info: DocumentInfo) => void> = [];
+  let loadCalls = 0;
+  const load = async (_localId: string): Promise<DocumentInfo> => {
+    loadCalls += 1;
+    if (loadCalls <= 2) {
+      return new Promise<DocumentInfo>((resolve) => {
+        resolvers.push(resolve);
+      });
+    }
+    return makeDocumentInfo(summaryRef.current);
   };
 
   const view = renderHook(() =>
-    useExplorerDocumentInfoLoader({
-      appData,
-      documentContainerId: "ctr-1",
-      documentId: null,
-      documentKind: "contact",
-      documentLocalId: "loc-1",
-      documentUpdatedAt: "2026-12-25T00:00:00.000Z",
-    }),
+    useExplorerDocumentInfo({ load, localId: "loc-1" }),
   );
-  const initialLoader = view.result.current;
+  await waitFor(() => expect(loadCalls).toBe(1));
 
+  // Repeated invalidations arrive while the initial load is still in flight.
+  act(() => {
+    emitSlices(["explorer", "sync-queues"]);
+    emitSlices(["explorer", "contacts", "sync-queues"]);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 260));
+  });
+
+  // The in-flight load still publishes its result instead of being discarded,
+  // while one trailing load starts immediately behind it.
+  await act(async () => {
+    resolvers[0]?.(makeDocumentInfo(summaryRef.current));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(loadCalls).toBe(2));
+  expect(view.result.current.documentInfo?.local.title).toBe("Ada");
+  expect(view.result.current.documentInfo?.local.avatar).toBeUndefined();
+
+  await act(async () => {
+    resolvers[1]?.(makeDocumentInfo(summaryRef.current));
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(view.result.current.isLoadingDocumentInfo).toBe(false),
+  );
+
+  // Unrelated document writes (this document's summary unchanged) and
+  // thumbnail-only / empty sync ticks do not reload Info.
   act(() => {
     emitSlices(["explorer", "document-session"]);
     emitSlices(["runtime", "sync-queues", "system-monitor"]);
+    emitSlices(["explorer", "sync-queues"]);
   });
-  expect(view.result.current).toBe(initialLoader);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 260));
+  });
+  expect(loadCalls).toBe(2);
 
+  // Hydrating this document's avatar triggers one live reload.
+  summaryRef.current = {
+    avatar: {
+      blobId: "blob-1",
+      byteLength: 4096,
+      mimeType: "image/webp",
+      storageKey: "key-avatar-1",
+    },
+    updatedAt: "2026-12-25T00:00:00.000Z",
+  };
   act(() => {
     emitSlices([
       "explorer",
@@ -120,10 +202,17 @@ test("useExplorerDocumentInfoLoader refreshes on hydrated attachment invalidatio
       "sync-queues",
     ]);
   });
-  expect(view.result.current).not.toBe(initialLoader);
+  await waitFor(() => {
+    expect(view.result.current.documentInfo?.local.avatar).toEqual({
+      byteLength: 4096,
+      mimeType: "image/webp",
+      storageKey: "key-avatar-1",
+    });
+  });
+  expect(loadCalls).toBe(3);
 });
 
-test("useExplorerDocumentSummaryState bumps documentListRevision on document/attachment invalidations and ignores thumbnail-only writes", async () => {
+test("useExplorerDocumentSummaryState coalesces workspace-wide refreshes across container switches and ignores thumbnail-only writes", async () => {
   const { client, emitSlices } = createPushClient();
   const clientSpy = spyOn(
     UseIdentityEngineClient,
@@ -141,14 +230,16 @@ test("useExplorerDocumentSummaryState bumps documentListRevision on document/att
 
   const domainScope = createDomainScope();
   const documentQueries = {} as ContainerDocumentQueries;
-  const view = renderHook(() =>
-    useExplorerDocumentSummaryState(
-      "ready",
-      domainScope,
-      "ctr-1",
-      "org-1",
-      documentQueries,
-    ),
+  const view = renderHook(
+    ({ containerId }: { containerId: string }) =>
+      useExplorerDocumentSummaryState(
+        "ready",
+        domainScope,
+        containerId,
+        "org-1",
+        documentQueries,
+      ),
+    { initialProps: { containerId: "ctr-1" } },
   );
   const initialRevision = view.result.current.documentListRevision;
 
@@ -162,11 +253,14 @@ test("useExplorerDocumentSummaryState bumps documentListRevision on document/att
   });
   expect(view.result.current.documentListRevision).toBe(initialRevision);
 
-  // Rapid document/attachment hydrations coalesce into one revision bump.
+  // Switching containers while a workspace-wide engine refresh is pending must
+  // not cancel the pending documentListRevision bump.
   act(() => {
     emitSlices(["explorer", "sync-queues"]);
     emitSlices(["explorer", "contacts", "sync-queues"]);
   });
+  view.rerender({ containerId: "ctr-2" });
+
   await waitFor(() => {
     expect(view.result.current.documentListRevision).toBe(initialRevision + 1);
   });
