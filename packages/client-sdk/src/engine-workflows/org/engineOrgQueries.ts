@@ -31,7 +31,7 @@ export interface EngineOrgSessionOptions {
   readonly tearleads?: Tearleads | undefined;
 }
 
-const LEAVE_LISTING_TIMEOUT_MS = 15_000;
+const FOLDER_LISTING_TIMEOUT_MS = 15_000;
 
 const pauseListenersByClient = new WeakMap<EngineClient, Set<() => void>>();
 const inFlightReadModelSyncByClient = new WeakMap<
@@ -331,6 +331,20 @@ function encodeLeaveRequestSigner(signer: EngineOrgSigner, userId: string) {
 }
 
 /**
+ * Has the folders of an organization listed. A device that has met nobody there learns from
+ * them who may sign for it.
+ */
+export async function listOrganizationFolders(
+  client: EngineClient,
+  organizationId: string,
+): Promise<void> {
+  await runEngineRefreshRootLane(client, {
+    organizationId,
+    timeoutMs: FOLDER_LISTING_TIMEOUT_MS,
+  });
+}
+
+/**
  * Files the signed request. Returns null if this device does not know the organization's
  * folders, as in the first moments of a new device, and does not learn of them now.
  */
@@ -349,10 +363,7 @@ async function askToLeave(
   };
   const data = await ask();
   if (data) return data;
-  await runEngineRefreshRootLane(client, {
-    organizationId,
-    timeoutMs: LEAVE_LISTING_TIMEOUT_MS,
-  });
+  await listOrganizationFolders(client, organizationId);
   return ask();
 }
 

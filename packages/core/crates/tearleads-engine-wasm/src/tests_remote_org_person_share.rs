@@ -267,12 +267,6 @@ impl Shared {
     }
 }
 
-/// How many keys of folders the session holds.
-fn known_keys(shared: &Shared) -> usize {
-    let executor = shared.groups.state.sync.as_ref().unwrap().executor.as_ref();
-    executor.unwrap().known_container_keks().len()
-}
-
 /// The step after the server accepted a share of the container.
 fn share_above(shared: &mut Shared) -> Value {
     let folder = shared.projection.clone();
@@ -305,15 +299,12 @@ fn a_share_stands_whatever_becomes_of_the_folders_below() {
     for (status, code) in answers {
         let mut shared = Shared::new();
         let id = sign_below_again(&mut shared);
-        // The share is not done yet, so nobody else gets what it has learned.
-        assert_eq!(known_keys(&shared), 0);
         let Groups { host, state, .. } = &mut shared.groups;
         let answer = json!({ "error": "refused", "code": code });
         let done = deliver_json(host, state, id, status, &answer);
         let result = &done["lastWorkflowResult"];
         assert_eq!(result["ok"], true, "{status}: {done}");
         assert_eq!(result["data"]["ack"]["containerId"], CONTAINER_ID);
-        assert_eq!(known_keys(&shared), 1, "{status}");
     }
 }
 

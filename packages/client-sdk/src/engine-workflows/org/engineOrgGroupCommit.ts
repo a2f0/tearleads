@@ -18,6 +18,7 @@ import {
   assertJournalCommitted,
   type OrgMutationEnv,
 } from "./engineOrgMutationEnv";
+import { listOrganizationFolders } from "./engineOrgQueries";
 import {
   type EngineGroupHead,
   parseEngineGroupHead,
@@ -106,6 +107,7 @@ export async function runEngineGroupChange(
   failureMessage: string,
 ): Promise<CommittedGroupChange | null> {
   let diverged = 0;
+  let hasListedFolders = false;
   for (let run = 0; run < MAX_RUNS; run += 1) {
     let outcome: Readonly<Record<string, unknown>>;
     try {
@@ -122,6 +124,12 @@ export async function runEngineGroupChange(
     throwIfRefused(input, outcome);
     const answer = readRecordField(outcome, "outcome");
     if (answer === "already_so") return null;
+    if (answer === "not_ready" && !hasListedFolders) {
+      // As in the first moments of a new device, or of a new member.
+      hasListedFolders = true;
+      await listOrganizationFolders(client, input.scope.organizationId);
+      continue;
+    }
     if (answer !== "continue") {
       return readCommitted(outcome, input.operation, failureMessage);
     }
