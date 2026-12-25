@@ -102,21 +102,21 @@ pub(super) fn answer_without_commit<H: EngineHostCallbacks>(
         RequestedGroupChange::AddUser { user_id } => {
             if !is_the_chosen_one(ports, spec, group)? {
                 let about = (ADD_USER, "group", &spec.group_id);
-                return refuse_other_name(ports, spec, about, now_iso).map(Some);
+                return Ok(Some(refuse_other_name(ports, spec, about, now_iso)));
             }
             Ok(is_in(group, user_id).then(already_so))
         }
         RequestedGroupChange::Edit(GroupCommitChange::RemoveUser { user_id }) => {
             if !is_the_chosen_one(ports, spec, group)? {
                 let about = ("organization.group.remove_user", "group", &spec.group_id);
-                return refuse_other_name(ports, spec, about, now_iso).map(Some);
+                return Ok(Some(refuse_other_name(ports, spec, about, now_iso)));
             }
             Ok((!is_in(group, user_id)).then(already_so))
         }
         RequestedGroupChange::Edit(GroupCommitChange::SetGrant(grant)) => {
             if !is_the_chosen_one(ports, spec, group)? {
                 let about = ("container.share.group", "container", &grant.container_id);
-                return refuse_other_name(ports, spec, about, now_iso).map(Some);
+                return Ok(Some(refuse_other_name(ports, spec, about, now_iso)));
             }
             if group.grants.get(&grant.container_id) != Some(&grant.access_level) {
                 return Ok(None);
@@ -149,7 +149,7 @@ fn refuse_other_name<H: EngineHostCallbacks>(
     spec: &GroupCommitSpec,
     (operation, object_kind, object_id): (&str, &str, &String),
     now_iso: &str,
-) -> Result<Answer, SyncError> {
+) -> Answer {
     let incident = SecurityIncidentWrite {
         trust_domain: Some(spec.scope.identity_trust_domain.clone()),
         code: "object_mismatch".to_owned(),
@@ -162,9 +162,10 @@ fn refuse_other_name<H: EngineHostCallbacks>(
         last_detected_at: now_iso.to_owned(),
         occurrence_count: 1,
     };
-    let _ = append_security_incident(ports.storage, &incident)?;
+    // Even if it cannot be kept, the user has to hear that the group has another name.
+    let _ = append_security_incident(ports.storage, &incident);
     let answer = tearleads_engine::json_obj! { "outcome": "other_group_name" };
-    Ok((answer, vec!["system-monitor"]))
+    (answer, vec!["system-monitor"])
 }
 
 /// The group's policy lists the folder with this access already, so only the folder is
