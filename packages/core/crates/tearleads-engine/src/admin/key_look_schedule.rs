@@ -14,8 +14,8 @@ use tearleads_client::repos::key_looks::{
     OrganizationKeyLook, get_organization_key_look, save_organization_key_look,
 };
 use tearleads_client::repos::org_read_model::{
-    OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupRow, load_org_directory_users,
-    load_org_groups, load_org_read_model_requester,
+    OrgDirectoryUserRow, OrgDirectoryUserStatus, load_org_directory_users, load_org_groups,
+    load_org_read_model_requester, load_org_read_model_state,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -179,10 +179,14 @@ pub fn record_finished_key_look<S: StoragePort + ?Sized>(
     };
     let mut reasons = facts.reasons;
     if !refusals.is_empty() {
-        let groups = load_org_groups(storage, organization_id)?;
         let members = load_org_directory_users(storage, organization_id)?;
         reasons.extend(known_newer_keys(
-            storage, executor, api_origin, user_id, &groups, &members,
+            storage,
+            executor,
+            api_origin,
+            organization_id,
+            user_id,
+            &members,
         )?);
         add_verified_members(storage, api_origin, &members, &mut reasons)?;
     }
@@ -220,7 +224,6 @@ fn read_facts<S: StoragePort + ?Sized>(
     if !requester.is_org_admin {
         return Ok(None);
     }
-    let groups = load_org_groups(storage, organization_id)?;
     let members = load_org_directory_users(storage, organization_id)?;
     let has_other_members = members
         .iter()
@@ -233,7 +236,14 @@ fn read_facts<S: StoragePort + ?Sized>(
             refusals: read_array(&last.refusals_json),
             refused_times: u32::try_from(last.refused_times).unwrap_or(0),
         });
-    let mut reasons = known_newer_keys(storage, executor, api_origin, user_id, &groups, &members)?;
+    let mut reasons = known_newer_keys(
+        storage,
+        executor,
+        api_origin,
+        organization_id,
+        user_id,
+        &members,
+    )?;
     if last.as_ref().is_some_and(|last| !last.refusals.is_empty()) {
         add_verified_members(storage, api_origin, &members, &mut reasons)?;
     }
@@ -287,8 +297,8 @@ fn known_newer_keys<S: StoragePort + ?Sized>(
     storage: &mut S,
     executor: &DefaultSyncLaneExecutor,
     api_origin: &str,
+    organization_id: &str,
     own_user_id: &str,
-    groups: &[OrgGroupRow],
     members: &[OrgDirectoryUserRow],
 ) -> Result<StringSet, SyncError> {
     let own_epoch = get_user_device_enrollment(storage, api_origin, own_user_id)?
@@ -305,10 +315,17 @@ fn known_newer_keys<S: StoragePort + ?Sized>(
             let _ = named_epochs.insert(member.user_id.clone(), epoch);
         }
     }
+    let mut group_ids: Vec<String> = load_org_groups(storage, organization_id)?
+        .into_iter()
+        .map(|group| group.group_id)
+        .collect();
+    // The server's list of groups leaves this one out.
+    group_ids.extend(
+        load_org_read_model_state(storage, organization_id)?.map(|state| state.member_group_id),
+    );
     let mut reasons = StringSet::new();
-    for group in groups {
-        let Some(bundle) = get_current_principal_policy_bundle(storage, "group", &group.group_id)?
-        else {
+    for group_id in &group_ids {
+        let Some(bundle) = get_current_principal_policy_bundle(storage, "group", group_id)? else {
             continue;
         };
         // An unreadable cache is replaced by the next sync. It is no news.

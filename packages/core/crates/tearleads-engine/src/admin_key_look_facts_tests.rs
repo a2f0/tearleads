@@ -274,10 +274,8 @@ fn directory(members: &[&str], admins: &[&str]) -> ApplyOrgReadModelInput {
                 })
                 .collect(),
         ),
-        groups: Some(vec![
-            group("admins", "Admins", 0),
-            group("members", "Members", 1),
-        ]),
+        // The server names the Members group in the state alone.
+        groups: Some(vec![group("admins", "Admins", 0)]),
         replaced_memberships: vec![membership("admins", admins), membership("members", members)],
         deleted_group_ids: Vec::new(),
         grants: Some(Vec::new()),
