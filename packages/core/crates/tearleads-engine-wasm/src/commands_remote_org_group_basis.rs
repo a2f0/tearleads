@@ -227,11 +227,15 @@ impl ChangeBasis {
                     Some(organization) => (organization, None),
                     None => return Ok(Settled::Answered(already_so())),
                 }
-                }
             }
             RequestedGroupChange::Create { .. } => {
                 let read = read_directory_with_groups(
-                    storage, client, organization_id, &own, limit, now_iso,
+                    storage,
+                    client,
+                    organization_id,
+                    &own,
+                    limit,
+                    now_iso,
                 )?;
                 let Some(organization) = read else {
                     return Ok(in_another_run());
