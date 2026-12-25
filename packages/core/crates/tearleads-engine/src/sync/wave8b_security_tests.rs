@@ -200,6 +200,18 @@ fn local_root_reconcile_enforces_creator_and_topology_gates() {
             .contains("refusing foreign root")
     );
 
+    // A folder that has a parent MUST be refused as a root, whatever the path shows.
+    let nested = make_bundle("nested", Some("root-1"), None, alice, &"d".repeat(64));
+    for (path, reason) in [
+        (json!([root_b.clone(), nested.clone()]), "path length 1"),
+        (json!([nested]), "identity or topology mismatch"),
+    ] {
+        let projection = json!({ "path": path, "containerKeks": [] });
+        let err =
+            verify_root_reconciliation_target(&projection, "nested", org_id, alice).unwrap_err();
+        assert!(err.to_string().contains(reason), "{err}");
+    }
+
     let sys_proj = json!({ "path": [root_b.clone(), sys_b], "containerKeks": [] });
     let verified_sys = verify_system_reconciliation_target(
         &sys_proj,

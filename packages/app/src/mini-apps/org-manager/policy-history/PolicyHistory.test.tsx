@@ -18,6 +18,7 @@ import {
 import { ORG_MANAGER_LABELS } from "../labels";
 import { PolicyHistorySection } from "./PolicyHistory";
 import {
+  ADA_REMOVED,
   ALICE_ADDED,
   groupChange,
   NAMES,
@@ -121,7 +122,9 @@ test("a row names the first change and counts the rest, which its detail lists",
   expect(detailValues(dialog, POLICY_HISTORY_LABELS.keyRotated)).toEqual([
     "1 → 2",
   ]);
-  expect(detailValues(dialog, POLICY_HISTORY_LABELS.signedBy)).toEqual(["Ada"]);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.signedBy)).toEqual([
+    "Ada (admin-user)",
+  ]);
   expect(detailValues(dialog, POLICY_HISTORY_LABELS.stateHash)).toEqual([
     "state-3",
   ]);
@@ -156,10 +159,16 @@ test("an open version follows names that arrive late", () => {
   expect(detailValues(dialog, POLICY_HISTORY_LABELS.added)).toEqual([
     "member-user, member",
   ]);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.signedBy)).toEqual([
+    "admin-user",
+  ]);
 
   view.rerender(section({ history }));
   expect(detailValues(dialog, POLICY_HISTORY_LABELS.added)).toEqual([
     "Alice (member-user), member",
+  ]);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.signedBy)).toEqual([
+    "Ada (admin-user)",
   ]);
 });
 
@@ -235,5 +244,176 @@ test("a phone folds the signer and date under the change, and keeps the count", 
   } finally {
     cleanup();
     restoreLayout();
+  }
+});
+
+test("a row with membership changes and missing group details shows the notice without counting it", () => {
+  const view = render(
+    section({
+      history: organizationHistory(
+        organizationEntry(3, { changes: [ALICE_ADDED], groupChanges: null }),
+        organizationEntry(2, {
+          changes: [ALICE_ADDED, ADA_REMOVED],
+          groupChanges: null,
+        }),
+        organizationEntry(1, { changes: [], groupChanges: null }),
+      ),
+    }),
+  );
+
+  const singleRow = getPolicyVersionRow(view.container, 3);
+  expect(within(singleRow).getByText("Alice added")).toBeTruthy();
+  const singleNotice = within(singleRow).getByText(
+    POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+  );
+  expect(singleNotice.classList.contains("mini-app-table-text--truncate")).toBe(
+    false,
+  );
+  expect(singleNotice.closest(".org-manager-policy-summary")).toBeNull();
+  expect(within(singleRow).queryByText(/more$/u)).toBeNull();
+  expect(
+    singleRow
+      .querySelector(".org-manager-policy-summary-stack")
+      ?.getAttribute("title"),
+  ).toBe(`Alice added\n${POLICY_HISTORY_LABELS.groupDetailsUnavailable}`);
+
+  const multiRow = getPolicyVersionRow(view.container, 2);
+  expect(within(multiRow).getByText("Alice added")).toBeTruthy();
+  expect(within(multiRow).getByText("+1 more")).toBeTruthy();
+  const multiNotice = within(multiRow).getByText(
+    POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+  );
+  expect(multiNotice.classList.contains("mini-app-table-text--truncate")).toBe(
+    false,
+  );
+  expect(multiNotice.closest(".org-manager-policy-summary")).toBeNull();
+
+  const unnamedRow = getPolicyVersionRow(view.container, 1);
+  expect(
+    within(unnamedRow).getByText(POLICY_HISTORY_LABELS.groupDetailsUnavailable),
+  ).toBeTruthy();
+  expect(
+    within(unnamedRow).queryByText(
+      POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+    ),
+  ).toBeNull();
+  expect(within(unnamedRow).queryByText(/more$/u)).toBeNull();
+});
+
+test("a folded phone row still shows missing group details beside membership changes", () => {
+  const restoreLayout = mockPhoneRoutedLayout();
+  try {
+    const view = render(
+      section({
+        history: organizationHistory(
+          organizationEntry(3, { changes: [ALICE_ADDED], groupChanges: null }),
+          organizationEntry(2, {
+            changes: [ALICE_ADDED, ADA_REMOVED],
+            groupChanges: null,
+          }),
+        ),
+      }),
+    );
+
+    const rows = Array.from(
+      view.container.querySelectorAll<HTMLElement>(
+        ".org-manager-policy-history-row",
+      ),
+    );
+    expect(rows).toHaveLength(2);
+    const [singleRow, multiRow] = rows;
+    if (!singleRow || !multiRow) {
+      throw new Error("Expected two folded policy history rows.");
+    }
+
+    expect(within(singleRow).getByText("Alice added")).toBeTruthy();
+    const singleNotice = within(singleRow).getByText(
+      POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+    );
+    expect(
+      singleNotice.classList.contains("mini-app-table-text--truncate"),
+    ).toBe(false);
+    expect(singleNotice.closest(".org-manager-policy-summary")).toBeNull();
+    expect(within(singleRow).queryByText(/more$/u)).toBeNull();
+
+    expect(within(multiRow).getByText("Alice added")).toBeTruthy();
+    expect(within(multiRow).getByText("+1 more")).toBeTruthy();
+    const multiNotice = within(multiRow).getByText(
+      POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+    );
+    expect(
+      multiNotice.classList.contains("mini-app-table-text--truncate"),
+    ).toBe(false);
+    expect(multiNotice.closest(".org-manager-policy-summary")).toBeNull();
+
+    expect(getFoldedSecondaryTexts(view.getByRole("table"))).toEqual([
+      ["Signed by: Ada", "Date: Sep 24, 2026"],
+      ["Signed by: Ada", "Date: Sep 24, 2026"],
+    ]);
+  } finally {
+    cleanup();
+    restoreLayout();
+  }
+});
+
+test("a detail lists changed roles with old and new roles, and removed members", () => {
+  const view = render(
+    section({
+      history: organizationHistory(
+        organizationEntry(2, {
+          changes: [
+            {
+              changeType: "role_changed",
+              nextRole: "admin",
+              previousRole: "member",
+              userId: "member-user",
+            },
+            ADA_REMOVED,
+            {
+              changeType: "removed",
+              nextRole: null,
+              previousRole: null,
+              userId: "gone-user",
+            },
+          ],
+          groupChanges: [],
+        }),
+      ),
+    }),
+  );
+
+  const dialog = openVersion(view, 2);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.roleChanged)).toEqual([
+    "Alice (member-user), member → admin",
+  ]);
+  expect(detailValues(dialog, POLICY_HISTORY_LABELS.removed)).toEqual([
+    "Ada (admin-user), member",
+    "gone-user",
+  ]);
+});
+
+test("a detail header shows an epoch transition only when its direct predecessor had another epoch", () => {
+  const view = render(
+    section({
+      history: organizationHistory(
+        organizationEntry(5, { keyEpoch: 3 }),
+        organizationEntry(4, { keyEpoch: 2 }),
+        organizationEntry(3, { keyEpoch: 2 }),
+        organizationEntry(1, { keyEpoch: 1 }),
+      ),
+    }),
+  );
+
+  for (const [version, expected] of [
+    [5, "2 → 3"],
+    [4, "2"],
+    [3, "2"],
+    [1, "1"],
+  ] as const) {
+    const dialog = openVersion(view, version);
+    expect(detailValues(dialog, POLICY_HISTORY_LABELS.keyEpoch)).toEqual([
+      expected,
+    ]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   }
 });

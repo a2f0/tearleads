@@ -22,7 +22,7 @@ terraform {
   required_providers {
     cloudflare = {
       source  = "cloudflare/cloudflare"
-      version = "~> 5.27.0"
+      version = "~> 5.30"
     }
     external = {
       source  = "hashicorp/external"
@@ -34,7 +34,7 @@ terraform {
     }
     planetscale = {
       source  = "planetscale/planetscale"
-      version = "~> 1.9.0"
+      version = "~> 1.23.0"
     }
   }
 }

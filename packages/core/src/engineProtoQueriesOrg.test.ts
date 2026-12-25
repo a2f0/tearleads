@@ -318,6 +318,9 @@ describe("EngineQueryService and EngineOrgService Protobuf parity", () => {
   });
 
   test("names the verified root of an organization and the root of this device", async () => {
+    // The id of a personal organization is derived from the id of its root.
+    const BOBS_ROOT = "ctr-root";
+    const BOBS_ORGANIZATION = "3d9cfbe5-3124-4ac6-b8e3-1fb383acd7c8";
     const { close, db, host } = await openMemoryEngineWasmHost({
       runtimePeerSeed: "wasm-root-seed",
     });
@@ -334,7 +337,7 @@ describe("EngineQueryService and EngineOrgService Protobuf parity", () => {
         rootContainerId: null,
       });
       const { containerId } = host.bootstrapLocalRootContainer();
-      expect(ask("org-bob", null)).toEqual({
+      expect(ask(BOBS_ORGANIZATION, null)).toEqual({
         localRootContainerId: containerId,
         rootContainerId: null,
       });
@@ -343,9 +346,10 @@ describe("EngineQueryService and EngineOrgService Protobuf parity", () => {
         `INSERT INTO verified_session_roots (
            organization_id, container_id, create_signer_user_id,
            root_container_id, root_create_signer_user_id
-         ) VALUES ('org-bob', 'root-bob', 'bob', 'root-bob', 'bob')`,
+         ) VALUES ('${BOBS_ORGANIZATION}', '${BOBS_ROOT}', 'bob', '${BOBS_ROOT}', 'bob'),
+                  ('org-club', 'root-club', 'bob', 'root-club', 'bob')`,
       );
-      expect(ask("org-bob", null).rootContainerId).toBe("root-bob");
+      expect(ask(BOBS_ORGANIZATION, null).rootContainerId).toBe(BOBS_ROOT);
       const pqc = createPqcClient(createNativeCoreTransport());
       for (const [seed, userId] of [
         [0x61, "alice"],
@@ -355,7 +359,7 @@ describe("EngineQueryService and EngineOrgService Protobuf parity", () => {
         const kem = pqc.mlKem1024Keygen({
           seed: new Uint8Array(64).fill(seed),
         });
-        expect(ask("org-bob", userId).rootContainerId).toBeNull();
+        expect(ask(BOBS_ORGANIZATION, userId).rootContainerId).toBeNull();
         host.setIdentityAccountBinding({
           encapsulationPublicKeyBase64: encodeBase64(kem.publicKey),
           identityTrustDomain: "api.example",
@@ -364,8 +368,11 @@ describe("EngineQueryService and EngineOrgService Protobuf parity", () => {
           userId,
         });
       }
-      expect(ask("org-bob", "bob").rootContainerId).toBe("root-bob");
-      expect(ask("org-bob", "alice").rootContainerId).toBeNull();
+      expect(ask(BOBS_ORGANIZATION, "bob").rootContainerId).toBe(BOBS_ROOT);
+      expect(ask(BOBS_ORGANIZATION, "alice").rootContainerId).toBeNull();
+      // Bob founded the club, but its root is not the personal one.
+      expect(ask("org-club", null).rootContainerId).toBe("root-club");
+      expect(ask("org-club", "bob").rootContainerId).toBeNull();
 
       const asyncHost = createAsyncEngineHost(
         { dispatch: async (request) => host.callRawProto(request) },
@@ -373,12 +380,12 @@ describe("EngineQueryService and EngineOrgService Protobuf parity", () => {
       );
       const input = {
         identityTrustDomain: "api.example",
-        organizationId: "org-bob",
+        organizationId: BOBS_ORGANIZATION,
         ownerUserId: "bob",
       };
       expect(await asyncHost.getOrganizationRoot(input)).toEqual({
         localRootContainerId: containerId,
-        rootContainerId: "root-bob",
+        rootContainerId: BOBS_ROOT,
       });
       expect(
         captureCoreErrorCode(() =>

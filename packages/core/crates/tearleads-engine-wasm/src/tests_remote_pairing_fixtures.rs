@@ -19,6 +19,8 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
 
+/// The personal organization of the test user: its id is derived from `ctr-root`.
+pub(crate) const PERSONAL_ORG: &str = "3d9cfbe5-3124-4ac6-b8e3-1fb383acd7c8";
 pub(crate) const TEST_USER_ID: &str = "11111111-1111-4111-8111-111111111111";
 
 /// Base64 root keys of [`TEST_USER_ID`].
@@ -268,7 +270,7 @@ impl MockAuthServer {
                     "authenticated": true, "userId": self.user_id,
                     "token": format!("secret-tok-{}", self.tok_seq),
                     "wsTicket": format!("secret-ws-{}", self.tok_seq),
-                    "organizationId": "org-personal", "rootContainerId": "ctr-root", "isRoot": false,
+                    "organizationId": PERSONAL_ORG, "rootContainerId": "ctr-root", "isRoot": false,
                     "userDeviceHead": self.head
                 }),
             ));

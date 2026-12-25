@@ -65,3 +65,7 @@ export {
   type ProjectionPolicyEvidenceWireResponse,
   ProjectionPolicyEvidenceWireResponseSchema,
 } from "../projectionPolicyEvidence";
+export {
+  MemberKeysStaleErrorResponseSchema,
+  OrganizationGroupConflictResponseSchema,
+} from "../userKeyEpochStaleError";

@@ -17,6 +17,7 @@ import {
   ErrorResponseSchema,
   OrganizationDataUsageResponseSchema,
   OrganizationDirectoryUserResponseSchema,
+  OrganizationGroupConflictResponseSchema,
   OrganizationPresentationFailureResponseSchema,
   OrganizationProfileResponseSchema,
   OrganizationProvisioningResponseSchema,
@@ -236,7 +237,7 @@ test("organization management operations own their HTTP contracts", () => {
     402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,
     404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
+    409: OrganizationGroupConflictResponseSchema,
     500: ErrorResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
   });
@@ -262,7 +263,7 @@ test("organization management operations own their HTTP contracts", () => {
     402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,
     404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
+    409: OrganizationGroupConflictResponseSchema,
     500: ErrorResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
   });

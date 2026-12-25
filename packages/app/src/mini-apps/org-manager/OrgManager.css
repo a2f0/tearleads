@@ -207,4 +207,18 @@
 
 .org-manager-policy-summary-more {
   flex: none;
+  white-space: nowrap;
+}
+
+/* Missing group details sit on their own wrapping line under the change so
+   neither squeezes out the other at narrow table or phone widths. */
+.org-manager-policy-summary-stack {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.org-manager-policy-summary-notice {
+  white-space: normal;
+  overflow-wrap: break-word;
 }
