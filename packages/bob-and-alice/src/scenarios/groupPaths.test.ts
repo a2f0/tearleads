@@ -3,7 +3,7 @@ import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
-import { World } from "../harness/world";
+import { type User, World } from "../harness/world";
 import {
   createTrash,
   moveDocument,
@@ -15,6 +15,12 @@ afterEach(() => {
   world = null;
 });
 
+async function register(current: World, name: string, organizationOf: User) {
+  const member = await current.register(name);
+  await current.addToOrganization(organizationOf, member);
+  return member;
+}
+
 // Bob reaches one folder through two groups, Readers and Editors, and Carol
 // only through Readers. Each removal rotates the folder key, yet a member
 // keeps access while any group still grants it, and write access through
@@ -22,11 +28,8 @@ afterEach(() => {
 test("a member keeps access while any of its groups still grants it", async () => {
   world = await World.create();
   const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  const carol = await world.register("carol");
-  for (const member of [bob, carol]) {
-    await world.addToOrganization(alice, member);
-  }
+  const bob = await register(world, "bob", alice);
+  const carol = await register(world, "carol", alice);
 
   const folder = await world.createFolder(alice, world.root(alice), "Shared");
   const document = await world.createDocument(alice, folder, "v1 alice");
@@ -81,8 +84,7 @@ test("a member keeps access while any of its groups still grants it", async () =
 test("a group can be named after a member of the root folder's group left", async () => {
   world = await World.create();
   const alice = await world.register("alice");
-  const carol = await world.register("carol");
-  await world.addToOrganization(alice, carol);
+  const carol = await register(world, "carol", alice);
   const root = world.root(alice);
   const document = await world.createDocument(alice, root, "v1 alice");
   const readers = await world.createGroup(alice, "Readers");

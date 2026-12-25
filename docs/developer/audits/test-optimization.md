@@ -46,7 +46,7 @@ identify leads, not elapsed time. The known expensive files are:
   [`src/mini-apps/notes`](../../../packages/app/src/mini-apps/notes/), and the
   `DualPaneProvider.*.test.tsx` files under
   [`src/shell/pane/tests`](../../../packages/app/src/shell/pane/tests/), the
-  slowest of which takes 38 s.
+  slowest of which took 38 s until it was replaced by cheaper tests.
 
 Some of that cost is deliberate:
 
@@ -283,8 +283,10 @@ Two bob-and-alice shards are still enough, although the files sum to 3,272 s, up
 from 1,873 s. In run 51607323069 their jobs took 443 and 343 s, and the longest
 job, the Rust core, 2,153 s.
 
-The 32 `DualPaneProvider` files of the app take 290 s, the slowest 38 s. The cut
-puts 12 of them in the middle shard and 20 in the last one.
+The 32 `DualPaneProvider` files of the app took 290 s, the slowest 38 s. The cut
+put 12 of them in the middle shard and 20 in the last one. Nine of those files,
+the slowest among them, are gone since: cheaper tests of the engine, the SDK, and
+the app check the same rules.
 
 The client SDK suite runs whole. Its 166 files sum to 23 s of cases. When it had
 94 files and 9 s, it was still cut in two, and in two nightly runs each of its
