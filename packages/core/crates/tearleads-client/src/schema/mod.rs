@@ -222,7 +222,7 @@ pub fn ensure_tables<S: StoragePort + ?Sized>(
 }
 
 /// Migrates the local database and ensures all 79 regular client-SDK tables and
-/// their 44 secondary indexes exist.
+/// their 45 secondary indexes exist.
 ///
 /// # Errors
 /// Returns [`SchemaError`] on migration refusal, obsolete schema, or SQLite I/O

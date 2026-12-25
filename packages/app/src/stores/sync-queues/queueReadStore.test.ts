@@ -3,6 +3,7 @@ import { getQueueItems } from "./queueReadMachine";
 import { createQueueReadStore, type QueueReadStore } from "./queueReadStore";
 
 interface HeldRead {
+  readonly detailed: boolean;
   readonly source: string;
   fail: (error: Error) => void;
   release: (items: ReadonlyArray<string>) => void;
@@ -17,9 +18,9 @@ function heldStore() {
   const changeListeners = new Set<() => void>();
   const store = createQueueReadStore<string, string>({
     coalesceMs: COALESCE_MS,
-    read: (source) =>
+    read: (source, { detailed }) =>
       new Promise((resolve, reject) => {
-        reads.push({ fail: reject, release: resolve, source });
+        reads.push({ detailed, fail: reject, release: resolve, source });
       }),
     subscribeToChanges: (onChange) => {
       changeListeners.add(onChange);
@@ -230,4 +231,45 @@ test("a read starting does not notify views", async () => {
   expect(notifications).toBe(1);
   unsubscribe();
   stop();
+});
+
+test("a detailed watch upgrades reads immediately and reverts once it closes", async () => {
+  const { change, reads, store } = heldStore();
+  const stopSummary = store.watch("db");
+  expect(reads.map((read) => read.detailed)).toEqual([false]);
+  reads[0]?.release(["basic"]);
+  await flush();
+
+  // Opening a detailed view on the same source reads immediately with detail.
+  const stopDetailed = store.watch("db", { detailed: true });
+  expect(reads.map((read) => read.detailed)).toEqual([false, true]);
+  // A second detailed view on the same source shares the in-flight read.
+  const stopDetailed2 = store.watch("db", { detailed: true });
+  expect(reads).toHaveLength(2);
+  reads[1]?.release(["with-detail"]);
+  await flush();
+  expect(rows(store)).toEqual(["with-detail"]);
+
+  // Closing one detailed view keeps detail active for the remaining one.
+  stopDetailed();
+  change();
+  await afterCoalescing();
+  expect(reads.map((read) => read.detailed)).toEqual([false, true, true]);
+  reads[2]?.release(["still-detailed"]);
+  await flush();
+
+  // Closing the last detailed view drops back to non-detailed reads on future changes
+  // without triggering an unnecessary read on close.
+  stopDetailed2();
+  await afterCoalescing();
+  expect(reads).toHaveLength(3);
+  change();
+  await afterCoalescing();
+  expect(reads.map((read) => read.detailed)).toEqual([
+    false,
+    true,
+    true,
+    false,
+  ]);
+  stopSummary();
 });

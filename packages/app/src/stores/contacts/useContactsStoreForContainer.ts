@@ -169,6 +169,7 @@ function useContactsRuntime(
         ? createEngineDocumentQueries(
             engineClient,
             tearleads.containerContents.documentQueries(),
+            tearleads.logError,
           )
         : tearleads.containerContents.documentQueries(),
     [engineClient, tearleads],
@@ -372,6 +373,7 @@ function createEngineContactsRuntime(input: {
   const engineQueries = createEngineDocumentQueries(
     engineClient,
     tearleads.containerContents.documentQueries(),
+    tearleads.logError,
   );
   const engineLinks = createEngineDocumentLinks(
     engineClient,

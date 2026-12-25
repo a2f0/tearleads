@@ -153,6 +153,7 @@ test("only the write queue asks what each folder waits for", async () => {
     {} as ContainerDocumentQueries,
   );
 
+  await queries.listPendingWrites({ withLeavers: true });
   await queries.listPendingWrites();
   await queries.hasOrphanedDocuments({ currentOrganizationId: null });
   await queries.loadDocumentSyncState("doc-1");
@@ -162,6 +163,40 @@ test("only the write queue asks what each folder waits for", async () => {
     { method, withLeavers: true },
     { method },
     { method },
+    { method },
+  ]);
+});
+
+test("logs when working out folder move blockers fails without failing the list", async () => {
+  const logged: Array<readonly [string, unknown]> = [];
+  const client = {
+    async dispatch() {
+      return {
+        kind: "pendingWrites",
+        result: {
+          heldPlaces: [],
+          leaversError: "sqlite: no such table",
+          localIntents: [],
+          orphanedDocumentCount: 0,
+          orphanedDocumentIds: [],
+          pendingAttachments: [],
+          queuedUpdates: [],
+          retainedRecoveryFolderCount: 0,
+          retainedRecoveryFolderIds: [],
+          totalCount: 0,
+        },
+      };
+    },
+  } as unknown as EngineClient;
+  const queries = createEngineDocumentQueries(
+    client,
+    {} as ContainerDocumentQueries,
+    (message, cause) => logged.push([message, cause]),
+  );
+
+  expect(await queries.listPendingWrites({ withLeavers: true })).toEqual([]);
+  expect(logged).toEqual([
+    ["Failed to resolve pending folder move blockers", "sqlite: no such table"],
   ]);
 });
 

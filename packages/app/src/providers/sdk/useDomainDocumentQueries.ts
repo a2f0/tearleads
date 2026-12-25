@@ -17,13 +17,13 @@ interface DomainDocumentQueriesRuntimeState {
 export function useDomainDocumentQueries(
   appData: DomainDocumentQueriesRuntimeState,
 ): ContainerDocumentQueries {
-  const { containerContents } = useTearleads();
+  const { containerContents, logError } = useTearleads();
   const engineClient = useIdentityEngineClient();
 
   return useMemo(() => {
     const legacyQueries = containerContents.documentQueries();
     return engineClient
-      ? createEngineDocumentQueries(engineClient, legacyQueries)
+      ? createEngineDocumentQueries(engineClient, legacyQueries, logError)
       : legacyQueries;
     // Deliberately narrower than useRuntimeScopedMemo: rebuilding this handle's
     // watcher performs an immediate orphan-visibility scan outside the throttle,
@@ -33,5 +33,6 @@ export function useDomainDocumentQueries(
     appData.state.domainScope,
     containerContents,
     engineClient,
+    logError,
   ]);
 }

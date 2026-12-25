@@ -397,6 +397,7 @@ export function ExplorerOutgoingPanel({
   const state = useQueueRead(
     getOrCreatePendingWriteQueueStore(domainScope),
     dbReady ? documentQueries : null,
+    { detailed: true },
   );
   const engineClient = useIdentityEngineClient();
   const actions = useWriteQueueActions(documentQueries);

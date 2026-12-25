@@ -65,9 +65,59 @@ fn it_is_shown_without_the_name_if_that_cannot_be_read() {
     let writes = device.queue(true);
     assert_eq!(writes.local_intents.len(), 2);
     assert!(writes.intent_leavers.is_empty());
+    assert!(
+        writes
+            .leavers_error
+            .as_deref()
+            .is_some_and(|err| err.contains("document_intent_link_targets")),
+        "expected leavers_error to name the failed table, got {:?}",
+        writes.leavers_error
+    );
+    assert_eq!(device.queue(false).leavers_error, None);
     // The sync reports it.
     let sync = device.state.sync.as_ref().unwrap();
     assert!(select_next_eligible_intent(sync, &device.host).is_err());
+}
+
+#[test]
+fn it_reports_leavers_error_when_all_folder_moves_wait_for_a_new_folder() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note(NOTE, CTR_ID, INNER);
+    let new = device.create_folder_in(ROOT_ID);
+    device.move_folder_to(CTR_ID, &new);
+    // All folder moves are blocked on `new`, so sync's move selector skips `find_kept_back`.
+    let sql = r#"DROP TABLE "document_intent_link_targets""#;
+    exec_sql(&device.host, sql, Vec::new());
+    let writes = device.queue(true);
+    assert!(writes.intent_leavers.is_empty());
+    assert!(
+        writes
+            .leavers_error
+            .as_deref()
+            .is_some_and(|err| err.contains("document_intent_link_targets")),
+        "expected leavers_error when all folder moves wait on a new folder, got {:?}",
+        writes.leavers_error
+    );
+}
+
+#[test]
+fn it_reports_leavers_error_when_reading_the_leaver_name_fails() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note(NOTE, CTR_ID, INNER);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    // Sync never reads `document_projection.title`, so only `moved_item` sees this decode error.
+    exec_sql(
+        &device.host,
+        r#"UPDATE "document_projection" SET title = X'deadbeef' WHERE local_id = ?1"#,
+        vec![SqlValue::Text(NOTE.to_owned())],
+    );
+    let writes = device.queue(true);
+    assert_eq!(writes.local_intents.len(), 2);
+    assert!(writes.intent_leavers.is_empty());
+    assert!(
+        writes.leavers_error.is_some(),
+        "expected leavers_error when moved_item fails"
+    );
 }
 
 /// No folder move can go out here.

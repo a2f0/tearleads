@@ -241,8 +241,11 @@ async function retryEnginePendingWrite(
     .catch(() => undefined);
 }
 
+type EngineQueryLogError = (message: string, cause?: unknown) => void;
+
 function createEngineRecoveryQueryMethods(
   client: EngineClient,
+  logError?: EngineQueryLogError,
 ): Pick<
   ContainerDocumentQueries,
   | "confirmHeldPlace"
@@ -306,14 +309,19 @@ function createEngineRecoveryQueryMethods(
         ? response.items.map(mapEnginePendingDownload)
         : [];
     },
-    async listPendingWrites() {
+    async listPendingWrites(options) {
       const response = await client.dispatch({
         method: "listPendingWrites",
-        withLeavers: true,
+        ...(options?.withLeavers ? { withLeavers: true } : {}),
       });
-      return response.kind === "pendingWrites"
-        ? mapEnginePendingWrites(response.result)
-        : [];
+      if (response.kind !== "pendingWrites") return [];
+      if (response.result.leaversError) {
+        (logError ?? console.error)(
+          "Failed to resolve pending folder move blockers",
+          response.result.leaversError,
+        );
+      }
+      return mapEnginePendingWrites(response.result);
     },
     listRecoveryFolderMoveIds: () => listEngineFolderMoveIds(client),
     async listRecoveryFolders(input) {
@@ -337,10 +345,11 @@ function createEngineRecoveryQueryMethods(
 export function createEngineDocumentQueries(
   client: EngineClient,
   fallback: ContainerDocumentQueries,
+  logError?: EngineQueryLogError,
 ): ContainerDocumentQueries {
   return {
     ...fallback,
-    ...createEngineRecoveryQueryMethods(client),
+    ...createEngineRecoveryQueryMethods(client, logError),
     listContainerDocumentSidebarWindow: (input) =>
       listEngineContainerDocumentSidebarWindow(client, input),
     listContainerItemWindow: (input) =>
