@@ -54,6 +54,8 @@ pub(crate) enum RequestedGroupChange {
         name: Zeroizing<String>,
         metadata_projection: Value,
     },
+    /// A new member, under the identity that this device has verified.
+    AddUser { user_id: String },
     /// A change that can be authored as it is.
     Edit(GroupCommitChange),
 }
@@ -126,10 +128,9 @@ pub(crate) fn parse_group_commit_spec(
             metadata_projection: req_obj_field(params, "metadataProjection")?.clone(),
         },
         "deleteGroup" => RequestedGroupChange::Edit(GroupCommitChange::Delete),
-        "addUserToGroup" => RequestedGroupChange::Edit(GroupCommitChange::AddUser {
+        "addUserToGroup" => RequestedGroupChange::AddUser {
             user_id: text("userId")?,
-            identity_bundle_fingerprint: text("identityBundleFingerprint")?,
-        }),
+        },
         "removeUserFromGroup" => RequestedGroupChange::Edit(GroupCommitChange::RemoveUser {
             user_id: text("userId")?,
         }),

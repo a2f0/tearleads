@@ -274,6 +274,25 @@ impl RecipientCheckpoints {
         Err(another_identity(&member.user_id))
     }
 
+    /// The identity bundle under which this device has verified the devices that `key` was
+    /// read from, at the server of `trust_domain`.
+    #[must_use]
+    pub fn identity_behind(
+        &self,
+        key: &UserEncryptionTarget,
+        trust_domain: &str,
+    ) -> Option<String> {
+        let Identities::Verified(identities) = &self.identities else {
+            return None;
+        };
+        let mut verified = identities.iter().filter(|identity| {
+            identity.user_id == key.user_id
+                && identity.identity_trust_domain == trust_domain
+                && identity.device_state_hash == key.user_device_state_hash
+        });
+        verified.find_map(bundle_fingerprint)
+    }
+
     /// Whether this device proved by itself that the user has this identity: it is
     /// their own account, or an identity link named it. What the server says of a user,
     /// or another member, is no such proof.

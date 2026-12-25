@@ -98,7 +98,8 @@ export interface OrganizationGroupMutationResult {
     | OrganizationDirectoryAndGroups
     | null
     | undefined;
-  readonly receipt: OrganizationGroupMutationReceipt;
+  /** What the server has stored, or `null` if there was nothing left to change. */
+  readonly receipt: OrganizationGroupMutationReceipt | null;
 }
 
 export interface OrganizationGroupDeleteResult {

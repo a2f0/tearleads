@@ -223,7 +223,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
         assertWellFormedString("group commit.signer public keys.key fingerprint", item?.keyFingerprint);
       }
       assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
-      assertWellFormedString("group commit.identity bundle fingerprint", request?.groupCommit?.identityBundleFingerprint);
       assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
@@ -487,7 +486,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
         assertWellFormedString("group commit.signer public keys.key fingerprint", item?.keyFingerprint);
       }
       assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
-      assertWellFormedString("group commit.identity bundle fingerprint", request?.groupCommit?.identityBundleFingerprint);
       assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);

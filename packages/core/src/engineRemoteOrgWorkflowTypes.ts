@@ -15,8 +15,8 @@ export interface EngineRemoteGroupCommitBaseInput
   readonly readModelCursor?: string;
   /**
    * The organization policy to build on, as `loadPolicyHistory` verified it. Without it
-   * the engine reads the policies and the people's keys itself, which it can do for
-   * `deleteGroup`, `setGrant` and `revokeGrant`.
+   * the engine reads the policies and the people's keys itself, which it can do for all
+   * but `createGroup`.
    */
   readonly organizationStateHash?: string;
 }
@@ -32,18 +32,18 @@ export type EngineRemoteGroupCommitChange =
     }
   | { readonly operation: "deleteGroup" }
   | {
-      readonly operation: "addUserToGroup";
+      readonly operation: "addUserToGroup" | "removeUserFromGroup";
       readonly userId: string;
-      readonly identityBundleFingerprint: string;
+      /** As for `setGrant`. */
+      readonly chosenGroupName?: string;
     }
-  | { readonly operation: "removeUserFromGroup"; readonly userId: string }
   | {
       readonly operation: "setGrant";
       readonly containerId: string;
       readonly accessLevel: string;
       /**
        * The name by which the user chose the group. The engine needs it if it reads the
-       * policies itself, and shares nothing if the signed name is another one.
+       * policies itself, and changes nothing if the signed name is another one.
        */
       readonly chosenGroupName?: string;
     }

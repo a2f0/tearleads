@@ -134,9 +134,14 @@ test("refused keys are named as that, and only for a person", () => {
     objectKind: "user",
     operation: "principal.group.rotate",
   } as const;
-  const guidance = getSecurityIncidentGuidance(refused);
-  expect(guidance.title).toBe("Person's keys refused");
-  expect(guidance.recovery).toBe("report");
+  for (const known of [
+    refused,
+    { ...refused, operation: "container.recipient.verify" },
+  ]) {
+    const guidance = getSecurityIncidentGuidance(known);
+    expect(guidance.title).toBe("Person's keys refused");
+    expect(guidance.recovery).toBe("report");
+  }
   for (const other of [
     { ...refused, objectKind: "principal" } as const,
     { ...refused, operation },

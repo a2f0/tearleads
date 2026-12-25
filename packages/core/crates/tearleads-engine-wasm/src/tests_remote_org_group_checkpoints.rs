@@ -7,6 +7,7 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::incidents::list_security_incidents;
 
 use super::*;
+use crate::tests_sync_credentials_device::run_sql;
 use crate::tests_wave8b_runtime::init_authed_sync;
 
 impl Groups {
@@ -106,13 +107,21 @@ fn a_kept_container_behind_the_one_verified_is_asked_for_again() {
     assert!(url.ends_with("/writer-projections/query"), "{url}");
 }
 
-/// The keys held for Bob are not the ones that his entry would commit to.
+/// The keys held for Bob are not the ones that his entry in Members commits to.
 #[test]
 fn no_group_key_goes_to_an_identity_that_the_policy_does_not_name() {
     let mut groups = Groups::new();
     let _ = groups.create();
-    let another = json!({ "userId": BOB_ID, "identityBundleFingerprint": "a".repeat(64) });
-    let done = groups.ask("addUserToGroup", &another);
+    let mut enrolment = add_bob();
+    enrolment["groupId"] = json!(MEMBER_GRP);
+    let _ = groups.commit("addUserToGroup", &enrolment);
+    let another = encode_canonical_base64(&groups.fx.alice.encap_key);
+    let sql = format!(
+        "UPDATE trusted_user_identity_pins SET encapsulation_public_key = '{another}' \
+         WHERE user_id = '{BOB_ID}'"
+    );
+    run_sql(&groups.host, &sql);
+    let done = groups.ask("addUserToGroup", &add_bob());
     assert_eq!(done["effects"], json!([]), "{done}");
     let result = &done["lastWorkflowResult"];
     assert_eq!(result["ok"], false, "{result}");

@@ -306,9 +306,9 @@ through Members itself, once listed as disabled. Otherwise it sends nothing and
 returns the retryable [`MembersChanged`](../../../packages/core/crates/tearleads-engine/src/sync/error.rs),
 no demand for another identity link, and reads the list again.
 
-Share admission is not head-bound: it authenticates the recipient against the
-Members head current when it runs, and no write or retry rechecks that head. For
-a share with a person, the engine itself runs it before it reads the folder.
+Admission is not head-bound: it authenticates the recipient against the Members
+head current when it runs, and no write or retry rechecks that head. The engine
+runs it itself, before it reads the devices of whoever gets a folder or joins.
 
 The v1 URL is `/app/contacts/import/<token>`. The token is unpadded canonical
 base64url of the UTF-8 JSON array `[1, identityTrustDomain, userId, fingerprint]`.

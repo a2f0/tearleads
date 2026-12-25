@@ -280,10 +280,7 @@ export {
   runEngineRemoteContainerMutation,
   runEngineSyncQueryContainerProjections,
 } from "./org/engineContainerRemoteWorkflow";
-export {
-  resolveShareAuthorContext,
-  verifyEngineRosterRecipient,
-} from "./org/engineContainerShareHelpers";
+export { resolveShareAuthorContext } from "./org/engineContainerShareHelpers";
 export {
   runEngineShareContainerWithGroup,
   runEngineShareContainerWithUser,
@@ -339,12 +336,9 @@ export {
   resolveTargetsForUsers,
 } from "./org/engineOrgMutationEnv";
 export {
-  cacheCustomGroupNameIfCustom,
   type LoadedOrgAndAdminsBundles,
   loadDescriptorGroupBundle,
-  loadGroupPolicyBundle,
   loadOrgAndAdminsBundles,
-  verifyExpectedGroupName,
 } from "./org/engineOrgPolicyLoading";
 export { createEnginePolicyJournalActions } from "./org/engineOrgPolicyWorkflows";
 export {

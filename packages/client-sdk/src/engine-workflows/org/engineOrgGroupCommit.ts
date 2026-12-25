@@ -12,6 +12,7 @@ import {
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
+import { throwUnlessVouchedFor } from "./engineContainerShareHelpers";
 import {
   buildSignerPublicKeysForRemat,
   mapRematUserTargets,
@@ -86,12 +87,28 @@ export async function submitEngineGroupCommit(
 const MAX_RUNS = 100;
 const MAX_DIVERGED_RUNS = 3;
 
+/** Throws if the engine sent nothing because the change is not what the user meant. */
+function throwIfRefused(
+  input: GroupCommitInput,
+  outcome: Readonly<Record<string, unknown>>,
+): void {
+  if (input.operation === "addUserToGroup") {
+    throwUnlessVouchedFor(outcome, input.userId);
+  }
+  if (readRecordField(outcome, "outcome") === "other_group_name") {
+    throw new GroupShareNameMismatchError(
+      "The signed name of the group is not the one that was chosen",
+    );
+  }
+}
+
 /**
  * Makes one group change that the engine plans itself: it reads the policies and the
  * people, and starts over if somebody else was faster. It takes several runs if there are
  * many groups or people. Returns null if there was nothing left to change.
  *
- * Throws `GroupShareNameMismatchError` if the group is not called what the user chose it by.
+ * Throws `GroupShareNameMismatchError` if the group is not called what the user chose it by,
+ * and `UnverifiedUserIdentityError` if nobody vouches for whoever is to join it.
  */
 export async function runEngineGroupChange(
   client: EngineClient,
@@ -112,13 +129,9 @@ export async function runEngineGroupChange(
       diverged += 1;
       continue;
     }
+    throwIfRefused(input, outcome);
     const answer = readRecordField(outcome, "outcome");
     if (answer === "already_so") return null;
-    if (answer === "other_group_name") {
-      throw new GroupShareNameMismatchError(
-        "The signed name of the group is not the one that was chosen",
-      );
-    }
     if (answer !== "continue") return readCommitted(outcome, failureMessage);
   }
   throw new Error(failureMessage);

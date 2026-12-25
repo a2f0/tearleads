@@ -1,15 +1,11 @@
 import type { EngineRemotePolicyHistorySignerInput } from "@tearleads/core/engine-wasm";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
-import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import type { OrgMutationEnv } from "./engineOrgMutationEnv";
 import { callerDeviceSignerOf } from "./engineOrgSigner";
 import {
-  canonicalGroupNameKey,
   collectEnginePolicySigners,
   type EngineOrgAuthorityDescriptor,
-  loadEngineOrgMetadataContainer,
   loadEnginePrincipalPolicyBundle,
-  openEngineGroupName,
   parseEngineOrgAuthorityDescriptor,
 } from "./enginePolicyResolution";
 
@@ -84,28 +80,6 @@ export async function loadDescriptorGroupBundle(input: {
   });
 }
 
-export async function loadGroupPolicyBundle(
-  env: OrgMutationEnv,
-  orgContext: Pick<
-    LoadedOrgAndAdminsBundles,
-    "adminsBundle" | "descriptor" | "signers"
-  >,
-  groupId: string,
-): Promise<PrincipalPolicyBundleResponse> {
-  if (groupId === orgContext.descriptor.adminGroupId) {
-    return orgContext.adminsBundle;
-  }
-  const head = orgContext.descriptor.groupHeads.find(
-    (h) => h.principalId === groupId,
-  );
-  return loadDescriptorGroupBundle({
-    env,
-    ...(head ? { pinnedStateHash: head.stateHash } : {}),
-    principalId: groupId,
-    signers: orgContext.signers,
-  });
-}
-
 /** Verifies and caches the policy of each group not in `loadedGroupIds`. */
 export async function loadRemainingGroupPolicies(
   env: OrgPolicyScope,
@@ -120,49 +94,5 @@ export async function loadRemainingGroupPolicies(
       principalId: head.principalId,
       signers: orgContext.signers,
     });
-  }
-}
-
-export async function verifyExpectedGroupName(
-  env: OrgMutationEnv,
-  bundle: PrincipalPolicyBundleResponse,
-  expectedGroupName: string,
-): Promise<void> {
-  const isBuiltin =
-    expectedGroupName === "Admins" || expectedGroupName === "Members";
-  const signedName = await openEngineGroupName({
-    bundle,
-    callerKeys: env.callerKeys,
-    client: env.client,
-    container: isBuiltin
-      ? null
-      : await loadEngineOrgMetadataContainer(env.client, env.organizationId),
-    organizationId: env.organizationId,
-  });
-  if (
-    canonicalGroupNameKey(signedName) !==
-    canonicalGroupNameKey(expectedGroupName)
-  ) {
-    throw new Error("Signed group name does not match expected group name");
-  }
-}
-
-export function cacheCustomGroupNameIfCustom(
-  env: OrgMutationEnv,
-  descriptor: EngineOrgAuthorityDescriptor,
-  groupId: string,
-  stateHash: string,
-  groupName: string,
-): void {
-  if (
-    groupId !== descriptor.adminGroupId &&
-    groupId !== descriptor.memberGroupId
-  ) {
-    cacheEngineCustomGroupName(
-      env.client,
-      groupId,
-      stateHash,
-      groupName.trim(),
-    );
   }
 }
