@@ -36,6 +36,34 @@ function getHistory(
   );
 }
 
+async function createOrganizationGroup(input: {
+  actor: TestUser;
+  groupId: string;
+  includeActorAsAdmin?: boolean;
+  name: string;
+  organizationId: string;
+}) {
+  const response = await requestAfterPrincipalPreparation(
+    `/organizations/${input.organizationId}/groups`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.actor.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(
+        await createGroupRequest({
+          actor: input.actor,
+          groupId: input.groupId,
+          includeActorAsAdmin: input.includeActorAsAdmin,
+          name: input.name,
+        }),
+      ),
+    },
+  );
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+
 /** Statements that reading a page costs beyond its access check. */
 async function historyStatements(
   actor: TestUser,
@@ -92,25 +120,13 @@ test("history returns exact existing evidence without plaintext names, including
   await registerAndAuthenticateUsers(owner);
   const organizationId = await getDefaultOrganizationId(owner.userId);
   const groupId = crypto.randomUUID();
-  const creation = await requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor: owner,
-          groupId,
-          name: "Confidential team name",
-          includeActorAsAdmin: false,
-        }),
-      ),
-    },
-  );
-  expect(creation.status, await creation.clone().text()).toBe(200);
+  await createOrganizationGroup({
+    actor: owner,
+    groupId,
+    includeActorAsAdmin: false,
+    name: "Confidential team name",
+    organizationId,
+  });
   const target = await getCurrentPrincipalState(
     "organization",
     organizationId,
@@ -165,24 +181,12 @@ test("a history page's statements do not grow with the groups it cites", async (
   await registerAndAuthenticateUsers(owner);
   const organizationId = await getDefaultOrganizationId(owner.userId);
   for (let created = 0; created < 8; created++) {
-    const response = await requestAfterPrincipalPreparation(
-      `/organizations/${organizationId}/groups`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${owner.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(
-          await createGroupRequest({
-            actor: owner,
-            groupId: crypto.randomUUID(),
-            name: `Team ${created}`,
-          }),
-        ),
-      },
-    );
-    expect(response.status, await response.clone().text()).toBe(200);
+    await createOrganizationGroup({
+      actor: owner,
+      groupId: crypto.randomUUID(),
+      name: `Team ${created}`,
+      organizationId,
+    });
   }
   const head = await getCurrentPrincipalState(
     "organization",
