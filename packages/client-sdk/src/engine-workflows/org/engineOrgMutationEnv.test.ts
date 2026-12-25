@@ -6,6 +6,7 @@ import * as remoteWorkflow from "../engineRemoteWorkflow";
 import {
   type OrgMutationEnv,
   prepareOrgMutationEnv,
+  reconcileAfterOrgMutation,
 } from "./engineOrgMutationEnv";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
 import * as orgSigner from "./engineOrgSigner";
@@ -17,6 +18,26 @@ afterEach(() => {
 
 const KEY = "AAAA";
 const API = "https://api.example.test";
+
+test("a change does not fail if only the organization cannot be read again", async () => {
+  const offline = new Error("offline");
+  const sync = spyOn(
+    remoteWorkflow,
+    "runEngineRemoteOrgWorkflow",
+  ).mockRejectedValue(offline);
+  const logged: unknown[] = [];
+  const env = {
+    organizationId: "org-1",
+    tearleads: {
+      logError: (_message: string, cause: unknown) => logged.push(cause),
+    },
+    userId: "user-alice",
+  } as unknown as OrgMutationEnv;
+  // With `null`, the page would show what is stored and not ask the server.
+  expect(await reconcileAfterOrgMutation(env, false)).toBeUndefined();
+  expect(sync).toHaveBeenCalledTimes(2);
+  expect(logged).toEqual([offline]);
+});
 
 test("only a retry sends a saved change, and the engine finds out who signed the history", async () => {
   const signer = {
@@ -53,7 +74,7 @@ test("only a retry sends a saved change, and the engine finds out who signed the
   } as unknown as OrgMutationEnv["client"];
   const tearleads = {
     identity: { signingFingerprint: "fp-alice" },
-    network: { online: false },
+    network: { online: true },
     runtime: { input: () => ({ auth: { userId: "user-alice" }, crypto: {} }) },
     session: {},
   } as unknown as Tearleads;

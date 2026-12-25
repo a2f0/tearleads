@@ -5,6 +5,7 @@ use tearleads_client::repos::container_roles::save_container_role_claim;
 use tearleads_engine::admin::group_metadata::{GroupMetadataKey, decrypt_group_metadata};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 
+use super::removal::with_bob_in_admins;
 use super::*;
 use crate::tests_child_projection_fixtures::{ROOT_CONTAINER_KEK, Reader};
 
@@ -205,4 +206,30 @@ fn a_creation_starts_over_with_the_newer_directory() {
         };
         assert_eq!(directory(&second), directory(&first) + 1);
     }
+}
+
+/// The directory's key is wrapped for every admin. Bob renews his after this device has read
+/// of it, and the server refuses what is wrapped for the older one.
+#[test]
+fn a_creation_is_repeated_with_the_newer_key_of_an_admin() {
+    let mut shared = with_bob_in_admins();
+    shared.holds(FOLDER_ID, Some(&metadata_slot(ORG_ID)), None);
+    let bob = bobs_keys();
+    shared.server_knows(BOB_ID, &bob);
+    let (_, step) = shared.create_plainly(NEW_ID, "Book Club");
+    let first = requested(&step);
+    let devices = bob.renewed_key(BOB_ID, bob.epoch_secret[0]);
+    let newest = key_in(&devices);
+    assert_ne!(
+        *wrapped_for(&first.body["organizationPolicy"], BOB_ID),
+        newest
+    );
+
+    let second = shared.refuse_older_keys(&first, &[BOB_ID], devices);
+    assert_eq!(
+        *wrapped_for(&second.body["organizationPolicy"], BOB_ID),
+        newest
+    );
+    assert_eq!(second.body["groupId"], NEW_ID);
+    assert_eq!(shared.sealed_name(&second.body), "Book Club");
 }

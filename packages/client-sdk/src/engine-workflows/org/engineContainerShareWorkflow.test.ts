@@ -17,6 +17,8 @@ import {
 import type { EngineClient } from "../../engine";
 import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
 import { createEngineContainerStoreOperations } from "../containers/engineContainerContentsOps";
+import { EngineRemoteWorkflowError } from "../engineRemoteWorkflow";
+import { shareFailureReason } from "../engineShareFailure";
 import { runEngineShareContainerWithGroup } from "./engineContainerShareWorkflow";
 
 function share(client: EngineClient) {
@@ -39,6 +41,21 @@ const COMMITTED: GroupShareAnswer = {
     readModelApplied: true,
     response: {},
   },
+};
+
+/** The server's refusal, as the engine reports it for a change that it had sent. */
+const PAYMENT_REQUIRED: GroupShareAnswer = {
+  data: {
+    error: "The organization needs a subscription",
+    errorCode: "payment_required",
+    outcome: "initial_refusal",
+    serverMayHaveCommitted: false,
+    status: 402,
+  },
+};
+
+const EARLIER_SETTLED: GroupShareAnswer = {
+  data: { outcome: "earlier_change_settled" },
 };
 
 describe("runEngineShareContainerWithGroup", () => {
@@ -77,6 +94,29 @@ describe("runEngineShareContainerWithGroup", () => {
     ]);
     expect(await share(engine.client)).toBe(true);
     expect(engine.operations()).toEqual(["setGrant", "syncReadModel"]);
+  });
+
+  test("reads the organization again if the same share had landed without an answer", async () => {
+    const engine = createGroupShareEngine([
+      EARLIER_SETTLED,
+      { data: { outcome: "already_so" } },
+    ]);
+    expect(await share(engine.client)).toBe(true);
+    expect(engine.operations()).toEqual([
+      "setGrant",
+      "syncReadModel",
+      "setGrant",
+    ]);
+  });
+
+  test("reads the organization again even if the share after that is refused", async () => {
+    const engine = createGroupShareEngine([EARLIER_SETTLED, PAYMENT_REQUIRED]);
+    await expect(share(engine.client)).rejects.toThrow("subscription");
+    expect(engine.operations()).toEqual([
+      "setGrant",
+      "syncReadModel",
+      "setGrant",
+    ]);
   });
 
   test("shares nothing while an earlier change cannot be settled", async () => {
@@ -121,6 +161,20 @@ function storeOperations(client: EngineClient) {
   });
   return { logged, operations };
 }
+
+test("the store passes on why the server refused to share with a group", async () => {
+  const engine = createGroupShareEngine([PAYMENT_REQUIRED]);
+  const { logged, operations } = storeOperations(engine.client);
+  const error = await operations
+    .shareWithGroup(FOLDER_ID, GROUP_ID, "read", {
+      expectedGroupName: "Engineering",
+    })
+    .catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(EngineRemoteWorkflowError);
+  expect(error).toMatchObject({ operation: "setGrant", status: 402 });
+  expect(shareFailureReason(error)).toBe("payment_required");
+  expect(logged).toEqual([]);
+});
 
 test("the store throws only if the group has another name than the chosen one", async () => {
   const other = createGroupShareEngine([

@@ -11,6 +11,7 @@ import {
   type SyncInstallCredentialsPayload,
 } from "../engineLiveSyncCredentials";
 import {
+  EngineRemoteWorkflowError,
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
@@ -106,8 +107,10 @@ export async function prepareOrgMutationEnv(
   };
 }
 
+/** The server's answer to a change, or the reason why there is none, as an error. */
 export function assertJournalCommitted(
   outcome: Readonly<Record<string, unknown>>,
+  operation: string,
   fallbackMessage: string,
 ): Readonly<Record<string, unknown>> {
   if (readRecordField(outcome, "outcome") === "committed") {
@@ -123,10 +126,15 @@ export function assertJournalCommitted(
       errMsg ? { cause: new Error(errMsg) } : undefined,
     );
   }
-  throw new Error(errMsg ?? fallbackMessage);
+  const status = readRecordField(outcome, "status");
+  throw new EngineRemoteWorkflowError(errMsg ?? fallbackMessage, {
+    errorCode: readNonEmptyString(readRecordField(outcome, "errorCode")),
+    operation,
+    status: typeof status === "number" ? status : null,
+  });
 }
 
-export async function reconcileAfterOrgMutation(
+async function readOrganizationAgain(
   env: OrgMutationEnv,
   readModelApplied: boolean,
 ): Promise<OrganizationDirectoryAndGroups | null> {
@@ -154,4 +162,24 @@ export async function reconcileAfterOrgMutation(
     ...env,
     readModel: nextRes.readModel,
   });
+}
+
+/**
+ * The organization after a change that the server has already made. If it cannot be read,
+ * that is only logged, or the change would look as if it had failed. The result is
+ * `undefined` then, and the page reads the organization itself.
+ */
+export async function reconcileAfterOrgMutation(
+  env: OrgMutationEnv,
+  readModelApplied: boolean,
+): Promise<OrganizationDirectoryAndGroups | null | undefined> {
+  try {
+    return await readOrganizationAgain(env, readModelApplied);
+  } catch (error: unknown) {
+    env.tearleads.logError(
+      "Failed to refresh organization read model after a change",
+      error,
+    );
+    return undefined;
+  }
 }

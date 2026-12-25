@@ -15,6 +15,7 @@ import type { Tearleads } from "../../Tearleads";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
+  readAfterExclusiveWorkflows,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
@@ -199,17 +200,16 @@ export function createEnginePolicyJournalActions(
   | "readPendingPolicyMutation"
   | "retryPendingPolicyMutation"
 > {
-  const findEntry = async (organizationId: string) =>
-    findPolicyJournalEntry(
+  const contextsOf = (organizationId: string) =>
+    resolvePolicyJournalContexts(
       client,
-      await resolvePolicyJournalContexts(
-        client,
-        tearleads,
-        apiBaseUrl,
-        organizationId,
-        "inspect",
-      ),
+      tearleads,
+      apiBaseUrl,
+      organizationId,
+      "inspect",
     );
+  const findEntry = async (organizationId: string) =>
+    findPolicyJournalEntry(client, await contextsOf(organizationId));
   return {
     async abandonPendingPolicyMutation(input) {
       const entry = await findEntry(input.organizationId);
@@ -242,7 +242,11 @@ export function createEnginePolicyJournalActions(
         : false;
     },
     async readPendingPolicyMutation(organizationId) {
-      const entry = await findEntry(organizationId);
+      const contexts = await contextsOf(organizationId);
+      // A change that is under way, such as a share from Explorer, is saved as well.
+      const entry = await readAfterExclusiveWorkflows(client, () =>
+        findPolicyJournalEntry(client, contexts),
+      );
       if (!entry) return null;
       const { status } = entry;
       if (status.status === "unreadable") {

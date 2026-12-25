@@ -16,7 +16,7 @@ use tearleads_engine::admin::policy_journal_settlement::{
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
 
-use crate::commands_remote_org_groups::{CommitReport, CommitResult, ask_again};
+use crate::commands_remote_org_groups::{CommitReport, CommitResult};
 use crate::commands_remote_org_groups_parse::GroupCommitSpec;
 use crate::host_bridge::FixedClock;
 use crate::sync_effects::StepHttpPort;
@@ -134,8 +134,8 @@ pub(crate) fn recover_saved_change<S: StoragePort + ?Sized>(
 }
 
 /// Finds out what became of an earlier change, so that `spec` can be made. Returns `None` if
-/// none is saved, and otherwise what the page hears: that it asks again, now that the policies
-/// may be others, or that nobody knows yet.
+/// none is saved, and otherwise what the page hears: that it is settled, or that nobody knows
+/// yet. Once it is settled, the page asks again, as the policies may be others now.
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if nobody is signed in, and the error of the storage.
@@ -167,10 +167,10 @@ pub(crate) fn settle_earlier_change<S: StoragePort + ?Sized>(
     };
     Ok(match found {
         SavedChange::Nothing => None,
-        SavedChange::Made { .. } | SavedChange::Settled => {
-            let (again, _) = ask_again();
-            Some((again, CHANGED_VIEWS.to_vec()))
-        }
+        SavedChange::Made { .. } | SavedChange::Settled => Some((
+            tearleads_engine::json_obj! { "outcome": "earlier_change_settled" },
+            CHANGED_VIEWS.to_vec(),
+        )),
         SavedChange::Open(error) => Some((
             tearleads_engine::json_obj! {
                 "outcome": "earlier_change_open",

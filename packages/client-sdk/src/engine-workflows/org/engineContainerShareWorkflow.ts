@@ -4,20 +4,19 @@ import {
   installMissingSyncCredentials,
   resolveCanonicalApiOrigin,
 } from "../engineLiveSyncCredentials";
-import {
-  isPlainRecord,
-  readRecordField,
-  runEngineRemoteOrgWorkflow,
-} from "../engineRemoteWorkflow";
+import { isPlainRecord, readRecordField } from "../engineRemoteWorkflow";
 import { runEngineRemoteContainerMutation } from "./engineContainerRemoteWorkflow";
 import {
   resolveShareAuthorContext,
   throwUnlessVouchedFor,
 } from "./engineContainerShareHelpers";
-import { runEngineGroupChange } from "./engineOrgGroupCommit";
+import {
+  readOrganizationAgain,
+  runEngineGroupChange,
+} from "./engineOrgGroupCommit";
 import { policyJournalScopeOf } from "./engineOrgSigner";
 
-interface ShareContainerInput {
+export interface ShareContainerInput {
   readonly accessLevel: "admin" | "read" | "write";
   readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
@@ -100,11 +99,7 @@ export async function runEngineShareContainerWithGroup(
     "The folder could not be shared with the group",
   );
   if (shared && !shared.readModelApplied) {
-    await runEngineRemoteOrgWorkflow(client, {
-      operation: "syncReadModel",
-      organizationId,
-      requesterUserId: userId,
-    }).catch(() => undefined);
+    await readOrganizationAgain(client, scope);
   }
   return true;
 }

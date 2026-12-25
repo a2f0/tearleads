@@ -51,6 +51,7 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
   expect(
     assertJournalCommitted(
       { outcome: "committed", response: { ok: true } },
+      "createGroup",
       "fallback",
     ),
   ).toEqual({ ok: true });
@@ -62,6 +63,7 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
         outcome: "outcome_unknown",
         serverMayHaveCommitted: true,
       },
+      "createGroup",
       "fallback",
     ),
   ).toThrow(PrincipalMutationOutcomeUnknownError);
@@ -69,6 +71,7 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
   expect(() =>
     assertJournalCommitted(
       { error: "transport dropped", serverMayHaveCommitted: true },
+      "createGroup",
       "fallback",
     ),
   ).toThrow(PrincipalMutationOutcomeUnknownError);
@@ -76,6 +79,7 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
   expect(() =>
     assertJournalCommitted(
       { error: "403 Forbidden", outcome: "initial_refusal" },
+      "createGroup",
       "fallback",
     ),
   ).toThrow("403 Forbidden");

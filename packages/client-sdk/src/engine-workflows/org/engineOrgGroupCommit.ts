@@ -1,4 +1,5 @@
 import type {
+  EnginePolicyJournalScope,
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
 } from "@tearleads/core/engine-wasm";
@@ -21,6 +22,7 @@ import {
   assertJournalCommitted,
   type OrgMutationEnv,
 } from "./engineOrgMutationEnv";
+import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 
 type GroupHead = ReferencedPrincipalHead & { readonly principalType: "group" };
 
@@ -64,9 +66,10 @@ function parseGroupHead(entry: unknown): GroupHead {
 
 function readCommitted(
   outcome: Readonly<Record<string, unknown>>,
+  operation: string,
   failureMessage: string,
 ): CommittedGroupChange {
-  const response = assertJournalCommitted(outcome, failureMessage);
+  const response = assertJournalCommitted(outcome, operation, failureMessage);
   const groupHead = readRecordField(outcome, "groupHead");
   return {
     groupHead: groupHead == null ? null : parseGroupHead(groupHead),
@@ -109,6 +112,17 @@ function throwIfRefused(
   }
 }
 
+/** Reads who is in the organization and its groups. Whoever needs it later asks once more. */
+export async function readOrganizationAgain(
+  client: EngineClient,
+  scope: Pick<EnginePolicyJournalScope, "organizationId" | "userId">,
+): Promise<void> {
+  const { organizationId, userId } = scope;
+  await syncEngineOrgReadModelOnce(client, organizationId, userId).catch(
+    () => undefined,
+  );
+}
+
 /**
  * Makes one group change that the engine plans itself: it finds out what became of an
  * earlier one whose answer never came, reads the policies and the people, and starts over if
@@ -141,7 +155,14 @@ export async function runEngineGroupChange(
     throwIfRefused(input, outcome);
     const answer = readRecordField(outcome, "outcome");
     if (answer === "already_so") return null;
-    if (answer !== "continue") return readCommitted(outcome, failureMessage);
+    if (answer === "earlier_change_settled") {
+      // The user sees what became of it, even if this change is refused.
+      await readOrganizationAgain(client, input.scope);
+      continue;
+    }
+    if (answer !== "continue") {
+      return readCommitted(outcome, input.operation, failureMessage);
+    }
   }
   throw new Error(failureMessage);
 }

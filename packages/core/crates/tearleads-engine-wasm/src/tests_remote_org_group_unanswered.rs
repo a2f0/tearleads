@@ -242,8 +242,8 @@ fn add_bob_without_an_answer(groups: &mut Groups) -> Value {
 fn the_next_change_first_finds_out_what_became_of_the_saved_one() {
     let refused = format!("Adding Bob to Family Care was not done, {REFUSED}");
     for (status, has_history, outcome, left, notices) in [
-        (200, false, "continue", 0, vec![]),
-        (403, true, "continue", 0, vec![refused]),
+        (200, false, "earlier_change_settled", 0, vec![]),
+        (403, true, "earlier_change_settled", 0, vec![refused]),
         (403, false, "earlier_change_open", 1, vec![]),
         (503, true, "earlier_change_open", 1, vec![]),
     ] {

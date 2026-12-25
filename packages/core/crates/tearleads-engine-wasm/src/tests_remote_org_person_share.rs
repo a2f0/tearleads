@@ -3,8 +3,17 @@
 
 use std::collections::BTreeMap;
 
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
+use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::verified_manifests::{
+    VerifiedAccessManifestBundle, write_verified_manifest_bundles,
+};
 use tearleads_engine::sync::mutations::CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED;
+use tearleads_engine::sync::projections_wire::compute_access_manifest_bundle_digest;
 
+use super::super::deleted_folders::store_folder;
 use super::*;
 use crate::tests_remote_mutations_fixtures::build_share_ack;
 
@@ -215,6 +224,122 @@ fn a_share_that_is_sent_again_keeps_what_was_learned_in_the_meantime() {
     assert_eq!(result["data"]["ack"]["manifestEpoch"], epoch);
     assert!(!known_states(&mut shared).contains_key(&forgotten));
     assert!(known_states(&mut shared).contains_key(&learned));
+}
+
+/// A folder in the container.
+const BELOW_ID: &str = "88888888-8888-4888-8888-888888888888";
+
+impl Shared {
+    /// This device holds [`BELOW_ID`] and has verified it.
+    fn hold_a_folder_below(&self) {
+        let above = Some((CONTAINER_ID, &self.groups.container));
+        self.hold_below(above);
+    }
+
+    /// This device lists [`BELOW_ID`] in the container. `above` is where it was signed to be.
+    fn hold_below(&self, above: Option<(&str, &ContainerFixture)>) {
+        let host = &self.groups.host;
+        let alice = live_actor(&self.groups.fx.alice, ORG_ID);
+        let below = container(host, BELOW_ID, above, None, &alice);
+        store_folder(host, CONTAINER_ID, None, None);
+        store_folder(host, BELOW_ID, Some(CONTAINER_ID), None);
+        let mut storage = HostStoragePort::new(host);
+        let newest = AccessManifestCheckpoint {
+            object_kind: "container".to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            object_id: BELOW_ID.to_owned(),
+            epoch: 1,
+            manifest_hash: below.manifest_hash.clone(),
+            updated_at: NOW_ISO.to_owned(),
+        };
+        let _ = advance_access_manifest_checkpoint(&mut storage, &newest).unwrap();
+        let verified = VerifiedAccessManifestBundle {
+            manifest_hash: below.manifest_hash.clone(),
+            organization_id: ORG_ID.to_owned(),
+            object_kind: "container".to_owned(),
+            object_id: BELOW_ID.to_owned(),
+            epoch: 1,
+            bundle_digest: compute_access_manifest_bundle_digest(&below.bundle).unwrap(),
+            bundle_json: below.bundle.to_string(),
+            verified_at: NOW_ISO.to_owned(),
+        };
+        write_verified_manifest_bundles(&mut storage, &[verified], NOW_ISO).unwrap();
+    }
+}
+
+/// How many keys of folders the session holds.
+fn known_keys(shared: &Shared) -> usize {
+    let executor = shared.groups.state.sync.as_ref().unwrap().executor.as_ref();
+    executor.unwrap().known_container_keks().len()
+}
+
+/// The step after the server accepted a share of the container.
+fn share_above(shared: &mut Shared) -> Value {
+    let folder = shared.projection.clone();
+    let asked = shared.groups.share_with_bob(&folder, &with_bob("read"));
+    let (id, sent) = share_in(&asked);
+    let ack = build_share_ack(&sent, &folder["path"][0]["state"]);
+    let Groups { host, state, .. } = &mut shared.groups;
+    deliver_json(host, state, id, 200, &ack)
+}
+
+/// After the share, the device signs the folder below again.
+fn sign_below_again(shared: &mut Shared) -> u64 {
+    shared.hold_a_folder_below();
+    let next = share_above(shared);
+    let (id, _, url, _) = first_http(&next);
+    assert!(url.ends_with(&format!("/{BELOW_ID}/recite")), "{url}");
+    id
+}
+
+#[test]
+fn a_share_stands_whatever_becomes_of_the_folders_below() {
+    let answers = [
+        // It confirms something else than what the device signed.
+        (200, "none"),
+        (401, "unauthorized"),
+        (402, "payment_required"),
+        (403, "forbidden"),
+        (500, "internal"),
+    ];
+    for (status, code) in answers {
+        let mut shared = Shared::new();
+        let id = sign_below_again(&mut shared);
+        // The share is not done yet, so nobody else gets what it has learned.
+        assert_eq!(known_keys(&shared), 0);
+        let Groups { host, state, .. } = &mut shared.groups;
+        let answer = json!({ "error": "refused", "code": code });
+        let done = deliver_json(host, state, id, status, &answer);
+        let result = &done["lastWorkflowResult"];
+        assert_eq!(result["ok"], true, "{status}: {done}");
+        assert_eq!(result["data"]["ack"]["containerId"], CONTAINER_ID);
+        assert_eq!(known_keys(&shared), 1, "{status}");
+    }
+}
+
+/// Its list and the signature disagree, so the device refuses to sign it again.
+#[test]
+fn a_folder_that_was_not_signed_to_be_below_is_an_incident_of_the_share() {
+    let mut shared = Shared::new();
+    shared.hold_below(None);
+    let done = share_above(&mut shared);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+    let mut storage = HostStoragePort::new(&shared.groups.host);
+    let incidents = list_security_incidents(&mut storage, 10).unwrap();
+    let told: Vec<_> = incidents
+        .iter()
+        .map(|it| {
+            (
+                it.code.as_str(),
+                it.operation.as_str(),
+                it.object_id.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [("missing_dependency", "container.recite", Some(CONTAINER_ID))]
+    );
 }
 
 /// Nothing can be read before live sync has started.
