@@ -115,7 +115,8 @@ function isArrowingAcrossTabs(doc: Document): boolean {
  * view mounts, unless focus sits in another window or a dialog or popup menu,
  * or is moving along a tab strip. A layout effect, so a closing menu that
  * opened the view finds focus already moved and does not take it back to its
- * trigger.
+ * trigger. A window opening on the view is still hidden, so the box waits a
+ * short while for the focus the window is given once it shows.
  */
 export function useViewSearchFocus(
   inputRef: RefObject<HTMLInputElement | null>,
@@ -124,13 +125,25 @@ export function useViewSearchFocus(
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!requested || !input || isArrowingAcrossTabs(input.ownerDocument)) {
-      return;
+      return undefined;
     }
-    const host = input.closest(PANE_HOST_SELECTOR);
+    const host = input.closest<HTMLElement>(PANE_HOST_SELECTOR);
     const opener = input.ownerDocument.activeElement;
-    if (decideOpenSearchFocus(input, host, opener) === "now") {
+    const move = decideOpenSearchFocus(input, host, opener);
+    if (move === "now") {
       focusSearchQueryInput(input);
     }
+    if (
+      move !== "on-window-focus" ||
+      !host?.hasAttribute("tabindex") ||
+      !isElementHidden(input)
+    ) {
+      return undefined;
+    }
+    return waitForHostFocus(host, {
+      onFocus: () => focusSearchQueryInput(inputRef.current),
+      onSettled: () => undefined,
+    });
   }, [inputRef, requested]);
 }
 

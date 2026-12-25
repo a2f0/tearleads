@@ -12,6 +12,7 @@ import {
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../../../components/mini-app/layout/MiniAppTabs";
+import { BlobPickSurface } from "../../../shared/blob-pick/blob-list/BlobListScreen";
 import { BLOB_LIST_LABELS } from "../../../shared/blob-pick/blob-list/blobListLabels";
 import type { BlobBrowserRoute } from "../../../shared/blob-pick/blob-list/blobListState";
 import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
@@ -116,6 +117,34 @@ function MenuHost() {
   );
 }
 
+// Explorer's window, which stays hidden until it is laid out.
+function ExplorerWindow(props: { hidden: boolean }) {
+  return (
+    <WindowMenuProvider>
+      <section
+        data-keyboard-pane-host="true"
+        data-testid="window"
+        style={props.hidden ? { visibility: "hidden" } : undefined}
+        tabIndex={-1}
+      >
+        <BlobBrowser />
+      </section>
+    </WindowMenuProvider>
+  );
+}
+
+function focusOpener(attributes: Record<string, string> = {}) {
+  const container = document.createElement("div");
+  for (const [name, value] of Object.entries(attributes)) {
+    container.setAttribute(name, value);
+  }
+  const opener = document.createElement("button");
+  container.append(opener);
+  document.body.append(container);
+  opener.focus();
+  return { opener, remove: () => container.remove() };
+}
+
 async function renderSettled(element: React.ReactElement) {
   const view = render(<WindowMenuProvider>{element}</WindowMenuProvider>);
   await act(async () => undefined);
@@ -201,17 +230,66 @@ test("opening from a menu leaves focus in the box, not back on the menu's trigge
 });
 
 test("a deep link to one blob leaves focus alone while its list loads", async () => {
-  const opener = document.createElement("button");
-  document.body.append(opener);
-  opener.focus();
+  const { opener, remove } = focusOpener();
   try {
     await renderSettled(
       <BlobBrowser route={{ blobId: null, storageKey: "storage-1" }} />,
     );
     expect(document.activeElement).toBe(opener);
   } finally {
-    opener.remove();
+    remove();
   }
+});
+
+test("a window that opens on the blob browser focuses the box once the window shows", async () => {
+  const { opener, remove } = focusOpener({ "data-keyboard-pane-host": "true" });
+  try {
+    const view = render(<ExplorerWindow hidden />);
+    await act(async () => undefined);
+    expect(document.activeElement).toBe(opener);
+
+    view.rerender(<ExplorerWindow hidden={false} />);
+    act(() => view.getByTestId("window").focus());
+    expect(document.activeElement).toBe(searchBox(view));
+  } finally {
+    remove();
+  }
+});
+
+test("focus in another window or a dialog stays there", async () => {
+  for (const attributes of [
+    { "data-keyboard-pane-host": "true" },
+    { role: "dialog" },
+  ]) {
+    const { opener, remove } = focusOpener(attributes);
+    try {
+      const view = render(<ExplorerWindow hidden={false} />);
+      await act(async () => undefined);
+      expect(document.activeElement).toBe(opener);
+      // Nor does the box wait for a later click into its window.
+      const host = view.getByTestId("window");
+      act(() => host.focus());
+      expect(document.activeElement).toBe(host);
+    } finally {
+      cleanup();
+      remove();
+    }
+  }
+});
+
+test("choosing a blob for a document starts in the search box", async () => {
+  const view = await renderSettled(
+    <BlobPickSurface
+      blobStore={BLOB_STORE}
+      loadBlobInfo={loadBlobInfo}
+      onCancel={() => undefined}
+      online
+      onPickBlob={() => undefined}
+      slotAccept="image"
+      slotLabel="Front Image"
+    />,
+  );
+  expect(document.activeElement).toBe(searchBox(view));
 });
 
 test("a touch-first device opens the blob browser without raising the keyboard", async () => {
