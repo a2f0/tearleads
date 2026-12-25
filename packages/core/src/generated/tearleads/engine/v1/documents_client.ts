@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { CopyDocumentResponse, DeleteDocumentResponse, InspectDocumentBlameResponse, ListDocumentContainerLinksResponse, ListDocumentHistoryResponse, ListDocumentsResponse, PurgeDocumentResponse, ReadDocumentResponse, RelinkDocumentResponse, RestoreDocumentContentResponse, RunIndexBackfillBatchResponse, SaveDocumentResponse } from "./documents_pb";
-import { CopyDocumentRequestSchema, CopyDocumentResponseSchema, DeleteDocumentRequestSchema, DeleteDocumentResponseSchema, InspectDocumentBlameRequestSchema, InspectDocumentBlameResponseSchema, ListDocumentContainerLinksRequestSchema, ListDocumentContainerLinksResponseSchema, ListDocumentHistoryRequestSchema, ListDocumentHistoryResponseSchema, ListDocumentsRequestSchema, ListDocumentsResponseSchema, PurgeDocumentRequestSchema, PurgeDocumentResponseSchema, ReadDocumentRequestSchema, ReadDocumentResponseSchema, RelinkDocumentRequestSchema, RelinkDocumentResponseSchema, RestoreDocumentContentRequestSchema, RestoreDocumentContentResponseSchema, RunIndexBackfillBatchRequestSchema, RunIndexBackfillBatchResponseSchema, SaveDocumentRequestSchema, SaveDocumentResponseSchema } from "./documents_pb";
+import type { CheckDocumentFilesResponse, CopyDocumentResponse, DeleteDocumentResponse, InspectDocumentBlameResponse, ListDocumentContainerLinksResponse, ListDocumentHistoryResponse, ListDocumentsResponse, PurgeDocumentResponse, ReadDocumentResponse, RelinkDocumentResponse, RestoreDocumentContentResponse, RunIndexBackfillBatchResponse, SaveDocumentResponse } from "./documents_pb";
+import { CheckDocumentFilesRequestSchema, CheckDocumentFilesResponseSchema, CopyDocumentRequestSchema, CopyDocumentResponseSchema, DeleteDocumentRequestSchema, DeleteDocumentResponseSchema, InspectDocumentBlameRequestSchema, InspectDocumentBlameResponseSchema, ListDocumentContainerLinksRequestSchema, ListDocumentContainerLinksResponseSchema, ListDocumentHistoryRequestSchema, ListDocumentHistoryResponseSchema, ListDocumentsRequestSchema, ListDocumentsResponseSchema, PurgeDocumentRequestSchema, PurgeDocumentResponseSchema, ReadDocumentRequestSchema, ReadDocumentResponseSchema, RelinkDocumentRequestSchema, RelinkDocumentResponseSchema, RestoreDocumentContentRequestSchema, RestoreDocumentContentResponseSchema, RunIndexBackfillBatchRequestSchema, RunIndexBackfillBatchResponseSchema, SaveDocumentRequestSchema, SaveDocumentResponseSchema } from "./documents_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -27,6 +27,7 @@ export interface EngineDocumentServiceClient {
   readonly restoreDocumentContent: (request?: MessageInitShape<typeof RestoreDocumentContentRequestSchema>) => RestoreDocumentContentResponse;
   readonly runIndexBackfillBatch: (request?: MessageInitShape<typeof RunIndexBackfillBatchRequestSchema>) => RunIndexBackfillBatchResponse;
   readonly inspectDocumentBlame: (request?: MessageInitShape<typeof InspectDocumentBlameRequestSchema>) => InspectDocumentBlameResponse;
+  readonly checkDocumentFiles: (request?: MessageInitShape<typeof CheckDocumentFilesRequestSchema>) => CheckDocumentFilesResponse;
 }
 
 export function createEngineDocumentServiceClient(transport: CoreWasmTransport): EngineDocumentServiceClient {
@@ -140,6 +141,16 @@ export function createEngineDocumentServiceClient(transport: CoreWasmTransport):
       }
       return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/InspectDocumentBlame", InspectDocumentBlameRequestSchema, InspectDocumentBlameResponseSchema, request);
     },
+    checkDocumentFiles(request) {
+      assertWellFormedString("local id", request?.localId);
+      for (const item of request?.files ?? []) {
+        assertWellFormedString("files.slot id", item?.slotId);
+      }
+      for (const item of request?.files ?? []) {
+        assertWellFormedString("files.content sha256", item?.contentSha256);
+      }
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineDocumentService/CheckDocumentFiles", CheckDocumentFilesRequestSchema, CheckDocumentFilesResponseSchema, request);
+    },
   };
 }
 
@@ -162,6 +173,7 @@ export interface AsyncEngineDocumentServiceClient {
   readonly restoreDocumentContent: (request?: MessageInitShape<typeof RestoreDocumentContentRequestSchema>) => Promise<RestoreDocumentContentResponse>;
   readonly runIndexBackfillBatch: (request?: MessageInitShape<typeof RunIndexBackfillBatchRequestSchema>) => Promise<RunIndexBackfillBatchResponse>;
   readonly inspectDocumentBlame: (request?: MessageInitShape<typeof InspectDocumentBlameRequestSchema>) => Promise<InspectDocumentBlameResponse>;
+  readonly checkDocumentFiles: (request?: MessageInitShape<typeof CheckDocumentFilesRequestSchema>) => Promise<CheckDocumentFilesResponse>;
 }
 
 export function createAsyncEngineDocumentServiceClient(transport: CoreAsyncTransport): AsyncEngineDocumentServiceClient {
@@ -274,6 +286,16 @@ export function createAsyncEngineDocumentServiceClient(transport: CoreAsyncTrans
         assertWellFormedString("attribution segments.authority kind", item?.authorityKind);
       }
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/InspectDocumentBlame", InspectDocumentBlameRequestSchema, InspectDocumentBlameResponseSchema, request);
+    },
+    async checkDocumentFiles(request) {
+      assertWellFormedString("local id", request?.localId);
+      for (const item of request?.files ?? []) {
+        assertWellFormedString("files.slot id", item?.slotId);
+      }
+      for (const item of request?.files ?? []) {
+        assertWellFormedString("files.content sha256", item?.contentSha256);
+      }
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineDocumentService/CheckDocumentFiles", CheckDocumentFilesRequestSchema, CheckDocumentFilesResponseSchema, request);
     },
   };
 }

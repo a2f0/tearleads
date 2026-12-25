@@ -11,6 +11,7 @@ import {
   buildRestoreDocumentContentRequest,
   buildRunIndexBackfillBatchRequest,
   buildSaveDocumentRequest,
+  mapCheckedDocumentFile,
   mapCopyDocumentResponse,
   mapDeleteDocumentResponse,
   mapDocumentHistoryItem,
@@ -29,6 +30,7 @@ import type { AsyncifyMethods } from "./transport";
 export type EngineProtoDocumentMethodKey =
   | "saveDocument"
   | "copyDocument"
+  | "checkDocumentFiles"
   | "readDocument"
   | "deleteDocument"
   | "listDocuments"
@@ -52,6 +54,11 @@ export function createDocumentProtoMethods(
   runtimePeerSeed: string,
 ): EngineDocumentMethods {
   return {
+    checkDocumentFiles(localId, files) {
+      return clients.documents
+        .checkDocumentFiles({ files: [...files], localId })
+        .files.map(mapCheckedDocumentFile);
+    },
     copyDocument(params) {
       return mapCopyDocumentResponse(
         clients.documents.copyDocument(
@@ -139,6 +146,13 @@ export function createAsyncDocumentProtoMethods(
   runtimePeerSeed: string,
 ): AsyncDocumentMethods {
   return {
+    async checkDocumentFiles(localId, files) {
+      const checked = await clients.documents.checkDocumentFiles({
+        files: [...files],
+        localId,
+      });
+      return checked.files.map(mapCheckedDocumentFile);
+    },
     async copyDocument(params) {
       return mapCopyDocumentResponse(
         await clients.documents.copyDocument(

@@ -5,7 +5,7 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
+    AccessManifestCheckpoint, get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::refused_roots::ROOT_REFUSED;
@@ -25,8 +25,10 @@ use super::served_organization::{
 };
 use super::step_projection::ProjectionTarget;
 use super::{SyncError, WriterKeyMap};
+use lineage::advance_checked_checkpoint;
 
-const MAX_CHECKPOINT_LINEAGE_STEPS: usize = 2048;
+#[path = "checkpoint_lineage.rs"]
+pub(super) mod lineage;
 
 pub(super) fn map_checkpoint_err(err: RepoError) -> SyncError {
     match err {
@@ -84,55 +86,6 @@ pub(super) fn collect_container_projection_links(
     }
 }
 
-pub(super) fn manifest_descends_from_checkpoint(
-    head_hash: &str,
-    existing: &AccessManifestCheckpoint,
-    links: &StringMap<(Option<String>, i64)>,
-) -> bool {
-    let mut cursor = Some(head_hash);
-    let mut seen = tearleads_core::canonical::StringSet::new();
-    while let Some(mh) = cursor {
-        if mh == existing.manifest_hash {
-            return true;
-        }
-        if !seen.insert_str(mh) || seen.len() >= MAX_CHECKPOINT_LINEAGE_STEPS {
-            return false;
-        }
-        let Some((prev, epoch)) = links.get(mh) else {
-            return false;
-        };
-        if *epoch < existing.epoch {
-            return false;
-        }
-        cursor = prev.as_deref();
-    }
-    false
-}
-
-fn advance_checked_checkpoint<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    candidate: &AccessManifestCheckpoint,
-    links: &StringMap<(Option<String>, i64)>,
-) -> Result<(), SyncError> {
-    if let Some(existing) = get_access_manifest_checkpoint(
-        storage,
-        &candidate.object_kind,
-        &candidate.organization_id,
-        &candidate.object_id,
-    )
-    .map_err(map_checkpoint_err)?
-        && candidate.epoch > existing.epoch
-        && !manifest_descends_from_checkpoint(&candidate.manifest_hash, &existing, links)
-    {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::Equivocation,
-            "access manifest does not descend from the local checkpoint",
-        )));
-    }
-    let _ = advance_access_manifest_checkpoint(storage, candidate).map_err(map_checkpoint_err)?;
-    Ok(())
-}
-
 /// The paths of every folder that a document's keys are wrapped to: those that
 /// this user can open, and those that only their public states are served of.
 pub(super) fn linked_folder_paths(document: &Value) -> impl Iterator<Item = &Value> {
@@ -152,11 +105,13 @@ pub(super) fn linked_folder_leaf_id(folder: &Value) -> Option<&str> {
         .as_str()
 }
 
+/// `is_newest` says whether the server has just given these states as its newest ones.
 pub(super) fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: &[Value],
     links: &StringMap<(Option<String>, i64)>,
     only_folders: Option<&Signatures>,
+    is_newest: bool,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     for bundle in path {
@@ -183,6 +138,7 @@ pub(super) fn advance_container_path_checkpoints<S: StoragePort + ?Sized>(
                 updated_at: now_iso.to_owned(),
             },
             links,
+            is_newest,
         )?;
         confirm_signed_container(storage, state, now_iso)?;
     }
@@ -193,6 +149,7 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc_projection: &Value,
     only_folders: Option<&Signatures>,
+    is_newest: bool,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let manifest = doc_projection
@@ -239,10 +196,18 @@ pub(super) fn advance_document_manifest_checkpoint<S: StoragePort + ?Sized>(
                 updated_at: now_iso.to_owned(),
             },
             &doc_links,
+            is_newest,
         )?;
         for folder in linked_folder_paths(doc_projection) {
             if let Some(path) = folder.get("path").and_then(Value::as_array) {
-                advance_container_path_checkpoints(tx, path, &ctr_links, only_folders, now_iso)?;
+                advance_container_path_checkpoints(
+                    tx,
+                    path,
+                    &ctr_links,
+                    only_folders,
+                    is_newest,
+                    now_iso,
+                )?;
             }
         }
         settle_false_records(tx, false_records, now_iso)
@@ -385,9 +350,9 @@ pub(super) fn accept_extra_projection<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if projection.get("documentManifest").is_some() {
-        advance_document_manifest_checkpoint(storage, projection, only_folders, now_iso)
+        advance_document_manifest_checkpoint(storage, projection, only_folders, true, now_iso)
     } else {
-        enforce_container_projection_checkpoint(storage, projection, now_iso)
+        enforce_container_projection_checkpoint(storage, projection, true, now_iso)
     }
 }
 
@@ -396,6 +361,7 @@ pub(super) fn accept_extra_projection<S: StoragePort + ?Sized>(
 pub(super) fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
+    is_newest: bool,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if let Some(path) = projection.get("path").and_then(Value::as_array) {
@@ -403,7 +369,7 @@ pub(super) fn enforce_container_projection_checkpoint<S: StoragePort + ?Sized>(
         collect_container_projection_links(projection, &mut links);
         run_sync_savepoint(storage, "proj_ctr_cp", |tx| {
             let false_records = hold_to_known_organization(tx, projection)?;
-            advance_container_path_checkpoints(tx, path, &links, None, now_iso)?;
+            advance_container_path_checkpoints(tx, path, &links, None, is_newest, now_iso)?;
             settle_false_records(tx, false_records, now_iso)
         })?;
     }
@@ -421,7 +387,7 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
 ) -> Result<(), SyncError> {
     match target {
         ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
-            enforce_container_projection_checkpoint(storage, projection, now_iso)?;
+            enforce_container_projection_checkpoint(storage, projection, true, now_iso)?;
         }
         ProjectionTarget::DeletedContainer(folder) => {
             compare_deletion(storage, folder, projection)?;
@@ -429,7 +395,7 @@ pub(super) fn enforce_and_advance_projection_checkpoints<S: StoragePort + ?Sized
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }
         | ProjectionTarget::ContainerMetadata { .. } => {
-            advance_document_manifest_checkpoint(storage, projection, only_folders, now_iso)?;
+            advance_document_manifest_checkpoint(storage, projection, only_folders, true, now_iso)?;
         }
     }
     Ok(())

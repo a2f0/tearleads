@@ -9,6 +9,7 @@ use tearleads_client::repos::container_organization::get_listed_container_organi
 use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::restored_checkpoints::list_restored_checkpoints;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::targets::TargetName;
@@ -26,6 +27,13 @@ use crate::test_support::{MockIo, TempDirGuard, argv, make_identity};
 const FILL: u8 = 0x5B;
 const NOTE: &str = "/My Vault/Projects/Roadmap.md";
 const TEAM_NOTE: &str = "/Team Space/Standup.md";
+const OBJECTS: [(&str, &str); 5] = [
+    ("container", CTR_ROOT),
+    ("container", CTR_CHILD),
+    ("container", CTR_TEAM),
+    ("document", DOC_NOTE),
+    ("document", DOC_TEAM),
+];
 
 /// What one command did.
 #[derive(Debug)]
@@ -79,13 +87,7 @@ fn held_in(server: &OnlineSyncMockServer, data_dir: &Path) -> Result<Held, CliEr
     for folder in list_all_containers(store.db_mut())? {
         held.folders.push(folder.id);
     }
-    for (kind, object) in [
-        ("container", CTR_ROOT),
-        ("container", CTR_CHILD),
-        ("container", CTR_TEAM),
-        ("document", DOC_NOTE),
-        ("document", DOC_TEAM),
-    ] {
+    for (kind, object) in OBJECTS {
         if !list_access_manifest_checkpoints_of_object(store.db_mut(), kind, object)?.is_empty() {
             held.checkpoints.push(object.to_owned());
         }
@@ -117,7 +119,8 @@ fn held_in(server: &OnlineSyncMockServer, data_dir: &Path) -> Result<Held, CliEr
     Ok(held)
 }
 
-/// What an archive holds, read from an empty device it was restored to.
+/// What an archive holds, read from an empty device it was restored to. That device has
+/// verified nothing yet, so its checkpoints are those that the archive names.
 fn held_in_archive(
     server: &OnlineSyncMockServer,
     tmp: &TempDirGuard,
@@ -135,7 +138,18 @@ fn held_in_archive(
         &["restore", &archive.to_string_lossy(), "--force"],
     )?;
     assert_eq!(restored.exit_code, 0, "{}", restored.text);
-    held_in(server, &data_dir).map(Some)
+    let mut named = Vec::new();
+    let mut store = open_test_store(&data_dir)?;
+    for (kind, object) in OBJECTS {
+        if !list_restored_checkpoints(store.db_mut(), kind, object)?.is_empty() {
+            named.push(object.to_owned());
+        }
+    }
+    store.close_now();
+    let mut held = held_in(server, &data_dir)?;
+    assert_eq!(held.checkpoints, Vec::<String>::new());
+    held.checkpoints = named;
+    Ok(Some(held))
 }
 
 struct DamagedBackupRun {

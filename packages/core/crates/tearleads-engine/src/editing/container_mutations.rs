@@ -34,6 +34,7 @@ use super::container_metadata_ops::{
 };
 use super::container_move::{ancestor_chain_len, build_create_intent};
 use super::error::EditingError;
+use super::local_copies::LocalCopy;
 use super::local_projection_queries::{
     CONTAINER_METADATA_MAP_KEY, ProjectionContainerNode, container_node_from_record,
 };
@@ -87,6 +88,8 @@ pub struct EnsureSystemContainerInput<'a> {
     pub organization_id: &'a str,
     /// System slot identifier (`sys_v1_...`).
     pub system_slot: &'a str,
+    /// Folder that this device made for the role before it knew the account's.
+    pub local_copy_id: Option<&'a str>,
     /// Default display name.
     pub name: &'a str,
     /// Optional icon slug.
@@ -127,8 +130,8 @@ pub struct EnsureSystemContainerResult {
     pub intent_enqueued: bool,
     /// `true` if an existing container's metadata CRDT document was modified.
     pub metadata_updated: bool,
-    /// `true` if documents that waited for this role moved here and can be sent.
-    pub released_documents: bool,
+    /// `true` if documents that waited for this role, or of the local copy, moved here.
+    pub documents_moved: bool,
 }
 
 struct InitialContainerMetaRows {
@@ -392,6 +395,7 @@ pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized, R: RngPor
     storage: &mut S,
     rng: &mut R,
     input: &EnsureSystemContainerInput<'_>,
+    local_copy: Option<&LocalCopy>,
 ) -> Result<EnsureSystemContainerResult, EditingError> {
     let slot = input.system_slot.trim();
     if slot.is_empty() {
@@ -401,18 +405,24 @@ pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized, R: RngPor
     }
     let all = list_all_containers(storage)?;
     let derived_id = derive_system_container_id(input.parent_id, slot);
-    let Some(mut found) = find_existing_system_container(
+    let mut found = find_existing_system_container(
         &all,
         input.organization_id,
         input.parent_id,
         slot,
         &derived_id,
-    ) else {
+    );
+    if found.is_none() {
         if is_container_role_claimed(storage, input.organization_id, input.parent_id, slot)? {
             return Err(EditingError::InvalidInput(
                 "the listed folder for this role is not verified yet".to_owned(),
             ));
         }
+        if let Some(copy) = local_copy {
+            found = copy.take_role(storage, input.parent_id, slot, input.now_iso)?;
+        }
+    }
+    let Some(mut found) = found else {
         let created = create_child_container(
             storage,
             rng,
@@ -435,7 +445,7 @@ pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized, R: RngPor
             action: EnsureSystemContainerAction::Created,
             intent_enqueued: created.intent_enqueued,
             metadata_updated: false,
-            released_documents: false,
+            documents_moved: false,
         });
     };
 
@@ -469,6 +479,6 @@ pub(super) fn find_or_create_system_container<S: StoragePort + ?Sized, R: RngPor
         action,
         intent_enqueued,
         metadata_updated,
-        released_documents: false,
+        documents_moved: false,
     })
 }

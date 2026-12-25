@@ -82,27 +82,38 @@ fn lean_backup_access_checkpoint_vectors_match_rust() {
 
     for case in cases {
         let label = case["label"].as_str().unwrap();
-        let current = access_table(&case["current"]);
+        let current = (!case["current"].is_null()).then(|| access_table(&case["current"]));
         let restored = access_table(&case["restored"]);
-        let merged = merge_access_manifest_checkpoints(Some(&current), Some(&restored));
+        let merged = merge_access_manifest_checkpoints(current.as_ref(), Some(&restored));
 
         match case["expect"]["status"].as_str().unwrap() {
             "ok" => {
-                let table = merged
-                    .unwrap_or_else(|e| panic!("case {label} expected ok, got {e}"))
-                    .unwrap();
-                let expected_epoch =
-                    f64::from(u32::try_from(case["expect"]["epoch"].as_u64().unwrap()).unwrap());
-                let expected_hash = lean_hash(case["expect"]["manifestHash"].as_u64().unwrap());
+                let merged = merged.unwrap_or_else(|e| panic!("case {label} expected ok, got {e}"));
+                let own = &case["expect"]["own"];
+                let own_rows = if own.is_null() {
+                    Vec::new()
+                } else {
+                    access_table(own).rows
+                };
                 assert_eq!(
-                    table.rows[0].get("epoch"),
-                    Some(&BackupSqlValue::Number(expected_epoch)),
-                    "epoch mismatch for case {label}"
+                    merged.own.unwrap().rows,
+                    own_rows,
+                    "own row for case {label}"
                 );
+                let from_file: Vec<_> = merged
+                    .from_file
+                    .into_iter()
+                    .map(|it| (it.position, it.hash))
+                    .collect();
+                let expected = &case["expect"]["fromFile"];
+                let expected = expected["epoch"].as_i64().map(|epoch| {
+                    let hash = expected["manifestHash"].as_u64().unwrap();
+                    (epoch, lean_hash(hash))
+                });
                 assert_eq!(
-                    table.rows[0].get("manifest_hash"),
-                    Some(&BackupSqlValue::String(expected_hash)),
-                    "manifest_hash mismatch for case {label}"
+                    from_file,
+                    Vec::from_iter(expected),
+                    "file row for case {label}"
                 );
             }
             "error" => match merged {

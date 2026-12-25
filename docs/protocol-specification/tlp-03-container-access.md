@@ -90,16 +90,17 @@ Part of the [protocol specification](../protocol-specification.md)
   NOT** create or upload Contacts while a listed system folder's metadata, and
   so its name, has not downloaded. A local-only copy on another slot than the
   account's folder **MUST NOT** be uploaded; its documents move into the
-  account's folder. A listing that did not complete, or that was refused,
-  leaves the answer unknown: the client creates nothing and asks again after
-  a pause that doubles up to one minute, and no other device's write is
-  needed for the listing to succeed. Every signed-in Contacts creator —
+  account's folder once the client has verified that folder's role, and the
+  copy is removed in the same step. A listing that did not complete, or that
+  was refused, leaves the answer unknown: the client creates nothing and asks
+  again after a pause that doubles up to one minute, and no other device's
+  write is needed for the listing to succeed. Every signed-in Contacts creator —
   including system bootstrap (the sole UI creator of Contacts) and browser/CLI
   seeders — **MUST** uphold this current-slot rule without falling back to the
   earlier slot, and a pre-auth local copy sitting directly under a kept account
   root **MUST** fold into an account's listed twin on the same `systemSlot`
   once that twin's creator signature is verified (a copy on a different slot
-  follows the re-slot or contact-migration rule above;
+  follows the rules above;
   [`SystemSlotVersions.tla`](../../formal/tla/local-trust/SystemSlotVersions.md),
   [`SystemSlotFold.tla`](../../formal/tla/local-trust/SystemSlotFold.md),
   [`SystemSlotFold.lean`](../../formal/lean/Tearleads/Sync/SystemSlotFold.lean)).

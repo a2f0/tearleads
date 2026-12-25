@@ -33,7 +33,7 @@ import {
   usePrimaryLocalOrganization,
 } from "../sdk/usePrimaryLocalOrganization";
 import { useTearleadsExternalStoreSnapshot } from "../sdk/useTearleadsSubscription";
-import { useMigrateLocalLegacyContacts } from "./migrateLocalLegacyContacts";
+import { useFoldSupersededContacts } from "./foldSupersededContacts";
 import { usePromoteLocalSystemContainers } from "./promoteLocalSystemContainers";
 import {
   createSystemBootstrapTargetKey,
@@ -207,13 +207,10 @@ function useSystemContainerSyncPasses(input: {
     online,
     snapshotNodes: snapshot.nodes,
   });
-  useMigrateLocalLegacyContacts({
+  useFoldSupersededContacts({
     ...scope,
     allowLegacyPersonalContacts: input.allowLegacyPersonalContacts,
-    engineClient: input.engineClient,
-    signingFingerprint: appData.crypto.signingFingerprint,
     snapshotNodes: snapshot.nodes,
-    tearleads,
   });
   useProvisionedSystemContainerPull({ ...scope, log: tearleads.log, online });
 }

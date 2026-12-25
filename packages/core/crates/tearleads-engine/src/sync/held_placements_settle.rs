@@ -253,6 +253,7 @@ pub(in crate::sync) fn store_own_link_set<S: StoragePort + ?Sized>(
             tx,
             projection,
             Some(&Signatures::of_no_folder()),
+            false,
             now_iso,
         )?;
         // A tombstone from after the start of the change can be about a later one.

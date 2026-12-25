@@ -322,7 +322,7 @@ fn a_head_that_was_verified_but_not_stored_is_still_owed() {
     let mut note = device.note("doc-1");
     device.relinked(&mut note, Link, OTHER);
     let db = &mut device.world.db;
-    advance_document_manifest_checkpoint(db, note.head(), None, &after(0)).unwrap();
+    advance_document_manifest_checkpoint(db, note.head(), None, true, &after(0)).unwrap();
     let row = note.row(note.head());
     let listed = device.list(OTHER, std::slice::from_ref(&row), &[]);
     assert_eq!(listed.discovered_document_ids, ["doc-1"]);

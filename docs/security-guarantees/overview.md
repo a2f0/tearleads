@@ -78,6 +78,11 @@ never merged, whichever path reaches it. The same check decides where new
 documents go: the signer must also be the identity this device pinned from its
 own keys, and until it holds they stay in a local root. A later login or renewal
 that names a different root id is recorded as an incident and changes nothing.
+What was written in the local root is sent without a question only if nobody
+but the user can read the root it merges into: every grant on its signed path
+names the user, or a group whose verified member list, as this device holds it,
+names nobody else. Otherwise it waits for the user's consent. The same holds for
+the local Contacts folder.
 The root of an organization founded by somebody else is taken from the first
 projection that verifies, and then kept. The default organization is not bound,
 since a purged personal one is legitimately replaced. But it has to be a personal

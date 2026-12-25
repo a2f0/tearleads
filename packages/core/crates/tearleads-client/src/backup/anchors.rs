@@ -1,17 +1,39 @@
-//! Monotonic security-anchor restore merges for access-manifest and
-//! principal-policy checkpoints.
+//! What a restore makes of the access-manifest and principal-policy checkpoints of a
+//! file.
+//!
+//! This device keeps its own as they are. Anybody can have written the file, so what it
+//! says beyond them only goes to `restored_checkpoints`, and refuses nothing.
 
 use super::BackupError;
 use super::table::{
-    BackupRow, BackupSqlValue, BackupTable, ScopeRowMap, map_backup_rows_by_scope,
-    project_backup_row, require_hash, require_positive_integer, require_string,
-    require_timestamp_ms, validate_backup_table_columns,
+    BackupRow, BackupSqlValue, BackupTable, ScopeRowMap, map_backup_rows_by_scope, require_hash,
+    require_positive_integer, require_string, require_timestamp_ms, validate_backup_table_columns,
 };
 use crate::repos::checkpoints::{
     AccessManifestCheckpointDecision, PrincipalPolicyCheckpointDecision, PrincipalPolicyPinRef,
     PrincipalPolicyStateRef, decide_access_manifest_checkpoint_transition,
     decide_principal_policy_checkpoint_transition,
 };
+use crate::repos::restored_checkpoints::RestoredCheckpoint;
+
+/// The checkpoints of this device and of a file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergedCheckpoints {
+    /// The table of this device, unchanged. It is empty if only the file has one.
+    pub own: Option<BackupTable>,
+    /// What the file says beyond it.
+    pub from_file: Vec<RestoredCheckpoint>,
+}
+
+/// The table that a restore writes: `rows` of this device, defined as `template` is.
+fn own_table(template: Option<&BackupTable>, rows: ScopeRowMap) -> Option<BackupTable> {
+    template.map(|template| BackupTable {
+        name: template.name.clone(),
+        sql: template.sql.clone(),
+        columns: template.columns.clone(),
+        rows: rows.into_rows(),
+    })
+}
 
 const ACCESS_MANIFEST_TABLE: &str = "access_manifest_checkpoints";
 const ACCESS_MANIFEST_LABEL: &str = "Access manifest checkpoint";
@@ -50,7 +72,18 @@ fn validate_access_manifest_row(row: &BackupRow) -> Result<(), BackupError> {
     Ok(())
 }
 
-/// Monotonically merges `access_manifest_checkpoints` tables by highest `epoch`.
+fn read_access_manifest_epoch(row: &BackupRow) -> Result<i64, BackupError> {
+    i64::try_from(require_positive_integer(
+        row,
+        "epoch",
+        ACCESS_MANIFEST_LABEL,
+    )?)
+    .map_err(|_| {
+        BackupError::invalid("Access manifest checkpoint backup has an invalid epoch value")
+    })
+}
+
+/// Compares the `access_manifest_checkpoints` of a file with those of this device.
 ///
 /// # Errors
 ///
@@ -59,10 +92,7 @@ fn validate_access_manifest_row(row: &BackupRow) -> Result<(), BackupError> {
 pub fn merge_access_manifest_checkpoints(
     current: Option<&BackupTable>,
     restored: Option<&BackupTable>,
-) -> Result<Option<BackupTable>, BackupError> {
-    let Some(template) = current.or(restored) else {
-        return Ok(None);
-    };
+) -> Result<MergedCheckpoints, BackupError> {
     let read_rows = |table: Option<&BackupTable>| -> Result<ScopeRowMap, BackupError> {
         let Some(table) = table else {
             return Ok(ScopeRowMap::default());
@@ -81,44 +111,27 @@ pub fn merge_access_manifest_checkpoints(
         )
     };
 
-    let mut merged = read_rows(current)?;
+    let own = read_rows(current)?;
+    let mut from_file = Vec::new();
     for (key, restored_row) in read_rows(restored)?.into_entries() {
-        let Some(current_row) = merged.get(&key).cloned() else {
-            merged.insert(
-                key,
-                project_backup_row(&template.columns, &restored_row, None),
-            );
-            continue;
+        let text = |column| require_string(&restored_row, column, ACCESS_MANIFEST_LABEL);
+        let epoch = read_access_manifest_epoch(&restored_row)?;
+        let hash = require_hash(&restored_row, "manifest_hash", ACCESS_MANIFEST_LABEL)?;
+        let known = match own.get(&key) {
+            Some(row) => Some((
+                read_access_manifest_epoch(row)?,
+                require_hash(row, "manifest_hash", ACCESS_MANIFEST_LABEL)?,
+            )),
+            None => None,
         };
-        let current_epoch = i64::try_from(require_positive_integer(
-            &current_row,
-            "epoch",
-            ACCESS_MANIFEST_LABEL,
-        )?)
-        .map_err(|_| {
-            BackupError::invalid("Access manifest checkpoint backup has an invalid epoch value")
-        })?;
-        let restored_epoch = i64::try_from(require_positive_integer(
-            &restored_row,
-            "epoch",
-            ACCESS_MANIFEST_LABEL,
-        )?)
-        .map_err(|_| {
-            BackupError::invalid("Access manifest checkpoint backup has an invalid epoch value")
-        })?;
-        let current_hash = require_hash(&current_row, "manifest_hash", ACCESS_MANIFEST_LABEL)?;
-        let restored_hash = require_hash(&restored_row, "manifest_hash", ACCESS_MANIFEST_LABEL)?;
-        match decide_access_manifest_checkpoint_transition(
-            Some((current_epoch, current_hash)),
-            restored_epoch,
-            restored_hash,
-        ) {
-            AccessManifestCheckpointDecision::Advance => {
-                merged.insert(
-                    key,
-                    project_backup_row(&template.columns, &restored_row, Some(&current_row)),
-                );
-            }
+        match decide_access_manifest_checkpoint_transition(known, epoch, hash) {
+            AccessManifestCheckpointDecision::Advance => from_file.push(RestoredCheckpoint {
+                object_kind: text("object_kind")?.to_owned(),
+                object_id: text("object_id")?.to_owned(),
+                organization_id: text("organization_id")?.to_owned(),
+                position: epoch,
+                hash: hash.to_owned(),
+            }),
             AccessManifestCheckpointDecision::KeepExisting
             | AccessManifestCheckpointDecision::Rollback { .. } => {}
             AccessManifestCheckpointDecision::Equivocation { .. } => {
@@ -133,13 +146,10 @@ pub fn merge_access_manifest_checkpoints(
             }
         }
     }
-
-    Ok(Some(BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows: merged.into_rows(),
-    }))
+    Ok(MergedCheckpoints {
+        own: own_table(current.or(restored), own),
+        from_file,
+    })
 }
 
 fn read_policy_pin_ref(row: &BackupRow) -> Result<PrincipalPolicyPinRef<'_>, BackupError> {
@@ -183,8 +193,14 @@ fn validate_principal_policy_row(row: &BackupRow) -> Result<(), BackupError> {
     Ok(())
 }
 
-/// Monotonically merges `principal_policy_checkpoints` tables, keeping
-/// immutable organization ownership and the highest anti-rollback pin version.
+fn read_policy_state_ref(row: &BackupRow) -> Result<PrincipalPolicyStateRef<'_>, BackupError> {
+    Ok(PrincipalPolicyStateRef {
+        organization_id: require_string(row, "organization_id", PRINCIPAL_POLICY_LABEL)?,
+        pin: read_policy_pin_ref(row)?,
+    })
+}
+
+/// Compares the `principal_policy_checkpoints` of a file with those of this device.
 ///
 /// # Errors
 ///
@@ -193,10 +209,7 @@ fn validate_principal_policy_row(row: &BackupRow) -> Result<(), BackupError> {
 pub fn merge_principal_policy_checkpoints(
     current: Option<&BackupTable>,
     restored: Option<&BackupTable>,
-) -> Result<Option<BackupTable>, BackupError> {
-    let Some(template) = current.or(restored) else {
-        return Ok(None);
-    };
+) -> Result<MergedCheckpoints, BackupError> {
     let read_rows = |table: Option<&BackupTable>| -> Result<ScopeRowMap, BackupError> {
         let Some(table) = table else {
             return Ok(ScopeRowMap::default());
@@ -215,32 +228,12 @@ pub fn merge_principal_policy_checkpoints(
         )
     };
 
-    let mut rows = read_rows(current)?;
+    let own = read_rows(current)?;
+    let mut from_file = Vec::new();
     for (key, restored_row) in read_rows(restored)?.into_entries() {
-        let Some(current_row) = rows.get(&key).cloned() else {
-            rows.insert(
-                key,
-                project_backup_row(&template.columns, &restored_row, None),
-            );
-            continue;
-        };
-        let current_state = PrincipalPolicyStateRef {
-            organization_id: require_string(
-                &current_row,
-                "organization_id",
-                PRINCIPAL_POLICY_LABEL,
-            )?,
-            pin: read_policy_pin_ref(&current_row)?,
-        };
-        let restored_state = PrincipalPolicyStateRef {
-            organization_id: require_string(
-                &restored_row,
-                "organization_id",
-                PRINCIPAL_POLICY_LABEL,
-            )?,
-            pin: read_policy_pin_ref(&restored_row)?,
-        };
-        match decide_principal_policy_checkpoint_transition(Some(current_state), restored_state) {
+        let restored_state = read_policy_state_ref(&restored_row)?;
+        let known = own.get(&key).map(read_policy_state_ref).transpose()?;
+        match decide_principal_policy_checkpoint_transition(known, restored_state) {
             PrincipalPolicyCheckpointDecision::OwnershipMismatch => {
                 return Err(BackupError::invalid(
                     "Backup conflicts with principal policy organization ownership",
@@ -257,20 +250,31 @@ pub fn merge_principal_policy_checkpoints(
                 ));
             }
             PrincipalPolicyCheckpointDecision::Advance => {
-                rows.insert(
-                    key,
-                    project_backup_row(&template.columns, &restored_row, Some(&current_row)),
-                );
+                // A row without a version names no state that could be compared.
+                if let PrincipalPolicyPinRef::Pinned {
+                    version,
+                    state_hash,
+                } = restored_state.pin
+                {
+                    let text = |column| {
+                        require_string(&restored_row, column, PRINCIPAL_POLICY_LABEL)
+                            .map(str::to_owned)
+                    };
+                    from_file.push(RestoredCheckpoint {
+                        object_kind: text("principal_type")?,
+                        object_id: text("principal_id")?,
+                        organization_id: text("organization_id")?,
+                        position: version,
+                        hash: state_hash.to_owned(),
+                    });
+                }
             }
             PrincipalPolicyCheckpointDecision::KeepExisting
             | PrincipalPolicyCheckpointDecision::Rollback { .. } => {}
         }
     }
-
-    Ok(Some(BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows: rows.into_rows(),
-    }))
+    Ok(MergedCheckpoints {
+        own: own_table(current.or(restored), own),
+        from_file,
+    })
 }

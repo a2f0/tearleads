@@ -9,9 +9,11 @@ export type {
 } from "./engineAsyncMethods";
 export { createAsyncEngineHost } from "./engineAsyncMethods";
 export type {
+  EngineCheckedDocumentFile,
   EngineContactSummary,
   EngineDeleteDocumentResult,
   EngineDeviceEnrollmentSummary,
+  EngineDocumentFileRef,
   EngineDocumentHistoryItem,
   EngineDomainMethods,
   EngineListLocalIntentsOptions,
@@ -79,6 +81,7 @@ export {
   DocumentSessionCommitMode,
   DocumentSessionWriteAccess,
   type EngineProtoClients,
+  IdentityCheckStatus,
   IdentityPinProvenance,
   ListAllDocumentsSort,
   OrgDeviceDocumentUsageCategory,
