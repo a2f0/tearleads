@@ -149,21 +149,27 @@ export async function finishEngineDevicePairing(
   const twoFactor = mapSessionTwoFactorInput(options?.twoFactor);
   let data: Readonly<Record<string, unknown>>;
   try {
-    if (apiBaseUrl) {
-      await ensureUnauthenticatedEngineSyncActive(
-        client,
-        apiBaseUrl,
-        signingFingerprint,
-      );
-    }
-    data = await runEngineRemoteAuthWorkflow(client, {
-      claimToken,
-      installSession: true,
-      operation: "finishDevicePairing",
-      pairingId,
-      ...(pairingSessionHandoff ? { pairingSessionHandoff } : {}),
-      ...(twoFactor ? { twoFactor } : {}),
-    });
+    data = await runEngineRemoteAuthWorkflow(
+      client,
+      {
+        claimToken,
+        installSession: true,
+        operation: "finishDevicePairing",
+        pairingId,
+        ...(pairingSessionHandoff ? { pairingSessionHandoff } : {}),
+        ...(twoFactor ? { twoFactor } : {}),
+      },
+      {
+        beforeStart: apiBaseUrl
+          ? () =>
+              ensureUnauthenticatedEngineSyncActive(
+                client,
+                apiBaseUrl,
+                signingFingerprint,
+              )
+          : undefined,
+      },
+    );
   } catch (error: unknown) {
     if (isDeviceStillRegistered(error)) {
       return { reason: DEVICE_STILL_REGISTERED_REASON, status: "unavailable" };
@@ -373,27 +379,34 @@ export async function recoverEngineWithSeedPhrase(
   const mappedDescriptor = mapDeviceDescriptorInput(options?.descriptor);
   let data: Readonly<Record<string, unknown>>;
   try {
-    if (apiBaseUrl) {
-      // A sign-in that was refused or left can have logged the engine out.
-      await ensureUnauthenticatedEngineSyncActive(
-        client,
-        apiBaseUrl,
-        signingFingerprint,
-      );
-    }
-    data = await runEngineRemoteAuthWorkflow(client, {
-      claimToken,
-      ...(mappedDescriptor ? { descriptor: mappedDescriptor } : {}),
-      expectedRootFingerprint: signingFingerprint,
-      installSession: true,
-      ...(options?.label ? { label: options.label } : {}),
-      operation: "recoverWithSeedPhrase",
-      ...(options?.removeOtherDevices !== undefined
-        ? { removeOtherDevices: options.removeOtherDevices }
-        : {}),
-      seedPhrase,
-      ...(twoFactor ? { twoFactor } : {}),
-    });
+    data = await runEngineRemoteAuthWorkflow(
+      client,
+      {
+        claimToken,
+        ...(mappedDescriptor ? { descriptor: mappedDescriptor } : {}),
+        expectedRootFingerprint: signingFingerprint,
+        installSession: true,
+        ...(options?.label ? { label: options.label } : {}),
+        operation: "recoverWithSeedPhrase",
+        ...(options?.removeOtherDevices !== undefined
+          ? { removeOtherDevices: options.removeOtherDevices }
+          : {}),
+        seedPhrase,
+        ...(twoFactor ? { twoFactor } : {}),
+      },
+      {
+        beforeStart: apiBaseUrl
+          ? () =>
+              // A sign-in that was refused or left can have logged the engine out
+              // while this recovery waited in the exclusive workflow queue.
+              ensureUnauthenticatedEngineSyncActive(
+                client,
+                apiBaseUrl,
+                signingFingerprint,
+              )
+          : undefined,
+      },
+    );
   } catch (error: unknown) {
     translateEngineAuthError(error);
   }

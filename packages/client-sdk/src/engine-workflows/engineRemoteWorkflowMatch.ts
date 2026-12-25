@@ -18,6 +18,8 @@ const ABANDONED_SECRET_CLEANUP_TTL_MS = 60_000;
 const MAX_TRACKED_CONSUMED_IDS = 128;
 
 export interface EngineRemoteWorkflowOptions {
+  /** Runs inside the workflow's policy queue right before dispatch begins. */
+  readonly beforeStart?: (() => Promise<void>) | undefined;
   /**
    * Asked right before the engine gets the workflow, which may have waited for its
    * turn. If it says no, the workflow ends with a `WorkflowNotStartedError`. Unlike

@@ -136,10 +136,31 @@ const endingSignIns = new WeakMap<EngineClient, Promise<unknown>>();
 /** Ends the engine's sign-in. What needs the engine next waits for that. */
 export function endEngineSignIn(client: EngineClient): void {
   const prev = endingSignIns.get(client);
-  const ending = (prev ?? Promise.resolve())
-    .then(() => client.dispatch({ method: "syncLogout", revokeSession: false }))
-    .catch(() => undefined);
+  const ending = prev
+    ? prev
+        .then(() =>
+          client.dispatch({ method: "syncLogout", revokeSession: false }),
+        )
+        .catch(() => undefined)
+    : client
+        .dispatch({ method: "syncLogout", revokeSession: false })
+        .catch(() => undefined);
   endingSignIns.set(client, ending);
+}
+
+async function waitForEndedSignIns(
+  client: EngineClient,
+  signal?: AbortSignal | undefined,
+): Promise<void> {
+  while (true) {
+    const ending = endingSignIns.get(client);
+    if (!ending) return;
+    await raceWithAbort(ending, signal);
+    if (endingSignIns.get(client) === ending) {
+      endingSignIns.delete(client);
+      return;
+    }
+  }
 }
 
 export async function ensureUnauthenticatedEngineSyncActive(
@@ -151,7 +172,7 @@ export async function ensureUnauthenticatedEngineSyncActive(
   if (!apiOrigin) {
     return;
   }
-  await endingSignIns.get(client);
+  await waitForEndedSignIns(client);
   if (await isEngineSyncActive(client)) {
     return;
   }
@@ -214,12 +235,9 @@ export async function ensureAuthenticatedEngineSyncSession(
     !signal?.aborted &&
     sameSignIn() &&
     tearleads.identity.snapshot === identitySnapshot;
-  const ending = endingSignIns.get(client);
-  if (ending) {
-    await raceWithAbort(ending, signal);
-    if (!isCurrentAndActive()) {
-      return;
-    }
+  await waitForEndedSignIns(client, signal);
+  if (!isCurrentAndActive()) {
+    return;
   }
   if (await raceWithAbort(isEngineSyncAuthenticated(client), signal)) {
     return;

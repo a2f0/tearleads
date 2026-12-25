@@ -10,7 +10,6 @@ import type { SessionContext } from "../../client";
 import { DETECTION_LIMIT_MS } from "../../client/runtime/deviceDescriptorDetection";
 import { loginViaEngine } from "./engineAuthActions";
 import { recoverEngineWithSeedPhrase } from "./enginePairingAndDevices";
-import { deriveSeedPhraseRootIdentity } from "./engineSeedRecoveryOrchestrator";
 
 const cleanups: Array<() => void> = [];
 
@@ -234,6 +233,8 @@ describe("a sign-in that the user leaves", () => {
     });
     const seedPhrase = createIdentitySeedPhrase();
     await tearleads.identity.importSeedPhrase(seedPhrase);
+    const rootIdentity = tearleads.identity.rootIdentity;
+    if (!rootIdentity) throw new Error("expected imported rootIdentity");
     leave = () => tearleads.session.logout();
     expect(await signIn()).toBe(false);
 
@@ -242,10 +243,47 @@ describe("a sign-in that the user leaves", () => {
       tearleads,
       SIGN_IN_API_BASE_URL,
       {
-        rootIdentity: await deriveSeedPhraseRootIdentity(seedPhrase),
+        rootIdentity,
         seedPhrase,
       },
     );
+    expect(outcome.status).toBe("recovered");
+    expect(tearleads.session.authToken).toBe("tok-recovered");
+  });
+
+  test("lets a recovery queued behind a left sign-in restart sync first", async () => {
+    const signInStarted = Promise.withResolvers<void>();
+    const releaseSignIn = Promise.withResolvers<void>();
+    const { engine, signIn, tearleads } = await install({
+      onSignIn: async () => {
+        signInStarted.resolve();
+        await releaseSignIn.promise;
+        return null;
+      },
+    });
+    const seedPhrase = createIdentitySeedPhrase();
+    await tearleads.identity.importSeedPhrase(seedPhrase);
+    const rootIdentity = tearleads.identity.rootIdentity;
+    if (!rootIdentity) throw new Error("expected imported rootIdentity");
+
+    const pendingSignIn = signIn();
+    await signInStarted.promise;
+    // Leave the in-flight sign-in, then queue recovery while it still holds
+    // the exclusive lane so its cleanup logs the engine out as it finishes.
+    tearleads.session.logout();
+    const pendingRecovery = recoverEngineWithSeedPhrase(
+      engine.client,
+      tearleads,
+      SIGN_IN_API_BASE_URL,
+      {
+        rootIdentity,
+        seedPhrase,
+      },
+    );
+    releaseSignIn.resolve();
+
+    expect(await pendingSignIn).toBe(false);
+    const outcome = await pendingRecovery;
     expect(outcome.status).toBe("recovered");
     expect(tearleads.session.authToken).toBe("tok-recovered");
   });

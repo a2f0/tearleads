@@ -149,6 +149,9 @@ export async function runTypedRemoteWorkflow(
     client,
     command,
     async () => {
+      if (options?.beforeStart) {
+        await options.beforeStart();
+      }
       const result =
         await dispatchAndAwaitWorkflowResult<EngineRemoteWorkflowResult>({
           claimToken,

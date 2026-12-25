@@ -175,7 +175,6 @@ async function runWorkflowAttempt<
       );
     }
     if (start.kind === "local") return start;
-    input.onStarted?.();
     const startedId = extractStartedWorkflowId(start.status);
     workflowId = startedId;
     const early =
@@ -183,6 +182,9 @@ async function runWorkflowAttempt<
         ? findMatchingResult(start.status, null, consumed, match)
         : null) ??
       findMatchingBufferedResult(bufferedStatuses, startedId, consumed, match);
+    if (!early || early.ok) {
+      input.onStarted?.();
+    }
     if (early) return await finish(take(early));
     if (wasDroppedWhileStarting(bufferedStatuses, startedId)) {
       throw workflowDroppedError(operationLabel);

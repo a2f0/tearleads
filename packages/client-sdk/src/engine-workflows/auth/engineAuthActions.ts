@@ -343,11 +343,6 @@ export async function registerViaEngine(
   let data: Readonly<Record<string, unknown>>;
   try {
     refuseIfKeptOffline(tearleads, "register");
-    await ensureUnauthenticatedEngineSyncActive(
-      client,
-      apiBaseUrl,
-      identitySnapshot.signingFingerprint,
-    );
     data = await runEngineRemoteAuthWorkflow(
       client,
       buildRegisterWorkflowRequest(
@@ -355,6 +350,14 @@ export async function registerViaEngine(
         rootKeys,
         engineLocalRootContainerId(tearleads),
       ),
+      {
+        beforeStart: () =>
+          ensureUnauthenticatedEngineSyncActive(
+            client,
+            apiBaseUrl,
+            identitySnapshot.signingFingerprint,
+          ),
+      },
     );
   } catch (error: unknown) {
     if (

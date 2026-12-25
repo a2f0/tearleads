@@ -86,14 +86,9 @@ export async function signInWithEngine(
   const { signingFingerprint } = tearleads.identity;
   const rootKeys = buildRootKeysFromIdentity(tearleads.identity);
   const { twoFactorDeviceToken } = tearleads.session.snapshot;
-  const [descriptor] = await Promise.all([
-    rootKeys ? tearleads.detectDeviceDescriptor?.() : null,
-    ensureUnauthenticatedEngineSyncActive(
-      client,
-      input.apiBaseUrl,
-      signingFingerprint,
-    ),
-  ]);
+  const descriptor = rootKeys
+    ? await tearleads.detectDeviceDescriptor?.()
+    : null;
   const deviceDescriptor = mapDeviceDescriptorInput(descriptor);
   let stopWatching: (() => void) | undefined;
   try {
@@ -115,6 +110,14 @@ export async function signInWithEngine(
         ...(input.userId ? { userId: input.userId } : {}),
       },
       {
+        beforeStart: async () => {
+          if (!input.isCurrent()) return;
+          await ensureUnauthenticatedEngineSyncActive(
+            client,
+            input.apiBaseUrl,
+            signingFingerprint,
+          );
+        },
         mayStart: () => input.isCurrent(),
         onStarted: () => {
           stopWatching ??= endSignInOnceLeft(input);
