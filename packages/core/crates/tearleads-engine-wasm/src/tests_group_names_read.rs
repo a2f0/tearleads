@@ -15,6 +15,9 @@ const NOTHING: [&str; 0] = [];
 const WANT: &str = "tearleads.engine.v1.EngineSyncService/SyncWantGroupNames";
 const QUERY: &str = "/writer-projections/query";
 
+#[path = "tests_group_names_several.rs"]
+mod several;
+
 /// Alice's organization on the server, and an app that has only listed its groups.
 struct Names {
     server: Groups,
@@ -23,6 +26,8 @@ struct Names {
     device: Groups,
     /// What the server answers instead of a policy.
     refusal: Option<(u16, Value)>,
+    /// Which principals that is for.
+    is_refused: fn(&str) -> bool,
     /// How long the server takes for each answer.
     answers_after_ms: u64,
     /// The slices that the last step told the host to read again.
@@ -34,6 +39,10 @@ impl Names {
     fn of(user_id: &str) -> Self {
         let mut server = Groups::new();
         let _ = server.create();
+        Self::on(server, user_id)
+    }
+
+    fn on(mut server: Groups, user_id: &str) -> Self {
         if user_id == BOB_ID {
             let mut join = add_bob();
             join["groupId"] = json!(MEMBER_GRP);
@@ -48,6 +57,7 @@ impl Names {
             folder,
             device,
             refusal: None,
+            is_refused: |_| true,
             answers_after_ms: 0,
             changed: String::new(),
         };
@@ -151,7 +161,7 @@ impl Names {
             .next()?
             .strip_suffix("/policy")?
             .rsplit_once('/')?;
-        let refusal = self.refusal.clone();
+        let refusal = self.refusal.clone().filter(|_| (self.is_refused)(id));
         Some(refusal.unwrap_or_else(|| (200, served_policy(&self.server.host, id))))
     }
 
@@ -288,8 +298,8 @@ fn a_group_keeps_its_name_until_the_one_in_its_new_state_is_read() {
     assert_eq!(names.shown(), family(), "not read again yet");
     let sync = names.device.state.sync.as_mut().unwrap();
     sync.plan_organization_checks(&names.device.host);
-    let asked = names.step();
-    assert!(asked.iter().any(|it| it == GROUP_ID), "{asked:?}");
+    // The signed states say that the sealed name is the same, so no key is needed for it.
+    assert_eq!(names.step(), [ORG_ID, GROUP_ID]);
     assert_eq!(names.shown(), family());
     assert_eq!(names.step(), NOTHING);
 }
@@ -399,9 +409,9 @@ fn the_host_asks_for_the_names_of_one_organization() {
     );
 }
 
-/// Nothing else has verified anything meanwhile, so asking again would bring the same.
-#[test]
-fn an_older_state_is_recorded_without_asking_again() {
+/// Bob has left the group, and this device knows the organization from before that. Also
+/// returns the organization's policy from before he joined.
+fn after_bob_left() -> (Names, Value) {
     let mut names = Names::of(USER_ID);
     let old = served_policy(&names.server.host, ORG_ID);
     let _ = names.server.commit("addUserToGroup", &add_bob());
@@ -410,9 +420,16 @@ fn an_older_state_is_recorded_without_asking_again() {
     let _ = names.step();
     assert_eq!(names.shown(), family());
 
-    let leave = json!({ "groupId": GROUP_ID, "userId": BOB_ID, "signerPublicKeys": [] });
+    let leave = json!({ "groupId": GROUP_ID, "userId": BOB_ID });
     let _ = names.server.commit("removeUserFromGroup", &leave);
     names.list_groups();
+    (names, old)
+}
+
+/// Nothing else has verified anything meanwhile, so asking again would bring the same.
+#[test]
+fn an_older_state_is_recorded_without_asking_again() {
+    let (mut names, old) = after_bob_left();
     names.refusal = Some((200, old));
     names.want();
     assert_eq!(names.step(), [ORG_ID]);

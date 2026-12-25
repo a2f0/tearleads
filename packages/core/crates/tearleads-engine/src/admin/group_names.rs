@@ -6,7 +6,9 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::group_names::{UnreadGroupName, save_group_name};
+use tearleads_client::repos::group_names::{
+    StoredGroupName, UnreadGroupName, list_group_names, save_group_name,
+};
 use tearleads_client::repos::org_read_model::load_org_read_model_state;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::StringMap;
@@ -14,7 +16,7 @@ use zeroize::Zeroizing;
 
 use super::group_metadata::{GroupNameFailure, open_group_name};
 use super::group_name_schedule::NameMiss;
-use super::policy_history_directory::{GroupHistory, GroupHistoryReadStep};
+use super::policy_history_directory::{GroupHistory, GroupHistoryReadStep, GroupRole};
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -53,10 +55,33 @@ pub struct GroupNamesReport {
     pub stored: usize,
     /// The names that it did not read, and why.
     pub missed: Vec<(UnreadGroupName, NameMiss)>,
-    /// The first refusal of what the server sent, and the group it is about.
-    pub refusal: Option<(String, SyncError)>,
+    /// The refusals to record, and the group that each is about.
+    pub refusals: Vec<(String, SyncError)>,
     /// Whether it may have stored policies, and moved their checkpoints with that.
     pub kept_policies: bool,
+}
+
+impl GroupNamesReport {
+    /// Keeps why a name was not read, if that is to be recorded. No later pass comes across a
+    /// false policy, so each is kept, but only once if several groups depend on it, as on that
+    /// of Admins. Anything else comes again, and may well have the same cause for every group,
+    /// so one of those is enough.
+    fn keep_refusal(&mut self, group_id: &str, err: SyncError) {
+        let cause = false_group(&err);
+        let mut kept = self.refusals.iter();
+        let is_new = kept.all(|(_, kept)| false_group(kept) != cause);
+        if is_new && keying_incident_code(&err).is_some() {
+            self.refusals.push((group_id.to_owned(), err));
+        }
+    }
+}
+
+/// The group of which this device holds a false policy.
+fn false_group(err: &SyncError) -> Option<&str> {
+    match err {
+        SyncError::Repo(RepoError::FalseGroupPolicy { group_id, .. }) => Some(group_id),
+        _ => None,
+    }
 }
 
 /// Reads `names` and stores each as soon as it has it. A pass that lacks an answer
@@ -81,9 +106,13 @@ where
     O: FnMut(&mut S, &Value) -> Result<ContainerKeys, SyncError>,
 {
     let mut report = GroupNamesReport::default();
+    if names.is_empty() {
+        return Ok(report);
+    }
     let mut pass = Pass {
         client,
         read,
+        stored: list_group_names(storage, read.organization_id)?,
         open_container,
         containers: StringMap::new(),
         has_read_members: false,
@@ -107,9 +136,7 @@ where
                 }
                 report.kept_policies |= !matches!(err, SyncError::Port(_));
                 report.missed.push((group.clone(), miss));
-                if report.refusal.is_none() && keying_incident_code(&err).is_some() {
-                    report.refusal = Some((group.group_id.clone(), err));
-                }
+                report.keep_refusal(&group.group_id, err);
                 continue;
             }
         };
@@ -135,9 +162,22 @@ fn miss_of(err: &SyncError) -> NameMiss {
     }
 }
 
+/// Whether the state `old` among the verified `entries` of a group sealed the same name as
+/// `new`. A change of the members or of their rights leaves the name as it was sealed.
+fn seals_the_same(entries: &[Value], old: &str, new: &str) -> bool {
+    let sealed_in = |state_hash: &str| {
+        let mut states = entries.iter().map(|entry| &entry["state"]);
+        let state = states.find(|state| state["stateHash"] == state_hash)?;
+        state["payloadCiphertextHash"].as_str()
+    };
+    sealed_in(old).is_some_and(|sealed| sealed_in(new) == Some(sealed))
+}
+
 struct Pass<'a, 'c, H: HttpPort + ?Sized, K: ClockPort + ?Sized, O> {
     client: &'a mut SyncHttpClient<'c, H, K>,
     read: &'a GroupNamesRead<'a>,
+    /// What this device has read out of earlier states.
+    stored: Vec<StoredGroupName>,
     open_container: O,
     /// The containers that seal names, as the server has them. Nothing verified them.
     containers: StringMap<Value>,
@@ -188,6 +228,9 @@ where
         let missing = GroupNameFailure::Missing;
         let policy = self.read_policy(storage, &group.group_id, &group.state_hash);
         let policy = policy.map_err(missing)?;
+        if let Some(name) = self.name_as_before(&group.group_id, &policy) {
+            return Ok(name);
+        }
         match self.open(storage, &policy) {
             Err(GroupNameFailure::Missing(SyncError::ContainerKekTargetUnreachable { .. }))
                 if !self.has_read_members => {}
@@ -205,6 +248,20 @@ where
             }
         }
         self.open(storage, &policy)
+    }
+
+    /// The name that this device has read before, if the group still has it. Nobody has to
+    /// open it again then.
+    fn name_as_before(&self, group_id: &str, policy: &GroupHistory) -> Option<String> {
+        let stored = self.stored.iter().find(|it| it.group_id == group_id)?;
+        let GroupHistory { role, summary } = policy;
+        let is_same = *role == GroupRole::Custom
+            && seals_the_same(
+                &summary.entries,
+                &stored.state_hash,
+                &summary.head.state_hash,
+            );
+        stored.name.clone().filter(|_| is_same)
     }
 
     fn read_policy<S: StoragePort + ?Sized>(
@@ -251,5 +308,73 @@ where
                 keys
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+
+    use super::*;
+
+    #[test]
+    fn only_a_name_that_was_sealed_once_is_the_same() {
+        let state = |hash: &str, sealed: &str| {
+            let state = crate::json_obj! { "stateHash": hash, "payloadCiphertextHash": sealed };
+            crate::json_obj! { "state": state }
+        };
+        let entries = [
+            state("1", "Family"),
+            state("2", "Family"),
+            state("3", "Work"),
+        ];
+        assert!(seals_the_same(&entries, "1", "2"));
+        for (old, new) in [
+            ("1", "3"),
+            ("2", "3"),
+            ("unknown", "3"),
+            ("unknown", "none"),
+        ] {
+            assert!(!seals_the_same(&entries, old, new), "{old} {new}");
+        }
+    }
+
+    #[test]
+    fn every_false_policy_is_kept_and_one_other_refusal() {
+        let outdated = || {
+            let code = KeyingVerificationCode::Rollback;
+            SyncError::Keying(KeyingRefusal::verification(code, "older"))
+        };
+        let is_false = |group_id: &str| {
+            SyncError::Repo(RepoError::FalseGroupPolicy {
+                organization_id: "org".to_owned(),
+                group_id: group_id.to_owned(),
+            })
+        };
+        let hidden = || SyncError::protocol("no signature is wrong");
+        let kept = |found: Vec<(&str, SyncError)>| {
+            let mut report = GroupNamesReport::default();
+            for (id, err) in found {
+                report.keep_refusal(id, err);
+            }
+            let kept = report.refusals.into_iter().map(|(id, _)| id);
+            kept.collect::<Vec<_>>()
+        };
+        let others_first = vec![
+            ("hidden", hidden()),
+            ("outdated", outdated()),
+            ("outdated too", outdated()),
+            ("false", is_false("false")),
+            ("depends", is_false("admins")),
+            ("depends too", is_false("admins")),
+        ];
+        assert_eq!(kept(others_first), ["outdated", "false", "depends"]);
+        let false_first = vec![
+            ("false", is_false("false")),
+            ("hidden", hidden()),
+            ("outdated", outdated()),
+            ("outdated too", outdated()),
+        ];
+        assert_eq!(kept(false_first), ["false", "outdated"]);
     }
 }

@@ -205,10 +205,7 @@ export {
   subscribeEngineUnsavedDocuments,
   unregisterEngineDocumentWriteProbe,
 } from "./engineDocumentWritesRegistry";
-export {
-  isDeviceRemovedError,
-  isFolderKeyNotRenewedError,
-} from "./engineErrorCode";
+export { isDeviceRemovedError } from "./engineErrorCode";
 export { runEngineSyncStart } from "./engineForegroundWork";
 export {
   buildLiveSyncTarget,
@@ -270,6 +267,10 @@ export {
   scheduleAbandonedSecretCleanup,
   waitForHttpSlotFree,
 } from "./engineRemoteWorkflowMatch";
+export {
+  type ShareFailureReason,
+  shareFailureReason,
+} from "./engineShareFailure";
 export { subscribeEngineSliceUpdates } from "./engineSliceUpdates";
 export { isEngineSyncRetrying } from "./engineSyncStatus";
 export { WorkflowTimeoutError } from "./engineWorkflowTimeout";
@@ -316,7 +317,6 @@ export {
   type EngineOrgManagerActionsInput,
 } from "./org/engineOrgManagerActions";
 export {
-  assertJournalCommitted,
   type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,

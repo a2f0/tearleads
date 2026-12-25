@@ -19,7 +19,7 @@ import { settleSavedGroupChange } from "./engineOrgMutationEnv";
 import { policyJournalScopeOf } from "./engineOrgSigner";
 import { collectEnginePolicySigners } from "./enginePolicyResolution";
 
-interface ShareContainerInput {
+export interface ShareContainerInput {
   readonly accessLevel: "admin" | "read" | "write";
   readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
@@ -88,7 +88,13 @@ export async function runEngineShareContainerWithGroup(
     organizationId,
     userId,
   });
-  await settleSavedGroupChange(
+  const readOrganizationAgain = () =>
+    runEngineRemoteOrgWorkflow(client, {
+      operation: "syncReadModel",
+      organizationId,
+      requesterUserId: userId,
+    }).catch(() => undefined);
+  const settled = await settleSavedGroupChange(
     client,
     { scope, signingPublicKeyBase64: signer.publicKeyBase64 },
     () =>
@@ -102,6 +108,8 @@ export async function runEngineShareContainerWithGroup(
         client,
       }),
   );
+  // The user sees what became of it, even if this share is refused.
+  if (settled) await readOrganizationAgain();
   const shared = await runEngineGroupChange(
     client,
     {
@@ -115,12 +123,6 @@ export async function runEngineShareContainerWithGroup(
     },
     "The folder could not be shared with the group",
   );
-  if (shared && !shared.readModelApplied) {
-    await runEngineRemoteOrgWorkflow(client, {
-      operation: "syncReadModel",
-      organizationId,
-      requesterUserId: userId,
-    }).catch(() => undefined);
-  }
+  if (shared && !shared.readModelApplied) await readOrganizationAgain();
   return true;
 }
