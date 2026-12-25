@@ -5,10 +5,12 @@ import type {
   EngineClient,
 } from "@tearleads/client-sdk";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
+import { subscribeEngineDocumentListChanges } from "./useEngineSlice";
 
 const BACKFILL_BATCH_LIMIT = 32;
 const MAX_BACKFILL_BATCHES = 512;
 const BACKFILL_CONTINUATION_DELAY_MS = 20;
+const CHANGE_REFRESH_COALESCE_MS = 200;
 
 const INITIAL_INDEX_SNAPSHOT: DocumentIndexSnapshot = {
   revision: 0,
@@ -35,6 +37,8 @@ class EngineDocumentIndexes implements DocumentIndexes {
   private readonly listeners = new Set<() => void>();
   private retainCount = 0;
   private passState: BackfillPassState = { status: "idle" };
+  private changeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private unsubscribeChanges: (() => void) | null = null;
   private snapshot: DocumentIndexesSnapshot = {
     calendar: INITIAL_INDEX_SNAPSHOT,
     search: INITIAL_INDEX_SNAPSHOT,
@@ -66,6 +70,22 @@ class EngineDocumentIndexes implements DocumentIndexes {
   readonly retain = (): (() => void) => {
     this.retainCount += 1;
     if (this.retainCount === 1) {
+      this.unsubscribeChanges = subscribeEngineDocumentListChanges(
+        this.client,
+        () => {
+          if (this.retainCount === 0 || this.changeRefreshTimer !== null) {
+            return;
+          }
+          this.changeRefreshTimer = setTimeout(() => {
+            this.changeRefreshTimer = null;
+            if (this.retainCount === 0) return;
+            this.publishSearch({
+              revision: this.snapshot.search.revision + 1,
+              state: this.snapshot.search.state,
+            });
+          }, CHANGE_REFRESH_COALESCE_MS);
+        },
+      );
       this.scheduleRun(undefined, 0);
     }
     let released = false;
@@ -89,6 +109,12 @@ class EngineDocumentIndexes implements DocumentIndexes {
   };
 
   private transitionToIdle(): void {
+    this.unsubscribeChanges?.();
+    this.unsubscribeChanges = null;
+    if (this.changeRefreshTimer !== null) {
+      clearTimeout(this.changeRefreshTimer);
+      this.changeRefreshTimer = null;
+    }
     if (this.passState.status === "yielded") {
       clearTimeout(this.passState.timer);
     }
@@ -101,8 +127,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
     }
   }
 
-  private publish(next: DocumentIndexSnapshot): void {
-    this.snapshot = { calendar: next, search: next };
+  private notifyListeners(): void {
     for (const listener of Array.from(this.listeners)) {
       try {
         listener();
@@ -110,6 +135,16 @@ class EngineDocumentIndexes implements DocumentIndexes {
         // Subscriber errors must not starve sibling listeners.
       }
     }
+  }
+
+  private publish(next: DocumentIndexSnapshot): void {
+    this.snapshot = { calendar: next, search: next };
+    this.notifyListeners();
+  }
+
+  private publishSearch(next: DocumentIndexSnapshot): void {
+    this.snapshot = { ...this.snapshot, search: next };
+    this.notifyListeners();
   }
 
   private scheduleRun(

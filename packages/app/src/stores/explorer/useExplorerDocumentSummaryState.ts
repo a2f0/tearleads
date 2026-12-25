@@ -10,6 +10,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { subscribeEngineDocumentListChanges } from "../../providers/engine/useEngineSlice";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { loadExplorerPlacementSummary } from "./documentPlacementSummary";
@@ -49,6 +51,7 @@ function useTrackedDocumentSummarySubscription(params: {
     setDocumentSummaries,
     tearleads,
   } = params;
+  const engineClient = useIdentityEngineClient();
   const pendingTrackedSummariesRef = useRef(new Map<string, DocumentSummary>());
   const flushTrackedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
@@ -101,6 +104,32 @@ function useTrackedDocumentSummarySubscription(params: {
       pendingTrackedSummariesRef.current.clear();
     };
   }, [containerId, domainScope, mergeTrackedDocumentSummary, tearleads]);
+
+  // Workspace-wide engine changes keep their own timer so switching folders
+  // does not drop a pending refresh for unscoped list consumers (orphaned /
+  // recovery views).
+  useEffect(() => {
+    if (!engineClient) {
+      return undefined;
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribeEngineDocumentListChanges(engineClient, () => {
+      if (timer !== null) {
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        setDocumentListRevision((revision) => revision + 1);
+      }, TRACKED_SUMMARY_FLUSH_MS);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+  }, [engineClient, setDocumentListRevision]);
 }
 
 interface ExplorerDocumentSummaryLoadersParams {

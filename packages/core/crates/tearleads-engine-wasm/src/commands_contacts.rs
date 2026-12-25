@@ -4,15 +4,20 @@
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
+use tearleads_client::repos::documents::ContactProjectionRecord;
 #[cfg(test)]
 use tearleads_client::repos::documents::list_contact_projections;
 use tearleads_core::canonical::StringMap;
+use tearleads_proto::engine::v1::ContactSummary;
 
 #[cfg(test)]
 use crate::commands::{opt_limit, opt_str};
+use crate::commands_document_summaries::decode_avatar_meta;
 #[cfg(test)]
 use crate::commands_queries::parse_opt_str_list;
-use crate::commands_queries::{sql_raw_str, sql_str, sql_u64};
+use crate::commands_queries::{
+    DocAvatarMeta, encode_avatar_summary_proto, sql_raw_str, sql_str, sql_u64,
+};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
 pub(crate) struct ListContactIdentityCandidatesCoreInput<'a> {
@@ -225,6 +230,7 @@ pub(crate) fn cmd_list_contact_identity_candidates<H: EngineHostCallbacks>(
 pub(crate) struct ContactDocument {
     pub(crate) document_id: Option<String>,
     pub(crate) effective_access_level: Option<String>,
+    pub(crate) avatar: Option<DocAvatarMeta>,
 }
 
 /// A contact without a document can only be read: there is nothing to write to.
@@ -233,7 +239,30 @@ impl Default for ContactDocument {
         Self {
             document_id: None,
             effective_access_level: Some("read".to_owned()),
+            avatar: None,
         }
+    }
+}
+
+/// Encodes one projected contact and its document metadata into Protobuf.
+pub(crate) fn encode_contact_summary_proto(
+    contact: ContactProjectionRecord,
+    document: ContactDocument,
+) -> ContactSummary {
+    ContactSummary {
+        local_id: contact.local_id,
+        document_id: contact.document_id.or(document.document_id),
+        effective_access_level: document.effective_access_level,
+        container_id: contact.container_id,
+        first_name: contact.first_name,
+        last_name: contact.last_name,
+        nickname: contact.nickname,
+        birthday: contact.birthday,
+        user_id: contact.user_id,
+        encapsulation_public_key: contact.encapsulation_public_key,
+        is_self: contact.is_self,
+        updated_at: contact.updated_at,
+        avatar: document.avatar.map(encode_avatar_summary_proto),
     }
 }
 
@@ -246,11 +275,17 @@ pub(crate) fn load_contact_documents<S: StoragePort + ?Sized>(
 ) -> Result<StringMap<ContactDocument>, (&'static str, String)> {
     let res = storage
         .exec(&SqlQuery {
-            sql: r#"SELECT c.local_id, p.document_id, d.effective_access_level
+            sql: r#"SELECT c.local_id, p.document_id, d.effective_access_level,
+                           ab.blob_id, ab.storage_key, ab.mime_type, ab.byte_length
                     FROM "contact_projection" c
                     JOIN "document_projection" p ON p.local_id = c.local_id
                     LEFT JOIN "documents" d
                       ON d.app_kind = 'documents' AND d.local_id = c.local_id
+                    LEFT JOIN "document_avatar_projection" av
+                      ON av.local_id = c.local_id
+                    LEFT JOIN "document_attachment_blob_projection" ab
+                      ON ab.local_id = av.local_id AND ab.slot_id = av.slot_id
+                     AND ab.detached_at IS NULL
                     WHERE ?1 IS NULL OR c.container_id = ?1"#
                 .to_owned(),
             bindings: vec![container_id.map_or(SqlValue::Null, |id| SqlValue::Text(id.to_owned()))],
@@ -263,6 +298,7 @@ pub(crate) fn load_contact_documents<S: StoragePort + ?Sized>(
             let document = ContactDocument {
                 document_id: sql_str(row, "document_id"),
                 effective_access_level: sql_str(row, "effective_access_level"),
+                avatar: decode_avatar_meta(row),
             };
             Some((sql_str(row, "local_id")?, document))
         })

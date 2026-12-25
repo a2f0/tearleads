@@ -8,9 +8,9 @@ import type { ServerCopy } from "../../stores/documents/serverCopy";
 import type { DocumentAvatarRef } from "../shared/avatar/documentAvatarRef";
 
 export interface ContactEntry {
-  // Present only when the contact's document store reports a bound avatar
-  // attachment. Entries loaded from the SQLite projection omit it (attachments
-  // live only in the document store); consumers render a silhouette either way.
+  // Present when either the SQLite contact projection has a hydrated avatar
+  // attachment or the contact's open document store reports a bound avatar.
+  // Consumers render a silhouette when absent.
   avatar?: DocumentAvatarRef | undefined;
   // Optional ISO date (`YYYY-MM-DD`); omitted when empty.
   birthday?: string | undefined;

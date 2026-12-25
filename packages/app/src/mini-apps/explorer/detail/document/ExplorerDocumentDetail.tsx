@@ -24,6 +24,7 @@ import { DocumentFindHeaderSlotProvider } from "../../../../document-types/share
 import { getViewerRelativeContactDocumentLabel } from "../../../../stores/contacts/contactLabels";
 import { isIgnorableDatabaseWorkerError } from "../../../../stores/explorer/documentRuntime";
 import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
+import { useSettledRevision } from "../../../../utils/useSettledRevision";
 import {
   type DocumentAttentionBanner,
   resolveDocumentAttentionBanner,
@@ -68,10 +69,16 @@ function useSelectedDocumentSyncState(params: {
     readonly loadedLocalId: string | null;
     readonly syncState: ContainerDocumentObjectSyncState;
   }>({ loadedLocalId: null, syncState: fallbackSyncState });
+  const [isLoading, setIsLoading] = useState(false);
+  const settledDocumentListRevision = useSettledRevision(
+    documentListRevision,
+    isLoading,
+  );
   const selectedDocumentIdRef = useRef(selectedDocument.id);
 
   useEffect(() => {
     let cancelled = false;
+    setIsLoading(true);
     const selectedDocumentChanged =
       selectedDocumentIdRef.current !== selectedDocument.id;
     selectedDocumentIdRef.current = selectedDocument.id;
@@ -103,13 +110,18 @@ function useSelectedDocumentSyncState(params: {
           loadedLocalId: selectedDocument.id,
           syncState: fallbackSyncState,
         });
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       });
 
     return () => {
       cancelled = true;
     };
   }, [
-    documentListRevision,
+    settledDocumentListRevision,
     documentQueries,
     fallbackSyncState,
     logError,
@@ -140,6 +152,11 @@ function useIsDetachedOrphanedDocument(params: {
     readonly detached: boolean;
     readonly localId: string | null;
   }>({ detached: false, localId: null });
+  const [isLoading, setIsLoading] = useState(false);
+  const settledDocumentListRevision = useSettledRevision(
+    documentListRevision,
+    isLoading,
+  );
   const stableAccessibleIds = useStableOrganizationIds(
     accessibleOrganizationIds,
   );
@@ -150,10 +167,12 @@ function useIsDetachedOrphanedDocument(params: {
       !stableAccessibleIds?.length ||
       typeof documentQueries.loadOrphanedDocumentSummary !== "function"
     ) {
+      setIsLoading(false);
       setState({ detached: false, localId: selectedDocument.id });
       return;
     }
     let cancelled = false;
+    setIsLoading(true);
     void documentQueries
       .loadOrphanedDocumentSummary({
         currentOrganizationId: currentOrganizationId ?? null,
@@ -171,13 +190,18 @@ function useIsDetachedOrphanedDocument(params: {
         if (!cancelled) {
           setState({ detached: false, localId: selectedDocument.id });
         }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [
     currentOrganizationId,
-    documentListRevision,
+    settledDocumentListRevision,
     documentQueries,
     selectedDocument.containerId,
     selectedDocument.id,

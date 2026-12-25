@@ -16,6 +16,7 @@ import {
   EMPTY_RECOVERY_SUMMARY,
   useStableOrganizationIds,
 } from "../../../stores/sync-queues/useRecoverySummary";
+import { useSettledRevision } from "../../../utils/useSettledRevision";
 import { EXPLORER_LABELS } from "../labels";
 
 interface OrphanedDocumentsVisibility {
@@ -77,6 +78,7 @@ function useRecoveryVisibilityState(params: {
 }): OrphanedDocumentsVisibility | null {
   const [visibility, setVisibility] =
     useState<OrphanedDocumentsVisibility | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
   const {
     accessibleOrganizationIds,
     dbReady,
@@ -88,46 +90,61 @@ function useRecoveryVisibilityState(params: {
     organizationId,
     ready,
   } = params;
+  const settledDocumentListRevision = useSettledRevision(
+    documentListRevision,
+    isLoading,
+  );
   const logErrorRef = useRef(logError);
   logErrorRef.current = logError;
 
   useEffect(() => {
-    if (!dbReady || !ready) return;
+    if (!dbReady || !ready) {
+      setIsLoading(false);
+      return;
+    }
 
     let current = true;
+    setIsLoading(true);
     void queryRecoveryVisibility({
       accessibleOrganizationIds,
       documentQueries,
       organizationId,
-    }).then(
-      ({ summary, visible }) => {
-        if (!current) return;
-        setVisibility((previous) =>
-          retainEqualVisibility(previous, {
-            accessibleOrganizationIds,
-            documentQueries,
-            organizationId,
-            summary,
-            visible,
-          }),
-        );
-      },
-      (error: unknown) => {
-        if (!current) return;
-        if (!isIgnorableDatabaseWorkerError(error)) {
-          logErrorRef.current("Failed to check for orphaned documents", error);
-        }
-        setVisibility((previous) =>
-          retainEqualVisibility(previous, {
-            accessibleOrganizationIds,
-            documentQueries,
-            organizationId,
-            summary: EMPTY_RECOVERY_SUMMARY,
-            visible: false,
-          }),
-        );
-      },
-    );
+    })
+      .then(
+        ({ summary, visible }) => {
+          if (!current) return;
+          setVisibility((previous) =>
+            retainEqualVisibility(previous, {
+              accessibleOrganizationIds,
+              documentQueries,
+              organizationId,
+              summary,
+              visible,
+            }),
+          );
+        },
+        (error: unknown) => {
+          if (!current) return;
+          if (!isIgnorableDatabaseWorkerError(error)) {
+            logErrorRef.current(
+              "Failed to check for orphaned documents",
+              error,
+            );
+          }
+          setVisibility((previous) =>
+            retainEqualVisibility(previous, {
+              accessibleOrganizationIds,
+              documentQueries,
+              organizationId,
+              summary: EMPTY_RECOVERY_SUMMARY,
+              visible: false,
+            }),
+          );
+        },
+      )
+      .finally(() => {
+        if (current) setIsLoading(false);
+      });
 
     return () => {
       current = false;
@@ -136,7 +153,7 @@ function useRecoveryVisibilityState(params: {
     accessibleOrganizationIds,
     dbReady,
     documentLinkProjectionVersion,
-    documentListRevision,
+    settledDocumentListRevision,
     documentQueries,
     nodeIdsKey,
     organizationId,

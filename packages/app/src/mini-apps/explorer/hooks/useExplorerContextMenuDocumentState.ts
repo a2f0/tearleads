@@ -5,12 +5,13 @@ import type {
   DocumentSummary,
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useContainerViewResource } from "../../../document-types/container-views/shared/useContainerViewResource";
 import { isFileBackedDocumentKind } from "../../../document-types/registry";
 import { loadExplorerPlacementSummary } from "../../../stores/explorer/documentPlacementSummary";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import { useStableOrganizationIds } from "../../../stores/sync-queues/useRecoverySummary";
+import { useSettledRevision } from "../../../utils/useSettledRevision";
 import type { ExplorerContextMenuState } from "../context-menu/ExplorerContextMenu";
 import {
   canWriteDocumentSummary,
@@ -55,6 +56,9 @@ function useMenuPlacement(
   const stableAccessibleIds = useStableOrganizationIds(
     accessibleOrganizationIds,
   );
+  const [isLoading, setIsLoading] = useState(false);
+  const activeRunRef = useRef(0);
+  const settledRevision = useSettledRevision(revision, isLoading);
   const targetLocalId = target?.kind === "document" ? target.localId : null;
   const targetContainerId =
     target?.kind === "document" ? target.containerId : null;
@@ -69,29 +73,44 @@ function useMenuPlacement(
     ],
   );
   const load = useCallback(async (): Promise<LoadedMenuPlacement | null> => {
-    void revision;
+    void settledRevision;
     if (target?.kind !== "document") return null;
-    const summary = await queries.loadDocumentSummary(target.localId, {
-      requireHydrated: true,
-    });
-    if (!summary) return null;
-    const placement = await loadExplorerPlacementSummary(
-      queries,
-      summary,
-      target.containerId,
-      currentOrganizationId,
-      stableAccessibleIds,
-    );
-    if (!placement) return null;
-    const syncState =
-      typeof queries.loadDocumentSyncState === "function"
-        ? await queries.loadDocumentSyncState(placement.id).catch(() => null)
-        : null;
-    return {
-      isRemotelyPurged: syncState?.refusalCode === "remotely_purged",
-      summary: placement,
-    };
-  }, [queries, target, currentOrganizationId, stableAccessibleIds, revision]);
+    const run = activeRunRef.current + 1;
+    activeRunRef.current = run;
+    setIsLoading(true);
+    try {
+      const summary = await queries.loadDocumentSummary(target.localId, {
+        requireHydrated: true,
+      });
+      if (!summary) return null;
+      const placement = await loadExplorerPlacementSummary(
+        queries,
+        summary,
+        target.containerId,
+        currentOrganizationId,
+        stableAccessibleIds,
+      );
+      if (!placement) return null;
+      const syncState =
+        typeof queries.loadDocumentSyncState === "function"
+          ? await queries.loadDocumentSyncState(placement.id).catch(() => null)
+          : null;
+      return {
+        isRemotelyPurged: syncState?.refusalCode === "remotely_purged",
+        summary: placement,
+      };
+    } finally {
+      if (activeRunRef.current === run) {
+        setIsLoading(false);
+      }
+    }
+  }, [
+    queries,
+    target,
+    currentOrganizationId,
+    stableAccessibleIds,
+    settledRevision,
+  ]);
   const resource = useContainerViewResource(load, identity);
   return resource.status === "ready" || resource.status === "refreshing"
     ? (resource.value ?? undefined)

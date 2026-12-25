@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { explorerDocumentQueryContainerId } from "../../../../stores/explorer/orphanedDocuments";
 import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
+import { useSettledRevision } from "../../../../utils/useSettledRevision";
 
 export function getNextExplorerItemSort(
   currentSort: ContainerItemSort,
@@ -203,6 +204,10 @@ export function useExplorerContainerItemWindow(
   const [state, setState] = useState<ContainerItemWindowState>(
     EMPTY_CONTAINER_ITEM_WINDOW_STATE,
   );
+  const settledDocumentListRevision = useSettledRevision(
+    documentListRevision,
+    state.isLoading,
+  );
   const serializedSystemSlots = serializeVisibleSlots(
     params.visibleSystemSlots,
     selectedNode.organizationId,
@@ -262,7 +267,7 @@ export function useExplorerContainerItemWindow(
     stableAccessibleIds,
     childContainerSignature,
     params.currentOrganizationId,
-    documentListRevision,
+    settledDocumentListRevision,
     documentQueries,
     enabled,
     limit,
