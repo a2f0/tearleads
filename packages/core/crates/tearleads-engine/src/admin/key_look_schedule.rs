@@ -72,7 +72,7 @@ pub struct KeyLookFacts {
     /// `{userId}:{keyEpoch}`, and after a refusal the members whom it has verified
     /// itself, as `{userId}:verified`.
     ///
-    /// An epoch that only the server names is `{userId}:named:{keyEpoch}`. It may be
+    /// An epoch that the server names is `{userId}:named:{keyEpoch}`. It may be
     /// made up, which costs one look. As it is a reason of its own, it cannot pass for
     /// a key that the install learns of later. No key is ever wrapped because of it.
     pub reasons: StringSet,
@@ -336,7 +336,8 @@ fn known_newer_keys<S: StoragePort + ?Sized>(
                 let _ = reasons.insert(format!("{user_id}:{current}"));
             }
             let named = named_epochs.get(user_id).copied().unwrap_or(0);
-            if named > wrapped.max(current) {
+            // Also if the install knows that key: the next session has to read it first.
+            if named > wrapped {
                 let _ = reasons.insert(format!("{user_id}{NAMED_BY_SERVER}:{named}"));
             }
         }

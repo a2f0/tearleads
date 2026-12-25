@@ -198,6 +198,14 @@ impl Install {
     }
 }
 
+fn bob_is_refused(group_id: &str) -> KeyLookState {
+    KeyLookState::Refused(vec![KeyRefusal {
+        holder: KeyHolder::Group(group_id.to_owned()),
+        user_id: Some("bob".to_owned()),
+        error: SyncError::protocol("nobody vouches").into(),
+    }])
+}
+
 fn directory(members: &[&str], admins: &[&str]) -> ApplyOrgReadModelInput {
     let group = |group_id: &str, name: &str, sort_order| OrgGroupRow {
         organization_id: ORG.to_owned(),
@@ -351,8 +359,7 @@ fn an_epoch_that_the_server_made_up_costs_one_look() {
     }
 }
 
-/// Otherwise the server could put off the look that locks a removed device out: by naming
-/// the key too early, or one that is never reached.
+/// Else the server could put off the look that locks a removed device out.
 #[test]
 fn an_epoch_that_the_server_made_up_hides_no_key_that_is_known() {
     for made_up in [2, 99] {
@@ -361,10 +368,9 @@ fn an_epoch_that_the_server_made_up_hides_no_key_that_is_known() {
             install.name_key_of(user_id, made_up);
             install.look(NOW_MS);
             assert_eq!(install.begin(NOW_MS + 1), None);
-            if user_id == "bob" {
-                install.verify_chain_of_bob(2);
-            } else {
-                install.hold_own_keys(2);
+            match user_id {
+                "bob" => install.verify_chain_of_bob(2),
+                _ => install.hold_own_keys(2),
             }
             let facts = install.begin(NOW_MS + 1).expect("the look is due");
             assert!(
@@ -374,6 +380,18 @@ fn an_epoch_that_the_server_made_up_hides_no_key_that_is_known() {
             );
         }
     }
+}
+
+/// The next session knows only what the server names, until it has read Bob's devices.
+#[test]
+fn a_refused_key_that_the_server_names_waits_after_a_restart_too() {
+    let mut install = Install::new(&["alice", "bob"], &["alice"]);
+    install.name_key_of("bob", 2);
+    install.verify_chain_of_bob(2);
+    let facts = install.begin(NOW_MS).expect("the look is due");
+    install.record(facts, &bob_is_refused("members"), NOW_MS);
+    install.session = Install::new(&[], &[]).session;
+    assert_eq!(install.begin(NOW_MS + 1), None);
 }
 
 /// Alice removed a device. Nobody else is there to wait for.
@@ -405,11 +423,7 @@ fn an_unfinished_look_does_not_count() {
 #[test]
 fn a_refused_member_is_tried_again_once_somebody_is_verified_who_can_end_it() {
     let mut install = Install::new(&["alice", "bob", "carol"], &["alice", "carol"]);
-    let refused = KeyLookState::Refused(vec![KeyRefusal {
-        holder: KeyHolder::Group("members".to_owned()),
-        user_id: Some("bob".to_owned()),
-        error: SyncError::protocol("nobody vouches").into(),
-    }]);
+    let refused = bob_is_refused("members");
     let look = |install: &mut Install| {
         let facts = install.begin(NOW_MS).expect("the look is due");
         install.record(facts, &refused, NOW_MS);
@@ -431,11 +445,7 @@ fn a_refused_member_is_tried_again_once_somebody_is_verified_who_can_end_it() {
 fn a_refused_group_is_remembered_and_tried_again() {
     const MINUTE_MS: i64 = 60 * 1000;
     let mut install = Install::new(&["alice", "bob"], &["alice"]);
-    let refused = KeyLookState::Refused(vec![KeyRefusal {
-        holder: KeyHolder::Group("members".to_owned()),
-        user_id: Some("bob".to_owned()),
-        error: SyncError::protocol("nobody vouches").into(),
-    }]);
+    let refused = bob_is_refused("members");
     let mut now_ms = NOW_MS;
     for wait in [10, 20, 40] {
         let facts = install.begin(now_ms).expect("the look is due");
@@ -482,11 +492,7 @@ fn a_refused_first_look_records_newly_cached_newer_keys_before_backing_off() {
     let facts = install.begin(NOW_MS).expect("first look is due");
     install.cache_group("design", &["alice", "bob"], 1);
     install.verify_chain_of_bob(2);
-    let refused = KeyLookState::Refused(vec![KeyRefusal {
-        holder: KeyHolder::Group("design".to_owned()),
-        user_id: Some("bob".to_owned()),
-        error: SyncError::protocol("nobody vouches").into(),
-    }]);
+    let refused = bob_is_refused("design");
     install.record(facts, &refused, NOW_MS);
 
     // Immediately afterwards, neither `alice:2` nor `bob:2` should bypass backoff.

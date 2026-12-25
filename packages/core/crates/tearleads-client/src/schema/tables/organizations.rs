@@ -59,7 +59,7 @@ const ORGANIZATION_DATA_USAGE_SNAPSHOTS: TableDefinition = TableDefinition {
 /// - `feed_cursor`: Cursor of the organization's read model at that time.
 /// - `reasons_json`: JSON array of what the install knew without a request and could act
 ///   on: `{userId}:{keyEpoch}` for a member's key that is newer than the one a group is
-///   wrapped for, `{userId}:named:{keyEpoch}` for one that only the server names, and
+///   wrapped for, `{userId}:named:{keyEpoch}` for one that the server names, and
 ///   `{userId}:verified` for a refused member whom it had verified itself. A reason in it
 ///   gives no reason to look again.
 /// - `refusals_json`: JSON array of `{groupId, userId, reason}`: the groups that kept their
