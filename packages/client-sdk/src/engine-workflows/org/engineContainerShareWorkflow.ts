@@ -1,10 +1,4 @@
-import type {
-  EngineOrgReadModelResult,
-  EngineRemotePolicyHistorySignerInput,
-} from "@tearleads/core/engine-wasm";
-import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import type { ContainerContentsStoreRuntime } from "../../client";
-import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import {
   installMissingSyncCredentials,
@@ -12,161 +6,35 @@ import {
 } from "../engineLiveSyncCredentials";
 import {
   isPlainRecord,
-  readNonEmptyString,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { runEngineRemoteContainerMutation } from "./engineContainerRemoteWorkflow";
 import {
-  buildGroupShareSigners,
-  checkGroupShareName,
-  listedGroupStateHash,
-  loadContainerProjection,
-  type ParsedGroupPolicyHead,
-  parseGroupPolicyHead,
-  parsePolicyHistoryCurrentBundle,
   resolveShareAuthorContext,
-  type ShareAuthorContext,
   throwUnlessVouchedFor,
 } from "./engineContainerShareHelpers";
-import { commitEngineGroupContainerGrant } from "./engineGroupGrantCommit";
-import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
-import { readEngineGroupRole } from "./enginePolicyHistoryHelpers";
-import {
-  collectEnginePolicySigners,
-  extractEngineExternalAuthorityHistoricalHeads,
-} from "./enginePolicyResolution";
+import { runEngineGroupChange } from "./engineOrgGroupCommit";
+import { settleSavedGroupChange } from "./engineOrgMutationEnv";
+import { policyJournalScopeOf } from "./engineOrgSigner";
+import { collectEnginePolicySigners } from "./enginePolicyResolution";
 
-interface ShareContainerWithGroupInput {
+interface ShareContainerInput {
   readonly accessLevel: "admin" | "read" | "write";
   readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly containerId: string;
-  readonly expectedGroupName: string;
-  readonly groupId: string;
   readonly organizationId: string;
   readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
-}
-
-async function commitOrDispatchGroupShare(
-  input: ShareContainerWithGroupInput,
-  resolved: {
-    readonly ctx: ShareAuthorContext;
-    readonly history: Readonly<Record<string, unknown>>;
-    readonly parsedBundle: PrincipalPolicyBundleResponse | null;
-    readonly parsedHead: ParsedGroupPolicyHead;
-    readonly readModel: EngineOrgReadModelResult;
-    readonly shareSigners: ReturnType<typeof buildGroupShareSigners>;
-    readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
-  },
-): Promise<boolean> {
-  const {
-    accessLevel,
-    apiBaseUrl,
-    client,
-    containerId,
-    expectedGroupName,
-    groupId,
-    organizationId,
-  } = input;
-  const {
-    ctx,
-    history,
-    parsedBundle,
-    parsedHead,
-    readModel,
-    shareSigners,
-    signers,
-  } = resolved;
-
-  // When the group's signed principal policy does not yet list this container
-  // at the requested access level, mint/update the grant atomically via
-  // `policy-commit` so the server accepts the signed principal grant index.
-  if (parsedBundle) {
-    const existingGrant = parsedBundle.currentGrants.find(
-      (grant) => grant.containerId === containerId,
-    );
-    if (!existingGrant || existingGrant.accessLevel !== accessLevel) {
-      return commitEngineGroupContainerGrant({
-        accessLevel,
-        ...(apiBaseUrl ? { apiBaseUrl } : {}),
-        callerUserId: ctx.callerUserId,
-        client,
-        containerId,
-        credentials: ctx.credentials,
-        expectedGroupName,
-        groupBundle: parsedBundle,
-        groupId,
-        organizationId,
-        readModel,
-        rootSigningKeyFingerprint: ctx.rootSigningKeyFingerprint,
-        signer: ctx.signer,
-        signerPublicKeys: shareSigners,
-        signers,
-      });
-    }
-  }
-
-  const historicalHeads = extractEngineExternalAuthorityHistoricalHeads(
-    readRecordField(history, "externalAuthority"),
-  ).filter((h) => h.stateHash !== parsedHead.stateHash);
-  const projection = await loadContainerProjection(client, containerId);
-  if (!projection) return false;
-
-  await runEngineRemoteContainerMutation(client, {
-    author: ctx.credentials.author,
-    ...(ctx.credentials.callerKeys
-      ? { callerKeys: ctx.credentials.callerKeys }
-      : {}),
-    containerId,
-    groupPolicies: [
-      {
-        ...parsedHead,
-        ...(historicalHeads.length > 0 ? { historicalHeads } : {}),
-        principalId: groupId,
-      },
-    ],
-    operation: "share",
-    projection,
-    ...(readModel.appliedCursor
-      ? { readModelCursor: readModel.appliedCursor }
-      : {}),
-    recipient: { accessLevel, kind: "group", principalId: groupId },
-    signerPublicKeys: shareSigners,
-  });
-  return true;
-}
-
-function isStaleShareMutationError(error: unknown): boolean {
-  if (error instanceof GroupShareNameMismatchError) return false;
-  const message =
-    error instanceof Error
-      ? error.message.toLowerCase()
-      : String(error).toLowerCase();
-  return (
-    message.includes("manifest head is stale") ||
-    message.includes("container_mutation_state_stale") ||
-    message.includes("container_manifest_already_exists") ||
-    message.includes("container_ancestor_rekeys_required") ||
-    message.includes("conflict") ||
-    message.includes("409") ||
-    message.includes("stale")
-  );
 }
 
 /**
  * Gives a person access to a folder. The engine reads both as they are now, and shares it only
  * if the organization vouches for the person.
  */
-export async function runEngineShareContainerWithUser(input: {
-  readonly accessLevel: "admin" | "read" | "write";
-  readonly apiBaseUrl: string | undefined;
-  readonly client: EngineClient;
-  readonly containerId: string;
-  readonly organizationId: string;
-  readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
-  readonly userId: string;
-}): Promise<boolean> {
+export async function runEngineShareContainerWithUser(
+  input: ShareContainerInput & { readonly userId: string },
+): Promise<boolean> {
   const { accessLevel, client, containerId, userId } = input;
   const ctx = await resolveShareAuthorContext(input);
   if (!ctx) return false;
@@ -191,167 +59,67 @@ export async function runEngineShareContainerWithUser(input: {
   return true;
 }
 
-async function loadGroupShareReadModelTarget(input: {
-  readonly callerUserId: string;
-  readonly client: EngineClient;
-  readonly forceSync: boolean;
-  readonly groupId: string;
-  readonly organizationId: string;
-}) {
-  const { callerUserId, client, forceSync, groupId, organizationId } = input;
-  const readOnce = async () => {
-    const res = await client.dispatch({
-      method: "getOrgReadModel",
-      organizationId,
-      requesterUserId: callerUserId,
-    });
-    if (res.kind !== "orgReadModel") return null;
-    const pinnedStateHash = listedGroupStateHash(res.readModel, groupId);
-    return pinnedStateHash
-      ? { pinnedStateHash, readModel: res.readModel }
-      : null;
-  };
-  if (forceSync) {
-    await syncEngineOrgReadModelOnce(
-      client,
-      organizationId,
-      callerUserId,
-    ).catch(() => undefined);
-    return readOnce();
-  }
-  const initial = await readOnce();
-  if (initial) return initial;
-  await syncEngineOrgReadModelOnce(client, organizationId, callerUserId).catch(
-    () => undefined,
-  );
-  return readOnce();
-}
-
-async function recordGroupShareNameMismatchIncident(input: {
-  readonly apiBaseUrl: string | undefined;
-  readonly client: EngineClient;
-  readonly containerId: string;
-  readonly organizationId: string;
-}): Promise<void> {
-  const trustDomain =
-    (input.apiBaseUrl ? resolveCanonicalApiOrigin(input.apiBaseUrl) : null) ??
-    readNonEmptyString(input.apiBaseUrl) ??
-    null;
-  try {
-    await input.client.dispatch({
-      input: {
-        code: "object_mismatch",
-        objectId: readNonEmptyString(input.containerId) ?? null,
-        objectKind: "container",
-        operation: "container.share.group",
-        organizationId: readNonEmptyString(input.organizationId) ?? null,
-        trustDomain,
-      },
-      method: "recordSecurityIncident",
-    });
-  } catch {
-    // Incident recording is best-effort and must never mask the refusal.
-  }
-}
-
-async function runGroupShareAttempt(
-  input: ShareContainerWithGroupInput,
-  ctx: NonNullable<Awaited<ReturnType<typeof resolveShareAuthorContext>>>,
-  loaded: NonNullable<
-    Awaited<ReturnType<typeof loadGroupShareReadModelTarget>>
-  >,
-): Promise<boolean> {
-  const { client, expectedGroupName, groupId, organizationId } = input;
-  const { pinnedStateHash, readModel } = loaded;
-  const signers = await collectEnginePolicySigners({
-    callerDeviceSigner: ctx.callerDeviceSigner,
-    callerRootSigner: {
-      signingKeyFingerprint: ctx.rootSigningKeyFingerprint,
-      signingPublicKeyBase64: ctx.rootSigningPublicKeyBase64,
-      userId: ctx.callerUserId,
-    },
-    client,
-  });
-  const history = await runEngineRemoteOrgWorkflow(client, {
-    operation: "loadPolicyHistory",
-    organizationId,
-    pinnedStateHash,
-    principalId: groupId,
-    principalType: "group",
-    signers,
-  });
-  const parsedBundle = parsePolicyHistoryCurrentBundle(history);
-  const nameCheck = await checkGroupShareName({
-    callerKeys: ctx.credentials.callerKeys,
-    client,
-    expectedGroupName,
-    organizationId,
-    parsedBundle,
-    role: readEngineGroupRole(history),
-  });
-  if (nameCheck.status === "unverified") return false;
-  if (nameCheck.status === "mismatch") {
-    await recordGroupShareNameMismatchIncident({
-      apiBaseUrl: input.apiBaseUrl,
-      client,
-      containerId: input.containerId,
-      organizationId,
-    });
-    throw new GroupShareNameMismatchError(
-      nameCheck.reason === "forbidden_characters"
-        ? "Container share group name contains control or format characters"
-        : "Container share group name does not match the signed group policy",
-    );
-  }
-  const parsedHead = parseGroupPolicyHead(history);
-  if (!parsedHead) return false;
-  return commitOrDispatchGroupShare(input, {
-    ctx,
-    history,
-    parsedBundle,
-    parsedHead,
-    readModel,
-    shareSigners: buildGroupShareSigners(ctx.signerPublicKeys, signers),
-    signers,
-  });
-}
-
+/**
+ * Gives a group access to a folder. The engine reads both as they are now, and shares it only
+ * if the group's signed name is `expectedGroupName`, by which the user chose the group.
+ */
 export async function runEngineShareContainerWithGroup(
-  input: ShareContainerWithGroupInput,
+  input: ShareContainerInput & {
+    readonly expectedGroupName: string;
+    readonly groupId: string;
+  },
 ): Promise<boolean> {
-  const { client, groupId, organizationId } = input;
+  const { client, organizationId } = input;
   const ctx = await resolveShareAuthorContext(input);
-  if (!ctx) return false;
-
-  let loaded = await loadGroupShareReadModelTarget({
-    callerUserId: ctx.callerUserId,
-    client,
-    forceSync: false,
-    groupId,
-    organizationId,
+  const identityTrustDomain = resolveCanonicalApiOrigin(input.apiBaseUrl ?? "");
+  if (!ctx || !identityTrustDomain) return false;
+  const { callerUserId: userId, signer } = ctx;
+  const { author } = ctx.credentials;
+  await installMissingSyncCredentials(client, {
+    ...ctx.credentials,
+    author: {
+      ...author,
+      organizationId: input.runtime.auth.organizationId ?? organizationId,
+    },
   });
-  if (!loaded) return false;
-
-  const maxAttempts = 4;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    if (attempt > 0) {
-      loaded = await loadGroupShareReadModelTarget({
-        callerUserId: ctx.callerUserId,
+  const scope = policyJournalScopeOf(signer, {
+    identityTrustDomain,
+    organizationId,
+    userId,
+  });
+  await settleSavedGroupChange(
+    client,
+    { scope, signingPublicKeyBase64: signer.publicKeyBase64 },
+    () =>
+      collectEnginePolicySigners({
+        callerDeviceSigner: ctx.callerDeviceSigner,
+        callerRootSigner: {
+          signingKeyFingerprint: ctx.rootSigningKeyFingerprint,
+          signingPublicKeyBase64: ctx.rootSigningPublicKeyBase64,
+          userId,
+        },
         client,
-        forceSync: true,
-        groupId,
-        organizationId,
-      });
-      if (!loaded) return false;
-    }
-    try {
-      return await runGroupShareAttempt(input, ctx, loaded);
-    } catch (error) {
-      if (attempt + 1 < maxAttempts && isStaleShareMutationError(error)) {
-        continue;
-      }
-      throw error;
-    }
+      }),
+  );
+  const shared = await runEngineGroupChange(
+    client,
+    {
+      accessLevel: input.accessLevel,
+      author,
+      chosenGroupName: input.expectedGroupName,
+      containerId: input.containerId,
+      groupId: input.groupId,
+      operation: "setGrant",
+      scope,
+    },
+    "The folder could not be shared with the group",
+  );
+  if (shared && !shared.readModelApplied) {
+    await runEngineRemoteOrgWorkflow(client, {
+      operation: "syncReadModel",
+      organizationId,
+      requesterUserId: userId,
+    }).catch(() => undefined);
   }
-  return false;
+  return true;
 }

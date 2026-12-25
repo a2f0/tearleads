@@ -215,9 +215,12 @@ function dispatchQueueOrThumbnail<M extends DispatchMode>(
   switch (request.method) {
     case "listPendingWrites":
       return finish(
-        engine.listPendingWrites(
-          request.limit !== undefined ? { limit: request.limit } : undefined,
-        ),
+        engine.listPendingWrites({
+          ...(request.limit !== undefined ? { limit: request.limit } : {}),
+          ...(request.withLeavers !== undefined
+            ? { withLeavers: request.withLeavers }
+            : {}),
+        }),
         (result) => ({ kind: "pendingWrites", result }),
       );
     case "confirmHeldPlace":

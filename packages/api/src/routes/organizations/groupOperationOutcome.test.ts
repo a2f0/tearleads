@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
+  organizationGroupTombstones,
   organizationReadModelHeads,
   principalPolicyCommits,
 } from "@tearleads/api-shared/schema";
@@ -202,12 +203,20 @@ test.each(["creation", "deletion"] as const)(
       expect(foreign.status).toBe(403);
       await foreign.arrayBuffer();
       if (operation === "deletion") {
-        const changedTarget = await fetch(
-          new URL(`${path}/${crypto.randomUUID()}`, server.url),
-          { method, headers, body },
-        );
-        expect(changedTarget.status).toBe(404);
-        await changedTarget.arrayBuffer();
+        // Another organization's deleted group is as unknown as no group.
+        const deletedElsewhere = crypto.randomUUID();
+        await db.insert(organizationGroupTombstones).values({
+          groupId: deletedElsewhere,
+          organizationId: crypto.randomUUID(),
+        });
+        for (const unknownId of [crypto.randomUUID(), deletedElsewhere]) {
+          const changedTarget = await fetch(
+            new URL(`${path}/${unknownId}`, server.url),
+            { method, headers, body },
+          );
+          expect(changedTarget.status).toBe(404);
+          await changedTarget.arrayBuffer();
+        }
       }
       const [receipt] = await db
         .select()

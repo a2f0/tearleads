@@ -178,6 +178,38 @@ pub(crate) fn exec_verify_roster_recipient<H: EngineHostCallbacks>(
     }
 }
 
+/// The answer to a change for somebody for whom nobody vouches, or whose keys were refused.
+/// Nothing is sent then. The workflow succeeds, so that the incident of a refusal is kept,
+/// which names `operation`.
+///
+/// # Errors
+/// Returns [`SyncError`] if the members of the organization could not be read.
+pub(crate) fn refuse_unless_vouched_for<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    (organization_id, user_id): (&str, &str),
+    operation: &str,
+    now_iso: &str,
+) -> Result<Option<(Value, Vec<&'static str>)>, SyncError> {
+    let person = VerifyRosterRecipientInput {
+        organization_id,
+        user_id,
+        members_group_id: None,
+        members_state_hash: None,
+        signers: &[],
+        operation,
+        now_iso,
+    };
+    match verify_roster_vouched_recipient(storage, client, &person) {
+        Ok(RosterRecipientAdmission::Unvouched) => {
+            let unvouched = tearleads_engine::json_obj! { "status": "unvouched" };
+            Ok(Some((unvouched, Vec::new())))
+        }
+        Ok(_) => Ok(None),
+        Err(err) => encode_roster_refusal(&err).map(Some).ok_or(err),
+    }
+}
+
 /// Reports a recipient whose vouching failed verification. The check succeeds
 /// with that answer, so the security incident it recorded is kept.
 pub(crate) fn encode_roster_refusal(err: &SyncError) -> Option<(Value, Vec<&'static str>)> {

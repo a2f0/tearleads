@@ -200,34 +200,14 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("group commit.scope.device signer.fingerprint", request?.groupCommit?.scope?.deviceSigner?.fingerprint);
       assertWellFormedString("group commit.group id", request?.groupCommit?.groupId);
       assertWellFormedString("group commit.read model cursor", request?.groupCommit?.readModelCursor);
-      assertWellFormedString("group commit.organization state hash", request?.groupCommit?.organizationStateHash);
       assertWellFormedString("group commit.author.organization id", request?.groupCommit?.author?.organizationId);
       assertWellFormedString("group commit.author.signer user id", request?.groupCommit?.author?.signerUserId);
       assertWellFormedString("group commit.author.signer device id", request?.groupCommit?.author?.signerDeviceId);
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.user id", item?.userId);
-      }
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.user id", item?.userId);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.device id", item?.deviceId);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.key fingerprint", item?.keyFingerprint);
-      }
       assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
-      assertWellFormedString("group commit.identity bundle fingerprint", request?.groupCommit?.identityBundleFingerprint);
       assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
-      assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
+      assertWellFormedString("group commit.chosen group name", request?.groupCommit?.chosenGroupName);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     remoteRootAdmin(request) {
@@ -463,34 +443,14 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("group commit.scope.device signer.fingerprint", request?.groupCommit?.scope?.deviceSigner?.fingerprint);
       assertWellFormedString("group commit.group id", request?.groupCommit?.groupId);
       assertWellFormedString("group commit.read model cursor", request?.groupCommit?.readModelCursor);
-      assertWellFormedString("group commit.organization state hash", request?.groupCommit?.organizationStateHash);
       assertWellFormedString("group commit.author.organization id", request?.groupCommit?.author?.organizationId);
       assertWellFormedString("group commit.author.signer user id", request?.groupCommit?.author?.signerUserId);
       assertWellFormedString("group commit.author.signer device id", request?.groupCommit?.author?.signerDeviceId);
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.user id", item?.userId);
-      }
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.user device state hash", item?.userDeviceStateHash);
-      }
-      for (const item of request?.groupCommit?.userTargets ?? []) {
-        assertWellFormedString("group commit.user targets.key fingerprint", item?.keyFingerprint);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.user id", item?.userId);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.device id", item?.deviceId);
-      }
-      for (const item of request?.groupCommit?.signerPublicKeys ?? []) {
-        assertWellFormedString("group commit.signer public keys.key fingerprint", item?.keyFingerprint);
-      }
       assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
-      assertWellFormedString("group commit.identity bundle fingerprint", request?.groupCommit?.identityBundleFingerprint);
       assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
       assertWellFormedString("group commit.name", request?.groupCommit?.name);
-      assertWellFormedString("group commit.metadata projection json", request?.groupCommit?.metadataProjectionJson);
+      assertWellFormedString("group commit.chosen group name", request?.groupCommit?.chosenGroupName);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteOrgWorkflow", RemoteOrgWorkflowRequestSchema, RemoteOrgWorkflowResponseSchema, request);
     },
     async remoteRootAdmin(request) {

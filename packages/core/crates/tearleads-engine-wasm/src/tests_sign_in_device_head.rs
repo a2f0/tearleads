@@ -14,7 +14,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
 use crate::tests_remote_org_removed_device::{go_live, is_live, live_key_epoch};
 use crate::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
+    MockAuthServer, PERSONAL_ORG, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
 };
 use crate::tests_remote_unanswered_rotation::{Install, pending};
 use crate::tests_session_root::verified_root;
@@ -139,7 +139,7 @@ fn a_sign_in_brings_the_key_that_another_device_made() {
     // The tablet already verified its root, so the first sign-in does not leave a root check in flight.
     upsert_verified_session_root(
         &mut HostStoragePort::new(&tablet.host),
-        &verified_root("org-personal", "ctr-root", TEST_USER_ID),
+        &verified_root(PERSONAL_ORG, "ctr-root", TEST_USER_ID),
     )
     .unwrap();
     go_live(&tablet.host, &mut tablet.state);

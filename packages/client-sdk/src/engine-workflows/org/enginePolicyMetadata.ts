@@ -27,16 +27,6 @@ export interface EngineOrgMetadataContainer {
   readonly projection: Readonly<Record<string, unknown>>;
 }
 
-export function canonicalGroupNameKey(name: string): string {
-  return name
-    .normalize("NFKC")
-    .replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .toLocaleLowerCase("en-US")
-    .normalize("NFKC");
-}
-
 export function parseEngineGroupHead(entry: unknown): EngineGroupHead {
   if (!isPlainRecord(entry)) {
     throw new Error("Group policy head is invalid");

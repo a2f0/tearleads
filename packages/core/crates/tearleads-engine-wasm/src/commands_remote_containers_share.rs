@@ -6,9 +6,6 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::admin::roster_vouching::{
-    RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_recipient,
-};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::current_folder::access_by_name;
@@ -24,7 +21,7 @@ use crate::commands_remote_containers::{
 };
 use crate::commands_remote_containers_parse::{ContainerMutationOp, ContainerMutationSpec};
 use crate::commands_remote_containers_rotate::{already_so, encode_mutation_ack};
-use crate::commands_remote_org_admission::encode_roster_refusal;
+use crate::commands_remote_org_admission::refuse_unless_vouched_for;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
@@ -65,23 +62,14 @@ pub(crate) fn refuse_unknown_person<H: EngineHostCallbacks>(
     if *user_id == author.signer_user_id {
         return Ok(None);
     }
-    let person = VerifyRosterRecipientInput {
-        organization_id: &author.organization_id,
-        user_id,
-        members_group_id: None,
-        members_state_hash: None,
-        signers: &[],
-        operation: "container.share.roster_vouch",
+    let person = (author.organization_id.as_str(), user_id.as_str());
+    refuse_unless_vouched_for(
+        storage,
+        client,
+        person,
+        "container.share.roster_vouch",
         now_iso,
-    };
-    match verify_roster_vouched_recipient(storage, client, &person) {
-        Ok(RosterRecipientAdmission::Unvouched) => {
-            let unvouched = tearleads_engine::json_obj! { "status": "unvouched" };
-            Ok(Some((unvouched, Vec::new())))
-        }
-        Ok(_) => Ok(None),
-        Err(err) => encode_roster_refusal(&err).map(Some).ok_or(err),
-    }
+    )
 }
 
 /// Gives a person access to a folder, as both are now. If they have just this access by name
@@ -132,6 +120,40 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
     // The device may have stored who the person is on the way.
     slices.push("contacts");
     Ok((answer, slices))
+}
+
+/// Gives a group access to a folder, as the folder is now. The session holds the group's
+/// policy. If the group has just this access by name already, nothing is sent and the answer
+/// says so.
+pub(crate) fn share_with_group<H: EngineHostCallbacks>(
+    ports: &mut HostMutationPorts<'_, '_, '_, '_, H>,
+    spec: &ContainerMutationSpec,
+    now_iso: &str,
+) -> Result<Answer, SyncError> {
+    let ContainerMutationOp::ShareWithGroup {
+        container_id,
+        group_id,
+        access_level,
+        ..
+    } = &spec.op
+    else {
+        return Err(SyncError::protocol("expected a share with a group"));
+    };
+    ports.change_current_folder(container_id, now_iso, |ports, folder| {
+        if access_by_name(folder, "group", group_id) == Some(access_level) {
+            return Ok(already_so());
+        }
+        attempt_container_mutation(
+            ports.storage,
+            ports.client,
+            ports.rng,
+            ports.held,
+            Some(&mut *ports.exec),
+            spec,
+            folder,
+            now_iso,
+        )
+    })
 }
 
 /// Whom a share gives the folder to, and what the answer goes on from.

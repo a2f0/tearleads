@@ -62,17 +62,11 @@ function setupEnv() {
   } as unknown as Tearleads;
   const env = {
     apiBaseUrl: "https://api.example.test",
-    callerKeys: {},
     client: {} as EngineClient,
     credentials: { author: AUTHOR },
     journalScope: {},
     organizationId: "org-1",
-    readModel: { directoryUsers: [] },
     readModelCursor: "cursor-1",
-    rootSigningFingerprint: "sig-alice",
-    rootSigningPublicKeyBase64: null,
-    signer: {},
-    targetCache: new Map(),
     tearleads,
     userId: "user-alice",
   } as unknown as mutationEnv.OrgMutationEnv;

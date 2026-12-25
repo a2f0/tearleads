@@ -30,7 +30,7 @@ use crate::tests_live_sync_fixtures::{ContainerFixture, LiveActor};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_mutations_fixtures::build_share_ack;
 use crate::tests_remote_org_identities::live_actor;
-use crate::tests_remote_org_mutations::{TestKeys, gen_keys};
+use crate::tests_remote_org_mutations::{API, TestKeys, gen_keys};
 
 #[path = "tests_remote_org_group_checkpoints.rs"]
 mod checkpoints;
@@ -53,6 +53,9 @@ const BOB_ID: &str = "44444444-4444-4444-8444-444444444444";
 const CONTAINER_ID: &str = "55555555-5555-4555-8555-555555555555";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 
+#[path = "tests_remote_org_group_asking.rs"]
+mod asking;
+
 type GroupMember = (PrincipalProjectionEntry, MemberEncryptionTarget);
 
 pub(crate) struct GroupFixture {
@@ -67,11 +70,17 @@ pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     fixture_with(host, &[])
 }
 
+/// Bob's keys, with the devices that the server lists for him.
+fn bobs_keys() -> TestKeys {
+    let mut bob = gen_keys(0x91);
+    bob.device_hash = bob.first_device(BOB_ID, bob.epoch_secret[0]).1;
+    bob
+}
+
 /// `colleagues` are in Members beside Alice.
 fn fixture_with(host: &NativeCallbackHost, colleagues: &[GroupMember]) -> GroupFixture {
     let alice = gen_keys(0x81);
-    let mut bob = gen_keys(0x91);
-    bob.device_hash = bob.first_device(BOB_ID, bob.epoch_secret[0]).1;
+    let bob = bobs_keys();
     let mut rng = HostRng::new(host);
     alice.verify_as(host, USER_ID);
     bob.verify_as(host, BOB_ID);
@@ -223,7 +232,6 @@ struct Groups {
     host: NativeCallbackHost,
     state: WasmEngineState,
     fx: GroupFixture,
-    directory_hash: String,
     /// A container that only Alice holds a grant to, and the folder it is in, if any.
     container: ContainerFixture,
     home: Option<ContainerFixture>,
@@ -242,63 +250,19 @@ impl Groups {
         for policy in [&fx.admins, &fx.members.request_json, &fx.directory] {
             cache_policy(&host, policy);
         }
-        let directory_hash = compute_authored_policy_head(&fx.directory)
-            .unwrap()
-            .state_hash;
         let actor = live_actor(&fx.alice, ORG_ID);
         let container = container(&host, CONTAINER_ID, None, None, &actor);
         let folder = names::metadata_folder(&host, &actor, &[]);
-        Self {
+        let mut groups = Self {
             host,
             state,
             fx,
-            directory_hash,
             container,
             home: None,
             folder,
-        }
-    }
-
-    fn ask(&mut self, operation: &str, change: &Value) -> Value {
-        let params = self.request(operation, change);
-        call_ok(&self.host, &mut self.state, "remoteOrgWorkflow", &params)
-    }
-
-    fn request(&self, operation: &str, change: &Value) -> Value {
-        let alice = &self.fx.alice;
-        let encryption_key = hex_lower(&sha256_bytes(&alice.encap_key));
-        let mut params = json!({
-            "operation": operation,
-            "identityTrustDomain": "https://api.tearleads.test",
-            "organizationId": ORG_ID,
-            "userId": USER_ID,
-            "signingFingerprint": alice.signing_fp,
-            "groupId": GROUP_ID,
-            "organizationStateHash": self.directory_hash,
-            "author": {
-                "organizationId": ORG_ID,
-                "signerUserId": USER_ID,
-                "signerDeviceId": format!("signing-key:{}", alice.signing_fp),
-                "signerPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-                "signerSecretKeyBase64": encode_canonical_base64(&alice.sign_key),
-            },
-            "callerKeys": { "userSecretKeysByFingerprint": {
-                encryption_key: encode_canonical_base64(&alice.decap_key),
-            } },
-            "userTargets": [target_json(USER_ID, alice), target_json(BOB_ID, &self.fx.bob)],
-            "signerPublicKeys": [{
-                "userId": USER_ID,
-                "deviceId": format!("signing-key:{}", alice.signing_fp),
-                "keyFingerprint": alice.signing_fp,
-                "publicKeyBase64": encode_canonical_base64(&alice.verify_key),
-            }],
-        });
-        // The scope names its user apart from the user that changes.
-        params["scope"] = params.clone();
-        for (field, value) in change.as_object().unwrap() {
-            params[field] = value.clone();
-        }
-        params
+        };
+        groups.know_everybody();
+        groups
     }
 
     /// Asks for a change, and answers the engine when it reads the container.
@@ -314,7 +278,13 @@ impl Groups {
 
     /// Commits a change that the server accepts.
     fn commit(&mut self, operation: &str, change: &Value) -> Committed {
-        let (id, method, url, body) = first_http(&self.ask(operation, change));
+        let asked = self.ask(operation, change);
+        self.accept(&asked)
+    }
+
+    /// The server accepts the change that `asked` sends.
+    fn accept(&mut self, asked: &Value) -> Committed {
+        let (id, method, url, body) = first_http(asked);
         let mut answer = json!({ "organizationPolicy": receipt(&body["organizationPolicy"]) });
         for name in ["memberPolicy", "groupPolicy"] {
             if body[name].is_object() {
@@ -333,9 +303,6 @@ impl Groups {
         let done = deliver_json(&self.host, &mut self.state, id, 200, &answer);
         let data = done["lastWorkflowResult"]["data"].clone();
         assert_eq!(data["outcome"], "committed", "{done}");
-        self.directory_hash = compute_authored_policy_head(&body["organizationPolicy"])
-            .unwrap()
-            .state_hash;
         Committed {
             method,
             url,
@@ -478,13 +445,4 @@ fn a_grant_needs_the_server_to_acknowledge_its_container() {
     assert_eq!(result["ok"], false, "{result}");
     let error = result["error"].as_str().unwrap();
     assert!(error.contains("manifest head mismatch"), "{error}");
-}
-
-#[test]
-fn a_group_change_needs_the_directory_it_was_asked_for() {
-    let mut groups = Groups::new();
-    groups.directory_hash = "a".repeat(64);
-    let refused = groups.ask("createGroup", &create(&[&groups.folder]));
-    assert_eq!(refused["lastWorkflowResult"]["ok"], false, "{refused}");
-    assert_eq!(refused["effects"], json!([]), "{refused}");
 }

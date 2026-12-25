@@ -74,6 +74,11 @@ pub(super) fn made_on_the_phone(
 /// Carol is in the organization, and this device has not met her. Also returns the keys that
 /// she signs and reads with.
 pub(super) fn with_carol() -> (SharedFolder, TestKeys) {
+    with_carol_and(&[])
+}
+
+/// The same with `others` in the organization, too.
+pub(super) fn with_carol_and(others: &[GroupMember]) -> (SharedFolder, TestKeys) {
     // She signs with one key, and what is sealed for her opens with that of her device.
     let (mut root, device) = (gen_keys(0xC1), gen_keys(0xC9));
     let (devices, device_hash) = root.first_device(CAROL_ID, device.epoch_secret[0]);
@@ -88,7 +93,9 @@ pub(super) fn with_carol() -> (SharedFolder, TestKeys) {
     };
     let (entry, _) = root.group_member(CAROL_ID, "member");
     let (_, target) = keys.group_member(CAROL_ID, "member");
-    let groups = made_on_the_phone(&[(entry, target)], &[(CAROL_ID, &root)]);
+    let mut listed = vec![(entry, target)];
+    listed.extend_from_slice(others);
+    let groups = made_on_the_phone(&listed, &[(CAROL_ID, &root)]);
     let mut shared = SharedFolder::of(groups);
     shared.known_of_deleter = BTreeMap::from([
         (format!("/auth/user-identity/{CAROL_ID}"), identity),
@@ -190,28 +197,6 @@ fn a_folder_that_is_back_can_be_taken_away_without_a_grant_in_the_policy() {
     let change = &policy["containerMutations"][0]["event"];
     assert_eq!(change["objectId"], CONTAINER_ID);
     assert_eq!(change["eventType"], "container.revoke");
-}
-
-#[test]
-fn a_folder_that_the_group_never_had_cannot_be_taken_away() {
-    let mut shared = SharedFolder::new();
-    let mut step = shared
-        .groups
-        .ask("revokeGrant", &json!({ "containerId": OTHER_ID }));
-    while step["activeHttpRequestIds"] != json!([]) {
-        let (id, _, url, body) = first_http(&step);
-        assert!(url.ends_with("/writer-projections/query"), "{url}");
-        let answer = shared.read(&body["containerIds"]);
-        let Groups { host, state, .. } = &mut shared.groups;
-        step = deliver_json(host, state, id, 200, &answer);
-    }
-    let result = &step["lastWorkflowResult"];
-    assert_eq!(result["ok"], false, "{result}");
-    let error = result["error"].as_str().unwrap();
-    assert!(
-        error.contains("cannot revoke missing group grant"),
-        "{error}"
-    );
 }
 
 /// Bob joins Members in the change that gives the group its new key. Only the policy of the

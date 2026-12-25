@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::repos::container_roles::{list_folders_with_role, save_container_role_claim};
 use tearleads_client::repos::documents::get_document;
 
 use super::confirm_signed_container;
@@ -109,6 +110,20 @@ fn a_listing_takes_a_system_folder_to_no_other_organization() {
     confirm_signed_container(&mut db, &signed, NOW).unwrap();
     assert_eq!(folder(&mut db).system_slot, None);
     assert_eq!(claim(&mut db), None);
+}
+
+#[test]
+fn folders_with_a_stored_role_come_first() {
+    let mut db = open_db();
+    for (id, organization_id) in [("a", "org-1"), ("b", "org-2")] {
+        seed_container(&mut db, id, organization_id, None, true);
+        save_container_role_claim(&mut db, id, Some(TRASH)).unwrap();
+    }
+    let _ = list(&mut db, Some(TRASH), "meta-signed");
+    let signed = signed_state("root", Some(TRASH));
+    confirm_signed_container(&mut db, &signed, NOW).unwrap();
+    let ids = list_folders_with_role(&mut db, "org-1", TRASH);
+    assert_eq!(ids.unwrap(), ["folder", "a"]);
 }
 
 #[path = "container_role_listed_place_tests.rs"]

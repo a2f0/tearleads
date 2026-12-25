@@ -147,8 +147,8 @@ remove them when the stated checks pass without the pin.
   is validated through native startup, purchase, and restore on both platforms.
   Compile and bridge-unit tests alone do not establish live store behavior.
 - Android uses AGP 9's built-in Kotlin support, compile and target SDK 37,
-  AndroidX Core 1.19.1, and the Capacitor template's Cordova 14.0.1. Biometric
-  8.9.1 supports the hidden `FingerprintManager` API through reflection.
+  and AndroidX Core 1.19.1. Biometric 8.9.1 supports the hidden
+  `FingerprintManager` API through reflection.
   Debug builds declare and request Android 17's
   [local network permission](https://developer.android.com/privacy-and-security/local-network-permission)
   and allow cleartext only to the emulator host `10.0.2.2`, so they can reach
@@ -167,19 +167,19 @@ remove them when the stated checks pass without the pin.
   must stay constructive. 4.36.0 adds it to 18 sync theorems and to none of
   Gate F4. Rework the affected proofs rather than widen the pinned output, or
   use a release whose library lemmas no longer need the axiom.
-- Cloudflare stays on 5.24.x in the `storage` stacks and on 5.27.x in
-  `postgres`, and PlanetScale on 1.9.x. Newer versions make `soft-reset prod`
-  refuse until the owner applies both production stacks, so move them together
-  with those applies.
 - LocalStack 4.14.0 supports the local workflow without account credentials.
   Preserve that workflow when considering a newer release.
 - CI uses PostgreSQL 18.7; staging and production each use an independent
   PlanetScale PostgreSQL stack. Validate each affected deployment's supported
   database version when changing this matrix.
-- The Capacitor Swift-manifest patch retains its rationale and removal checks
-  in [dependency patches](../patches/README.md). Keep the Knip production-entry
-  regression when updating Knip; the upstream implementation now passes it.
-  Security overrides are maintained with the
+- Capacitor 9 builds iOS only with Xcode 27, so CI compiles the app on GitHub's
+  `xcode-27` runner. Xcode compiles Capacitor and its plugins from
+  `node_modules`; run `cap sync` after every dependency install.
+- Capacitor writes the iOS 18 floor as `.iOS(.v18)`, which needs Swift tools
+  version 6.0. [`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)
+  sets it; keep that setting until Capacitor's default is 6.0 or later.
+- Keep the Knip production-entry regression when updating Knip; the upstream
+  implementation now passes it. Security overrides are maintained with the
   [current advisory exceptions](developer/audits/dependency-audit.md).
 
 ## Behavior to preserve
@@ -217,9 +217,9 @@ Terraform and Wrangler upgrades and record the reason in the PR. Bundle builds
 and mocked Terraform tests validate code only.
 
 Terraform provider updates require reviewed plans and lockfiles for Linux amd64
-and macOS arm64. A provider that reads back new fields makes the [soft
-reset](developer/operations/soft-reset-drift.md) refuse until the owner applies
-the stack, even when the plan shows no changes.
+and macOS arm64. A provider that reads back new fields makes the soft reset
+refuse, even when the plan shows no changes, until the owner [records
+them](developer/operations/soft-reset-drift.md#after-a-provider-update).
 
 SQLite archive updates require a verified checksum and a rebuilt wasm
 artifact. Preserve encrypted databases across SQLite runtime

@@ -10,8 +10,8 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::{
-    ContainerRecord, VerifiedSessionRoot, get_verified_organization_root, get_verified_root_signer,
-    list_all_containers, upsert_verified_session_root,
+    ContainerRecord, VerifiedSessionRoot, get_verified_root_signer, list_all_containers,
+    list_verified_organization_roots, upsert_verified_session_root,
 };
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
@@ -27,8 +27,8 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_trust::fetch_and_verify_available_container_projection;
 use super::http::SyncHttpClient;
 use super::local_root_reconcile::{
-    organization_root, root_creator_in_history, verify_root_projection,
-    verify_root_reconciliation_target,
+    is_personal_root, organization_root, require_personal_root, root_creator_in_history,
+    verify_root_projection, verify_root_reconciliation_target,
 };
 use super::projections_wire::{
     HeldProjectionCitations, complete_served_access_manifest_bundle,
@@ -42,8 +42,9 @@ const MAX_ROOT_HISTORY: i64 = 2_048;
 /// Whose signature the creation of an organization's root has to carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootAuthority<'a> {
-    /// The user's own organization. The user signed the root, and this install
-    /// pinned that user's identity from keys of its own, not from the server.
+    /// The user's personal organization, as its id shows. The user signed the root,
+    /// and this install pinned that user's identity from keys of its own, not from
+    /// the server.
     Owner(&'a str),
     /// An organization that somebody else may have founded. The root verified
     /// first is kept. A rule about who may sign it belongs here.
@@ -149,12 +150,15 @@ fn find_known_root<S: StoragePort + ?Sized>(
         }
         RootAuthority::FirstVerified => None,
     };
-    if let Some(root) = get_verified_organization_root(storage, organization_id, owner)? {
+    let may_be_it = |root_id: &str| owner.is_none() || is_personal_root(organization_id, root_id);
+    let recorded = list_verified_organization_roots(storage, organization_id, owner)?;
+    if let Some(root) = recorded.into_iter().find(|root_id| may_be_it(root_id)) {
         return Ok(Some(KnownRoot::Recorded(root)));
     }
     for container in list_all_containers(storage)? {
         if container.organization_id == organization_id
             && is_root_row(&container)
+            && may_be_it(&container.id)
             && let Some(creator) = root_creator_on_record(storage, organization_id, &container.id)?
             && owner.is_none_or(|user_id| user_id == creator)
         {
@@ -165,10 +169,12 @@ fn find_known_root<S: StoragePort + ?Sized>(
     Ok(None)
 }
 
-/// The root of the organization that this install's own user founded, for a page
+/// The root of the personal organization of this install's own user, for a page
 /// without a session. A returning user finds their documents again before the
-/// next sign-in. `None` when the user founded several: nothing on record says
-/// which one is personal, and the others may be shared.
+/// next sign-in. Other organizations that the user founded may be shared, so their
+/// roots do not count, even if the server hides the personal one. `None` when
+/// several personal roots are on record: those of two users, or a replaced one that
+/// is not cleared yet.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the local records cannot be read.
@@ -178,7 +184,8 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
 ) -> Result<Option<String>, SyncError> {
     let mut own_root = None;
     for container in list_all_containers(storage)? {
-        if container.organization_id.is_empty() || !is_root_row(&container) {
+        if !is_root_row(&container) || !is_personal_root(&container.organization_id, &container.id)
+        {
             continue;
         }
         let creator =
@@ -364,6 +371,7 @@ where
     };
     let verified = match authority {
         RootAuthority::Owner(user_id) => {
+            require_personal_root(organization_id, root_id)?;
             verify_root_reconciliation_target(&projection, root_id, organization_id, user_id)?
         }
         RootAuthority::FirstVerified => {

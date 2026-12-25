@@ -30,7 +30,7 @@ use crate::sync_effects::StepHttpPort;
 #[path = "commands_remote_containers_share.rs"]
 pub(crate) mod share;
 
-use share::{execute_share, share_with_person};
+use share::{execute_share, share_with_group, share_with_person};
 
 pub(crate) const MUTATION_SLICES: &[&str] = &[
     "explorer",
@@ -166,7 +166,11 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let Some(exec) = executor else {
-        let ContainerMutationOp::ShareWithGroup { folder, .. } = &spec.op else {
+        let ContainerMutationOp::ShareWithGroup {
+            folder: Some(folder),
+            ..
+        } = &spec.op
+        else {
             let why = "a folder can be read only with installed sync credentials";
             return Err(SyncError::protocol(why));
         };
@@ -185,20 +189,24 @@ pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
             share_with_person(&mut ports, spec, refused, now_iso)
         }
         ContainerMutationOp::Revoke { .. } => revoke_person(&mut ports, spec, now_iso),
-        ContainerMutationOp::ShareWithGroup { folder, .. } => {
-            ports.retry_with_current(now_iso, |ports| {
-                attempt_container_mutation(
-                    ports.storage,
-                    ports.client,
-                    ports.rng,
-                    ports.held,
-                    Some(&mut *ports.exec),
-                    spec,
-                    folder,
-                    now_iso,
-                )
-            })
+        ContainerMutationOp::ShareWithGroup { folder: None, .. } => {
+            share_with_group(&mut ports, spec, now_iso)
         }
+        ContainerMutationOp::ShareWithGroup {
+            folder: Some(folder),
+            ..
+        } => ports.retry_with_current(now_iso, |ports| {
+            attempt_container_mutation(
+                ports.storage,
+                ports.client,
+                ports.rng,
+                ports.held,
+                Some(&mut *ports.exec),
+                spec,
+                folder,
+                now_iso,
+            )
+        }),
     }
 }
 

@@ -4,12 +4,15 @@
 
 pub mod granted_folders;
 pub mod group_change_reads;
+pub mod group_choice;
 /// Authoring of one group change as the complete set of policies it commits.
 pub mod group_commit;
 mod group_commit_containers;
 mod group_commit_directory;
 mod group_commit_enrolment;
 pub mod group_metadata;
+/// Whether a new group's name is taken.
+pub mod group_name_in_use;
 /// When a group name that was not read is asked for again.
 pub mod group_name_schedule;
 /// The names of custom groups, read out of their signed policies.

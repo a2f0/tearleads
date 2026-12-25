@@ -876,6 +876,9 @@
               "error"
             ],
             "additionalProperties": {}
+          },
+          {
+            "$ref": "#/components/schemas/MemberKeysStaleErrorResponse"
           }
         ],
         "description": "A group policy commit refused because the container mutations it carries are stale."
@@ -6525,6 +6528,34 @@
         "additionalProperties": {},
         "description": "The signed-in user's live sessions."
       },
+      "MemberKeysStaleErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "user_key_epoch_stale"
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1
+          },
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "All members of that policy whose keys are newer. If the request has several policies, a repeat can be refused for another one."
+          }
+        },
+        "required": [
+          "code",
+          "error",
+          "userIds"
+        ],
+        "additionalProperties": {},
+        "description": "A 409 because a new policy state wraps its key for a key that a member no longer uses. Nothing was committed."
+      },
       "MultipartBlobPartDescriptor": {
         "type": "object",
         "properties": {
@@ -7411,6 +7442,17 @@
         ],
         "additionalProperties": {},
         "description": "One organization roster entry with the fingerprints of the user's registered keys. Display names live in the encrypted profile document."
+      },
+      "OrganizationGroupConflictResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/ErrorResponse"
+          },
+          {
+            "$ref": "#/components/schemas/MemberKeysStaleErrorResponse"
+          }
+        ],
+        "description": "A group was not created or deleted, because something has changed since the request was signed."
       },
       "OrganizationGroupCurrentStateResponse": {
         "type": "object",
@@ -25423,7 +25465,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/OrganizationGroupConflictResponse"
                 }
               }
             },
@@ -25583,7 +25625,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/OrganizationGroupConflictResponse"
                 }
               }
             },
