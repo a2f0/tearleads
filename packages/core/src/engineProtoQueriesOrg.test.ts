@@ -10,6 +10,7 @@ import { createAsyncEngineHost, createEngineProtoClients } from "./engineWasm";
 import { openMemoryEngineWasmHost } from "./engineWasm.testUtils";
 import { encodeBase64 } from "./engineWasmCodec";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+import { createIdentityClient } from "./identityClient";
 import { openNativeMemoryEngine } from "./native";
 import { createNativeCoreTransport } from "./nativeCore";
 import { createPqcClient } from "./pqcClient";
@@ -200,6 +201,16 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
     signingPublicKeyBase64: encodeBase64(dsa.publicKey),
     userId: "user-grace",
   });
+  expect(bound.bundleFingerprint).toBe(
+    createIdentityClient(
+      createNativeCoreTransport(),
+    ).userIdentityBundleFingerprint({
+      encapsulationPublicKey: kem.publicKey,
+      identityTrustDomain: "api.example",
+      signingPublicKey: dsa.publicKey,
+      userId: "user-grace",
+    }).fingerprint,
+  );
   expect(
     engine.getBoundUserId("api.example", bound.signingKeyFingerprint),
   ).toBe("user-grace");
