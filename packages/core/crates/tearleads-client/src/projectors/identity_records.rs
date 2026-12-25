@@ -14,7 +14,7 @@ use crate::persistence::projections::{
 use super::helpers::{
     add_date_only_format_issue, add_format_issue, build_birthday_calendar_item,
     cap_search_projection, concat2, concat3, field_str, is_valid_year_month, join_search_parts,
-    passthrough_avatar_photo_slot, read_named_fields,
+    read_named_fields,
 };
 use super::search_order::canonical_field_order;
 use super::{ProjectedDocumentState, ProjectorRow, RawFieldValue};
@@ -41,7 +41,7 @@ pub(super) fn project_contact(
     raw: &[(String, RawFieldValue)],
 ) -> ProjectedDocumentState {
     let mut issues = Vec::new();
-    let mut fields = read_named_fields(
+    let fields = read_named_fields(
         raw,
         &[
             "birthday",
@@ -55,7 +55,6 @@ pub(super) fn project_contact(
         &mut issues,
     );
     add_date_only_format_issue(&mut issues, "birthday", field_str(&fields, "birthday"));
-    passthrough_avatar_photo_slot(raw, &mut fields, &mut issues);
 
     let nickname = field_str(&fields, "nickname").trim();
     let title = if nickname.is_empty() {

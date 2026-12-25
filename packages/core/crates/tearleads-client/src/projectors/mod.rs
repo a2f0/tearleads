@@ -17,6 +17,7 @@ mod validators;
 
 pub use tearleads_core::canonical::StringMap;
 
+use self::avatar::passthrough_avatar_photo_slot;
 pub use self::avatar::{AvatarAttachment, avatar_gallery_slot, resolve_avatar_slot_id};
 use crate::persistence::calendar::NormalizedCalendarProjection;
 use crate::persistence::projections::{
@@ -239,7 +240,7 @@ pub fn project_document_state_entries(
     raw_fields: &[(String, RawFieldValue)],
     rows: &[ProjectorRow],
 ) -> ProjectedDocumentState {
-    match kind {
+    let mut state = match kind {
         DEFAULT_DOCUMENT_KIND => project_note(text),
         "contact" => project_contact(text, raw_fields),
         "drivers_license" => project_drivers_license(text, raw_fields),
@@ -281,7 +282,15 @@ pub fn project_document_state_entries(
                 field_validation_issues: issues,
             }
         }
+    };
+    if avatar_gallery_slot(kind).is_some() {
+        passthrough_avatar_photo_slot(
+            raw_fields,
+            &mut state.structured_fields,
+            &mut state.field_validation_issues,
+        );
     }
+    state
 }
 
 /// Projects raw document inputs through the matching projector for `kind`

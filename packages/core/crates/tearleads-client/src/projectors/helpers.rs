@@ -408,16 +408,3 @@ pub(super) fn validate_date_range_fields(
     add_date_only_format_issue(issues, end_field, end);
     add_date_order_issue(issues, start, end, end_field, order_message);
 }
-
-/// Copies `avatarPhotoSlotId` into projected `fields` when present on photo-slot kinds.
-#[inline(never)]
-pub fn passthrough_avatar_photo_slot(
-    raw_fields: &[(String, RawFieldValue)],
-    projected: &mut StringMap<String>,
-    issues: &mut Vec<DocumentFieldValidationIssue>,
-) {
-    if raw_fields.iter().any(|(k, _)| k == "avatarPhotoSlotId") {
-        let val = read_string_field(raw_fields, "avatarPhotoSlotId", issues);
-        projected.insert("avatarPhotoSlotId".to_owned(), val);
-    }
-}
