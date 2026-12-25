@@ -7,6 +7,7 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { runWithPolicy } from "../engineRemoteWorkflow";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
 import { resolveEngineOrgSigner } from "./engineOrgSigner";
 
@@ -252,6 +253,35 @@ test("with a commit pending in each journal, the device's comes first and hides 
     ).toBe(true);
   }
   expect(await actions.readPendingPolicyMutation("org-1")).toBeNull();
+});
+
+test("a change that is still under way is not shown as a saved one", async () => {
+  let status: object = {
+    reason: "format",
+    recordId: "rec-1",
+    status: "unreadable",
+  };
+  const client = engineWith((command) =>
+    command.method === "getPolicyJournalStatus"
+      ? { kind: "policyJournalStatus", status }
+      : { enrollment: enrollmentOf("enrolled"), kind: "deviceEnrollment" },
+  );
+  const answered = Promise.withResolvers<void>();
+  const share = runWithPolicy(
+    client,
+    {
+      input: { operation: "setGrant" },
+      method: "remoteOrgWorkflow",
+    } as unknown as EngineClientCommand,
+    () => answered.promise,
+  );
+  const actions = createEnginePolicyJournalActions(client, tearleads, API);
+  const shown = actions.readPendingPolicyMutation("org-1");
+  await Bun.sleep(5);
+  status = { status: "empty" };
+  answered.resolve();
+  await share;
+  expect(await shown).toBeNull();
 });
 
 describe("a commit that the root key left unfinished", () => {
