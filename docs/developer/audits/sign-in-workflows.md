@@ -16,7 +16,7 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 
 - No file in the two folders signs, wraps or opens anything. An engine RPC
   already does that for every step. What the page still does is derive one pair
-  of keys, hash two identity bundles, and decide which call to make next.
+  of keys, and decide which call to make next.
 - The page holds the root keys of a root-key identity (package version 1) and
   sends them to the engine with each call that needs them. A device-backed
   identity (version 2) has only root public keys there. Device keys stay in the
