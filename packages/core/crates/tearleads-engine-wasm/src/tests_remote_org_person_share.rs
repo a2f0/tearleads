@@ -42,7 +42,9 @@ impl Groups {
         let mut read = Vec::new();
         while next["activeHttpRequestIds"] != json!([]) {
             let (id, _, url, _) = first_http(&next);
-            let Some(path) = url.strip_suffix("/policy") else {
+            // A read may name the state that it wants.
+            let path = url.split_once('?').map_or(url.as_str(), |(path, _)| path);
+            let Some(path) = path.strip_suffix("/policy") else {
                 break;
             };
             let principal_id = path.rsplit('/').next().unwrap();

@@ -49,11 +49,6 @@ impl Device {
         let unlinked = json!({ "localId": NOTE, "removeContainerIds": [folder] });
         let _ = self.call("relinkDocument", &unlinked);
     }
-
-    fn set_note_intent(&self, set: &str) {
-        let sql = format!(r#"UPDATE "local_intents" SET {set} WHERE subject_id = ?1"#);
-        exec_sql(&self.host, &sql, vec![SqlValue::Text(DOC_ID.to_owned())]);
-    }
 }
 
 #[test]
@@ -177,10 +172,13 @@ fn a_folder_does_not_wait_for_a_note_that_only_the_user_can_move_on() {
     device.take_note(NOTE, CTR_ID, INNER);
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.next_change().unwrap().1, DOC_ID);
-    device.set_note_intent("sync_status = 'denied', failure_code = 'move_access_denied'");
+    device.set_intent_of(
+        DOC_ID,
+        "sync_status = 'denied', failure_code = 'move_access_denied'",
+    );
     assert_eq!(device.next_change().unwrap().1, CTR_ID);
 
-    device.set_note_intent("sync_status = 'pending', failure_code = NULL");
+    device.set_intent_of(DOC_ID, "sync_status = 'pending', failure_code = NULL");
     assert_eq!(device.next_change().unwrap().1, DOC_ID);
     let held = r#"UPDATE "document_typed_places" SET held_path = 'elsewhere' WHERE local_id = ?1"#;
     exec_sql(&device.host, held, vec![SqlValue::Text(NOTE.to_owned())]);
@@ -199,6 +197,16 @@ fn nor_for_one_whose_new_folder_waits_for_the_user() {
         device.take_note(NOTE, from, to);
         assert_eq!(device.next_change().unwrap().1, CTR_ID, "{to}");
     }
+}
+
+#[test]
+fn nor_for_one_whose_new_folder_waits_for_a_payment() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note(NOTE, CTR_ID, INNER);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_eq!(device.next_change().unwrap().1, DOC_ID);
+    device.leave_bill_unpaid_for(INNER);
+    assert_eq!(device.next_change().unwrap().1, CTR_ID);
 }
 
 /// The new folder can only be deleted after the note was taken out of it.

@@ -2,7 +2,7 @@
 
 # Returns why a generated capacitor.config.json is not a shippable release
 # config, or nil when it matches the expected app identity and is fully bundled.
-# `cap run --live-reload` leaves server.url pointing the WebView at a LAN dev
+# `cap run --url` leaves server.url pointing the WebView at a LAN dev
 # server; the tier-specific sync command restores the expected app ID and a
 # bundled WebView configuration.
 #

@@ -131,6 +131,33 @@ fn a_folder_that_only_the_policy_lists_is_shared_alone() {
     assert_eq!(data["groupHead"], Value::Null);
 }
 
+/// The policy lists the folder when this device reads it. Another admin gives the group less
+/// access before the share arrives.
+#[test]
+fn a_folder_that_is_shared_alone_starts_over_when_the_policy_has_changed() {
+    let mut shared = signed_in();
+    let listed = shared.share_plainly(GROUP_ID, NAME);
+    let _ = shared.refuse(&listed, 403, Some("forbidden"));
+    for policy in ["groupPolicy", "organizationPolicy"] {
+        cache_policy(&shared.groups.host, &listed.body[policy]);
+    }
+    let mut less = share_with(GROUP_ID, OTHER_ID, NAME);
+    less["accessLevel"] = json!("read");
+    let asked = shared.groups.ask("setGrant", &less);
+    let theirs = shared.next_change(asked);
+    let _ = shared.refuse(&theirs, 403, Some("forbidden"));
+
+    let alone = shared.share_plainly(GROUP_ID, NAME);
+    assert!(alone.url.ends_with("/share"), "{}", alone.url);
+    shared.server_accepts(&theirs);
+    let next = shared.refuse(&alone, 409, None);
+    let again = shared.next_change(next);
+    assert!(again.url.ends_with("/policy-commit"), "{}", again.url);
+    assert_eq!(listed_folders(&again), [CONTAINER_ID, OTHER_ID]);
+    let version = |of: &Change| of.body["groupPolicy"]["state"]["version"].as_u64();
+    assert_eq!(version(&again), version(&theirs).map(|it| it + 1));
+}
+
 #[test]
 fn a_group_of_another_name_gets_nothing_and_the_user_is_told() {
     for (group_id, chosen) in [
@@ -168,10 +195,7 @@ fn what_is_recorded_about_another_name_says_which_folder_was_to_be_shared() {
     );
     assert_eq!(incident.object_id.as_deref(), Some(OTHER_ID));
     assert_eq!(incident.organization_id.as_deref(), Some(ORG_ID));
-    assert_eq!(
-        incident.trust_domain.as_deref(),
-        Some("https://api.tearleads.test")
-    );
+    assert_eq!(incident.trust_domain.as_deref(), Some(API));
 }
 
 #[test]
