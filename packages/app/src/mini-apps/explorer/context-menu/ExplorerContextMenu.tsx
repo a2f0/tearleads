@@ -38,9 +38,7 @@ export interface ExplorerMenuDocument {
 }
 
 export type ExplorerContainerContextMenuVariant =
-  | "contacts"
-  | "default"
-  | "system";
+  "contacts" | "default" | "system";
 
 function getExplorerContextMenuNodeCapabilities(params: {
   contextMenuNode: ContainerNode | undefined;

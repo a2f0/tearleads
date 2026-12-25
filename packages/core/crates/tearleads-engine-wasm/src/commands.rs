@@ -353,7 +353,7 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
         "restoreBackup" | "finishBackupRestore" => {
             let had_open = !state.editing_sessions.is_empty();
-            state.note_restore();
+            state.note_restore(host);
             had_open
         }
         "clearRemoteSyncState" | "seedLocalContinuity" | "seedLocalSyncRefusals" => {

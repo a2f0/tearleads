@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { UserDeviceKeys } from "../../identity/userDeviceKeys";
 import {
   assertUserDeviceChainExtendsCheckpoint,
@@ -86,7 +86,7 @@ async function run(steps: readonly Step[]): Promise<History> {
 
 test("any honest history replays to the chain its authors hold", async () => {
   await fc.assert(
-    fc.asyncProperty(fc.array(stepArb, { maxLength: 6 }), async (steps) => {
+    fc.property(fc.array(stepArb, { maxLength: 6 }), async (steps) => {
       const { chain, snapshots } = await run(steps);
       const replayed = await verifyUserDeviceChain({
         identity: chain.identity,
@@ -115,7 +115,7 @@ test("any honest history replays to the chain its authors hold", async () => {
 
 test("exactly the active devices hold the head key epoch and its history", async () => {
   await fc.assert(
-    fc.asyncProperty(fc.array(stepArb, { maxLength: 6 }), async (steps) => {
+    fc.property(fc.array(stepArb, { maxLength: 6 }), async (steps) => {
       const { chain, devices } = await run(steps);
       const { head, keyEpochs } = chain.verified;
       const bundle = chain.bundles.at(-1);
@@ -160,7 +160,7 @@ test("exactly the active devices hold the head key epoch and its history", async
 
 test("a device signs for exactly the states that hold it active", async () => {
   await fc.assert(
-    fc.asyncProperty(fc.array(stepArb, { maxLength: 6 }), async (steps) => {
+    fc.property(fc.array(stepArb, { maxLength: 6 }), async (steps) => {
       const { chain, snapshots } = await run(steps);
       const progress = chain.verified;
       for (const device of progress.devices) {

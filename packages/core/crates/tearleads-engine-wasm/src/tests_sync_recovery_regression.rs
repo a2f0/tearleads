@@ -1,6 +1,7 @@
 //! Regression tests for hydrated empty container metadata skipping, durable
 //! outbound write recovery across online/WS-ack transitions, and lane-typed
-//! cancellation when credentials are replaced mid-pass.
+//! cancellation when credentials are replaced mid-pass. Also covers the end of an
+//! old socket that is reported after its replacement was asked for.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -17,6 +18,8 @@ use crate::session_state::WasmEngineState;
 use crate::sync_effects::{CancelledLiveSync, DocumentSyncOpState, PendingHttpOp};
 use crate::sync_state::DriverEvent;
 use crate::test_host::NativeCallbackHost;
+use crate::tests_live_sync::setup_authed_engine;
+use crate::tests_live_sync_fixtures::{deliver_http_json, find_http_effect};
 use crate::tests_query_ops::{call_ok, exec_sql};
 use crate::tests_wave8b_runtime::{
     acknowledge_ws, init_authed_sync, seed_container, seed_doc_row, send_known_containers_ack,
@@ -296,4 +299,53 @@ fn cancel_inflight_live_sync_distinguishes_metadata_and_document_lanes() {
     ));
     // Re-cancelling ignores the already-cancelled flight.
     assert!(rt.driver.cancel_inflight_live_sync().is_none());
+}
+
+fn set_online(host: &NativeCallbackHost, state: &mut WasmEngineState, online: bool) -> Value {
+    call_ok(host, state, "syncSetOnline", &json!({ "online": online }))
+}
+
+/// The page reports the end of a socket when the browser does, which can be after
+/// the network is back and the next connection has asked for its ticket.
+#[test]
+fn a_late_close_of_the_old_socket_does_not_cost_the_new_connection() {
+    let (host, mut state, _actor) = setup_authed_engine(false);
+    let _ = set_online(&host, &mut state, false);
+    let online = set_online(&host, &mut state, true);
+    let (ticket_id, _, url, _) = find_http_effect(&online).expect("realtime ticket");
+    assert!(url.ends_with("/auth/ws-ticket"), "{url}");
+
+    let _ = call_ok(&host, &mut state, "syncOnWsClose", &json!({ "code": 1000 }));
+    let answered = deliver_http_json(
+        &host,
+        &mut state,
+        ticket_id,
+        200,
+        &json!({ "ticket": "ws-2" }),
+    );
+    assert_eq!(answered["realtimeState"], "connecting", "{answered}");
+    let effects = answered["effects"].as_array().unwrap();
+    assert!(
+        effects
+            .iter()
+            .any(|effect| effect["type"] == "connectWebSocket"),
+        "{answered}"
+    );
+
+    // The new socket's own close still counts.
+    let closed = call_ok(&host, &mut state, "syncOnWsClose", &json!({ "code": 1006 }));
+    assert_eq!(closed["realtimeState"], "disconnected", "{closed}");
+}
+
+/// Work that waits for the new connection must not start on the old one's close.
+#[test]
+fn a_late_close_of_the_old_socket_leaves_discovery_waiting_for_the_new_one() {
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    let _ = set_online(&host, &mut state, false);
+    let _ = set_online(&host, &mut state, true);
+    state.sync.as_mut().unwrap().pending_ack_discovery_recovery = true;
+
+    let _ = call_ok(&host, &mut state, "syncOnWsClose", &json!({ "code": 1000 }));
+    let sync = state.sync.as_ref().unwrap();
+    assert!(sync.pending_ack_discovery_recovery);
 }

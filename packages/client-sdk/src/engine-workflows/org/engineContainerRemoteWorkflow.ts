@@ -23,10 +23,7 @@ type ContainerDeletePurgeWorkflowResult = Extract<
 >;
 
 export type ContainerDeletePurgeOperation =
-  | "deleteContainer"
-  | "emptyTrash"
-  | "purgeContainer"
-  | "purgeDocument";
+  "deleteContainer" | "emptyTrash" | "purgeContainer" | "purgeDocument";
 
 export function runEngineRemoteContainerMutation(
   client: EngineClient,
@@ -47,14 +44,9 @@ export async function runEngineSyncQueryContainerProjections(
   client: EngineClient,
   containerIds: ReadonlyArray<string>,
   includeMetadataDocument = false,
-  options?: EngineRemoteWorkflowOptions & {
-    readonly bypassCache?: boolean | undefined;
-  },
+  options?: EngineRemoteWorkflowOptions,
 ): Promise<ReadonlyArray<EngineWasmContainerProjectionItem>> {
   const command = {
-    ...(options?.bypassCache !== undefined
-      ? { bypassCache: options.bypassCache }
-      : {}),
     containerIds,
     includeMetadataDocument,
     method: "syncQueryContainerProjections",

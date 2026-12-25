@@ -24,8 +24,7 @@ export interface ThemeDefinition<Id extends string = string> {
  * scheme, which the provider follows as the OS preference changes.
  */
 export type DefaultTheme<Id extends string = string> =
-  | Id
-  | Readonly<Record<ThemeScheme, Id>>;
+  Id | Readonly<Record<ThemeScheme, Id>>;
 
 export function findTheme<Id extends string>(
   themes: readonly ThemeDefinition<Id>[],

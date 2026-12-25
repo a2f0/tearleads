@@ -50,6 +50,6 @@ the codecs the module accepts and the one the app selects.
 bun run --cwd packages/sqlite-worker test
 ```
 
-The tests run against an OPFS shim. [`tests/fixtures`](tests/fixtures/) holds an
-[encrypted database from an earlier runtime](tests/fixtures/README.md) that
-every upgrade must still open; keep its bytes.
+The tests run against an OPFS shim. [`tests/fixtures`](tests/fixtures/) holds
+[encrypted databases from earlier runtimes](tests/fixtures/README.md) that every
+upgrade must still open; keep their bytes.

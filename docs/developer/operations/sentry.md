@@ -361,7 +361,7 @@ Mobile and desktop uploads wait up to five minutes for Sentry to process the
 bundle and run once more after a failure; a second failure stops the release,
 which must then be rebuilt.
 The pinned CLI
-[associates matching JavaScript and hidden map filenames](https://github.com/getsentry/sentry-cli/blob/3.8.2/src/utils/sourcemaps.rs#L105)
+[associates matching JavaScript and hidden map filenames](https://github.com/getsentry/sentry-cli/blob/3.8.4/src/utils/sourcemaps.rs#L105)
 and adds references to uploaded artifacts; matching release, dist, and canonical
 URLs provide symbolication without transmitting debug metadata.
 

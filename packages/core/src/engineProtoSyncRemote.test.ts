@@ -160,7 +160,7 @@ function runSyncAndRemoteWorkflows(
   drainPendingHttp(engine);
 
   expect(
-    engine.syncQueryContainerProjections(["root-sr"], false, true)
+    engine.syncQueryContainerProjections(["root-sr"], false)
       .pendingHttpRequestId,
   ).not.toBeNull();
   drainPendingHttp(engine);

@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { createDeferredSignatureChecks } from "./deferredSignatureChecks";
 import {
   ITEM_MUTATION_NAMES,
@@ -75,8 +75,8 @@ const itemArb = fc
     mutation ? ITEM_MUTATIONS[mutation](pooled(index)) : pooled(index),
   );
 
-test("a batched prefix decides and remembers what one-at-a-time checks do, through evictions and refusals", () => {
-  fc.assert(
+test("a batched prefix decides and remembers what one-at-a-time checks do, through evictions and refusals", async () => {
+  await fc.assert(
     fc.property(
       fc.integer({ min: 1, max: 5 }),
       fc.array(fc.array(itemArb, { maxLength: 7 }), {

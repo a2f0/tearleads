@@ -91,10 +91,7 @@ export interface EngineWasmContainerInput {
 }
 
 export type EngineWasmContainerSyncState =
-  | "local-only"
-  | "pending"
-  | "synced"
-  | "blocked";
+  "local-only" | "pending" | "synced" | "blocked";
 
 export interface EngineWasmContainerSummary {
   readonly id: string;

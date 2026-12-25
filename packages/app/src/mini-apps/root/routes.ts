@@ -18,12 +18,7 @@ function parseRootReportId(segment: string | undefined): RootReportId | null {
   return ROOT_REPORT_IDS.find((id) => id === segment) ?? null;
 }
 export type RootView =
-  | "menu"
-  | "identities"
-  | "organizations"
-  | "reports"
-  | "jobs"
-  | "audit";
+  "menu" | "identities" | "organizations" | "reports" | "jobs" | "audit";
 type RootReportsRoute = {
   readonly reportId: RootReportId | null;
   readonly view: "reports";

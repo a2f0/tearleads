@@ -34,8 +34,7 @@ export interface PreparedNewDocumentContentKeyEpoch {
 }
 
 export type PreparedDocumentContentKeyEpoch =
-  | { readonly kind: "carry" }
-  | PreparedNewDocumentContentKeyEpoch;
+  { readonly kind: "carry" } | PreparedNewDocumentContentKeyEpoch;
 
 function verificationErrorToBundleError(
   error: KeyingVerificationError,

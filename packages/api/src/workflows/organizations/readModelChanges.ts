@@ -188,11 +188,7 @@ export async function listCommittedOrganizationReadModelChanges(
 }
 
 type OrganizationReadModelLane =
-  | "directory"
-  | "grants"
-  | "groupMemberships"
-  | "groups"
-  | "organizationPolicy";
+  "directory" | "grants" | "groupMemberships" | "groups" | "organizationPolicy";
 
 type WholeOrganizationReadModelLane = Exclude<
   OrganizationReadModelLane,
