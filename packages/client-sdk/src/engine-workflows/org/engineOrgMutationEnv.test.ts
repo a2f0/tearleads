@@ -1,5 +1,4 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { PendingPrincipalMutationError } from "../../data/principals/principalMutationJournalRecord";
 import type { Tearleads } from "../../Tearleads";
 import * as authSession from "../auth/engineAuthSessionHelpers";
 import * as liveSyncCredentials from "../engineLiveSyncCredentials";
@@ -8,7 +7,6 @@ import {
   type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,
-  settleSavedGroupChange,
 } from "./engineOrgMutationEnv";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
 import * as readModelAdapter from "./engineOrgReadModelAdapter";
@@ -20,53 +18,7 @@ afterEach(() => {
 });
 
 const KEY = "AAAA";
-
-/** The next change, on an install that has one saved if `status` says so. */
-async function settle(status: string, outcome: Record<string, unknown>) {
-  const sent: unknown[] = [];
-  spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
-    async (_client, input) => {
-      sent.push(input);
-      return outcome;
-    },
-  );
-  const journal = {
-    scope: { organizationId: "org-1" },
-    signingPublicKeyBase64: KEY,
-  } as unknown as Parameters<typeof settleSavedGroupChange>[1];
-  const client = {
-    dispatch: async () => ({ kind: "policyJournalStatus", status: { status } }),
-  } as unknown as Parameters<typeof settleSavedGroupChange>[0];
-  const signers = [{ signingPublicKeyBase64: KEY, userId: "user-alice" }];
-  const settled = settleSavedGroupChange(client, journal, async () => signers);
-  return {
-    recovery: { operation: "policyJournalRecover", ...journal, signers },
-    sent,
-    settled,
-  };
-}
-
-test("a saved change goes out again before the next one", async () => {
-  for (const outcome of ["recovered", "settled"]) {
-    const { recovery, sent, settled } = await settle("pending", { outcome });
-    expect(await settled).toBe(true);
-    expect(sent).toEqual([recovery]);
-    mock.restore();
-  }
-  const { sent, settled } = await settle("empty", {});
-  expect(await settled).toBe(false);
-  expect(sent).toEqual([]);
-});
-
-test("the next change waits while nobody knows what became of a saved one", async () => {
-  const { settled } = await settle("pending", {
-    error: "no answer",
-    outcome: "outcome_unknown",
-  });
-  const error = await settled.catch((error: unknown) => error);
-  expect(error).toBeInstanceOf(PendingPrincipalMutationError);
-  expect((error as Error).cause).toEqual(new Error("no answer"));
-});
+const API = "https://api.example.test";
 
 test("a change does not fail if only the organization cannot be read again", async () => {
   const offline = new Error("offline");
@@ -88,13 +40,12 @@ test("a change does not fail if only the organization cannot be read again", asy
   expect(logged).toEqual([offline]);
 });
 
-test("the next change and a retry both name who may have signed the history", async () => {
+test("only a retry sends a saved change, and the engine finds out who signed the history", async () => {
   const signer = {
     deviceId: null,
     fingerprint: "fp-alice",
     publicKeyBase64: KEY,
   } as unknown as orgSigner.EngineOrgSigner;
-  const signers = [{ signingPublicKeyBase64: KEY, userId: "user-alice" }];
   spyOn(orgSigner, "resolveEngineOrgSigner").mockResolvedValue(signer);
   spyOn(policyReader, "resolvePolicyReader").mockResolvedValue({
     organizationId: "org-1",
@@ -103,27 +54,24 @@ test("the next change and a retry both name who may have signed the history", as
     signer,
     userId: "user-alice",
   } as unknown as Awaited<ReturnType<typeof policyReader.resolvePolicyReader>>);
-  spyOn(policyReader, "resolvePolicyReaderSigners").mockResolvedValue(signers);
   spyOn(authSession, "ensureAuthenticatedEngineSyncSession").mockResolvedValue(
     undefined as never,
   );
   spyOn(liveSyncCredentials, "buildSyncCredentialsPayload").mockResolvedValue(
     {} as never,
   );
-  const asked: unknown[] = [];
+  const sent: unknown[] = [];
   spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
     async (_client, input) => {
-      asked.push(input.operation, "signers" in input && input.signers);
+      sent.push(input);
       return { outcome: "recovered" };
     },
   );
   const client = {
-    dispatch: async ({ method }: { readonly method: string }) => {
-      asked.push(method);
-      return method === "getOrgReadModel"
+    dispatch: async ({ method }: { readonly method: string }) =>
+      method === "getOrgReadModel"
         ? { kind: "orgReadModel", readModel: { state: { cursor: "c-1" } } }
-        : { kind: "policyJournalStatus", status: { status: "pending" } };
-    },
+        : { kind: "policyJournalStatus", status: { status: "pending" } },
   } as unknown as OrgMutationEnv["client"];
   const tearleads = {
     identity: { signingFingerprint: "fp-alice" },
@@ -131,20 +79,19 @@ test("the next change and a retry both name who may have signed the history", as
     runtime: { input: () => ({ auth: { userId: "user-alice" }, crypto: {} }) },
     session: {},
   } as unknown as Tearleads;
-  const api = "https://api.example.test";
-  // What the page knows of the organization is read after the saved change is settled.
-  await prepareOrgMutationEnv(client, tearleads, api);
-  expect(asked.splice(0)).toEqual([
-    "getPolicyJournalStatus",
-    "policyJournalRecover",
-    signers,
-    "syncReadModel",
-    false,
-    "getOrgReadModel",
-  ]);
-  const actions = createEnginePolicyJournalActions(client, tearleads, api);
+  // The engine settles a saved change itself, before it makes the next one.
+  const { journalScope } = await prepareOrgMutationEnv(client, tearleads, API);
+  expect(sent).toEqual([]);
+  const actions = createEnginePolicyJournalActions(client, tearleads, API);
   await actions.retryPendingPolicyMutation("org-1");
-  expect(asked.slice(-2)).toEqual(["policyJournalRecover", signers]);
+  expect(sent).toEqual([
+    {
+      operation: "policyJournalRecover",
+      readModelCursor: "c-1",
+      scope: journalScope,
+      signingPublicKeyBase64: KEY,
+    },
+  ]);
 });
 
 /** Reads the lists again after a change. The first try gets no answer if `isLost`. */

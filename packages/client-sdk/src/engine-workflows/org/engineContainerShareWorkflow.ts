@@ -4,20 +4,17 @@ import {
   installMissingSyncCredentials,
   resolveCanonicalApiOrigin,
 } from "../engineLiveSyncCredentials";
-import {
-  isPlainRecord,
-  readRecordField,
-  runEngineRemoteOrgWorkflow,
-} from "../engineRemoteWorkflow";
+import { isPlainRecord, readRecordField } from "../engineRemoteWorkflow";
 import { runEngineRemoteContainerMutation } from "./engineContainerRemoteWorkflow";
 import {
   resolveShareAuthorContext,
   throwUnlessVouchedFor,
 } from "./engineContainerShareHelpers";
-import { runEngineGroupChange } from "./engineOrgGroupCommit";
-import { settleSavedGroupChange } from "./engineOrgMutationEnv";
+import {
+  readOrganizationAgain,
+  runEngineGroupChange,
+} from "./engineOrgGroupCommit";
 import { policyJournalScopeOf } from "./engineOrgSigner";
-import { collectEnginePolicySigners } from "./enginePolicyResolution";
 
 export interface ShareContainerInput {
   readonly accessLevel: "admin" | "read" | "write";
@@ -88,28 +85,6 @@ export async function runEngineShareContainerWithGroup(
     organizationId,
     userId,
   });
-  const readOrganizationAgain = () =>
-    runEngineRemoteOrgWorkflow(client, {
-      operation: "syncReadModel",
-      organizationId,
-      requesterUserId: userId,
-    }).catch(() => undefined);
-  const settled = await settleSavedGroupChange(
-    client,
-    { scope, signingPublicKeyBase64: signer.publicKeyBase64 },
-    () =>
-      collectEnginePolicySigners({
-        callerDeviceSigner: ctx.callerDeviceSigner,
-        callerRootSigner: {
-          signingKeyFingerprint: ctx.rootSigningKeyFingerprint,
-          signingPublicKeyBase64: ctx.rootSigningPublicKeyBase64,
-          userId,
-        },
-        client,
-      }),
-  );
-  // The user sees what became of it, even if this share is refused.
-  if (settled) await readOrganizationAgain();
   const shared = await runEngineGroupChange(
     client,
     {
@@ -123,6 +98,8 @@ export async function runEngineShareContainerWithGroup(
     },
     "The folder could not be shared with the group",
   );
-  if (shared && !shared.readModelApplied) await readOrganizationAgain();
+  if (shared && !shared.readModelApplied) {
+    await readOrganizationAgain(client, scope);
+  }
   return true;
 }

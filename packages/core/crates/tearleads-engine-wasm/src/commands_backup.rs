@@ -61,13 +61,10 @@ pub(crate) fn write_blob_with_encryption<H: EngineHostCallbacks>(
     bytes: &[u8],
 ) -> Result<(), (&'static str, String)> {
     if bytes.len() > MAX_BACKUP_ARCHIVE_BYTES {
-        return Err((
-            "resource_exhausted",
-            format!(
-                "blob payload ({} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit",
-                bytes.len()
-            ),
-        ));
+        let size = bytes.len();
+        let message =
+            format!("blob payload ({size} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit");
+        return Err(("resource_exhausted", message));
     }
     enc.open_store(host)?
         .write_blob(storage_key, bytes)
@@ -349,6 +346,7 @@ mod json_cmds {
             "restoredBlobCount": restored.restored_blob_count,
             "rebuiltFtsTables": restored.rebuilt_fts_tables,
             "droppedMoveCount": restored.dropped_move_count,
+            "droppedFileCount": restored.dropped_file_count,
             "signingFingerprint": restored.manifest.source.signing_fingerprint,
         })
     }

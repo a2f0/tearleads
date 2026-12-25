@@ -199,7 +199,8 @@ fn a_file_that_cannot_be_stored_is_not_attached() {
     let mut h = device();
     h.host.fill_disk();
     let refused = edit_document(&mut h, "note", attach("other", PHOTO));
-    assert!(refused.is_err(), "{refused:?}");
+    let err = refused.expect_err("disk full must refuse");
+    assert!(err.to_string().contains("no space left"), "{err}");
     let mut storage = HostStoragePort::new(&h.host);
     let rows = list_attachment_blob_projections(&mut storage, "note").unwrap();
     let slots: Vec<_> = rows.iter().map(|row| row.slot_id.as_str()).collect();

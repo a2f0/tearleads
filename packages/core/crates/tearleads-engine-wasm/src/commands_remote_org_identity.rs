@@ -24,18 +24,21 @@ use tearleads_engine::sync::user_identity_step::UserIdentityReadStep;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_verified_read::{PreparedRead, ReadOutput, VerifiedRead};
 
-/// Adds the signers the sync executor already trusts to the caller's.
-pub(crate) fn merge_trusted_signers(
-    mut signers: Vec<PrincipalPolicySignerKey>,
+/// The signers that sync already trusts. A read looks everybody else up itself.
+pub(crate) fn trusted_signers(
     executor: Option<&DefaultSyncLaneExecutor>,
 ) -> Vec<PrincipalPolicySignerKey> {
-    for (id, public_key) in executor
+    let known = executor
         .into_iter()
-        .flat_map(DefaultSyncLaneExecutor::signer_public_keys)
-    {
-        if !signers.iter().any(|s| {
-            s.user_id == id.writer_user_id && s.signing_key_fingerprint == id.writer_key_fingerprint
-        }) {
+        .flat_map(DefaultSyncLaneExecutor::signer_public_keys);
+    let mut signers: Vec<PrincipalPolicySignerKey> = Vec::new();
+    for (id, public_key) in known {
+        // Sync knows a key by the device as well, and a read refuses a list that has it twice.
+        let is_there = signers.iter().any(|it| {
+            it.user_id == id.writer_user_id
+                && it.signing_key_fingerprint == id.writer_key_fingerprint
+        });
+        if !is_there {
             signers.push(PrincipalPolicySignerKey {
                 user_id: id.writer_user_id.clone(),
                 signing_key_fingerprint: id.writer_key_fingerprint.clone(),
@@ -53,7 +56,7 @@ pub(crate) fn prepare_load_policy_history_page(
     mut read: PolicyHistoryPageRead,
     now_ms: u64,
 ) -> PreparedRead {
-    read.history.signers = merge_trusted_signers(read.history.signers, executor);
+    read.history.signers = trusted_signers(executor);
     read.history.now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     PreparedRead::Remote(VerifiedRead::PolicyHistoryPage(Box::new(
         PolicyHistoryPageReadStep::new(read),
