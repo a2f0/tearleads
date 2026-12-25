@@ -20,6 +20,7 @@ afterEach(() => {
 
 class FakeThumbnails implements ThumbnailSettingsSource {
   enabled = true;
+  canClear = true;
   backfill: Thumbnails["backfill"] = { status: "idle" };
   clearCalls = 0;
   clearImpl: () => Promise<number> = async () => 3;
@@ -136,7 +137,11 @@ test("clearing the thumbnail cache disables while running and reports outcome", 
     ),
   );
 
-  // Disabled while waiting for an open database.
-  act(() => thumbnails.progress({ status: "waiting" }));
+  // Disabled when no database backend is bound, even with generation turned off.
+  act(() => {
+    thumbnails.canClear = false;
+    thumbnails.enabled = false;
+    thumbnails.progress({ status: "off" });
+  });
   expect(button).toHaveProperty("disabled", true);
 });

@@ -194,12 +194,23 @@ describe("Thumbnails", () => {
     });
 
     const thumbnails = new Thumbnails(null, true);
+    let notifications = 0;
+    thumbnails.subscribe(() => {
+      notifications += 1;
+    });
     expect(thumbnails.backfill).toEqual({ status: "off" });
-    thumbnails.bindBackend("db-1", fake.backend);
+    expect(thumbnails.canClear).toBe(false);
+    const unbind = thumbnails.bindBackend("db-1", fake.backend);
     expect(thumbnails.backfill).toEqual({ status: "off" });
+    expect(thumbnails.canClear).toBe(true);
+    expect(notifications).toBe(1);
     expect(fake.backfillCalls()).toBe(0);
     expect(await thumbnails.read("k1", "small")).not.toBeNull();
     expect(await thumbnails.clear()).toBe(1);
     expect(fake.backfillCalls()).toBe(0);
+
+    unbind();
+    expect(thumbnails.canClear).toBe(false);
+    expect(notifications).toBe(2);
   });
 });

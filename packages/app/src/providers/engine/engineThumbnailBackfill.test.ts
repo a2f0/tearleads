@@ -3,9 +3,12 @@ import {
   BLOB_THUMBNAIL_MAX_SOURCE_BYTES,
   type BlobBytes,
   type BlobThumbnailRenderer,
+  createEngineClient,
   type EngineClient,
   type EngineClientCommand,
   type EngineClientCommandResult,
+  type EngineTransport,
+  type EngineTransportPushHandlers,
   type ThumbnailDraw,
   Thumbnails,
 } from "@tearleads/client-sdk";
@@ -16,41 +19,53 @@ import {
 } from "./engineThumbnailBackfill";
 import { getOrCreateEngineThumbnails } from "./engineThumbnails";
 
-type SliceListener = () => void;
-
-function createFakeEngineClient(
+function createTestEngineClient(
   handler: (
     command: EngineClientCommand,
   ) => EngineClientCommandResult | Promise<EngineClientCommandResult>,
 ) {
-  const listeners = new Map<string, Set<SliceListener>>();
+  const pushHandlers = new Set<EngineTransportPushHandlers>();
   const commands: EngineClientCommand[] = [];
+  const revisions = new Map<string, number>();
 
-  const emitSlice = (slice: string) => {
-    for (const listener of Array.from(listeners.get(slice) ?? [])) {
-      listener();
+  const emitInvalidation = (slices: ReadonlyArray<string>) => {
+    for (const slice of slices) {
+      revisions.set(slice, (revisions.get(slice) ?? 0) + 1);
+    }
+    for (const listener of Array.from(pushHandlers)) {
+      listener.onInvalidateSlices?.(slices);
     }
   };
 
-  const client = {
-    dispatch: async (command: EngineClientCommand) => {
+  const transport: EngineTransport = {
+    execute: async (command) => {
       commands.push(command);
+      if (command.method === "getSliceSnapshot") {
+        const rev = revisions.get(command.slice) ?? 0;
+        return {
+          kind: "sliceSnapshot",
+          snapshot: {
+            revision: rev,
+            slice: command.slice,
+            state: {},
+          } as Extract<
+            EngineClientCommandResult,
+            { readonly kind: "sliceSnapshot" }
+          >["snapshot"],
+        };
+      }
       return await handler(command);
     },
-    subscribe: (slice: string, listener: SliceListener) => {
-      let set = listeners.get(slice);
-      if (!set) {
-        set = new Set();
-        listeners.set(slice, set);
-      }
-      set.add(listener);
+    subscribePushEvents: (handlers) => {
+      pushHandlers.add(handlers);
       return () => {
-        set.delete(listener);
+        pushHandlers.delete(handlers);
       };
     },
-  } as unknown as EngineClient;
+  };
 
-  return { client, commands, emitSlice };
+  const client: EngineClient = createEngineClient(transport);
+  return { client, commands, emitInvalidation };
 }
 
 function flushTimers(ms = 20): Promise<void> {
@@ -63,9 +78,9 @@ describe("getOrCreateEngineThumbnails read batching and coalescing", () => {
     let maxActiveMetaCalls = 0;
     const releaseQueue: Array<() => void> = [];
     let readVersion = 1;
-
     let metaReads = 0;
-    const { client, commands } = createFakeEngineClient(async (command) => {
+
+    const { client, commands } = createTestEngineClient(async (command) => {
       if (command.method === "getBlobThumbnail") {
         metaReads += 1;
         const mimeType = `image/webp;v=${readVersion}`;
@@ -110,7 +125,6 @@ describe("getOrCreateEngineThumbnails read batching and coalescing", () => {
     await Promise.resolve();
     expect(maxActiveMetaCalls).toBe(6);
 
-    // Drain queued meta reads (including tasks released from the concurrency queue).
     const drainReleaseQueue = async () => {
       for (let round = 0; round < 10; round += 1) {
         while (releaseQueue.length > 0) {
@@ -123,7 +137,7 @@ describe("getOrCreateEngineThumbnails read batching and coalescing", () => {
     await drainReleaseQueue();
     const results = await Promise.all(pending);
     expect(results.every((item) => item?.bytes[0] === 1)).toBe(true);
-    // 8 distinct keys -> 8 getBlobThumbnail calls (not 10).
+    expect(maxActiveMetaCalls).toBe(6);
     expect(
       commands.filter((cmd) => cmd.method === "getBlobThumbnail"),
     ).toHaveLength(8);
@@ -145,7 +159,7 @@ describe("getOrCreateEngineThumbnails read batching and coalescing", () => {
 });
 
 describe("bindEngineThumbnails", () => {
-  test("short-circuits >64 MiB without readBlob, skips unheld blobs, records retryable on throw, and logs draws", async () => {
+  test("short-circuits >64 MiB without readBlob, avoids async self-triggers, skips unheld blobs, and logs draws", async () => {
     const blobs = new Map<string, Uint8Array>([
       ["k-ok", new Uint8Array([1, 2, 3])],
       ["k-fail", new Uint8Array([4, 5, 6])],
@@ -172,7 +186,7 @@ describe("bindEngineThumbnails", () => {
       { byteLength: 150, mimeType: "image/png", storageKey: "k-refuse" },
     ];
 
-    const { client, emitSlice } = createFakeEngineClient((command) => {
+    const { client, emitInvalidation } = createTestEngineClient((command) => {
       switch (command.method) {
         case "listBlobsNeedingThumbnails":
           listCalls += 1;
@@ -205,15 +219,17 @@ describe("bindEngineThumbnails", () => {
           candidates = candidates.filter(
             (item) => item.storageKey !== command.storageKey,
           );
-          // Simulate Rust engine bumping explorer & document-session on record.
-          emitSlice("explorer");
-          emitSlice("document-session");
+          // Real Rust engine asynchronously emits explorer + document-session invalidations.
+          queueMicrotask(() =>
+            emitInvalidation(["explorer", "document-session"]),
+          );
           return {
             kind: "blobThumbnail",
             thumbnail: {
               attemptCount: command.status === "retryable" ? 1 : 0,
               mimeType: command.mimeType,
-              nextRetryAtMs: command.status === "retryable" ? 2_000 : null,
+              nextRetryAtMs:
+                command.status === "retryable" ? Date.now() + 60_000 : null,
               rendererVersion: command.rendererVersion ?? 0,
               status: command.status,
               storageKey: command.storageKey,
@@ -221,7 +237,9 @@ describe("bindEngineThumbnails", () => {
           };
         }
         case "clearBlobThumbnails":
-          emitSlice("explorer");
+          queueMicrotask(() =>
+            emitInvalidation(["explorer", "document-session"]),
+          );
           return { clearedCount: 3, kind: "blobThumbnailsCleared" };
         default:
           throw new Error(`Unexpected command: ${command.method}`);
@@ -262,15 +280,14 @@ describe("bindEngineThumbnails", () => {
     const cleanup = bindEngineThumbnails({
       debounceMs: 5,
       engineClient: client,
-      now: () => 1_000,
       thumbnailsFacade: facade,
     });
 
-    await flushTimers(40);
+    await flushTimers(50);
 
     // >64 MiB was never read from blob storage.
     expect(readKeys).not.toContain("k-big");
-    // Self-triggered explorer/document-session bumps did NOT trigger a second pass.
+    // Async explorer/document-session invalidations from recordBlobThumbnail did NOT self-trigger.
     expect(listCalls).toBe(1);
     expect(recorded).toEqual([
       {
@@ -298,9 +315,7 @@ describe("bindEngineThumbnails", () => {
         storageKey: "k-refuse",
       },
     ]);
-    // Unheld blob was skipped without recording or failing.
     expect(recorded.some((row) => row.storageKey === "k-unheld")).toBe(false);
-    // Draws announced: too-large refusal, drawn, failed (UnknownErrorException), undecodable refusal.
     expect(draws.map((d) => d.outcome)).toEqual([
       "refused",
       "drawn",
@@ -311,16 +326,16 @@ describe("bindEngineThumbnails", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("UnknownErrorException");
 
-    // A manual requestBackfill skips k-unheld without re-reading it from blob storage.
+    // Manual requestBackfill still skips k-unheld without hitting blob storage.
     readKeys.length = 0;
     facade.requestBackfill();
-    await flushTimers(20);
+    await flushTimers(30);
     expect(readKeys).toEqual([]);
 
     // Once sync-queues invalidates (attachment downloaded), unheldKeys clears and k-unheld draws.
     blobs.set("k-unheld", new Uint8Array([1, 2, 3]));
-    emitSlice("sync-queues");
-    await flushTimers(40);
+    emitInvalidation(["sync-queues"]);
+    await flushTimers(50);
     expect(readKeys).toContain("k-unheld");
     expect(recorded.at(-1)).toEqual({
       mimeType: "image/webp",
@@ -329,13 +344,135 @@ describe("bindEngineThumbnails", () => {
       storageKey: "k-unheld",
     });
 
-    // Clear resets cache and triggers a fresh pass once (without duplicate null events).
+    // Clear resets cache and triggers a fresh pass once without duplicate null events.
     const changeEvents: Array<string | null> = [];
     facade.subscribeChanges((key) => changeEvents.push(key));
     const cleared = await facade.clear();
     expect(cleared).toBe(3);
     expect(changeEvents).toEqual([null]);
 
+    cleanup();
+  });
+
+  test("wakes on staggered retry cooldowns for multiple failing sources and continues past record errors", async () => {
+    const startMs = Date.now();
+    const dueAt = new Map<string, number>();
+    const attempts = new Map<string, number>();
+    const settled = new Set<string>();
+    const allCandidates: ReadonlyArray<EngineBlobThumbnailCandidate> = [
+      { byteLength: 50, mimeType: "image/svg+xml", storageKey: "k-bad-record" },
+      { byteLength: 100, mimeType: "application/pdf", storageKey: "k-first" },
+      { byteLength: 100, mimeType: "application/pdf", storageKey: "k-second" },
+    ];
+
+    const { client } = createTestEngineClient((command) => {
+      switch (command.method) {
+        case "listBlobsNeedingThumbnails": {
+          const currentNow = Date.now();
+          const eligible = allCandidates.filter((item) => {
+            if (settled.has(item.storageKey)) return false;
+            const retryAt = dueAt.get(item.storageKey);
+            return retryAt === undefined || retryAt <= currentNow;
+          });
+          return {
+            kind: "blobsNeedingThumbnails",
+            result: { candidates: eligible, totalCount: eligible.length },
+          };
+        }
+        case "readBlob":
+          return {
+            bytes: new Uint8Array([1, 2, 3]),
+            kind: "blobRead",
+            storageKey: command.storageKey,
+          };
+        case "writeBlob":
+          return {
+            byteLength: command.bytes.byteLength,
+            kind: "blobWritten",
+            storageKey: command.storageKey,
+          };
+        case "recordBlobThumbnail": {
+          if (command.storageKey === "k-bad-record") {
+            settled.add(command.storageKey);
+            throw new Error("transient sqlite write error");
+          }
+          if (command.status === "ready") {
+            settled.add(command.storageKey);
+            dueAt.delete(command.storageKey);
+            return {
+              kind: "blobThumbnail",
+              thumbnail: {
+                attemptCount: 0,
+                mimeType: command.mimeType,
+                nextRetryAtMs: null,
+                rendererVersion: command.rendererVersion ?? 0,
+                status: "ready",
+                storageKey: command.storageKey,
+              },
+            };
+          }
+          const nextDue =
+            command.storageKey === "k-first" ? startMs + 30 : startMs + 75;
+          dueAt.set(command.storageKey, nextDue);
+          return {
+            kind: "blobThumbnail",
+            thumbnail: {
+              attemptCount: 1,
+              mimeType: null,
+              nextRetryAtMs: nextDue,
+              rendererVersion: command.rendererVersion ?? 0,
+              status: "retryable",
+              storageKey: command.storageKey,
+            },
+          };
+        }
+        default:
+          throw new Error(`Unexpected command: ${command.method}`);
+      }
+    });
+
+    const renderer: BlobThumbnailRenderer = {
+      render: async ({ source }) => {
+        await source.read(0, 1);
+        const key =
+          attempts.get("k-first") === undefined
+            ? "k-first"
+            : attempts.get("k-second") === undefined
+              ? "k-second"
+              : settled.has("k-first")
+                ? "k-second"
+                : "k-first";
+        const count = (attempts.get(key) ?? 0) + 1;
+        attempts.set(key, count);
+        if (count === 1) {
+          throw new Error("transient worker failure");
+        }
+        return {
+          images: [
+            new Uint8Array([1]) as BlobBytes,
+            new Uint8Array([2]) as BlobBytes,
+          ],
+          mimeType: "image/webp",
+        };
+      },
+    };
+
+    const facade = new Thumbnails(renderer, true);
+    const cleanup = bindEngineThumbnails({
+      debounceMs: 5,
+      engineClient: client,
+      minRetryDelayMs: 5,
+      thumbnailsFacade: facade,
+    });
+
+    // Wait enough time for both staggered timers (30ms and 75ms) to fire without
+    // any external slice invalidations.
+    await flushTimers(160);
+
+    expect(settled.has("k-first")).toBe(true);
+    expect(settled.has("k-second")).toBe(true);
+    expect(attempts.get("k-first")).toBe(2);
+    expect(attempts.get("k-second")).toBe(2);
     cleanup();
   });
 });

@@ -12,7 +12,7 @@ import "./ThumbnailSettings.css";
 /** The part of `tearleads.thumbnails` the setting reads and changes. */
 export type ThumbnailSettingsSource = Pick<
   Thumbnails,
-  "backfill" | "clear" | "enabled" | "setEnabled" | "subscribe"
+  "backfill" | "canClear" | "clear" | "enabled" | "setEnabled" | "subscribe"
 >;
 
 type ClearCacheState =
@@ -68,6 +68,10 @@ export function ThumbnailSettingsPanel({
     thumbnails.subscribe,
     () => thumbnails.backfill,
   );
+  const canClear = useTearleadsExternalValue(
+    thumbnails.subscribe,
+    () => thumbnails.canClear,
+  );
   const setEnabled = useCallback(
     (next: boolean) => setThumbnailsEnabled(thumbnails, next),
     [thumbnails],
@@ -100,8 +104,7 @@ export function ThumbnailSettingsPanel({
   }, [clearState.status, thumbnails]);
 
   const status = backfillStatus(phase) ?? clearCacheStatus(clearState);
-  const clearDisabled =
-    clearState.status === "clearing" || phase.status === "waiting";
+  const clearDisabled = clearState.status === "clearing" || !canClear;
 
   return (
     <fieldset className="app-settings-group">

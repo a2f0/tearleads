@@ -80,9 +80,15 @@ async function loadAvatarObjectUrl(
   readonly url: string | null;
 }> {
   try {
-    // Without a reader, the original's read starts at once.
+    // Without a reader, the original's read starts at once. Only a clean null
+    // response settles an oversized avatar into `awaiting-thumbnail`; a
+    // rejected read leaves the slot clear so a later sync retries.
+    let thumbnailReadSucceeded = true;
     const thumbnail = thumbnails
-      ? await thumbnails.read(avatar.storageKey, "small").catch(() => null)
+      ? await thumbnails.read(avatar.storageKey, "small").catch(() => {
+          thumbnailReadSucceeded = false;
+          return null;
+        })
       : null;
     if (thumbnail) {
       return {
@@ -91,7 +97,7 @@ async function loadAvatarObjectUrl(
       };
     }
     if (!isAutomaticBlobPreviewAllowed(avatar)) {
-      return { awaitingThumbnail: true, url: null };
+      return { awaitingThumbnail: thumbnailReadSucceeded, url: null };
     }
     const blobBytes = await readAutomaticPreviewBlobBytes(
       blobStore,

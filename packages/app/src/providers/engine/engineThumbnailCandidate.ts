@@ -30,10 +30,12 @@ function readClock(): number {
 export interface CandidateRunnerContext {
   readonly blobStore: BlobStore;
   readonly draws: ThumbnailDrawRun;
-  readonly recordRetryTime: (nextRetryAtMs: number | null | undefined) => void;
+  readonly recordRetryTime: (
+    storageKey: string,
+    nextRetryAtMs: number | null | undefined,
+  ) => void;
   readonly renderer: BlobThumbnailRenderer;
   readonly rendererVersion: number;
-  readonly runOwnMutation: <T>(operation: () => Promise<T>) => Promise<T>;
   readonly signal: AbortSignal;
   readonly thumbnails: EngineThumbnailService;
   readonly unheldKeys: Set<string>;
@@ -43,14 +45,15 @@ async function recordUnrenderable(
   ctx: CandidateRunnerContext,
   storageKey: string,
 ): Promise<void> {
-  await ctx.runOwnMutation(() =>
-    ctx.thumbnails.record({
+  await ctx.thumbnails
+    .record({
       mimeType: null,
       rendererVersion: ctx.rendererVersion,
       status: "unrenderable",
       storageKey,
-    }),
-  );
+    })
+    .catch(() => null);
+  ctx.recordRetryTime(storageKey, null);
 }
 
 async function recordRetryableFailure(
@@ -64,17 +67,15 @@ async function recordRetryableFailure(
     readonly storageKey: string;
   },
 ): Promise<void> {
-  const outcome = await ctx
-    .runOwnMutation(() =>
-      ctx.thumbnails.record({
-        mimeType: null,
-        rendererVersion: ctx.rendererVersion,
-        status: "retryable",
-        storageKey: input.storageKey,
-      }),
-    )
+  const outcome = await ctx.thumbnails
+    .record({
+      mimeType: null,
+      rendererVersion: ctx.rendererVersion,
+      status: "retryable",
+      storageKey: input.storageKey,
+    })
     .catch(() => null);
-  ctx.recordRetryTime(outcome?.nextRetryAtMs);
+  ctx.recordRetryTime(input.storageKey, outcome?.nextRetryAtMs);
   ctx.draws.record({
     elapsedMs: input.elapsedMs,
     error: input.error,
@@ -124,15 +125,14 @@ async function storeRenderedImages(
 ): Promise<void> {
   const storeStarted = readClock();
   try {
-    await ctx.runOwnMutation(() =>
-      ctx.thumbnails.record({
-        images: input.images,
-        mimeType: input.encodedType,
-        rendererVersion: ctx.rendererVersion,
-        status: "ready",
-        storageKey: input.storageKey,
-      }),
-    );
+    await ctx.thumbnails.record({
+      images: input.images,
+      mimeType: input.encodedType,
+      rendererVersion: ctx.rendererVersion,
+      status: "ready",
+      storageKey: input.storageKey,
+    });
+    ctx.recordRetryTime(input.storageKey, null);
   } catch (error) {
     if (ctx.signal.aborted) return;
     await recordRetryableFailure(ctx, {

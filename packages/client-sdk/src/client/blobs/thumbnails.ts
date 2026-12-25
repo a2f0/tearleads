@@ -13,6 +13,7 @@ import {
 } from "../../workflows/documents/attachments/thumbnailDrawLog";
 import {
   initialThumbnailBackfillState,
+  publicThumbnailBackfillPhase,
   type ThumbnailBackfillEffect,
   type ThumbnailBackfillEvent,
   type ThumbnailBackfillPhase,
@@ -61,6 +62,7 @@ interface ThumbnailLogger {
 export class Thumbnails {
   private setting: boolean;
   private state: ThumbnailBackfillState;
+  private publicPhase: ThumbnailBackfillPhase;
   private backend: ThumbnailBackend | null = null;
   private unsubscribeBackendChanges: (() => void) | null = null;
   private nextBackendToken = 1;
@@ -77,6 +79,7 @@ export class Thumbnails {
   ) {
     this.setting = enabled;
     this.state = initialThumbnailBackfillState(this.drawing);
+    this.publicPhase = publicThumbnailBackfillPhase(this.state.phase);
     this.drawSink = {
       log: (message) => logger?.log(message),
       logError: (message) => logger?.logError(message),
@@ -106,7 +109,12 @@ export class Thumbnails {
 
   /** The backfill's progress for the open database. */
   get backfill(): ThumbnailBackfillPhase {
-    return this.state.phase;
+    return this.publicPhase;
+  }
+
+  /** Whether a database backend is currently bound and its cache can be cleared. */
+  get canClear(): boolean {
+    return this.backend !== null;
   }
 
   setEnabled(enabled: boolean): void {
@@ -193,6 +201,7 @@ export class Thumbnails {
    * a cleanup handle that unbinds only if this backend is still current.
    */
   bindBackend(databaseKey: string, backend: ThumbnailBackend): () => void {
+    const hadBackend = this.backend !== null;
     this.unsubscribeBackendChanges?.();
     this.backend = backend;
     this.unsubscribeBackendChanges = backend.subscribeChanges((storageKey) => {
@@ -202,7 +211,11 @@ export class Thumbnails {
     });
     const boundKey = `${databaseKey}#${this.nextBackendToken}`;
     this.nextBackendToken += 1;
+    const prevPhase = this.state.phase;
     this.send({ databaseKey: boundKey, type: "databaseChanged" });
+    if (!hadBackend && this.state.phase === prevPhase) {
+      this.backfillListeners.notify();
+    }
     this.changeListeners.notify(null);
     return () => {
       if (this.backend !== backend) return;
@@ -221,10 +234,15 @@ export class Thumbnails {
   }
 
   private unbindBackend(): void {
+    const hadBackend = this.backend !== null;
     this.unsubscribeBackendChanges?.();
     this.unsubscribeBackendChanges = null;
     this.backend = null;
+    const prevPhase = this.state.phase;
     this.send({ databaseKey: null, type: "databaseChanged" });
+    if (hadBackend && this.state.phase === prevPhase) {
+      this.backfillListeners.notify();
+    }
     this.changeListeners.notify(null);
   }
 
@@ -236,9 +254,12 @@ export class Thumbnails {
     const previous = this.state;
     const transition = transitionThumbnailBackfill(previous, event);
     this.state = transition.state;
+    const phaseChanged = transition.state.phase !== previous.phase;
+    if (phaseChanged) {
+      this.publicPhase = publicThumbnailBackfillPhase(transition.state.phase);
+    }
     for (const effect of transition.effects) this.run(effect);
-    if (transition.state.phase !== previous.phase)
-      this.backfillListeners.notify();
+    if (phaseChanged) this.backfillListeners.notify();
   }
 
   private run(effect: ThumbnailBackfillEffect): void {

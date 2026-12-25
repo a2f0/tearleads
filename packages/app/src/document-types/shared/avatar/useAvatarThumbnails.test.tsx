@@ -131,3 +131,34 @@ test("a large avatar without a thumbnail does not re-read on repeated list refre
   );
   expect(thumbnails.reads).toEqual(["key-big@small", "key-big@small"]);
 });
+
+test("a rejected thumbnail read on a large avatar retries on the next list refresh", async () => {
+  const thumbnails = new FakeThumbnails();
+  let shouldReject = true;
+  const originalRead = thumbnails.read;
+  thumbnails.read = async (storageKey, size) => {
+    if (shouldReject) {
+      thumbnails.reads.push(`${storageKey}@${size}`);
+      throw new Error("transient read failure");
+    }
+    return originalRead(storageKey, size);
+  };
+  const { store } = recordingStore();
+  let entries = [photo("large", "key-flaky", 50 * 1024 * 1024)];
+  const view = renderHook(() => useAvatarUrlsFrom(entries, store, thumbnails));
+
+  await waitFor(() => expect(thumbnails.reads).toEqual(["key-flaky@small"]));
+  expect(view.result.current).toEqual({});
+
+  // Once the transient failure clears, the next sync refresh retries and loads.
+  shouldReject = false;
+  thumbnails.stored.set("key-flaky", new Uint8Array([9]));
+  entries = [photo("large", "key-flaky", 50 * 1024 * 1024)];
+  view.rerender();
+  await waitFor(() =>
+    expect(view.result.current).toEqual({
+      large: expect.stringMatching(/^blob:/u),
+    }),
+  );
+  expect(thumbnails.reads).toEqual(["key-flaky@small", "key-flaky@small"]);
+});

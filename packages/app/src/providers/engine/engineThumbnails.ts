@@ -146,14 +146,20 @@ class EngineBackedThumbnails implements EngineThumbnailService {
       await new Promise<void>((resolve) => {
         this.readQueue.push(resolve);
       });
+    } else {
+      this.activeReads += 1;
     }
-    this.activeReads += 1;
     try {
       return await task();
     } finally {
-      this.activeReads -= 1;
+      // Hand the slot directly to the next queued waiter without decrementing
+      // so a concurrent caller arriving between microtasks cannot exceed the cap.
       const next = this.readQueue.shift();
-      next?.();
+      if (next) {
+        next();
+      } else {
+        this.activeReads -= 1;
+      }
     }
   }
 
