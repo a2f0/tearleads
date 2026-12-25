@@ -134,6 +134,9 @@ restate the table locally with `unsafe_code = "deny"`:
     `flate2`'s gzip types out of the engine: they bring in the 16 KB of tables
     of `crc32fast` (see
     [gzip.rs](../../packages/core/crates/tearleads-engine/src/backup/gzip.rs)).
+    One call can bring in a lot: Loro's `apply_diff` alone held 31 KB (gzip) of
+    undo, tree and movable list code, so `crdt::carry_edits` stands in for it
+    and a lint forbids the original.
 - **Narrow WASM ABIs**:
   - `crates/tearleads-wasm` exposes a minimal 6-symbol `extern "C"` bytes-in /
     bytes-out Protobuf ABI (`tearleads_wasm_alloc`, `tearleads_wasm_free`,
