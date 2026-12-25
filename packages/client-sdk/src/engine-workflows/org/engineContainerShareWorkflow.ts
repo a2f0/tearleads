@@ -46,10 +46,11 @@ export async function runEngineShareContainerWithUser(
     author: { ...author, organizationId },
   });
   const answer = await runEngineRemoteContainerMutation(client, {
+    accessLevel,
     author,
     containerId,
     operation: "share",
-    recipient: { accessLevel, kind: "user", userId },
+    subjectId: userId,
   });
   throwUnlessVouchedFor(answer, userId);
   const isShared =

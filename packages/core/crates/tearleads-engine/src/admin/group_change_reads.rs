@@ -4,7 +4,8 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::http::AdminHttpClient;
-use super::personal_org_rotation_trust::ResolvedRotationTrust;
+use super::org_leave::OrganizationLeaveMembersHead;
+use super::personal_org_rotation_trust::{ResolvedRotationTrust, load_org_and_descriptor};
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_directory::GroupRole;
 use super::policy_snapshot::parse_snapshot_from_summary;
@@ -43,11 +44,17 @@ pub struct GroupNow {
     pub grants: StringMap<String>,
 }
 
-/// Whoever has signed a policy is read by what the signed lists name of them. Only this
-/// device needs no such read, since it holds the key `own` that it signs with.
-fn by_signed_lists(own: &PrincipalPolicySignerKey) -> ResolvedRotationTrust {
+/// Whoever has signed a policy is read by what the signed lists name of them.
+fn by_signed_lists() -> ResolvedRotationTrust {
     let mut trust = ResolvedRotationTrust::new();
     trust.is_shared = true;
+    trust
+}
+
+/// As [`by_signed_lists`], but this device is not read, since it holds the key `own` that it
+/// signs with.
+fn by_signed_lists_and(own: &PrincipalPolicySignerKey) -> ResolvedRotationTrust {
+    let mut trust = by_signed_lists();
     trust.policy_signers.push(own.clone());
     trust
 }
@@ -86,7 +93,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let (trust, now_ms) = (by_signed_lists(own), epoch_ms(client));
+    let (trust, now_ms) = (by_signed_lists_and(own), epoch_ms(client));
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut groups = Vec::with_capacity(loaded.descriptor.group_heads.len());
@@ -202,11 +209,46 @@ where
     K: ClockPort + ?Sized,
 {
     let now_ms = epoch_ms(client);
-    let trust = by_signed_lists(own);
+    let trust = by_signed_lists_and(own);
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut heads = loaded.descriptor.group_heads.iter();
     Ok(heads
         .any(|head| head.principal_id == group_id)
         .then(|| now(loaded)))
+}
+
+/// Reads and verifies the policy of an organization, and returns the state of its Members
+/// that the policy names. Whoever asks to leave signs for that state.
+///
+/// # Errors
+/// Returns the error of the read, or [`SyncError::Protocol`] if the policy names no state of
+/// Members.
+pub fn read_members_head<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    organization_id: &str,
+    now_iso: &str,
+) -> Result<OrganizationLeaveMembersHead, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let now_ms = epoch_ms(client);
+    let trust = by_signed_lists();
+    let (_, directory) =
+        load_org_and_descriptor(storage, client, &trust, organization_id, now_iso, now_ms)?;
+    let mut heads = directory.group_heads.into_iter();
+    let members = heads.find(|head| head.principal_id == directory.member_group_id);
+    let members = members.ok_or_else(|| {
+        SyncError::protocol("the organization's policy names no state of its Members")
+    })?;
+    Ok(OrganizationLeaveMembersHead {
+        principal_id: members.principal_id,
+        version: members.version,
+        key_epoch: members.key_epoch,
+        state_hash: members.state_hash,
+        key_fingerprint: members.key_fingerprint,
+    })
 }

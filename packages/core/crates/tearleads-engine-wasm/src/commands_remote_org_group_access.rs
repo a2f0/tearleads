@@ -10,10 +10,10 @@ use tearleads_engine::admin::group_choice::is_chosen_group;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::current_folder::access_by_name;
-use tearleads_engine::sync::mutations::{CallerUnwrapKeys, UserEncryptionTarget};
+use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_engine::sync::{SyncError, WriterKeyMap};
 
 use crate::commands_remote_containers::share::share_with_group;
 use crate::commands_remote_containers::{HostMutationPorts, merge_caller_keys};
@@ -184,14 +184,8 @@ fn share_listed_folder<H: EngineHostCallbacks>(
     warm_executor_group(ports.exec, None, &group.summary);
     let share = ContainerMutationSpec {
         author: SyncAuthorInputCore::Explicit(spec.author.loaded()?.clone()),
-        caller_keys: CallerUnwrapKeys::default(),
-        user_targets: StringMap::new(),
-        group_policies: StringMap::new(),
-        signer_public_keys: WriterKeyMap::default(),
-        known_keks: StringMap::new(),
         op: ContainerMutationOp::ShareWithGroup {
             container_id: grant.container_id.clone(),
-            folder: None,
             group_id: spec.group_id.clone(),
             access_level: grant.access_level.clone(),
             read_model_cursor: spec.read_model_cursor.clone(),

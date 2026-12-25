@@ -5,6 +5,7 @@ import {
 } from "@tearleads/client-sdk";
 import {
   createEngineContainerStoreOperations,
+  type ShareFailureReason,
   shareFailureReason,
 } from "@tearleads/client-sdk/engine-workflows";
 import {
@@ -56,7 +57,7 @@ async function refusedShare(error: string, errorCode?: string) {
   return { attempts: attempts.length, logged, outcome };
 }
 
-test.each([
+test.each<[string, ShareFailureReason]>([
   ["folder_key_not_renewed", "folder_key_not_renewed"],
   ["payment_required", "payment_required"],
   ["device_removed", "own_device"],
@@ -64,7 +65,7 @@ test.each([
   "a share refused with %s is asked for once, and the app learns why",
   async (errorCode, reason) => {
     const refused = await refusedShare(STALE, errorCode);
-    expect(shareFailureReason(refused.outcome)).toBe(reason as never);
+    expect(shareFailureReason(refused.outcome)).toBe(reason);
     expect(refused.attempts).toBe(1);
     expect(refused.logged).toEqual([]);
   },

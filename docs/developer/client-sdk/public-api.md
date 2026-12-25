@@ -99,3 +99,10 @@ lists the documents that the device holds. Choose by what the caller shows:
   and [`@tearleads/client-sdk/engine-workflows`](../../../packages/client-sdk/src/engine-workflows/index.ts)
   propagate session lifetime checks (`captureSignIn`) before mutating local or
   remote state.
+
+## Failed Shares
+
+A container store's `shareWithUser` and `shareWithGroup` throw a failure that
+the user can do something about, and
+[`shareFailureReason`](../../../packages/client-sdk/src/engine-workflows/engineShareFailure.ts)
+names it. Any other failure is logged, and they return `false`.

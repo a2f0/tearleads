@@ -17,7 +17,6 @@ import {
 import {
   encodeGroupCommit,
   encodePolicySigners,
-  encodePrincipalHeadRef,
   encodePrincipalSigner,
   IDENTITY_PIN_PROVENANCE_MAP,
   type OrgReqInit,
@@ -100,14 +99,11 @@ function applyLeaveOrgFields(
   req.organizationId = input.organizationId;
   if ("withdraw" in input) {
     req.withdraw = input.withdraw;
+  } else if ("actor" in input) {
+    req.actor = encodeRemoteDeviceActor(input.actor, secrets);
+    req.userId = input.userId;
   } else {
-    req.membersHead = encodePrincipalHeadRef(input.membersHead);
-    if ("actor" in input) {
-      req.actor = encodeRemoteDeviceActor(input.actor, secrets);
-      req.userId = input.userId;
-    } else {
-      req.signer = encodePrincipalSigner(input.signer, secrets);
-    }
+    req.signer = encodePrincipalSigner(input.signer, secrets);
   }
 }
 

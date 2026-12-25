@@ -359,8 +359,8 @@ A narrow set of `*_json` fields intentionally carry **opaque HTTP wire JSON
 objects** that originate from or are signed for the REST API. Hosts treat these
 fields as opaque JSON without mutating key names or schema structure:
 
-- **Request fields** (`OpenGroupNameRequest.projection_json`, `metadata_projection_json`,
-  `projection_json`, `pairing_session_handoff_json`): carry both
+- **Request fields** (`OpenGroupNameRequest.projection_json`,
+  `pairing_session_handoff_json`): carry both
   `[(require_well_formed) = true]` and `[(zeroize) = true]`.
 - **Workflow result payload** (`data_json` on `TakeRemoteWorkflowResultResponse`
   and `RemoteWorkflowResult`, the `remote_workflow` arm of

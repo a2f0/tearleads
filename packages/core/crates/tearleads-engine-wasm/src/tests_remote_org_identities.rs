@@ -38,9 +38,20 @@ impl TestKeys {
         user_id: &str,
         provenance: IdentityPinProvenance,
     ) {
+        self.pin_in(API, host, user_id, provenance);
+    }
+
+    /// The same as [`Self::pin_as`], for the server at `trust_domain`.
+    pub(crate) fn pin_in(
+        &self,
+        trust_domain: &str,
+        host: &NativeCallbackHost,
+        user_id: &str,
+        provenance: IdentityPinProvenance,
+    ) {
         let recovery_fp = hex_lower(&sha256_bytes(&self.recovery_key));
         let pin = TrustedUserIdentityPin {
-            identity_trust_domain: API.to_owned(),
+            identity_trust_domain: trust_domain.to_owned(),
             user_id: user_id.to_owned(),
             format_version: 1,
             signing_suite: "ML-DSA-87".to_owned(),
@@ -53,7 +64,7 @@ impl TestKeys {
             provenance,
         };
         let checkpoint = UserDeviceChainCheckpoint {
-            identity_trust_domain: API.to_owned(),
+            identity_trust_domain: trust_domain.to_owned(),
             user_id: user_id.to_owned(),
             root_signing_key_fingerprint: self.signing_fp.clone(),
             root_recovery_key_fingerprint: recovery_fp,

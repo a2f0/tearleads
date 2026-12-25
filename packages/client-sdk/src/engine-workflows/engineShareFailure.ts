@@ -40,6 +40,17 @@ function reasonOfCode(error: unknown): ShareFailureReason | null {
   }
 }
 
+/**
+ * The server refused a request. That was not one after the share, since a share that the
+ * server has does not fail any more. Only one before it can have changed something: the
+ * folder gets a new key first if it needs one.
+ */
+function isRefused(error: unknown): boolean {
+  const status =
+    error instanceof EngineRemoteWorkflowError ? error.status : null;
+  return status !== null && status >= 400 && status < 500;
+}
+
 /** The reason to tell the user, or null if there is only one for the log. */
 export function shareFailureReason(error: unknown): ShareFailureReason | null {
   if (error instanceof UnverifiedUserIdentityError) {
@@ -50,6 +61,6 @@ export function shareFailureReason(error: unknown): ShareFailureReason | null {
   if (error instanceof PendingPrincipalMutationError) return "saved_change";
   const isUnanswered =
     error instanceof PrincipalMutationOutcomeUnknownError ||
-    isRemoteWorkflowOutcomeAmbiguous(error);
+    (isRemoteWorkflowOutcomeAmbiguous(error) && !isRefused(error));
   return reasonOfCode(error) ?? (isUnanswered ? "unanswered" : null);
 }

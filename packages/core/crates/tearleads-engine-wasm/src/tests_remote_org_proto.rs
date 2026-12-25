@@ -11,8 +11,8 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     IdentityPinProvenance as ProtoPinProvenance, PolicyJournalScope, RemoteOrgWorkflowOperation,
-    RemoteOrgWorkflowRequest, RemotePolicyHistorySigner, RemotePrincipalHeadRef,
-    RemotePrincipalSigner, RemoteProvisionedSystemContainer,
+    RemoteOrgWorkflowRequest, RemotePolicyHistorySigner, RemotePrincipalSigner,
+    RemoteProvisionedSystemContainer,
 };
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
@@ -54,17 +54,6 @@ pub(crate) fn sample_signer() -> RemotePrincipalSigner {
         device_id: "d-1".to_owned(),
         signing_public_key: vec![1; 4],
         signing_secret_key: vec![2; 4],
-    }
-}
-
-pub(crate) fn sample_head(principal_type: Option<&str>) -> RemotePrincipalHeadRef {
-    RemotePrincipalHeadRef {
-        principal_type: principal_type.map(str::to_owned),
-        principal_id: "grp-1".to_owned(),
-        version: 2,
-        key_epoch: 1,
-        state_hash: HEX64_A.to_owned(),
-        key_fingerprint: HEX64_B.to_owned(),
     }
 }
 
@@ -251,7 +240,6 @@ fn org_decoder_preserves_all_leave_and_profile_modes() {
         RemoteOrgWorkflowOperation::LeaveOrganization,
         |r| {
             r.organization_id = Some("org-1".to_owned());
-            r.members_head = Some(sample_head(None));
             r.signer = Some(sample_signer());
         },
     )) else {
@@ -259,8 +247,7 @@ fn org_decoder_preserves_all_leave_and_profile_modes() {
     };
     assert!(matches!(
         payload,
-        LeaveOrgPayload::Sign { ref members_head, ref signer }
-            if members_head.principal_id == "grp-1" && signer.device_id == "d-1"
+        LeaveOrgPayload::Sign { ref signer } if signer.device_id == "d-1"
     ));
 
     let OrgWorkflowSpec::UpdateOrgProfile {

@@ -176,64 +176,6 @@ fn remote_org_finalizes_a_replacement() {
 }
 
 #[test]
-fn remote_org_leave_and_update_roster() {
-    let (host, mut state) = setup_sync(true);
-    let alice = gen_keys(0x63);
-
-    // leaveOrganization (signed + withdraw paths)
-    let lv = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "leaveOrganization",
-            "organizationId": ORG_ID,
-            "membersHead": {
-                "principalId": MEMBER_GRP, "version": 1, "keyEpoch": 1,
-                "stateHash": "c".repeat(64), "keyFingerprint": "d".repeat(64)
-            },
-            "signer": {
-                "userId": USER_ID, "deviceId": "root",
-                "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-                "signingSecretKeyBase64": encode_canonical_base64(&alice.sign_key)
-            }
-        }),
-    );
-    let (lv_id, lv_method, lv_url, lv_body) = first_http(&lv);
-    assert_eq!(lv_method, "PUT");
-    assert!(lv_url.ends_with(&format!("/organization-memberships/{ORG_ID}/leave-request")));
-    assert!(lv_body["signature"].as_str().is_some_and(|s| !s.is_empty()));
-    let lv_done = deliver_json(
-        &host,
-        &mut state,
-        lv_id,
-        200,
-        &json!({ "organizationId": ORG_ID, "isPersonalOrganizationOwner": false, "syncPaused": true, "leaveRequestedAt": NOW_ISO }),
-    );
-    assert_eq!(lv_done["lastWorkflowResult"]["data"]["outcome"], "filed");
-
-    let wd = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({ "operation": "leaveOrganization", "organizationId": ORG_ID, "withdraw": true }),
-    );
-    let (wd_id, wd_method, _, _) = first_http(&wd);
-    assert_eq!(wd_method, "DELETE");
-    let wd_done = deliver_json(
-        &host,
-        &mut state,
-        wd_id,
-        200,
-        &json!({ "organizationId": ORG_ID, "isPersonalOrganizationOwner": false, "syncPaused": false, "leaveRequestedAt": Value::Null }),
-    );
-    assert_eq!(
-        wd_done["lastWorkflowResult"]["data"]["outcome"],
-        "withdrawn"
-    );
-}
-
-#[test]
 fn remote_org_update_roster_entry() {
     let (host, mut state) = setup_sync(true);
     let ur = call_ok(
