@@ -321,10 +321,11 @@ JSON.stringify([
 ])
 ```
 
-Public keys use canonical base64. JSON tuple order is fixed. The trust domain
-is the canonical API base URL, including its base path. The web destination is
-only a launch location: verification uses the configured API and never switches
-servers based on a link. Algorithm changes require a new link format.
+Public keys use canonical base64. JSON tuple order is fixed. The token carries
+the canonical API base URL with its base path; the engine hashes and compares
+under its origin ([open: `createLink`](../audits/sign-in-workflows.md#proposed-order)).
+The web destination is only a launch location: verification uses the configured
+API and never switches servers. Algorithm changes require a new link format.
 
 Contacts and Roster accept identity links for manual onboarding (Add by
 Identity Link), and a group's add-member field accepts a pasted link for a user
@@ -338,8 +339,7 @@ with another API. Opening a received link works without it.
 
 A link authenticates the exact identity bundle provided by its owner. It cannot
 rotate an existing pin; conflicting keys remain a hard failure. This format
-does not prove currentness,
-revocation, or the freshness of signed policies;
+does not prove currentness, revocation, or the freshness of signed policies;
 [transparency](../../keying-design/verification.md#transparency-and-checkpointing)
 and currentness remain open in
 [#2186](https://github.com/a2f0/tearleads/issues/2186). Link-verification errors

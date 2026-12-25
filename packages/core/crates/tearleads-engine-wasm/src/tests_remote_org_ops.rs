@@ -241,6 +241,10 @@ fn an_identity_link_to_other_keys_is_refused() {
 
         let confirmed = run(&with("expectedBundleFingerprint", json!(link)));
         assert_eq!(confirmed["ok"], true, "{confirmed}");
-        assert_eq!(run(&is_confirmed)["data"]["found"], true);
+        let known = run(&is_confirmed);
+        assert_eq!(known["data"]["found"], true);
+        for answer in [confirmed, known] {
+            assert_eq!(answer["data"]["bundleFingerprint"], link);
+        }
     }
 }
