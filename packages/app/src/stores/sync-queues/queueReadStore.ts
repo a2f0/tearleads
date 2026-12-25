@@ -12,6 +12,14 @@ import {
   transitionQueueRead,
 } from "./queueReadMachine";
 
+export interface QueueReadWatchOptions {
+  /**
+   * Request the store's fuller read mode (such as what each waiting folder
+   * holds back for) while this watch stays active.
+   */
+  readonly detailed?: boolean;
+}
+
 /**
  * One durable SDK queue, read for every view of one domain scope: the Sync
  * Status tray app, the System Monitor report, and the Explorer panels share
@@ -32,17 +40,21 @@ export interface QueueReadStore<TSource, TItem> {
   syncEngineRevision: (revision: number | null) => void;
   /**
    * Keep the queue current, reading it with `source`, until the returned
-   * function is called. The first watch, and a watch with a source other than
-   * the one being read, reads at once; the newest watch's source is read.
-   * While anything watches, the store follows its change signals itself.
+   * function is called. The first watch, a watch with a source other than
+   * the one being read, and the first `detailed` watch read at once; the
+   * newest watch's source is read. While anything watches, the store follows
+   * its change signals itself.
    */
-  watch: (source: TSource) => () => void;
+  watch: (source: TSource, options?: QueueReadWatchOptions) => () => void;
 }
 
 export interface QueueReadStoreOptions<TSource, TItem> {
   /** The quiet period a change signal waits for, so a burst reads once. */
   readonly coalesceMs: number;
-  readonly read: (source: TSource) => Promise<ReadonlyArray<TItem>>;
+  readonly read: (
+    source: TSource,
+    options: { readonly detailed: boolean },
+  ) => Promise<ReadonlyArray<TItem>>;
   /** Subscribe to every signal that can change the queue. */
   readonly subscribeToChanges: (onChange: () => void) => () => void;
 }
@@ -97,6 +109,32 @@ function createListenerRegistry() {
   };
 }
 
+function createWatchRegistry<TSource>() {
+  // Open watches, oldest first; the newest one's source is read.
+  const watches: Array<{
+    readonly detailed: boolean;
+    readonly source: TSource;
+  }> = [];
+  return {
+    add(source: TSource, detailed: boolean) {
+      const entry = { detailed, source };
+      const previousSource = watches.at(-1)?.source;
+      const wasDetailed = watches.some((watch) => watch.detailed);
+      watches.push(entry);
+      return {
+        entry,
+        shouldReadNow: previousSource !== source || (detailed && !wasDetailed),
+      };
+    },
+    currentSource: () => watches.at(-1)?.source,
+    hasDetailed: () => watches.some((watch) => watch.detailed),
+    isEmpty: () => watches.length === 0,
+    remove(entry: { readonly detailed: boolean; readonly source: TSource }) {
+      watches.splice(watches.indexOf(entry), 1);
+    },
+  };
+}
+
 export function createQueueReadStore<TSource, TItem>(
   options: QueueReadStoreOptions<TSource, TItem>,
 ): QueueReadStore<TSource, TItem> {
@@ -106,15 +144,10 @@ export function createQueueReadStore<TSource, TItem>(
   let published: QueueReadState<TItem> = state;
   const listeners = createListenerRegistry();
   let loop = IDLE_QUEUE_READ_LOOP;
-  // Open watches, oldest first; the newest one's source is read.
-  const watches: Array<{ readonly source: TSource }> = [];
+  const watches = createWatchRegistry<TSource>();
   let stopFollowingChanges: (() => void) | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const engineRevisions = createEngineRevisionTracker();
-
-  function currentSource(): TSource | undefined {
-    return watches.at(-1)?.source;
-  }
 
   function dispatch(event: QueueReadEvent<TItem>) {
     const next = transitionQueueRead(state, event);
@@ -138,7 +171,7 @@ export function createQueueReadStore<TSource, TItem>(
         options.coalesceMs,
       );
     }
-    const source = currentSource();
+    const source = watches.currentSource();
     // Requests are only made while watched, so a started read has a source.
     if (
       loop.status === "reading" &&
@@ -151,12 +184,14 @@ export function createQueueReadStore<TSource, TItem>(
   async function read(source: TSource, request: number) {
     dispatch({ read: request, type: "read-started" });
     try {
-      const items = await options.read(source);
+      const items = await options.read(source, {
+        detailed: watches.hasDetailed(),
+      });
       // Every watch in this scope reads the same database, so a result is
       // kept whichever watch's source produced it.
       dispatch({ items, read: request, type: "read-finished" });
     } catch (error) {
-      if (source === currentSource())
+      if (source === watches.currentSource())
         dispatch({
           message: unknownErrorMessage(error),
           read: request,
@@ -165,42 +200,40 @@ export function createQueueReadStore<TSource, TItem>(
       // A failure from a source no longer read (a reopened database, or a
       // closed view's handle) is dropped, and the current source reads next,
       // so the views still watching never wait on a failure they cannot see.
-      else if (watches.length > 0) step({ immediate: true, type: "requested" });
+      else if (!watches.isEmpty()) step({ immediate: true, type: "requested" });
     } finally {
-      step({ type: "read-settled", watched: watches.length > 0 });
+      step({ type: "read-settled", watched: !watches.isEmpty() });
     }
   }
 
   function onChange() {
-    if (watches.length > 0) step({ immediate: false, type: "requested" });
+    if (!watches.isEmpty()) step({ immediate: false, type: "requested" });
   }
 
   return {
     getSnapshot: () => published,
     readNow() {
-      if (watches.length > 0) step({ immediate: true, type: "requested" });
+      if (!watches.isEmpty()) step({ immediate: true, type: "requested" });
     },
     subscribe: listeners.subscribe,
     syncEngineRevision(revision) {
       engineRevisions.sync(revision, () => {
-        if (watches.length > 0) step({ immediate: true, type: "requested" });
+        if (!watches.isEmpty()) step({ immediate: true, type: "requested" });
       });
     },
-    watch(source) {
-      const entry = { source };
-      const previousSource = currentSource();
-      watches.push(entry);
+    watch(source, watchOptions) {
+      const { entry, shouldReadNow } = watches.add(
+        source,
+        watchOptions?.detailed === true,
+      );
       stopFollowingChanges ??= options.subscribeToChanges(onChange);
-      // An unwatched store may be stale, and a new source may be a reopened
-      // database, so either reads at once.
-      if (previousSource !== source)
-        step({ immediate: true, type: "requested" });
+      if (shouldReadNow) step({ immediate: true, type: "requested" });
       let stopped = false;
       return () => {
         if (stopped) return;
         stopped = true;
-        watches.splice(watches.indexOf(entry), 1);
-        if (watches.length > 0) return;
+        watches.remove(entry);
+        if (!watches.isEmpty()) return;
         // An unwatched queue keeps its rows but stops reading; the next watch
         // reads at once.
         stopFollowingChanges?.();

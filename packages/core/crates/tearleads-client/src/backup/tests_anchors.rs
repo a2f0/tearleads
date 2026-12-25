@@ -19,6 +19,7 @@ use super::header::{
 use super::schema::{BackupCreateKind, validate_create_statement};
 use super::table::{BackupRow, BackupSqlValue, BackupTable, parse_iso_timestamp_ms};
 use crate::dispatch_bytes;
+use crate::repos::restored_checkpoints::RestoredCheckpoint;
 
 fn str_val(s: &str) -> BackupSqlValue {
     BackupSqlValue::String(s.to_owned())
@@ -127,7 +128,7 @@ fn iso_timestamp_validation_handles_valid_and_invalid_dates() {
 }
 
 #[test]
-fn access_manifest_and_principal_policy_anti_rollback_and_forks() {
+fn a_file_changes_no_access_manifest_checkpoint_of_this_device() {
     let hash_a = "a".repeat(64);
     let hash_b = "b".repeat(64);
     let access_cols = &[
@@ -163,12 +164,38 @@ fn access_manifest_and_principal_policy_anti_rollback_and_forks() {
         access_cols,
         vec![access_row(3.0, &hash_b)],
     );
-    let merged = merge_access_manifest_checkpoints(Some(&cur), Some(&older))
-        .unwrap()
-        .unwrap();
-    assert_eq!(merged.rows[0].get("epoch"), Some(&num_val(3.0)));
+    let newer = make_table(
+        "access_manifest_checkpoints",
+        access_cols,
+        vec![access_row(4.0, &hash_b)],
+    );
+    let from_newer = RestoredCheckpoint {
+        object_kind: "document".to_owned(),
+        object_id: "doc-1".to_owned(),
+        organization_id: "org-1".to_owned(),
+        position: 4,
+        hash: hash_b.clone(),
+    };
+    // Whatever the file says, this device keeps its own.
+    for (file, from_file) in [
+        (&older, vec![]),
+        (&cur, vec![]),
+        (&newer, vec![from_newer.clone()]),
+    ] {
+        let merged = merge_access_manifest_checkpoints(Some(&cur), Some(file)).unwrap();
+        assert_eq!(merged.own.as_ref(), Some(&cur));
+        assert_eq!(merged.from_file, from_file);
+    }
+    let first = merge_access_manifest_checkpoints(None, Some(&newer)).unwrap();
+    assert_eq!(first.own.unwrap().rows, []);
+    assert_eq!(first.from_file, [from_newer]);
     assert!(merge_access_manifest_checkpoints(Some(&cur), Some(&forked)).is_err());
+}
 
+#[test]
+fn a_file_changes_no_principal_policy_checkpoint_of_this_device() {
+    let hash_a = "a".repeat(64);
+    let hash_b = "b".repeat(64);
     let policy_cols = &[
         "principal_type",
         "principal_id",
@@ -203,16 +230,30 @@ fn access_manifest_and_principal_policy_anti_rollback_and_forks() {
     ]);
     let cur_p = make_table("principal_policy_checkpoints", policy_cols, vec![pinned]);
     let unpin_p = make_table("principal_policy_checkpoints", policy_cols, vec![unpinned]);
+    let from_pinned = RestoredCheckpoint {
+        object_kind: "group".to_owned(),
+        object_id: "grp-1".to_owned(),
+        organization_id: "org-1".to_owned(),
+        position: 2,
+        hash: hash_a,
+    };
+    // A file's version does not become that of a group which this device only knows of.
+    let merged = merge_principal_policy_checkpoints(Some(&unpin_p), Some(&cur_p)).unwrap();
+    assert_eq!(merged.own.as_ref(), Some(&unpin_p));
+    assert_eq!(merged.from_file, [from_pinned]);
+    // A file that names no version says nothing to compare.
+    let merged = merge_principal_policy_checkpoints(None, Some(&unpin_p)).unwrap();
+    assert_eq!(merged.own.unwrap().rows, []);
+    assert_eq!(merged.from_file, []);
     let bad_owner_p = make_table(
         "principal_policy_checkpoints",
         policy_cols,
         vec![wrong_owner],
     );
     // Unpinned never clears an existing pin.
-    let kept = merge_principal_policy_checkpoints(Some(&cur_p), Some(&unpin_p))
-        .unwrap()
-        .unwrap();
-    assert_eq!(kept.rows[0].get("version"), Some(&num_val(2.0)));
+    let kept = merge_principal_policy_checkpoints(Some(&cur_p), Some(&unpin_p)).unwrap();
+    assert_eq!(kept.own.as_ref(), Some(&cur_p));
+    assert_eq!(kept.from_file, []);
     // Organization ownership disagreement is refused.
     assert!(merge_principal_policy_checkpoints(Some(&cur_p), Some(&bad_owner_p)).is_err());
 }

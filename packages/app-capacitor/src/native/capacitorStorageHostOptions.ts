@@ -2,7 +2,9 @@ import { PERSISTENT_STORAGE_POLICY } from "@tearleads/client-sdk/sqlite";
 import type { AppHostConfigOptions } from "app/host/AppHostConfig";
 import {
   createCapacitorNativeEngineClient,
+  createCapacitorNativeEngineIdentityKeys,
   createCapacitorWebEngineClient,
+  createCapacitorWebEngineIdentityKeys,
   deleteCapacitorNativeEngineDatabase,
   deleteCapacitorWebEngineDatabase,
 } from "./capacitorNativeEngineClient";
@@ -33,6 +35,7 @@ export function resolveCapacitorStorageHostOptions(
   | "createEngineClient"
   | "createWrappingKeyKeystore"
   | "deleteEngineDatabase"
+  | "engineIdentityKeys"
   | "releaseDatabaseOnPageHide"
   | "storagePersistence"
 > {
@@ -51,6 +54,9 @@ export function resolveCapacitorStorageHostOptions(
     deleteEngineDatabase: useNativeEngine
       ? (options) => deleteCapacitorNativeEngineDatabase(plugin, options)
       : deleteCapacitorWebEngineDatabase,
+    engineIdentityKeys: useNativeEngine
+      ? createCapacitorNativeEngineIdentityKeys(plugin)
+      : createCapacitorWebEngineIdentityKeys(),
     ...resolveCapacitorKeyringHostOptions({
       isNativePlatform,
       platform,

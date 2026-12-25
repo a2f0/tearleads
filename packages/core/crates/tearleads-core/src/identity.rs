@@ -18,6 +18,7 @@
 
 mod bip39;
 mod bundle;
+mod check;
 mod compat;
 mod text;
 mod wordlist;
@@ -27,6 +28,7 @@ use core::fmt;
 use zeroize::Zeroizing;
 
 pub use self::bundle::user_identity_bundle_fingerprint;
+pub use self::check::{IdentityCheckError, check_identity_key_pairs};
 use crate::CoreError;
 use crate::hash::{hkdf_sha256_expand, hkdf_sha256_extract};
 use crate::pqc::{ML_DSA87_SEED_BYTES, ML_KEM1024_SEED_BYTES, ml_dsa87_keygen, ml_kem1024_keygen};

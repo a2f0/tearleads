@@ -107,9 +107,9 @@ export class World {
     return device;
   }
 
-  /** A blank unauthenticated install connected to this world's API. */
-  openBlankDevice(label: string): Promise<Device> {
-    return Device.openBlank(this.origin, label);
+  /** An install that has not signed in, with an empty database and no key but `user`'s. */
+  openBlankDevice(label: string, user?: User): Promise<Device> {
+    return Device.openBlank(this.origin, label, user?.keys);
   }
 
   /** Registers a newly paired or recovered device under `user`. */

@@ -388,17 +388,15 @@ describe("a renewal with an enrollment that got no answer", () => {
   });
 });
 
-describe("a sign-in key that the server refuses", () => {
+describe("a device key that the server refuses", () => {
   const refusals = [
-    ["the API that does not know it", 404, "Unknown fingerprint", true],
-    ["a proxy without the API behind it", 404, "HTTP 404", false],
-    ["another route", 404, "User not found", false],
-    ["an API that is not ready", 503, "Unknown fingerprint", false],
+    ["as one that it does not know", "device_unregistered", true],
+    ["for another reason", undefined, false],
   ] as const;
-  for (const [name, status, error, removed] of refusals) {
-    test(`answered by ${name}`, async () => {
+  for (const [name, errorCode, removed] of refusals) {
+    test(name, async () => {
       const { engine, signIn, tearleads } = await install([], {
-        onSignIn: () => ({ error, kind: "error", status }),
+        onSignIn: () => ({ error: "no", errorCode, kind: "error" }),
         storedStatus: "enrolled",
       });
       expect(await signIn()).toBe(false);
@@ -412,17 +410,4 @@ describe("a sign-in key that the server refuses", () => {
       expect(engine.enrollCalls).toBe(0);
     });
   }
-
-  test("says nothing about a device if it is the root key", async () => {
-    const { engine, signIn, tearleads } = await install([], {
-      onSignIn: () => ({
-        error: "Unknown fingerprint",
-        kind: "error",
-        status: 404,
-      }),
-    });
-    expect(await signIn()).toBe(false);
-    expect(engine.signInKeys).toEqual(["root"]);
-    expect(tearleads.session.deviceSignInRemoved).toBe(false);
-  });
 });

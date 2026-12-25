@@ -101,13 +101,10 @@ export type CancelDocumentMoveResult =
   | { readonly cancelled: false }
   | {
       readonly cancelled: true;
-      readonly linkedContainerIds: ReadonlyArray<string>;
-      readonly mode: "reverted" | "reconciled_partial";
       readonly restoredContainerId: string | null;
     };
 
 export interface CopyDocumentToContainerInput {
-  readonly allowCrossOrganizationCopy?: boolean | undefined;
   readonly sourceLocalId: string;
   readonly targetContainerId: string;
 }

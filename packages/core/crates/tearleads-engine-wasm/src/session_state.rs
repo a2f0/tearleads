@@ -21,10 +21,6 @@ use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
 use crate::sync_runtime::WasmSyncRuntime;
 
-#[path = "stored_files.rs"]
-mod stored_files;
-pub(crate) use stored_files::StoredFiles;
-
 /// Blob encryption key + namespace installed once per WASM instance.
 #[derive(Clone)]
 pub struct InstalledBlobEncryption {
@@ -189,11 +185,10 @@ impl SliceBadgeCountCache {
 
 /// Borrowed per-turn dependencies shared by [`WasmSyncRuntime`] (installed blob
 /// encryption key for attachment sync + live editing session manager for
-/// remote-purge recovery + files that must not be deleted as unused).
+/// remote-purge recovery and for the files of unsaved edits).
 pub(crate) struct SyncHostDeps<'a> {
     pub(crate) blob_encryption: Option<&'a InstalledBlobEncryption>,
     pub(crate) editing_sessions: &'a mut DocumentSessionManager,
-    pub(crate) stored_files: &'a StoredFiles,
 }
 
 /// Mutable per-WASM-instance state owned by `wasm_abi.rs` (single-threaded
@@ -204,7 +199,6 @@ pub struct WasmEngineState {
     pub(crate) sync: Option<WasmSyncRuntime>,
     pub(crate) editing_sessions: DocumentSessionManager,
     pub(crate) backup_sessions: BackupStreamSessionStore,
-    pub(crate) stored_files: StoredFiles,
     pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
     pub(crate) slice_badge_counts: SliceBadgeCountCache,
     pub(crate) primary_doc_cache: ContainerPrimaryDocCache,
@@ -269,7 +263,6 @@ impl WasmEngineState {
         self.backup_sessions.clear_metadata_only();
         self.slice_badge_counts.clear();
         self.primary_doc_cache.clear();
-        // `stored_files` stays too: an edit of the app may still need them.
         // Deliberately preserve `local_seeding_policy` across `clearSession` so
         // an instance initialized with `allowLocalSeeding: false` cannot be
         // escalated to `true` via `clearSession` + `installBlobKey`.
@@ -393,7 +386,6 @@ impl WasmEngineState {
             ref blob_encryption,
             ref mut sync,
             ref mut editing_sessions,
-            ref stored_files,
             ..
         } = *self;
         let runtime = sync.as_mut().ok_or_else(sync_not_initialized_err)?;
@@ -402,7 +394,6 @@ impl WasmEngineState {
             SyncHostDeps {
                 blob_encryption: blob_encryption.as_ref(),
                 editing_sessions,
-                stored_files,
             },
         ))
     }

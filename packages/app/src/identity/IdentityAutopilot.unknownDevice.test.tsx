@@ -31,7 +31,6 @@ import {
   logOut,
   pairInstall,
   removeOtherDevice,
-  sendToAccountFolder,
   sentSince,
   signedIn,
   storedDevice,
@@ -145,7 +144,6 @@ for (const lost of ["at the log out", "with its database"] as const) {
       expect(added?.status).toBe("enrolled");
       expect(added?.deviceId).not.toBe(device?.deviceId);
       await expectPlatforms(install, ["Web browser", "Web browser"]);
-      await sendToAccountFolder(install, SIGNED_OUT_NOTE);
       await expectNotes(other, [EARLIER_NOTE, SIGNED_OUT_NOTE]);
     },
     PANE_LONG_ASYNC_TEST_TIMEOUT_MS * 3,

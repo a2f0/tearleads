@@ -259,7 +259,7 @@ mod refuted_roles;
 #[cfg(test)]
 mod refuted_roles_edge_tests;
 #[cfg(test)]
-mod refuted_roles_tests;
+pub(crate) mod refuted_roles_tests;
 /// Atomic local SQLite remote-sync reset and purged personal-org replacement rebind.
 pub mod remote_reset;
 mod remote_reset_clear;

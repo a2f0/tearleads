@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import * as Crypto from "@tearleads/crypto";
+import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import {
   answerAccountNamePrompt,
@@ -19,6 +19,7 @@ import {
   createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../test/helpers/paneTestUtils";
+import { testEngineIdentityKeys } from "../../test/helpers/testEngineIdentityKeys";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
@@ -32,7 +33,7 @@ test(
       // The restore opens the vault the original account's engine closed.
       reopenableEngineVaults: true,
     });
-    using generate = spyOn(Crypto, "createIdentitySeedPhrase");
+    using generate = spyOn(testEngineIdentityKeys, "create");
     const original = renderLifecyclePane(config);
     await chooseNewIdentity(original.pane);
     expect(generate).not.toHaveBeenCalled();
@@ -88,7 +89,7 @@ test(
   "onboarding restores from a passphrase filled from the password manager",
   async () => {
     useTestApiAppHandlers();
-    const passphrase = Crypto.createIdentitySeedPhrase();
+    const passphrase = createIdentitySeedPhrase();
     const config = createTestHostConfig({
       autoProvisionIdentity: true,
       promptAccountName: true,

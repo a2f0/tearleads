@@ -30,6 +30,7 @@ type ContainerDocExtraRequest = Extract<
     readonly method:
       | "getContainer"
       | "deleteDocument"
+      | "checkDocumentFiles"
       | "listDocumentContainerLinks"
       | "listDocumentHistory"
       | "listContacts";
@@ -175,6 +176,11 @@ function dispatchContainerDocExtra(
             : {}),
         }),
       };
+    case "checkDocumentFiles":
+      return {
+        files: engine.checkDocumentFiles(request.localId, request.files),
+        kind: "documentFilesChecked",
+      };
     case "listDocumentContainerLinks":
       return {
         containerIds: engine.listDocumentContainerLinks(request.localId),
@@ -288,6 +294,7 @@ export function dispatchExtraEngineCommand(
   switch (request.method) {
     case "getContainer":
     case "deleteDocument":
+    case "checkDocumentFiles":
     case "listDocumentContainerLinks":
     case "listDocumentHistory":
     case "listContacts":

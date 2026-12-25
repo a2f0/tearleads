@@ -9,7 +9,9 @@ topology and container metadata state. A pass runs in this order:
 
 1. Run verified local root and system-slot reconciliation (folding pre-auth
    roots and local system-folder copies — including copies already sitting
-   directly under a kept account root — into verified server twins).
+   directly under a kept account root — into verified server twins). Work that
+   was written in the local folder follows without a question if only the user
+   can read the twin. Otherwise it waits until the user agrees with the place.
 2. Sync pending local container create intents (including verified adoption of
    hydrated or `409 container_manifest_already_exists` creates).
 3. Sync pending local container move intents.
@@ -90,7 +92,8 @@ kept back for them. A note that a listing hides in a folder does not count as
 being in there, because the user does not see it when they move that folder.
 The write queue names one of the things that a folder waits for in this way, and
 how many more there are. It is the only list of waiting changes that asks for
-this, because it takes a while to work out if many notes wait.
+this, because it takes a while to work out if many notes wait. If working it out
+fails, the list still opens without those reasons and the SDK logs the error.
 
 Two things keep no folder back. One is a move that is not tried again until the
 user does something, or that waits for one like that: it was denied, needs

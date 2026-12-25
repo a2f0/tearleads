@@ -289,20 +289,20 @@ except the one that sent the state. A sign-in in flight during the removal is
 rechecked after its session is stored. The periodic check for suspension also
 refuses a session whose device the chain no longer holds, so one that the sweep
 missed ends within one activity interval. Every session records the user's root
-signing fingerprint and may submit the same: see
-[Device signers](#device-signers).
+signing fingerprint and may submit the same: see [signers](#device-signers).
 
-The SDK signs in with the install's device key once it is stored as `enrolled`
-([`engineAuthLoginHelpers.ts`](../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts)).
-It uses the root key only for an account's first sign-in here, to finish an
-enrollment, or if [asked](user-device-pairing.md#changing-the-users-devices). If
-an enrollment got no answer before, it signs in again with the device key. If
-the device was removed, it ends the session and refuses. After any other
-failure, such as a missing code, it keeps the root session, which names no
-device and ends when any device is removed. A database that is not ready, an
-unset trust domain, a failed enrollment lookup, and a removed device never fall
-back to the root key. `listSessions()` reports each session's `deviceId`, null
-for a root session that has enrolled none. See [staying signed in](user-device-pairing.md#staying-signed-in).
+The page offers its root key, if it holds one, and the engine picks the key by
+the device that it has stored
+([`commands_remote_auth_key.rs`](../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_auth_key.rs)):
+the device key once the device is `enrolled`. The root key serves only an
+account's first sign-in here, to finish an enrollment, or if
+[asked](user-device-pairing.md#changing-the-users-devices), never for a record
+that cannot be read. It refuses with `device_removed`, `device_unknown` (no
+device of an account that it knows), or `device_unregistered` (the API, unsigned,
+does not know the key). If an enrollment got no answer before, the SDK signs in
+again with the device key. If the device was removed, it ends the session. After
+any other failure, such as a missing code, it keeps the root session, which ends
+when any device goes. See [renewal](user-device-pairing.md#staying-signed-in).
 
 ## Device signers
 

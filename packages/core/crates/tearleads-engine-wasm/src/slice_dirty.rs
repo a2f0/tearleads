@@ -151,6 +151,11 @@ fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec
             SliceId::SystemMonitor,
         ]),
         "ensureSystemContainer"
+            if result.get("documentsMoved").and_then(Value::as_bool) == Some(true) =>
+        {
+            Some(crate::proto_containers_mutations::DELETE_PURGE_SLICES.to_vec())
+        }
+        "ensureSystemContainer"
             if result.get("created").and_then(Value::as_bool) == Some(true)
                 || result.get("promoted").and_then(Value::as_bool) == Some(true)
                 || result.get("intentEnqueued").and_then(Value::as_bool) == Some(true)

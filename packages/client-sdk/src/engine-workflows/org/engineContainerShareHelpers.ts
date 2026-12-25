@@ -1,5 +1,4 @@
 import { toFingerprint } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
 import type { EngineClient } from "../../engine";
 import type { ContainerContentsStoreRuntime } from "../../workflows/shared/shellRuntimeTypes";
@@ -8,10 +7,7 @@ import {
   resolveEncryptionSecretKeys,
 } from "../engineLiveSyncCredentials";
 import { readNonEmptyString, readRecordField } from "../engineRemoteWorkflow";
-import {
-  callerDeviceSignerOf,
-  resolveEngineOrgSigner,
-} from "./engineOrgSigner";
+import { resolveEngineOrgSigner } from "./engineOrgSigner";
 
 export async function resolveShareAuthorContext(input: {
   readonly apiBaseUrl: string | undefined;
@@ -41,17 +37,7 @@ export async function resolveShareAuthorContext(input: {
     signer: signer.credentials,
     userId: callerUserId,
   });
-  const rootSigningPublicKeyBase64 = runtime.crypto.signingKeyPair
-    ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
-    : null;
-  return {
-    callerDeviceSigner: callerDeviceSignerOf(signer, callerUserId),
-    callerUserId,
-    credentials,
-    rootSigningKeyFingerprint,
-    rootSigningPublicKeyBase64,
-    signer,
-  };
+  return { callerUserId, credentials, signer };
 }
 
 /** Throws if the engine's `answer` is that it knows nobody who vouches for the user. */

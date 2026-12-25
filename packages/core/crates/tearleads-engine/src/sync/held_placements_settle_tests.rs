@@ -10,7 +10,11 @@ use tearleads_client::repos::documents::{
     delete_document_local_records, replace_document_container_links,
     update_document_projection_container,
 };
-use tearleads_core::canonical::StringSet;
+use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::restored_checkpoints::{
+    RestoredCheckpoint, list_restored_checkpoints, replace_restored_checkpoints,
+};
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::evidence::PlacementEvidence::{Claimed, Disputed, Hidden};
 use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, list_into, shown};
@@ -23,7 +27,11 @@ use crate::sync::document_link_set_helpers::persist_link_set_local_ack;
 use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::projections_citations::HeldProjectionCitations;
 use crate::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
-use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
+use crate::sync::root_founders::Founders;
+use crate::sync::vouched_users::accept_signed_document;
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for,
+};
 use crate::test_support::FixedClock;
 
 /// The server has accepted that this device changed the note to `head`.
@@ -34,6 +42,15 @@ fn store_own(device: &mut Device, note: &Note, head: &Value) -> Result<(), SyncE
     store_own_link_set(db, "documents", &note.id, &linked, head, &after(0))
 }
 
+/// This device starts a change from `head`, which it already had.
+fn accept_held(device: &mut Device, head: &Value) -> Result<(), SyncError> {
+    let world = &mut device.world;
+    let signers = signer_keys_for(&[&world.alice]);
+    let founders = Founders::known_to(&world.alice.author, false);
+    let (db, groups, now) = (&mut world.db, StringMap::new(), after(0));
+    accept_signed_document(db, &founders, head, &signers, &groups, &now)
+}
+
 fn verified(device: &mut Device, note: &Note) -> Vec<String> {
     let db = &mut device.world.db;
     list_access_manifest_checkpoints_of_object(db, "document", &note.id)
@@ -41,6 +58,35 @@ fn verified(device: &mut Device, note: &Note) -> Vec<String> {
         .into_iter()
         .map(|head| head.manifest_hash)
         .collect()
+}
+
+/// A restored file names a later head of the note than the one that this device already
+/// had. The server can have that later one.
+#[test]
+fn a_head_that_this_device_had_is_not_behind_a_file() {
+    for is_own_change in [true, false] {
+        let mut device = Device::new();
+        let note = device.unread_note("doc-1");
+        let in_file = RestoredCheckpoint {
+            object_kind: "document".to_owned(),
+            object_id: note.id.clone(),
+            organization_id: "org-1".to_owned(),
+            position: 9,
+            hash: "ab".repeat(32),
+        };
+        replace_restored_checkpoints(&mut device.world.db, &[in_file]).unwrap();
+        let taken = if is_own_change {
+            store_own(&mut device, &note, note.head())
+        } else {
+            accept_held(&mut device, note.head())
+        };
+        taken.unwrap();
+        assert_eq!(verified(&mut device, &note), [Note::hash_of(note.head())]);
+        let db = &mut device.world.db;
+        assert_eq!(list_security_incidents(db, 10).unwrap(), []);
+        let open = list_restored_checkpoints(db, "document", &note.id).unwrap();
+        assert_eq!(open.len(), 1, "{is_own_change}");
+    }
 }
 
 /// The user deletes the note, or moves it, while its head is on the way to the lane. That

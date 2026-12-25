@@ -23,7 +23,7 @@ pub(crate) use self::hydrate::{
 };
 pub(crate) use self::local_files::{
     HeldSlots, delete_unnamed_local_file, forget_fetched_again, holds_every_attachment,
-    intact_file_length, list_held_slots, store_downloaded_file,
+    list_held_slots, store_downloaded_file,
 };
 pub(crate) use self::upload::persist_bound_attachment;
 pub(crate) use self::upload_bind::{
@@ -57,6 +57,8 @@ pub use self::keys::{
     BLOB_CONTENT_KEY_KEM_WRAP_SUITE, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,
     compute_blob_target_hash, unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
 };
+pub use self::local_files::{intact_file_length, local_file_key, seed_file_key};
+
 pub use self::parts::{
     EncryptedUploadPartsLayout, MAX_MULTIPART_BLOB_PART_BYTES, compute_blob_chunk_count,
     compute_blob_content_metadata_hash, compute_blob_encrypted_byte_length,

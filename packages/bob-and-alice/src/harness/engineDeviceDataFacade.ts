@@ -124,6 +124,7 @@ function createContainerContentsFacade(
       return createEngineDocumentQueries(
         engine,
         shell.containerContents.documentQueries(),
+        shell.logError,
       );
     },
     loadDocumentInfo(input): Promise<DocumentInfo> {

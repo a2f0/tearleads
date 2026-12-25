@@ -31,6 +31,7 @@ function rulesOf(methods: ReadonlyArray<string>): Record<string, string> {
   );
 }
 
+const IDENTITY = `${ENGINE}EngineIdentityService/`;
 const REMOTE = `${ENGINE}EngineRemoteWorkflowService/`;
 
 /** Every rule the worker has, as `[rule, service, methods]`. */
@@ -51,6 +52,13 @@ const RULE_TABLE: ReadonlyArray<
   ["refuse", SYSTEM, ["AddedLater"]],
   ["refuse", REMOTE, ["SeedAddedLater"]],
   ["refuse", BILLING, ["WorkflowAddedLater"]],
+  ["refuse", IDENTITY, ["AddedLater"]],
+  // The calls that need no database.
+  [
+    "withoutDatabase",
+    IDENTITY,
+    ["CreateIdentity", "DeriveIdentity", "CheckIdentity"],
+  ],
   [
     "forward",
     SYSTEM,

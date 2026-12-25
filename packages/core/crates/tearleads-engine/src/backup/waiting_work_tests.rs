@@ -113,8 +113,12 @@ fn an_attachment_waits_only_with_its_file() {
         put_pending(&mut elsewhere, slot, key);
         put_held(&mut elsewhere, slot, key, detached);
     }
+    // The server has this one, so the next sync fetches it again.
+    put_held(&mut elsewhere, "sent-from-there", "own-2", "NULL");
     let file = PreparedFile::of(&mut elsewhere);
-    let _ = file.restore_with_files(&mut device, &["brought"]).unwrap();
+    let restored = file.restore_with_files(&mut device, &["brought"]).unwrap();
+    // Of the four, the user has removed two, and one has been uploaded.
+    assert_eq!(restored.dropped_file_count, 1);
 
     let waiting = slots(&mut device, PENDING);
     assert_eq!(waiting, ["in-the-file", "waits-here"]);
@@ -168,7 +172,8 @@ fn a_file_of_this_device_goes_only_to_the_note_that_it_was_in() {
         let mut device = open("device.db", &[both]);
         let mut elsewhere = open("elsewhere.db", &[both, only_in_file]);
         let file = PreparedFile::of(&mut elsewhere);
-        file.restore_onto(&mut device).unwrap();
+        let restored = file.restore(&mut device).unwrap();
+        assert_eq!(restored.dropped_file_count, usize::from(!stays), "{name}");
         let kept: &[&str] = if stays { &["slot"] } else { &[] };
         assert_eq!(slots(&mut device, PENDING), kept, "{name}");
         assert_eq!(slots(&mut device, HELD), kept, "{name}");

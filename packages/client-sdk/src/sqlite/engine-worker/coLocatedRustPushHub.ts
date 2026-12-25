@@ -59,6 +59,7 @@ function extractPayloadDirtyHints(
     case "systemContainerEnsured":
       return {
         created: payload.result.created,
+        documentsMoved: payload.result.documentsMoved,
         intentEnqueued: payload.result.intentEnqueued,
         metadataUpdated: payload.result.metadataUpdated,
         promoted: payload.result.promoted,
@@ -69,6 +70,8 @@ function extractPayloadDirtyHints(
       return { confirmed: payload.result.confirmed };
     case "downloadHistoryCleared":
       return { cleared: payload.cleared };
+    case "documentCopied":
+      return payload.result.saved;
     case "documentContentRestored":
       return {
         calendarChanged: payload.result.calendarChanged,

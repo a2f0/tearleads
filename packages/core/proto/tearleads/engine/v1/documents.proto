@@ -10,6 +10,7 @@ import "tearleads/engine/v1/sync_types.proto";
 // index-backfill, and blame-inspection commands.
 service EngineDocumentService {
   rpc SaveDocument(SaveDocumentRequest) returns (SaveDocumentResponse);
+  rpc CopyDocument(CopyDocumentRequest) returns (CopyDocumentResponse);
   rpc ReadDocument(ReadDocumentRequest) returns (ReadDocumentResponse);
   rpc DeleteDocument(DeleteDocumentRequest) returns (DeleteDocumentResponse);
   rpc ListDocuments(ListDocumentsRequest) returns (ListDocumentsResponse);
@@ -20,6 +21,7 @@ service EngineDocumentService {
   rpc RestoreDocumentContent(RestoreDocumentContentRequest) returns (RestoreDocumentContentResponse);
   rpc RunIndexBackfillBatch(RunIndexBackfillBatchRequest) returns (RunIndexBackfillBatchResponse);
   rpc InspectDocumentBlame(InspectDocumentBlameRequest) returns (InspectDocumentBlameResponse);
+  rpc CheckDocumentFiles(CheckDocumentFilesRequest) returns (CheckDocumentFilesResponse);
 }
 
 // Wrapper preserving explicit null (delete field) vs empty string in map<string, NullableStringValue>.
@@ -70,6 +72,15 @@ message DocumentAttachmentInput {
   string content_sha256 = 7 [(tearleads.core.v1.require_well_formed) = true];
 }
 
+// What there is to say about the file under `storage_key`.
+enum DocumentAttachmentCopy {
+  // Nothing: it is the recorded file and does not wait.
+  DOCUMENT_ATTACHMENT_COPY_UNSPECIFIED = 0;
+  DOCUMENT_ATTACHMENT_COPY_WAITS_FOR_UPLOAD = 1;
+  // It is another file than the document records.
+  DOCUMENT_ATTACHMENT_COPY_DIFFERS = 2;
+}
+
 message DocumentAttachmentInfo {
   string slot_id = 1;
   string name = 2;
@@ -77,6 +88,7 @@ message DocumentAttachmentInfo {
   uint64 byte_length = 4;
   string content_sha256 = 5;
   optional string storage_key = 6;
+  DocumentAttachmentCopy copy = 7;
 }
 
 message DocumentValidationIssue {
@@ -207,6 +219,23 @@ message SaveDocumentResponse {
   bool contact_changed = 10;
 }
 
+// Saves the content of a document as a new one in another folder.
+message CopyDocumentRequest {
+  string source_local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 3 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message CopyDocumentResponse {
+  SaveDocumentResponse saved = 1;
+  // The attachments whose file is not on this device. The copy lacks them.
+  repeated string skipped_attachment_names = 2;
+}
+
 message ReadDocumentRequest {
   string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
 }
@@ -219,6 +248,40 @@ message ReadDocumentResponse {
   repeated DocumentRowData rows = 5;
   repeated DocumentAttachmentInfo attachments = 6;
   string version_vector = 7;
+}
+
+// A file by the slot that names it and by its content.
+message DocumentFileRef {
+  string slot_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string content_sha256 = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+// Asks which of a document's files this device has. No file is read for it.
+message CheckDocumentFilesRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  repeated DocumentFileRef files = 2;
+}
+
+enum DocumentFileState {
+  DOCUMENT_FILE_STATE_UNSPECIFIED = 0;
+  // It is here, under `storage_key`.
+  DOCUMENT_FILE_STATE_HELD = 1;
+  // The slot has a file on record, and that is gone.
+  DOCUMENT_FILE_STATE_LOST = 2;
+  // It has not been here yet. The sync downloads it.
+  DOCUMENT_FILE_STATE_NOT_YET_HERE = 3;
+  // It could not be opened, which says nothing about whether it is lost.
+  DOCUMENT_FILE_STATE_UNREADABLE = 4;
+}
+
+message CheckedDocumentFile {
+  string slot_id = 1;
+  DocumentFileState state = 2;
+  optional string storage_key = 3;
+}
+
+message CheckDocumentFilesResponse {
+  repeated CheckedDocumentFile files = 1;
 }
 
 // What a local copy still has to be when it is deleted.

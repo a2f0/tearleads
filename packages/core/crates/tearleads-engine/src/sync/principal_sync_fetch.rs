@@ -5,8 +5,10 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
-    PrincipalPolicyPin, advance_principal_policy_checkpoint, pin_principal_policy_owner,
+    PrincipalPolicyCheckpoint, PrincipalPolicyPin, advance_principal_policy_checkpoint_along,
+    pin_principal_policy_owner,
 };
+use tearleads_client::repos::restored_checkpoints::VerifiedState;
 
 use super::http::SyncHttpClient;
 use super::principal_sync::{
@@ -82,6 +84,15 @@ where
     let bundle = client.get_json(&path, true)?;
     if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
         verify_unchanged_policy_response(&bundle, &existing_cp.pin, sent_conditional)?;
+        if let PrincipalPolicyPin::Pinned {
+            version,
+            state_hash,
+            ..
+        } = &existing_cp.pin
+        {
+            // Any state of a file that comes before this one was compared when it was read.
+            let _ = advance_to_newest(storage, req, *version, state_hash, &[])?;
+        }
         return Ok(PrincipalPolicySyncOutcome::Unchanged {
             checkpoint: existing_cp,
         });
@@ -96,21 +107,63 @@ where
     )?;
     let ver_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
-    let checkpoint = advance_principal_policy_checkpoint(
-        storage,
-        req.principal_type,
-        req.principal_id,
-        req.organization_id,
-        ver_i64,
-        &head.state_hash,
-        req.now_iso,
-    )
-    .map_err(SyncError::from)?;
+    let earlier = earlier_states(&bundle);
+    let checkpoint = advance_to_newest(storage, req, ver_i64, &head.state_hash, &earlier)?;
     Ok(PrincipalPolicySyncOutcome::Updated {
         head,
         checkpoint,
         bundle,
     })
+}
+
+/// The version and the hash of each state before the current one of `policy`, which is
+/// verified. The state after each of them names it.
+///
+/// A verified history is whole, so the place of a state is its version. What the server
+/// wrote there can be `3.0`, which is the same number to the signature.
+pub(super) fn earlier_states(policy: &Value) -> Vec<(i64, String)> {
+    let previous = policy.get("previousStates").and_then(Value::as_array);
+    let previous = previous.into_iter().flatten();
+    let states = previous.map(|entry| entry.get("state"));
+    let states = states.chain([policy.get("currentState")]);
+    (0..)
+        .zip(states)
+        .filter_map(|(version, state)| {
+            let before = state?.get("prevStateHash")?.as_str()?;
+            Some((version, before.to_owned()))
+        })
+        .collect()
+}
+
+/// The hash that `earlier` has for `version`.
+pub(super) fn hash_among(earlier: &[(i64, String)], version: i64) -> Option<String> {
+    let state = earlier.iter().find(|state| state.0 == version)?;
+    Some(state.1.clone())
+}
+
+/// Takes over the state that the server has just given as its newest one. `earlier` are
+/// states before it, see [`earlier_states`].
+fn advance_to_newest<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    req: &PrincipalPolicyResolveSyncRequest<'_>,
+    version: i64,
+    state_hash: &str,
+    earlier: &[(i64, String)],
+) -> Result<PrincipalPolicyCheckpoint, SyncError> {
+    let newest = VerifiedState {
+        object_kind: req.principal_type,
+        object_id: req.principal_id,
+        organization_id: req.organization_id,
+        position: version,
+        hash: state_hash,
+        is_newest: true,
+        now_iso: req.now_iso,
+    };
+    Ok(advance_principal_policy_checkpoint_along(
+        storage,
+        &newest,
+        &|version| hash_among(earlier, version),
+    )?)
 }
 
 fn build_policy_fetch_path(

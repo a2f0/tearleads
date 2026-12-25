@@ -36,28 +36,41 @@ interface UseOrgManagerDisableRosterUserParams {
   setMutating: Dispatch<SetStateAction<boolean>>;
 }
 
+/** What the removals led to. `failure` ended them, and the ones before it stand. */
+interface RosterRemovals {
+  readonly failure: { readonly error: unknown } | null;
+  readonly mutationResult: OrganizationGroupMutationResult | null;
+}
+
 async function removeRosterDisableMembershipTargets(input: {
   disabledUserId: string;
   isOperationActive: (organizationId: string) => boolean;
   organizationId: string;
   orgManagerActions: ReturnType<typeof useOrgManagerActions>;
   targets: ReadonlyArray<RosterDisableMembershipTarget>;
-}): Promise<{ mutationResult: OrganizationGroupMutationResult | null } | null> {
+}): Promise<RosterRemovals | null> {
   // The last removal's post-commit read model already reflects every earlier
   // one, so the refresh applies it instead of reading again.
+  let failure: RosterRemovals["failure"] = null;
   let mutationResult: OrganizationGroupMutationResult | null = null;
   for (const { groupId, name } of input.targets) {
     if (!input.isOperationActive(input.organizationId)) {
       return null;
     }
-    mutationResult = await input.orgManagerActions.removeUserFromGroup(
-      groupId,
-      input.disabledUserId,
-      name,
-    );
+    try {
+      mutationResult = await input.orgManagerActions.removeUserFromGroup(
+        groupId,
+        input.disabledUserId,
+        name,
+      );
+    } catch (error) {
+      if (!mutationResult) throw error;
+      failure = { error };
+      break;
+    }
   }
   return input.isOperationActive(input.organizationId)
-    ? { mutationResult }
+    ? { failure, mutationResult }
     : null;
 }
 
@@ -123,6 +136,7 @@ async function disableRosterUser(
         refreshSelectedUserDetail: input.refreshSelectedUserDetail,
         selectedUserIdRef: input.selectedUserIdRef,
       });
+      if (removed.failure) throw removed.failure.error;
     },
     setError: input.setError,
     setMutating: input.setMutating,

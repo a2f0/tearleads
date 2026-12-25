@@ -7,6 +7,7 @@ use tearleads_engine::crdt::document_shape::DocumentAttachment;
 use tearleads_engine::editing::{
     RestoreDocumentPayload, RestoreDocumentRow, RestoreDocumentSource,
 };
+use tearleads_engine::materializer::DocumentMaterializationSummary;
 use tearleads_proto::engine::v1::{
     LocalPurgeDocumentResult, PurgeDocumentRequest, PurgeDocumentResponse, RelinkDocumentRequest,
     RelinkDocumentResponse, RestoreDocumentContentRequest, RestoreDocumentContentResponse,
@@ -141,6 +142,16 @@ pub(crate) fn handle_save_document<H: EngineHostCallbacks>(
     )
     .map_err(EngineProtoError::from_cmd_err)?;
 
+    Ok(finish_save(ctx, local_id, update_id, summary))
+}
+
+/// Tells the views of a saved document, and the caller what was saved.
+pub(crate) fn finish_save<H: EngineHostCallbacks>(
+    ctx: &mut EngineDispatchCtx<'_, H>,
+    local_id: &str,
+    update_id: String,
+    summary: DocumentMaterializationSummary,
+) -> SaveDocumentResponse {
     let _ = ctx.state.editing_sessions.close_session(local_id);
     let dirty = dirty_slices_for_document_write(
         Some(&summary.document_kind),
@@ -149,7 +160,7 @@ pub(crate) fn handle_save_document<H: EngineHostCallbacks>(
     );
     ctx.state.bump_slices(&dirty);
 
-    Ok(SaveDocumentResponse {
+    SaveDocumentResponse {
         local_id: local_id.to_owned(),
         document_kind: summary.document_kind,
         title: summary.title,
@@ -160,7 +171,7 @@ pub(crate) fn handle_save_document<H: EngineHostCallbacks>(
         calendar_changed: summary.slice_changes.calendar,
         contact_projected: summary.contact_projected,
         contact_changed: summary.slice_changes.contact,
-    })
+    }
 }
 
 pub(crate) fn handle_purge_document<H: EngineHostCallbacks>(

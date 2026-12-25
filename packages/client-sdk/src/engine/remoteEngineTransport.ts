@@ -12,7 +12,6 @@ import type {
   CoLocatedRustSyncEffectRunner,
   CoLocatedSyncNetworkOptions,
 } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import { deriveLocalEngineBlobKey } from "../sqlite/engine-worker/localEngineBlobKey";
 import type {
   EngineClientCommand,
   EngineClientCommandResult,
@@ -25,8 +24,6 @@ import {
   type EngineInvalidationBatcher,
   extractCommandSyncStatus,
 } from "./engineTransportSyncHelpers";
-
-export { deriveLocalEngineBlobKey as deriveRemoteEngineBlobKey };
 
 /**
  * Low-level async channel bridging a WebView renderer (Electrobun or

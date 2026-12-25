@@ -475,8 +475,9 @@ Models under [`backup-restore/`](./backup-restore).
 
 [`backup-restore/TerminalAnchors.tla`](./backup-restore/TerminalAnchors.tla)
 models preservation of the three kinds of local trust anchor across full
-database restores: immutable purge decisions, append-only incident evidence,
-and monotone verification [checkpoints](../../docs/glossary/sync.md#checkpoint),
-including observations made after restore preflight. Its mapping lists every
-production anchor table by kind and the tables deliberately left out. See the
-[mapping and boundaries](./backup-restore/TerminalAnchors.md).
+database restores: immutable purge decisions, append-only incident evidence, and
+[checkpoints](../../docs/glossary/sync.md#checkpoint), which only name states
+that this device has verified itself, whatever the file says, including
+observations made after restore preflight. Its mapping lists every production
+anchor table by kind and the tables deliberately left out. See the [mapping and
+boundaries](./backup-restore/TerminalAnchors.md).

@@ -38,7 +38,10 @@ function getOrCreateScopedQueueStore<TItem>(
   stores: WeakMap<DomainScope, QueueReadStore<ContainerDocumentQueries, TItem>>,
   domainScope: DomainScope,
   coalesceMs: number,
-  read: (queries: ContainerDocumentQueries) => Promise<ReadonlyArray<TItem>>,
+  read: (
+    queries: ContainerDocumentQueries,
+    options: { readonly detailed: boolean },
+  ) => Promise<ReadonlyArray<TItem>>,
 ): QueueReadStore<ContainerDocumentQueries, TItem> {
   const existing = stores.get(domainScope);
   if (existing) return existing;
@@ -59,7 +62,10 @@ export function getOrCreatePendingWriteQueueStore(
     writeStoresByScope,
     domainScope,
     WRITE_QUEUE_COALESCE_MS,
-    (queries) => queries.listPendingWrites(),
+    (queries, { detailed }) =>
+      detailed
+        ? queries.listPendingWrites({ withLeavers: true })
+        : queries.listPendingWrites(),
   );
 }
 

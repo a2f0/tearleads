@@ -67,6 +67,7 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
       "deleteContainer",
       "purgeContainer",
       "emptyTrash",
+      "copyDocument",
       "relinkDocument",
       "restoreDocumentContent",
       "syncRefreshRootLane",

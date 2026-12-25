@@ -96,7 +96,7 @@ async function openDocumentKey(
 
 /**
  * Shares a folder with Bob by name, and has his laptop remove his phone, whose key opened
- * the folder.
+ * the folder. Alice is offline by then, or her install would give out new keys at once.
  */
 async function removeThePhone(current: World) {
   const alice = await current.register("alice");
@@ -130,6 +130,8 @@ async function removeThePhone(current: World) {
     (session) => session.isCurrent,
   )?.deviceId;
   if (!phoneId) throw new Error("expected the phone's device");
+  await aliceDevice.idle();
+  aliceDevice.setOnline(false);
   expect(await laptop.sdk.devices.remove(phoneId)).toEqual({
     personalOrgRotated: true,
     status: "removed",
@@ -164,13 +166,12 @@ test("after a device removal an administrator gives new keys to the groups and t
     survivingKey,
     wrapBefore,
   } = await removeThePhone(current);
-  const [, membersId] = await loadBuiltinGroupIds(aliceDevice);
 
   // Alice's install looks at the members' keys. It rotates Members to Bob's new one,
   // and then gives the folder a new key too.
-  await aliceDevice.idle();
   letADayPassSinceKeyLooks(aliceDevice);
   const admin = await current.restartDevice(alice, aliceDevice);
+  const [, membersId] = await loadBuiltinGroupIds(admin);
   await until(
     async () => (await readMemberKeyEpoch(admin, membersId, bob.userId)) === 2,
     "alice to rotate Members to Bob's new key",

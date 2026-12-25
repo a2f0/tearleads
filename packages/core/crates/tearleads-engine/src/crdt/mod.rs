@@ -3,11 +3,13 @@
 //! snapshot guards, version-vector arithmetic, and typed import refusal errors.
 
 mod attachments_rows;
+mod carry_edits;
 /// Structured Tearleads document shape (`text`, `metadata`, `fields`, `content`
 /// attachments, and `rows` list) over [`loro::LoroDoc`].
 pub mod document_shape;
 mod version_vectors;
 
+pub(crate) use self::carry_edits::carry_edits;
 pub use self::version_vectors::{
     VersionVectorSpan, decode_version_vector, empty_version_vector, encode_encoded_version_vector,
     encode_version_vector, encode_version_vector_counters, export_updates_in_range,

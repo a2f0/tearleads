@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import {
   type AttachmentAccessEventBody,
   type ContainerAccessEventBody,
+  type ContainerDeleteAccessEventBody,
   computeAccessEventBodyHash,
   type DocumentAccessEventBody,
   type KeyingCanonicalJson,
@@ -31,8 +32,10 @@ export async function createSignedAccessEvent(input: {
   readonly body:
     | AttachmentAccessEventBody
     | ContainerAccessEventBody
+    | ContainerDeleteAccessEventBody
     | DocumentAccessEventBody;
   readonly dependencyManifestHashes?: readonly string[];
+  readonly eventId?: string;
   readonly objectId: string;
   readonly objectKind: "blob" | "container" | "document";
   readonly organizationId: string;
@@ -42,7 +45,7 @@ export async function createSignedAccessEvent(input: {
   const event = await signAccessEvent(
     {
       version: 1,
-      eventId: crypto.randomUUID(),
+      eventId: input.eventId ?? crypto.randomUUID(),
       eventType: input.body.eventType,
       objectKind: input.objectKind,
       objectId: input.objectId,

@@ -15,7 +15,6 @@ import { runEngineContainerPurge } from "./engineContainerPurge";
 import {
   type EngineContainerOpsContext,
   ensureEngineSystemContainer,
-  reslotEngineLocalSystemContainer,
 } from "./engineSystemContainerOps";
 
 export type { EngineContainerOpsContext } from "./engineSystemContainerOps";
@@ -413,7 +412,5 @@ export function createEngineContainerStoreOperations(
     requestSync() {
       void ctx.client.dispatch({ method: "syncNow" }).catch(() => undefined);
     },
-    reslotLocalSystemContainer: (containerId, systemSlot) =>
-      reslotEngineLocalSystemContainer(ctx, containerId, systemSlot),
   };
 }

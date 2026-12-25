@@ -198,16 +198,15 @@ fn fuzz_backup_access_manifest_checkpoint_merge_monotonicity() {
                     "same-epoch differing hashes must be refused as equivocation"
                 );
             } else {
-                let table = merged.expect("non-conflicting checkpoints must merge").unwrap();
-                assert_eq!(table.rows.len(), 1);
-                let Some(BackupSqlValue::Number(winning_epoch)) = table.rows[0].get("epoch") else {
-                    panic!("expected numeric epoch");
-                };
-                assert!(
-                    (*winning_epoch - f64::from(local_epoch.max(restored_epoch))).abs()
-                        < f64::EPSILON,
-                    "merged epoch must equal max(local, restored)"
+                let merged = merged.expect("non-conflicting checkpoints must merge");
+                assert_eq!(
+                    merged.own.as_ref(),
+                    Some(&current),
+                    "a file must not change a checkpoint of this device"
                 );
+                let from_file: Vec<i64> = merged.from_file.iter().map(|it| it.position).collect();
+                let further = (restored_epoch > local_epoch).then_some(i64::from(restored_epoch));
+                assert_eq!(from_file, Vec::from_iter(further));
             }
         });
 }

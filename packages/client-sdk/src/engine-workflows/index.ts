@@ -11,9 +11,7 @@ export {
 } from "./auth/engineAuthActions";
 export {
   dispatchEngineLoginWorkflow,
-  type EngineLoginKeyResolution,
   ensureRootLoginDeviceEnrolled,
-  resolveEngineLoginKey,
 } from "./auth/engineAuthLoginHelpers";
 export {
   applyAuthenticatedEngineSession,
@@ -87,7 +85,6 @@ export {
   runRustEngineSeedPhraseRecovery,
 } from "./auth/enginePairingAndDevices";
 export { renewSessionViaEngine } from "./auth/engineRenewalSignIn";
-export { deriveSeedPhraseRootIdentity } from "./auth/engineSeedRecoveryOrchestrator";
 export { bindEngineSessionRenewal } from "./auth/engineSessionRenewal";
 export { bindEngineSessionRoot } from "./auth/engineSessionRoot";
 export {
@@ -104,10 +101,7 @@ export {
   mapEngineProjectionContainerToNode,
 } from "./containers/engineContainerMappers";
 export { createEngineDocumentLinks } from "./containers/engineDocumentLinks";
-export {
-  ensureEngineSystemContainer,
-  reslotEngineLocalSystemContainer,
-} from "./containers/engineSystemContainerOps";
+export { ensureEngineSystemContainer } from "./containers/engineSystemContainerOps";
 export {
   listEngineContainerDocumentSidebarWindow,
   listEngineContainerItemWindow,
@@ -164,12 +158,10 @@ export {
 export {
   buildEngineRestorePayload,
   createInitialEngineDocumentSnapshot,
-  type EngineAttachmentBlobProbeResult,
   localAttachmentStorageKey,
   mapEngineSessionToDocumentSnapshot,
   normalizeInitialFields,
-  prepareAttachmentUploadPayload,
-  probeEngineAttachmentBlobKey,
+  readAttachmentUpload,
 } from "./documents/engineDocumentStoreHelpers";
 export {
   createDocumentStoreLifecycle,
@@ -348,7 +340,6 @@ export {
   projectEngineGroupMembers,
   projectEngineUserDetail,
 } from "./org/engineOrgReadModelAdapter";
-export { collectEnginePolicySigners } from "./org/enginePolicyResolution";
 export {
   type RecoverEnginePurgedOrganizationInput,
   recoverEnginePurgedOrganization,

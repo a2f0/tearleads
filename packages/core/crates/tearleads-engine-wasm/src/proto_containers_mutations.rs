@@ -125,6 +125,7 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
             parent_id,
             organization_id,
             system_slot,
+            local_copy_id: validate_opt_non_empty(request.local_copy_id.as_deref(), "localCopyId")?,
             name,
             icon,
             defer_remote_sync: request.defer_remote_sync,
@@ -136,7 +137,7 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
         },
     )
     .map_err(|err| EngineProtoError::from_cmd_err(map_editing_error(&err)))?;
-    if res.intent_enqueued || res.released_documents {
+    if res.intent_enqueued || res.documents_moved {
         auto_enqueue_local_intents(ctx.state);
     }
     if res.metadata_updated {
@@ -148,7 +149,8 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
     }
     let created = res.action == EnsureSystemContainerAction::Created;
     let promoted = res.action == EnsureSystemContainerAction::Promoted;
-    if res.released_documents {
+    if res.documents_moved {
+        ctx.state.primary_doc_cache.clear();
         ctx.state.bump_slices(DELETE_PURGE_SLICES);
     } else if created || promoted || res.intent_enqueued || res.metadata_updated {
         ctx.state.bump_slices(CONTAINER_MUTATION_SLICES);
@@ -159,6 +161,7 @@ pub(crate) fn handle_ensure_system_container<H: EngineHostCallbacks>(
         promoted,
         intent_enqueued: res.intent_enqueued,
         metadata_updated: res.metadata_updated,
+        documents_moved: res.documents_moved,
     })
 }
 

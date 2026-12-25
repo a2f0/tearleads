@@ -152,6 +152,7 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
         const loginOut = parseRemoteWorkflowPayload(
           await driver.runWorkflow(
             clients.remote.remoteAuthWorkflow({
+              addDevice: true,
               claimToken,
               installSession: true,
               operation: RemoteAuthWorkflowOperation.LOGIN,

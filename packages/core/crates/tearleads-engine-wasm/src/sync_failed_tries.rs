@@ -32,8 +32,10 @@ pub(crate) struct FailedTry {
 #[derive(Debug, Default)]
 pub(crate) struct FailedTries(StringMap<FailedTry>);
 
+const NOTE_KEY_PREFIX: &str = "note:";
+
 fn note_key(local_id: &str) -> String {
-    format!("note:{local_id}")
+    format!("{NOTE_KEY_PREFIX}{local_id}")
 }
 
 /// `None` for the checks of a root folder, which everything else waits for.
@@ -55,6 +57,14 @@ impl FailedTries {
 
     pub(crate) fn of_new_note(&self, local_id: &str) -> Option<&FailedTry> {
         self.0.get(&note_key(local_id))
+    }
+
+    /// `(local_id, failed_at_ms)` for every new note whose last try failed.
+    pub(crate) fn failed_new_notes(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.0.iter().filter_map(|(key, entry)| {
+            key.strip_prefix(NOTE_KEY_PREFIX)
+                .map(|local_id| (local_id, entry.failed_at_ms))
+        })
     }
 
     pub(crate) fn note(&mut self, work: &ReplayWorkItem, failed_at_ms: u64, err: &SyncError) {
