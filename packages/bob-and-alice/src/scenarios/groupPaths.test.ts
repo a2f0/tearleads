@@ -70,14 +70,31 @@ test("a member keeps access while any of its groups still grants it", async () =
   await world.newDevice(carol);
   await expectAccess(world, document);
 
-  // The names of groups hang on the key of the root folder. A device that comes after
-  // that key was renewed names a new group, and another one reads the name.
+  for (let index = 1; index < epochs.length; index += 1) {
+    expect(epochs[index]).toBeGreaterThan(epochs[index - 1] ?? Infinity);
+  }
+  expectNoSecurityIncidents(world);
+}, 300_000);
+
+// The names of groups hang on the key of the root folder. A device that comes after that
+// key was renewed names a new group, and another one reads the name.
+test("a group can be named after a member of the root folder's group left", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const carol = await world.register("carol");
+  await world.addToOrganization(alice, carol);
   const root = world.root(alice);
+  const document = await world.createDocument(alice, root, "v1 alice");
+  const readers = await world.createGroup(alice, "Readers");
+  await world.addToGroup(alice, readers, carol);
   await world.shareWithGroup(alice, root, readers, "read");
   await expectAccess(world, document);
+
   const before = await world.keyEpoch(alice, root);
   await world.removeFromGroup(alice, readers, carol);
   expect(await world.keyEpoch(alice, root)).toBeGreaterThan(before);
+  const [laptop] = alice.devices;
+  if (!laptop) throw new Error("expected Alice's first device");
   const fresh = await world.newDevice(alice);
   await fresh.holdFolder(root.id);
   const later = await fresh.sdk.organizations.createGroup("Later");
@@ -87,9 +104,5 @@ test("a member keeps access while any of its groups still grants it", async () =
   const names = listed?.groups.map(({ groupId, name }) => [groupId, name]);
   expect(names).toContainEqual([later.groupId, "Later"]);
   await expectAccess(world, document);
-
-  for (let index = 1; index < epochs.length; index += 1) {
-    expect(epochs[index]).toBeGreaterThan(epochs[index - 1] ?? Infinity);
-  }
   expectNoSecurityIncidents(world);
-}, 300_000);
+}, 180_000);

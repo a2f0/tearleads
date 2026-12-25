@@ -8,7 +8,6 @@ import {
   within,
 } from "@testing-library/react";
 import invariant from "invariant";
-import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { useIdentityEngineClient } from "../../../src/providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../src/providers/sdk/TearleadsProvider";
@@ -29,7 +28,7 @@ function CapturePeerRuntime({
   engineClients,
   runtimes,
 }: {
-  engineClients?: Partial<Record<"left" | "right", EngineClient | null>>;
+  engineClients: Partial<Record<"left" | "right", EngineClient | null>>;
   runtimes: Partial<Record<"left" | "right", Tearleads>>;
 }) {
   const side = usePaneSide();
@@ -37,22 +36,16 @@ function CapturePeerRuntime({
   const engineClient = useIdentityEngineClient();
   useEffect(() => {
     runtimes[side] = tearleads;
-    if (engineClients) {
-      engineClients[side] = engineClient;
-    }
+    engineClients[side] = engineClient;
   }, [engineClient, engineClients, runtimes, side, tearleads]);
   return null;
 }
 
-export async function renderSeededDemo(options?: {
-  readonly children?: ReactNode;
-}): Promise<{
-  view: ReturnType<typeof renderDualPane>;
+export async function renderSeededDemo(): Promise<{
   leftPane: HTMLElement;
   rightPane: HTMLElement;
   leftRuntime: Tearleads;
   rightRuntime: Tearleads;
-  leftEngineClient: EngineClient | null;
   rightEngineClient: EngineClient | null;
 }> {
   const startIndex = listProxiedApiRequests().length;
@@ -62,10 +55,7 @@ export async function renderSeededDemo(options?: {
   const view = renderDualPane({
     seedPeerIdentities: true,
     children: (
-      <>
-        <CapturePeerRuntime engineClients={engineClients} runtimes={runtimes} />
-        {options?.children}
-      </>
+      <CapturePeerRuntime engineClients={engineClients} runtimes={runtimes} />
     ),
   });
   const leftPane = getPaneRoot(view, "left");
@@ -133,12 +123,10 @@ export async function renderSeededDemo(options?: {
   });
   invariant(runtimes.left && runtimes.right, "Expected both peer runtimes.");
   return {
-    view,
     leftPane,
     rightPane,
     leftRuntime: runtimes.left,
     rightRuntime: runtimes.right,
-    leftEngineClient: engineClients.left ?? null,
     rightEngineClient: engineClients.right ?? null,
   };
 }
