@@ -52,8 +52,6 @@ export {
   createClientSubsystemsServiceClient,
 } from "./generated/tearleads/client/v1/subsystems_client";
 export {
-  DeferredEnrollmentRetryEventKind,
-  DeferredEnrollmentRetryStatus,
   HeldHeadEventKind,
   HeldHeadStatus as CoreHeldHeadStatus,
   OrganizationCreationStatus as CoreOrganizationCreationStatus,

@@ -53,44 +53,6 @@ message TransitionOrganizationCreationResponse {
   bool changed = 2;
 }
 
-enum DeferredEnrollmentRetryStatus {
-  DEFERRED_ENROLLMENT_RETRY_STATUS_UNSPECIFIED = 0;
-  DEFERRED_ENROLLMENT_RETRY_STATUS_IDLE = 1;
-  DEFERRED_ENROLLMENT_RETRY_STATUS_WAITING = 2;
-  DEFERRED_ENROLLMENT_RETRY_STATUS_RETRYING = 3;
-  DEFERRED_ENROLLMENT_RETRY_STATUS_DISPOSED = 4;
-}
-
-enum DeferredEnrollmentRetryEventKind {
-  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_UNSPECIFIED = 0;
-  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_SCHEDULE = 1;
-  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_TIMER_FIRED = 2;
-  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_RETRY_SETTLED = 3;
-  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_RESET = 4;
-  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_DISPOSE = 5;
-}
-
-message TransitionDeferredEnrollmentRetryRequest {
-  DeferredEnrollmentRetryStatus status = 1;
-  uint32 current_attempt = 2;
-  double current_request_id = 3;
-  string current_scope_key = 4;
-  DeferredEnrollmentRetryEventKind event_kind = 5;
-  int32 max_attempts = 6;
-  double next_request_id = 7;
-  double event_request_id = 8;
-  string event_scope_key = 9;
-  bool retry_again = 10;
-}
-
-message TransitionDeferredEnrollmentRetryResponse {
-  DeferredEnrollmentRetryStatus status = 1;
-  uint32 attempt = 2;
-  double request_id = 3;
-  string scope_key = 4;
-  bool changed = 5;
-}
-
 enum PairingSessionStatus {
   PAIRING_SESSION_STATUS_UNSPECIFIED = 0;
   PAIRING_SESSION_STATUS_PENDING = 1;

@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/client/v1/subsystems_identity.proto.
  */
 export const file_tearleads_client_v1_subsystems_identity: GenFile = /*@__PURE__*/
-  fileDesc("Ci10ZWFybGVhZHMvY2xpZW50L3YxL3N1YnN5c3RlbXNfaWRlbnRpdHkucHJvdG8SE3RlYXJsZWFkcy5jbGllbnQudjEijAEKGVRyYW5zaXRpb25IZWxkSGVhZFJlcXVlc3QSMwoGc3RhdHVzGAEgASgOMiMudGVhcmxlYWRzLmNsaWVudC52MS5IZWxkSGVhZFN0YXR1cxI6CgpldmVudF9raW5kGAIgASgOMiYudGVhcmxlYWRzLmNsaWVudC52MS5IZWxkSGVhZEV2ZW50S2luZCJiChpUcmFuc2l0aW9uSGVsZEhlYWRSZXNwb25zZRIzCgZzdGF0dXMYASABKA4yIy50ZWFybGVhZHMuY2xpZW50LnYxLkhlbGRIZWFkU3RhdHVzEg8KB2NoYW5nZWQYAiABKAgiqgIKJVRyYW5zaXRpb25Pcmdhbml6YXRpb25DcmVhdGlvblJlcXVlc3QSPwoGc3RhdHVzGAEgASgOMi8udGVhcmxlYWRzLmNsaWVudC52MS5Pcmdhbml6YXRpb25DcmVhdGlvblN0YXR1cxIUCgxzYW1lX3JlcXVlc3QYAiABKAgSEgoKaGFzX3Jlc3VsdBgDIAEoCBIRCglyZXN1bHRfb2sYBCABKAgSFgoOcmVzdWx0X2lzX2h0dHAYBSABKAgSEwoLaHR0cF9zdGF0dXMYBiABKAUSEgoKZXJyb3JfY29kZRgHIAEoCRIdChVyZXBsYWNlc19vcmdhbml6YXRpb24YCCABKAgSIwobbmF0aXZlX3N1YnNjcmlwdGlvbl9yZXN0b3JlGAkgASgIInoKJlRyYW5zaXRpb25Pcmdhbml6YXRpb25DcmVhdGlvblJlc3BvbnNlEj8KBnN0YXR1cxgBIAEoDjIvLnRlYXJsZWFkcy5jbGllbnQudjEuT3JnYW5pemF0aW9uQ3JlYXRpb25TdGF0dXMSDwoHY2hhbmdlZBgCIAEoCCKAAwooVHJhbnNpdGlvbkRlZmVycmVkRW5yb2xsbWVudFJldHJ5UmVxdWVzdBJCCgZzdGF0dXMYASABKA4yMi50ZWFybGVhZHMuY2xpZW50LnYxLkRlZmVycmVkRW5yb2xsbWVudFJldHJ5U3RhdHVzEhcKD2N1cnJlbnRfYXR0ZW1wdBgCIAEoDRIaChJjdXJyZW50X3JlcXVlc3RfaWQYAyABKAESGQoRY3VycmVudF9zY29wZV9rZXkYBCABKAkSSQoKZXZlbnRfa2luZBgFIAEoDjI1LnRlYXJsZWFkcy5jbGllbnQudjEuRGVmZXJyZWRFbnJvbGxtZW50UmV0cnlFdmVudEtpbmQSFAoMbWF4X2F0dGVtcHRzGAYgASgFEhcKD25leHRfcmVxdWVzdF9pZBgHIAEoARIYChBldmVudF9yZXF1ZXN0X2lkGAggASgBEhcKD2V2ZW50X3Njb3BlX2tleRgJIAEoCRITCgtyZXRyeV9hZ2FpbhgKIAEoCCK4AQopVHJhbnNpdGlvbkRlZmVycmVkRW5yb2xsbWVudFJldHJ5UmVzcG9uc2USQgoGc3RhdHVzGAEgASgOMjIudGVhcmxlYWRzLmNsaWVudC52MS5EZWZlcnJlZEVucm9sbG1lbnRSZXRyeVN0YXR1cxIPCgdhdHRlbXB0GAIgASgNEhIKCnJlcXVlc3RfaWQYAyABKAESEQoJc2NvcGVfa2V5GAQgASgJEg8KB2NoYW5nZWQYBSABKAgiuAEKH1RyYW5zaXRpb25QYWlyaW5nU2Vzc2lvblJlcXVlc3QSOQoGc3RhdHVzGAEgASgOMikudGVhcmxlYWRzLmNsaWVudC52MS5QYWlyaW5nU2Vzc2lvblN0YXR1cxIYChBjYW5jZWxfcmVxdWVzdGVkGAIgASgIEkAKCmV2ZW50X2tpbmQYAyABKA4yLC50ZWFybGVhZHMuY2xpZW50LnYxLlBhaXJpbmdTZXNzaW9uRXZlbnRLaW5kIqQBCiBUcmFuc2l0aW9uUGFpcmluZ1Nlc3Npb25SZXNwb25zZRI5CgZzdGF0dXMYASABKA4yKS50ZWFybGVhZHMuY2xpZW50LnYxLlBhaXJpbmdTZXNzaW9uU3RhdHVzEhgKEGNhbmNlbF9yZXF1ZXN0ZWQYAiABKAgSGgoSdXNlX2V2ZW50X2FwcHJvdmVkGAMgASgIEg8KB2NoYW5nZWQYBCABKAgimwEKGUVuY3J5cHRpb25LZXlTY29wZU1lc3NhZ2USGAoLZGF0YWJhc2VfaWQYASABKAlIAIgBARIdChByb290X2ZpbmdlcnByaW50GAIgASgJSAGIAQESFAoHdXNlcl9pZBgDIAEoCUgCiAEBQg4KDF9kYXRhYmFzZV9pZEITChFfcm9vdF9maW5nZXJwcmludEIKCghfdXNlcl9pZCL+AgojVHJhbnNpdGlvblVzZXJFbmNyeXB0aW9uS2V5c1JlcXVlc3QSPQoGc3RhdHVzGAEgASgOMi0udGVhcmxlYWRzLmNsaWVudC52MS5Vc2VyRW5jcnlwdGlvbktleXNTdGF0dXMSRQoNY3VycmVudF9zY29wZRgCIAEoCzIuLnRlYXJsZWFkcy5jbGllbnQudjEuRW5jcnlwdGlvbktleVNjb3BlTWVzc2FnZRIZChFjdXJyZW50X2tleV9jb3VudBgDIAEoDRJECgpldmVudF9raW5kGAQgASgOMjAudGVhcmxlYWRzLmNsaWVudC52MS5Vc2VyRW5jcnlwdGlvbktleXNFdmVudEtpbmQSQwoLZXZlbnRfc2NvcGUYBSABKAsyLi50ZWFybGVhZHMuY2xpZW50LnYxLkVuY3J5cHRpb25LZXlTY29wZU1lc3NhZ2USFwoPZXZlbnRfa2V5X2NvdW50GAYgASgNEhIKCmtleXNfZXF1YWwYByABKAgizQEKJFRyYW5zaXRpb25Vc2VyRW5jcnlwdGlvbktleXNSZXNwb25zZRI9CgZzdGF0dXMYASABKA4yLS50ZWFybGVhZHMuY2xpZW50LnYxLlVzZXJFbmNyeXB0aW9uS2V5c1N0YXR1cxI9CgVzY29wZRgCIAEoCzIuLnRlYXJsZWFkcy5jbGllbnQudjEuRW5jcnlwdGlvbktleVNjb3BlTWVzc2FnZRIWCg51c2VfZXZlbnRfa2V5cxgDIAEoCBIPCgdjaGFuZ2VkGAQgASgIKpABCg5IZWxkSGVhZFN0YXR1cxIgChxIRUxEX0hFQURfU1RBVFVTX1VOU1BFQ0lGSUVEEAASHQoZSEVMRF9IRUFEX1NUQVRVU19ESVNBQkxFRBABEh0KGUhFTERfSEVBRF9TVEFUVVNfRUxJR0lCTEUQAhIeChpIRUxEX0hFQURfU1RBVFVTX0hFTERfU0VOVBADKoYBChFIZWxkSGVhZEV2ZW50S2luZBIkCiBIRUxEX0hFQURfRVZFTlRfS0lORF9VTlNQRUNJRklFRBAAEiQKIEhFTERfSEVBRF9FVkVOVF9LSU5EX0hFTERfTE9BREVEEAESJQohSEVMRF9IRUFEX0VWRU5UX0tJTkRfSEVMRF9NSVNTSU5HEAIqgAIKGk9yZ2FuaXphdGlvbkNyZWF0aW9uU3RhdHVzEiwKKE9SR0FOSVpBVElPTl9DUkVBVElPTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIoCiRPUkdBTklaQVRJT05fQ1JFQVRJT05fU1RBVFVTX1BFTkRJTkcQARIoCiRPUkdBTklaQVRJT05fQ1JFQVRJT05fU1RBVFVTX1JFRlVTRUQQAhI1CjFPUkdBTklaQVRJT05fQ1JFQVRJT05fU1RBVFVTX1NUQUxFX1VTRVJfS0VZX0VQT0NIEAMSKQolT1JHQU5JWkFUSU9OX0NSRUFUSU9OX1NUQVRVU19SRUNFSVZFRBAEKogCCh1EZWZlcnJlZEVucm9sbG1lbnRSZXRyeVN0YXR1cxIwCixERUZFUlJFRF9FTlJPTExNRU5UX1JFVFJZX1NUQVRVU19VTlNQRUNJRklFRBAAEikKJURFRkVSUkVEX0VOUk9MTE1FTlRfUkVUUllfU1RBVFVTX0lETEUQARIsCihERUZFUlJFRF9FTlJPTExNRU5UX1JFVFJZX1NUQVRVU19XQUlUSU5HEAISLQopREVGRVJSRURfRU5ST0xMTUVOVF9SRVRSWV9TVEFUVVNfUkVUUllJTkcQAxItCilERUZFUlJFRF9FTlJPTExNRU5UX1JFVFJZX1NUQVRVU19ESVNQT1NFRBAEKtsCCiBEZWZlcnJlZEVucm9sbG1lbnRSZXRyeUV2ZW50S2luZBI0CjBERUZFUlJFRF9FTlJPTExNRU5UX1JFVFJZX0VWRU5UX0tJTkRfVU5TUEVDSUZJRUQQABIxCi1ERUZFUlJFRF9FTlJPTExNRU5UX1JFVFJZX0VWRU5UX0tJTkRfU0NIRURVTEUQARI0CjBERUZFUlJFRF9FTlJPTExNRU5UX1JFVFJZX0VWRU5UX0tJTkRfVElNRVJfRklSRUQQAhI2CjJERUZFUlJFRF9FTlJPTExNRU5UX1JFVFJZX0VWRU5UX0tJTkRfUkVUUllfU0VUVExFRBADEi4KKkRFRkVSUkVEX0VOUk9MTE1FTlRfUkVUUllfRVZFTlRfS0lORF9SRVNFVBAEEjAKLERFRkVSUkVEX0VOUk9MTE1FTlRfUkVUUllfRVZFTlRfS0lORF9ESVNQT1NFEAUqrQEKFFBhaXJpbmdTZXNzaW9uU3RhdHVzEiYKIlBBSVJJTkdfU0VTU0lPTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIiCh5QQUlSSU5HX1NFU1NJT05fU1RBVFVTX1BFTkRJTkcQARIjCh9QQUlSSU5HX1NFU1NJT05fU1RBVFVTX0FQUFJPVkVEEAISJAogUEFJUklOR19TRVNTSU9OX1NUQVRVU19GSU5JU0hJTkcQAyr3AQoXUGFpcmluZ1Nlc3Npb25FdmVudEtpbmQSKgomUEFJUklOR19TRVNTSU9OX0VWRU5UX0tJTkRfVU5TUEVDSUZJRUQQABImCiJQQUlSSU5HX1NFU1NJT05fRVZFTlRfS0lORF9BUFBST1ZFEAESKwonUEFJUklOR19TRVNTSU9OX0VWRU5UX0tJTkRfQkVHSU5fRklOSVNIEAISLAooUEFJUklOR19TRVNTSU9OX0VWRU5UX0tJTkRfRklOSVNIX0ZBSUxFRBADEi0KKVBBSVJJTkdfU0VTU0lPTl9FVkVOVF9LSU5EX1JFUVVFU1RfQ0FOQ0VMEAQqnAIKGFVzZXJFbmNyeXB0aW9uS2V5c1N0YXR1cxIrCidVU0VSX0VOQ1JZUFRJT05fS0VZU19TVEFUVVNfVU5TUEVDSUZJRUQQABIqCiZVU0VSX0VOQ1JZUFRJT05fS0VZU19TVEFUVVNfVU5IWURSQVRFRBABEioKJlVTRVJfRU5DUllQVElPTl9LRVlTX1NUQVRVU19VTkVOUk9MTEVEEAISKAokVVNFUl9FTkNSWVBUSU9OX0tFWVNfU1RBVFVTX0VOUk9MTEVEEAMSJwojVVNFUl9FTkNSWVBUSU9OX0tFWVNfU1RBVFVTX1JFTU9WRUQQBBIoCiRVU0VSX0VOQ1JZUFRJT05fS0VZU19TVEFUVVNfRElTUE9TRUQQBSrFAgobVXNlckVuY3J5cHRpb25LZXlzRXZlbnRLaW5kEi8KK1VTRVJfRU5DUllQVElPTl9LRVlTX0VWRU5UX0tJTkRfVU5TUEVDSUZJRUQQABItCilVU0VSX0VOQ1JZUFRJT05fS0VZU19FVkVOVF9LSU5EX1NFVF9TQ09QRRABEjIKLlVTRVJfRU5DUllQVElPTl9LRVlTX0VWRU5UX0tJTkRfQURPUFRfRU5ST0xMRUQQAhIzCi9VU0VSX0VOQ1JZUFRJT05fS0VZU19FVkVOVF9LSU5EX01BUktfVU5FTlJPTExFRBADEjAKLFVTRVJfRU5DUllQVElPTl9LRVlTX0VWRU5UX0tJTkRfTUFSS19SRU1PVkVEEAQSKwonVVNFUl9FTkNSWVBUSU9OX0tFWVNfRVZFTlRfS0lORF9ESVNQT1NFEAViBnByb3RvMw");
+  fileDesc("Ci10ZWFybGVhZHMvY2xpZW50L3YxL3N1YnN5c3RlbXNfaWRlbnRpdHkucHJvdG8SE3RlYXJsZWFkcy5jbGllbnQudjEijAEKGVRyYW5zaXRpb25IZWxkSGVhZFJlcXVlc3QSMwoGc3RhdHVzGAEgASgOMiMudGVhcmxlYWRzLmNsaWVudC52MS5IZWxkSGVhZFN0YXR1cxI6CgpldmVudF9raW5kGAIgASgOMiYudGVhcmxlYWRzLmNsaWVudC52MS5IZWxkSGVhZEV2ZW50S2luZCJiChpUcmFuc2l0aW9uSGVsZEhlYWRSZXNwb25zZRIzCgZzdGF0dXMYASABKA4yIy50ZWFybGVhZHMuY2xpZW50LnYxLkhlbGRIZWFkU3RhdHVzEg8KB2NoYW5nZWQYAiABKAgiqgIKJVRyYW5zaXRpb25Pcmdhbml6YXRpb25DcmVhdGlvblJlcXVlc3QSPwoGc3RhdHVzGAEgASgOMi8udGVhcmxlYWRzLmNsaWVudC52MS5Pcmdhbml6YXRpb25DcmVhdGlvblN0YXR1cxIUCgxzYW1lX3JlcXVlc3QYAiABKAgSEgoKaGFzX3Jlc3VsdBgDIAEoCBIRCglyZXN1bHRfb2sYBCABKAgSFgoOcmVzdWx0X2lzX2h0dHAYBSABKAgSEwoLaHR0cF9zdGF0dXMYBiABKAUSEgoKZXJyb3JfY29kZRgHIAEoCRIdChVyZXBsYWNlc19vcmdhbml6YXRpb24YCCABKAgSIwobbmF0aXZlX3N1YnNjcmlwdGlvbl9yZXN0b3JlGAkgASgIInoKJlRyYW5zaXRpb25Pcmdhbml6YXRpb25DcmVhdGlvblJlc3BvbnNlEj8KBnN0YXR1cxgBIAEoDjIvLnRlYXJsZWFkcy5jbGllbnQudjEuT3JnYW5pemF0aW9uQ3JlYXRpb25TdGF0dXMSDwoHY2hhbmdlZBgCIAEoCCK4AQofVHJhbnNpdGlvblBhaXJpbmdTZXNzaW9uUmVxdWVzdBI5CgZzdGF0dXMYASABKA4yKS50ZWFybGVhZHMuY2xpZW50LnYxLlBhaXJpbmdTZXNzaW9uU3RhdHVzEhgKEGNhbmNlbF9yZXF1ZXN0ZWQYAiABKAgSQAoKZXZlbnRfa2luZBgDIAEoDjIsLnRlYXJsZWFkcy5jbGllbnQudjEuUGFpcmluZ1Nlc3Npb25FdmVudEtpbmQipAEKIFRyYW5zaXRpb25QYWlyaW5nU2Vzc2lvblJlc3BvbnNlEjkKBnN0YXR1cxgBIAEoDjIpLnRlYXJsZWFkcy5jbGllbnQudjEuUGFpcmluZ1Nlc3Npb25TdGF0dXMSGAoQY2FuY2VsX3JlcXVlc3RlZBgCIAEoCBIaChJ1c2VfZXZlbnRfYXBwcm92ZWQYAyABKAgSDwoHY2hhbmdlZBgEIAEoCCKbAQoZRW5jcnlwdGlvbktleVNjb3BlTWVzc2FnZRIYCgtkYXRhYmFzZV9pZBgBIAEoCUgAiAEBEh0KEHJvb3RfZmluZ2VycHJpbnQYAiABKAlIAYgBARIUCgd1c2VyX2lkGAMgASgJSAKIAQFCDgoMX2RhdGFiYXNlX2lkQhMKEV9yb290X2ZpbmdlcnByaW50QgoKCF91c2VyX2lkIv4CCiNUcmFuc2l0aW9uVXNlckVuY3J5cHRpb25LZXlzUmVxdWVzdBI9CgZzdGF0dXMYASABKA4yLS50ZWFybGVhZHMuY2xpZW50LnYxLlVzZXJFbmNyeXB0aW9uS2V5c1N0YXR1cxJFCg1jdXJyZW50X3Njb3BlGAIgASgLMi4udGVhcmxlYWRzLmNsaWVudC52MS5FbmNyeXB0aW9uS2V5U2NvcGVNZXNzYWdlEhkKEWN1cnJlbnRfa2V5X2NvdW50GAMgASgNEkQKCmV2ZW50X2tpbmQYBCABKA4yMC50ZWFybGVhZHMuY2xpZW50LnYxLlVzZXJFbmNyeXB0aW9uS2V5c0V2ZW50S2luZBJDCgtldmVudF9zY29wZRgFIAEoCzIuLnRlYXJsZWFkcy5jbGllbnQudjEuRW5jcnlwdGlvbktleVNjb3BlTWVzc2FnZRIXCg9ldmVudF9rZXlfY291bnQYBiABKA0SEgoKa2V5c19lcXVhbBgHIAEoCCLNAQokVHJhbnNpdGlvblVzZXJFbmNyeXB0aW9uS2V5c1Jlc3BvbnNlEj0KBnN0YXR1cxgBIAEoDjItLnRlYXJsZWFkcy5jbGllbnQudjEuVXNlckVuY3J5cHRpb25LZXlzU3RhdHVzEj0KBXNjb3BlGAIgASgLMi4udGVhcmxlYWRzLmNsaWVudC52MS5FbmNyeXB0aW9uS2V5U2NvcGVNZXNzYWdlEhYKDnVzZV9ldmVudF9rZXlzGAMgASgIEg8KB2NoYW5nZWQYBCABKAgqkAEKDkhlbGRIZWFkU3RhdHVzEiAKHEhFTERfSEVBRF9TVEFUVVNfVU5TUEVDSUZJRUQQABIdChlIRUxEX0hFQURfU1RBVFVTX0RJU0FCTEVEEAESHQoZSEVMRF9IRUFEX1NUQVRVU19FTElHSUJMRRACEh4KGkhFTERfSEVBRF9TVEFUVVNfSEVMRF9TRU5UEAMqhgEKEUhlbGRIZWFkRXZlbnRLaW5kEiQKIEhFTERfSEVBRF9FVkVOVF9LSU5EX1VOU1BFQ0lGSUVEEAASJAogSEVMRF9IRUFEX0VWRU5UX0tJTkRfSEVMRF9MT0FERUQQARIlCiFIRUxEX0hFQURfRVZFTlRfS0lORF9IRUxEX01JU1NJTkcQAiqAAgoaT3JnYW5pemF0aW9uQ3JlYXRpb25TdGF0dXMSLAooT1JHQU5JWkFUSU9OX0NSRUFUSU9OX1NUQVRVU19VTlNQRUNJRklFRBAAEigKJE9SR0FOSVpBVElPTl9DUkVBVElPTl9TVEFUVVNfUEVORElORxABEigKJE9SR0FOSVpBVElPTl9DUkVBVElPTl9TVEFUVVNfUkVGVVNFRBACEjUKMU9SR0FOSVpBVElPTl9DUkVBVElPTl9TVEFUVVNfU1RBTEVfVVNFUl9LRVlfRVBPQ0gQAxIpCiVPUkdBTklaQVRJT05fQ1JFQVRJT05fU1RBVFVTX1JFQ0VJVkVEEAQqrQEKFFBhaXJpbmdTZXNzaW9uU3RhdHVzEiYKIlBBSVJJTkdfU0VTU0lPTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIiCh5QQUlSSU5HX1NFU1NJT05fU1RBVFVTX1BFTkRJTkcQARIjCh9QQUlSSU5HX1NFU1NJT05fU1RBVFVTX0FQUFJPVkVEEAISJAogUEFJUklOR19TRVNTSU9OX1NUQVRVU19GSU5JU0hJTkcQAyr3AQoXUGFpcmluZ1Nlc3Npb25FdmVudEtpbmQSKgomUEFJUklOR19TRVNTSU9OX0VWRU5UX0tJTkRfVU5TUEVDSUZJRUQQABImCiJQQUlSSU5HX1NFU1NJT05fRVZFTlRfS0lORF9BUFBST1ZFEAESKwonUEFJUklOR19TRVNTSU9OX0VWRU5UX0tJTkRfQkVHSU5fRklOSVNIEAISLAooUEFJUklOR19TRVNTSU9OX0VWRU5UX0tJTkRfRklOSVNIX0ZBSUxFRBADEi0KKVBBSVJJTkdfU0VTU0lPTl9FVkVOVF9LSU5EX1JFUVVFU1RfQ0FOQ0VMEAQqnAIKGFVzZXJFbmNyeXB0aW9uS2V5c1N0YXR1cxIrCidVU0VSX0VOQ1JZUFRJT05fS0VZU19TVEFUVVNfVU5TUEVDSUZJRUQQABIqCiZVU0VSX0VOQ1JZUFRJT05fS0VZU19TVEFUVVNfVU5IWURSQVRFRBABEioKJlVTRVJfRU5DUllQVElPTl9LRVlTX1NUQVRVU19VTkVOUk9MTEVEEAISKAokVVNFUl9FTkNSWVBUSU9OX0tFWVNfU1RBVFVTX0VOUk9MTEVEEAMSJwojVVNFUl9FTkNSWVBUSU9OX0tFWVNfU1RBVFVTX1JFTU9WRUQQBBIoCiRVU0VSX0VOQ1JZUFRJT05fS0VZU19TVEFUVVNfRElTUE9TRUQQBSrFAgobVXNlckVuY3J5cHRpb25LZXlzRXZlbnRLaW5kEi8KK1VTRVJfRU5DUllQVElPTl9LRVlTX0VWRU5UX0tJTkRfVU5TUEVDSUZJRUQQABItCilVU0VSX0VOQ1JZUFRJT05fS0VZU19FVkVOVF9LSU5EX1NFVF9TQ09QRRABEjIKLlVTRVJfRU5DUllQVElPTl9LRVlTX0VWRU5UX0tJTkRfQURPUFRfRU5ST0xMRUQQAhIzCi9VU0VSX0VOQ1JZUFRJT05fS0VZU19FVkVOVF9LSU5EX01BUktfVU5FTlJPTExFRBADEjAKLFVTRVJfRU5DUllQVElPTl9LRVlTX0VWRU5UX0tJTkRfTUFSS19SRU1PVkVEEAQSKwonVVNFUl9FTkNSWVBUSU9OX0tFWVNfRVZFTlRfS0lORF9ESVNQT1NFEAViBnByb3RvMw");
 
 /**
  * @generated from message tearleads.client.v1.TransitionHeldHeadRequest
@@ -136,105 +136,6 @@ export const TransitionOrganizationCreationResponseSchema: GenMessage<Transition
   messageDesc(file_tearleads_client_v1_subsystems_identity, 3);
 
 /**
- * @generated from message tearleads.client.v1.TransitionDeferredEnrollmentRetryRequest
- */
-export type TransitionDeferredEnrollmentRetryRequest = Message<"tearleads.client.v1.TransitionDeferredEnrollmentRetryRequest"> & {
-  /**
-   * @generated from field: tearleads.client.v1.DeferredEnrollmentRetryStatus status = 1;
-   */
-  status: DeferredEnrollmentRetryStatus;
-
-  /**
-   * @generated from field: uint32 current_attempt = 2;
-   */
-  currentAttempt: number;
-
-  /**
-   * @generated from field: double current_request_id = 3;
-   */
-  currentRequestId: number;
-
-  /**
-   * @generated from field: string current_scope_key = 4;
-   */
-  currentScopeKey: string;
-
-  /**
-   * @generated from field: tearleads.client.v1.DeferredEnrollmentRetryEventKind event_kind = 5;
-   */
-  eventKind: DeferredEnrollmentRetryEventKind;
-
-  /**
-   * @generated from field: int32 max_attempts = 6;
-   */
-  maxAttempts: number;
-
-  /**
-   * @generated from field: double next_request_id = 7;
-   */
-  nextRequestId: number;
-
-  /**
-   * @generated from field: double event_request_id = 8;
-   */
-  eventRequestId: number;
-
-  /**
-   * @generated from field: string event_scope_key = 9;
-   */
-  eventScopeKey: string;
-
-  /**
-   * @generated from field: bool retry_again = 10;
-   */
-  retryAgain: boolean;
-};
-
-/**
- * Describes the message tearleads.client.v1.TransitionDeferredEnrollmentRetryRequest.
- * Use `create(TransitionDeferredEnrollmentRetryRequestSchema)` to create a new message.
- */
-export const TransitionDeferredEnrollmentRetryRequestSchema: GenMessage<TransitionDeferredEnrollmentRetryRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_client_v1_subsystems_identity, 4);
-
-/**
- * @generated from message tearleads.client.v1.TransitionDeferredEnrollmentRetryResponse
- */
-export type TransitionDeferredEnrollmentRetryResponse = Message<"tearleads.client.v1.TransitionDeferredEnrollmentRetryResponse"> & {
-  /**
-   * @generated from field: tearleads.client.v1.DeferredEnrollmentRetryStatus status = 1;
-   */
-  status: DeferredEnrollmentRetryStatus;
-
-  /**
-   * @generated from field: uint32 attempt = 2;
-   */
-  attempt: number;
-
-  /**
-   * @generated from field: double request_id = 3;
-   */
-  requestId: number;
-
-  /**
-   * @generated from field: string scope_key = 4;
-   */
-  scopeKey: string;
-
-  /**
-   * @generated from field: bool changed = 5;
-   */
-  changed: boolean;
-};
-
-/**
- * Describes the message tearleads.client.v1.TransitionDeferredEnrollmentRetryResponse.
- * Use `create(TransitionDeferredEnrollmentRetryResponseSchema)` to create a new message.
- */
-export const TransitionDeferredEnrollmentRetryResponseSchema: GenMessage<TransitionDeferredEnrollmentRetryResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_client_v1_subsystems_identity, 5);
-
-/**
  * @generated from message tearleads.client.v1.TransitionPairingSessionRequest
  */
 export type TransitionPairingSessionRequest = Message<"tearleads.client.v1.TransitionPairingSessionRequest"> & {
@@ -259,7 +160,7 @@ export type TransitionPairingSessionRequest = Message<"tearleads.client.v1.Trans
  * Use `create(TransitionPairingSessionRequestSchema)` to create a new message.
  */
 export const TransitionPairingSessionRequestSchema: GenMessage<TransitionPairingSessionRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_client_v1_subsystems_identity, 6);
+  messageDesc(file_tearleads_client_v1_subsystems_identity, 4);
 
 /**
  * @generated from message tearleads.client.v1.TransitionPairingSessionResponse
@@ -291,7 +192,7 @@ export type TransitionPairingSessionResponse = Message<"tearleads.client.v1.Tran
  * Use `create(TransitionPairingSessionResponseSchema)` to create a new message.
  */
 export const TransitionPairingSessionResponseSchema: GenMessage<TransitionPairingSessionResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_client_v1_subsystems_identity, 7);
+  messageDesc(file_tearleads_client_v1_subsystems_identity, 5);
 
 /**
  * @generated from message tearleads.client.v1.EncryptionKeyScopeMessage
@@ -318,7 +219,7 @@ export type EncryptionKeyScopeMessage = Message<"tearleads.client.v1.EncryptionK
  * Use `create(EncryptionKeyScopeMessageSchema)` to create a new message.
  */
 export const EncryptionKeyScopeMessageSchema: GenMessage<EncryptionKeyScopeMessage> = /*@__PURE__*/
-  messageDesc(file_tearleads_client_v1_subsystems_identity, 8);
+  messageDesc(file_tearleads_client_v1_subsystems_identity, 6);
 
 /**
  * @generated from message tearleads.client.v1.TransitionUserEncryptionKeysRequest
@@ -365,7 +266,7 @@ export type TransitionUserEncryptionKeysRequest = Message<"tearleads.client.v1.T
  * Use `create(TransitionUserEncryptionKeysRequestSchema)` to create a new message.
  */
 export const TransitionUserEncryptionKeysRequestSchema: GenMessage<TransitionUserEncryptionKeysRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_client_v1_subsystems_identity, 9);
+  messageDesc(file_tearleads_client_v1_subsystems_identity, 7);
 
 /**
  * @generated from message tearleads.client.v1.TransitionUserEncryptionKeysResponse
@@ -397,7 +298,7 @@ export type TransitionUserEncryptionKeysResponse = Message<"tearleads.client.v1.
  * Use `create(TransitionUserEncryptionKeysResponseSchema)` to create a new message.
  */
 export const TransitionUserEncryptionKeysResponseSchema: GenMessage<TransitionUserEncryptionKeysResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_client_v1_subsystems_identity, 10);
+  messageDesc(file_tearleads_client_v1_subsystems_identity, 8);
 
 /**
  * @generated from enum tearleads.client.v1.HeldHeadStatus
@@ -493,83 +394,6 @@ export const OrganizationCreationStatusSchema: GenEnum<OrganizationCreationStatu
   enumDesc(file_tearleads_client_v1_subsystems_identity, 2);
 
 /**
- * @generated from enum tearleads.client.v1.DeferredEnrollmentRetryStatus
- */
-export enum DeferredEnrollmentRetryStatus {
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_STATUS_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED = 0,
-
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_STATUS_IDLE = 1;
-   */
-  IDLE = 1,
-
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_STATUS_WAITING = 2;
-   */
-  WAITING = 2,
-
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_STATUS_RETRYING = 3;
-   */
-  RETRYING = 3,
-
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_STATUS_DISPOSED = 4;
-   */
-  DISPOSED = 4,
-}
-
-/**
- * Describes the enum tearleads.client.v1.DeferredEnrollmentRetryStatus.
- */
-export const DeferredEnrollmentRetryStatusSchema: GenEnum<DeferredEnrollmentRetryStatus> = /*@__PURE__*/
-  enumDesc(file_tearleads_client_v1_subsystems_identity, 3);
-
-/**
- * @generated from enum tearleads.client.v1.DeferredEnrollmentRetryEventKind
- */
-export enum DeferredEnrollmentRetryEventKind {
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED = 0,
-
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_SCHEDULE = 1;
-   */
-  SCHEDULE = 1,
-
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_TIMER_FIRED = 2;
-   */
-  TIMER_FIRED = 2,
-
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_RETRY_SETTLED = 3;
-   */
-  RETRY_SETTLED = 3,
-
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_RESET = 4;
-   */
-  RESET = 4,
-
-  /**
-   * @generated from enum value: DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_DISPOSE = 5;
-   */
-  DISPOSE = 5,
-}
-
-/**
- * Describes the enum tearleads.client.v1.DeferredEnrollmentRetryEventKind.
- */
-export const DeferredEnrollmentRetryEventKindSchema: GenEnum<DeferredEnrollmentRetryEventKind> = /*@__PURE__*/
-  enumDesc(file_tearleads_client_v1_subsystems_identity, 4);
-
-/**
  * @generated from enum tearleads.client.v1.PairingSessionStatus
  */
 export enum PairingSessionStatus {
@@ -598,7 +422,7 @@ export enum PairingSessionStatus {
  * Describes the enum tearleads.client.v1.PairingSessionStatus.
  */
 export const PairingSessionStatusSchema: GenEnum<PairingSessionStatus> = /*@__PURE__*/
-  enumDesc(file_tearleads_client_v1_subsystems_identity, 5);
+  enumDesc(file_tearleads_client_v1_subsystems_identity, 3);
 
 /**
  * @generated from enum tearleads.client.v1.PairingSessionEventKind
@@ -634,7 +458,7 @@ export enum PairingSessionEventKind {
  * Describes the enum tearleads.client.v1.PairingSessionEventKind.
  */
 export const PairingSessionEventKindSchema: GenEnum<PairingSessionEventKind> = /*@__PURE__*/
-  enumDesc(file_tearleads_client_v1_subsystems_identity, 6);
+  enumDesc(file_tearleads_client_v1_subsystems_identity, 4);
 
 /**
  * @generated from enum tearleads.client.v1.UserEncryptionKeysStatus
@@ -675,7 +499,7 @@ export enum UserEncryptionKeysStatus {
  * Describes the enum tearleads.client.v1.UserEncryptionKeysStatus.
  */
 export const UserEncryptionKeysStatusSchema: GenEnum<UserEncryptionKeysStatus> = /*@__PURE__*/
-  enumDesc(file_tearleads_client_v1_subsystems_identity, 7);
+  enumDesc(file_tearleads_client_v1_subsystems_identity, 5);
 
 /**
  * @generated from enum tearleads.client.v1.UserEncryptionKeysEventKind
@@ -716,5 +540,5 @@ export enum UserEncryptionKeysEventKind {
  * Describes the enum tearleads.client.v1.UserEncryptionKeysEventKind.
  */
 export const UserEncryptionKeysEventKindSchema: GenEnum<UserEncryptionKeysEventKind> = /*@__PURE__*/
-  enumDesc(file_tearleads_client_v1_subsystems_identity, 8);
+  enumDesc(file_tearleads_client_v1_subsystems_identity, 6);
 

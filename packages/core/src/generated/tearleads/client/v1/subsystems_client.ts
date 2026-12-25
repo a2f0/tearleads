@@ -5,8 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { JudgeLoroOrphanWindowResponse, TransitionConnectAttemptWaitResponse, TransitionHeldCopyCheckResponse, TransitionLoroIsolationResponse, TransitionLoroRuntimeHealthResponse, TransitionLoroWindowDrainResponse, TransitionOwedListingReadResponse, TransitionReconnectRefreshResponse, TransitionRemovedSlotDetachResponse, TransitionTreeCatchUpResponse } from "./subsystems_pb";
 import { JudgeLoroOrphanWindowRequestSchema, JudgeLoroOrphanWindowResponseSchema, TransitionConnectAttemptWaitRequestSchema, TransitionConnectAttemptWaitResponseSchema, TransitionHeldCopyCheckRequestSchema, TransitionHeldCopyCheckResponseSchema, TransitionLoroIsolationRequestSchema, TransitionLoroIsolationResponseSchema, TransitionLoroRuntimeHealthRequestSchema, TransitionLoroRuntimeHealthResponseSchema, TransitionLoroWindowDrainRequestSchema, TransitionLoroWindowDrainResponseSchema, TransitionOwedListingReadRequestSchema, TransitionOwedListingReadResponseSchema, TransitionReconnectRefreshRequestSchema, TransitionReconnectRefreshResponseSchema, TransitionRemovedSlotDetachRequestSchema, TransitionRemovedSlotDetachResponseSchema, TransitionTreeCatchUpRequestSchema, TransitionTreeCatchUpResponseSchema } from "./subsystems_pb";
-import type { TransitionDeferredEnrollmentRetryResponse, TransitionHeldHeadResponse, TransitionOrganizationCreationResponse, TransitionPairingSessionResponse, TransitionUserEncryptionKeysResponse } from "./subsystems_identity_pb";
-import { TransitionDeferredEnrollmentRetryRequestSchema, TransitionDeferredEnrollmentRetryResponseSchema, TransitionHeldHeadRequestSchema, TransitionHeldHeadResponseSchema, TransitionOrganizationCreationRequestSchema, TransitionOrganizationCreationResponseSchema, TransitionPairingSessionRequestSchema, TransitionPairingSessionResponseSchema, TransitionUserEncryptionKeysRequestSchema, TransitionUserEncryptionKeysResponseSchema } from "./subsystems_identity_pb";
+import type { TransitionHeldHeadResponse, TransitionOrganizationCreationResponse, TransitionPairingSessionResponse, TransitionUserEncryptionKeysResponse } from "./subsystems_identity_pb";
+import { TransitionHeldHeadRequestSchema, TransitionHeldHeadResponseSchema, TransitionOrganizationCreationRequestSchema, TransitionOrganizationCreationResponseSchema, TransitionPairingSessionRequestSchema, TransitionPairingSessionResponseSchema, TransitionUserEncryptionKeysRequestSchema, TransitionUserEncryptionKeysResponseSchema } from "./subsystems_identity_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -31,7 +31,6 @@ export interface ClientSubsystemsServiceClient {
   readonly transitionTreeCatchUp: (request?: MessageInitShape<typeof TransitionTreeCatchUpRequestSchema>) => TransitionTreeCatchUpResponse;
   readonly transitionHeldHead: (request?: MessageInitShape<typeof TransitionHeldHeadRequestSchema>) => TransitionHeldHeadResponse;
   readonly transitionOrganizationCreation: (request?: MessageInitShape<typeof TransitionOrganizationCreationRequestSchema>) => TransitionOrganizationCreationResponse;
-  readonly transitionDeferredEnrollmentRetry: (request?: MessageInitShape<typeof TransitionDeferredEnrollmentRetryRequestSchema>) => TransitionDeferredEnrollmentRetryResponse;
   readonly transitionPairingSession: (request?: MessageInitShape<typeof TransitionPairingSessionRequestSchema>) => TransitionPairingSessionResponse;
   readonly transitionUserEncryptionKeys: (request?: MessageInitShape<typeof TransitionUserEncryptionKeysRequestSchema>) => TransitionUserEncryptionKeysResponse;
 }
@@ -73,9 +72,6 @@ export function createClientSubsystemsServiceClient(transport: CoreWasmTransport
     },
     transitionOrganizationCreation(request) {
       return callCoreRpc(transport, "tearleads.client.v1.ClientSubsystemsService/TransitionOrganizationCreation", TransitionOrganizationCreationRequestSchema, TransitionOrganizationCreationResponseSchema, request);
-    },
-    transitionDeferredEnrollmentRetry(request) {
-      return callCoreRpc(transport, "tearleads.client.v1.ClientSubsystemsService/TransitionDeferredEnrollmentRetry", TransitionDeferredEnrollmentRetryRequestSchema, TransitionDeferredEnrollmentRetryResponseSchema, request);
     },
     transitionPairingSession(request) {
       return callCoreRpc(transport, "tearleads.client.v1.ClientSubsystemsService/TransitionPairingSession", TransitionPairingSessionRequestSchema, TransitionPairingSessionResponseSchema, request);
