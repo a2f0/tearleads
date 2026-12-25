@@ -63,6 +63,6 @@ pub(in crate::sync) fn advance_checked_checkpoint<S: StoragePort + ?Sized>(
         )));
     }
     let shown_at = |epoch| hash_at_epoch(&candidate.manifest_hash, epoch, links);
-    advance_access_manifest_checkpoint_along(storage, candidate, is_newest, shown_at)
+    advance_access_manifest_checkpoint_along(storage, candidate, is_newest, &shown_at)
         .map_or_else(|err| Err(map_checkpoint_err(err)), |_| Ok(()))
 }

@@ -55,7 +55,7 @@ fn serve(
     conn: &mut NativeSqliteConnection,
     state: &AccessManifestCheckpoint,
 ) -> Result<AccessManifestCheckpoint, RepoError> {
-    advance_access_manifest_checkpoint_along(conn, state, true, |_| None)
+    advance_access_manifest_checkpoint_along(conn, state, true, &|_| None)
 }
 
 /// A state of the group.
@@ -126,7 +126,7 @@ fn a_later_state_is_compared_along_its_history() {
 
         let shown = |epoch| at_nine.filter(|_| epoch == 9).map(hash);
         let later = folder("org", 12, "d");
-        let _ = advance_access_manifest_checkpoint_along(&mut conn, &later, true, shown).unwrap();
+        let _ = advance_access_manifest_checkpoint_along(&mut conn, &later, true, &shown).unwrap();
         let found: Vec<_> = incidents(&mut conn).into_iter().map(|it| it.code).collect();
         assert_eq!(found.iter().map(String::as_str).next(), code);
         assert!(!is_open(&mut conn, "container"));
@@ -161,7 +161,7 @@ fn a_groups_policy_is_compared_in_the_same_way() {
     for _ in 0..2 {
         let served = hash("b");
         let served = group_state(1, &served, true);
-        let _ = advance_principal_policy_checkpoint_along(&mut conn, &served, |_| None).unwrap();
+        let _ = advance_principal_policy_checkpoint_along(&mut conn, &served, &|_| None).unwrap();
     }
     let found = incidents(&mut conn);
     assert_eq!(found.len(), 1, "{found:?}");
@@ -185,7 +185,7 @@ fn a_state_that_is_not_the_newest_is_never_behind_a_file() {
             if kind == "group" {
                 let other = hash("b");
                 let named = group_state(position, &other, false);
-                let _ = advance_principal_policy_checkpoint_along(&mut conn, &named, |_| None);
+                let _ = advance_principal_policy_checkpoint_along(&mut conn, &named, &|_| None);
             } else {
                 let state = folder("org", position, "b");
                 let _ = advance_access_manifest_checkpoint(&mut conn, &state).unwrap();

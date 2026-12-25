@@ -159,7 +159,7 @@ fn advance_to_newest<S: StoragePort + ?Sized>(
     Ok(advance_principal_policy_checkpoint_along(
         storage,
         &newest,
-        |version| hash_among(earlier, version),
+        &|version| hash_among(earlier, version),
     )?)
 }
 

@@ -151,6 +151,11 @@ pub fn list_restored_checkpoints<S: StoragePort + ?Sized>(
     res.rows.iter().map(read).collect()
 }
 
+/// The hash that the history of a verified state shows for an earlier epoch or version, if it
+/// shows one. Not a type parameter: each caller would add a copy of the functions that take
+/// it to the engine.
+pub type ShownAt<'a> = &'a dyn Fn(i64) -> Option<String>;
+
 /// Compares `verified`, which this device accepts, with what a restored file says about
 /// the object. `shown_at` gives the hash of an earlier state in its history.
 ///
@@ -162,7 +167,7 @@ pub fn list_restored_checkpoints<S: StoragePort + ?Sized>(
 pub fn compare_with_restored_checkpoints<S: StoragePort + ?Sized>(
     storage: &mut S,
     verified: &VerifiedState<'_>,
-    shown_at: impl Fn(i64) -> Option<String>,
+    shown_at: ShownAt<'_>,
 ) -> Result<(), RepoError> {
     for restored in list_restored_checkpoints(storage, verified.object_kind, verified.object_id)? {
         let shown = shown_at(restored.position);

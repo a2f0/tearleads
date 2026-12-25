@@ -127,7 +127,7 @@ fn a_group_that_a_file_has_ahead_is_read_from_its_first_state() {
         is_newest: true,
         now_iso: NOW,
     };
-    let _ = advance_principal_policy_checkpoint_along(storage, &first, |_| None).unwrap();
+    let _ = advance_principal_policy_checkpoint_along(storage, &first, &|_| None).unwrap();
     let known = get_principal_policy_checkpoint(storage, "group", GROUP).unwrap();
     assert!(matches!(
         known.unwrap().pin,

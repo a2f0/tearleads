@@ -150,7 +150,7 @@ pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
             now_iso,
         };
         let shown_at = |version| hash_among(earlier?, version);
-        let _ = advance_principal_policy_checkpoint_along(tx, &verified, shown_at)?;
+        let _ = advance_principal_policy_checkpoint_along(tx, &verified, &shown_at)?;
         let history = staged.histories.iter().find(|it| {
             it.principal_type == cp.principal_type
                 && it.principal_id == cp.principal_id

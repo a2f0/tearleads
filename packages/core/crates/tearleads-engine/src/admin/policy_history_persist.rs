@@ -211,7 +211,7 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
             is_newest: ctx.is_newest,
             now_iso: ctx.now_iso,
         };
-        let _cp = advance_principal_policy_checkpoint_along(tx, &verified, |version| {
+        let _cp = advance_principal_policy_checkpoint_along(tx, &verified, &|version| {
             hash_at_version(payload.entries, version)
         })?;
         if let Some(bundle_row) = payload.stored_bundle {
@@ -436,7 +436,7 @@ pub(super) fn compare_named_groups<S: StoragePort + ?Sized>(
             is_newest: true,
             now_iso,
         };
-        compare_with_restored_checkpoints(storage, &named, |_| None)?;
+        compare_with_restored_checkpoints(storage, &named, &|_| None)?;
     }
     Ok(())
 }

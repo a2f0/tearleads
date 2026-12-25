@@ -353,7 +353,7 @@ pub(super) fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + 
         };
         let links = grounds.links_of_document();
         let shown_at = |epoch| hash_at_epoch(&last.manifest_hash, epoch, &links);
-        let _ = advance_access_manifest_checkpoint_along(tx, &last, true, shown_at)?;
+        let _ = advance_access_manifest_checkpoint_along(tx, &last, true, &shown_at)?;
         let recorded = record_document_purge_checkpoint(tx, &pin)?;
         replace_document_container_links(tx, expected_document_id, &[], now_iso)?;
         if let Some(doc_row) = find_document_by_server_id(tx, app_kind, expected_document_id)? {
