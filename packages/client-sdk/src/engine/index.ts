@@ -20,9 +20,7 @@ export {
   createBrowserEngineIdentityKeys,
   createEngineIdentityKeys,
   createNativeEngineIdentityKeys,
-  type EngineIdentityChannel,
   type EngineIdentityKeys,
-  type EngineSeedPhraseIdentity,
 } from "./engineIdentityKeys";
 export {
   type EngineWorkflowPolicy,
