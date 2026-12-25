@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  ADA_REMOVED,
   ALICE_ADDED,
   groupChange,
   groupEntry,
@@ -17,8 +18,8 @@ import { POLICY_HISTORY_LABELS } from "./policyHistoryLabels";
 function describeEntry(
   entry: PolicyHistoryEntry,
   previousKeyEpoch: number | null = null,
-): string[] {
-  return describePolicyChanges({ entry, previousKeyEpoch }, NAMES);
+): readonly string[] {
+  return describePolicyChanges({ entry, previousKeyEpoch }, NAMES).changes;
 }
 
 test("an updated group's changes are named one by one", () => {
@@ -138,6 +139,53 @@ test("membership changes a group already shows are left out, others stay", () =>
   expect(
     getPolicyMembershipChanges(groupEntry(2, { changes: [ALICE_ADDED] })),
   ).toEqual([ALICE_ADDED]);
+});
+
+test("missing group details beside membership changes stay separate from the change count", () => {
+  const single = describePolicyChanges(
+    {
+      entry: organizationEntry(3, {
+        changes: [ALICE_ADDED],
+        groupChanges: null,
+      }),
+      previousKeyEpoch: null,
+    },
+    NAMES,
+  );
+  expect(single).toEqual({
+    changes: ["Alice added"],
+    notice: POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+    title: `Alice added\n${POLICY_HISTORY_LABELS.groupDetailsUnavailable}`,
+  });
+
+  const multiple = describePolicyChanges(
+    {
+      entry: organizationEntry(3, {
+        changes: [ALICE_ADDED, ADA_REMOVED],
+        groupChanges: null,
+      }),
+      previousKeyEpoch: null,
+    },
+    NAMES,
+  );
+  expect(multiple).toEqual({
+    changes: ["Alice added", "Ada removed"],
+    notice: POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice,
+    title: `Alice added\nAda removed\n${POLICY_HISTORY_LABELS.groupDetailsUnavailable}`,
+  });
+
+  const unnamed = describePolicyChanges(
+    {
+      entry: organizationEntry(3, { changes: [], groupChanges: null }),
+      previousKeyEpoch: null,
+    },
+    NAMES,
+  );
+  expect(unnamed).toEqual({
+    changes: [POLICY_HISTORY_LABELS.groupDetailsUnavailable],
+    notice: null,
+    title: POLICY_HISTORY_LABELS.groupDetailsUnavailable,
+  });
 });
 
 test("a version knows the epoch before it only from its direct predecessor", () => {
