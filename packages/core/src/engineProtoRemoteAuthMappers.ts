@@ -117,24 +117,19 @@ function applyLoginFields(
 ): void {
   req.operation = RemoteAuthWorkflowOperation.LOGIN;
   applyCommonTwoFactorFields(req, input);
-  copyOptStringFields(req, input, ["userId", "challengeHex"]);
-  if (input.useEnrolledDeviceKey) {
-    req.useEnrolledDeviceKey = true;
-    if (input.rootSigningKeyFingerprint !== undefined) {
-      req.rootSigningKeyFingerprint = input.rootSigningKeyFingerprint;
-    }
-    return;
+  copyOptStringFields(req, input, [
+    "userId",
+    "challengeHex",
+    "rootSigningKeyFingerprint",
+  ]);
+  req.addDevice = input.addDevice === true;
+  req.signInOnly = input.signInOnly === true;
+  if (input.rootKeys !== undefined) {
+    req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
   }
-  req.useEnrolledDeviceKey = false;
-  Object.assign(
-    req,
-    decodeSigningKeyPair(
-      input.signingPublicKeyBase64,
-      input.signingSecretKeyBase64,
-      "",
-      secrets,
-    ),
-  );
+  if (input.deviceDescriptor !== undefined) {
+    req.descriptor = encodeRemoteDeviceDescriptor(input.deviceDescriptor);
+  }
 }
 
 function applyRegisterFields(
@@ -178,20 +173,6 @@ function applyListDevicesFields(
       "unwrapSecretKeyBase64",
       secrets,
     );
-  }
-}
-
-function applyEnrollDeviceFields(
-  req: AuthReqInit,
-  input: AuthOp<"enrollDevice">,
-  secrets: Uint8Array[],
-): void {
-  req.operation = RemoteAuthWorkflowOperation.ENROLL_DEVICE;
-  req.userId = input.userId;
-  req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
-  if (input.label !== undefined) req.label = input.label;
-  if (input.descriptor !== undefined) {
-    req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
   }
 }
 
@@ -325,19 +306,6 @@ function applyAuthDevices(
       req.pairingId = payload.pairingId;
       copyOptStringFields(req, payload, ["label"]);
       return null;
-    case "deviceStateRead":
-      applyDeviceTargetCommon(
-        req,
-        RemoteAuthWorkflowOperation.DEVICE_STATE_READ,
-        payload,
-        secrets,
-      );
-      req.selfPinRoot = Boolean(payload.selfPinRoot);
-      req.useCachedEnrollment = Boolean(payload.useCachedEnrollment);
-      return null;
-    case "enrollDevice":
-      applyEnrollDeviceFields(req, payload, secrets);
-      return null;
     case "listDevices":
       applyListDevicesFields(req, payload, secrets);
       return null;
@@ -369,14 +337,6 @@ function applyAuthDevices(
         secrets,
       );
       req.targetDeviceId = payload.targetDeviceId;
-      return null;
-    case "rotateDeviceKeyEpoch":
-      applyDeviceTargetCommon(
-        req,
-        RemoteAuthWorkflowOperation.ROTATE_DEVICE_KEY_EPOCH,
-        payload,
-        secrets,
-      );
       return null;
     default:
       return payload;

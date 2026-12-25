@@ -10,9 +10,9 @@ use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::{
-    PrincipalPolicyPin, get_access_manifest_checkpoint, get_principal_policy_checkpoint,
+    PrincipalPolicyPin, get_principal_policy_checkpoint, list_access_manifest_checkpoints_of_object,
 };
-use tearleads_client::repos::documents::{get_document, get_document_projection};
+use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 
 use tearleads_core::keying::KeyingVerificationCode;
@@ -300,24 +300,23 @@ impl RecoverDocumentPurgeStep {
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<HttpRequest, SyncError> {
         validate_path_segment(&self.document_id, "documentId")?;
-        let cp_hash = get_document_projection(deps.storage, &self.local_id)
+        // The server leaves out the history before the state that is named here. So this
+        // names only one that this device has verified, and not the one in the row of
+        // the note, which can be out of a restored file.
+        let organization_id = get_document_projection(deps.storage, &self.local_id)
             .ok()
             .flatten()
-            .and_then(|p| p.organization_id)
-            .and_then(|org_id| {
-                get_access_manifest_checkpoint(deps.storage, "document", &org_id, &self.document_id)
-                    .ok()
-                    .flatten()
-            })
-            .map(|cp| cp.manifest_hash)
-            .filter(|h| is_sha256_hex(h))
-            .or_else(|| {
-                get_document(deps.storage, &self.app_kind, &self.local_id)
-                    .ok()
-                    .flatten()
-                    .and_then(|d| d.access_state_hash)
-                    .filter(|h| is_sha256_hex(h))
-            });
+            .and_then(|p| p.organization_id);
+        let cp_hash =
+            list_access_manifest_checkpoints_of_object(deps.storage, "document", &self.document_id)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|cp| {
+                    let known = organization_id.as_ref();
+                    known.is_none_or(|known| *known == cp.organization_id)
+                })
+                .map(|cp| cp.manifest_hash)
+                .filter(|h| is_sha256_hex(h));
         let path = match cp_hash {
             Some(hash) => {
                 format!(

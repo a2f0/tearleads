@@ -75,6 +75,8 @@ pub(crate) struct SharedOrgHttp {
     pub(crate) policies: BTreeMap<String, Vec<StoredPolicy>>,
     /// The folders that `Members` may read, by id.
     pub(crate) folders: Vec<Value>,
+    /// Deletion proofs for folders that are no longer live.
+    pub(crate) deletions: Vec<Value>,
     /// Paths that fail, how, and how many times they still do.
     failures: Vec<(String, Failure, usize)>,
     pub(crate) requests: Vec<String>,
@@ -343,6 +345,7 @@ impl SharedOrg {
             shown_first: BTreeMap::new(),
             policies: BTreeMap::new(),
             folders: Vec::new(),
+            deletions: Vec::new(),
             failures: Vec::new(),
             requests: Vec::new(),
             rotated: Vec::new(),

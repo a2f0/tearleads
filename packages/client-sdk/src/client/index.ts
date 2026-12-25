@@ -33,8 +33,12 @@ export {
   type SyncSubscriptionOption,
 } from "./billing/purchases";
 export {
+  type AttachmentThumbnail,
   type BlobStoreFactory,
   Blobs,
+  type ThumbnailBackend,
+  type ThumbnailBackfillPhase,
+  type ThumbnailBackfillRunContext,
   Thumbnails,
 } from "./blobs";
 export type {
@@ -132,7 +136,6 @@ export {
   createIdentityKeyPackage,
   IDENTITY_KEY_PACKAGE_FORMAT,
   type IdentityKeyPackage,
-  parseIdentityKeyPackage,
   type RootPublicIdentity,
 } from "./identity/keyPackage";
 export {

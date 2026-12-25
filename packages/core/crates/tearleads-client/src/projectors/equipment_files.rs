@@ -7,8 +7,8 @@ use tearleads_core::canonical::StringMap;
 use super::helpers::{
     DocumentFieldValidationIssue, FieldOption, add_date_only_format_issue, add_format_issue,
     concat2, concat3, field_str, get_option_label, is_valid_amount, is_valid_currency_code,
-    is_valid_date_only, is_valid_reading, passthrough_avatar_photo_slot, push_row_issue,
-    read_named_fields, validate_date_range_fields,
+    is_valid_date_only, is_valid_reading, push_row_issue, read_named_fields,
+    validate_date_range_fields,
 };
 use super::search_order::canonical_field_order;
 use super::secrets_health::row_cell;
@@ -104,14 +104,22 @@ const APPLIANCE_TYPE_OPTIONS: &[FieldOption] = &[
     },
 ];
 
+fn read_canonical_fields(
+    raw: &[(String, RawFieldValue)],
+    kind: &str,
+) -> (StringMap<String>, Vec<DocumentFieldValidationIssue>) {
+    let mut issues = Vec::new();
+    let fields = read_named_fields(raw, canonical_field_order(kind), &mut issues);
+    (fields, issues)
+}
+
 #[inline(never)]
 pub(super) fn project_equipment(
     kind: &str,
     text: &str,
     raw: &[(String, RawFieldValue)],
 ) -> ProjectedDocumentState {
-    let mut issues = Vec::new();
-    let mut fields = read_named_fields(raw, canonical_field_order(kind), &mut issues);
+    let (fields, mut issues) = read_canonical_fields(raw, kind);
     validate_date_range_fields(
         &fields,
         "purchaseDate",
@@ -119,7 +127,6 @@ pub(super) fn project_equipment(
         "Expected a warranty expiration date on or after the purchase date.",
         &mut issues,
     );
-    passthrough_avatar_photo_slot(raw, &mut fields, &mut issues);
 
     let (options, prefix, untitled) = if kind == "appliance" {
         (APPLIANCE_TYPE_OPTIONS, "Appliance", "Untitled appliance")
@@ -157,10 +164,8 @@ pub(super) fn project_vehicle(
     raw: &[(String, RawFieldValue)],
     rows: &[ProjectorRow],
 ) -> ProjectedDocumentState {
-    let mut issues = Vec::new();
-    let mut fields = read_named_fields(raw, canonical_field_order("vehicle"), &mut issues);
+    let (fields, mut issues) = read_canonical_fields(raw, "vehicle");
     validate_vehicle_fields(&fields, &mut issues);
-    passthrough_avatar_photo_slot(raw, &mut fields, &mut issues);
     validate_vehicle_rows(rows, &mut issues);
 
     let descriptor = ["year", "make", "model"]
@@ -297,8 +302,7 @@ pub(super) fn project_file_kind(
     raw: &[(String, RawFieldValue)],
     untitled: &str,
 ) -> ProjectedDocumentState {
-    let mut issues = Vec::new();
-    let fields = read_named_fields(raw, canonical_field_order(kind), &mut issues);
+    let (fields, issues) = read_canonical_fields(raw, kind);
     let file_name = field_str(&fields, "fileName").trim();
     let title = if file_name.is_empty() {
         untitled.to_owned()

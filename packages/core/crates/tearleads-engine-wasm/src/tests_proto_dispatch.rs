@@ -3,13 +3,15 @@
 
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1::{
-    BlobThumbnailStatus, ClearSessionRequest, ClearSessionResponse, DeleteBlobThumbnailRequest,
+    BlobThumbnailStatus, ClearBlobThumbnailsRequest, ClearBlobThumbnailsResponse,
+    ClearSessionRequest, ClearSessionResponse, DeleteBlobThumbnailRequest,
     DeleteBlobThumbnailResponse, GetBlobThumbnailRequest, GetBlobThumbnailResponse,
     GetDatabaseCharacteristicsRequest, GetDatabaseCharacteristicsResponse, GetVersionRequest,
     GetVersionResponse, InstallBlobKeyRequest, InstallBlobKeyResponse,
     ListBlobsNeedingThumbnailsRequest, ListBlobsNeedingThumbnailsResponse,
     ListSliceRevisionsRequest, ListSliceRevisionsResponse, MigrateSchemaRequest,
-    MigrateSchemaResponse, RecordBlobThumbnailRequest, RecordBlobThumbnailResponse,
+    MigrateSchemaResponse, ReadBlobRequest, ReadBlobResponse, RecordBlobThumbnailRequest,
+    RecordBlobThumbnailResponse, WriteBlobRequest, WriteBlobResponse,
 };
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
 
@@ -224,6 +226,7 @@ fn proto_thumbnails_and_dispatch_errors() -> Result<(), Box<dyn std::error::Erro
             storage_key: "thumb-1".to_owned(),
             status: BlobThumbnailStatus::Ready.into(),
             mime_type: None,
+            renderer_version: None,
         },
         ErrorCode::InvalidArgument,
     )?;
@@ -235,10 +238,12 @@ fn proto_thumbnails_and_dispatch_errors() -> Result<(), Box<dyn std::error::Erro
             storage_key: "thumb-1".to_owned(),
             status: BlobThumbnailStatus::Ready.into(),
             mime_type: Some("image/webp".to_owned()),
+            renderer_version: Some(1),
         },
     )?;
     assert_eq!(recorded.status, i32::from(BlobThumbnailStatus::Ready));
     assert_eq!(recorded.mime_type.as_deref(), Some("image/webp"));
+    assert_eq!(recorded.renderer_version, 1);
     assert_eq!(h.slice_rev("explorer")?, Some(2));
     assert_eq!(h.slice_rev("document-session")?, Some(2));
 
@@ -251,6 +256,7 @@ fn proto_thumbnails_and_dispatch_errors() -> Result<(), Box<dyn std::error::Erro
     let entry = fetched.thumbnail.ok_or("expected recorded thumbnail")?;
     assert_eq!(entry.storage_key, "thumb-1");
     assert_eq!(entry.mime_type.as_deref(), Some("image/webp"));
+    assert_eq!(entry.renderer_version, 1);
 
     let list_method = "tearleads.engine.v1.EngineThumbnailService/ListBlobsNeedingThumbnails";
     let candidates: ListBlobsNeedingThumbnailsResponse = h.call(
@@ -258,6 +264,7 @@ fn proto_thumbnails_and_dispatch_errors() -> Result<(), Box<dyn std::error::Erro
         &ListBlobsNeedingThumbnailsRequest {
             after: None,
             limit: Some(50),
+            renderer_version: Some(1),
         },
     )?;
     assert_eq!(candidates.total_count, 0);
@@ -266,6 +273,7 @@ fn proto_thumbnails_and_dispatch_errors() -> Result<(), Box<dyn std::error::Erro
         &ListBlobsNeedingThumbnailsRequest {
             after: None,
             limit: Some(0),
+            renderer_version: None,
         },
         ErrorCode::InvalidArgument,
     )?;
@@ -294,5 +302,93 @@ fn proto_thumbnails_and_dispatch_errors() -> Result<(), Box<dyn std::error::Erro
         }
         other => return Err(format!("expected DecodeError, got {other:?}").into()),
     }
+    Ok(())
+}
+
+#[test]
+fn proto_thumbnails_retry_delete_and_clear() -> Result<(), Box<dyn std::error::Error>> {
+    let mut h = ProtoHarness::open_migrated()?;
+    let _: InstallBlobKeyResponse = h.call(
+        "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
+        &InstallBlobKeyRequest {
+            blob_key: vec![0x33_u8; 32],
+            blob_namespace: "ns-thumb-clear".to_owned(),
+            allow_local_seeding: false,
+        },
+    )?;
+    for key in [
+        "thumb-1@small",
+        "thumb-1@large",
+        "thumb-2@small",
+        "thumb-2@large",
+    ] {
+        let _: WriteBlobResponse = h.call(
+            "tearleads.engine.v1.EngineBlobService/WriteBlob",
+            &WriteBlobRequest {
+                storage_key: key.to_owned(),
+                data: vec![1, 2, 3],
+                encryption: None,
+            },
+        )?;
+    }
+
+    let _: RecordBlobThumbnailResponse = h.call(
+        "tearleads.engine.v1.EngineThumbnailService/RecordBlobThumbnail",
+        &RecordBlobThumbnailRequest {
+            storage_key: "thumb-1".to_owned(),
+            status: BlobThumbnailStatus::Ready.into(),
+            mime_type: Some("image/webp".to_owned()),
+            renderer_version: Some(1),
+        },
+    )?;
+    let deleted: DeleteBlobThumbnailResponse = h.call(
+        "tearleads.engine.v1.EngineThumbnailService/DeleteBlobThumbnail",
+        &DeleteBlobThumbnailRequest {
+            storage_key: "thumb-1".to_owned(),
+        },
+    )?;
+    assert!(deleted.deleted);
+    let read_small: ReadBlobResponse = h.call(
+        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+        &ReadBlobRequest {
+            storage_key: "thumb-1@small".to_owned(),
+            encryption: None,
+        },
+    )?;
+    assert_eq!(read_small.data, None);
+
+    let r1: RecordBlobThumbnailResponse = h.call(
+        "tearleads.engine.v1.EngineThumbnailService/RecordBlobThumbnail",
+        &RecordBlobThumbnailRequest {
+            storage_key: "thumb-2".to_owned(),
+            status: BlobThumbnailStatus::Retryable.into(),
+            mime_type: None,
+            renderer_version: Some(1),
+        },
+    )?;
+    assert_eq!(r1.status, i32::from(BlobThumbnailStatus::Retryable));
+    assert_eq!(r1.attempt_count, 1);
+    assert!(r1.next_retry_at_ms.is_some());
+
+    let cleared: ClearBlobThumbnailsResponse = h.call(
+        "tearleads.engine.v1.EngineThumbnailService/ClearBlobThumbnails",
+        &ClearBlobThumbnailsRequest {},
+    )?;
+    assert_eq!(cleared.cleared_count, 1);
+    let rev_after_clear = h.slice_rev("explorer")?;
+    let cleared_again: ClearBlobThumbnailsResponse = h.call(
+        "tearleads.engine.v1.EngineThumbnailService/ClearBlobThumbnails",
+        &ClearBlobThumbnailsRequest {},
+    )?;
+    assert_eq!(cleared_again.cleared_count, 0);
+    assert_eq!(h.slice_rev("explorer")?, rev_after_clear);
+    let read_thumb2_large: ReadBlobResponse = h.call(
+        "tearleads.engine.v1.EngineBlobService/ReadBlob",
+        &ReadBlobRequest {
+            storage_key: "thumb-2@large".to_owned(),
+            encryption: None,
+        },
+    )?;
+    assert_eq!(read_thumb2_large.data, None);
     Ok(())
 }

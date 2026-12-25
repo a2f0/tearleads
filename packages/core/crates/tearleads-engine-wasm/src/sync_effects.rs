@@ -13,7 +13,6 @@ use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocke
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
 use tearleads_engine::sync::coordinator::SyncLaneKind;
-use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::signed_reads::SignedReadStep;
 use tearleads_engine::sync::step_attach::AttachmentSyncStepMachine;
@@ -38,47 +37,6 @@ pub(crate) struct DocumentLaneAdmittedEntry {
 pub(crate) struct DocumentLanePageState {
     pub(crate) request_id: u64,
     pub(crate) lanes: Vec<DocumentLaneAdmittedEntry>,
-}
-
-/// In-flight state for a step-driven single-document pull page (`POST /documents/{id}/sync`).
-#[derive(Debug)]
-pub(crate) struct DocumentPullOpState {
-    pub(crate) request_id: u64,
-    pub(crate) session_user_id: Option<String>,
-    pub(crate) frontier: DocumentPullFrontier,
-    pub(crate) cancelled: bool,
-}
-
-/// In-flight state for a step-driven document purge proof fetch (`GET /documents/{id}/purge`).
-#[derive(Debug)]
-pub(crate) struct PurgeProofOpState {
-    pub(crate) request_id: u64,
-    pub(crate) session_user_id: Option<String>,
-    pub(crate) document_id: String,
-    pub(crate) checkpoint_manifest_hash: Option<String>,
-}
-
-/// In-flight state for a step-driven container writer projections query.
-#[derive(Debug)]
-pub(crate) struct ContainerProjectionsOpState {
-    pub(crate) request_id: u64,
-    pub(crate) workflow_request_id: u64,
-    pub(crate) session_user_id: Option<String>,
-    /// Citations the request named. The server leaves those bundles out, so the
-    /// answer is read with them even if another operation evicts some meanwhile.
-    pub(crate) cited: Box<HeldProjectionCitations>,
-    pub(crate) container_ids: Vec<String>,
-    pub(crate) include_metadata_document: bool,
-    pub(crate) attempt: u8,
-}
-
-/// In-flight state for a step-driven document attachments list query.
-#[derive(Debug)]
-pub(crate) struct DocumentAttachmentsOpState {
-    pub(crate) request_id: u64,
-    pub(crate) session_user_id: Option<String>,
-    pub(crate) document_id: String,
-    pub(crate) cancelled: bool,
 }
 
 /// In-flight state for a step-driven live `DocumentSync` lane pass.
@@ -149,10 +107,6 @@ pub(crate) enum PendingHttpOp {
     DocumentSync(Box<DocumentSyncOpState>),
     AttachmentSync(Box<AttachmentSyncOpState>),
     SignedRead(Box<SignedReadOpState>),
-    DocumentPullPage(Box<DocumentPullOpState>),
-    PurgeProofFetch(Box<PurgeProofOpState>),
-    ContainerProjectionsQuery(Box<ContainerProjectionsOpState>),
-    DocumentAttachmentsList(Box<DocumentAttachmentsOpState>),
     RemoteWorkflow(Box<RemoteWorkflowOpState>),
     RefreshOrganizationMemberships {
         request_id: u64,
@@ -175,10 +129,6 @@ impl PendingHttpOp {
             Self::DocumentSync(d) => d.request_id,
             Self::AttachmentSync(a) => a.request_id,
             Self::SignedRead(r) => r.request_id,
-            Self::DocumentPullPage(p) => p.request_id,
-            Self::PurgeProofFetch(p) => p.request_id,
-            Self::ContainerProjectionsQuery(q) => q.request_id,
-            Self::DocumentAttachmentsList(a) => a.request_id,
             Self::RemoteWorkflow(r) => r.request_id(),
         }
     }

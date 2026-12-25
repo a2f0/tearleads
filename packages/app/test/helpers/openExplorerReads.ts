@@ -13,6 +13,7 @@ const LOCAL_READS: ReadonlySet<EngineMethod> = new Set<EngineMethod>([
   "listBlobsNeedingThumbnails",
   "listContactIdentityCandidates",
   "listContainers",
+  "listItemWindow",
   "listLocalIntents",
   "listLocalOrganizations",
   "listLocalSyncNotices",
@@ -61,7 +62,7 @@ export async function expectOnlyLocalReads(
   // Long enough for a request that a view puts off.
   await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
   const methods = dispatch.mock.calls.map(([command]) => command.method);
-  expect(methods).toContain("listAllDocuments");
+  expect(methods).toContain("listItemWindow");
   expect(methods.filter((method) => !LOCAL_READS.has(method))).toEqual([
     ...own,
   ]);

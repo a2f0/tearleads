@@ -266,10 +266,10 @@ two-factor enforcement stayed refused until Retry or the next sign-in.
 
 ### 9. A failed device enrolment waits for the next sign-in
 
-**Fixed** (B7d): [`bindEngineDeferredEnrollmentRetry`](../../../packages/client-sdk/src/engine-workflows/auth/engineEnrollmentRetry.ts)
-([`engineEnrollmentRetryMachine.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineEnrollmentRetryMachine.ts))
-retries transiently failed root-key enrollments on `[5s, 15s, 30s]` backoff and
-on network return, without retrying removed devices or permanent refusals.
+**Fixed** (B7d, and in the engine itself since): the engine
+[repeats an enrollment](../client-sdk/runtime-behavior.md) that failed for a
+passing reason, without retrying removed devices or permanent refusals
+([`enrollment_retry.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/enrollment_retry.rs)).
 
 Before (`5eb6eb47f`), `ensureRootLoginDeviceEnrolled` ran once per sign-in or
 renewal and logged a failure.

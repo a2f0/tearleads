@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { runEngineReadFolderAccess } from "@tearleads/client-sdk/engine-workflows";
 import { cleanup, within } from "@testing-library/react";
 import invariant from "invariant";
 import {
@@ -41,6 +42,7 @@ test(
   async () => {
     useTestApiAppHandlers();
     const {
+      leftEngineClient,
       leftPane,
       leftRuntime,
       rightEngineClient,
@@ -56,62 +58,50 @@ test(
       "Expected both demo panes to have personal root containers.",
     );
 
-    const [leftRootInfo, rightRootInfo] = await Promise.all([
-      leftRuntime.containerContents.loadContainerInfo({
-        containerId: leftRootId,
-        remoteInfoMode: "always",
-      }),
-      rightRuntime.containerContents.loadContainerInfo({
-        containerId: rightRootId,
-        remoteInfoMode: "always",
-      }),
-    ]);
-
-    expect(leftRootInfo.remoteInfo?.grants).toContainEqual(
-      expect.objectContaining({
-        accessLevel: "read",
-        subjectId: rightUserId,
-        subjectType: "user",
-      }),
+    invariant(
+      leftEngineClient && rightEngineClient,
+      "Expected both demo panes to have an engine.",
     );
+
+    const [leftRoot, rightRoot] = await Promise.all([
+      runEngineReadFolderAccess(leftEngineClient, leftRootId),
+      runEngineReadFolderAccess(rightEngineClient, rightRootId),
+    ]);
+    invariant(
+      leftRoot.status === "read" && rightRoot.status === "read",
+      "Expected each demo pane to read its own root.",
+    );
+
+    expect(leftRoot.grants).toContainEqual({
+      accessLevel: "read",
+      inherited: false,
+      sourceContainerId: leftRootId,
+      subjectId: rightUserId,
+      subjectType: "user",
+    });
     expect(
-      rightRootInfo.remoteInfo?.grants.some(
+      rightRoot.grants.some(
         (grant) =>
           grant.subjectType === "user" && grant.subjectId === leftUserId,
       ),
     ).toBe(false);
 
-    if (rightEngineClient) {
-      await waitForCondition(
-        async () => {
-          const res = await rightEngineClient.dispatch({
-            method: "listContainers",
-          });
-          return (
-            res.kind === "containers" &&
-            res.containers.some(
-              (node) =>
-                node.id === leftRootId && node.effectiveAccessLevel === "read",
-            )
-          );
-        },
-        "Peer 2 did not hydrate Peer 1's root container at read-only access.",
-        20_000,
-      );
-    } else {
-      const peer2Tree = rightRuntime.containerContents.openTree();
-      await waitForCondition(
-        () =>
-          peer2Tree
-            .getSnapshot()
-            .nodes.some(
-              (node) =>
-                node.id === leftRootId && node.effectiveAccessLevel === "read",
-            ),
-        "Peer 2 did not hydrate Peer 1's root container at read-only access.",
-        20_000,
-      );
-    }
+    await waitForCondition(
+      async () => {
+        const res = await rightEngineClient.dispatch({
+          method: "listContainers",
+        });
+        return (
+          res.kind === "containers" &&
+          res.containers.some(
+            (node) =>
+              node.id === leftRootId && node.effectiveAccessLevel === "read",
+          )
+        );
+      },
+      "Peer 2 did not hydrate Peer 1's root container at read-only access.",
+      20_000,
+    );
 
     await openSharedWithMe(rightPane);
     await waitForCondition(

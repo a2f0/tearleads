@@ -106,6 +106,15 @@ describe("Typed Protobuf RemoteContainerMutation mapper and round-trips", () => 
           },
         ],
         [
+          { containerId: CONTAINER_ID, operation: "readFolderAccess" },
+          {
+            bodyMatch: { containerIds: [CONTAINER_ID] },
+            kind: "http",
+            method: "POST",
+            path: "/containers/writer-projections/query",
+          },
+        ],
+        [
           {
             documentId: CONTAINER_ID,
             localId: "loc-1",

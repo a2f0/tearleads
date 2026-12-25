@@ -37,15 +37,17 @@ organization, and passes `session.documentContainerId` to everything that
 creates documents or system folders. A renewal also leaves the user in the
 organization they work in.
 
-When a root-key sign-in or renewal fails its initial device enrollment
-transiently (for example, offline, `5xx`, or a `409 user_device_state_conflict`),
-a host calls
-[`bindEngineDeferredEnrollmentRetry`](../../../packages/client-sdk/src/engine-workflows/auth/engineEnrollmentRetry.ts)
-to retry enrollment in the same session on a bounded `[5s, 15s, 30s]` backoff
-and immediately when connectivity returns. Permanent refusals and removed
-devices are never retried, and healthy sign-ins send nothing. The app mounts it
-in `CryptoSessionProvider`, and the
-[scenarios](../../../packages/bob-and-alice/) mount the same binding.
+A sign-in with the root key also makes the install a device of the account. If
+only that part fails, the sign-in stands, and its answer names the failure in
+`enrollmentError`. After a temporary failure, such as no network, a `5xx` or a
+`409 user_device_state_conflict`, the engine
+[tries again](../../../packages/core/crates/tearleads-engine-wasm/src/enrollment_retry.rs)
+while that session lasts: after 5 seconds, then at growing intervals of up to 10
+minutes, and at once when the network returns. It gives up after a refusal, and
+after three failures that it cannot tell from one. A host has nothing to mount.
+An engine that is lost before then forgets the rest, and the next sign-in makes
+up for it. If the user leaves a sign-in before it ends, `loginViaEngine` ends it
+in the engine as well, so that it adds no device.
 
 A host can call `session.captureSignIn()` before asynchronous work and check
 the returned predicate before applying its result. Passive restores pass
@@ -110,7 +112,9 @@ a removal on this install, and every 10 minutes. Asking costs no request: the
 engine decides from local state whether a look is due
 ([`key_look_schedule.rs`](../../../packages/core/crates/tearleads-engine/src/admin/key_look_schedule.rs)).
 It is due once a day, 10 minutes after a change, and at once if the install
-already knows of a newer key. It never is for a user who is no administrator.
+knows of a newer key or the server's list of members
+[names one](../../sync/organization-read-model-sync.md#newer-member-keys). It
+never is for a user who is no administrator.
 
 A look does not start in the first 5 seconds of a connection, and it waits up to
 two minutes for sync to become quiet. It reads the device chain of every member

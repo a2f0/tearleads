@@ -65,8 +65,9 @@ The Shared with Me list reads the same shared container store and lists every
 folder the user can reach, grouped by organization, including one shared from
 beneath an unreachable root. Its folders are the containers whose parent is not
 local, the rule Explorer uses for its top-level rows; an organization with no
-such folder gets one row of its own. Names come from `listLocalOrganizations`,
-whose `rootContainerId` is null for an organization reached without its root.
+such folder gets one row of its own. Names come from the engine's
+`listLocalOrganizations`, whose `rootContainerId` is null for an organization
+reached without its root.
 
 ## Why first paint is device-first (trace)
 
@@ -143,7 +144,7 @@ still an operation failure.
 | Self-contact bootstrap | Self-key resolution stays local; bootstrap and self-import use canonical Me without adopting or deleting distinct documents. A deferred retry acknowledges dirty identity only after persistence. | [`ContactsProvider.rustEngine.integration.test.tsx`](../../../../packages/app/src/stores/contacts/ContactsProvider.rustEngine.integration.test.tsx), [`DualPaneProvider.selfContactAddresses.test.tsx`](../../../../packages/app/src/shell/pane/tests/DualPaneProvider.selfContactAddresses.test.tsx) |
 | Container mutation queue | Explicit online work is serialized apart from ordinary folder writes; never-synced folder deletion stays local; system-folder probes watch only their slot. | [`sync_containers_tests.rs`](../../../../packages/core/crates/tearleads-engine/src/sync_containers_tests.rs), [`tests_contacts_slot.rs`](../../../../packages/core/crates/tearleads-engine/src/seed/tests_contacts_slot.rs) |
 | System bootstrap | System-folder creation and icon correction go through the local queue. | [`SystemBootstrapProvider.rustEngine.integration.test.tsx`](../../../../packages/app/src/providers/system-bootstrap/SystemBootstrapProvider.rustEngine.integration.test.tsx), [`systemContainerBootstrap.test.ts`](../../../../packages/app/src/providers/system-bootstrap/systemContainerBootstrap.test.ts) |
-| System folder slot move | `reconcile_local_system_container` moves a system folder this device has never uploaded onto another slot through the local queue, keeping its id and documents, or folds it into the account's folder when that already holds the slot; it refuses one with a remote identity, a queued create, or a local sibling on that slot. | [`local_root_reconcile_fold.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/local_root_reconcile_fold.rs), [`systemSlotRace.test.ts`](../../../../packages/bob-and-alice/src/scenarios/systemSlotRace.test.ts) |
+| System folder made before the account's was known | `ensureSystemContainer` with `localCopyId` takes along a system folder this device has never uploaded: it gets the slot, keeping its id and documents, when no folder has it, and folds into the account's folder once that one's role is proven; one with a remote identity or a queued create stays as it is. | [`local_copies.rs`](../../../../packages/core/crates/tearleads-engine/src/editing/local_copies.rs), [`systemSlotRace.test.ts`](../../../../packages/bob-and-alice/src/scenarios/systemSlotRace.test.ts) |
 | Share racing a rename | A folder that one device shares while another one renames it keeps both the name and the grant. | [`folderChangedMeanwhile.test.ts`](../../../../packages/bob-and-alice/src/scenarios/folderChangedMeanwhile.test.ts) |
 
 [`DeviceFirstOfflineRequestVolume.test.tsx`](../../../../packages/app/src/shell/pane/tests/DeviceFirstOfflineRequestVolume.test.tsx)

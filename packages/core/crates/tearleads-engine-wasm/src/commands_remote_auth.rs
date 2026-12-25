@@ -14,7 +14,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
 
 use crate::commands_remote_auth_devices::{
-    execute_device_enrollment, execute_device_field_update, execute_device_remove_or_rotate,
+    execute_device_enrollment, execute_device_field_update, execute_device_removal,
 };
 use crate::commands_remote_auth_login::{AuthRuntimeScratch, execute_login_logout_recovery};
 use crate::commands_remote_auth_pairing::execute_device_pairing;
@@ -67,12 +67,10 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
         AuthWorkflowSpec::Register { .. } => execute_register(&mut ctx, auth_scratch, spec),
         AuthWorkflowSpec::EnrollDevice { .. } => execute_device_enrollment(&mut ctx, spec),
         AuthWorkflowSpec::UpdateDeviceField { .. } => execute_device_field_update(&mut ctx, spec),
-        AuthWorkflowSpec::DeviceStateRead { .. } | AuthWorkflowSpec::ListDevices { .. } => Err(
-            SyncError::Protocol("verified reads do not run as replayed workflows".to_owned()),
-        ),
-        AuthWorkflowSpec::RemoveDevice { .. } | AuthWorkflowSpec::RotateDeviceKeyEpoch { .. } => {
-            execute_device_remove_or_rotate(&mut ctx, spec)
-        }
+        AuthWorkflowSpec::ListDevices { .. } => Err(SyncError::Protocol(
+            "verified reads do not run as replayed workflows".to_owned(),
+        )),
+        AuthWorkflowSpec::RemoveDevice { .. } => execute_device_removal(&mut ctx, spec),
         _ => execute_two_factor_and_sessions(ctx.client, ctx.rng, spec),
     }
 }

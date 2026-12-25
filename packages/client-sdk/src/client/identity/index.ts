@@ -53,7 +53,11 @@ export interface Identity {
   discardRootSecrets(): Promise<IdentitySnapshot>;
   exportKeyPackage(): Promise<IdentityKeyPackage>;
   generate(): Promise<IdentityGenerationResult>;
-  importKeyPackage(keyPackage: unknown): Promise<IdentitySnapshot>;
+  /**
+   * Takes over a package that this device saved, or that
+   * `EngineIdentityKeys.checkPackage` accepted. Only its fingerprint is checked.
+   */
+  importKeyPackage(keyPackage: IdentityKeyPackage): Promise<IdentitySnapshot>;
   importSeedPhrase(seedPhrase: string): Promise<IdentitySnapshot>;
   requireSigningKeyPair(operation?: string): SigningKeyPair;
   refreshSigningFingerprint(): Promise<string | null>;
@@ -265,7 +269,9 @@ class IdentityService implements Identity {
     };
   }
 
-  async importKeyPackage(keyPackage: unknown): Promise<IdentitySnapshot> {
+  async importKeyPackage(
+    keyPackage: IdentityKeyPackage,
+  ): Promise<IdentitySnapshot> {
     const revision = ++this.changeRevision;
     const parsed = await parseIdentityKeyPackage(keyPackage);
     this.publishSnapshot(

@@ -8,6 +8,7 @@ import { SecurityIncidentsProvider } from "../../stores/security-incidents/Secur
 import { BillingProvider } from "../billing/BillingProvider";
 import { CryptoSessionProvider } from "../crypto/CryptoSessionProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
+import { BackgroundAudioSessionReset } from "../host/BackgroundAudioSessionReset";
 import { IdentityProvider } from "../identity/IdentityProvider";
 import { DiagnosticsIdentityReset } from "../logging/DiagnosticsIdentityReset";
 import { SeedRunnerProvider } from "../seed/SeedRunnerProvider";
@@ -32,6 +33,7 @@ export function AppRuntimeSessionProvider({
   return (
     <IdentityProvider>
       <DiagnosticsIdentityReset />
+      <BackgroundAudioSessionReset />
       <CryptoSessionProvider>
         <UserSystemContainersProvider>
           <DeviceFirstProvider>

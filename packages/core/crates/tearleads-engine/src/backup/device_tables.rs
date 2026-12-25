@@ -55,6 +55,8 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "local_sync_notices",
     "organization_key_looks",
     "pending_personal_org_rotations",
+    // What the last restored file says about the server. Nothing has confirmed it.
+    "restored_checkpoints",
 ];
 
 /// The device-local tables that keep their rows when a backup is restored. They are
@@ -64,14 +66,17 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
 /// - `local_repairs`: the restored rows are not the ones this device has corrected.
 /// - `container_signed_places`, `container_listed_places`: they follow from signed
 ///   heads, and an older snapshot must not bring back revoked readers.
+/// - `blob_thumbnails`: a restore can replace or drop attachment bytes under
+///   existing storage keys, and thumbnails are a pure local cache that backfill
+///   redraws.
 /// - `document_orphan_blob_reclaims`: the history of a restored note can need a file
 ///   that nothing used before.
 /// - What this device has verified: it has to fit the merged checkpoints, so it is
 ///   read from the server again and compared with them.
+/// - `restored_checkpoints`: the file that is being restored fills it.
 /// - `organization_read_model_*`, `pending_document_discoveries`: the server sends all of
 ///   it again, because a restore also forgets how far the listings were read.
 const KEPT_BY_A_RESTORE: &[&str] = &[
-    "blob_thumbnails",
     "document_discovery_sequence",
     "folders_left_out",
     "local_sync_notices",

@@ -7,10 +7,12 @@ use tearleads_client::repos::device_enrollments::{
 };
 use tearleads_core::identity::{derive_identity_key_pairs, read_seed_phrase};
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 
 use crate::host_bridge::HostStoragePort;
-use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
+use crate::tests_remote_auth_ops::{
+    call_ok, call_raw, deliver_json, first_http, refuse_enrollment, setup_sync,
+};
 use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, TEST_USER_ID, drive_workflow, enroll_device_payload, setup_host,
 };
@@ -106,15 +108,19 @@ fn every_way_to_log_out_forgets_the_folder_names_that_no_notice_shows() {
 fn remote_auth_login_with_two_factor_and_install_session_false() {
     let (host, mut state) = setup_sync(false);
     let (pk, sk) = ml_dsa87_keygen(&[0x33_u8; 32]).unwrap();
+    let (recovery_public, recovery_secret) = ml_kem1024_keygen(&[0x33_u8; 64]).unwrap();
     let start = call_ok(
         &host,
         &mut state,
         "remoteAuthWorkflow",
         &json!({
             "operation": "login",
+            "addDevice": true,
             "userId": "u-1",
             "signingPublicKeyBase64": encode_canonical_base64(&pk),
             "signingSecretKeyBase64": encode_canonical_base64(&sk),
+            "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_public),
+            "recoverySecretKeyBase64": encode_canonical_base64(&recovery_secret),
             "twoFactor": {
                 "code": "654321",
                 "method": "totp",
@@ -156,6 +162,7 @@ fn remote_auth_login_with_two_factor_and_install_session_false() {
             "isRoot": false
         }),
     );
+    let done = refuse_enrollment(&host, &mut state, &done);
     assert_eq!(done["authenticated"], false);
     let wf = &done["lastWorkflowResult"];
     assert_eq!(wf["ok"], true);
@@ -257,15 +264,19 @@ fn remote_auth_recover_with_seed_phrase_succeeds_redacts_secrets_and_enrolls_dev
 fn login_reports_session_install_skipped_on_user_id_mismatch() {
     let (host, mut state) = setup_sync(false);
     let (pk, sk) = ml_dsa87_keygen(&[0x55_u8; 32]).unwrap();
+    let (recovery_public, recovery_secret) = ml_kem1024_keygen(&[0x55_u8; 64]).unwrap();
     let start = call_ok(
         &host,
         &mut state,
         "remoteAuthWorkflow",
         &json!({
             "operation": "login",
+            "addDevice": true,
             "userId": "usr-different-account",
             "signingPublicKeyBase64": encode_canonical_base64(&pk),
             "signingSecretKeyBase64": encode_canonical_base64(&sk),
+            "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_public),
+            "recoverySecretKeyBase64": encode_canonical_base64(&recovery_secret),
             "installSession": true,
             "claimToken": CLAIM_TOKEN,
         }),
@@ -293,6 +304,7 @@ fn login_reports_session_install_skipped_on_user_id_mismatch() {
             "isRoot": true,
         }),
     );
+    let done = refuse_enrollment(&host, &mut state, &done);
     let wf = &done["lastWorkflowResult"];
     assert_eq!(wf["ok"], true);
     assert_eq!(wf["data"]["sessionInstalled"], false);

@@ -8,11 +8,14 @@ use tearleads_client::repos::identity_pins::get_user_device_chain_checkpoint;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
+use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::UserEncryptionTarget;
 
 use crate::host_bridge::HostStoragePort;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
-use crate::tests_remote_org_removed_device::{go_live, is_live, live_key_epoch};
+use crate::tests_remote_org_removed_device::{go_live, is_live, live_executor, live_key_epoch};
 use crate::tests_remote_pairing_fixtures::{
     MockAuthServer, PERSONAL_ORG, RootKeys, TEST_USER_ID, answer_request, drive_workflow,
 };
@@ -30,7 +33,6 @@ fn start_sign_in(install: &mut Install) -> Value {
             "operation": "login",
             "claimToken": "a-token-for-this-sign-in",
             "userId": TEST_USER_ID,
-            "useEnrolledDeviceKey": true,
         }),
     )
 }
@@ -179,6 +181,33 @@ fn a_failed_read_does_not_undo_the_sign_in_and_the_next_one_looks_again() {
         assert_eq!(device_reads(&paths).len(), 2, "{down}: {paths:?}");
         assert_eq!(tablet.held_key_epochs(), 2, "{down}");
     }
+}
+
+/// Live sync has read the user's new key. The sign-in does not get it, so the stored row
+/// still has the old one.
+#[test]
+fn a_stored_key_does_not_replace_a_newer_one_in_the_live_executor() {
+    let (mut server, _keys, laptop, mut tablet) = removed_elsewhere();
+    go_live(&tablet.host, &mut tablet.state);
+    assert_eq!(live_key_epoch(&mut tablet.state), 1);
+    let newest = laptop.row();
+    let secrets = decode_key_epoch_secrets(&newest.key_epoch_secrets).unwrap();
+    let public_key = derive_user_encryption_key_pair(&secrets[1])
+        .unwrap()
+        .public_key;
+    live_executor(&mut tablet.state).register_user_target(UserEncryptionTarget {
+        user_id: TEST_USER_ID.to_owned(),
+        user_device_state_hash: newest.chain_state_hash,
+        user_key_epoch: 2,
+        key_fingerprint: hex_lower(&sha256_bytes(&public_key)),
+        public_key,
+    });
+
+    let down = Some("/auth/device-state/keys");
+    let (_, result) = sign_in(&mut tablet, &mut server, down);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(tablet.held_key_epochs(), 1);
+    assert_eq!(live_key_epoch(&mut tablet.state), 2);
 }
 
 /// The answer to a sign-in is only a hint. The list itself is what counts.

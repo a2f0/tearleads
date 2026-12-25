@@ -32,8 +32,8 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
 - [`coLocatedRustPushHub.ts`](coLocatedRustPushHub.ts) &
   [`localEngineBlobKey.ts`](localEngineBlobKey.ts): slice-invalidation push hub
   and shared HKDF-SHA-256 per-scope blob key derivation
-  (`deriveLocalEngineBlobKey`, re-exported as `deriveRemoteEngineBlobKey` by
-  [`remoteEngineTransport.ts`](../../engine/remoteEngineTransport.ts)).
+  (`deriveLocalEngineBlobKey`, which the native shells use through
+  [`remoteEngineOpenParams.ts`](../../engine/remoteEngineOpenParams.ts)).
 - [`coLocatedRustSyncRunner.ts`](coLocatedRustSyncRunner.ts) &
   [`coLocatedRustSyncHttp.ts`](coLocatedRustSyncHttp.ts): async `fetch`,
   `WebSocket`, and timer effect runner driving `tearleads-engine-wasm`'s
@@ -106,3 +106,13 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   synchronous OPFS `FileSystemSyncAccessHandle` dual-pack store, and the
   host-agnostic reactive `EngineClient` over worker, direct, and remote
   native-bridge transports.
+
+## Calls without a database
+
+The three calls of `EngineIdentityService` create an identity, derive one from a
+seed phrase, and check saved keys. The app needs them before it knows which
+database to open, so the worker answers them in any state but `disposed`
+([`coLocatedRustDatabaseFreeCalls.ts`](coLocatedRustDatabaseFreeCalls.ts)). Each
+one gets an engine instance of its own, without a database, stored files, or a
+session, whose memory is wiped after the answer. The engine of an open database
+never sees the call.

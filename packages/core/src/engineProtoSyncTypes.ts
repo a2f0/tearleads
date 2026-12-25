@@ -1,9 +1,6 @@
 import { isRecord } from "./engineWasmCodec";
 import type {
-  EngineWasmContainerProjectionItem,
-  EngineWasmDocumentPullResponse,
   EngineWasmHostEffect,
-  EngineWasmProjectionFailure,
   EngineWasmRealtimeState,
   EngineWasmRemoteWorkflowKind,
   EngineWasmSessionStanding,
@@ -12,9 +9,6 @@ import type {
   EngineWasmSyncWorkflowResult,
 } from "./engineWasmSyncTypes";
 import {
-  type ContainerProjectionFailure,
-  type ContainerProjectionResultItem,
-  type DocumentPullResponse,
   type HostEffect,
   RealtimeState,
   RemoteWorkflowKind,
@@ -179,68 +173,6 @@ function mapHostEffect(eff: HostEffect): EngineWasmHostEffect {
   }
 }
 
-function mapProjectionFailure(
-  f: ContainerProjectionFailure,
-): EngineWasmProjectionFailure {
-  return { code: f.code, error: f.error, status: f.status };
-}
-
-function mapProjectionItem(
-  entry: ContainerProjectionResultItem,
-): EngineWasmContainerProjectionItem {
-  if (entry.item.case === "failure") {
-    return {
-      containerId: entry.containerId,
-      failure: mapProjectionFailure(entry.item.value),
-      kind: "failure",
-    };
-  }
-  if (entry.item.case === "projection") {
-    const v = entry.item.value;
-    return {
-      containerId: entry.containerId,
-      kind: "projection",
-      metadataDocument:
-        v.metadataDocumentJson !== undefined
-          ? parseJsonRecord(
-              v.metadataDocumentJson,
-              "projectionItem.metadataDocument",
-            )
-          : null,
-      metadataDocumentFailure: v.metadataDocumentFailure
-        ? mapProjectionFailure(v.metadataDocumentFailure)
-        : null,
-      projection: parseJsonRecord(v.projectionJson, "projectionItem"),
-    };
-  }
-  throw new Error("Missing proto container projection item variant");
-}
-
-function mapPullResponse(
-  res: DocumentPullResponse,
-): EngineWasmDocumentPullResponse {
-  const page = res.pullPage;
-  if (!page) {
-    throw new Error("Missing pullPage in proto DocumentPullResponse");
-  }
-  return {
-    acceptedOutgoingUpdateIds: [...res.acceptedOutgoingUpdateIds],
-    commitLsn: res.commitLsn ?? null,
-    commitLsnTracked: res.commitLsnTracked,
-    contentKeyBundles: res.contentKeyBundlesJson.map((raw) => JSON.parse(raw)),
-    documentId: res.documentId,
-    pullPage: {
-      hasMore: page.hasMore,
-      nextCursor: page.nextCursor ?? null,
-      throughUpdateCount: Number(page.throughUpdateCount),
-      throughUpdateId: page.throughUpdateId ?? null,
-    },
-    updates: res.updatesJson.map((raw) =>
-      parseJsonRecord(raw, "documentPullPage.update"),
-    ),
-  };
-}
-
 function mapRemoteWorkflowResult(
   res: RemoteWorkflowResult,
 ): EngineWasmSyncWorkflowResult {
@@ -281,84 +213,6 @@ function mapSyncWorkflowResult(
   switch (wf.result.case) {
     case "remoteWorkflow":
       return mapRemoteWorkflowResult(wf.result.value);
-    case "documentPullPage": {
-      const v = wf.result.value;
-      const requestId = Number(v.requestId);
-      if (v.ok && v.response) {
-        return {
-          kind: "documentPullPage",
-          ok: true,
-          requestId,
-          response: mapPullResponse(v.response),
-        };
-      }
-      return {
-        error: v.error ?? "document pull failed",
-        kind: "documentPullPage",
-        ok: false,
-        requestId,
-      };
-    }
-    case "purgeProofFetch": {
-      const v = wf.result.value;
-      const requestId = Number(v.requestId);
-      if (v.ok && v.proofJson !== undefined) {
-        return {
-          documentId: v.documentId,
-          kind: "purgeProofFetch",
-          ok: true,
-          proof: parseJsonRecord(v.proofJson, "purgeProofFetch.proof"),
-          requestId,
-        };
-      }
-      return {
-        documentId: v.documentId,
-        error: v.error ?? "purge proof fetch failed",
-        kind: "purgeProofFetch",
-        ok: false,
-        requestId,
-      };
-    }
-    case "containerProjectionsQuery": {
-      const v = wf.result.value;
-      const requestId = Number(v.requestId);
-      if (v.ok) {
-        return {
-          kind: "containerProjectionsQuery",
-          ok: true,
-          requestId,
-          results: v.results.map(mapProjectionItem),
-        };
-      }
-      return {
-        error: v.error ?? "container projections query failed",
-        kind: "containerProjectionsQuery",
-        ok: false,
-        requestId,
-      };
-    }
-    case "documentAttachmentsList": {
-      const v = wf.result.value;
-      const requestId = Number(v.requestId);
-      if (v.ok) {
-        return {
-          attachments: v.attachmentsJson.map((raw) =>
-            parseJsonRecord(raw, "documentAttachmentsList.attachment"),
-          ),
-          documentId: v.documentId,
-          kind: "documentAttachmentsList",
-          ok: true,
-          requestId,
-        };
-      }
-      return {
-        documentId: v.documentId,
-        error: v.error ?? "document attachments list failed",
-        kind: "documentAttachmentsList",
-        ok: false,
-        requestId,
-      };
-    }
     default:
       throw new Error("Missing proto sync workflow result variant");
   }

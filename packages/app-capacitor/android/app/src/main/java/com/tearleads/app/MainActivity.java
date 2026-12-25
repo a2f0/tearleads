@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
   public void onCreate(Bundle savedInstanceState) {
     registerPlugin(RevenueCatPurchasePlugin.class);
     registerPlugin(PasswordKeychainPlugin.class);
+    registerPlugin(BackgroundAudioPlugin.class);
     registerPlugin(TearleadsEnginePlugin.class);
     super.onCreate(savedInstanceState);
     // Unlike androidx.activity's EdgeToEdge, this only configures layout so

@@ -109,7 +109,7 @@ fn reads_that_commit_wait_for_an_open_replay_to_end() {
     let (answer, _) = identity_answer("u-bob", 0x31);
     let commits = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
     let also_commits = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-eve"))).0;
-    let reads_only = sync.start_read("ctr-1");
+    let reads_only = sync.start_read();
 
     // A read that commits nothing settles at once; the other two are held.
     let held = sync.deliver(commits, 200, &answer);
@@ -135,47 +135,51 @@ fn reads_that_commit_wait_for_an_open_replay_to_end() {
     assert_eq!(next["activeForegroundWorkflowIds"], json!([]));
 }
 
+/// Another operation may evict what a folder read has cited.
 #[test]
-fn a_query_reads_its_answer_with_the_citations_it_sent() {
-    let (mut sync, _) = Sync::with_background_request();
-    let hash = "c".repeat(64);
-    sync.state
-        .sync
-        .as_mut()
-        .unwrap()
-        .engine
-        .held_citations_mut()
-        .insert_served_bundle(json!({ "manifestHash": hash, "manifest": {}, "event": {} }));
-    let read = sync.start_read("ctr-1");
-    // Another operation evicts the cited bundle and learns a new one.
-    let other = "d".repeat(64);
-    {
-        let held = sync
-            .state
-            .sync
-            .as_mut()
-            .unwrap()
+fn a_folder_read_asks_once_more_without_a_citation_that_is_gone() {
+    let (host, state, _) = setup_authed_engine(true);
+    let mut sync = Sync { host, state };
+    let held = |sync: &mut Sync| {
+        let runtime = sync.state.sync.as_mut().unwrap();
+        std::mem::take(&mut runtime.engine.held_citations_mut().bundles)
+    };
+    let keep = |sync: &mut Sync, hash: &str| {
+        let bundle = json!({ "manifestHash": hash, "manifest": {}, "event": {} });
+        let runtime = sync.state.sync.as_mut().unwrap();
+        runtime
             .engine
-            .held_citations_mut();
-        held.bundles.clear();
-        held.insert_served_bundle(json!({ "manifestHash": other, "manifest": {}, "event": {} }));
-    }
-    let answer = json!({
-        "bundles": {},
-        "omittedBundles": [hash],
-        "policyEvidenceByOrganization": {},
-        "results": [{ "containerId": "ctr-1", "failure": { "status": 403, "error": "no" } }],
-    });
-    let settled = sync.deliver(read, 200, &answer);
-    assert_eq!(settled["lastWorkflowResult"]["ok"], true, "{settled}");
-    let held = sync
-        .state
-        .sync
-        .as_mut()
-        .unwrap()
-        .engine
-        .held_citations_mut();
-    assert_eq!(held.bundles.keys().collect::<Vec<_>>(), [&other]);
+            .held_citations_mut()
+            .insert_served_bundle(bundle);
+    };
+    let [cited, other] = ["c", "d"].map(|digit| digit.repeat(64));
+    keep(&mut sync, &cited);
+    let read = json!({ "operation": "readFolderAccess", "containerId": "ctr-1" });
+    let (first, _, url, body) = first_http(&sync.call("remoteContainerMutation", &read));
+    assert!(
+        url.ends_with("/containers/writer-projections/query"),
+        "{url}"
+    );
+    assert!(body.to_string().contains(&cited), "{body}");
+    let _ = held(&mut sync);
+    keep(&mut sync, &other);
+
+    let answer = |omitted: &[&String]| {
+        json!({
+            "bundles": {},
+            "omittedBundles": omitted,
+            "policyEvidenceByOrganization": {},
+            "results": [{ "containerId": "ctr-1", "failure": { "status": 403, "error": "no" } }],
+        })
+    };
+    let asked = sync.deliver(first, 200, &answer(&[&cited]));
+    let (second, _, _, body) = first_http(&asked);
+    assert!(body.get("knownCitations").is_none(), "{body}");
+    let settled = sync.deliver(second, 200, &answer(&[]));
+    let result = &settled["lastWorkflowResult"];
+    assert_eq!(result["requestId"], json!(first), "{settled}");
+    assert_eq!(result["data"], json!({ "status": "unavailable" }));
+    assert_eq!(held(&mut sync).keys().collect::<Vec<_>>(), [&other]);
 }
 
 #[test]
@@ -317,7 +321,7 @@ fn an_overtaken_read_model_pass_starts_over_before_it_counts_as_a_rollback() {
 fn a_refused_session_stops_a_read_between_its_requests() {
     let (mut sync, ticket) = Sync::with_background_request();
     let read = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
-    let other = sync.start_read("ctr-1");
+    let other = sync.start_read();
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
     sync.deliver(other, 401, &expired);
 

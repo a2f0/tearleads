@@ -272,10 +272,11 @@ connection, and usually none after it.
 
 ### The daily look at shared organizations
 
-The one idle-start exception: once per 24 hours, an administrator's install
-[reads every member's keys](request-budgets/shared-key-look.md) (one request
-each). Until then a removed device can still read shared groups and folders (up
-to a day, or longer if no administrator's client runs).
+The one idle-start exception: daily, and once the server names a member's new
+key, an administrator's install
+[reads every member's keys](request-budgets/shared-key-look.md). Until then a
+removed device still reads shared groups and folders: up to a day if no key is
+named, longer if no administrator is online.
 
 ## Explorer refresh and rebuild
 

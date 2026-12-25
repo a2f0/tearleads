@@ -17,13 +17,22 @@ export type {
   EngineWasmSyncStatus,
 } from "./engineClientTypes";
 export {
+  createBrowserEngineIdentityKeys,
+  createEngineIdentityKeys,
+  createNativeEngineIdentityKeys,
+  type EngineIdentityKeys,
+} from "./engineIdentityKeys";
+export {
   type EngineWorkflowPolicy,
   workflowPolicyOf,
 } from "./engineWorkflowPolicy";
 export {
+  type RemoteEngineOpenOptions,
+  remoteEngineOpenParams,
+} from "./remoteEngineOpenParams";
+export {
   type CreateRemoteEngineTransportOptions,
   createRemoteEngineTransport,
-  deriveRemoteEngineBlobKey,
   type RemoteEngineChannel,
 } from "./remoteEngineTransport";
 export {

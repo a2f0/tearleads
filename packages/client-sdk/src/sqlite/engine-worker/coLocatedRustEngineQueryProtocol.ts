@@ -18,6 +18,8 @@ import type {
   EngineListCalendarSourcesInput,
   EngineListCalendarSourcesResult,
   EngineListContactIdentityCandidatesOptions,
+  EngineListItemWindowInput,
+  EngineListItemWindowResult,
   EngineLocalOrganizationSummary,
   EngineOrganizationRootInput,
   EngineOrganizationRootResult,
@@ -28,7 +30,6 @@ import type {
   EngineSearchDocumentsDetailedResult,
   EngineSetIdentityAccountBindingInput,
   EngineWasmDocumentSummary,
-  EngineWasmPullDocumentPageInput,
 } from "@tearleads/core/engine-wasm";
 
 export type CoLocatedRustEngineQueryRequest =
@@ -55,15 +56,16 @@ export type CoLocatedRustEngineQueryRequest =
       readonly input: EngineSetIdentityAccountBindingInput;
     }
   | { readonly id: number; readonly method: "getDatabaseCharacteristics" }
-  | {
-      readonly id: number;
-      readonly method: "listLocalOrganizations";
-      readonly requesterUserId?: string;
-    }
+  | { readonly id: number; readonly method: "listLocalOrganizations" }
   | {
       readonly id: number;
       readonly method: "listAllDocuments";
       readonly options?: EngineListAllDocumentsOptions;
+    }
+  | {
+      readonly id: number;
+      readonly method: "listItemWindow";
+      readonly input: EngineListItemWindowInput;
     }
   | {
       readonly id: number;
@@ -130,6 +132,7 @@ export type CoLocatedRustEngineQueryRequest =
       readonly storageKey: string;
       readonly status: EngineBlobThumbnailStatus;
       readonly mimeType: string | null;
+      readonly rendererVersion?: number;
     }
   | {
       readonly id: number;
@@ -138,9 +141,14 @@ export type CoLocatedRustEngineQueryRequest =
     }
   | {
       readonly id: number;
+      readonly method: "clearBlobThumbnails";
+    }
+  | {
+      readonly id: number;
       readonly method: "listBlobsNeedingThumbnails";
       readonly after?: string | null;
       readonly limit?: number;
+      readonly rendererVersion?: number;
     }
   | {
       readonly id: number;
@@ -164,28 +172,6 @@ export type CoLocatedRustEngineQueryRequest =
       readonly id: number;
       readonly method: "syncWantGroupNames";
       readonly organizationId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncPullDocumentPage";
-      readonly frontier: EngineWasmPullDocumentPageInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncFetchPurgeProof";
-      readonly documentId: string;
-      readonly checkpointManifestHash?: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncQueryContainerProjections";
-      readonly containerIds: ReadonlyArray<string>;
-      readonly includeMetadataDocument?: boolean;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncListDocumentAttachments";
-      readonly documentId: string;
     };
 
 type OmitQueryRequestId<T> = T extends { readonly id: number }
@@ -223,6 +209,10 @@ export type CoLocatedRustEngineQueryResultPayload =
   | {
       readonly kind: "allDocuments";
       readonly result: EngineListAllDocumentsResult;
+    }
+  | {
+      readonly kind: "itemWindow";
+      readonly result: EngineListItemWindowResult;
     }
   | {
       readonly kind: "documentDigests";
@@ -272,6 +262,10 @@ export type CoLocatedRustEngineQueryResultPayload =
       readonly kind: "blobThumbnailDeleted";
       readonly storageKey: string;
       readonly deleted: boolean;
+    }
+  | {
+      readonly kind: "blobThumbnailsCleared";
+      readonly clearedCount: number;
     }
   | {
       readonly kind: "blobsNeedingThumbnails";

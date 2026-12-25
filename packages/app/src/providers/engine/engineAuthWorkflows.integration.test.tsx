@@ -7,7 +7,6 @@ import {
   approveEngineDevicePairing,
   beginEngineTwoFactorSetup,
   cancelEngineDevicePairing,
-  deriveSeedPhraseRootIdentity,
   disableEngineTwoFactor,
   enableEngineTwoFactor,
   finishEngineDevicePairing,
@@ -33,13 +32,12 @@ import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
-  makeDeviceEnrollmentFixture,
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
+import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 
 test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy retries, claim tokens, enrolled devices, and auth errors", async () => {
   const tearleads = await createTestTearleads();
-  let enrolledStatus: "enrolled" | "none" = "none";
   let nextRegisterOutcome = "registered";
   let nextLoginTwoFactorError = false;
   const seenLoginInputs: Array<Readonly<Record<string, unknown>>> = [];
@@ -48,18 +46,7 @@ test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy r
     busyCount: 1,
     onCommand: (command) => {
       if (command.method === "getDeviceEnrollment") {
-        return {
-          enrollment:
-            enrolledStatus === "enrolled"
-              ? makeDeviceEnrollmentFixture({
-                  deviceId: "dev-1",
-                  identityTrustDomain: command.identityTrustDomain,
-                  status: "enrolled",
-                  userId: command.userId,
-                })
-              : null,
-          kind: "deviceEnrollment",
-        };
+        return { enrollment: null, kind: "deviceEnrollment" };
       }
       if (command.method === "setIdentityAccountBinding") {
         return {
@@ -157,26 +144,16 @@ test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy r
     expect(tearleads.session.snapshot.twoFactorDeviceToken).toBe(
       "claimed-2fa-dev-token",
     );
-    expect(
-      seenLoginInputs[0]
-        ? readRecordField(seenLoginInputs[0], "useEnrolledDeviceKey")
-        : undefined,
-    ).toBe(false);
-
-    // Enrolled device key path (#3947).
-    enrolledStatus = "enrolled";
-    expect(
-      await loginViaEngine(
-        harness.client,
-        tearleads,
-        "https://api.example.test",
-      ),
-    ).toBe(true);
-    expect(
-      seenLoginInputs[1]
-        ? readRecordField(seenLoginInputs[1], "useEnrolledDeviceKey")
-        : undefined,
-    ).toBe(true);
+    // The engine gets the root keys and what the page knows, and does the rest itself.
+    expect(seenLoginInputs).toMatchObject([
+      { addDevice: false, challengeHex: "chal-hex-1" },
+    ]);
+    expect(seenLoginInputs[0]).toHaveProperty(
+      "rootKeys.signingSecretKeyBase64",
+    );
+    expect(seenLoginInputs[0]).toHaveProperty(
+      "rootKeys.recoverySecretKeyBase64",
+    );
 
     // TwoFactorLoginError translation.
     nextLoginTwoFactorError = true;
@@ -218,7 +195,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     userId: "user-1",
   });
   const seedPhrase = createIdentitySeedPhrase();
-  const rootIdentity = await deriveSeedPhraseRootIdentity(seedPhrase);
+  const rootIdentity = await testEngineIdentityKeys.derivePublic(seedPhrase);
   const expectedRoots: unknown[] = [];
   const harness = createWorkflowTransportHarness({
     onWorkflow: (_kind, operation, input) => {
@@ -446,12 +423,13 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     expect(await revokeEngineSession(harness.client, "sess-1")).toBe(true);
 
     // The engine recovered another account than the page asked for.
-    const other = await deriveSeedPhraseRootIdentity(
+    const other = await testEngineIdentityKeys.derivePublic(
       createIdentitySeedPhrase(),
     );
     const refused = await recoverEngineWithSeedPhrase(
       harness.client,
       tearleads,
+      undefined,
       { rootIdentity: other, seedPhrase },
     );
     expect(refused.status).toBe("unavailable");
@@ -463,6 +441,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     const recovered = await recoverEngineWithSeedPhrase(
       harness.client,
       tearleads,
+      undefined,
       { rootIdentity, seedPhrase },
       { removeOtherDevices: true },
     );

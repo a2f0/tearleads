@@ -1,5 +1,5 @@
 //! Durable pre-commit, replay-restoration, and refusal-erasure helpers for
-//! `EnrollDevice` and `RecoverWithSeedPhrase` `PUT /auth/device-state` steps.
+//! `Login`, `EnrollDevice` and `RecoverWithSeedPhrase` `PUT /auth/device-state` steps.
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, StoragePort};

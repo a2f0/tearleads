@@ -20,7 +20,7 @@ use crate::proto_remote_auth_shared::{
     require_bytes,
 };
 use crate::proto_remote_org_groups::decode_group_commit;
-use crate::proto_remote_org_shared::{decode_policy_signers_proto, decode_principal_signer_proto};
+use crate::proto_remote_org_shared::decode_principal_signer_proto;
 
 /// Decoded `RemoteOrgWorkflowRequest` payload routed by `commands_remote`.
 pub(crate) enum DecodedRemoteOrgWorkflow {
@@ -199,7 +199,7 @@ fn decode_load_policy_history_page(
             pinned_state_hash: Some(pinned_state_hash.to_owned()),
             stage_id: None,
         },
-        signers: decode_policy_signers_proto(&req.policy_signers)?,
+        signers: Vec::new(),
         external_authority: None,
         expected_references: Vec::new(),
         now_epoch_ms: 0,
@@ -333,7 +333,6 @@ pub(crate) fn decode_remote_org_workflow_request(
             scope: decode_journal_scope_proto(req.scope.as_ref())?,
             signing_public_key: require_bytes(req.signing_public_key.as_ref(), "signingPublicKey")?,
             read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,
-            signers: decode_policy_signers_proto(&req.policy_signers)?,
         },
         RemoteOrgWorkflowOperation::CreateOrganization => decode_create_org(req)?,
         RemoteOrgWorkflowOperation::ProvisionOrganization => decode_provision_org(req)?,

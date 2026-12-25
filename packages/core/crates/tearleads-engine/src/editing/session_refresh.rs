@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::crdt::document_shape::list_document_attachments;
 use crate::crdt::{
-    decode_base64, decode_version_vector, empty_version_vector, encode_version_vector,
+    carry_edits, decode_base64, decode_version_vector, empty_version_vector, encode_version_vector,
     export_updates_since, import_snapshot, import_updates, merge_version_vectors,
     satisfies_version_vector,
 };
@@ -135,9 +135,7 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
             let diff = doc
                 .diff(&from, &doc.oplog_frontiers())
                 .map_err(|err| EditingError::Crdt(err.into()))?;
-            next_doc
-                .apply_diff(diff)
-                .map_err(|err| EditingError::Crdt(err.into()))?;
+            carry_edits(&next_doc, &diff)?;
             next_doc.commit();
         }
         next_durable.clone_from(&fresh.snapshot_end_version);

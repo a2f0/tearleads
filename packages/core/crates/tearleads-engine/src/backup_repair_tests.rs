@@ -253,3 +253,98 @@ fn a_restore_leaves_no_file_to_be_deleted() {
     let queued = list_orphan_blob_reclaims(&mut dst, None, 10).unwrap();
     assert_eq!(queued, Vec::<String>::new());
 }
+
+#[test]
+fn a_restore_clears_thumbnail_rows_and_files_only_on_commit() {
+    use tearleads_client::repos::blob_thumbnails::{
+        BlobThumbnailRecord, BlobThumbnailStatus, blob_thumbnail_storage_keys, get_blob_thumbnail,
+        record_blob_thumbnail,
+    };
+
+    use crate::blobs::BlobStorePort;
+
+    let dir = TempTestDir::new("backup-thumbnails");
+    let mut src = open_chacha_db(&dir, "src.db", 0x6a);
+    let mut dst = open_chacha_db(&dir, "dst.db", 0x6b);
+    let mut src_blobs = MemoryBlobStore::new();
+    let mut dst_blobs = MemoryBlobStore::new();
+    let crypto = PureRustBulkCrypto;
+    let mut rng = TestRng(0x11);
+    let clock = FixedClock(1_781_518_830_000);
+
+    let key = "blob-thumb-restore";
+    let [small, large] = blob_thumbnail_storage_keys(key);
+    dst_blobs.write_blob(&small, b"old-small").unwrap();
+    dst_blobs.write_blob(&large, b"old-large").unwrap();
+    record_blob_thumbnail(
+        &mut dst,
+        &BlobThumbnailRecord {
+            storage_key: key.to_owned(),
+            status: BlobThumbnailStatus::Ready,
+            mime_type: Some("image/webp".to_owned()),
+            renderer_version: 1,
+            attempt_count: 0,
+            next_retry_at_ms: None,
+        },
+    )
+    .unwrap();
+
+    let exported = export_local_backup(
+        &mut src,
+        &mut src_blobs,
+        &crypto,
+        &mut rng,
+        &ExportLocalBackupOptions {
+            password: Some("pw"),
+            kdf_iterations: Some(1_000),
+            include_blobs: true,
+            created_at: "2026-06-15T10:00:00.000Z",
+            source: BackupSourceMetadata {
+                database_id: None,
+                signing_fingerprint: None,
+                user_agent: None,
+            },
+        },
+    )
+    .unwrap();
+
+    // A failed restore (wrong password) leaves existing thumbnails untouched.
+    assert!(
+        restore_local_backup(
+            &mut dst,
+            &mut dst_blobs,
+            &crypto,
+            &mut rng,
+            &clock,
+            &exported.bytes,
+            &RestoreLocalBackupOptions {
+                password: Some("wrong"),
+                trust_domain: None,
+                now_iso: "2026-06-15T10:01:00.000Z",
+            },
+        )
+        .is_err()
+    );
+    assert!(get_blob_thumbnail(&mut dst, key).unwrap().is_some());
+    assert!(dst_blobs.read_blob(&small).unwrap().is_some());
+    assert!(dst_blobs.read_blob(&large).unwrap().is_some());
+
+    // A committed restore clears both the SQLite rows and the thumbnail blobs.
+    let _ = restore_local_backup(
+        &mut dst,
+        &mut dst_blobs,
+        &crypto,
+        &mut rng,
+        &clock,
+        &exported.bytes,
+        &RestoreLocalBackupOptions {
+            password: Some("pw"),
+            trust_domain: None,
+            now_iso: "2026-06-15T10:02:00.000Z",
+        },
+    )
+    .unwrap();
+    assert_eq!(get_blob_thumbnail(&mut dst, key).unwrap(), None);
+    assert_eq!(dst_blobs.read_blob(&small).unwrap(), None);
+    assert_eq!(dst_blobs.read_blob(&large).unwrap(), None);
+}

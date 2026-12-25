@@ -18,7 +18,7 @@ use crate::commands_organization_check::{
 };
 use crate::commands_remote_containers::merge_caller_keys;
 use crate::commands_remote_org_group_keys::open_container_keys;
-use crate::commands_remote_org_identity::merge_trusted_signers;
+use crate::commands_remote_org_identity::trusted_signers;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError, require_non_empty};
 use crate::proto_sync::{SYNC_LIFECYCLE_SLICES, require_sync};
@@ -339,7 +339,7 @@ impl WasmSyncRuntime {
             &mut client,
             &GroupNamesRead {
                 organization_id,
-                signers: merge_trusted_signers(Vec::new(), self.executor.as_ref()),
+                signers: trusted_signers(self.executor.as_ref()),
                 now_iso: &run.now_iso,
                 now_epoch_ms: i64::try_from(run.now_ms).unwrap_or(i64::MAX),
             },

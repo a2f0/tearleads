@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "../document-projectors/appDocumentProjectors";
 import { projectDocumentWithRust } from "../utils/rustDocumentProjector";
 
-test("every gallery kind reads attachments and records its avatar", () => {
+test("every gallery kind records its avatar", () => {
   const galleries = APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS.flatMap(
     (definition) =>
       definition.photos
@@ -32,11 +32,10 @@ test("every gallery kind reads attachments and records its avatar", () => {
       structuredFields: { avatarPhotoSlotId: slot },
       text: "",
     });
-    expect([
+    expect([definition.kind, projected.avatarSlotId]).toEqual([
       definition.kind,
-      definition.readsAttachments,
-      projected.avatarSlotId,
-    ]).toEqual([definition.kind, true, slot]);
+      slot,
+    ]);
   }
 });
 

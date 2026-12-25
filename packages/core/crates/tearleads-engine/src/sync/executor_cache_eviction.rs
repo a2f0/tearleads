@@ -46,7 +46,8 @@ pub(super) struct ProjectionCacheState {
 /// server answers. A workflow that starts over after every answer would then ask for
 /// something else than before, and fail although the server has done what it asked.
 /// To go by what it held is safe: the server refuses what is out of date, as it does
-/// if the message comes a moment later.
+/// if the message comes a moment later. Pinning relies on the exclusive slot of
+/// `ContainerDeletePurge`, which admits no concurrent workflow while the run is active.
 #[derive(Clone, Debug)]
 pub struct PinnedProjections {
     containers: StringMap<Value>,

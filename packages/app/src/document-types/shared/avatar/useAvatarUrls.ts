@@ -75,23 +75,42 @@ async function loadAvatarObjectUrl(
   avatar: LoadableAvatar,
   blobStore: BlobStore,
   thumbnails: AvatarThumbnailReader | null,
-): Promise<string | null> {
+): Promise<{
+  readonly awaitingThumbnail: boolean;
+  readonly url: string | null;
+}> {
   try {
-    // Without a reader, the original's read starts at once.
+    // Without a reader, the original's read starts at once. Only a clean null
+    // response settles an oversized avatar into `awaiting-thumbnail`; a
+    // rejected read leaves the slot clear so a later sync retries.
+    let thumbnailReadSucceeded = true;
     const thumbnail = thumbnails
-      ? await thumbnails.read(avatar.storageKey, "small").catch(() => null)
+      ? await thumbnails.read(avatar.storageKey, "small").catch(() => {
+          thumbnailReadSucceeded = false;
+          return null;
+        })
       : null;
-    if (thumbnail) return objectUrl(thumbnail.bytes, thumbnail.mimeType);
-    if (!isAutomaticBlobPreviewAllowed(avatar)) return null;
+    if (thumbnail) {
+      return {
+        awaitingThumbnail: false,
+        url: objectUrl(thumbnail.bytes, thumbnail.mimeType),
+      };
+    }
+    if (!isAutomaticBlobPreviewAllowed(avatar)) {
+      return { awaitingThumbnail: thumbnailReadSucceeded, url: null };
+    }
     const blobBytes = await readAutomaticPreviewBlobBytes(
       blobStore,
       avatar.storageKey,
     );
-    return blobBytes
-      ? objectUrl(blobBytes, avatar.mimeType ?? "application/octet-stream")
-      : null;
+    return {
+      awaitingThumbnail: false,
+      url: blobBytes
+        ? objectUrl(blobBytes, avatar.mimeType ?? "application/octet-stream")
+        : null,
+    };
   } catch {
-    return null;
+    return { awaitingThumbnail: false, url: null };
   }
 }
 
@@ -138,11 +157,17 @@ export function useAvatarUrlsFrom(
         for (const item of toLoad) {
           if (!isCurrentAvatarLoad(stateRef.current, store, item)) continue;
           const avatar = avatarsRef.current.get(item.id);
-          const url =
+          const resolved =
             avatar?.storageKey === item.storageKey
               ? await loadAvatarObjectUrl(avatar, store, reader)
-              : null;
-          send({ ...item, blobStore: store, type: "resolved", url });
+              : { awaitingThumbnail: false, url: null };
+          send({
+            ...item,
+            awaitingThumbnail: resolved.awaitingThumbnail,
+            blobStore: store,
+            type: "resolved",
+            url: resolved.url,
+          });
         }
       })();
     },

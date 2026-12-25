@@ -4,11 +4,21 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError};
 
 use crate::admin::policy_types::SignedPrincipalPolicyOutput;
+use crate::admin_personal_org_rotation_tests::{
+    DeviceActorMaterial, build_user_keys_map, remove_device,
+};
 use crate::admin_policy_history_tests::wire_state;
+use crate::auth::device_enrollment::{
+    DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
+};
 use crate::auth_device_enrollment_tests::StatefulDeviceChainHttp;
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_test_helpers::UserActor;
 use crate::sync_folder_deletion_helpers::encode_deletions;
 use crate::sync_transport_tests::json_resp;
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 pub(crate) const ORIGIN: &str = "https://api.tearleads.test";
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -47,6 +57,9 @@ pub(crate) struct StatefulPersonalOrgHttp {
     pub(crate) container: Value,
     /// The proof that it was, if there is one.
     pub(crate) deletion: Value,
+    /// Optional newer device chain installed when a container query arrives,
+    /// modeling another device advancing the chain mid-rotation.
+    pub(crate) next_chain: Option<StatefulDeviceChainHttp>,
 }
 
 impl StatefulPersonalOrgHttp {
@@ -66,6 +79,7 @@ impl StatefulPersonalOrgHttp {
             commit_count: 0,
             container: Value::Null,
             deletion: Value::Null,
+            next_chain: None,
         }
     }
 
@@ -122,6 +136,20 @@ impl StatefulPersonalOrgHttp {
     }
 }
 
+/// Merges one single-item writer-projection batch response into `target`.
+pub(crate) fn merge_projection_batch_item(target: &mut Value, mut one: Value) {
+    for key in ["bundles", "policyEvidenceByOrganization"] {
+        target[key]
+            .as_object_mut()
+            .unwrap()
+            .append(one[key].as_object_mut().unwrap());
+    }
+    target["results"]
+        .as_array_mut()
+        .unwrap()
+        .push(one["results"][0].take());
+}
+
 impl HttpPort for StatefulPersonalOrgHttp {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
         let path = request.url.strip_prefix(ORIGIN).unwrap_or(&request.url);
@@ -150,20 +178,35 @@ impl HttpPort for StatefulPersonalOrgHttp {
             }
         }
         if base == "/containers/writer-projections/query" {
-            if !self.container.is_null() {
-                return Ok(encode_container_query_response(&[&self.container]));
+            if let Some(next_chain) = self.next_chain.take() {
+                self.chain = next_chain;
             }
             let body: Value = serde_json::from_slice(&request.body).unwrap();
-            if self.deletion["containerId"] == body["containerIds"][0] {
-                return Ok(encode_deletions(&[&self.deletion]));
-            }
-            let failure = json!({
-                "status": 404, "code": "container_not_found", "error": "deleted",
-            });
-            let answer = json!({
+            let ids = body["containerIds"].as_array().unwrap();
+            let mut answer = json!({
                 "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
-                "results": [{ "containerId": body["containerIds"][0], "failure": failure }],
+                "results": [],
             });
+            for id in ids {
+                let one: Value =
+                    if !self.container.is_null() && self.container["containerId"] == *id {
+                        serde_json::from_slice(
+                            &encode_container_query_response(&[&self.container]).body,
+                        )
+                        .unwrap()
+                    } else if self.deletion["containerId"] == *id {
+                        serde_json::from_slice(&encode_deletions(&[&self.deletion]).body).unwrap()
+                    } else {
+                        let failure = json!({
+                            "status": 404, "code": "container_not_found", "error": "deleted",
+                        });
+                        json!({
+                            "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+                            "results": [{ "containerId": id, "failure": failure }],
+                        })
+                    };
+                merge_projection_batch_item(&mut answer, one);
+            }
             return Ok(json_resp(200, &answer));
         }
         if request.method == HttpMethod::Put && base.ends_with("/policy-commit") {
@@ -193,4 +236,63 @@ impl HttpPort for StatefulPersonalOrgHttp {
             &json!({ "error": format!("unmocked {:?} {path}", request.method) }),
         ))
     }
+}
+
+/// Alice, whose device `mat` makes containers that she holds a grant to.
+pub(crate) fn container_owner(rng: &mut TestRng, mat: &mut DeviceActorMaterial) -> UserActor {
+    let mut alice = UserActor::new(rng, ORG_ID, ALICE, &mat.signer_device_id);
+    let author = &mut alice.author;
+    author.signer_public_key.clone_from(&mat.signing_public_key);
+    author.signer_secret_key.clone_from(&mat.signing_secret_key);
+    let key = (alice.target.key_fingerprint.clone(), alice.kem_sk.clone());
+    let _ = mat.user_keys.insert(key.0, key.1);
+    alice
+}
+
+/// Enrolls `dev4` onto a clone of `chain` (optionally removing `remove_device_id`)
+/// and returns the updated chain, `dev4`'s signing actor, and the new head hash.
+pub(crate) fn enroll_dev4(
+    chain: &StatefulDeviceChainHttp,
+    root: &RootKeyMaterial,
+    rng: &mut TestRng,
+    remove_device_id: Option<&str>,
+) -> (StatefulDeviceChainHttp, UserActor, String) {
+    let mut later_chain = chain.clone();
+    let dir4 = TempTestDir::new("pers-rot-dev4");
+    let mut db4 = open_chacha_db(&dir4, "d4.db", 0x44);
+    let clock = FixedClock(NOW_MS);
+    let mut dev4_client = SyncHttpClient::new(ORIGIN, &mut later_chain, &clock).unwrap();
+    dev4_client
+        .set_session(SessionContext {
+            user_id: ALICE.to_owned(),
+            token: "tok".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    let DeviceEnrollmentOutcome::Enrolled { .. } = enroll_user_device(
+        &mut db4,
+        &mut dev4_client,
+        &PureRustBulkCrypto,
+        rng,
+        ALICE,
+        root,
+        Some("dev4"),
+        None,
+        NOW_ISO,
+    )
+    .unwrap() else {
+        panic!("expected dev4 enrolled");
+    };
+    drop(dev4_client);
+    let mut dev4_mat = build_user_keys_map(&mut db4);
+    let dev4_alice = container_owner(rng, &mut dev4_mat);
+    if let Some(id) = remove_device_id {
+        let _ = remove_device(&mut db4, &mut later_chain, rng, root, id);
+    }
+    let head = later_chain.head.as_ref().unwrap()["stateHash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (later_chain, dev4_alice, head)
 }

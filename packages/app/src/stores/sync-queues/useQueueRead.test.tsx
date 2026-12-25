@@ -28,3 +28,30 @@ test("a view whose database closes shows loading, not the rows from before", asy
   // The store keeps its rows for the next view that opens the database.
   expect(store.getSnapshot().status).toBe("ready");
 });
+
+test("forwards detailed watch options to the store", async () => {
+  const modes: boolean[] = [];
+  const store = createQueueReadStore<string, string>({
+    coalesceMs: 20,
+    read: async (_source, { detailed }) => {
+      modes.push(detailed);
+      return [];
+    },
+    subscribeToChanges: () => () => undefined,
+  });
+  const { rerender } = renderHook(
+    ({ detailed }: { detailed: boolean }) =>
+      useQueueRead(store, "db", detailed ? { detailed: true } : undefined),
+    { initialProps: { detailed: false } },
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(modes).toEqual([false]);
+
+  rerender({ detailed: true });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(modes).toEqual([false, true]);
+});

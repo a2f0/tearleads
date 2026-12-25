@@ -2,6 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { AUTOMATIC_BLOB_PREVIEW_MAX_BYTES } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobStore, DocumentAttachment } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { createStubBackgroundAudioPlayer } from "../../../test/helpers/backgroundAudioPlayerStub";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import { useFileDocumentPreview } from "./FileDocumentPreview";
 
 // The document intent records a small image...
@@ -167,4 +171,47 @@ test("one file's text is not shown while another's loads", async () => {
   await waitFor(() =>
     expect(hook.result.current?.content).toMatchObject(text("two")),
   );
+});
+
+test("defers reading audio bytes when a native background audio player is configured", async () => {
+  const { blobStore, calls } = createBlobStore(128);
+  const audioAttachment: DocumentAttachment = {
+    byteLength: 128,
+    contentSha256: "2".repeat(64),
+    mimeType: "audio/mpeg",
+    name: "memo.mp3",
+    slotId: "audio-slot",
+  };
+  const backgroundAudioPlayer = createStubBackgroundAudioPlayer();
+  const hostConfig = createHostConfigForTest({
+    apiBaseUrl: "http://localhost:3001",
+    backgroundAudioPlayer,
+    wsUrl: "ws://localhost:3001/events",
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <AppHostConfigProvider value={hostConfig}>{children}</AppHostConfigProvider>
+  );
+
+  const hook = renderHook(
+    () =>
+      useFileDocumentPreview({
+        attachments: [audioAttachment],
+        attachmentStorageKeyBySlotId: { "audio-slot": "held-audio" },
+        blobStore,
+        logError: noopLogError,
+      }),
+    { wrapper },
+  );
+
+  await waitFor(() =>
+    expect(hook.result.current?.content).toEqual({
+      kind: "audio",
+      status: "ready",
+      url: "",
+    }),
+  );
+  expect(calls.opened).toBe(0);
+  expect(calls.read).toBe(0);
+  expect(calls.readBytes).toBe(0);
+  expect(hook.result.current?.audioTrack?.trackId).toBe("held-audio");
 });

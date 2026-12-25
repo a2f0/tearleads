@@ -203,11 +203,13 @@ it admits a user. A roster chain extends that trust, not the first-sight pin
 alone, and relies on every vouching administrator's identity assertions.
 
 Pins survive SDK recreation, ordinary logout, remote-state reset, and
-current-format local backup restore. Restore monotonically merges identity pins,
-principal policy [checkpoints](../../glossary/sync.md#checkpoint), and
-[access manifest](../../glossary/access.md#access-manifest) checkpoints, and aborts
-on overlapping conflicts, including a backup that binds a pinned signing key to
-a different user. Pin keys never change on restore, and neither does the
+current-format local backup restore. Restore merges identity pins, and compares
+principal policy [checkpoints](../../glossary/sync.md#checkpoint) and [access
+manifest](../../glossary/access.md#access-manifest) checkpoints with those of
+the device, which [stay as they
+are](../../backup-and-restore.md#how-far-the-server-had-got). It aborts on
+overlapping conflicts, including a backup that binds a pinned signing key to a
+different user. Pin keys never change on restore, and neither does the
 provenance of an overlapping pin. A pin that only the backup has comes in as
 `observed`, whatever the file says, because a file proves no check. So on a new
 device the user verifies identity links again, and the sign-in marks their own
@@ -215,12 +217,12 @@ pin as `self`. Older backup formats, including those without pin provenance, are
 rejected. Deliberately purging or recreating the local database resets this
 security history and should be presented to users as a security reset.
 
-Local content backup restore does not establish a remote login. After
-restoring data, the user signs in with the matching identity to resume sync.
-Restored trust pins and checkpoints still constrain that login and subsequent
-projections. The explicit sign-in is intentional: restoring content must not
-silently select an account or resume a remote session. Identity recovery and
-data restoration are separate user actions.
+Local content backup restore does not establish a remote login. After restoring
+data, the user signs in with the matching identity to resume sync. Restored
+trust pins still constrain that login and subsequent projections. Restored
+checkpoints do not: a contradiction is recorded, and sync goes on. Restoring
+content must not silently select an account or resume a remote session. Identity
+recovery and data restoration are separate user actions.
 
 Backup and restore require an initialized destination local identity and open
 that identity's database before capturing the database and blob store. An
@@ -232,11 +234,9 @@ identity as the destination.
 Password-protected backups authenticate their contents with AES-GCM. Opting out
 of a password removes both encryption and integrity protection: anyone with the
 file can read or modify it. Restore enforces the device's existing pin and
-checkpoint conflict rules, but imports previously unseen trust scopes from
-the backup. A modified unencrypted backup can therefore seed new `observed`
-pins or checkpoints, especially on a fresh device, but it admits nobody. Such a
-restore relies on the user trusting the file's origin and integrity; structural
-validation does not authenticate its contents.
+checkpoint conflict rules, but a modified unencrypted backup can seed new
+`observed` pins, especially on a fresh device. It admits nobody. Such a restore
+relies on the user trusting the file's origin, as no check authenticates it.
 
 Encryption authenticates the file against the supplied password, not the
 identity of its author. Users must trust the source of a backup in either

@@ -34,6 +34,28 @@ export interface EngineDeleteDocumentResult {
 /** What a local copy still has to be when `deleteDocument` deletes it: without a copy on the server, or shown in no folder. */
 export type EngineLocalCopyCondition = "never-sent" | "without-folder";
 
+/** A file by the slot that names it and by its content. */
+export interface EngineDocumentFileRef {
+  readonly slotId: string;
+  readonly contentSha256: string;
+}
+
+/**
+ * Whether this device has a file. `lost`: the slot has a file on record, and that
+ * is gone. `not-yet-here`: the sync still has to download it. `unreadable`: it
+ * could not be opened, which says nothing about whether it is lost.
+ */
+export type EngineCheckedDocumentFile =
+  | {
+      readonly slotId: string;
+      readonly state: "held";
+      readonly storageKey: string;
+    }
+  | {
+      readonly slotId: string;
+      readonly state: "lost" | "not-yet-here" | "unreadable";
+    };
+
 export interface EngineDocumentHistoryItem {
   readonly id: string;
   readonly status: string;
@@ -80,7 +102,6 @@ export interface EngineOrgStateSummary {
 
 export interface EngineOrgDirectoryUserSummary {
   readonly userId: string;
-  readonly sortOrder: number;
   readonly signingKeyFingerprint: string | null;
   readonly encapsulationKeyFingerprint: string | null;
   readonly isPersonalOrganizationOwner: boolean;
@@ -97,7 +118,6 @@ export interface EngineOrgDirectoryUserSummary {
 
 export interface EngineOrgGroupSummary {
   readonly groupId: string;
-  readonly sortOrder: number;
   /** Empty as long as this device has not read the name. */
   readonly name: string;
   /** Whether nobody can read the name in the group's current state. */
@@ -115,13 +135,16 @@ export interface EngineOrgGroupSummary {
 export interface EngineOrgGroupMemberSummary {
   readonly groupId: string;
   readonly userId: string;
-  readonly sortOrder: number;
   readonly stateHash: string | null;
   readonly role: string;
 }
 
 export interface EngineOrgContainerGrantSummary {
   readonly containerId: string;
+  /** Null while this device has not read the name of the folder. */
+  readonly containerDisplayName: string | null;
+  /** The name of the group that has the grant. Null for a person's. */
+  readonly groupName: string | null;
   readonly subjectType: string;
   readonly subjectId: string;
   readonly signingKeyFingerprint: string | null;
@@ -159,8 +182,11 @@ export interface EngineOrgDataUsageSummary {
   readonly refreshedAt: string;
 }
 
+/** The people, groups and grants are in the order to show them. */
 export interface EngineOrgReadModelResult {
   readonly organizationId: string;
+  /** Whether the user who asks is one of the Admins, or owns this personal organization. */
+  readonly requesterIsAdmin: boolean;
   readonly paused: boolean;
   readonly appliedCursor: string | null;
   readonly state: EngineOrgStateSummary | null;
@@ -251,6 +277,11 @@ export interface EngineDomainMethods
       readonly purgeBlobs?: boolean;
     },
   ): EngineDeleteDocumentResult;
+  /** Which of a document's files this device has. Reads none of them. */
+  checkDocumentFiles(
+    localId: string,
+    files: ReadonlyArray<EngineDocumentFileRef>,
+  ): ReadonlyArray<EngineCheckedDocumentFile>;
   listDocumentContainerLinks(localId: string): ReadonlyArray<string>;
   listDocumentHistory(
     localId: string,

@@ -449,6 +449,8 @@ impl WasmSyncRuntime {
         if manual_retry {
             self.session_renewal
                 .apply(crate::session_renewal::SessionEvent::RetryNow);
+            self.enrollment_retry
+                .apply(crate::enrollment_retry::EnrollmentRetryEvent::RetryNow);
         }
         if manual_retry || woken > 0 || woken_moves || cleared_backoff {
             self.engine.request_local_intents_replay();

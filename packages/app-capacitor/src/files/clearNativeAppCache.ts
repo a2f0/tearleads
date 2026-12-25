@@ -11,9 +11,17 @@ export async function clearNativeAppCache(deps: {
   readonly deleteStagedFiles: () => Promise<void>;
   readonly resetPurchases: () => Promise<void>;
   readonly resetTimeoutMs?: number;
+  readonly stopBackgroundAudio?: (() => Promise<void>) | undefined;
   readonly wipeNativeStorage?: () => Promise<void>;
 }): Promise<void> {
   const failures: unknown[] = [];
+  if (deps.stopBackgroundAudio) {
+    try {
+      await deps.stopBackgroundAudio();
+    } catch {
+      // Stopping audio is best-effort during device reset; staged cache wipe still runs.
+    }
+  }
   if (deps.wipeNativeStorage) {
     try {
       await deps.wipeNativeStorage();

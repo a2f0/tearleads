@@ -99,18 +99,12 @@ pub(crate) fn parse_auth_workflow_spec(
             roster_profile_nickname: opt_str(params, "rosterProfileNickname")?.map(str::to_owned),
             system_containers: parse_system_containers(params)?,
         }),
-        "deviceStateRead" => Ok(AuthWorkflowSpec::DeviceStateRead {
-            user_id: req_str(params, "userId")?.to_owned(),
-            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-            self_pin_root: opt_bool(params, "selfPinRoot", false)?,
-            use_cached_enrollment: opt_bool(params, "useCachedEnrollment", false)?,
-        }),
         "enrollDevice" => Ok(AuthWorkflowSpec::EnrollDevice {
             user_id: req_str(params, "userId")?.to_owned(),
             root_keys: parse_root_keys(params)?,
             label: opt_str(params, "label")?.map(str::to_owned),
             descriptor: parse_descriptor(params, "descriptor")?,
+            from_retry: false,
         }),
         "listDevices" => Ok(AuthWorkflowSpec::ListDevices {
             user_id: req_str(params, "userId")?.to_owned(),
@@ -145,12 +139,6 @@ pub(crate) fn parse_auth_workflow_spec(
             root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
             actor: parse_device_actor(params)?,
             target_device_id: req_str(params, "targetDeviceId")?.to_owned(),
-        }),
-        "rotateDeviceKeyEpoch" => Ok(AuthWorkflowSpec::RotateDeviceKeyEpoch {
-            user_id: req_str(params, "userId")?.to_owned(),
-            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-            actor: parse_device_actor(params)?,
         }),
         op @ ("twoFactorStatus"
         | "twoFactorSetup"

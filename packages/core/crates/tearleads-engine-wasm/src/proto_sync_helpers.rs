@@ -53,6 +53,10 @@ pub(crate) fn init_sync_runtime_core(
         .sync
         .as_ref()
         .and_then(|prev| prev.session_renewal.trusted_device_for(&user_id));
+    let open_enrollment = state
+        .sync
+        .as_mut()
+        .map(|prev| prev.enrollment_retry.handed_to(&user_id));
     let wanted_names = state
         .sync
         .as_mut()
@@ -60,6 +64,7 @@ pub(crate) fn init_sync_runtime_core(
         .map(|prev| std::mem::take(&mut prev.checks.group_names).handed_over());
     let mut runtime = WasmSyncRuntime::new(cfg);
     runtime.checks.group_names = wanted_names.unwrap_or_default();
+    runtime.enrollment_retry = open_enrollment.unwrap_or_default();
     runtime.session_root_binding = carried_root_binding;
     runtime.pending_login_ws_ticket = carried_ws_ticket;
     runtime.primed_bootstrap = carried_primed;
@@ -132,17 +137,6 @@ pub(crate) fn require_sync(
     state
         .require_sync_mut()
         .map_err(EngineProtoError::from_cmd_err)
-}
-
-pub(crate) fn require_sync_started(
-    state: &mut WasmEngineState,
-) -> Result<&mut WasmSyncRuntime, EngineProtoError> {
-    state.sync.as_mut().ok_or_else(|| {
-        EngineProtoError::from_cmd_err((
-            "sync_not_started",
-            "sync runtime has not been started".to_owned(),
-        ))
-    })
 }
 
 pub(crate) fn split_sync(

@@ -7,11 +7,14 @@ use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::current_folder::folder_access::ReadFolderAccessStepMachine;
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::step_doc_verify::VerifyDocumentHistoryStepMachine;
 use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
+use crate::commands_remote_stepped_read::SteppedRead;
 #[cfg(test)]
 pub(crate) use crate::commands_remote_test_json::{
     cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
@@ -74,8 +77,12 @@ pub(crate) fn start_container_mutation_decoded_raw<H: EngineHostCallbacks>(
             document_id,
             app_kind,
         } => {
-            let (runtime, _) = split_sync_and_blob_mut(state)?;
-            runtime.start_verify_document_history_core(host, local_id, document_id, app_kind)
+            let check = VerifyDocumentHistoryStepMachine::new(app_kind, local_id, document_id);
+            require_sync(state)?.start_stepped_read(host, SteppedRead::DocumentHistory(check))
+        }
+        DecodedRemoteContainerMutation::ReadFolderAccess { container_id } => {
+            let read = Box::new(ReadFolderAccessStepMachine::new(container_id));
+            require_sync(state)?.start_stepped_read(host, SteppedRead::FolderAccess(read))
         }
         DecodedRemoteContainerMutation::RecoverDetachedAttachments {
             local_id,
@@ -115,10 +122,7 @@ pub(crate) fn start_auth_spec_raw<H: EngineHostCallbacks>(
     now_iso: Option<&str>,
     claim_token: Option<&str>,
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
-    if matches!(
-        parsed,
-        AuthWorkflowSpec::DeviceStateRead { .. } | AuthWorkflowSpec::ListDevices { .. }
-    ) {
+    if matches!(parsed, AuthWorkflowSpec::ListDevices { .. }) {
         let resolved_now_iso = resolve_opt_now_iso(now_iso, host.now_ms())?;
         return require_sync(state)?.start_verified_read(
             host,
@@ -284,6 +288,9 @@ impl WasmSyncRuntime {
                 | RemoteTapeSpec::OrgWorkflow(_)
         )
         .then(|| Box::new(self.engine.held_citations_mut().clone()));
+        // ContainerDeletePurge runs in an exclusive slot with no concurrent
+        // workflow, so pinning the cache at start preserves replay stability
+        // while `release_pinned_projections` replays any realtime evictions.
         let pinned_projections = self
             .executor
             .as_ref()
@@ -300,6 +307,7 @@ impl WasmSyncRuntime {
             precommit_replay: crate::commands_remote_rotation_marker::TapePrecommitReplay::default(
             ),
             has_recorded_refusal: false,
+            enrollment_deadline_ms: None,
         };
         match self.run_workflow_step(host, &mut run) {
             RemoteStepOutcome::Yield(request) => {
@@ -387,8 +395,8 @@ impl WasmSyncRuntime {
             RemoteWorkflowOpState::OrgReadModel(st) => {
                 self.deliver_org_read_model_page(host, *st, response, effects)
             }
-            RemoteWorkflowOpState::VerifyDocumentHistory(st) => {
-                self.deliver_verify_document_history(host, *st, response, effects)
+            RemoteWorkflowOpState::SteppedRead(st) => {
+                self.deliver_stepped_read(host, *st, response, effects)
             }
             RemoteWorkflowOpState::VerifiedRead(st) => {
                 self.deliver_verified_read(host, *st, response, effects)

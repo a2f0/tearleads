@@ -29,11 +29,6 @@ import type {
   BlobInfoList,
 } from "../../workflows/container-contents/info/blobInfoTypes";
 import type {
-  ContainerInfo,
-  ContainerInfoRemoteMode,
-  LocalContainerInfoRecord,
-} from "../../workflows/container-contents/info/containerInfo";
-import type {
   DocumentInfo,
   DocumentInfoAttachment,
   DocumentInfoLocalDetails,
@@ -43,7 +38,6 @@ import type {
   DocumentSearchInput,
   DocumentSearchResult,
 } from "../../workflows/container-contents/search/searchTypes";
-import type { OrganizationGroupSummary } from "../../workflows/organizations/readModel/types";
 import type {
   ContainerContentsStoreRuntime,
   DocumentsRuntime,
@@ -107,13 +101,10 @@ export type CancelDocumentMoveResult =
   | { readonly cancelled: false }
   | {
       readonly cancelled: true;
-      readonly linkedContainerIds: ReadonlyArray<string>;
-      readonly mode: "reverted" | "reconciled_partial";
       readonly restoredContainerId: string | null;
     };
 
 export interface CopyDocumentToContainerInput {
-  readonly allowCrossOrganizationCopy?: boolean | undefined;
   readonly sourceLocalId: string;
   readonly targetContainerId: string;
 }
@@ -122,16 +113,6 @@ export interface CopyDocumentToContainerResult {
   readonly localId: string;
   readonly skippedAttachmentNames: ReadonlyArray<string>;
   readonly summary: DocumentSummary;
-}
-
-export interface ContainerInfoInput {
-  containerId: string;
-  loadOrganizationGroups?:
-    | (() => Promise<ReadonlyArray<OrganizationGroupSummary>>)
-    | undefined;
-  localContainerInfo?: LocalContainerInfoRecord | undefined;
-  parentId?: string | null | undefined;
-  remoteInfoMode?: ContainerInfoRemoteMode | undefined;
 }
 
 export interface DocumentInfoInput {
@@ -264,7 +245,6 @@ export interface ContainerContents {
     input: DocumentAttributionRangesInput,
   ): Promise<DocumentAttributionRangesPage>;
   listBlobInfo(input?: BlobInfoInput | undefined): Promise<BlobInfoList>;
-  loadContainerInfo(input: ContainerInfoInput): Promise<ContainerInfo>;
   ensureDocumentCalendarIndex(
     options?: EnsureDocumentCalendarIndexOptions | undefined,
   ): Promise<DocumentCalendarBackfillStatus>;

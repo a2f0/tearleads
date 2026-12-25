@@ -8,6 +8,10 @@ import type { ContainerDeletionProof } from "@tearleads/validators/response";
 import { getStoredAccessEventByObjectType } from "../../access/read/accessManifestStore";
 import { OrganizationTwoFactorRequiredError } from "../../utils/requestTwoFactorStanding";
 import { DocumentWriterProjectionError } from "../documents/writerProjectionError";
+import {
+  type LoadedProjectionManifestBundle,
+  loadProjectionManifestBundleByHash,
+} from "../documents/writerProjectionManifestDependencies";
 import { loadDocumentPurgeAuthorizationMaterial } from "../documents/writerProjectionPurgeProof";
 import {
   requireDirectOrganizationAccess,
@@ -68,10 +72,30 @@ async function proofForAdmin(input: {
   }
   const { authorizingContainerManifestHashes } =
     normalizeContainerDeleteAccessEventBody(stored.body);
+  const leafManifestHash = authorizingContainerManifestHashes.at(-1);
+  if (!leafManifestHash) return null;
+  const manifestCache = new Map<string, LoadedProjectionManifestBundle>();
+  const leaf = await loadProjectionManifestBundleByHash(
+    executor,
+    leafManifestHash,
+    manifestCache,
+  );
+  if (leaf.objectKind !== "container") {
+    throw new DocumentWriterProjectionError(
+      "Container deletion authorization path has the wrong object kind",
+      409,
+    );
+  }
+  const namesGroup = projectionPolicyReferences(
+    [leaf.bundle],
+    organizationId,
+  ).some(({ principalType }) => principalType === "group");
+  if (!namesGroup) return null;
   const { authorizingContainerManifestHistory, authorizingContainerPath } =
     await loadDocumentPurgeAuthorizationMaterial({
       authorizingContainerManifestHashes,
       executor,
+      manifestCache,
     });
   // The policy evidence of the whole batch is read from all of these. A damaged
   // one has to fail here, before it is among them.
@@ -79,11 +103,6 @@ async function proofForAdmin(input: {
     [...authorizingContainerPath, ...authorizingContainerManifestHistory],
     organizationId,
   );
-  const namesGroup = projectionPolicyReferences(
-    authorizingContainerPath.slice(-1),
-    organizationId,
-  ).some(({ principalType }) => principalType === "group");
-  if (!namesGroup) return null;
   return {
     body: stored.body,
     containerManifestHistory: authorizingContainerManifestHistory,

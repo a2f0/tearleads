@@ -1,14 +1,12 @@
 //! When [`WasmSyncRuntime`] deletes the attachment files that nothing uses.
 
+use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_engine::sync::attachments::delete_unused_files;
 
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostStoragePort};
-use crate::session_state::StoredFiles;
 use crate::sync_runtime::WasmSyncRuntime;
 
-/// How long a session waits before its first run. An import of files can go on here
-/// after another tab ran the engine, and this session does not know what that tab
-/// stored.
+/// How long a session waits before its first run, so that it does not slow the start.
 pub(crate) const FIRST_RUN_DELAY_MS: u64 = 5 * 60 * 1_000;
 /// How long the runtime rests between two runs of a round.
 pub(crate) const NEXT_RUN_DELAY_MS: u64 = 1_000;
@@ -78,7 +76,7 @@ impl WasmSyncRuntime {
     pub(crate) fn delete_unused_files_if_due<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        stored_files: &StoredFiles,
+        open_documents: &DocumentSessionManager,
         now_ms: u64,
     ) {
         self.transition_unused_files(UnusedFilesEvent::Syncs { now_ms });
@@ -93,7 +91,7 @@ impl WasmSyncRuntime {
         let next_after = delete_unused_files(
             &mut HostStoragePort::new(host),
             &mut HostBlobStore::new(host),
-            &|storage_key| stored_files.contains(storage_key),
+            &|storage_key| open_documents.holds_unsaved_file(storage_key),
             after,
             FILES_PER_RUN,
         );

@@ -20,6 +20,7 @@ import {
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
 import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalSnapshotVerificationCache";
+import { fetchProjectionPolicyHistoryPages } from "../../../test/helpers/projectionPolicyHistoryPages";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 
 test.each([1, 8])(
@@ -85,14 +86,14 @@ test.each([1, 8])(
         );
         expect(source).toBeDefined();
         if (!source) throw new Error("Missing group source");
-        const pages = await Array.fromAsync(
-          client.getProjectionPolicyHistoryPages(source),
-        );
+        const pages = await fetchProjectionPolicyHistoryPages({
+          origin: probe.url.origin,
+          source,
+          token: actor.token,
+        });
         expect(
           pages.some(
-            (page) =>
-              page.ok &&
-              page.data.currentState.stateHash === source.head.stateHash,
+            (page) => page.currentState.stateHash === source.head.stateHash,
           ),
         ).toBe(true);
       }

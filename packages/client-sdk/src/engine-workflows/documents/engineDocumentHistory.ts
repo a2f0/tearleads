@@ -1,13 +1,8 @@
 import type {
-  EngineDocumentBlameReport,
   EngineDocumentHistoryChange,
-  EngineDocumentHistoryItem,
   EngineDocumentHistoryStop,
   EngineDocumentHistoryVersionEntry,
   EngineDocumentHistoryView,
-  EngineInspectDocumentBlameInput,
-  EngineWasmDocumentPullResponse,
-  EngineWasmPullDocumentPageInput,
 } from "@tearleads/core/engine-wasm";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import type {
@@ -18,10 +13,6 @@ import type {
   DocumentHistoryView,
 } from "../../client";
 import type { EngineClient } from "../../engine";
-import {
-  type EngineRemoteWorkflowOptions,
-  runEngineSyncPullDocumentPage,
-} from "../engineRemoteWorkflow";
 import { mapEngineDocumentRow } from "./engineDocumentRow";
 
 const EMPTY_HISTORY_CHANGE: DocumentHistoryChange = {
@@ -287,22 +278,6 @@ export async function openEngineDocumentHistoryFromSnapshot(
   );
 }
 
-export async function inspectEngineDocumentBlame(
-  client: EngineClient,
-  params: EngineInspectDocumentBlameInput,
-): Promise<{
-  readonly blame: EngineDocumentBlameReport;
-  readonly localId: string;
-  readonly stopCount: number;
-  readonly stopIndex: number;
-} | null> {
-  const response = await client.dispatch({
-    method: "inspectDocumentBlame",
-    params,
-  });
-  return response.kind === "documentBlame" ? response.result : null;
-}
-
 export async function listEngineDocumentFinalVoidUpdateIds(
   client: EngineClient,
   documentId: string,
@@ -317,28 +292,4 @@ export async function listEngineDocumentFinalVoidUpdateIds(
     );
   }
   return response.updateIds;
-}
-
-export async function listEngineDocumentHistoryEntries(
-  client: EngineClient,
-  localId: string,
-  options?: { readonly includePayloads?: boolean; readonly limit?: number },
-): Promise<ReadonlyArray<EngineDocumentHistoryItem>> {
-  const response = await client.dispatch({
-    ...(options?.includePayloads !== undefined
-      ? { includePayloads: options.includePayloads }
-      : {}),
-    ...(options?.limit !== undefined ? { limit: options.limit } : {}),
-    localId,
-    method: "listDocumentHistory",
-  });
-  return response.kind === "documentHistory" ? response.updates : [];
-}
-
-export function pullEngineDocumentHistoryPage(
-  client: EngineClient,
-  frontier: EngineWasmPullDocumentPageInput,
-  options?: EngineRemoteWorkflowOptions,
-): Promise<EngineWasmDocumentPullResponse> {
-  return runEngineSyncPullDocumentPage(client, frontier, options);
 }

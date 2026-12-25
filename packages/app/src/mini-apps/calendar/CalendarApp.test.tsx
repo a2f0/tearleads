@@ -53,9 +53,7 @@ test(
   "Calendar mini-app creates a calendar and event, switches views, overlays vault expirations, and opens source documents in Explorer",
   async () => {
     const today = localTodayIso();
-    const { view } = renderLifecyclePane(
-      createTestHostConfig({ localIdentityNamespace: "calendar-mini-app-e2e" }),
-    );
+    const { view } = renderLifecyclePane(createTestHostConfig());
     await generateIdentityAndWaitForDb(view);
 
     // Seed a Passport document expiring today via Explorer so Calendar can
@@ -293,9 +291,7 @@ test(
     const eightYearsAhead = addDaysIso(today, 365 * 8);
 
     const { engineClient, view, sdk } = renderLifecyclePane(
-      createTestHostConfig({
-        localIdentityNamespace: "calendar-agenda-infinite-scroll",
-      }),
+      createTestHostConfig(),
     );
     await generateIdentityAndWaitForDb(view);
 

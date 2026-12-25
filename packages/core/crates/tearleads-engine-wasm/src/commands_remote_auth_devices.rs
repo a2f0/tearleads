@@ -1,16 +1,19 @@
-//! Device enrollment, field updates, removal, and key-epoch rotation
-//! operations of `remoteAuthWorkflow`.
+//! Device enrollment, field update, and removal operations of
+//! `remoteAuthWorkflow`.
 
 use serde_json::Value;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
 use tearleads_engine::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_management::{
-    DeviceFieldUpdate, UpdateUserDeviceFieldOutcome, remove_user_device,
-    rotate_user_device_key_epoch, update_user_device_field,
+    DeviceFieldUpdate, UpdateUserDeviceFieldOutcome, remove_user_device, update_user_device_field,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::auth::logout_session;
 use tearleads_engine::sync::step_self_keys::install_user_key_epochs_into_executor;
 use zeroize::Zeroizing;
 
@@ -69,7 +72,22 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
             root_keys,
             label,
             descriptor,
+            from_retry,
         } => {
+            if *from_retry
+                && let Some(existing) =
+                    get_user_device_enrollment(ctx.storage, ctx.client.api_origin(), user_id)?
+                && existing.status == DeviceEnrollmentStatus::Removed
+            {
+                let _ = logout_session(ctx.client);
+                return Ok((
+                    json_obj! {
+                        "outcome": "removed",
+                        "deviceId": existing.device_id,
+                    },
+                    vec!["runtime", "system-monitor"],
+                ));
+            }
             let outcome = enroll_user_device(
                 ctx.storage,
                 ctx.client,
@@ -102,10 +120,14 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
                         "keyEpochCount": key_epoch_secrets.len(),
                     }
                 }
-                DeviceEnrollmentOutcome::Removed { enrollment } => json_obj! {
-                    "outcome": "removed",
-                    "deviceId": enrollment.device_id,
-                },
+                DeviceEnrollmentOutcome::Removed { enrollment } => {
+                    // Such an install keeps no session.
+                    let _ = logout_session(ctx.client);
+                    json_obj! {
+                        "outcome": "removed",
+                        "deviceId": enrollment.device_id,
+                    }
+                }
             };
             Ok((data, vec!["runtime", "system-monitor"]))
         }
@@ -155,7 +177,7 @@ pub(crate) fn execute_device_field_update<H: EngineHostCallbacks>(
     }
 }
 
-pub(crate) fn execute_device_remove_or_rotate<H: EngineHostCallbacks>(
+pub(crate) fn execute_device_removal<H: EngineHostCallbacks>(
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
     spec: &AuthWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
@@ -202,43 +224,8 @@ pub(crate) fn execute_device_remove_or_rotate<H: EngineHostCallbacks>(
                 vec!["runtime", "system-monitor"],
             ))
         }
-        AuthWorkflowSpec::RotateDeviceKeyEpoch {
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            actor,
-        } => {
-            let api_origin = ctx.client.api_origin();
-            let signer = DeviceChangeSigner::pick(ctx.storage, api_origin, user_id, actor)?;
-            let res = rotate_user_device_key_epoch(
-                ctx.storage,
-                ctx.client,
-                crypto,
-                ctx.rng,
-                user_id,
-                root_signing_public_key,
-                root_recovery_public_key,
-                signer.actor(),
-                ctx.now_iso,
-            )?;
-            install_zeroized_user_epochs(
-                ctx.executor.as_deref_mut(),
-                user_id,
-                &res.state_hash,
-                &res.key_epoch_secrets,
-            )?;
-            Ok((
-                json_obj! {
-                    "version": res.version,
-                    "keyEpoch": res.key_epoch,
-                    "stateHash": res.state_hash,
-                    "keyEpochCount": res.key_epoch_secrets.len(),
-                },
-                vec!["runtime", "system-monitor"],
-            ))
-        }
         _ => Err(SyncError::Protocol(
-            "unexpected auth workflow variant in device remove/rotate handler".to_owned(),
+            "unexpected auth workflow variant in device removal handler".to_owned(),
         )),
     }
 }

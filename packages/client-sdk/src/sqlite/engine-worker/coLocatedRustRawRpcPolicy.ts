@@ -16,6 +16,8 @@ export type CoLocatedRustRawRpcRule =
       readonly statusField: number;
       readonly maySignOut?: true;
     }
+  /** Answer from an engine without a database, whether or not one is open. */
+  | { readonly kind: "withoutDatabase" }
   /** Forward only when the worker was started with local seeding allowed. */
   | { readonly kind: "localSeed" }
   | { readonly kind: "refuse" };
@@ -23,6 +25,7 @@ export type CoLocatedRustRawRpcRule =
 const ENGINE = "tearleads.engine.v1.";
 const SYNC_SERVICE = `${ENGINE}EngineSyncService/`;
 const SYSTEM_SERVICE = `${ENGINE}EngineSystemService/`;
+const IDENTITY_SERVICE = `${ENGINE}EngineIdentityService/`;
 const REMOTE_SERVICE = `${ENGINE}EngineRemoteWorkflowService/`;
 const CONTAINER_SERVICE = `${ENGINE}EngineContainerService/`;
 const DOCUMENT_SERVICE = `${ENGINE}EngineDocumentService/`;
@@ -30,6 +33,7 @@ const BILLING_SERVICE = "tearleads.engine.billing.v1.EngineBillingService/";
 
 const FORWARD: CoLocatedRustRawRpcRule = { kind: "forward" };
 const REFUSE: CoLocatedRustRawRpcRule = { kind: "refuse" };
+const WITHOUT_DATABASE: CoLocatedRustRawRpcRule = { kind: "withoutDatabase" };
 const LOCAL_SEED: CoLocatedRustRawRpcRule = { kind: "localSeed" };
 /** `SyncStatus status = 1` on the response message. */
 const STATUS: CoLocatedRustRawRpcRule = { kind: "applyStatus", statusField: 1 };
@@ -53,6 +57,11 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
     "MigrateSchema",
     "GetDatabaseCharacteristics",
   ]),
+  ...ruled(IDENTITY_SERVICE, WITHOUT_DATABASE, [
+    "CreateIdentity",
+    "DeriveIdentity",
+    "CheckIdentity",
+  ]),
   ...ruled(SYNC_SERVICE, FORWARD, [
     "GetSyncStatus",
     "SyncRequestDocumentSync",
@@ -60,14 +69,7 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
     "SyncWantGroupNames",
     "ClearRemoteSyncState",
   ]),
-  ...ruled(SYNC_SERVICE, STATUS, [
-    "SyncStep",
-    "SyncRefreshRootLane",
-    "SyncPullDocumentPage",
-    "SyncFetchPurgeProof",
-    "SyncListDocumentAttachments",
-    "SyncQueryContainerProjections",
-  ]),
+  ...ruled(SYNC_SERVICE, STATUS, ["SyncStep", "SyncRefreshRootLane"]),
   ...ruled(REMOTE_SERVICE, STATUS, [
     "RemoteContainerMutation",
     "RemoteOrgWorkflow",
@@ -99,6 +101,7 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
 
 /** Services whose every call needs a rule: an unlisted one is refused. */
 const RULED_SERVICES = [
+  IDENTITY_SERVICE,
   SYNC_SERVICE,
   SYSTEM_SERVICE,
   REMOTE_SERVICE,
@@ -107,8 +110,9 @@ const RULED_SERVICES = [
 
 /**
  * The rule for one RPC method. The sync and system services hold the calls
- * the worker keeps, and the remote workflow and billing services hold the
- * calls that answer with a status or seed local data. A method of one of
+ * the worker keeps, the identity service holds calls that need no database,
+ * and the remote workflow and billing services hold the calls that answer with
+ * a status or seed local data. A method of one of
  * them that is not listed is refused, so a call added later cannot skip the
  * seed gate or lose its status before it is given a rule here. Every other
  * service is forwarded.

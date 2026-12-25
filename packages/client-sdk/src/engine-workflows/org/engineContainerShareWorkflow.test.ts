@@ -54,6 +54,10 @@ const PAYMENT_REQUIRED: GroupShareAnswer = {
   },
 };
 
+const EARLIER_SETTLED: GroupShareAnswer = {
+  data: { outcome: "earlier_change_settled" },
+};
+
 describe("runEngineShareContainerWithGroup", () => {
   test("says what the user wants and by which name, and reads nothing itself", async () => {
     const engine = createGroupShareEngine([COMMITTED]);
@@ -93,38 +97,36 @@ describe("runEngineShareContainerWithGroup", () => {
   });
 
   test("reads the organization again if the same share had landed without an answer", async () => {
-    const engine = createGroupShareEngine(
-      [{ data: { outcome: "already_so" } }],
-      { savedChange: "recovered" },
-    );
+    const engine = createGroupShareEngine([
+      EARLIER_SETTLED,
+      { data: { outcome: "already_so" } },
+    ]);
     expect(await share(engine.client)).toBe(true);
     expect(engine.operations()).toEqual([
-      "policyJournalRecover",
+      "setGrant",
       "syncReadModel",
       "setGrant",
     ]);
   });
 
   test("reads the organization again even if the share after that is refused", async () => {
-    const engine = createGroupShareEngine([PAYMENT_REQUIRED], {
-      savedChange: "recovered",
-    });
+    const engine = createGroupShareEngine([EARLIER_SETTLED, PAYMENT_REQUIRED]);
     await expect(share(engine.client)).rejects.toThrow("subscription");
     expect(engine.operations()).toEqual([
-      "policyJournalRecover",
+      "setGrant",
       "syncReadModel",
       "setGrant",
     ]);
   });
 
   test("shares nothing while an earlier change cannot be settled", async () => {
-    const engine = createGroupShareEngine([COMMITTED], {
-      savedChange: "unanswered",
-    });
+    const engine = createGroupShareEngine([
+      { data: { error: "offline", outcome: "earlier_change_open" } },
+    ]);
     await expect(share(engine.client)).rejects.toBeInstanceOf(
       PendingPrincipalMutationError,
     );
-    expect(engine.shares()).toEqual([]);
+    expect(engine.operations()).toEqual(["setGrant"]);
   });
 });
 
@@ -150,8 +152,6 @@ function storeOperations(client: EngineClient) {
     getReady: () => true,
     getRuntime: () =>
       AUTHOR_RUNTIME as unknown as ContainerContentsStoreRuntime,
-    getSummary: () => undefined,
-    listSummaries: () => [],
     logError: (message) => {
       logged.push(message);
     },

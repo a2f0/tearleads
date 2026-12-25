@@ -12,6 +12,8 @@ use tearleads_engine::editing::{
 };
 use tearleads_engine::projectors::DocumentFieldValidationIssue;
 
+use crate::commands_sessions::RecordedFile;
+
 const fn write_access_str(access: DocumentSessionWriteAccess) -> &'static str {
     match access {
         DocumentSessionWriteAccess::Writable => "writable",
@@ -63,7 +65,7 @@ pub(crate) fn encode_rows(rows: &[DocumentRow]) -> Vec<Value> {
 
 fn encode_attachments(
     attachments: &[DocumentAttachment],
-    storage_keys: Option<&StringMap<String>>,
+    files: Option<&StringMap<RecordedFile>>,
 ) -> Vec<Value> {
     attachments
         .iter()
@@ -77,8 +79,11 @@ fn encode_attachments(
                 "contentSha256".to_owned(),
                 Value::String(a.content_sha256.clone()),
             );
-            if let Some(key) = storage_keys.and_then(|map| map.get(&a.slot_id)) {
-                obj.insert("storageKey".to_owned(), Value::String(key.clone()));
+            if let Some(file) = files.and_then(|map| map.get(&a.slot_id)) {
+                obj.insert(
+                    "storageKey".to_owned(),
+                    Value::String(file.storage_key.clone()),
+                );
             }
             Value::Object(obj)
         })
@@ -101,7 +106,7 @@ fn encode_validation_issues(issues: &[DocumentFieldValidationIssue]) -> Vec<Valu
 
 pub(crate) fn encode_session_snapshot(
     snap: &DocumentSessionSnapshot,
-    storage_keys: &StringMap<String>,
+    files: &StringMap<RecordedFile>,
 ) -> Value {
     let mut fields = Map::new();
     for (k, v) in &snap.structured_fields {
@@ -118,7 +123,7 @@ pub(crate) fn encode_session_snapshot(
         "text": snap.text,
         "structuredFields": fields,
         "rows": encode_rows(&snap.rows),
-        "attachments": encode_attachments(&snap.attachments, Some(storage_keys)),
+        "attachments": encode_attachments(&snap.attachments, Some(files)),
         "fieldValidationIssues": encode_validation_issues(&snap.field_validation_issues),
         "effectiveAccessLevel": snap.effective_access_level,
         "writeAccess": write_access_str(snap.write_access),

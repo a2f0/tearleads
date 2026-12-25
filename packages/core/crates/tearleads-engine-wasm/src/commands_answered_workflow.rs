@@ -318,7 +318,9 @@ impl WasmSyncRuntime {
         } = &mut outcome
         {
             if let Some(scratch) = auth_scratch {
-                scratch.commit_to_runtime(self).apply_to_payload(payload);
+                scratch
+                    .commit_to_runtime(self, host.now_ms())
+                    .apply_to_payload(payload);
             }
             if keeps_rows {
                 self.note_trust_commit();
@@ -372,6 +374,7 @@ fn evaluate<H: EngineHostCallbacks>(
             initial_held: None,
             pinned: None,
             refused: Cell::default(),
+            signed_in: Cell::new(false),
         },
         input.last_ok_body,
     );

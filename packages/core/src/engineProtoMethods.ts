@@ -4,14 +4,12 @@ import {
   createBackupProtoMethods,
   type EngineProtoBackupMethodKey,
   toOptionalBigInt,
-  toOptionalUint32,
 } from "./engineProtoBackupMethods";
 import {
   type AsyncEngineProtoClients,
   BlobInfoAttachmentKind,
   BlobInfoSortDirection,
   BlobInfoSortKey,
-  BlobThumbnailStatus,
   createAsyncEngineProtoClients,
   createEngineProtoClients,
   type EngineProtoClients,
@@ -57,12 +55,12 @@ import {
   createSyncProtoMethods,
   type EngineProtoSyncMethodKey,
 } from "./engineProtoSyncMethods";
-import type {
-  EngineBlobsNeedingThumbnailsResult,
-  EngineBlobThumbnailRecord,
-  EngineBlobThumbnailStatus,
-  EngineDatabaseCharacteristicsResult,
-} from "./engineQueryTypes";
+import {
+  createAsyncThumbnailProtoMethods,
+  createThumbnailProtoMethods,
+  type EngineProtoThumbnailMethodKey,
+} from "./engineProtoThumbnailMethods";
+import type { EngineDatabaseCharacteristicsResult } from "./engineQueryTypes";
 import type { EngineSliceMethods } from "./engineSliceTypes";
 import { assertBoundedPayload } from "./engineWasmState";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
@@ -83,7 +81,6 @@ import type {
   GetVersionResponse,
   MigrateSchemaResponse,
 } from "./generated/tearleads/engine/v1/system_pb";
-import type { ListBlobsNeedingThumbnailsResponse } from "./generated/tearleads/engine/v1/thumbnails_pb";
 import type {
   AsyncifyMethods,
   CoreAsyncTransport,
@@ -97,11 +94,7 @@ type EngineProtoCoreMethodKey =
   | "writeBlob"
   | "readBlob"
   | "deleteBlob"
-  | "listBlobInfo"
-  | "getBlobThumbnail"
-  | "recordBlobThumbnail"
-  | "deleteBlobThumbnail"
-  | "listBlobsNeedingThumbnails";
+  | "listBlobInfo";
 
 type EngineProtoMethodKey =
   | EngineProtoBackupMethodKey
@@ -113,6 +106,7 @@ type EngineProtoMethodKey =
   | EngineProtoSessionMethodKey
   | EngineProtoSliceMethodKey
   | EngineProtoSyncMethodKey
+  | EngineProtoThumbnailMethodKey
   | EngineProtoCoreMethodKey;
 
 export type EngineProtoDomainMethods = Pick<
@@ -149,39 +143,6 @@ function encodeSort(sort: EngineBlobInfoSortInput): {
       ? BlobInfoSortDirection.ASC
       : BlobInfoSortDirection.DESC;
   return { direction, key };
-}
-
-function decodeThumbnailStatus(
-  status: BlobThumbnailStatus,
-): EngineBlobThumbnailStatus {
-  switch (status) {
-    case BlobThumbnailStatus.READY:
-      return "ready";
-    case BlobThumbnailStatus.UNRENDERABLE:
-      return "unrenderable";
-    default:
-      throw new Error(`Invalid blob thumbnail status: ${String(status)}`);
-  }
-}
-
-function encodeThumbnailStatus(
-  status: EngineBlobThumbnailStatus,
-): BlobThumbnailStatus {
-  if (status === "ready") return BlobThumbnailStatus.READY;
-  if (status === "unrenderable") return BlobThumbnailStatus.UNRENDERABLE;
-  return BlobThumbnailStatus.UNSPECIFIED;
-}
-
-function mapThumbnailRecord(entry: {
-  readonly mimeType?: string | undefined;
-  readonly status: BlobThumbnailStatus;
-  readonly storageKey: string;
-}): EngineBlobThumbnailRecord {
-  return {
-    mimeType: entry.mimeType ?? null,
-    status: decodeThumbnailStatus(entry.status),
-    storageKey: entry.storageKey,
-  };
 }
 
 function mapDatabaseCharacteristics(
@@ -271,46 +232,12 @@ function mapBlobInfoList(res: ListBlobInfoResponse): EngineBlobInfoListResult {
   };
 }
 
-function buildListBlobsNeedingThumbnailsRequest(options?: {
-  readonly after?: string | null;
-  readonly limit?: number;
-}) {
-  return {
-    ...(options?.after !== undefined && options.after !== null
-      ? { after: options.after }
-      : {}),
-    ...(options?.limit !== undefined
-      ? { limit: toOptionalUint32(options.limit, "limit") }
-      : {}),
-  };
-}
-
-function mapBlobsNeedingThumbnails(
-  res: ListBlobsNeedingThumbnailsResponse,
-): EngineBlobsNeedingThumbnailsResult {
-  return {
-    candidates: res.candidates.map((c) => ({
-      mimeType: c.mimeType,
-      storageKey: c.storageKey,
-    })),
-    totalCount: Number(res.totalCount),
-  };
-}
-
 function createCoreProtoMethods(
   clients: EngineProtoClients,
 ): Pick<EngineDomainMethods, EngineProtoCoreMethodKey> {
   return {
     deleteBlob(storageKey) {
       clients.blobs.deleteBlob({ storageKey });
-    },
-    deleteBlobThumbnail(storageKey) {
-      const res = clients.thumbnails.deleteBlobThumbnail({ storageKey });
-      return { deleted: res.deleted, storageKey: res.storageKey };
-    },
-    getBlobThumbnail(storageKey) {
-      const res = clients.thumbnails.getBlobThumbnail({ storageKey });
-      return res.thumbnail ? mapThumbnailRecord(res.thumbnail) : null;
     },
     getDatabaseCharacteristics() {
       return mapDatabaseCharacteristics(
@@ -322,27 +249,11 @@ function createCoreProtoMethods(
         clients.blobs.listBlobInfo(buildListBlobInfoRequest(input)),
       );
     },
-    listBlobsNeedingThumbnails(options) {
-      return mapBlobsNeedingThumbnails(
-        clients.thumbnails.listBlobsNeedingThumbnails(
-          buildListBlobsNeedingThumbnailsRequest(options),
-        ),
-      );
-    },
     migrateSchema() {
       return mapMigrateSchema(clients.system.migrateSchema({}));
     },
     readBlob(storageKey) {
       return clients.blobs.readBlob({ storageKey }).data ?? null;
-    },
-    recordBlobThumbnail(input) {
-      return mapThumbnailRecord(
-        clients.thumbnails.recordBlobThumbnail({
-          ...(input.mimeType !== null ? { mimeType: input.mimeType } : {}),
-          status: encodeThumbnailStatus(input.status),
-          storageKey: input.storageKey,
-        }),
-      );
     },
     version() {
       return mapVersion(clients.system.getVersion({}));
@@ -362,14 +273,6 @@ function createAsyncCoreProtoMethods(
     async deleteBlob(storageKey) {
       await clients.blobs.deleteBlob({ storageKey });
     },
-    async deleteBlobThumbnail(storageKey) {
-      const res = await clients.thumbnails.deleteBlobThumbnail({ storageKey });
-      return { deleted: res.deleted, storageKey: res.storageKey };
-    },
-    async getBlobThumbnail(storageKey) {
-      const res = await clients.thumbnails.getBlobThumbnail({ storageKey });
-      return res.thumbnail ? mapThumbnailRecord(res.thumbnail) : null;
-    },
     async getDatabaseCharacteristics() {
       return mapDatabaseCharacteristics(
         await clients.system.getDatabaseCharacteristics({}),
@@ -380,27 +283,11 @@ function createAsyncCoreProtoMethods(
         await clients.blobs.listBlobInfo(buildListBlobInfoRequest(input)),
       );
     },
-    async listBlobsNeedingThumbnails(options) {
-      return mapBlobsNeedingThumbnails(
-        await clients.thumbnails.listBlobsNeedingThumbnails(
-          buildListBlobsNeedingThumbnailsRequest(options),
-        ),
-      );
-    },
     async migrateSchema() {
       return mapMigrateSchema(await clients.system.migrateSchema({}));
     },
     async readBlob(storageKey) {
       return (await clients.blobs.readBlob({ storageKey })).data ?? null;
-    },
-    async recordBlobThumbnail(input) {
-      return mapThumbnailRecord(
-        await clients.thumbnails.recordBlobThumbnail({
-          ...(input.mimeType !== null ? { mimeType: input.mimeType } : {}),
-          status: encodeThumbnailStatus(input.status),
-          storageKey: input.storageKey,
-        }),
-      );
     },
     async version() {
       return mapVersion(await clients.system.getVersion({}));
@@ -436,6 +323,7 @@ export function createEngineProtoMethods(
     ...createSessionProtoMethods(clients, runtimePeerSeed),
     ...createSliceProtoMethods(clients),
     ...createSyncProtoMethods(clients, runtimePeerSeed),
+    ...createThumbnailProtoMethods(clients),
   };
 }
 
@@ -460,5 +348,6 @@ export function createAsyncEngineProtoMethods(
     ...createAsyncSessionProtoMethods(clients, runtimePeerSeed),
     ...createAsyncSliceProtoMethods(clients),
     ...createAsyncSyncProtoMethods(clients, runtimePeerSeed),
+    ...createAsyncThumbnailProtoMethods(clients),
   };
 }

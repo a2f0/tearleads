@@ -105,3 +105,60 @@ test("a drawn thumbnail replaces a shown image, and fills one too large to show"
   }
   expect(reads).toEqual(["key-1"]);
 });
+
+test("a large avatar without a thumbnail does not re-read on repeated list refreshes", async () => {
+  const thumbnails = new FakeThumbnails();
+  const { reads, store } = recordingStore();
+  let entries = [photo("large", "key-big", 50 * 1024 * 1024)];
+  const view = renderHook(() => useAvatarUrlsFrom(entries, store, thumbnails));
+
+  await waitFor(() => expect(thumbnails.reads).toEqual(["key-big@small"]));
+  expect(view.result.current).toEqual({});
+
+  // Re-render with a fresh entries array referencing the same storage key.
+  entries = [photo("large", "key-big", 50 * 1024 * 1024)];
+  view.rerender();
+  await Promise.resolve();
+  expect(thumbnails.reads).toEqual(["key-big@small"]);
+  expect(reads).toEqual([]);
+
+  // Drawing its thumbnail loads and publishes it.
+  act(() => thumbnails.draw("key-big"));
+  await waitFor(() =>
+    expect(view.result.current).toEqual({
+      large: expect.stringMatching(/^blob:/u),
+    }),
+  );
+  expect(thumbnails.reads).toEqual(["key-big@small", "key-big@small"]);
+});
+
+test("a rejected thumbnail read on a large avatar retries on the next list refresh", async () => {
+  const thumbnails = new FakeThumbnails();
+  let shouldReject = true;
+  const originalRead = thumbnails.read;
+  thumbnails.read = async (storageKey, size) => {
+    if (shouldReject) {
+      thumbnails.reads.push(`${storageKey}@${size}`);
+      throw new Error("transient read failure");
+    }
+    return originalRead(storageKey, size);
+  };
+  const { store } = recordingStore();
+  let entries = [photo("large", "key-flaky", 50 * 1024 * 1024)];
+  const view = renderHook(() => useAvatarUrlsFrom(entries, store, thumbnails));
+
+  await waitFor(() => expect(thumbnails.reads).toEqual(["key-flaky@small"]));
+  expect(view.result.current).toEqual({});
+
+  // Once the transient failure clears, the next sync refresh retries and loads.
+  shouldReject = false;
+  thumbnails.stored.set("key-flaky", new Uint8Array([9]));
+  entries = [photo("large", "key-flaky", 50 * 1024 * 1024)];
+  view.rerender();
+  await waitFor(() =>
+    expect(view.result.current).toEqual({
+      large: expect.stringMatching(/^blob:/u),
+    }),
+  );
+  expect(thumbnails.reads).toEqual(["key-flaky@small", "key-flaky@small"]);
+});

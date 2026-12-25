@@ -9,6 +9,7 @@ use tearleads_client::repos::waiting_moves::{container_waits_for_move, document_
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 
 use crate::commands_documents::has_durable_attachment_work;
+use crate::enrollment_retry::EnrollmentRetryEvent;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_tape::RemoteWorkflowOpState;
 use crate::session_renewal::SessionEvent;
@@ -220,6 +221,9 @@ impl WasmSyncRuntime {
             PendingHttpOp::RemoteWorkflow(op) => {
                 if self.session_renewal.in_flight_workflow_id() == Some(op.workflow_id()) {
                     self.session_renewal.apply(SessionEvent::Interrupted);
+                } else if self.enrollment_retry.in_flight_workflow_id() == Some(op.workflow_id()) {
+                    self.enrollment_retry
+                        .apply(EnrollmentRetryEvent::Interrupted);
                 } else {
                     match *op {
                         RemoteWorkflowOpState::OrgReadModel(st) if st.background => {
@@ -235,7 +239,6 @@ impl WasmSyncRuntime {
                     }
                 }
             }
-            waiting => return Some(waiting),
         }
         None
     }

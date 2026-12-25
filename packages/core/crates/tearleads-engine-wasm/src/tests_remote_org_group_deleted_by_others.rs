@@ -7,6 +7,7 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_engine::sync::mutations::{ContainerShareRecipient, ancestor_projection};
 
+use super::returned::below::{deletion_proof, folder_in};
 use super::returned::change_of;
 use super::*;
 
@@ -263,4 +264,167 @@ fn a_commit_that_was_only_recovered_reports_its_folders_as_well() {
     assert_eq!(outcome, "recovered", "{done}");
     assert_eq!(shared.notices().len(), 1);
     assert_ne!(shared.revision("explorer"), shown);
+}
+
+/// Members has two grants: `BELOW_ID` (inside returned `CONTAINER_ID`, whose key Bob
+/// still holds) and `SECOND_ID` (a sibling under `HOME_ID`). Removing Bob from Members
+/// therefore has to renew `CONTAINER_ID` via `/rekey` and re-read Members's folders.
+fn with_returned_and_second_folder() -> (SharedFolder, LiveActor) {
+    let mut shared = SharedFolder::new();
+    shared.commit_with_the_folder("addUserToGroup", &add_bob());
+    let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    shared.below = Some(shared.make_folder_below(&alice));
+    shared.share_the_folder_below();
+    let home = shared.groups.home.as_ref().unwrap();
+    shared.second = Some(folder_in(
+        &shared.groups.host,
+        (HOME_ID, home),
+        SECOND_ID,
+        &alice,
+    ));
+    let grant_second = json!({
+        "groupId": MEMBER_GRP, "containerId": SECOND_ID, "accessLevel": "read",
+    });
+    let asked = shared.groups.ask("setGrant", &grant_second);
+    let commit = shared.next_change(asked);
+    let below_state = shared.state_below();
+    let second_state = shared.second.as_ref().unwrap()["path"][LEVEL]["state"].clone();
+    let _ = shared.accept(&commit, &[&below_state, &second_state]);
+    let _ = shared.change_folder(change_of(BELOW_ID, &commit, "groupPolicy"));
+    let _ = shared.change_folder(change_of(SECOND_ID, &commit, "groupPolicy"));
+    // Bob leaves `GROUP_ID` while `CONTAINER_ID` is left out, so `CONTAINER_ID` keeps
+    // Bob's old key; `HOME_ID` stays at v1.
+    let below = shared.below.take();
+    let _ = shared.commit_without_the_folder("removeUserFromGroup", &remove_bob());
+    shared.below = below;
+    (shared, alice)
+}
+
+/// Asserts that only the expected rollback incident for returned ancestor [`CONTAINER_ID`]
+/// was recorded (and no incident for any deletion proof).
+fn assert_only_returned_ancestor_incident(shared: &SharedFolder) {
+    let mut storage = HostStoragePort::new(&shared.groups.host);
+    let incidents = list_security_incidents(&mut storage, 10).unwrap();
+    assert_eq!(incidents.len(), 1, "{incidents:?}");
+    assert_eq!(incidents[0].object_id.as_deref(), Some(CONTAINER_ID));
+    assert_eq!(incidents[0].code, "rollback");
+}
+
+/// One key change can both renew a returned ancestor (`/rekey`) and drop the grant of a
+/// deleted folder via `SignAgain` without renewing the ancestor a second time.
+#[test]
+fn one_change_renews_a_returned_folder_and_drops_a_deleted_grant() {
+    let (mut shared, alice) = with_returned_and_second_folder();
+    let second = shared.second.as_ref().unwrap().clone();
+    shared.second_deleted = Some(deletion_proof(&shared.groups.host, &second, &alice));
+
+    let asked = shared.groups.ask(
+        "removeUserFromGroup",
+        &json!({ "groupId": MEMBER_GRP, "userId": BOB_ID }),
+    );
+    let rekey = shared.next_change(asked);
+    assert!(
+        rekey.url.ends_with(&format!("/{CONTAINER_ID}/rekey")),
+        "{}",
+        rekey.url
+    );
+    let commit = shared.take_new_key(&rekey);
+    assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
+    let state = shared.state_below();
+    let sent = shared.accept(&commit, &[&state]);
+    assert_eq!(
+        sent["groupPolicy"]["grants"],
+        json!([{ "containerId": BELOW_ID, "accessLevel": "read" }])
+    );
+    assert_eq!(rewritten_by(&sent["groupPolicy"]), 1);
+    assert_eq!(shared.notices(), [""; 0]);
+    assert_only_returned_ancestor_incident(&shared);
+}
+
+/// A folder that was live on the first read of a change can be deleted before the second
+/// read that follows an ancestor renewal; the change drops its grant cleanly.
+#[test]
+fn a_folder_deleted_between_two_reads_of_the_same_change() {
+    let (mut shared, alice) = with_returned_and_second_folder();
+    let second = shared.second.as_ref().unwrap().clone();
+    let asked = shared.groups.ask(
+        "removeUserFromGroup",
+        &json!({ "groupId": MEMBER_GRP, "userId": BOB_ID }),
+    );
+    let rekey = shared.next_change(asked);
+    assert!(
+        rekey.url.ends_with(&format!("/{CONTAINER_ID}/rekey")),
+        "{}",
+        rekey.url
+    );
+
+    // `SECOND_ID` is deleted after read 1, before read 2 runs after the `/rekey` ack.
+    shared.second_deleted = Some(deletion_proof(&shared.groups.host, &second, &alice));
+    let commit = shared.take_new_key(&rekey);
+    assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
+    let state = shared.state_below();
+    let sent = shared.accept(&commit, &[&state]);
+    assert_eq!(
+        sent["groupPolicy"]["grants"],
+        json!([{ "containerId": BELOW_ID, "accessLevel": "read" }])
+    );
+    assert_eq!(rewritten_by(&sent["groupPolicy"]), 1);
+    assert_eq!(shared.notices(), [""; 0]);
+    assert_only_returned_ancestor_incident(&shared);
+}
+
+/// A folder above (`HOME_ID`) changes between read 1 and read 2, while `SECOND_ID` is
+/// deleted citing `HOME_ID` v1. Read 2 verifies `HOME_ID` v2 on `BELOW_ID`'s path first,
+/// so `SECOND_ID`'s proof checks `HOME_ID` v2: keeping the grant (with a notice) when
+/// `HOME_ID` v2 is unreadable, and dropping it when `HOME_ID` v2 confirms standing.
+#[test]
+fn a_folder_above_changed_between_two_reads_of_the_same_change() {
+    for shows_home in [false, true] {
+        let (mut shared, alice) = with_returned_and_second_folder();
+        let second = shared.second.as_ref().unwrap().clone();
+        let asked = shared.groups.ask(
+            "removeUserFromGroup",
+            &json!({ "groupId": MEMBER_GRP, "userId": BOB_ID }),
+        );
+        let rekey = shared.next_change(asked);
+        assert!(
+            rekey.url.ends_with(&format!("/{CONTAINER_ID}/rekey")),
+            "{}",
+            rekey.url
+        );
+
+        // Between read 1 and read 2, `HOME_ID` advances to v2 (learned via `BELOW_ID` on
+        // read 2, not pre-pinned locally) and `SECOND_ID` is deleted citing `HOME_ID` v1.
+        let mut carol = live_actor(&gen_keys(0xC1), ORG_ID).target;
+        CAROL_ID.clone_into(&mut carol.user_id);
+        let home_v1 = ancestor_projection(&shared.folder, 0).unwrap();
+        let home_v2 = shared.groups.shared_further(
+            &home_v1,
+            &ContainerShareRecipient::User {
+                target: &carol,
+                access_level: "read",
+            },
+            &alice,
+        );
+        let ack = shared.change_folder(&rekey.body);
+        shared.below = Some(
+            rebase_container_writer_projection(shared.below.as_ref().unwrap(), &home_v2).unwrap(),
+        );
+        shared.home_now = shows_home.then_some(home_v2);
+        shared.second_deleted = Some(deletion_proof(&shared.groups.host, &second, &alice));
+        let Groups { host, state, .. } = &mut shared.groups;
+        let step = deliver_json(host, state, rekey.id, 200, &ack);
+        let commit = shared.next_change(step);
+        assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
+        let state = shared.state_below();
+        let sent = shared.accept(&commit, &[&state]);
+        let grants = sent["groupPolicy"]["grants"].as_array().unwrap();
+        let has_second = grants.iter().any(|g| g["containerId"] == SECOND_ID);
+        assert_eq!(
+            has_second, !shows_home,
+            "shows_home={shows_home}: {grants:?}"
+        );
+        assert_eq!(shared.notices().len(), usize::from(!shows_home));
+        assert_only_returned_ancestor_incident(&shared);
+    }
 }

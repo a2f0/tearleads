@@ -76,6 +76,8 @@ pub mod leave_request_checks;
 pub mod listed_places;
 /// Local sync notices, and the folders that a key change left out.
 pub mod local_sync_notices;
+/// Unsent work of a folder that is merged into another one.
+pub mod merged_places;
 /// What has to leave a folder on the server before that folder is moved on.
 pub mod move_leavers;
 /// Immutable organization founders and terminal principal grant retirements.
@@ -103,6 +105,8 @@ mod principal_policy_journal;
 pub mod refused_roots;
 /// Folders that lost a stored system role, and the unsent documents held for it.
 pub mod refuted_container_roles;
+/// How far a restored file says that the server had got.
+pub mod restored_checkpoints;
 /// Unsent work out of a backup, and the places where it is shown.
 pub mod restored_places;
 mod row_reader;

@@ -255,6 +255,59 @@ test("a database change reloads every avatar; another blob's change none", () =>
   expect(all.toLoad.map((item) => item.id)).toEqual(["c1", "c2"]);
 });
 
+test("an avatar awaiting a thumbnail stays settled across sync refreshes until thumbnailChanged", () => {
+  const req1 = {};
+  const synced = transitionAvatarUrlLoad(INITIAL_AVATAR_URL_LOAD_STATE, {
+    blobStore: STORE_A,
+    request: req1,
+    targets: new Map([["large", "k-large"]]),
+    type: "sync",
+  });
+  const settled = transitionAvatarUrlLoad(synced.state, {
+    awaitingThumbnail: true,
+    blobStore: STORE_A,
+    id: "large",
+    request: req1,
+    storageKey: "k-large",
+    type: "resolved",
+    url: null,
+  });
+  expect(settled.state.slots.get("large")).toEqual({
+    status: "awaiting-thumbnail",
+    storageKey: "k-large",
+  });
+
+  // Repeated syncs with the same storage key do not re-read.
+  const resynced = transitionAvatarUrlLoad(settled.state, {
+    blobStore: STORE_A,
+    request: {},
+    targets: new Map([["large", "k-large"]]),
+    type: "sync",
+  });
+  expect(resynced.state).toBe(settled.state);
+  expect(resynced.toLoad).toEqual([]);
+
+  // Drawing the thumbnail transitions the slot back to loading and publishes it.
+  const thumbReq = {};
+  const changed = transitionAvatarUrlLoad(resynced.state, {
+    request: thumbReq,
+    storageKey: "k-large",
+    type: "thumbnailChanged",
+  });
+  expect(changed.toLoad).toEqual([
+    { id: "large", request: thumbReq, storageKey: "k-large" },
+  ]);
+  const published = transitionAvatarUrlLoad(changed.state, {
+    blobStore: STORE_A,
+    id: "large",
+    request: thumbReq,
+    storageKey: "k-large",
+    type: "resolved",
+    url: "blob:thumb",
+  });
+  expect(published.state.urls).toEqual({ large: "blob:thumb" });
+});
+
 test("only the latest reload may replace a shown avatar", () => {
   const first = {};
   const second = {};

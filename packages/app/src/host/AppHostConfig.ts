@@ -2,6 +2,7 @@ import type {
   BlobStoreFactory,
   DirectCheckoutCapability,
   EngineClient,
+  EngineIdentityKeys,
   FileSaver,
   LocalKeyring,
   LocalKeyringManifestStore,
@@ -23,6 +24,7 @@ import {
   DEFAULT_APP_HOST_PROFILE,
   resolveAppHostProfile,
 } from "./AppHostProfile";
+import type { BackgroundAudioPlayer } from "./BackgroundAudioPlayer";
 import type { CreateFileViewerFn } from "./FileViewer";
 import type { CreatePasswordKeychainFn } from "./PasswordKeychain";
 import type { CreateScannerFn } from "./Scanner";
@@ -32,6 +34,11 @@ import {
 } from "./telemetryConsent";
 
 export { createAppBuildInfo } from "./AppBuildInfo";
+export type {
+  BackgroundAudioPlayer,
+  BackgroundAudioSnapshot,
+  BackgroundAudioTrack,
+} from "./BackgroundAudioPlayer";
 export { browserPasswordKeychainFactory } from "./browserPasswordKeychain";
 export type { FileViewer } from "./FileViewer";
 export type {
@@ -160,6 +167,8 @@ export type OpenSubscriptionManagementFn = (
 /** @public */
 export interface AppHostConfigOptions {
   readonly apiBaseUrl: string;
+  /** Native background audio player (iOS AVPlayer / Android Media3); omitted on web. */
+  readonly backgroundAudioPlayer?: BackgroundAudioPlayer | undefined;
   /** Web destination for public identity links on custom native deployments. */
   readonly identityLinkWebUrl?: string | undefined;
   readonly diagnostics?: AppDiagnostics | undefined;
@@ -194,6 +203,11 @@ export interface AppHostConfigOptions {
    * local blobs when purging another local identity.
    */
   readonly deleteEngineDatabase?: DeleteEngineDatabaseFn | undefined;
+  /**
+   * Creates the keys of an identity in the engine, and derives them from a
+   * recovery key, before the identity has a database.
+   */
+  readonly engineIdentityKeys: EngineIdentityKeys;
   readonly createLocalKeyring?: CreateLocalKeyringFn | undefined;
   /**
    * Optional manifest persistence backend for the local keyring. When omitted,

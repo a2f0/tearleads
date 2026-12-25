@@ -1,5 +1,4 @@
 const MAX_QUERY_ID_LIST_ITEMS = 10_000;
-const MAX_PROJECTION_QUERY_CONTAINERS = 1_000;
 
 export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "bootstrapLocalRootContainer",
@@ -9,6 +8,7 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "getDatabaseCharacteristics",
   "listLocalOrganizations",
   "listAllDocuments",
+  "listItemWindow",
   "digestDocuments",
   "digestDocumentFolders",
   "loadDocumentSummary",
@@ -23,15 +23,12 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "getBlobThumbnail",
   "recordBlobThumbnail",
   "deleteBlobThumbnail",
+  "clearBlobThumbnails",
   "listBlobsNeedingThumbnails",
   "listContactIdentityCandidates",
   "syncRequestDocumentSync",
   "syncRequestAttachmentSync",
   "syncWantGroupNames",
-  "syncPullDocumentPage",
-  "syncFetchPurgeProof",
-  "syncQueryContainerProjections",
-  "syncListDocumentAttachments",
 ]);
 
 function prop(obj: Record<string, unknown>, key: string): unknown {
@@ -69,11 +66,16 @@ function isOptPosInt(value: unknown): boolean {
   );
 }
 
+function isNonNegInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isUint32(value: unknown): boolean {
+  return isNonNegInt(value) && value <= 0xffff_ffff;
+}
+
 function isOptNonNegInt(value: unknown): boolean {
-  return (
-    value === undefined ||
-    (typeof value === "number" && Number.isInteger(value) && value >= 0)
-  );
+  return value === undefined || isNonNegInt(value);
 }
 
 function isOptStringList(
@@ -89,7 +91,11 @@ function isOptStringList(
 }
 
 const VALID_PROVENANCE = new Set<string>(["observed", "link", "self"]);
-const VALID_THUMBNAIL_STATUS = new Set<string>(["ready", "unrenderable"]);
+const VALID_THUMBNAIL_STATUS = new Set<string>([
+  "ready",
+  "unrenderable",
+  "retryable",
+]);
 
 function isValidIdentityBindingInput(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
@@ -102,6 +108,32 @@ function isValidIdentityBindingInput(value: unknown): boolean {
     (prov === undefined ||
       (typeof prov === "string" && VALID_PROVENANCE.has(prov))) &&
     isOptStr(prop(value, "firstSeenAt"))
+  );
+}
+
+const VALID_ITEM_SORT = new Set<unknown>([
+  "created",
+  "modified",
+  "name",
+  "type",
+]);
+
+function isValidItemWindowInput(input: unknown): boolean {
+  if (!isPlainRecord(input)) return false;
+  const sort = prop(input, "sort");
+  return (
+    isPlainRecord(sort) &&
+    VALID_ITEM_SORT.has(prop(sort, "key")) &&
+    (prop(sort, "direction") === "asc" || prop(sort, "direction") === "desc") &&
+    isNullableStr(prop(input, "containerId")) &&
+    isUint32(prop(input, "limit")) &&
+    isNonNegInt(prop(input, "offset")) &&
+    isOptStringList(prop(input, "accessibleOrganizationIds")) &&
+    isOptNullableStr(prop(input, "currentOrganizationId")) &&
+    isOptStr(prop(input, "documentKind")) &&
+    isOptBool(prop(input, "documentsOnly")) &&
+    isOptStringList(prop(input, "visibleForeignNames")) &&
+    isOptStringList(prop(input, "visibleSystemSlots"))
   );
 }
 
@@ -155,25 +187,6 @@ function isValidOrganizationRootInput(value: unknown): boolean {
   );
 }
 
-function isValidPullFrontier(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false;
-  const epoch = prop(value, "contentKeyEpoch");
-  return (
-    isNonEmptyString(prop(value, "documentId")) &&
-    typeof epoch === "number" &&
-    Number.isInteger(epoch) &&
-    epoch >= 0 &&
-    epoch <= 0xffffffff &&
-    isNonEmptyString(prop(value, "expectedLinkSetManifestHash")) &&
-    isNonEmptyString(prop(value, "expectedTargetHash")) &&
-    isOptStr(prop(value, "localVersionVector")) &&
-    isOptNonNegInt(prop(value, "maxPageUpdates")) &&
-    isOptStr(prop(value, "minLsn")) &&
-    isOptStr(prop(value, "processedThroughUpdateId")) &&
-    isOptStr(prop(value, "pullCursor"))
-  );
-}
-
 const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
   string,
   (obj: Record<string, unknown>) => boolean
@@ -199,7 +212,7 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
     (obj) => isValidIdentityBindingInput(prop(obj, "input")),
   ],
   ["getDatabaseCharacteristics", () => true],
-  ["listLocalOrganizations", (obj) => isOptStr(prop(obj, "requesterUserId"))],
+  ["listLocalOrganizations", () => true],
   [
     "listAllDocuments",
     (obj) => {
@@ -218,6 +231,7 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
       );
     },
   ],
+  ["listItemWindow", (obj) => isValidItemWindowInput(prop(obj, "input"))],
   [
     "digestDocuments",
     (obj) => {
@@ -324,15 +338,19 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
         isNonEmptyString(prop(obj, "storageKey")) &&
         typeof status === "string" &&
         VALID_THUMBNAIL_STATUS.has(status) &&
-        validMime
+        validMime &&
+        isOptNonNegInt(prop(obj, "rendererVersion"))
       );
     },
   ],
   ["deleteBlobThumbnail", (obj) => isNonEmptyString(prop(obj, "storageKey"))],
+  ["clearBlobThumbnails", () => true],
   [
     "listBlobsNeedingThumbnails",
     (obj) =>
-      isOptNullableStr(prop(obj, "after")) && isOptPosInt(prop(obj, "limit")),
+      isOptNullableStr(prop(obj, "after")) &&
+      isOptPosInt(prop(obj, "limit")) &&
+      isOptNonNegInt(prop(obj, "rendererVersion")),
   ],
   [
     "listContactIdentityCandidates",
@@ -365,30 +383,6 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
   [
     "syncWantGroupNames",
     (obj) => isNonEmptyString(prop(obj, "organizationId")),
-  ],
-  ["syncPullDocumentPage", (obj) => isValidPullFrontier(prop(obj, "frontier"))],
-  [
-    "syncFetchPurgeProof",
-    (obj) =>
-      isNonEmptyString(prop(obj, "documentId")) &&
-      isOptStr(prop(obj, "checkpointManifestHash")),
-  ],
-  [
-    "syncQueryContainerProjections",
-    (obj) => {
-      const ids = prop(obj, "containerIds");
-      return (
-        Array.isArray(ids) &&
-        ids.length > 0 &&
-        ids.length <= MAX_PROJECTION_QUERY_CONTAINERS &&
-        ids.every(isNonEmptyString) &&
-        isOptBool(prop(obj, "includeMetadataDocument"))
-      );
-    },
-  ],
-  [
-    "syncListDocumentAttachments",
-    (obj) => isNonEmptyString(prop(obj, "documentId")),
   ],
 ]);
 

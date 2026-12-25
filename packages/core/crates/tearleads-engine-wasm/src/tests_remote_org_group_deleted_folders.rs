@@ -7,9 +7,7 @@ use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::local_sync_notices::list_local_sync_notices;
 
-use tearleads_engine::sync::mutations::{
-    AccessEventSignInput, rebase_container_writer_projection, sign_access_event,
-};
+use tearleads_engine::sync::mutations::rebase_container_writer_projection;
 
 use super::names::cached_group;
 use super::recipients::{policy_of, served};
@@ -30,6 +28,8 @@ const LEVEL: usize = 1;
 const OTHER_ID: &str = "99999999-9999-4999-8999-999999999999";
 /// The folder in the group's folder, if there is one.
 const BELOW_ID: &str = "88888888-8888-4888-8888-888888888888";
+/// A second folder under [`HOME_ID`], for multi-folder group changes.
+const SECOND_ID: &str = "77777777-7777-4777-8777-777777777776";
 
 /// A group that Alice shared a folder with. This device knows the folder by name.
 struct SharedFolder {
@@ -43,6 +43,10 @@ struct SharedFolder {
     home_now: Option<Value>,
     /// The folder [`BELOW_ID`], which hangs on the key of `folder`.
     below: Option<Value>,
+    /// A second folder [`SECOND_ID`] under [`HOME_ID`], if there is one.
+    second: Option<Value>,
+    /// The deletion proof for [`SECOND_ID`], once deleted.
+    second_deleted: Option<Value>,
     /// The folder [`OTHER_ID`], which the group does not have yet.
     other: ContainerFixture,
     /// The status and the code that the server refuses to show the folder with.
@@ -123,6 +127,8 @@ impl SharedFolder {
             home_before: None,
             home_now: None,
             below: None,
+            second: None,
+            second_deleted: None,
             other,
             refusal: None,
             deleter: actor,
@@ -149,39 +155,7 @@ impl SharedFolder {
             Some(home) => rebase_container_writer_projection(&self.folder, home).unwrap(),
             None => self.folder.clone(),
         };
-        let path = folder["path"].as_array().unwrap().iter();
-        let hash_of = |state: &Value| state["manifestHash"].as_str().unwrap().to_owned();
-        let hashes: Vec<String> = path.map(hash_of).collect();
-        let mut sorted = hashes.clone();
-        sorted.sort_unstable();
-        let body = json!({
-            "eventType": "container.delete",
-            "authorizingContainerManifestHashes": hashes,
-        });
-        let input = AccessEventSignInput {
-            object_kind: "container",
-            object_id: CONTAINER_ID,
-            organization_id: ORG_ID,
-            event_type: "container.delete",
-            previous_manifest_hash: hashes.last().map(String::as_str),
-            dependency_manifest_hashes: &sorted,
-            body: &body,
-            event_id: "00000000-0000-4000-8000-0000000000d1",
-            signed_at: NOW_ISO,
-        };
-        let mut rng = HostRng::new(&self.groups.host);
-        let signed = sign_access_event(&mut rng, &input, &self.deleter.author).unwrap();
-        let mut answer = served(&folder);
-        let folder = answer["results"][0]["projection"].take();
-        let levels = folder["containerKeks"].as_array().unwrap().iter();
-        let earlier = levels.flat_map(|it| it["containerManifestHistory"].as_array().unwrap());
-        let mut gone = failed(CONTAINER_ID, 404, "container_not_found");
-        answer["results"][0] = gone["results"][0].take();
-        answer["results"][0]["deletion"] = json!({
-            "organizationId": ORG_ID, "event": signed.event, "body": body,
-            "path": folder["path"], "containerManifestHistory": earlier.collect::<Vec<_>>(),
-        });
-        answer
+        returned::below::deletion_proof(&self.groups.host, &folder, &self.deleter)
     }
 
     /// Commits a change of the group once the folder was deleted. Returns the epoch of
@@ -209,6 +183,10 @@ impl SharedFolder {
                 BELOW_ID => match &self.below {
                     Some(below) => served(below),
                     None => failed(BELOW_ID, 404, "container_not_found"),
+                },
+                SECOND_ID => match &self.second_deleted {
+                    Some(proof) => proof.clone(),
+                    None => served(self.second.as_ref().unwrap()),
                 },
                 HOME_ID => match &self.home_now {
                     Some(home) => served(home),

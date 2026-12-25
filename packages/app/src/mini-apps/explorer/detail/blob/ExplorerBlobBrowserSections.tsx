@@ -1,3 +1,4 @@
+import { isAutomaticBlobPreviewAllowed } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
 import { lazy, Suspense } from "react";
@@ -18,6 +19,8 @@ import {
   type MediaPreviewKind,
 } from "../../../../document-types/shared/MediaPreview";
 import { TextPreview } from "../../../../document-types/shared/TextPreview";
+import type { BackgroundAudioTrack } from "../../../../host/BackgroundAudioPlayer";
+import { useOptionalAppHostConfig } from "../../../../providers/host/AppHostConfigProvider";
 import { formatByteLength } from "../../../../utils/formatByteLength";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import {
@@ -97,14 +100,16 @@ function BlobMetadataSection(params: {
 }
 
 function BlobMediaPreview(params: {
+  audioTrack?: BackgroundAudioTrack | undefined;
   blob: BlobInfo;
   kind: MediaPreviewKind;
   onOpenImage: (() => void) | null;
   url: string;
 }) {
-  const { blob, kind, onOpenImage, url } = params;
+  const { audioTrack, blob, kind, onOpenImage, url } = params;
   const media = (
     <MediaPreview
+      audioTrack={kind === "audio" ? audioTrack : undefined}
       className="explorer-blob-preview-media"
       kind={kind}
       label={blob.name ?? blob.blobId ?? blob.storageKey}
@@ -157,10 +162,12 @@ function BlobPdfPreview(params: {
 
 function BlobReadyPreview(params: {
   blob: BlobInfo;
+  blobStore: BlobStore;
+  deferAudioRead: boolean;
   onOpenImage: (() => void) | null;
   preview: Extract<BlobPreviewState, { status: "ready" }>;
 }) {
-  const { blob, onOpenImage, preview } = params;
+  const { blob, blobStore, deferAudioRead, onOpenImage, preview } = params;
   const { pdfBytes, text, truncated, url } = preview;
   // A type without a preview, or a blob too large to read for one.
   const noPreview = (
@@ -171,17 +178,34 @@ function BlobReadyPreview(params: {
   switch (kind) {
     case "audio":
     case "image":
-    case "video":
-      return url === null ? (
+    case "video": {
+      const canRenderDeferredAudio =
+        kind === "audio" &&
+        deferAudioRead &&
+        isAutomaticBlobPreviewAllowed(blob);
+      const displayName = getBlobDisplayName(blob);
+      const audioTrack: BackgroundAudioTrack | undefined =
+        kind === "audio"
+          ? {
+              fileName: displayName,
+              mimeType: blob.mimeType,
+              readBytes: () => blobStore.readBytes(blob.storageKey),
+              title: displayName,
+              trackId: blob.storageKey,
+            }
+          : undefined;
+      return url === null && !canRenderDeferredAudio ? (
         noPreview
       ) : (
         <BlobMediaPreview
+          audioTrack={audioTrack}
           blob={blob}
           kind={kind}
           onOpenImage={onOpenImage}
-          url={url}
+          url={url ?? ""}
         />
       );
+    }
     case "pdf":
       return pdfBytes === null ? (
         noPreview
@@ -203,10 +227,12 @@ function BlobReadyPreview(params: {
 
 function BlobPreviewContent(params: {
   blob: BlobInfo;
+  blobStore: BlobStore;
+  deferAudioRead: boolean;
   onOpenImage: (() => void) | null;
   preview: BlobPreviewState;
 }) {
-  const { blob, onOpenImage, preview } = params;
+  const { blob, blobStore, deferAudioRead, onOpenImage, preview } = params;
 
   if (preview.status === "loading") {
     return <MiniAppStatus>{EXPLORER_LABELS.blobBrowserLoading}</MiniAppStatus>;
@@ -231,7 +257,13 @@ function BlobPreviewContent(params: {
   }
 
   return (
-    <BlobReadyPreview blob={blob} onOpenImage={onOpenImage} preview={preview} />
+    <BlobReadyPreview
+      blob={blob}
+      blobStore={blobStore}
+      deferAudioRead={deferAudioRead}
+      onOpenImage={onOpenImage}
+      preview={preview}
+    />
   );
 }
 
@@ -241,6 +273,8 @@ function assertNever(value: never): never {
 
 function BlobPreviewSection(params: {
   blob: BlobInfo;
+  blobStore: BlobStore;
+  deferAudioRead: boolean;
   onOpenImage: (() => void) | null;
   preview: BlobPreviewState;
 }) {
@@ -249,6 +283,8 @@ function BlobPreviewSection(params: {
       <div className="explorer-blob-preview-frame">
         <BlobPreviewContent
           blob={params.blob}
+          blobStore={params.blobStore}
+          deferAudioRead={params.deferAudioRead}
           onOpenImage={params.onOpenImage}
           preview={params.preview}
         />
@@ -267,9 +303,12 @@ export function BlobDetail(params: {
   previewRefreshTrigger?: unknown;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }) {
+  const deferAudioRead =
+    useOptionalAppHostConfig()?.backgroundAudioPlayer !== undefined;
   const preview = useBlobPreview({
     blob: params.blob,
     blobStore: params.blobStore,
+    deferAudioRead,
     refreshTrigger: params.previewRefreshTrigger,
   });
   // Open and Download live on the window toolbar / routed app bar rather than in
@@ -298,6 +337,8 @@ export function BlobDetail(params: {
       <MiniAppPanel className="explorer-blob-browser-detail">
         <BlobPreviewSection
           blob={blob}
+          blobStore={params.blobStore}
+          deferAudioRead={deferAudioRead}
           onOpenImage={toolbar.openImage}
           preview={preview}
         />

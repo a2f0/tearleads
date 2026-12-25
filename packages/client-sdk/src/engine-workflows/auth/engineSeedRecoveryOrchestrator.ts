@@ -1,7 +1,3 @@
-import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-} from "@tearleads/crypto";
 import type {
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
@@ -17,30 +13,6 @@ export interface SeedPhraseAccount {
 }
 
 /**
- * The public keys of the account that `seedPhrase` belongs to. Its fingerprint names the
- * account's local database, so the page needs it before the engine can open that.
- */
-export async function deriveSeedPhraseRootIdentity(
-  seedPhrase: string,
-): Promise<RootPublicIdentity> {
-  const derived = generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
-  try {
-    return {
-      encapsulationPublicKey: new Uint8Array(
-        derived.encapsulationKeyPair.publicKey,
-      ),
-      signingFingerprint: await toFingerprint(
-        derived.signingKeyPair.signingPublicKey,
-      ),
-      signingPublicKey: new Uint8Array(derived.signingKeyPair.signingPublicKey),
-    };
-  } finally {
-    derived.signingKeyPair.signingPrivateKey.fill(0);
-    derived.encapsulationKeyPair.secretKey.fill(0);
-  }
-}
-
-/**
  * Orchestrates seed-phrase recovery in `rust-engine` mode: installs the
  * derived device-backed public identity so `AppRuntimeLifecycleProvider` opens
  * the target fingerprint's engine database, waits for schema readiness, runs
@@ -51,10 +23,12 @@ export async function runRustEngineSeedPhraseRecoveryWith(
   recover: (
     client: EngineClient,
     tearleads: Tearleads,
+    apiBaseUrl: string | undefined,
     account: SeedPhraseAccount,
     options?: RecoverWithSeedPhraseOptions,
   ) => Promise<RecoverWithSeedPhraseOutcome>,
   input: {
+    readonly apiBaseUrl: string | undefined;
     readonly clearDatabase?: (() => void) | undefined;
     readonly ensureIdentityDatabaseReady: (
       signingFingerprint: string,
@@ -101,6 +75,7 @@ export async function runRustEngineSeedPhraseRecoveryWith(
     const outcome = await recover(
       activeEngineClient,
       tearleads,
+      input.apiBaseUrl,
       { rootIdentity, seedPhrase },
       options,
     );

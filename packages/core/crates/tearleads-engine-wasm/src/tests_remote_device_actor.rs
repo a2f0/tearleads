@@ -24,11 +24,10 @@ mod refused_enrollment;
 mod unanswered_enrollment;
 
 /// The last one takes the device away that the others are about.
-const CHANGES: [&str; 5] = [
+const CHANGES: [&str; 4] = [
     "renameDevice",
     "updateDeviceDescriptor",
     "approveDevicePairing",
-    "rotateDeviceKeyEpoch",
     "removeDevice",
 ];
 

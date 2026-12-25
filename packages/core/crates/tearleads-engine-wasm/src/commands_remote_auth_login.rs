@@ -5,12 +5,7 @@
 use std::cell::Cell;
 
 use serde_json::Value;
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, get_user_device_enrollment,
-};
-use tearleads_client::repos::identity_pins::get_bound_user_id_for_signing_key;
-use tearleads_core::hash::sha256_bytes;
-use tearleads_engine::auth::device_enrollment::decode_enrollment_keys;
+use tearleads_engine::auth::device_pairing::is_unknown_sign_in_key;
 use tearleads_engine::auth::device_recovery::{
     SeedPhraseRecoveryOptions, SeedPhraseRecoveryOutcome, recover_with_seed_phrase,
 };
@@ -21,19 +16,23 @@ use tearleads_engine::sync::auth::{
     logout_session,
 };
 use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
-use tearleads_engine::sync::{SyncError, hex_lower};
+use tearleads_engine::sync::{OwnDeviceFault, SyncError};
+#[cfg(test)]
 use zeroize::Zeroizing;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_auth::AuthExecCtx;
+use crate::commands_remote_auth_enroll::settle_root_sign_in;
 #[cfg(test)]
-use crate::commands_remote_auth_parse::parse_descriptor;
+use crate::commands_remote_auth_key::SignInOffer;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedTwoFactorInput};
+#[cfg(test)]
+use crate::commands_remote_auth_parse::{parse_descriptor, parse_root_keys};
 pub(crate) use crate::commands_remote_auth_scratch::{AuthRuntimeScratch, AuthSessionTransition};
 use crate::host_bridge::EngineHostCallbacks;
 #[cfg(test)]
-use crate::remote_tape::{opt_bool_tri, req_b64_bytes, req_b64_secret};
+use crate::remote_tape::opt_bool_tri;
 
 #[cfg(test)]
 #[inline(never)]
@@ -70,22 +69,16 @@ pub(crate) fn parse_optional_two_factor(
 #[cfg(test)]
 #[inline(never)]
 pub(crate) fn parse_login_spec(params: &Value) -> Result<AuthWorkflowSpec, (&'static str, String)> {
-    let use_enrolled_device_key = opt_bool(params, "useEnrolledDeviceKey", false)?;
-    let (signing_public_key, signing_secret_key) = if use_enrolled_device_key {
-        (None, None)
-    } else {
-        (
-            Some(req_b64_bytes(params, "signingPublicKeyBase64")?),
-            Some(req_b64_secret(params, "signingSecretKeyBase64")?),
-        )
-    };
+    let has_root_keys = params.get("signingPublicKeyBase64").is_some();
     Ok(AuthWorkflowSpec::Login {
-        user_id: opt_str(params, "userId")?.map(str::to_owned),
-        root_signing_key_fingerprint: opt_str(params, "rootSigningKeyFingerprint")?
-            .map(str::to_owned),
-        use_enrolled_device_key,
-        signing_public_key,
-        signing_secret_key,
+        offer: SignInOffer {
+            user_id: opt_str(params, "userId")?.map(str::to_owned),
+            root_keys: has_root_keys.then(|| parse_root_keys(params)).transpose()?,
+            root_fingerprint: opt_str(params, "rootSigningKeyFingerprint")?.map(str::to_owned),
+            add_device: opt_bool(params, "addDevice", false)?,
+            sign_in_only: opt_bool(params, "signInOnly", false)?,
+            descriptor: parse_descriptor(params, "descriptor")?,
+        },
         challenge_hex: opt_str(params, "challengeHex")?.map(str::to_owned),
         two_factor: parse_optional_two_factor(params)?,
         two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
@@ -167,56 +160,13 @@ pub(crate) fn execute_login_logout_recovery<H: EngineHostCallbacks>(
     }
 }
 
-struct ResolvedLoginKeys {
-    pk: Vec<u8>,
-    sk: Zeroizing<Vec<u8>>,
-    user_id: Option<String>,
-    device_id: Option<String>,
-}
-
-fn resolve_enrolled_login_keys<H: EngineHostCallbacks>(
-    ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
-    user_id: Option<&str>,
-    root_signing_key_fingerprint: Option<&str>,
-) -> Result<ResolvedLoginKeys, SyncError> {
-    let api_origin = ctx.client.api_origin().to_owned();
-    let uid = if let Some(u) = user_id {
-        u.to_owned()
-    } else {
-        let root_fp = root_signing_key_fingerprint.ok_or_else(|| {
-            SyncError::Protocol(
-                "login with useEnrolledDeviceKey requires userId or rootSigningKeyFingerprint"
-                    .to_owned(),
-            )
-        })?;
-        get_bound_user_id_for_signing_key(ctx.storage, &api_origin, root_fp)?.ok_or_else(|| {
-            SyncError::Protocol("no bound userId found for rootSigningKeyFingerprint".to_owned())
-        })?
-    };
-    let row = get_user_device_enrollment(ctx.storage, &api_origin, &uid)?
-        .ok_or_else(|| SyncError::Protocol("no enrolled device found for user".to_owned()))?;
-    if row.status != DeviceEnrollmentStatus::Enrolled {
-        return Err(SyncError::Protocol(format!(
-            "stored device enrollment is not active (status={})",
-            row.status.as_str()
-        )));
-    }
-    let keys = decode_enrollment_keys(&row)?;
-    Ok(ResolvedLoginKeys {
-        pk: keys.signing_public_key,
-        sk: keys.signing_secret_key,
-        user_id: Some(uid),
-        device_id: Some(keys.device_id),
-    })
-}
-
 /// Follows the device head that the sign-in's answer names, so that an install
 /// hears of a user key that another one made.
 ///
 /// The sign-in stands either way. If only the keys cannot be read, the list that
 /// was verified stays, so an older one is refused from then on. The install's own
 /// state stays as it was, and the next sign-in looks again.
-fn follow_device_head<H: EngineHostCallbacks>(
+pub(crate) fn follow_device_head<H: EngineHostCallbacks>(
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
     authed: &AuthenticatedSession,
 ) {
@@ -238,18 +188,25 @@ fn follow_device_head<H: EngineHostCallbacks>(
         ctx.now_iso,
     );
     if let Err(err) = followed {
-        let api_origin = ctx.client.api_origin().to_owned();
-        record_keying_security_incident(
-            ctx.storage,
-            Some(&api_origin),
-            "login",
-            "principal",
-            None,
-            None,
-            &err,
-            ctx.now_iso,
-        );
+        record_sign_in_refusal(ctx, &err);
     }
+}
+
+/// Records what a sign-in refused to trust, if `err` is such a refusal.
+pub(crate) fn record_sign_in_refusal<H: EngineHostCallbacks>(
+    ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
+    err: &SyncError,
+) {
+    record_keying_security_incident(
+        ctx.storage,
+        Some(ctx.client.api_origin()),
+        "login",
+        "principal",
+        None,
+        None,
+        err,
+        ctx.now_iso,
+    );
 }
 
 #[inline(never)]
@@ -259,11 +216,7 @@ fn exec_login<H: EngineHostCallbacks>(
     spec: &AuthWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let AuthWorkflowSpec::Login {
-        user_id,
-        root_signing_key_fingerprint,
-        use_enrolled_device_key,
-        signing_public_key,
-        signing_secret_key,
+        offer,
         challenge_hex,
         two_factor,
         two_factor_device_token,
@@ -272,46 +225,40 @@ fn exec_login<H: EngineHostCallbacks>(
     else {
         return Err(SyncError::Protocol("expected Login spec".to_owned()));
     };
-    let resolved = if *use_enrolled_device_key {
-        resolve_enrolled_login_keys(
-            ctx,
-            user_id.as_deref(),
-            root_signing_key_fingerprint.as_deref(),
-        )?
+    // A caller-supplied challenge (registration or explicit root-key recovery) uses the root key.
+    let key = if challenge_hex.is_some() {
+        offer.root_key(offer.user_id.clone())?
     } else {
-        let pk = signing_public_key.clone().ok_or_else(|| {
-            SyncError::Protocol("login missing signingPublicKeyBase64".to_owned())
-        })?;
-        let sk = signing_secret_key.clone().ok_or_else(|| {
-            SyncError::Protocol("login missing signingSecretKeyBase64".to_owned())
-        })?;
-        ResolvedLoginKeys {
-            pk,
-            sk,
-            user_id: user_id.clone(),
-            device_id: None,
-        }
+        offer.pick(ctx.storage, ctx.client.api_origin())?
     };
-
-    let signing_fp = hex_lower(&sha256_bytes(&resolved.pk));
+    let is_device = key.device_id.is_some();
     let opts = build_auth_options(
-        resolved.user_id.as_deref(),
+        key.user_id.as_deref(),
         challenge_hex.as_deref(),
         two_factor.as_ref(),
         two_factor_device_token.as_deref().map(String::as_str),
     );
     let authed =
-        authenticate_with_signing_key(ctx.client, ctx.rng, &resolved.pk, &resolved.sk, &opts)?;
-    if *use_enrolled_device_key {
+        authenticate_with_signing_key(ctx.client, ctx.rng, &key.public, &key.secret, &opts);
+    let authed = authed.map_err(|err| {
+        if is_device && is_unknown_sign_in_key(&err) {
+            OwnDeviceFault::Unregistered.into()
+        } else {
+            err
+        }
+    })?;
+    scratch.has_signed_in = true;
+    let trusted_device = two_factor_device_token.as_deref().map(String::as_str);
+    let (authed, enrollment_error) = if is_device {
         follow_device_head(ctx, &authed);
-    }
+        (authed, None)
+    } else {
+        settle_root_sign_in(ctx, scratch, offer, trusted_device, authed)?
+    };
     let root_container_id =
         scratch.accept_root(ctx.storage, ctx.client.api_origin(), &authed, ctx.now_iso)?;
     if install_session.unwrap_or(true) {
-        scratch.session_transition = AuthSessionTransition::install(
-            &authed,
-            two_factor_device_token.as_deref().map(String::as_str),
-        );
+        scratch.session_transition = AuthSessionTransition::install(&authed, trusted_device);
     }
     let ws_ticket = authed
         .session
@@ -328,12 +275,8 @@ fn exec_login<H: EngineHostCallbacks>(
             "rootContainerId": root_container_id,
             "isRoot": authed.is_root,
             "twoFactorDeviceToken": authed.two_factor_device_token,
-            "userDeviceHeadVersion": authed.user_device_head_version,
-            "userDeviceHeadStateHash": authed.user_device_head_state_hash,
-            "signingKeyFingerprint": signing_fp,
-            "usedEnrolledDeviceKey": *use_enrolled_device_key,
-            "deviceId": resolved.device_id,
             "sessionInstalled": false,
+            "enrollmentError": enrollment_error,
         },
         vec!["runtime", "sync-queues", "system-monitor"],
     ))
@@ -438,3 +381,7 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_sign_in_device_head.rs"]
+mod tests_sign_in_device_head;

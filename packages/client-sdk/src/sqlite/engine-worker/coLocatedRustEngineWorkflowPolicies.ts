@@ -42,8 +42,6 @@ export const ENGINE_WORKFLOW_POLICIES: {
   remoteAuthWorkflow: {
     approveDevicePairing: "exclusive",
     cancelDevicePairing: "concurrent",
-    deviceStateRead: "concurrent",
-    enrollDevice: "exclusive",
     exportPairingSession: "local",
     finishDevicePairing: "exclusive",
     inspectDevicePairing: "concurrent",
@@ -57,7 +55,6 @@ export const ENGINE_WORKFLOW_POLICIES: {
     removeDevice: "exclusive",
     renameDevice: "exclusive",
     revokeSession: "exclusive",
-    rotateDeviceKeyEpoch: "exclusive",
     startDevicePairing: "concurrent",
     twoFactorDisable: "exclusive",
     twoFactorEnable: "exclusive",
@@ -80,6 +77,7 @@ export const ENGINE_WORKFLOW_POLICIES: {
     startTrial: "exclusive",
   },
   remoteContainerMutation: {
+    readFolderAccess: "concurrent",
     recoverDetachedAttachments: "exclusive",
     revoke: "exclusive",
     share: "exclusive",

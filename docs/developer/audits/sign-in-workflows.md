@@ -36,7 +36,7 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 
 | Step | Callers | Does a secret leave the worker? | Engine RPC |
 | --- | --- | --- | --- |
-| Derives both root key pairs from the seed phrase before a recovery, keeps the public halves and zeroes the rest (`deriveSeedPhraseRootIdentity` in [`engineSeedRecoveryOrchestrator.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineSeedRecoveryOrchestrator.ts)) | [`useDevicePairingAndRecoveryActions.ts`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no, the page has the phrase already | None. The fingerprint names the account's local database, so it is needed before the engine can open that. Step 7 below would move it |
+| Derives both root key pairs from the seed phrase before a recovery, and hands over the public ones (`derivePublic` in [`engineIdentityKeys.ts`](../../../packages/client-sdk/src/engine/engineIdentityKeys.ts)) | [`useDevicePairingAndRecoveryActions.ts`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no, the page has the phrase already | `EngineIdentityService`, in an engine without a database. The fingerprint names the account's local database, so it is needed before the engine can open that |
 
 ### Secrets the page sends to the engine
 
@@ -45,9 +45,8 @@ zero afterwards.
 
 | Secret | Sent with | Built in |
 | --- | --- | --- |
-| Both root key pairs | `register`, `enrollDevice` | `buildRootKeysFromIdentity` ([`engineAuthSessionHelpers.ts:83`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)) |
+| Both root key pairs | `register`, and `login` whenever the identity holds them. The engine uses them only [where no device signs in](../user-device-state.md#sign-in) | `buildRootKeysFromIdentity` ([`engineAuthSessionHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)) |
 | Both root key pairs | `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing` and the group rotations, whenever the identity holds them, even on an enrolled install. The engine uses them only where no device was ever enrolled, or past the limits of the device list ([who signs](../user-device-pairing.md#changing-the-users-devices)) | `offerDeviceActor` ([`engineDeviceIdentityHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineDeviceIdentityHelpers.ts)) |
-| Root signing key | `login` while the install is not enrolled | [`engineAuthLoginHelpers.ts:182`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts) |
 | Root signing key | `twoFactorSetup`, `twoFactorEnable`, always | [`engineTwoFactorWorkflow.ts:170` and `:214`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) |
 | Root recovery key | `listDevices`, whenever the identity holds it, even on an enrolled install | [`engineDevicesAndTwoFactor.ts:70`](../../../packages/client-sdk/src/engine-workflows/auth/engineDevicesAndTwoFactor.ts) |
 | Seed phrase | `recoverWithSeedPhrase` | `recoverEngineWithSeedPhrase` (`enginePairingAndDevices.ts`) |
@@ -71,8 +70,6 @@ the rest undone.
 
 | Step | What the page decides |
 | --- | --- |
-| `resolveEngineLoginKey` (`engineAuthLoginHelpers.ts:105`) | Whether to sign in with the device key or the root key, or not at all. Every failed lookup refuses |
-| `ensureRootLoginDeviceEnrolled` (`:324`) | Whether to enroll after a sign-in. It skips the engine's chain read when the head in the login answer equals the stored one, then rotates the personal organization when the user has more than one key epoch, and ignores a failure |
 | `removeEngineDevice` (`engineDevicesAndTwoFactor.ts:253`) | Removes the device, then asks for the rotation in a second call |
 | `registerViaEngine` ([`engineAuthActions.ts:362`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthActions.ts)) | Registers, signs in with the returned challenge, then records the account |
 | Session renewal and logout | Which session is still wanted, and how long to wait. No keys |
@@ -109,7 +106,7 @@ wrote itself.
 | `finishDevicePairing` | Refused, even on a new install: the chain must contain the state the approving device named, under a tag keyed by the nonce in the pairing code ([`device_pairing.rs:389`](../../../packages/core/crates/tearleads-engine/src/auth/device_pairing.rs)) | Refused |
 | `inspectDevicePairing` | Nothing to replay | Refused: the keys must match the commitment in the code |
 | `login`, `twoFactorSetup`, `twoFactorEnable` | A signature names the API's origin, the key and one challenge, so it is no use elsewhere | The user id, organization and root folder are the server's word. A user id that disagrees with the pinned key is refused. The sync lane only acts on a named root folder that it has already synced |
-| Skipping enrollment | The server can repeat an old head and hide a newer one. That is withholding, which no client can detect | The same |
+| Skipping the enrollment check of `login` | The server can repeat an old head and hide a newer one. That is withholding, which no client can detect | The same |
 | `flushPersonalOrgRotation` | Policies and containers are compared with their checkpoints. A fresh install has the documented cold-start limit | Refused |
 | `importVerifiedUser` | Keys never change, so there is no older answer | Refused for a link, which carries the fingerprint. Without one, refused unless the verified policies of the caller's organization name the same identity. It is then pinned as `observed`, which is not enough to add a contact or a new member |
 | `listSessions`, `twoFactorStatus` | The server can hide a session or misreport the status | The same. Nothing is signed or wrapped from either |
@@ -128,8 +125,9 @@ organizations an administrator's install finds the outdated groups with a
 another administrator signed them. These cases are still open, and each needs a
 change in the engine:
 
-- **A shared group can stay on the old key for a day**, or longer if no
-  administrator's client runs, because the server does not announce new keys.
+- **A shared group can stay on the old key** until an administrator's client runs,
+  and then for up to a day if the server keeps the new key to itself. It normally
+  [names it](../../sync/organization-read-model-sync.md#newer-member-keys).
 - **A group with a deleted folder** does not rotate, see
   [engine cutover gaps](engine-cutover-gaps.md#3-a-deleted-folder-blocks-group-changes).
 - **A personal organization with a member this install never verified** does not
@@ -153,7 +151,7 @@ Neither happens in the app today:
   app or the SDK sends that.
 - **The personal rotation is tried once.** If it fails, or the page closes first,
   the engine keeps a marker, but reads it only when the page sends the operation
-  again. Short of removing another device, only `ensureRootLoginDeviceEnrolled`
+  again. Short of removing another device, only the enrollment after a sign-in
   does that after the removal. It
   runs for identities that hold root keys, and returns early when the stored head
   equals the server's, as it does on the install that removed the device. An
@@ -236,7 +234,7 @@ above. The case with root keys was read in the code, not run.
 | Older, forked or mismatched chains | `auth_device_security_tests.rs:38`, `sync_device_chain_security_tests.rs` | an empty or older chain on an install without a checkpoint |
 | Rotation after a removal | `admin_personal_org_rotation_tests.rs:303` and `:354`, the two scenarios above, `deviceRemovalRotationRetry`, `sharedOrgKeyLook`, and the `admin_shared_org_rotation` and `admin_key_look` tests | a shared organization whose rotation stops halfway, against the real API |
 | Organization changes from a paired install | the `devicePairing` scenario | anything that uses the signer the app supplies |
-| Sign-in, recovery, pairing, two-factor | `engineAuthWorkflows`, `engineAuthRaces`, `engineAuthHooks` and `engineIdentityHooks` integration tests in [`packages/app/src/providers/engine`](../../../packages/app/src/providers/engine/), `deviceSignIn` and `devicePairing` scenarios | a direct test of `resolveEngineLoginKey` for each lookup that fails |
+| Sign-in, recovery, pairing, two-factor | `tests_sign_in_key.rs`, `engineAuthWorkflows`, `engineAuthRaces`, `engineAuthHooks` and `engineIdentityHooks` integration tests in [`packages/app/src/providers/engine`](../../../packages/app/src/providers/engine/), `deviceSignIn` and `devicePairing` scenarios | none for key selection |
 | Interrupted multi-step operations | none found | a fold or a removal that stops between two calls |
 
 ## Proposed order
@@ -263,22 +261,29 @@ changing too.
    change uses the enrolled device when there is one, and no root key after a
    removal. The engine
    [decides that](../user-device-pairing.md#changing-the-users-devices).
-6. **Drop the second bundle check.** Done. `importVerifiedUser` returns the bundle
-   fingerprint for a link to somebody else. For a link to the user's own account,
-   `setIdentityAccountBinding` returns it, since that needs no session and works
-   before the sign-in has pinned the user's keys. A user id that no server has
-   confirmed gets neither link nor pin. Only `deriveSeedPhraseRootIdentity` in
-   `engine-workflows/auth` reaches the page's WASM now, until step 7. Still open:
+6. **Drop the second bundle check.** Done. `importVerifiedUser` returns the
+   bundle fingerprint for a link to somebody else. For a link to the user's own
+   account, `setIdentityAccountBinding` returns it, since that needs no session
+   and works before the sign-in has pinned the user's keys. A user id that no
+   server has confirmed gets neither link nor pin. Nothing in
+   `engine-workflows/auth` reaches the page's WASM now. Still open:
    `userIdentities.createLink` in the SDK hashes on the page and under the whole
    API address, so the engine refuses its links where that address has a path.
 7. **An identity service that needs no open database.** It creates an identity,
-   derives one from a phrase, and checks and exports a key package. It needs a
-   new service in the engine, an exception in the worker's `requireOpen`, and the
-   same in the native engine. It can also hold a pairing session, so that new
-   device keys stop crossing the page.
-8. **Sign-in and removal as single operations.** The engine picks the key, signs
-   in, enrolls and rotates. Removal includes its rotation and its retry. The page
-   keeps only the outcome. Changes the shared files.
+   derives one from a phrase, and checks and exports a key package. In three PRs.
+   The first is done: `EngineIdentityService` has the calls, and the worker
+   [answers them without a database](../../../packages/client-sdk/src/sqlite/engine-worker/README.md#calls-without-a-database).
+   The second is done too: the app creates and derives identities with them, on
+   the native shells in an engine over an empty in-memory database. The third is
+   done too: the engine checks a key package from outside and before it is saved
+   to the local identity registry, while loading a saved one (stored with
+   authenticated encryption) is not checked again at the start. A
+   pairing session needs state in the worker, so it waits for step 9.
+8. **Sign-in and removal as single operations.** Done for the sign-in: the engine
+   picks the key, signs in, adds the install to the devices, and
+   [repeats that](../client-sdk/runtime-behavior.md) if it failed for a passing
+   reason. The page keeps only the outcome. Still open: removal includes its
+   rotation and its retry. Changes the shared files.
 9. **Keep root keys in the worker.** The service from step 7 holds them for the
    open identity, and calls name that identity instead of carrying keys. One PR
    each for registration and sign-in, for devices, for two-factor, and for the

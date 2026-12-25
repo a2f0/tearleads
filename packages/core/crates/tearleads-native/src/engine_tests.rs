@@ -354,16 +354,10 @@ fn native_engine_projection_and_remote_root_guards() {
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteRootAdmin",
         &root_req,
     );
-    let wf = match root_denied
-        .status
-        .unwrap()
-        .last_workflow_result
-        .unwrap()
-        .result
-        .unwrap()
-    {
-        sync_workflow_result::Result::RemoteWorkflow(wf) => wf,
-        other => panic!("expected RemoteWorkflow, got {other:?}"),
+    let status = root_denied.status.unwrap();
+    let ended = status.last_workflow_result.unwrap().result;
+    let Some(sync_workflow_result::Result::RemoteWorkflow(wf)) = ended else {
+        panic!("the refusal is missing");
     };
     assert!(!wf.ok);
     assert_eq!(wf.status, Some(403));

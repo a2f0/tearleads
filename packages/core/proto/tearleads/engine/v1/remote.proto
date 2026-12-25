@@ -32,6 +32,8 @@ enum RemoteContainerMutationOperation {
   REMOTE_CONTAINER_MUTATION_OPERATION_REVOKE = 5;
   REMOTE_CONTAINER_MUTATION_OPERATION_VERIFY_DOCUMENT_HISTORY = 6;
   REMOTE_CONTAINER_MUTATION_OPERATION_RECOVER_DETACHED_ATTACHMENTS = 7;
+  // Who can open a folder, and the state of each folder above it. All of it is checked.
+  REMOTE_CONTAINER_MUTATION_OPERATION_READ_FOLDER_ACCESS = 8;
 }
 
 message RemoteDetachedAttachmentTarget {
@@ -76,6 +78,10 @@ message RemoteContainerMutationResponse {
 }
 
 enum RemoteAuthWorkflowOperation {
+  reserved 12, 13, 18;
+  reserved "REMOTE_AUTH_WORKFLOW_OPERATION_DEVICE_STATE_READ";
+  reserved "REMOTE_AUTH_WORKFLOW_OPERATION_ENROLL_DEVICE";
+  reserved "REMOTE_AUTH_WORKFLOW_OPERATION_ROTATE_DEVICE_KEY_EPOCH";
   REMOTE_AUTH_WORKFLOW_OPERATION_UNSPECIFIED = 0;
   REMOTE_AUTH_WORKFLOW_OPERATION_LOGIN = 1;
   REMOTE_AUTH_WORKFLOW_OPERATION_LOGOUT = 2;
@@ -88,13 +94,10 @@ enum RemoteAuthWorkflowOperation {
   REMOTE_AUTH_WORKFLOW_OPERATION_APPROVE_DEVICE_PAIRING = 9;
   REMOTE_AUTH_WORKFLOW_OPERATION_RECOVER_WITH_SEED_PHRASE = 10;
   REMOTE_AUTH_WORKFLOW_OPERATION_REGISTER = 11;
-  REMOTE_AUTH_WORKFLOW_OPERATION_DEVICE_STATE_READ = 12;
-  REMOTE_AUTH_WORKFLOW_OPERATION_ENROLL_DEVICE = 13;
   REMOTE_AUTH_WORKFLOW_OPERATION_LIST_DEVICES = 14;
   REMOTE_AUTH_WORKFLOW_OPERATION_RENAME_DEVICE = 15;
   REMOTE_AUTH_WORKFLOW_OPERATION_UPDATE_DEVICE_DESCRIPTOR = 16;
   REMOTE_AUTH_WORKFLOW_OPERATION_REMOVE_DEVICE = 17;
-  REMOTE_AUTH_WORKFLOW_OPERATION_ROTATE_DEVICE_KEY_EPOCH = 18;
   REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_STATUS = 19;
   REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_SETUP = 20;
   REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_ENABLE = 21;
@@ -105,8 +108,8 @@ enum RemoteAuthWorkflowOperation {
 }
 
 message RemoteAuthWorkflowRequest {
-  reserved 1;
-  reserved "params_json";
+  reserved 1, 7, 32, 33;
+  reserved "params_json", "use_enrolled_device_key", "self_pin_root", "use_cached_enrollment";
   RemoteAuthWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -115,7 +118,6 @@ message RemoteAuthWorkflowRequest {
   ];
   optional string user_id = 5 [(tearleads.core.v1.require_well_formed) = true];
   optional string root_signing_key_fingerprint = 6 [(tearleads.core.v1.require_well_formed) = true];
-  bool use_enrolled_device_key = 7;
   optional bytes signing_public_key = 8;
   optional bytes signing_secret_key = 9 [(tearleads.core.v1.zeroize) = true];
   optional bytes recovery_public_key = 10;
@@ -154,8 +156,6 @@ message RemoteAuthWorkflowRequest {
   optional string organization_profile_name = 29 [(tearleads.core.v1.require_well_formed) = true];
   optional string roster_profile_nickname = 30 [(tearleads.core.v1.require_well_formed) = true];
   repeated RemoteProvisionedSystemContainer system_containers = 31;
-  bool self_pin_root = 32;
-  bool use_cached_enrollment = 33;
   optional string current_device_id = 34 [(tearleads.core.v1.require_well_formed) = true];
   optional string target_device_id = 35 [(tearleads.core.v1.require_well_formed) = true];
   optional string setup_challenge = 36 [(tearleads.core.v1.require_well_formed) = true];
@@ -166,6 +166,10 @@ message RemoteAuthWorkflowRequest {
   bool remember_device = 38;
   RemoteTwoFactorMethod two_factor_method = 39;
   optional string session_id = 40 [(tearleads.core.v1.require_well_formed) = true];
+  // A person asked to use this install with the account, so a login may add it to the devices.
+  bool add_device = 41;
+  // A login with the root key opens a session and does not add this install to the devices.
+  bool sign_in_only = 42;
 }
 
 message RemoteAuthWorkflowResponse {

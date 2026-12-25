@@ -163,7 +163,7 @@ where
         return Ok(Vec::new());
     }
 
-    let batch = query_container_writer_projections(client, &unique_ids, false, held)?;
+    let batch = query_container_writer_projections(client, &unique_ids, held)?;
     let mut served_by_id: BTreeMap<String, Value> = BTreeMap::new();
     for item in batch.results {
         match item {

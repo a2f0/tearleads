@@ -101,6 +101,17 @@ fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
         } if local_id == "loc-1" && document_id == "doc-1" && app_kind == "notes"
     ));
 
+    let read = decode_remote_container_mutation_request(&cm_req(
+        RemoteContainerMutationOperation::ReadFolderAccess,
+        |r| r.container_id = Some("c-1".to_owned()),
+    ))
+    .unwrap();
+    assert!(matches!(
+        read,
+        DecodedRemoteContainerMutation::ReadFolderAccess { ref container_id }
+            if container_id == "c-1"
+    ));
+
     let recover = decode_remote_container_mutation_request(&cm_req(
         RemoteContainerMutationOperation::RecoverDetachedAttachments,
         |r| {

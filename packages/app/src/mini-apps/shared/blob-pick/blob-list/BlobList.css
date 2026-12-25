@@ -80,6 +80,12 @@
   border: var(--border);
 }
 
+/* Portrait PDF first pages keep their header/title visible instead of cropping
+   to the center of the page. */
+.explorer-blob-browser-thumb-image--pdf {
+  object-position: top;
+}
+
 /* The grid view's not-selectable hint wraps a disabled tile (see
    BlobInfoGrid.tsx) and must hand it the whole grid cell, as the cell would. */
 .blob-list-tile-hint {

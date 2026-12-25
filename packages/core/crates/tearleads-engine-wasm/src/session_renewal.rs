@@ -11,6 +11,7 @@ use tearleads_client::sync::http_slots::{HttpSlotClass, HttpSlotUse};
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
 
+use crate::commands_remote_auth_key::SignInOffer;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
@@ -153,7 +154,7 @@ pub(crate) fn transition_session_standing(
     }
 }
 
-fn response_code(response: &HttpResponse) -> Option<String> {
+pub(crate) fn response_code(response: &HttpResponse) -> Option<String> {
     tearleads_engine::json_build::parse_json_slice(&response.body)
         .ok()?
         .get("code")?
@@ -181,6 +182,14 @@ pub(crate) fn classify_renewal_failure(
         408 | 429 | 500..=599 => RenewalFailure::Temporary,
         _ => RenewalFailure::Unclear,
     }
+}
+
+/// The ID of the workflow that began with `effects`, if it sent a request.
+pub(crate) fn started_workflow_id(effects: &[HostEffect]) -> Option<u64> {
+    effects.iter().find_map(|effect| match effect {
+        HostEffect::SendHttp { request_id, .. } => Some(*request_id),
+        _ => None,
+    })
 }
 
 /// Session standing plus what a renewal needs beyond the enrolled device key.
@@ -334,11 +343,14 @@ impl WasmSyncRuntime {
         // The replaced token proves that a host held this session.
         let claim_token_digest = sha256_bytes(session.token.as_bytes());
         let spec = RemoteTapeSpec::AuthWorkflow(Box::new(AuthWorkflowSpec::Login {
-            user_id: Some(session.user_id.clone()),
-            root_signing_key_fingerprint: None,
-            use_enrolled_device_key: true,
-            signing_public_key: None,
-            signing_secret_key: None,
+            offer: SignInOffer {
+                user_id: Some(session.user_id.clone()),
+                root_keys: None,
+                root_fingerprint: None,
+                add_device: false,
+                sign_in_only: false,
+                descriptor: None,
+            },
             challenge_hex: None,
             two_factor: None,
             two_factor_device_token: self.session_renewal.trusted_device_for(&session.user_id),
@@ -356,10 +368,7 @@ impl WasmSyncRuntime {
         );
         let event = match started {
             (start_effects, None) => {
-                let workflow_id = start_effects.iter().find_map(|effect| match effect {
-                    HostEffect::SendHttp { request_id, .. } => Some(*request_id),
-                    _ => None,
-                });
+                let workflow_id = started_workflow_id(&start_effects);
                 effects.extend(start_effects);
                 workflow_id.map_or(
                     SessionEvent::Failed {

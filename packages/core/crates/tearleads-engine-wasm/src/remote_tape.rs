@@ -27,7 +27,7 @@ use crate::commands_remote_org_billing::{OrgBillingSpec, RootBillingAdminSpec};
 use crate::commands_remote_recover_attachments::RecoverDetachedAttachmentsOpState;
 use crate::commands_remote_root::RootAdminSpec;
 use crate::commands_remote_rotation_marker::TapePrecommitReplay;
-use crate::commands_remote_verify_history::VerifyDocumentHistoryOpState;
+use crate::commands_remote_stepped_read::SteppedReadOpState;
 use crate::commands_verified_read::VerifiedReadOpState;
 pub(crate) use crate::remote_tape_codec::{
     encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
@@ -246,6 +246,8 @@ pub(crate) struct TapeRun {
     pub(crate) precommit_replay: TapePrecommitReplay,
     /// Whether an incident was recorded for a step that went on all the same.
     pub(crate) has_recorded_refusal: bool,
+    /// When a `Login` that already signed in stops waiting for enrollment.
+    pub(crate) enrollment_deadline_ms: Option<u64>,
 }
 
 /// In-flight tape-replayed remote workflow state.
@@ -264,7 +266,7 @@ pub(crate) struct TapeWorkflowOpState {
 pub(crate) enum RemoteWorkflowOpState {
     Tape(Box<TapeWorkflowOpState>),
     OrgReadModel(Box<OrgReadModelSyncOpState>),
-    VerifyDocumentHistory(Box<VerifyDocumentHistoryOpState>),
+    SteppedRead(Box<SteppedReadOpState>),
     RecoverDetachedAttachments(Box<RecoverDetachedAttachmentsOpState>),
     VerifiedRead(Box<VerifiedReadOpState>),
     Answered(Box<AnsweredWorkflowOpState>),
@@ -276,7 +278,7 @@ impl RemoteWorkflowOpState {
         match self {
             Self::Tape(st) => st.workflow_id,
             Self::OrgReadModel(st) => st.workflow_id,
-            Self::VerifyDocumentHistory(st) => st.workflow_id,
+            Self::SteppedRead(st) => st.workflow_id,
             Self::RecoverDetachedAttachments(st) => st.workflow_id,
             Self::VerifiedRead(st) => st.workflow_id,
             Self::Answered(st) => st.workflow_id,
@@ -288,7 +290,7 @@ impl RemoteWorkflowOpState {
         match self {
             Self::Tape(st) => st.request_id,
             Self::OrgReadModel(st) => st.request_id,
-            Self::VerifyDocumentHistory(st) => st.request_id,
+            Self::SteppedRead(st) => st.request_id,
             Self::RecoverDetachedAttachments(st) => st.request_id,
             Self::VerifiedRead(st) => st.request_id,
             Self::Answered(st) => st.request_id,
@@ -300,9 +302,7 @@ impl RemoteWorkflowOpState {
         match self {
             Self::Tape(st) => st.run.spec.workflow_kind(),
             Self::OrgReadModel(_) | Self::OrganizationCheck(_) => "remoteOrgWorkflow",
-            Self::VerifyDocumentHistory(_) | Self::RecoverDetachedAttachments(_) => {
-                "remoteContainerMutation"
-            }
+            Self::SteppedRead(_) | Self::RecoverDetachedAttachments(_) => "remoteContainerMutation",
             Self::VerifiedRead(st) => st.workflow.names.kind,
             Self::Answered(st) => st.workflow.spec.workflow_kind(),
         }
@@ -321,7 +321,7 @@ impl RemoteWorkflowOpState {
             Self::Answered(st) => st.server_may_have_committed(),
             Self::OrgReadModel(_)
             | Self::OrganizationCheck(_)
-            | Self::VerifyDocumentHistory(_)
+            | Self::SteppedRead(_)
             | Self::RecoverDetachedAttachments(_)
             | Self::VerifiedRead(_) => false,
         }
@@ -332,7 +332,7 @@ impl RemoteWorkflowOpState {
             Self::Tape(st) => st.run.spec.operation_name(),
             Self::OrgReadModel(_) => "syncReadModel",
             Self::OrganizationCheck(st) => st.operation_name(),
-            Self::VerifyDocumentHistory(_) => "verifyDocumentHistory",
+            Self::SteppedRead(st) => st.read.operation().wire_name(),
             Self::RecoverDetachedAttachments(_) => "recoverDetachedAttachments",
             Self::VerifiedRead(st) => st.workflow.names.operation,
             Self::Answered(st) => st.workflow.spec.operation_name(),
@@ -362,9 +362,12 @@ impl fmt::Debug for RemoteWorkflowOpState {
                 "OrgReadModel(req={}, org={})",
                 st.request_id, st.organization_id
             ),
-            Self::VerifyDocumentHistory(st) => {
-                write!(f, "VerifyDocumentHistory(req={})", st.request_id)
-            }
+            Self::SteppedRead(st) => write!(
+                f,
+                "{}(req={})",
+                st.read.operation().wire_name(),
+                st.request_id
+            ),
             Self::RecoverDetachedAttachments(st) => {
                 write!(f, "RecoverDetachedAttachments(req={})", st.request_id)
             }

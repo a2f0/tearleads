@@ -1,5 +1,6 @@
 import type {
   EngineClient,
+  EngineIdentityKeys,
   FinishDevicePairingOutcome,
   IdentitySnapshot,
   RecoverWithSeedPhraseOptions,
@@ -116,6 +117,7 @@ interface IdentityProviderActionsInput {
   readonly getEngineClient: (
     expectedSigningFingerprint?: string,
   ) => EngineClient | null;
+  readonly identityKeys: EngineIdentityKeys;
   readonly localPersistence: ReturnType<typeof useLocalIdentityPersistence>;
   readonly localIdentityNamespace: string | null;
   readonly onIdentitiesChanged: (
@@ -150,7 +152,10 @@ function useLocalIdentitySwitcherActions(
     transitionInFlightRef: input.transitionInFlightRef,
   };
   const switchIdentity = useSwitchLocalIdentity(identityTransitionInput);
-  const importIdentityPackage = useImportLocalIdentity(identityTransitionInput);
+  const importIdentityPackage = useImportLocalIdentity({
+    ...identityTransitionInput,
+    identityKeys: input.identityKeys,
+  });
   const createIdentity = useCreateLocalIdentity({
     clearDatabase: input.clearDatabaseForIdentitySwitch,
     generateKey: input.generateKey,
@@ -188,6 +193,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
     ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
     generationIdRef: input.generationIdRef,
     generationInFlight: input.generationInFlight,
+    identityKeys: input.identityKeys,
     persistLocalIdentity,
     skipLegacyDatabaseBootstrap: input.skipLegacyDatabaseBootstrap,
     tearleads,
@@ -210,7 +216,10 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
   const { createIdentity, importIdentityPackage, switchIdentity } =
     useLocalIdentitySwitcherActions({ ...input, generateKey });
   const restoreKeyPackage = useRestoreKeyPackage({ importIdentityPackage });
-  const restoreSeedPhrase = useRestoreSeedPhrase({ restoreKeyPackage });
+  const restoreSeedPhrase = useRestoreSeedPhrase({
+    identityKeys: input.identityKeys,
+    restoreKeyPackage,
+  });
   const { completeDevicePairing, recoverWithSeedPhrase } =
     useDevicePairingAndRecoveryActions({
       apiBaseUrl: input.apiBaseUrl,
@@ -219,6 +228,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
       generationIdRef: input.generationIdRef,
       generationInFlight: input.generationInFlight,
       getEngineClient: input.getEngineClient,
+      identityKeys: input.identityKeys,
       localPersistence,
       onIdentitiesChanged,
       persistLocalIdentity,
@@ -380,6 +390,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
   const snapshot = useTearleadsStoreSnapshot(tearleads.identity);
   const localPersistence = useLocalIdentityPersistence({
     createLocalKeyring: localKeyringLock.createLocalKeyring,
+    identityKeys: hostConfig.engineIdentityKeys,
     namespace: localKeyringLock.isLocked
       ? null
       : (hostConfig.localIdentityNamespace ?? null),
@@ -418,6 +429,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     generationIdRef,
     generationInFlight,
     getEngineClient,
+    identityKeys: hostConfig.engineIdentityKeys,
     localPersistence,
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     onIdentitiesChanged: setIdentities,

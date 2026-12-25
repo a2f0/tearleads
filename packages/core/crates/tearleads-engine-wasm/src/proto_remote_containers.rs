@@ -19,6 +19,9 @@ pub(crate) enum DecodedRemoteContainerMutation {
         document_id: String,
         app_kind: String,
     },
+    ReadFolderAccess {
+        container_id: String,
+    },
     RecoverDetachedAttachments {
         local_id: String,
         document_id: String,
@@ -53,6 +56,7 @@ fn decode_mutation_op(
         }),
         RemoteContainerMutationOperation::Unspecified
         | RemoteContainerMutationOperation::VerifyDocumentHistory
+        | RemoteContainerMutationOperation::ReadFolderAccess
         | RemoteContainerMutationOperation::RecoverDetachedAttachments => Err(
             EngineProtoError::invalid_argument("unexpected non-mutation container operation"),
         ),
@@ -102,6 +106,12 @@ pub(crate) fn decode_remote_container_mutation_request(
                     .to_owned(),
                 app_kind: opt_string(req.app_kind.as_deref(), "appKind")?
                     .unwrap_or_else(|| DOCUMENTS_APP_KIND.to_owned()),
+            })
+        }
+        RemoteContainerMutationOperation::ReadFolderAccess => {
+            let container_id = require_opt_non_empty(req.container_id.as_deref(), "containerId")?;
+            Ok(DecodedRemoteContainerMutation::ReadFolderAccess {
+                container_id: container_id.to_owned(),
             })
         }
         RemoteContainerMutationOperation::RecoverDetachedAttachments => {

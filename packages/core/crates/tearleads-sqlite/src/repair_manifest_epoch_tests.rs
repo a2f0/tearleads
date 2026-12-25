@@ -117,6 +117,29 @@ fn relisted_after_repair(conn: &mut NativeSqliteConnection) -> Vec<String> {
     folders
 }
 
+/// A record out of a restored file can be newer than what this device has verified.
+#[test]
+fn the_repair_compares_with_the_higher_epoch_of_device_and_file() {
+    // The epoch that the file has for the note, and what is stored after the repair.
+    for (in_file, stored) in [(9, 9), (4, 4), (2, 3)] {
+        let mut conn = unrepaired();
+        let pin = ("org", 3, "h3");
+        store(&mut conn, (NOTES, "note"), (9, "h9"), Some("folder-a"), pin);
+        exec(
+            &mut conn,
+            &format!(
+                r#"INSERT INTO "restored_checkpoints"
+                     (object_kind, organization_id, object_id, position, hash)
+                   VALUES ('document', 'org', 'd-note', {in_file}, 'h9')"#
+            ),
+        );
+        let is_right = in_file == 9;
+        let relisted = relisted_after_repair(&mut conn);
+        assert_eq!(relisted.is_empty(), is_right, "{in_file}");
+        assert_eq!(head(&mut conn, NOTES, "note").0, stored, "{in_file}");
+    }
+}
+
 #[test]
 fn the_repair_corrects_key_epochs_and_lists_every_folder_again() {
     let mut conn = unrepaired();
@@ -368,14 +391,16 @@ fn a_dropped_transaction_leaves_no_mark() {
 }
 
 #[test]
-fn a_repaired_database_still_opens_in_a_build_that_knows_schema_29() {
+fn a_repaired_database_still_opens_in_a_build_that_knows_latest_schema() {
     let mut conn = unrepaired();
     store_renewed(&mut conn, "renewed", Some("folder-a"));
     assert_eq!(relisted_after_repair(&mut conn), EVERY_FOLDER);
     // A build refuses what its ledger does not know, and looks at nothing else.
     assert_eq!(
         migrate_local_schema(&mut conn, 3_000).unwrap(),
-        LocalSchemaState::Current { version: 29 }
+        LocalSchemaState::Current {
+            version: tearleads_client::schema::LOCAL_SCHEMA_LATEST_VERSION
+        }
     );
 }
 

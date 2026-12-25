@@ -24,7 +24,6 @@ use crate::commands_remote_org_billing::{
 use crate::commands_remote_root::{RootAdminOp, RootAdminSpec};
 use crate::remote_operations::{
     AuthOperation, ContainerOperation, DeletePurgeOperation, OrgOperation, RootOperation,
-    SyncReadOperation,
 };
 #[cfg(feature = "billing")]
 use crate::remote_operations::{BillingOperation, RootBillingOperation};
@@ -57,7 +56,6 @@ fn policy_table() -> PolicyTable {
         AuthOperation,
         OrgOperation,
         ContainerOperation,
-        SyncReadOperation,
         DeletePurgeOperation,
         RootOperation
     );
@@ -66,7 +64,8 @@ fn policy_table() -> PolicyTable {
     table
 }
 
-/// `workflow-policies.json` shares the table with other languages. Rewrite it with
+/// `workflow-policies.json` shares the table with other languages, except for the enrollment,
+/// which only the engine itself starts. Rewrite it with
 /// `UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-engine-wasm policy_file`.
 #[cfg(feature = "billing")]
 #[test]
@@ -77,6 +76,7 @@ fn the_policy_file_matches_the_operation_table() {
         .map(|(kind, operations)| {
             let names = operations
                 .into_iter()
+                .filter(|(operation, _)| *operation != AuthOperation::EnrollDevice.wire_name())
                 .map(|(operation, policy)| (operation, policy.wire_name()))
                 .collect();
             (kind, names)
@@ -217,22 +217,17 @@ const fn table_row(spec: &RemoteTapeSpec) -> (&'static str, &'static str) {
     }
 }
 
-/// Concurrent operations that have a step machine or their own command, and
-/// pairing steps, which the tests below and in the sibling modules run.
-const COVERED_ELSEWHERE: [(&str, &str); 13] = [
+/// Concurrent operations that have a step machine, and pairing steps, which the tests below and in the sibling modules run.
+const COVERED_ELSEWHERE: [(&str, &str); 9] = [
     ("remoteAuthWorkflow", "pollDevicePairingStatus"),
     ("remoteAuthWorkflow", "cancelDevicePairing"),
     ("remoteAuthWorkflow", "inspectDevicePairing"),
-    ("remoteAuthWorkflow", "deviceStateRead"),
     ("remoteAuthWorkflow", "listDevices"),
     ("remoteOrgWorkflow", "syncReadModel"),
     ("remoteOrgWorkflow", "loadPolicyHistoryPage"),
     ("remoteOrgWorkflow", "importVerifiedUser"),
     ("remoteContainerMutation", "verifyDocumentHistory"),
-    ("sync", "syncQueryContainerProjections"),
-    ("sync", "syncPullDocumentPage"),
-    ("sync", "syncFetchPurgeProof"),
-    ("sync", "syncListDocumentAttachments"),
+    ("remoteContainerMutation", "readFolderAccess"),
 ];
 
 #[test]
@@ -293,8 +288,8 @@ fn every_concurrent_read_runs_beside_background_sync() {
 
 /// Fills the read pool beside the background request already in flight.
 fn fill_every_slot(sync: &mut Sync) {
-    for index in 0..4 {
-        sync.start_read(&format!("ctr-{index}"));
+    for _ in 0..4 {
+        let _ = sync.start_read();
     }
 }
 

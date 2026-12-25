@@ -85,7 +85,7 @@ impl WasmSyncDriverState {
         !self.http_ops.is_empty()
     }
 
-    fn ops(&self) -> impl Iterator<Item = &PendingHttpOp> {
+    pub(crate) fn ops(&self) -> impl Iterator<Item = &PendingHttpOp> {
         self.http_ops.iter().map(|flight| &flight.op)
     }
 
@@ -385,10 +385,15 @@ impl WasmSyncDriverState {
 
     /// Consumes the matching in-flight HTTP operation.
     pub(crate) fn take_matching_http(&mut self, request_id: u64) -> Option<PendingHttpOp> {
-        let idx = self
-            .http_ops
-            .iter()
-            .position(|flight| flight.op.request_id() == request_id)?;
+        self.take_http_where(|op| op.request_id() == request_id)
+    }
+
+    /// Consumes the first in-flight HTTP operation matching `pred`.
+    pub(crate) fn take_http_where(
+        &mut self,
+        mut pred: impl FnMut(&PendingHttpOp) -> bool,
+    ) -> Option<PendingHttpOp> {
+        let idx = self.http_ops.iter().position(|flight| pred(&flight.op))?;
         Some(self.http_ops.remove(idx).op)
     }
 
@@ -418,9 +423,9 @@ impl WasmSyncDriverState {
             .find_map(|flight| flight.op.cancel_live_sync())
     }
 
-    /// Marks an in-flight document pull or attachment-list workflow as cancelled
-    /// if it targets `local_id` or `server_doc_id` so late delivery cannot return
-    /// stale data for a locally deleted document.
+    /// Marks an in-flight document or attachment sync as cancelled if it targets
+    /// `local_id` or `server_doc_id`, so that a late answer cannot bring back a
+    /// locally deleted document.
     pub(crate) fn cancel_inflight_document_op(
         &mut self,
         local_id: &str,
@@ -441,12 +446,6 @@ impl WasmSyncDriverState {
                     if matches(&att_op.local_id) || matches(&att_op.document_id) =>
                 {
                     att_op.cancelled = true;
-                }
-                PendingHttpOp::DocumentPullPage(pull) if matches(&pull.frontier.document_id) => {
-                    pull.cancelled = true;
-                }
-                PendingHttpOp::DocumentAttachmentsList(att) if matches(&att.document_id) => {
-                    att.cancelled = true;
                 }
                 _ => {}
             }

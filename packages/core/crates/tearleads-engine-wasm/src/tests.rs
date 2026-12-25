@@ -19,10 +19,10 @@ fn seed_workspace_docs(
     blob_bytes: &[u8],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let ver = call_cmd(host, "version", &json!({}))?;
-    assert_eq!(ver["schemaVersion"], 29);
+    assert_eq!(ver["schemaVersion"], 30);
 
     let mig = call_cmd(host, "migrateSchema", &json!({}))?;
-    assert_eq!(mig["tableCount"], 87);
+    assert_eq!(mig["tableCount"], 88);
 
     let _ = call_cmd(
         host,

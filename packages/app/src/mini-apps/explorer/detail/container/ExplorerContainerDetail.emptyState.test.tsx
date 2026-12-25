@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import {
   act,
@@ -39,6 +39,7 @@ function mockFrameWidth(width: number) {
 
 afterEach(() => {
   cleanup();
+  jest.useRealTimers();
   if (originalClientWidthDescriptor) {
     Object.defineProperty(
       HTMLElement.prototype,
@@ -362,6 +363,7 @@ test.each(["kebab", "icon", "name", "touch"])(
     const view = render(
       containerDetailElement({ ...props, onContainerContextMenu }),
     );
+    if (trigger === "touch") jest.useFakeTimers();
     const openMenu = async (node: ContainerNode) => {
       if (trigger === "kebab") {
         fireEvent.click(
@@ -376,7 +378,9 @@ test.each(["kebab", "icon", "name", "touch"])(
       if (!target) throw new Error("Expected the folder header target.");
       if (trigger === "touch") {
         fireEvent.pointerDown(target, { pointerType: "touch" });
-        await act(() => new Promise((resolve) => setTimeout(resolve, 550)));
+        act(() => {
+          jest.advanceTimersByTime(550);
+        });
         fireEvent.pointerUp(target, { pointerType: "touch" });
       } else {
         fireEvent.contextMenu(target);

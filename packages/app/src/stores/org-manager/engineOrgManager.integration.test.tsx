@@ -4,7 +4,6 @@ import {
   createEngineOrgManagerActions,
   listEngineLocalOrganizations,
   listEngineOrgSyncPauses,
-  projectEngineDirectoryAndGroups,
   setEngineOrgSyncPause,
   subscribeEngineOrgSyncPauses,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -41,9 +40,11 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
   grants: [
     {
       accessLevel: "admin",
+      containerDisplayName: "Workspace",
       containerId: "c-root",
       createdAt: "2026-01-01T00:00:00Z",
       depth: 0,
+      groupName: "Admins",
       isBuiltin: true,
       metadataAccessEpoch: 1,
       metadataAccessStateHash: "hash-access",
@@ -59,7 +60,6 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
     {
       groupId: "grp-admins",
       role: "admin",
-      sortOrder: 0,
       stateHash: "hash-g1",
       userId: "user-1",
     },
@@ -75,7 +75,6 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
       membersStateHash: "hash-gm1",
       name: "Admins",
       nameUnreadable: false,
-      sortOrder: 0,
       stateHash: "hash-g1",
       stateVersion: 1,
     },
@@ -89,13 +88,13 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
       membersStateHash: "hash-mm1",
       name: "Members",
       nameUnreadable: false,
-      sortOrder: 1,
       stateHash: "hash-m1",
       stateVersion: 2,
     },
   ],
   organizationId: "org-1",
   paused: false,
+  requesterIsAdmin: true,
   state: makeOrgReadModelStateFixture("doc-org-prof"),
 };
 
@@ -117,7 +116,7 @@ test("Rust SQLite handles local organizations, org sync pauses, device data usag
         organizationId: "org-wasm-1",
       },
     });
-    const localOrgs = await listEngineLocalOrganizations(client, "user-wasm-1");
+    const localOrgs = await listEngineLocalOrganizations(client);
     expect(localOrgs.some((o) => o.organizationId === "org-wasm-1")).toBe(true);
 
     let pauseEvents = 0;
@@ -158,23 +157,6 @@ test("org manager actions and policy journal workflows route through EngineClien
     onCommand: (command) => {
       if (command.method === "getOrgReadModel") {
         return { kind: "orgReadModel", readModel: SAMPLE_READ_MODEL };
-      }
-      if (command.method === "listContainers") {
-        return {
-          containers: [
-            {
-              displayName: "Workspace",
-              effectiveAccessLevel: "admin",
-              id: "c-root",
-              localUpdatedAt: "2026-01-01T00:00:00Z",
-              organizationId: "org-1",
-              parentId: null,
-              rootLaneMember: true,
-              systemSlot: null,
-            },
-          ],
-          kind: "containers",
-        };
       }
       if (command.method === "getPolicyJournalStatus") {
         return journalMode === "unreadable"
@@ -288,52 +270,6 @@ test("org manager actions and policy journal workflows route through EngineClien
     journalMode = "empty";
     expect(await actions.readPendingPolicyMutation("org-1")).toBeNull();
     await actions.retryPendingPolicyMutation("org-1");
-
-    // A non-Admins group admin must NOT be treated as an org admin.
-    const baseUser = SAMPLE_READ_MODEL.directoryUsers[0];
-    expect(baseUser).toBeDefined();
-    if (baseUser) {
-      const nonAdminProjection = projectEngineDirectoryAndGroups(
-        {
-          ...SAMPLE_READ_MODEL,
-          directoryUsers: [
-            {
-              ...baseUser,
-              isPersonalOrganizationOwner: false,
-              userId: "user-team-lead",
-            },
-          ],
-          groupMembers: [
-            {
-              groupId: "grp-team",
-              role: "admin",
-              sortOrder: 0,
-              stateHash: "hash-t1",
-              userId: "user-team-lead",
-            },
-          ],
-          groups: [
-            ...SAMPLE_READ_MODEL.groups,
-            {
-              createdAt: "2026-01-01T00:00:00Z",
-              groupId: "grp-team",
-              isBuiltin: false,
-              keyEpoch: 1,
-              keyFingerprint: null,
-              memberCount: 1,
-              membersStateHash: "hash-tm1",
-              name: "Team",
-              nameUnreadable: false,
-              sortOrder: 2,
-              stateHash: "hash-t1",
-              stateVersion: 1,
-            },
-          ],
-        },
-        "user-team-lead",
-      );
-      expect(nonAdminProjection?.directory.currentUser.isOrgAdmin).toBe(false);
-    }
   } finally {
     await harness.client.close();
     tearleads.dispose();

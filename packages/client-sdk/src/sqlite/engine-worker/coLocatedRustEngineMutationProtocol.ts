@@ -1,6 +1,8 @@
 import type {
   EngineCancelContainerMoveResult,
   EngineContainerNodeResult,
+  EngineCopyDocumentInput,
+  EngineCopyDocumentResult,
   EngineCreateChildContainerInput,
   EngineCreateChildContainerResult,
   EngineDeleteContainerResult,
@@ -91,6 +93,11 @@ export type CoLocatedRustEngineMutationRequest =
     }
   | {
       readonly id: number;
+      readonly method: "copyDocument";
+      readonly params: EngineCopyDocumentInput;
+    }
+  | {
+      readonly id: number;
       readonly method: "relinkDocument";
       readonly params: EngineRelinkDocumentInput;
     }
@@ -166,6 +173,10 @@ export type CoLocatedRustEngineMutationResultPayload =
   | {
       readonly kind: "documentPurged";
       readonly result: EnginePurgeDocumentResult;
+    }
+  | {
+      readonly kind: "documentCopied";
+      readonly result: EngineCopyDocumentResult;
     }
   | {
       readonly kind: "documentRelinked";
