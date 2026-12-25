@@ -55,9 +55,10 @@ async function runGroupCommit(
 
 function readCommitted(
   outcome: Readonly<Record<string, unknown>>,
+  operation: string,
   failureMessage: string,
 ): CommittedGroupChange {
-  const response = assertJournalCommitted(outcome, failureMessage);
+  const response = assertJournalCommitted(outcome, operation, failureMessage);
   const groupHead = readRecordField(outcome, "groupHead");
   return {
     groupHead: groupHead == null ? null : parseEngineGroupHead(groupHead),
@@ -121,7 +122,9 @@ export async function runEngineGroupChange(
     throwIfRefused(input, outcome);
     const answer = readRecordField(outcome, "outcome");
     if (answer === "already_so") return null;
-    if (answer !== "continue") return readCommitted(outcome, failureMessage);
+    if (answer !== "continue") {
+      return readCommitted(outcome, input.operation, failureMessage);
+    }
   }
   throw new Error(failureMessage);
 }

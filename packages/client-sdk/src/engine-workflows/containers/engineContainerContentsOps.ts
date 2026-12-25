@@ -1,8 +1,6 @@
 import type { ContainerContentsStore, ContainerNode } from "../../client";
-import { GroupShareNameMismatchError } from "../../data/principals/principalMutationJournalRecord";
-import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
-import { isFolderKeyNotRenewedError } from "../engineErrorCode";
 import { waitForHttpSlotFree } from "../engineRemoteWorkflowMatch";
+import { shareFailureReason } from "../engineShareFailure";
 import {
   runEngineContainerDeletePurge,
   runEngineRefreshRootLane,
@@ -10,6 +8,7 @@ import {
 import {
   runEngineShareContainerWithGroup,
   runEngineShareContainerWithUser,
+  type ShareContainerInput,
 } from "../org/engineContainerShareWorkflow";
 import { mapEngineProjectionContainerToNode } from "./engineContainerMappers";
 import { runEngineContainerPurge } from "./engineContainerPurge";
@@ -283,6 +282,32 @@ function createEngineContainerDeleteAndShareOps(
     }
   };
 
+  /** Throws an error with a reason to tell the user, and logs any other. */
+  const share = async (
+    containerId: string,
+    recipient: "group" | "user",
+    run: (input: Omit<ShareContainerInput, "accessLevel">) => Promise<boolean>,
+  ): Promise<boolean> => {
+    const organizationId = resolveOrgId(containerId);
+    if (!organizationId) return false;
+    try {
+      return await run({
+        apiBaseUrl: ctx.getApiBaseUrl(),
+        client: ctx.client,
+        containerId,
+        organizationId,
+        runtime: ctx.getRuntime(),
+      });
+    } catch (error) {
+      if (shareFailureReason(error)) throw error;
+      ctx.logError(
+        `Failed to share container with ${recipient} in engine`,
+        error,
+      );
+      return false;
+    }
+  };
+
   return {
     deleteContainer: (containerId) =>
       falseOnError("Failed to delete container in engine", async () => {
@@ -313,51 +338,19 @@ function createEngineContainerDeleteAndShareOps(
         ),
       ),
 
-    async shareWithUser(containerId, userId, accessLevel) {
-      try {
-        const organizationId = resolveOrgId(containerId);
-        if (!organizationId) return false;
-        return await runEngineShareContainerWithUser({
+    shareWithUser: (containerId, userId, accessLevel) =>
+      share(containerId, "user", (input) =>
+        runEngineShareContainerWithUser({ ...input, accessLevel, userId }),
+      ),
+    shareWithGroup: (containerId, groupId, accessLevel, options) =>
+      share(containerId, "group", (input) =>
+        runEngineShareContainerWithGroup({
+          ...input,
           accessLevel,
-          apiBaseUrl: ctx.getApiBaseUrl(),
-          client: ctx.client,
-          containerId,
-          organizationId,
-          runtime: ctx.getRuntime(),
-          userId,
-        });
-      } catch (error) {
-        if (
-          error instanceof UnverifiedUserIdentityError ||
-          isFolderKeyNotRenewedError(error)
-        ) {
-          throw error;
-        }
-        ctx.logError("Failed to share container with user in engine", error);
-        return false;
-      }
-    },
-
-    async shareWithGroup(containerId, groupId, accessLevel, options) {
-      try {
-        const organizationId = resolveOrgId(containerId);
-        if (!organizationId) return false;
-        return await runEngineShareContainerWithGroup({
-          accessLevel,
-          apiBaseUrl: ctx.getApiBaseUrl(),
-          client: ctx.client,
-          containerId,
           expectedGroupName: options.expectedGroupName,
           groupId,
-          organizationId,
-          runtime: ctx.getRuntime(),
-        });
-      } catch (error) {
-        if (error instanceof GroupShareNameMismatchError) throw error;
-        ctx.logError("Failed to share container with group in engine", error);
-        return false;
-      }
-    },
+        }),
+      ),
   };
 }
 
