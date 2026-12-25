@@ -178,6 +178,10 @@ final class BackgroundAudioStateTests: XCTestCase {
         XCTAssertNotNil(resolveAllowedBackgroundAudioCacheURL(valid, cachesDirectory: caches))
         XCTAssertNil(resolveAllowedBackgroundAudioCacheURL(traversal, cachesDirectory: caches))
         XCTAssertNil(resolveAllowedBackgroundAudioCacheURL(remote, cachesDirectory: caches))
+        XCTAssertEqual(normalizeAudioMimeType("audio/mp4; codecs=mp4a.40.2"), "audio/mp4")
+        XCTAssertNil(normalizeAudioMimeType("; codecs=mp4a"))
+        XCTAssertNil(normalizeAudioMimeType("  "))
+        XCTAssertNil(normalizeAudioMimeType(nil))
     }
 
     func testPayloadSerializationMatchesWireContract() {

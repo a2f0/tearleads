@@ -65,7 +65,7 @@ describe("capacitorBackgroundAudioMachine", () => {
       },
       type: "native-state",
     });
-    expect(failed.state.activeCachePath).toBeNull();
+    expect(failed.state.cacheOwnership).toEqual({ kind: "none" });
     expect(failed.pathsToDelete).toEqual(["bg_audio_1_memo.mp3"]);
   });
 
@@ -95,7 +95,10 @@ describe("capacitorBackgroundAudioMachine", () => {
       type: "handoff-succeeded",
     });
     expect(handedOffPlaying.state.snapshot.status).toBe("playing");
-    expect(handedOffPlaying.state.activeCachePath).toBe("bg_audio_1_memo.mp3");
+    expect(handedOffPlaying.state.cacheOwnership).toEqual({
+      kind: "owned",
+      path: "bg_audio_1_memo.mp3",
+    });
 
     const erroredEarly = transitionCapacitorBackgroundAudio(handoffStarted, {
       snapshot: {
@@ -113,7 +116,7 @@ describe("capacitorBackgroundAudioMachine", () => {
       type: "handoff-succeeded",
     });
     expect(handedOffError.state.snapshot.status).toBe("error");
-    expect(handedOffError.state.activeCachePath).toBeNull();
+    expect(handedOffError.state.cacheOwnership).toEqual({ kind: "none" });
     expect(handedOffError.pathsToDelete).toEqual(["bg_audio_2_memo.mp3"]);
   });
 

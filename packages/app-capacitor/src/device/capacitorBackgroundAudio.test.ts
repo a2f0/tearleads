@@ -18,6 +18,16 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+function trackPayload(
+  status: "playing" | "paused",
+  trackId: string,
+  title: string,
+  positionSeconds = 0,
+  durationSeconds = 90,
+) {
+  return { durationSeconds, positionSeconds, status, title, trackId };
+}
+
 function makeTrack(
   trackId: string,
   title: string,
@@ -36,8 +46,10 @@ function makeTrack(
 
 function createTestHarness(options?: {
   deleteCacheFile?: (path: string) => Promise<void>;
+  deleteCacheFilesWithPrefix?: (prefix: string) => Promise<void>;
   initialState?: NativeBackgroundAudioStatePayload;
   onDelete?: (path: string) => void;
+  onWrite?: (path: string) => void;
 }) {
   const deletedFiles: string[] = [];
   const sweptPrefixes: string[] = [];
@@ -48,24 +60,17 @@ function createTestHarness(options?: {
     options?.initialState ?? { status: "idle" };
 
   const plugin: NativeBackgroundAudioPlugin = {
-    addListener: mock(async (_eventName, cb) => {
+    addListener: mock(async (_eventName, cb): Promise<PluginListenerHandle> => {
       listener = cb;
-      const handle: PluginListenerHandle = {
+      return {
         remove: async () => {
           listener = null;
         },
       };
-      return handle;
     }),
     getState: mock(async () => statePayload),
     loadAndPlay: mock(async (opts) => {
-      statePayload = {
-        durationSeconds: 90,
-        positionSeconds: 0,
-        status: "playing",
-        title: opts.title,
-        trackId: opts.trackId,
-      };
+      statePayload = trackPayload("playing", opts.trackId, opts.title);
       return statePayload;
     }),
     pause: mock(async () => {
@@ -107,6 +112,9 @@ function createTestHarness(options?: {
       options?.onDelete?.(path);
     },
     deleteCacheFilesWithPrefix: async (prefix) => {
+      if (options?.deleteCacheFilesWithPrefix) {
+        await options.deleteCacheFilesWithPrefix(prefix);
+      }
       sweptPrefixes.push(prefix);
     },
     plugin: () => plugin,
@@ -115,6 +123,7 @@ function createTestHarness(options?: {
       const path = `${prefix}${request.fileName}`;
       const entry = { path, uri: `file:///cache/${fileSeq}/${path}` };
       writtenFiles.push(entry);
+      options?.onWrite?.(path);
       return entry;
     },
   });
@@ -150,13 +159,9 @@ describe("capacitorBackgroundAudio", () => {
 
     expect(harness.sweptPrefixes).toEqual(["bg_audio_"]);
     expect(harness.writtenFiles).toHaveLength(1);
-    expect(harness.player.getSnapshot()).toEqual({
-      durationSeconds: 90,
-      positionSeconds: 0,
-      status: "playing",
-      title: "Song A",
-      trackId: "track-a",
-    });
+    expect(harness.player.getSnapshot()).toEqual(
+      trackPayload("playing", "track-a", "Song A", 0, 90),
+    );
 
     await harness.player.loadAndPlay(
       makeTrack("track-b", "Song B", "unnamed-blob", "audio/mp4", [4, 5, 6]),
@@ -220,13 +225,7 @@ describe("capacitorBackgroundAudio", () => {
     const pendingPause = harness.player.pause();
     await pauseEntered.promise;
     const pendingStop = harness.player.stop();
-    pauseResult.resolve({
-      durationSeconds: 90,
-      positionSeconds: 12,
-      status: "paused",
-      title: "Song",
-      trackId: "song-1",
-    });
+    pauseResult.resolve(trackPayload("paused", "song-1", "Song", 12, 90));
     await Promise.all([pendingPause, pendingStop]);
 
     expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
@@ -248,13 +247,7 @@ describe("capacitorBackgroundAudio", () => {
 
     const stopPromise = harness.player.stop();
     await stopEntered.promise;
-    harness.emitNativeState({
-      durationSeconds: 90,
-      positionSeconds: 14,
-      status: "playing",
-      title: "Tick",
-      trackId: "song-tick",
-    });
+    harness.emitNativeState(trackPayload("playing", "song-tick", "Tick", 14));
     expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
 
     stopResult.resolve({ status: "idle" });
@@ -291,13 +284,7 @@ describe("capacitorBackgroundAudio", () => {
       makeTrack("track-2", "Second", "second.mp3", "audio/mpeg", null),
     );
 
-    firstResult.resolve({
-      durationSeconds: 60,
-      positionSeconds: 0,
-      status: "playing",
-      title: "First",
-      trackId: "track-1",
-    });
+    firstResult.resolve(trackPayload("playing", "track-1", "First", 0, 60));
     await Promise.all([firstLoad, secondLoad]);
 
     const firstPath = harness.writtenFiles[0]?.path;
@@ -402,57 +389,72 @@ describe("capacitorBackgroundAudio", () => {
       makeTrack("track-ep1", "Episode 1", "podcast.mp3"),
     );
 
-    harness.emitNativeState({
-      durationSeconds: 300,
-      positionSeconds: 45,
-      status: "paused",
-      title: "Episode 1",
-      trackId: "track-ep1",
-    });
-    expect(harness.player.getSnapshot()).toEqual({
-      durationSeconds: 300,
-      positionSeconds: 45,
-      status: "paused",
-      title: "Episode 1",
-      trackId: "track-ep1",
-    });
+    harness.emitNativeState(
+      trackPayload("paused", "track-ep1", "Episode 1", 45, 300),
+    );
+    expect(harness.player.getSnapshot()).toEqual(
+      trackPayload("paused", "track-ep1", "Episode 1", 45, 300),
+    );
 
     await harness.player.skipBy(15);
-    expect(harness.player.getSnapshot()).toEqual({
-      durationSeconds: 300,
-      positionSeconds: 60,
-      status: "paused",
-      title: "Episode 1",
-      trackId: "track-ep1",
-    });
+    expect(harness.player.getSnapshot()).toEqual(
+      trackPayload("paused", "track-ep1", "Episode 1", 60, 300),
+    );
     unsubscribe();
   });
 
-  test("preserves live native cache on startup after reload and sweeps it on stop", async () => {
+  test("adopts live native playback on startup, listens without subscribe, and serializes sweep before new write", async () => {
+    const events: string[] = [];
+    const sweepEntered = deferred<void>();
+    const allowSweep = deferred<void>();
+    const livePayload = trackPayload(
+      "playing",
+      "track-live",
+      "Surviving track",
+      42,
+      120,
+    );
     const harness = createTestHarness({
-      initialState: {
-        durationSeconds: 120,
-        positionSeconds: 42,
-        status: "playing",
-        title: "Surviving track",
-        trackId: "track-live",
+      deleteCacheFilesWithPrefix: async () => {
+        events.push("sweep-start");
+        sweepEntered.resolve();
+        await allowSweep.promise;
+        events.push("sweep-end");
+      },
+      initialState: livePayload,
+      onWrite: () => {
+        events.push("write-new");
       },
     });
     await Promise.resolve();
     await Promise.resolve();
 
     expect(harness.sweptPrefixes).toEqual([]);
-    expect(harness.player.getSnapshot()).toEqual({
-      durationSeconds: 120,
-      positionSeconds: 42,
-      status: "playing",
+    expect(harness.plugin.addListener).toHaveBeenCalledTimes(1);
+    expect(harness.player.getSnapshot()).toEqual(livePayload);
+
+    // Lock-screen error without any subscribe() still updates state and sweeps.
+    harness.emitNativeState({
+      message: "Audio lost",
+      status: "error",
       title: "Surviving track",
       trackId: "track-live",
     });
+    expect(harness.player.getSnapshot().status).toBe("error");
+    await sweepEntered.promise;
 
-    await harness.player.stop();
-    expect(harness.sweptPrefixes).toEqual(["bg_audio_"]);
-    expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
+    // A concurrent loadAndPlay must wait until the in-flight prefix sweep ends
+    // before writing a new bg_audio_* file.
+    const nextLoad = harness.player.loadAndPlay(
+      makeTrack("track-next", "Next", "next.mp3"),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toEqual(["sweep-start"]);
+
+    allowSweep.resolve();
+    await nextLoad;
+    expect(events).toEqual(["sweep-start", "sweep-end", "write-new"]);
   });
 
   test("failLoad stops native before unlinking track 1 even when track 3 supersedes it", async () => {

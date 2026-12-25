@@ -101,12 +101,7 @@ class BackgroundAudioPlugin : Plugin() {
     @PluginMethod
     fun getState(call: PluginCall) {
         scope.launch {
-            if (connection is ControllerConnection.Disconnected && !BackgroundAudioService.isRunning) {
-                lastSnapshot = BackgroundAudioSnapshot.IDLE
-                call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
-                return@launch
-            }
-            withController(call) { ctrl ->
+            withActiveServiceController(call) { ctrl ->
                 val snapshot = readSnapshot(ctrl)
                 lastSnapshot = snapshot
                 call.resolve(snapshot.toJSObject())
@@ -155,7 +150,7 @@ class BackgroundAudioPlugin : Plugin() {
     @PluginMethod
     fun pause(call: PluginCall) {
         scope.launch {
-            withController(call) { ctrl ->
+            withActiveServiceController(call) { ctrl ->
                 ctrl.pause()
                 val snapshot = readSnapshot(ctrl)
                 emitIfChanged(snapshot)
@@ -167,7 +162,7 @@ class BackgroundAudioPlugin : Plugin() {
     @PluginMethod
     fun resume(call: PluginCall) {
         scope.launch {
-            withController(call) { ctrl ->
+            withActiveServiceController(call) { ctrl ->
                 if (ctrl.playbackState == Player.STATE_ENDED) {
                     ctrl.seekTo(0L)
                 }
@@ -187,7 +182,7 @@ class BackgroundAudioPlugin : Plugin() {
             return
         }
         scope.launch {
-            withController(call) { ctrl ->
+            withActiveServiceController(call) { ctrl ->
                 val targetMs = clampSeekPositionMs(positionSeconds, ctrl.duration)
                 ctrl.seekTo(targetMs)
                 val snapshot = readSnapshot(ctrl)
@@ -205,7 +200,7 @@ class BackgroundAudioPlugin : Plugin() {
             return
         }
         scope.launch {
-            withController(call) { ctrl ->
+            withActiveServiceController(call) { ctrl ->
                 val targetMs = computeSkippedPositionMs(ctrl.currentPosition, deltaSeconds, ctrl.duration)
                 ctrl.seekTo(targetMs)
                 val snapshot = readSnapshot(ctrl)
@@ -218,28 +213,29 @@ class BackgroundAudioPlugin : Plugin() {
     @PluginMethod
     fun stop(call: PluginCall) {
         scope.launch {
-            when (connection) {
+            when (val current = connection) {
                 ControllerConnection.Destroyed -> {
                     call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
                 }
-                ControllerConnection.Disconnected -> {
-                    // Stop any surviving in-process playback service (for example after
-                    // Activity/WebView recreation) without spinning up a new service
-                    // when playback is already inactive.
+                ControllerConnection.Disconnected, is ControllerConnection.Connecting -> {
+                    // Cancel any in-flight connect (preventing earlier queued loads
+                    // from starting after stop) and stop any surviving in-process
+                    // service without spawning one when playback is inactive.
+                    transitionConnection(ControllerConnection.Disconnected)
                     BackgroundAudioService.stopPlaybackIfRunning()
                     emitIfChanged(BackgroundAudioSnapshot.IDLE)
                     call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
                 }
-                is ControllerConnection.Connecting, is ControllerConnection.Connected -> {
-                    withController(call) { ctrl ->
-                        updateProgressTicker(false)
-                        ctrl.stop()
-                        ctrl.clearMediaItems()
-                        transitionConnection(ControllerConnection.Disconnected)
-                        BackgroundAudioService.stopPlaybackIfRunning()
-                        emitIfChanged(BackgroundAudioSnapshot.IDLE)
-                        call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
+                is ControllerConnection.Connected -> {
+                    updateProgressTicker(false)
+                    if (current.controller.isConnected) {
+                        current.controller.stop()
+                        current.controller.clearMediaItems()
                     }
+                    transitionConnection(ControllerConnection.Disconnected)
+                    BackgroundAudioService.stopPlaybackIfRunning()
+                    emitIfChanged(BackgroundAudioSnapshot.IDLE)
+                    call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
                 }
             }
         }
@@ -272,6 +268,15 @@ class BackgroundAudioPlugin : Plugin() {
         } else if (next is ControllerConnection.Destroyed) {
             updateProgressTicker(false)
         }
+    }
+
+    private fun withActiveServiceController(call: PluginCall, action: (MediaController) -> Unit) {
+        if (connection is ControllerConnection.Disconnected && !BackgroundAudioService.isRunning) {
+            emitIfChanged(BackgroundAudioSnapshot.IDLE)
+            call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
+            return
+        }
+        withController(call, action)
     }
 
     private fun withController(call: PluginCall, action: (MediaController) -> Unit) {
@@ -343,10 +348,20 @@ class BackgroundAudioPlugin : Plugin() {
     ): (Result<MediaController>) -> Unit = { result ->
         result.fold(
             onSuccess = { ctrl ->
-                if (connection is ControllerConnection.Destroyed) {
-                    call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
-                } else {
-                    action(ctrl)
+                val active = connection as? ControllerConnection.Connected
+                when {
+                    connection is ControllerConnection.Destroyed -> {
+                        call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
+                    }
+                    active != null && active.controller === ctrl && ctrl.isConnected -> {
+                        action(ctrl)
+                    }
+                    else -> {
+                        call.reject(
+                            "Background audio controller disconnected before command executed.",
+                            "AUDIO_SERVICE_UNAVAILABLE",
+                        )
+                    }
                 }
             },
             onFailure = { error ->

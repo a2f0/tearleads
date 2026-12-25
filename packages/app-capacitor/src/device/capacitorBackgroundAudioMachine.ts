@@ -14,8 +14,13 @@ export type CapacitorBackgroundAudioLifecycle =
   | { readonly kind: "loading-local"; readonly requestId: number }
   | { readonly kind: "stopping"; readonly requestId: number };
 
+export type CapacitorBackgroundAudioCacheOwnership =
+  | { readonly kind: "none" }
+  | { readonly kind: "owned"; readonly path: string }
+  | { readonly kind: "unowned" };
+
 export interface CapacitorBackgroundAudioState {
-  readonly activeCachePath: string | null;
+  readonly cacheOwnership: CapacitorBackgroundAudioCacheOwnership;
   readonly lifecycle: CapacitorBackgroundAudioLifecycle;
   readonly requestId: number;
   readonly snapshot: BackgroundAudioSnapshot;
@@ -23,13 +28,18 @@ export interface CapacitorBackgroundAudioState {
 
 export const INITIAL_CAPACITOR_BACKGROUND_AUDIO_STATE: CapacitorBackgroundAudioState =
   {
-    activeCachePath: null,
+    cacheOwnership: { kind: "none" },
     lifecycle: { kind: "ready" },
     requestId: 0,
     snapshot: { status: "idle" },
   };
 
 export type CapacitorBackgroundAudioEvent =
+  | {
+      readonly adoptSnapshot: boolean;
+      readonly snapshot: BackgroundAudioSnapshot;
+      readonly type: "startup-adopted";
+    }
   | {
       readonly requestId: number;
       readonly title: string;
@@ -47,7 +57,6 @@ export type CapacitorBackgroundAudioEvent =
       readonly type: "handoff-succeeded";
     }
   | {
-      readonly hasUnownedNative?: boolean | undefined;
       readonly message: string;
       readonly requestId: number;
       readonly stagedPath: string | null;
@@ -65,6 +74,9 @@ export type CapacitorBackgroundAudioEvent =
   | {
       readonly requestId: number;
       readonly type: "stop-settled";
+    }
+  | {
+      readonly type: "unowned-swept";
     };
 
 export interface CapacitorBackgroundAudioTransition {
@@ -170,8 +182,15 @@ export function parseNativeBackgroundAudioSnapshot(
   }
 }
 
-function activeCachePaths(state: CapacitorBackgroundAudioState): string[] {
-  return state.activeCachePath ? [state.activeCachePath] : [];
+function ownedCachePath(state: CapacitorBackgroundAudioState): string | null {
+  return state.cacheOwnership.kind === "owned"
+    ? state.cacheOwnership.path
+    : null;
+}
+
+function ownedCachePaths(state: CapacitorBackgroundAudioState): string[] {
+  const path = ownedCachePath(state);
+  return path ? [path] : [];
 }
 
 function uniquePaths(paths: ReadonlyArray<string | null>): string[] {
@@ -184,6 +203,28 @@ function uniquePaths(paths: ReadonlyArray<string | null>): string[] {
     }
   }
   return result;
+}
+
+function handleStartupAdopted(
+  state: CapacitorBackgroundAudioState,
+  event: Extract<CapacitorBackgroundAudioEvent, { type: "startup-adopted" }>,
+): CapacitorBackgroundAudioTransition {
+  const cacheOwnership: CapacitorBackgroundAudioCacheOwnership =
+    state.cacheOwnership.kind === "none"
+      ? { kind: "unowned" }
+      : state.cacheOwnership;
+  const canAdoptSnapshot =
+    event.adoptSnapshot &&
+    state.requestId === 0 &&
+    state.lifecycle.kind === "ready";
+  return {
+    pathsToDelete: [],
+    state: {
+      ...state,
+      cacheOwnership,
+      snapshot: canAdoptSnapshot ? event.snapshot : state.snapshot,
+    },
+  };
 }
 
 function handleHandoffStarted(
@@ -216,13 +257,17 @@ function handleHandoffSucceeded(
     state.snapshot.trackId === event.snapshot.trackId
       ? state.snapshot
       : event.snapshot;
+  const activePath = ownedCachePath(state);
   const terminal =
     effectiveSnapshot.status === "idle" || effectiveSnapshot.status === "error";
   if (terminal) {
     return {
-      pathsToDelete: uniquePaths([state.activeCachePath, event.cachePath]),
+      pathsToDelete: uniquePaths([activePath, event.cachePath]),
       state: {
-        activeCachePath: null,
+        cacheOwnership:
+          state.cacheOwnership.kind === "unowned"
+            ? { kind: "unowned" }
+            : { kind: "none" },
         lifecycle: { kind: "ready" },
         requestId: state.requestId,
         snapshot: effectiveSnapshot,
@@ -230,13 +275,11 @@ function handleHandoffSucceeded(
     };
   }
   const previous =
-    state.activeCachePath && state.activeCachePath !== event.cachePath
-      ? [state.activeCachePath]
-      : [];
+    activePath && activePath !== event.cachePath ? [activePath] : [];
   return {
     pathsToDelete: previous,
     state: {
-      activeCachePath: event.cachePath,
+      cacheOwnership: { kind: "owned", path: event.cachePath },
       lifecycle: { kind: "ready" },
       requestId: state.requestId,
       snapshot: effectiveSnapshot,
@@ -251,14 +294,17 @@ function handleLoadFailed(
   if (event.requestId !== state.requestId) {
     return { pathsToDelete: uniquePaths([event.stagedPath]), state };
   }
-  const lifecycle: CapacitorBackgroundAudioLifecycle =
-    state.activeCachePath !== null || event.hasUnownedNative
-      ? { kind: "stopping", requestId: state.requestId }
-      : { kind: "ready" };
+  const hadActiveCache = state.cacheOwnership.kind !== "none";
+  const lifecycle: CapacitorBackgroundAudioLifecycle = hadActiveCache
+    ? { kind: "stopping", requestId: state.requestId }
+    : { kind: "ready" };
   return {
-    pathsToDelete: uniquePaths([state.activeCachePath, event.stagedPath]),
+    pathsToDelete: uniquePaths([ownedCachePath(state), event.stagedPath]),
     state: {
-      activeCachePath: null,
+      cacheOwnership:
+        state.cacheOwnership.kind === "unowned"
+          ? { kind: "unowned" }
+          : { kind: "none" },
       lifecycle,
       requestId: state.requestId,
       snapshot: {
@@ -289,9 +335,14 @@ function handleNativeState(
   }
   if (snapshot.status === "idle" || snapshot.status === "error") {
     return {
-      pathsToDelete: activeCachePaths(state),
+      pathsToDelete: ownedCachePaths(state),
       state: {
-        activeCachePath: null,
+        // Keep `unowned` until the prefix sweep completes so no concurrent load
+        // can stage a new cache file underneath an in-flight prefix sweep.
+        cacheOwnership:
+          state.cacheOwnership.kind === "unowned"
+            ? { kind: "unowned" }
+            : { kind: "none" },
         lifecycle: { kind: "ready" },
         requestId: state.requestId,
         snapshot,
@@ -322,21 +373,23 @@ function handleStopSettled(
 
 /**
  * Pure transition for the Capacitor background audio host adapter.
- * Async load and stop operations carry a monotonic `requestId` and an explicit
- * lifecycle barrier so superseded loads and in-flight native progress ticks
- * cannot resurrect stale playback state, and staged decrypted cache files are
- * always scheduled for deletion.
+ * Async load and stop operations carry a monotonic `requestId`, an explicit
+ * lifecycle barrier, and closed cache ownership (`none | owned | unowned`) so
+ * superseded loads and in-flight native ticks cannot resurrect stale playback
+ * state and prefix sweeps never race with newly staged files.
  */
 export function transitionCapacitorBackgroundAudio(
   state: CapacitorBackgroundAudioState,
   event: CapacitorBackgroundAudioEvent,
 ): CapacitorBackgroundAudioTransition {
   switch (event.type) {
+    case "startup-adopted":
+      return handleStartupAdopted(state, event);
     case "load-started":
       return {
         pathsToDelete: [],
         state: {
-          activeCachePath: state.activeCachePath,
+          cacheOwnership: state.cacheOwnership,
           lifecycle: { kind: "loading-local", requestId: event.requestId },
           requestId: event.requestId,
           snapshot: {
@@ -357,9 +410,12 @@ export function transitionCapacitorBackgroundAudio(
     case "stop-requested": {
       const nextRequestId = state.requestId + 1;
       return {
-        pathsToDelete: activeCachePaths(state),
+        pathsToDelete: ownedCachePaths(state),
         state: {
-          activeCachePath: null,
+          cacheOwnership:
+            state.cacheOwnership.kind === "unowned"
+              ? { kind: "unowned" }
+              : { kind: "none" },
           lifecycle: { kind: "stopping", requestId: nextRequestId },
           requestId: nextRequestId,
           snapshot: { status: "idle" },
@@ -368,5 +424,12 @@ export function transitionCapacitorBackgroundAudio(
     }
     case "stop-settled":
       return handleStopSettled(state, event);
+    case "unowned-swept":
+      return state.cacheOwnership.kind === "unowned"
+        ? {
+            pathsToDelete: [],
+            state: { ...state, cacheOwnership: { kind: "none" } },
+          }
+        : { pathsToDelete: [], state };
   }
 }

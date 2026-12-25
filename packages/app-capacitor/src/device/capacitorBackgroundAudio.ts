@@ -69,7 +69,6 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
   private state: CapacitorBackgroundAudioState =
     INITIAL_CAPACITOR_BACKGROUND_AUDIO_STATE;
   private cacheSequence = 0;
-  private hasUnownedNativeCache = false;
   private listenerInitialized = false;
   private receivedNativeEvent = false;
   private nativeCommandQueue: Promise<void> = Promise.resolve();
@@ -110,7 +109,7 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       if (!bytes) {
         return;
       }
-      if (this.hasUnownedNativeCache) {
+      if (this.state.cacheOwnership.kind === "unowned") {
         await this.stopAndSweepUnownedNativeCache();
         if (this.state.requestId !== requestId) {
           return;
@@ -173,8 +172,8 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       try {
         await this.deps.plugin().stop();
       } finally {
+        await this.sweepUnownedPrefixIfOwned();
         this.dispatch({ requestId: stopRequestId, type: "stop-settled" });
-        await this.sweepUnownedPrefixIfFlagged();
         await this.cleanupPaths(toDelete);
       }
     });
@@ -192,46 +191,50 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
         .catch(() => undefined);
       return;
     }
-    this.hasUnownedNativeCache = true;
-    if (this.state.requestId === 0 && !this.receivedNativeEvent) {
-      this.applyNativePayload(payload);
-    }
+    this.ensureNativeListener();
+    this.dispatch({
+      adoptSnapshot: !this.receivedNativeEvent,
+      snapshot: parsed,
+      type: "startup-adopted",
+    });
   }
 
   private stopAndSweepUnownedNativeCache(): Promise<void> {
     return this.enqueueNative(async () => {
-      if (!this.hasUnownedNativeCache) {
+      if (this.state.cacheOwnership.kind !== "unowned") {
         return;
       }
       await this.deps
         .plugin()
         .stop()
         .catch(() => undefined);
-      await this.sweepUnownedPrefixIfFlagged();
+      await this.sweepUnownedPrefixIfOwned();
     });
   }
 
   private sweepUnownedNativeCacheIfIdle(): Promise<void> {
     return this.enqueueNative(async () => {
       if (
-        !this.hasUnownedNativeCache ||
-        this.state.lifecycle.kind !== "ready" ||
-        this.state.activeCachePath !== null
+        this.state.cacheOwnership.kind !== "unowned" ||
+        this.state.lifecycle.kind !== "ready"
       ) {
         return;
       }
-      await this.sweepUnownedPrefixIfFlagged();
+      await this.sweepUnownedPrefixIfOwned();
     });
   }
 
-  private async sweepUnownedPrefixIfFlagged(): Promise<void> {
-    if (!this.hasUnownedNativeCache) {
+  private async sweepUnownedPrefixIfOwned(): Promise<void> {
+    if (this.state.cacheOwnership.kind !== "unowned") {
       return;
     }
-    this.hasUnownedNativeCache = false;
-    await this.deps
-      .deleteCacheFilesWithPrefix(AUDIO_CACHE_PREFIX)
-      .catch(() => undefined);
+    try {
+      await this.deps
+        .deleteCacheFilesWithPrefix(AUDIO_CACHE_PREFIX)
+        .catch(() => undefined);
+    } finally {
+      this.dispatch({ type: "unowned-swept" });
+    }
   }
 
   private runTrackedCommand(
@@ -327,11 +330,9 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     stagedPath: string | null,
   ): Promise<void> {
     const isCurrent = this.state.requestId === requestId;
-    const hadUnownedNative = isCurrent && this.hasUnownedNativeCache;
     const hadActiveNative =
-      isCurrent && (this.state.activeCachePath !== null || hadUnownedNative);
+      isCurrent && this.state.cacheOwnership.kind !== "none";
     const toDelete = this.dispatch({
-      hasUnownedNative: hadUnownedNative,
       message,
       requestId,
       stagedPath,
@@ -349,8 +350,8 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
             .stop()
             .catch(() => undefined);
         } finally {
+          await this.sweepUnownedPrefixIfOwned();
           this.dispatch({ requestId, type: "stop-settled" });
-          await this.sweepUnownedPrefixIfFlagged();
           await this.cleanupPaths(toDelete);
         }
       });
@@ -400,10 +401,9 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     });
     void this.cleanupPaths(pathsToDelete);
     if (
-      this.hasUnownedNativeCache &&
+      this.state.cacheOwnership.kind === "unowned" &&
       (parsed.status === "idle" || parsed.status === "error") &&
-      this.state.lifecycle.kind === "ready" &&
-      this.state.activeCachePath === null
+      this.state.lifecycle.kind === "ready"
     ) {
       void this.sweepUnownedNativeCacheIfIdle();
     }

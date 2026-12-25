@@ -106,14 +106,29 @@ public func clampAudioPosition(_ seconds: Double, durationSeconds: Double?) -> D
     return nonNegative
 }
 
+/// Strips optional MIME parameters (such as `; codecs=...`), returning `nil`
+/// when the base type is empty.
+public func normalizeAudioMimeType(_ raw: String?) -> String? {
+    guard let raw else {
+        return nil
+    }
+    let base = raw.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
+        .first
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    guard let base, !base.isEmpty else {
+        return nil
+    }
+    return base
+}
+
 /// Validates that a staged audio file URL resolves strictly inside the app's
 /// Caches directory and returns its canonical URL, or `nil` when rejected.
 public func resolveAllowedBackgroundAudioCacheURL(_ fileURL: URL, cachesDirectory: URL) -> URL? {
     guard fileURL.isFileURL else {
         return nil
     }
-    let resolvedCache = cachesDirectory.standardizedFileURL.resolvingSymlinksInPath().path
-    let resolvedURL = fileURL.standardizedFileURL.resolvingSymlinksInPath()
+    let resolvedCache = cachesDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+    let resolvedURL = fileURL.resolvingSymlinksInPath().standardizedFileURL
     let resolvedFile = resolvedURL.path
     let prefix = resolvedCache.hasSuffix("/") ? resolvedCache : resolvedCache + "/"
     guard resolvedFile.hasPrefix(prefix), resolvedFile.count > prefix.count else {

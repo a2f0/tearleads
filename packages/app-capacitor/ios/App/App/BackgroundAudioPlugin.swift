@@ -76,11 +76,7 @@ final class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let title = call.getString("title") ?? ""
-        let mimeType = call.getString("mimeType")?
-            .split(separator: ";")
-            .first
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .flatMap { $0.isEmpty ? nil : $0 }
+        let mimeType = normalizeAudioMimeType(call.getString("mimeType"))
         guard let fileURL = URL(string: fileUri),
               let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
               let canonicalURL = resolveAllowedBackgroundAudioCacheURL(fileURL, cachesDirectory: cachesDir) else {
