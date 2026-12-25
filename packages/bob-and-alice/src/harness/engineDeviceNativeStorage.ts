@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  type NativeEngineHost,
   type NativeSqliteDatabase,
   NativeSqliteError,
   openNativeMemoryDatabase,
@@ -83,8 +84,71 @@ function toRecords(rows: ReadonlyArray<unknown>): Record<string, unknown>[] {
  * engine registered: once the engine has closed, the attachment reads and
  * writes nothing.
  */
+const TEST_LANE_BACKOFF_METHOD = new TextEncoder().encode(
+  "tearleads.engine.v1.EngineTestControl/SetLaneBackoff",
+);
+const TEST_LANE_BACKOFF_BASE_MS = 100n;
+const TEST_LANE_BACKOFF_MAX_MS = 1_000n;
+
+function applyTestLaneBackoff(
+  host: NativeEngineHost,
+  baseMs: bigint,
+  maxMs: bigint,
+): void {
+  const payload = new Uint8Array(16);
+  const view = new DataView(payload.buffer);
+  view.setBigUint64(0, baseMs, true);
+  view.setBigUint64(8, maxMs, true);
+  // Encode tearleads.core.v1.RpcRequest { method = 1, payload = 2 }.
+  const req = new Uint8Array(
+    2 + TEST_LANE_BACKOFF_METHOD.byteLength + 2 + payload.byteLength,
+  );
+  let pos = 0;
+  req[pos++] = 0x0a;
+  req[pos++] = TEST_LANE_BACKOFF_METHOD.byteLength;
+  req.set(TEST_LANE_BACKOFF_METHOD, pos);
+  pos += TEST_LANE_BACKOFF_METHOD.byteLength;
+  req[pos++] = 0x12;
+  req[pos++] = payload.byteLength;
+  req.set(payload, pos);
+  const resp = host.callRawProto(req);
+  if (resp[0] !== 0x0a) {
+    throw new Error("EngineTestControl/SetLaneBackoff failed");
+  }
+}
+
+function openNativeVaultEngine(
+  databaseFile: string,
+  databaseKey: Uint8Array,
+  blobDirectory: string,
+  identity: DeviceStorageIdentity,
+  fastLaneBackoff: boolean,
+): NativeEngineHost {
+  const host = openNativePersistentEngine(
+    databaseFile,
+    databaseKey,
+    blobDirectory,
+    {
+      blobEncryption: {
+        key: identity.blobKey,
+        namespace: identity.databaseId,
+      },
+      runtimePeerSeed: identity.runtimePeerSeed,
+    },
+  );
+  if (fastLaneBackoff) {
+    applyTestLaneBackoff(
+      host,
+      TEST_LANE_BACKOFF_BASE_MS,
+      TEST_LANE_BACKOFF_MAX_MS,
+    );
+  }
+  return host;
+}
+
 export function createNativeDeviceBacking(
   identity: DeviceStorageIdentity,
+  options?: { readonly fastLaneBackoff?: boolean | undefined },
 ): DeviceBacking & { readonly directory: string } {
   const root = realpathSync(tmpdir());
   sweepStaleVaults(root);
@@ -177,17 +241,12 @@ export function createNativeDeviceBacking(
     engineHost: "native",
     async openEngineHost() {
       assertOpen();
-      return openNativePersistentEngine(
+      return openNativeVaultEngine(
         databaseFile,
         databaseKey,
         blobDirectory,
-        {
-          blobEncryption: {
-            key: identity.blobKey,
-            namespace: identity.databaseId,
-          },
-          runtimePeerSeed: identity.runtimePeerSeed,
-        },
+        identity,
+        options?.fastLaneBackoff === true,
       );
     },
     sql,

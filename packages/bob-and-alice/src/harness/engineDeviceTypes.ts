@@ -5,6 +5,14 @@ import type {
 } from "@tearleads/client-sdk";
 import type { DeviceTransport } from "./transport";
 
+/** Optional test timing overrides shared by `World` and `Device`. */
+export interface WorldOptions {
+  /** Shorten background key-rotation waits in scenarios that test key looks. */
+  readonly fastKeyRotation?: boolean | undefined;
+  /** Shorten native sync lane and refused-move retry backoff (`100..1000 ms`). */
+  readonly fastLaneBackoff?: boolean | undefined;
+}
+
 /** One `logError` report from the SDK or Rust engine. */
 export interface LoggedError {
   readonly message: string | Error;

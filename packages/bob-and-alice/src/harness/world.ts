@@ -60,18 +60,18 @@ export class World {
 
   private constructor(
     private readonly origin: string,
-    private readonly fastKeyRotation: boolean,
+    private readonly options: WorldOptions,
   ) {}
 
-  static async create(options?: WorldOptions): Promise<World> {
-    return new World(await startApiServer(), options?.fastKeyRotation === true);
+  static async create(options: WorldOptions = {}): Promise<World> {
+    return new World(await startApiServer(), options);
   }
 
   async register(name: string): Promise<User> {
     const { device, keys } = await Device.register(
       this.origin,
       name,
-      this.fastKeyRotation,
+      this.options,
     );
     const user: User = { name, userId: device.userId, keys, devices: [device] };
     this.users.push(user);
@@ -91,7 +91,7 @@ export class World {
       this.origin,
       label,
       user.keys,
-      this.fastKeyRotation,
+      this.options,
     );
     const organizationId = this.workingOrganizations.get(user.userId);
     if (organizationId) device.enterOrganization(organizationId);
@@ -101,12 +101,7 @@ export class World {
 
   /** An install that has not signed in, with an empty database and no key but `user`'s. */
   openBlankDevice(label: string, user?: User): Promise<Device> {
-    return Device.openBlank(
-      this.origin,
-      label,
-      user?.keys,
-      this.fastKeyRotation,
-    );
+    return Device.openBlank(this.origin, label, user?.keys, this.options);
   }
 
   /** Registers a newly paired or recovered device under `user`. */

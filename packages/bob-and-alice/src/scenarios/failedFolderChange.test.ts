@@ -11,6 +11,7 @@ import { until } from "../harness/until";
 import {
   type Folder,
   heldSummary,
+  primary,
   type SharedDocument,
   type User,
   World,
@@ -31,16 +32,10 @@ afterEach(() => {
 const isFolderCreation = ({ method, path }: ObservedRequest) =>
   method === "POST" && path === "/containers/with-metadata-document";
 
-function firstDevice(user: User): Device {
-  const [device] = user.devices;
-  if (!device) throw new Error("expected a registered device");
-  return device;
-}
-
 test(
   "edits pass a folder that the server keeps refusing to create",
   async () => {
-    const scene = await sharedNote();
+    const scene = await sharedNote(false);
     const { alice, bob, laptop, note: document, store, world } = scene;
     const root = world.root(alice);
     const reference = world.documentRef(document);
@@ -59,8 +54,7 @@ test(
     await store.setText("v2 by Alice");
     world.model.edit(document.documentId, alice.userId, "v2 by Alice");
     await until(
-      async () =>
-        (await readText(firstDevice(bob), reference)) === "v2 by Alice",
+      async () => (await readText(primary(bob), reference)) === "v2 by Alice",
       "Alice's edit to reach Bob",
       10_000,
     );
@@ -170,7 +164,7 @@ for (const [moved, refusal] of [
         (exchange.method === "POST" && exchange.path.startsWith("/blobs"));
       expect(history.slice(before).filter(sent)).toEqual([]);
       const bobsNote = scene.world.documentRef(note);
-      expect(await readText(firstDevice(bob), bobsNote)).toBe("before");
+      expect(await readText(primary(bob), bobsNote)).toBe("before");
 
       move.active = false;
       await until(() => history.slice(before).some(sent), "the edit", 90_000);
@@ -252,7 +246,7 @@ for (const end of ["cancels the move", "moves it elsewhere"] as const) {
           );
       expect(sent()).toEqual([]);
       const bobsNote = world.documentRef(note);
-      expect(await readText(firstDevice(bob), bobsNote)).toBe("before");
+      expect(await readText(primary(bob), bobsNote)).toBe("before");
       const { id: localId } = await heldSummary(laptop, note);
       const contents = laptop.sdk.containerContents;
       expect(
@@ -310,10 +304,10 @@ for (const end of ["cancelled", "accepted"] as const) {
   test(
     `what is put into a folder waits until the folder's move is ${end}`,
     async () => {
-      const scene = await sharedNote();
+      const scene = await sharedNote(false);
       const { alice, archive, bob, child, laptop, world } = scene;
       const { history } = laptop.transport;
-      const bobsDevice = firstDevice(bob);
+      const bobsDevice = primary(bob);
       const drafts = await world.createFolder(
         alice,
         world.root(alice),
@@ -403,9 +397,9 @@ interface Scene {
   readonly oldKey: readonly string[];
 }
 
-/** Alice's note "before" in Shared / Child, which Bob reads, and her Archive. */
-async function sharedNote(): Promise<Scene> {
-  world = await World.create();
+/** Alice's note in Shared / Child, which Bob reads, and her Archive. */
+async function sharedNote(needBeforeEdit = true): Promise<Scene> {
+  world = await World.create({ fastLaneBackoff: true });
   const alice = await world.register("alice");
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
@@ -415,16 +409,20 @@ async function sharedNote(): Promise<Scene> {
   const child = await world.createFolder(alice, shared, "Child");
   const note = await world.createDocument(alice, child, "first");
   await world.shareWithUser(alice, shared, bob);
-  await expectAccess(world, note);
-  const laptop = firstDevice(alice);
+  const laptop = primary(alice);
   const store = await readDocument(laptop, world.documentRef(note));
   if (!store) throw new Error("expected Alice's note");
-  await store.setText("before");
-  world.model.edit(note.documentId, alice.userId, "before");
-  await laptop.idle();
+  let oldKey: readonly string[] = [];
+  if (needBeforeEdit) {
+    await store.setText("before");
+    world.model.edit(note.documentId, alice.userId, "before");
+    await laptop.idle();
+    const last = laptop.transport.history.findLast(
+      documentWrite(note.documentId),
+    );
+    oldKey = keyOfWrite(last?.body);
+  }
   await expectAccess(world, note);
-  const isWrite = documentWrite(note.documentId);
-  const oldKey = keyOfWrite(laptop.transport.history.findLast(isWrite)?.body);
   const folders = { archive, child, shared };
   return { alice, bob, laptop, note, oldKey, store, world, ...folders };
 }
@@ -440,7 +438,7 @@ async function noteInShared({ alice, bob, laptop, shared, world }: Scene) {
     await store.setText("v2");
     world.model.edit(note.documentId, alice.userId, "v2");
     await until(
-      async () => (await readText(firstDevice(bob), reference)) === "v2",
+      async () => (await readText(primary(bob), reference)) === "v2",
       "Alice's other edit to reach Bob",
       10_000,
     );

@@ -37,6 +37,7 @@ export function createDeviceStorage(
   label: string,
   createTransport: (upstream: string) => DeviceTransport,
   runtimePeerSeed: string = crypto.randomUUID(),
+  fastLaneBackoff = false,
 ): EngineDeviceStorage {
   const identity = {
     blobKey: crypto.getRandomValues(new Uint8Array(32)),
@@ -45,7 +46,7 @@ export function createDeviceStorage(
   };
   const backing =
     engineHostForNewDevices() === "native"
-      ? createNativeDeviceBacking(identity)
+      ? createNativeDeviceBacking(identity, { fastLaneBackoff })
       : createWasmDeviceBacking(identity);
   try {
     return {

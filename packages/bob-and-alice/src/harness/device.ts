@@ -26,7 +26,7 @@ import {
   waitForEngineIdle,
 } from "./engineDeviceHost";
 import { openDeviceRuntime } from "./engineDeviceSdk";
-import type { LoggedError } from "./engineDeviceTypes";
+import type { LoggedError, WorldOptions } from "./engineDeviceTypes";
 import { registerHeldIdentity } from "./registration";
 import {
   type QueuedDocumentUpdate,
@@ -60,7 +60,7 @@ export class Device {
     readonly storage: EngineDeviceStorage,
     private readonly origin: string,
     private readonly keys: DeviceKeys | null,
-    private readonly fastKeyRotation: boolean,
+    private readonly options: WorldOptions,
   ) {
     this.unsubscribeRuntime = sdk.runtime.subscribe(() => {
       if (this.retired) return;
@@ -81,13 +81,13 @@ export class Device {
   static async register(
     origin: string,
     label: string,
-    fastKeyRotation = false,
+    options: WorldOptions = {},
   ) {
     const keys: DeviceKeys = {
       encapsulationKeyPair: generateKemSeedAndKeyPair(),
       signingKeyPair: generateSigningSeedAndKeyPair(),
     };
-    const device = await Device.open(origin, label, keys, { fastKeyRotation });
+    const device = await Device.open(origin, label, keys, options);
     if (!(await registerHeldIdentity(device.sdk))) {
       throw device.failure("could not register");
     }
@@ -99,9 +99,9 @@ export class Device {
     origin: string,
     label: string,
     keys: DeviceKeys,
-    fastKeyRotation = false,
+    options: WorldOptions = {},
   ) {
-    const device = await Device.open(origin, label, keys, { fastKeyRotation });
+    const device = await Device.open(origin, label, keys, options);
     if (!(await device.sdk.session.login())) {
       throw new Error(`${label} could not log in`);
     }
@@ -113,38 +113,32 @@ export class Device {
     origin: string,
     label: string,
     keys?: DeviceKeys,
-    fastKeyRotation = false,
+    options: WorldOptions = {},
   ) {
-    return Device.open(origin, label, keys ?? null, { fastKeyRotation });
+    return Device.open(origin, label, keys ?? null, options);
   }
 
   private static async open(
     origin: string,
     label: string,
     keys: DeviceKeys | null,
-    opts?: {
+    opts?: WorldOptions & {
       existing?: EngineDeviceStorage;
-      fastKeyRotation?: boolean;
       online?: boolean;
     },
   ) {
-    const fastKeyRotation = opts?.fastKeyRotation === true;
+    const options: WorldOptions = {
+      fastKeyRotation: opts?.fastKeyRotation === true,
+      fastLaneBackoff: opts?.fastLaneBackoff === true,
+    };
     const { engine, sdk, storage } = await openDeviceRuntime({
       ...opts,
-      fastKeyRotation,
+      ...options,
       keys,
       label,
       origin,
     });
-    return new Device(
-      label,
-      sdk,
-      engine,
-      storage,
-      origin,
-      keys,
-      fastKeyRotation,
-    );
+    return new Device(label, sdk, engine, storage, origin, keys, options);
   }
 
   get apiOrigin(): string {
@@ -229,8 +223,8 @@ export class Device {
     let next: Device | undefined;
     try {
       next = await Device.open(this.origin, this.label, this.keys, {
+        ...this.options,
         existing: storage,
-        fastKeyRotation: this.fastKeyRotation,
         online,
       });
       if (savedKeyPackage) {
@@ -263,7 +257,13 @@ export class Device {
   reset(): Promise<Device> {
     const { runtimePeerSeed: seed, transport } = this.storage;
     return this.restart(true, () =>
-      createDeviceStorage(this.origin, this.label, () => transport, seed),
+      createDeviceStorage(
+        this.origin,
+        this.label,
+        () => transport,
+        seed,
+        this.options.fastLaneBackoff === true,
+      ),
     );
   }
 
@@ -298,8 +298,8 @@ export class Device {
     let next: Device | undefined;
     try {
       next = await Device.open(this.origin, this.label, this.keys, {
+        ...this.options,
         existing: this.storage,
-        fastKeyRotation: this.fastKeyRotation,
         online,
       });
       if (savedKeyPackage) {

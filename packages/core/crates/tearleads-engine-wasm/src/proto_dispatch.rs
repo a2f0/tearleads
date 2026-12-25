@@ -26,6 +26,10 @@ use crate::session_state::WasmEngineState;
 /// Package prefix owned by stateful `tearleads-engine-wasm` Protobuf services.
 pub const ENGINE_METHOD_PREFIX: &str = "tearleads.engine.";
 
+/// Native-only test control RPC adjusting sync lane and refused-move backoff.
+#[cfg(not(target_arch = "wasm32"))]
+const TEST_SET_LANE_BACKOFF_METHOD: &str = "tearleads.engine.v1.EngineTestControl/SetLaneBackoff";
+
 /// Structured error converted into `tearleads.core.v1.ErrorResponse`.
 #[derive(Debug)]
 pub(crate) struct EngineProtoError {
@@ -213,6 +217,10 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
     let method = request.method.as_str();
     let payload = request.payload.as_slice();
     state.begin_command();
+    #[cfg(not(target_arch = "wasm32"))]
+    if method == TEST_SET_LANE_BACKOFF_METHOD {
+        return handle_set_lane_backoff(state, payload);
+    }
     let mut ctx = EngineDispatchCtx { host, state };
     let dispatchers: &[EngineServiceDispatcher<'_, H>] = &[
         dispatch_engine_system_service,
@@ -255,5 +263,142 @@ fn error_response(code: ErrorCode, message: String) -> RpcResponse {
             code: code.into(),
             message,
         })),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_set_lane_backoff(state: &mut WasmEngineState, payload: &[u8]) -> RpcResponse {
+    let Some((base_slice, max_slice)) = payload.split_at_checked(8) else {
+        return error_response(
+            ErrorCode::InvalidArgument,
+            "SetLaneBackoff payload must be 16 little-endian bytes (base_ms, max_ms)".to_owned(),
+        );
+    };
+    let (Ok(base_bytes), Ok(max_bytes)) = (
+        <[u8; 8]>::try_from(base_slice),
+        <[u8; 8]>::try_from(max_slice),
+    ) else {
+        return error_response(
+            ErrorCode::InvalidArgument,
+            "SetLaneBackoff payload must be 16 little-endian bytes (base_ms, max_ms)".to_owned(),
+        );
+    };
+    let base_ms = u64::from_le_bytes(base_bytes);
+    let max_ms = u64::from_le_bytes(max_bytes);
+    if base_ms == 0 || max_ms < base_ms {
+        return error_response(
+            ErrorCode::InvalidArgument,
+            "SetLaneBackoff requires base_ms >= 1 and max_ms >= base_ms".to_owned(),
+        );
+    }
+    state.set_lane_backoff_ms(base_ms, max_ms);
+    RpcResponse {
+        result: Some(rpc_response::Result::Payload(Vec::new())),
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use tearleads_engine::sync::coordinator::SyncEngineConfig;
+    use tearleads_proto::engine::v1::SyncInitRequest;
+
+    struct DummyHost;
+
+    impl EngineHostCallbacks for DummyHost {
+        fn sql_exec(&self, _request: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn blob_op(&self, _request: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn now_ms(&self) -> u64 {
+            1_000
+        }
+        fn fill_random(&self, dst: &mut [u8]) -> Result<(), tearleads_client::ports::PortError> {
+            dst.fill(0);
+            Ok(())
+        }
+    }
+
+    fn call_set_backoff(
+        state: &mut WasmEngineState,
+        payload: Vec<u8>,
+    ) -> Result<RpcResponse, String> {
+        let req = RpcRequest {
+            method: TEST_SET_LANE_BACKOFF_METHOD.to_owned(),
+            payload,
+        };
+        let bytes = dispatch_engine_proto_with_state(&DummyHost, state, &req.encode_to_vec());
+        RpcResponse::decode(bytes.as_slice()).map_err(|err| err.to_string())
+    }
+
+    #[test]
+    fn set_lane_backoff_validates_and_applies_across_sync_init() -> Result<(), String> {
+        let mut state = WasmEngineState::new();
+        let bad_len = call_set_backoff(&mut state, vec![0; 8])?;
+        assert!(matches!(
+            bad_len.result,
+            Some(rpc_response::Result::Error(_))
+        ));
+        let bad_zero = call_set_backoff(
+            &mut state,
+            [0_u64.to_le_bytes(), 500_u64.to_le_bytes()].concat(),
+        )?;
+        assert!(matches!(
+            bad_zero.result,
+            Some(rpc_response::Result::Error(_))
+        ));
+        let bad_order = call_set_backoff(
+            &mut state,
+            [500_u64.to_le_bytes(), 100_u64.to_le_bytes()].concat(),
+        )?;
+        assert!(matches!(
+            bad_order.result,
+            Some(rpc_response::Result::Error(_))
+        ));
+
+        let ok = call_set_backoff(
+            &mut state,
+            [100_u64.to_le_bytes(), 1_000_u64.to_le_bytes()].concat(),
+        )?;
+        assert!(matches!(ok.result, Some(rpc_response::Result::Payload(_))));
+
+        let init_req = RpcRequest {
+            method: "tearleads.engine.v1.EngineSyncService/SyncInit".to_owned(),
+            payload: SyncInitRequest {
+                api_origin: "https://api.tearleads.test".to_owned(),
+                app_kind: Some("documents".to_owned()),
+                user_id: "u1".to_owned(),
+                device_id: "d1".to_owned(),
+            }
+            .encode_to_vec(),
+        };
+        let _ = dispatch_engine_proto_with_state(&DummyHost, &mut state, &init_req.encode_to_vec());
+        let rt = state.sync.as_mut().ok_or("sync initialized")?;
+        assert_eq!(rt.engine.scheduler().backoff_bounds(), (100, 1_000));
+        assert_eq!(rt.record_adoption_retry_backoff("ctr-1", 10_000), 10_100);
+        assert_eq!(rt.record_adoption_retry_backoff("ctr-1", 10_100), 10_300);
+
+        // Updating after SyncInit updates the live scheduler too.
+        let ok2 = call_set_backoff(
+            &mut state,
+            [50_u64.to_le_bytes(), 250_u64.to_le_bytes()].concat(),
+        )?;
+        assert!(matches!(ok2.result, Some(rpc_response::Result::Payload(_))));
+        let rt_after = state.sync.as_ref().ok_or("sync present")?;
+        assert_eq!(rt_after.engine.scheduler().backoff_bounds(), (50, 250));
+        // Default state without SetLaneBackoff stays at (2_000, 60_000).
+        let default_rt = crate::sync_runtime::WasmSyncRuntime::new(SyncEngineConfig {
+            api_origin: "https://api.tearleads.test".to_owned(),
+            app_kind: "documents".to_owned(),
+            user_id: "u1".to_owned(),
+            device_id: "d1".to_owned(),
+        });
+        assert_eq!(
+            default_rt.engine.scheduler().backoff_bounds(),
+            (2_000, 60_000)
+        );
+        Ok(())
     }
 }

@@ -25,7 +25,7 @@ const isShare = ({ method, path }: ObservedRequest) =>
 
 /** Alice's folder for a group with Bob, and a second device of hers. */
 async function start() {
-  world = await World.create();
+  world = await World.create({ fastLaneBackoff: true });
   const alice = await world.register("alice");
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
@@ -110,8 +110,12 @@ test("a new folder whose parent changes meanwhile is made in the changed parent"
 
 // The phone renames the folder while the laptop's share is on its way.
 test("a folder that is renamed while it is shared keeps the name and the share", async () => {
-  const { alice, laptop, phone, shelf } = await start();
-  if (!world) throw new Error("expected a world");
+  world = await World.create({ fastLaneBackoff: true });
+  const alice = await world.register("alice");
+  const shelf = await world.createFolder(alice, world.root(alice), "Shelf");
+  const [laptop] = alice.devices;
+  if (!laptop) throw new Error("expected Alice's first device");
+  const phone = await world.newDevice(alice);
   const carol = await world.register("carol");
   await world.addToOrganization(alice, carol);
   await phone.holdFolder(shelf.id);

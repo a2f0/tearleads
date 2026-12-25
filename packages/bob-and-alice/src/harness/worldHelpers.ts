@@ -1,10 +1,102 @@
+import type { AccessLevel, AccessModel } from "./accessModel";
 import type { Device } from "./device";
-import type { User } from "./worldTypes";
+import { setEngineSyncOnline } from "./engineDeviceSyncControl";
+import type { Folder, Group, SharedDocument, User } from "./worldTypes";
+
+interface ModelOwner {
+  readonly model: AccessModel;
+}
 
 export function primary(user: User): Device {
   const device = user.devices[0];
   if (!device) throw new Error(`${user.name} has no device`);
   return device;
+}
+
+/** Creates several sibling folders on `actor`'s device and settles once. */
+export async function createFoldersBatch(
+  world: ModelOwner,
+  actor: User,
+  parent: Folder,
+  names: readonly string[],
+): Promise<Folder[]> {
+  const device = primary(actor);
+  const tree = await device.tree();
+  const created: Folder[] = [];
+  for (const name of names) {
+    const folder = await tree.createChild(parent.id, name);
+    if (!folder) throw device.failure(`could not create ${name}`);
+    created.push({ id: folder.id, name });
+  }
+  await device.idle();
+  for (const folder of created) {
+    world.model.addContainer({ containerId: folder.id, parentId: parent.id });
+  }
+  return created;
+}
+
+/** Links `document` into every folder in `folders` and settles once. */
+export async function linkDocumentToFoldersBatch(
+  world: ModelOwner,
+  actor: User,
+  document: SharedDocument,
+  folders: readonly Folder[],
+  device: Device = primary(actor),
+): Promise<void> {
+  if (folders.length === 0) return;
+  const localId = await device.sdk.documents.findLocalIdByDocumentId(
+    document.documentId,
+  );
+  const note = (await device.sdk.documents.list())?.rows.find(
+    (row) => row.id === localId,
+  );
+  if (!note) throw new Error(`${device.label} does not hold the document`);
+  const links = device.sdk.containerContents.documentLinks();
+  // Hold the engine offline while queuing sibling links so an earlier link
+  // intent is not already in flight when the next target folder is added.
+  await device.idle();
+  await setEngineSyncOnline(device.engine, false);
+  try {
+    for (const folder of folders) {
+      const linked = await links.linkDocumentToContainer({
+        mergeDocumentSummary: () => undefined,
+        note,
+        setLinkedContainerIdsForDocument: () => undefined,
+        targetContainerId: folder.id,
+      });
+      if (!linked) throw device.failure(`could not link into ${folder.name}`);
+    }
+  } finally {
+    await setEngineSyncOnline(device.engine, true);
+  }
+  await device.idle();
+  for (const folder of folders) {
+    world.model.linkDocument(document.documentId, folder.id);
+  }
+}
+
+/** Shares every folder in `folders` with `group` and settles once. */
+export async function shareFoldersWithGroupBatch(
+  world: ModelOwner,
+  actor: User,
+  folders: readonly Folder[],
+  group: Group,
+  level: AccessLevel,
+  device: Device = primary(actor),
+): Promise<void> {
+  if (folders.length === 0) return;
+  const tree = await device.tree();
+  for (const folder of folders) {
+    await device.holdFolder(folder.id);
+    const shared = await tree.shareWithGroup(folder.id, group.id, level, {
+      expectedGroupName: group.name,
+    });
+    if (!shared) throw device.failure(`could not share with ${group.name}`);
+  }
+  await device.idle();
+  for (const folder of folders) {
+    world.model.grant(folder.id, { kind: "group", id: group.id }, level);
+  }
 }
 
 /** Org mutations refresh the verified directory, as the org manager does. */

@@ -13,8 +13,32 @@ use crate::blobs::BlobStorePort;
 use super::step_container_restore::{ContainerRestorationOutcome, RestorationResult};
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::coordinator::SyncEngine;
-use crate::sync::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS, SyncLaneKind};
+#[cfg(target_arch = "wasm32")]
+use crate::sync::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS};
+use crate::sync::coordinator_lanes::{SyncLaneKind, SyncLaneScheduler};
 use crate::sync::coordinator_types::SyncEngineDeps;
+
+impl SyncLaneScheduler {
+    /// `(base_ms, max_ms)` local backoff bounds (`(2_000, 60_000)` on `wasm32`).
+    #[must_use]
+    pub const fn backoff_bounds(&self) -> (u64, u64) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.backoff_bounds
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            (DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS)
+        }
+    }
+
+    /// Overrides `(base_ms, max_ms)` backoff bounds for native test harnesses.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_backoff_bounds(&mut self, base_ms: u64, max_ms: u64) {
+        let base = base_ms.max(1);
+        self.backoff_bounds = (base, max_ms.max(base));
+    }
+}
 
 /// When the next run may start.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -28,26 +52,22 @@ pub(in crate::sync) enum RestorationPace {
 
 impl RestorationPace {
     /// The pace after a run that ended at `now_ms`.
-    const fn after_run(self, result: RestorationResult, now_ms: u64) -> Self {
+    const fn after_run(self, result: RestorationResult, now_ms: u64, bounds: (u64, u64)) -> Self {
         match (result, self) {
             (RestorationResult::Shown, _) => Self::Free,
             // No answer about a folder starts no pause.
             (RestorationResult::Unanswered, _) => self,
-            (RestorationResult::TurnedDown, Self::Free) => Self::wait(1, now_ms),
+            (RestorationResult::TurnedDown, Self::Free) => Self::wait(1, now_ms, bounds),
             (RestorationResult::TurnedDown, Self::Waiting { runs, .. }) => {
-                Self::wait(runs.saturating_add(1), now_ms)
+                Self::wait(runs.saturating_add(1), now_ms, bounds)
             }
         }
     }
 
-    const fn wait(runs: u32, now_ms: u64) -> Self {
+    const fn wait(runs: u32, now_ms: u64, (base_ms, max_ms): (u64, u64)) -> Self {
         let doublings = if runs > 6 { 5 } else { runs - 1 };
-        let pause = DEFAULT_LANE_BACKOFF_MS << doublings;
-        let pause = if pause > MAX_LANE_BACKOFF_MS {
-            MAX_LANE_BACKOFF_MS
-        } else {
-            pause
-        };
+        let pause = base_ms.saturating_mul(1_u64 << doublings);
+        let pause = if pause > max_ms { max_ms } else { pause };
         Self::Waiting {
             runs,
             until_ms: now_ms.saturating_add(pause),
@@ -87,7 +107,10 @@ impl SyncEngine {
         outcome: &ContainerRestorationOutcome,
         now_ms: u64,
     ) {
-        self.restoration_pace = self.restoration_pace.after_run(outcome.result, now_ms);
+        let bounds = self.scheduler.backoff_bounds();
+        self.restoration_pace = self
+            .restoration_pace
+            .after_run(outcome.result, now_ms, bounds);
         if outcome.more_owed {
             self.request_container_restorations();
         }
@@ -217,13 +240,16 @@ mod tests {
     use crate::sync::SyncError;
     use crate::sync::coordinator::SyncEngineConfig;
 
+    use crate::sync::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS};
+
     #[test]
     fn runs_that_show_nothing_come_at_most_once_a_minute() {
+        let bounds = (DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS);
         let mut pace = RestorationPace::Free;
         let mut now_ms = 1_000;
         let mut pauses = Vec::new();
         for _ in 0..8 {
-            pace = pace.after_run(RestorationResult::TurnedDown, now_ms);
+            pace = pace.after_run(RestorationResult::TurnedDown, now_ms, bounds);
             pauses.push(pace.not_before_ms() - now_ms);
             now_ms = pace.not_before_ms();
         }
@@ -232,9 +258,32 @@ mod tests {
             [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]
         );
         // No answer is no reason to wait longer, and a folder shown ends the wait.
-        assert_eq!(pace.after_run(RestorationResult::Unanswered, now_ms), pace);
-        let after = pace.after_run(RestorationResult::Shown, now_ms);
+        assert_eq!(
+            pace.after_run(RestorationResult::Unanswered, now_ms, bounds),
+            pace
+        );
+        let after = pace.after_run(RestorationResult::Shown, now_ms, bounds);
         assert_eq!(after, RestorationPace::Free);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn custom_backoff_bounds_scale_lane_and_restoration_waits() {
+        let mut engine = engine();
+        engine.scheduler_mut().set_backoff_bounds(100, 500);
+        let refused = ContainerRestorationOutcome {
+            result: RestorationResult::TurnedDown,
+            ..ContainerRestorationOutcome::default()
+        };
+        let mut now_ms = 1_000;
+        let mut pauses = Vec::new();
+        for _ in 0..5 {
+            engine.record_container_restorations(&refused, now_ms);
+            let next_ms = engine.restoration_pace.not_before_ms();
+            pauses.push(next_ms - now_ms);
+            now_ms = next_ms;
+        }
+        assert_eq!(pauses, [100, 200, 400, 500, 500]);
     }
 
     fn engine() -> SyncEngine {

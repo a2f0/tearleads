@@ -203,6 +203,8 @@ pub struct WasmEngineState {
     pub(crate) slice_badge_counts: SliceBadgeCountCache,
     pub(crate) primary_doc_cache: ContainerPrimaryDocCache,
     local_seeding_policy: Option<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) lane_backoff_ms: Option<(u64, u64)>,
 }
 
 impl WasmEngineState {
@@ -245,6 +247,17 @@ impl WasmEngineState {
                 "cannot enable local seeding after engine initialization".to_owned(),
             )),
             Some(_) => Ok(()),
+        }
+    }
+
+    /// Overrides `(base_ms, max_ms)` sync lane backoff for native test harnesses.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_lane_backoff_ms(&mut self, base_ms: u64, max_ms: u64) {
+        self.lane_backoff_ms = Some((base_ms, max_ms));
+        if let Some(sync) = self.sync.as_mut() {
+            sync.engine
+                .scheduler_mut()
+                .set_backoff_bounds(base_ms, max_ms);
         }
     }
 
