@@ -69,6 +69,8 @@ function extractPayloadDirtyHints(
       return { confirmed: payload.result.confirmed };
     case "downloadHistoryCleared":
       return { cleared: payload.cleared };
+    case "blobThumbnailsCleared":
+      return { cleared: payload.clearedCount > 0 };
     case "documentCopied":
       return payload.result.saved;
     case "documentContentRestored":

@@ -156,6 +156,7 @@ fn blob_thumbnails_crud_and_needing_pagination() {
     );
     assert_eq!(need1["totalCount"], 2);
     assert_eq!(need1["candidates"][0]["storageKey"], "blob-img-a");
+    assert_eq!(need1["candidates"][0]["byteLength"], 512);
     let need2 = call_ok(
         &host,
         &mut state,
@@ -163,6 +164,7 @@ fn blob_thumbnails_crud_and_needing_pagination() {
         &json!({ "after": "blob-img-a", "limit": 5 }),
     );
     assert_eq!(need2["candidates"][0]["storageKey"], "blob-pdf-b");
+    assert_eq!(need2["candidates"][0]["byteLength"], 900);
 
     let rec = call_ok(
         &host,

@@ -6,6 +6,9 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections,
     upsert_attachment_blob_projection,
 };
+use tearleads_client::repos::blob_thumbnails::{
+    blob_thumbnail_storage_keys, delete_blob_thumbnail,
+};
 use tearleads_client::repos::documents::is_storage_key_referenced_by_any_attachment;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
@@ -40,7 +43,13 @@ where
 {
     match is_storage_key_referenced_by_any_attachment(storage, storage_key) {
         Ok(true) => GivenUpFile::Named,
-        Ok(false) if blob_store.delete_blob(storage_key).is_ok() => GivenUpFile::Deleted,
+        Ok(false) if blob_store.delete_blob(storage_key).is_ok() => {
+            for thumb_key in blob_thumbnail_storage_keys(storage_key) {
+                let _ = blob_store.delete_blob(&thumb_key);
+            }
+            let _ = delete_blob_thumbnail(storage, storage_key);
+            GivenUpFile::Deleted
+        }
         Ok(false) | Err(_) => GivenUpFile::Undecided,
     }
 }

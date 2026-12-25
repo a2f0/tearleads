@@ -23,6 +23,7 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "getBlobThumbnail",
   "recordBlobThumbnail",
   "deleteBlobThumbnail",
+  "clearBlobThumbnails",
   "listBlobsNeedingThumbnails",
   "listContactIdentityCandidates",
   "syncRequestDocumentSync",
@@ -89,7 +90,11 @@ function isOptStringList(
 }
 
 const VALID_PROVENANCE = new Set<string>(["observed", "link", "self"]);
-const VALID_THUMBNAIL_STATUS = new Set<string>(["ready", "unrenderable"]);
+const VALID_THUMBNAIL_STATUS = new Set<string>([
+  "ready",
+  "unrenderable",
+  "retryable",
+]);
 
 function isValidIdentityBindingInput(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
@@ -324,15 +329,19 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
         isNonEmptyString(prop(obj, "storageKey")) &&
         typeof status === "string" &&
         VALID_THUMBNAIL_STATUS.has(status) &&
-        validMime
+        validMime &&
+        isOptNonNegInt(prop(obj, "rendererVersion"))
       );
     },
   ],
   ["deleteBlobThumbnail", (obj) => isNonEmptyString(prop(obj, "storageKey"))],
+  ["clearBlobThumbnails", () => true],
   [
     "listBlobsNeedingThumbnails",
     (obj) =>
-      isOptNullableStr(prop(obj, "after")) && isOptPosInt(prop(obj, "limit")),
+      isOptNullableStr(prop(obj, "after")) &&
+      isOptPosInt(prop(obj, "limit")) &&
+      isOptNonNegInt(prop(obj, "rendererVersion")),
   ],
   [
     "listContactIdentityCandidates",

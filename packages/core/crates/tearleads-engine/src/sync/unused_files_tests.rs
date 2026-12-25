@@ -357,3 +357,62 @@ fn the_file_of_an_adopted_duplicate_goes() {
     assert!(is_gone.unwrap());
     assert_file_goes(&mut db, &mut blobs, "the user's own contact");
 }
+
+#[test]
+fn reclaiming_an_unnamed_file_also_removes_its_thumbnails_and_row() {
+    use tearleads_client::repos::blob_thumbnails::{
+        BlobThumbnailRecord, BlobThumbnailStatus, blob_thumbnail_storage_keys, get_blob_thumbnail,
+        record_blob_thumbnail,
+    };
+
+    let mut db = open_db();
+    let mut blobs = MemoryBlobStore::new();
+    let key = "blob-b1".to_owned();
+    let [small, large] = blob_thumbnail_storage_keys(&key);
+    blobs.write_blob(&key, FILE).unwrap();
+    blobs.write_blob(&small, b"small-thumb").unwrap();
+    blobs.write_blob(&large, b"large-thumb").unwrap();
+    record_blob_thumbnail(
+        &mut db,
+        &BlobThumbnailRecord {
+            storage_key: key.clone(),
+            status: BlobThumbnailStatus::Ready,
+            mime_type: Some("image/webp".to_owned()),
+            renderer_version: 1,
+            attempt_count: 0,
+            next_retry_at_ms: None,
+        },
+    )
+    .unwrap();
+
+    // Still referenced by another document: neither the file nor its thumbnails go.
+    seed_document_stub(&mut db, DOCUMENTS_APP_KIND, "loc-keep", "doc-keep");
+    upsert_attachment_blob_projection(
+        &mut db,
+        &AttachmentBlobProjectionRecord {
+            local_id: "loc-keep".to_owned(),
+            slot_id: "s1".to_owned(),
+            blob_id: Some("b1".to_owned()),
+            storage_key: key.clone(),
+            mime_type: Some("image/png".to_owned()),
+            byte_length: 4,
+            content_sha256: "aa".to_owned(),
+            updated_at: NOW.to_owned(),
+            detached_at: None,
+        },
+    )
+    .unwrap();
+    queue_orphan_blob_reclaims(&mut db, std::slice::from_ref(&key)).unwrap();
+    clean_up(&mut db, &mut blobs);
+    assert!(blobs.read_blob(&small).unwrap().is_some());
+    assert!(blobs.read_blob(&large).unwrap().is_some());
+    assert!(get_blob_thumbnail(&mut db, &key).unwrap().is_some());
+
+    // Once unreferenced, reclaiming the source deletes both thumbnail blobs and the row.
+    purge_local_document_rows(&mut db, "loc-keep").unwrap();
+    clean_up(&mut db, &mut blobs);
+    assert!(blobs.read_blob(&key).unwrap().is_none());
+    assert!(blobs.read_blob(&small).unwrap().is_none());
+    assert!(blobs.read_blob(&large).unwrap().is_none());
+    assert_eq!(get_blob_thumbnail(&mut db, &key).unwrap(), None);
+}

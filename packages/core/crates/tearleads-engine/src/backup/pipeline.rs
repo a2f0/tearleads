@@ -4,6 +4,9 @@
 
 use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, RngPort, SqlQuery, StoragePort};
+use tearleads_client::repos::blob_thumbnails::{
+    blob_thumbnail_storage_keys, list_blob_thumbnail_keys,
+};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_core::canonical::StringSet;
 
@@ -363,6 +366,7 @@ where
         return Err(err);
     }
 
+    let prior_thumbnail_keys = list_blob_thumbnail_keys(storage).unwrap_or_default();
     let reserved_keys: StringSet = tearleads_core::canonical::StringSet::from_iter(
         decoded.blobs.iter().map(|blob| blob.storage_key.clone()),
     );
@@ -413,6 +417,11 @@ where
     match restore_outcome {
         Ok(database) => {
             cleanup_staged_undo_blobs(blob_store, &undo);
+            for key in &prior_thumbnail_keys {
+                for thumb_key in blob_thumbnail_storage_keys(key) {
+                    let _ = blob_store.delete_blob(&thumb_key);
+                }
+            }
             Ok(RestoreLocalBackupResult {
                 manifest: decoded.manifest,
                 restored_blob_count: decoded.blobs.len(),

@@ -1,5 +1,5 @@
 //! SQL execution bodies for the canonical local SQLite schema migrations (v2
-//! through v29).
+//! through v30).
 //!
 //! Note: steps routed through `add_column_if_missing` and
 //! `drop_column_if_present` inspect `pragma_table_info` before issuing
@@ -12,6 +12,9 @@ use super::migrations::SchemaError;
 use super::migrations_registry::{
     add_column_if_missing, drop_column_if_present, exec_plain, has_table, table_columns,
 };
+use super::migrations_steps_late::{
+    step_26_add_search_type_text, step_30_add_blob_thumbnail_retry_budget,
+};
 
 const DIRECTORY_USERS_TABLE: &str = "organization_read_model_directory_users";
 
@@ -19,7 +22,7 @@ const CALENDAR_ITEMS_COLUMNS: &str = "local_id, item_key, category, title, all_d
     end_date, end_time, time_zone, location, notes, repeat, repeat_interval, \
     repeat_until, exdates, row_id";
 
-/// Runs one canonical migration step by version number (`2..=29`).
+/// Runs one canonical migration step by version number (`2..=30`).
 pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
     storage: &mut S,
     version: u32,
@@ -88,6 +91,7 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
         ),
         28 => add_column_if_missing(storage, "documents", "create_target_container_ids", "TEXT"),
         29 => add_column_if_missing(storage, DIRECTORY_USERS_TABLE, "user_key_epoch", "INTEGER"),
+        30 => step_30_add_blob_thumbnail_retry_budget(storage),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }
@@ -430,69 +434,4 @@ fn step_24_add_local_sync_notices<S: StoragePort + ?Sized>(
         storage,
         r#"CREATE INDEX IF NOT EXISTS "local_sync_notices_created_at_idx" ON "local_sync_notices" ("created_at")"#,
     )
-}
-
-const STEP_26_DOCUMENT_FTS_WORD_DDL: &str = r#"CREATE VIRTUAL TABLE IF NOT EXISTS "document_search_fts_word" USING fts5(
-  title,
-  structured_text,
-  attachment_text,
-  body_text,
-  type_text,
-  content='document_search_content',
-  content_rowid='search_rowid',
-  tokenize='unicode61 remove_diacritics 2'
-)"#;
-
-const STEP_26_CONTAINER_FTS_WORD_DDL: &str = r#"CREATE VIRTUAL TABLE IF NOT EXISTS "container_search_fts_word" USING fts5(
-  name,
-  type_text,
-  content='container_search_content',
-  content_rowid='search_rowid',
-  tokenize='unicode61 remove_diacritics 2'
-)"#;
-
-fn step_26_add_search_type_text<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<(), SchemaError> {
-    let had_doc_word_fts = has_table(storage, "document_search_fts_word")?;
-    let had_ctr_word_fts = has_table(storage, "container_search_fts_word")?;
-    exec_plain(
-        storage,
-        r#"DROP TABLE IF EXISTS "document_search_fts_word""#,
-    )?;
-    exec_plain(
-        storage,
-        r#"DROP TABLE IF EXISTS "container_search_fts_word""#,
-    )?;
-    if has_table(storage, "document_search_content")? {
-        add_column_if_missing(
-            storage,
-            "document_search_content",
-            "type_text",
-            "TEXT NOT NULL DEFAULT ''",
-        )?;
-        if had_doc_word_fts {
-            exec_plain(storage, STEP_26_DOCUMENT_FTS_WORD_DDL)?;
-            exec_plain(
-                storage,
-                r#"INSERT INTO "document_search_fts_word"("document_search_fts_word") VALUES('rebuild')"#,
-            )?;
-        }
-    }
-    if has_table(storage, "container_search_content")? {
-        add_column_if_missing(
-            storage,
-            "container_search_content",
-            "type_text",
-            "TEXT NOT NULL DEFAULT ''",
-        )?;
-        if had_ctr_word_fts {
-            exec_plain(storage, STEP_26_CONTAINER_FTS_WORD_DDL)?;
-            exec_plain(
-                storage,
-                r#"INSERT INTO "container_search_fts_word"("container_search_fts_word") VALUES('rebuild')"#,
-            )?;
-        }
-    }
-    Ok(())
 }
