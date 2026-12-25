@@ -30,13 +30,22 @@ pub(crate) fn trusted_signers(
     let known = executor
         .into_iter()
         .flat_map(DefaultSyncLaneExecutor::signer_public_keys);
-    known
-        .map(|(id, public_key)| PrincipalPolicySignerKey {
-            user_id: id.writer_user_id.clone(),
-            signing_key_fingerprint: id.writer_key_fingerprint.clone(),
-            signing_public_key: public_key.clone(),
-        })
-        .collect()
+    let mut signers: Vec<PrincipalPolicySignerKey> = Vec::new();
+    for (id, public_key) in known {
+        // Sync knows a key by the device as well, and a read refuses a list that has it twice.
+        let is_there = signers.iter().any(|it| {
+            it.user_id == id.writer_user_id
+                && it.signing_key_fingerprint == id.writer_key_fingerprint
+        });
+        if !is_there {
+            signers.push(PrincipalPolicySignerKey {
+                user_id: id.writer_user_id.clone(),
+                signing_key_fingerprint: id.writer_key_fingerprint.clone(),
+                signing_public_key: public_key.clone(),
+            });
+        }
+    }
+    signers
 }
 
 /// The page is read beside whatever the engine shares with sync, so it only

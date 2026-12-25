@@ -253,10 +253,9 @@ impl Installs {
 
     /// Loads the newest policies.
     fn load_policies(&mut self) {
-        let nobody = gen_keys(0xb1);
         for id in [ADMIN_GRP, GROUP_ID, MEMBER_GRP] {
             let server = &self.server.host;
-            let read = load_history(&mut self.device, server, &nobody, id);
+            let read = load_history(&mut self.device, server, id);
             assert_eq!(read["ok"], true, "{read}");
         }
         assert_eq!(newest(&self.device, ORG_ID), newest(&self.server, ORG_ID));
