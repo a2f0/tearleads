@@ -12,16 +12,23 @@ import {
   createEngineUserIdentitiesFacade,
 } from "./engineDeviceAuthFacade";
 import { createEngineDataFacades } from "./engineDeviceDataFacade";
+import {
+  createDeviceRuntimeShell,
+  createDeviceStorage,
+  openDeviceEngineClient,
+  shellByClient,
+} from "./engineDeviceHost";
 import { createEngineOrganizationsFacade } from "./engineDeviceOrgFacade";
 import { setEngineSyncOnline } from "./engineDeviceSyncControl";
 import type {
   EngineAuthFacadeDeps,
   EngineDeviceStorage,
 } from "./engineDeviceTypes";
+import { DeviceTransport } from "./transport";
 
-// Shorten idle key-rotation timers in bob-and-alice while keeping personal
-// `repeatMs` disabled (`null`) and shared `repeatMs` long (10 min) so periodic
-// polling cannot mask event-driven triggers.
+// Shorten idle key-rotation timers in opt-in key-rotation scenarios while
+// keeping personal `repeatMs` disabled (`null`) and shared `repeatMs` long
+// (10 min) so periodic polling cannot mask event-driven triggers.
 const TEST_KEY_ROTATION_TIMING = {
   afterConnectMs: 0,
   maxQuietWaitMs: 500,
@@ -29,7 +36,7 @@ const TEST_KEY_ROTATION_TIMING = {
   minIntervalMs: 250,
   repeatMs: null,
 };
-const TEST_SHARED_KEY_ROTATION_TIMING = {
+export const TEST_SHARED_KEY_ROTATION_TIMING = {
   ...TEST_KEY_ROTATION_TIMING,
   afterConnectMs: 50,
   repeatMs: 10 * 60_000,
@@ -86,11 +93,12 @@ function buildOverlayShell(
  */
 export function assembleEngineSdk(input: {
   readonly engine: EngineClient;
+  readonly fastKeyRotation?: boolean | undefined;
   readonly origin: string;
   readonly shell: Tearleads;
   readonly storage: EngineDeviceStorage;
 }): { readonly dispose: () => void; readonly sdk: Tearleads } {
-  const { engine, origin, shell, storage } = input;
+  const { engine, fastKeyRotation, origin, shell, storage } = input;
   const runtime = createEngineRuntimeFacade({ engine, origin, shell, storage });
   const workflowShell = buildOverlayShell(shell, { runtime });
   const deps: EngineAuthFacadeDeps = {
@@ -131,8 +139,12 @@ export function assembleEngineSdk(input: {
   });
   const unbindKeyRotation = bindEngineKeyRotation(engine, shell, {
     apiBaseUrl: origin,
-    sharedTiming: TEST_SHARED_KEY_ROTATION_TIMING,
-    timing: TEST_KEY_ROTATION_TIMING,
+    ...(fastKeyRotation
+      ? {
+          sharedTiming: TEST_SHARED_KEY_ROTATION_TIMING,
+          timing: TEST_KEY_ROTATION_TIMING,
+        }
+      : {}),
   });
 
   const unsubBilling = engine.onPaymentRequired?.((organizationId) =>
@@ -163,4 +175,57 @@ export function assembleEngineSdk(input: {
     userIdentities,
   });
   return { dispose, sdk: sdkRef };
+}
+
+export async function openDeviceRuntime(input: {
+  readonly existing?: EngineDeviceStorage | undefined;
+  readonly fastKeyRotation?: boolean | undefined;
+  readonly keys: Parameters<Tearleads["identity"]["setKeyPairs"]>[0] | null;
+  readonly label: string;
+  readonly online?: boolean | undefined;
+  readonly origin: string;
+}): Promise<{
+  readonly engine: EngineClient;
+  readonly sdk: Tearleads;
+  readonly storage: EngineDeviceStorage;
+}> {
+  const {
+    existing,
+    fastKeyRotation = false,
+    keys,
+    label,
+    online = true,
+    origin,
+  } = input;
+  const storage =
+    existing ??
+    createDeviceStorage(
+      origin,
+      label,
+      (upstream) => new DeviceTransport(upstream, label),
+    );
+  let engine!: EngineClient;
+  let shell!: Tearleads;
+  try {
+    engine = await openDeviceEngineClient(storage, origin, online);
+    shell = createDeviceRuntimeShell({ engine, online, origin, storage });
+    if (keys) await shell.identity.setKeyPairs(keys);
+    shellByClient.set(engine, shell);
+    const { sdk } = assembleEngineSdk({
+      engine,
+      fastKeyRotation,
+      origin,
+      shell,
+      storage,
+    });
+    return { engine, sdk, storage };
+  } catch (error) {
+    shell?.dispose();
+    await engine?.close().catch(() => undefined);
+    if (!existing) {
+      storage.transport.dispose();
+      storage.destroy();
+    }
+    throw error;
+  }
 }

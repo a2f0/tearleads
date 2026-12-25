@@ -8,15 +8,27 @@ import { Device } from "./device";
 import { readDocument } from "./documentReads";
 import { readServedKeyEpoch } from "./servedFolder";
 import { trace } from "./trace";
-import type { Folder, Group, SharedDocument, User } from "./worldTypes";
+import {
+  createAdmitOnce,
+  primary,
+  requireWriteReachedApi,
+  settleOrganizationMutation,
+} from "./worldHelpers";
+import type {
+  Folder,
+  Group,
+  SharedDocument,
+  User,
+  WorldOptions,
+} from "./worldTypes";
 
-export type { Folder, Group, SharedDocument, User } from "./worldTypes";
-
-/** Org mutations refresh the verified directory, as the org manager does. */
-async function settleOrganizationMutation(device: Device): Promise<void> {
-  await device.idle();
-  await device.sdk.organizations.loadDirectoryAndGroupsAfterMutation();
-}
+export type {
+  Folder,
+  Group,
+  SharedDocument,
+  User,
+  WorldOptions,
+} from "./worldTypes";
 
 export async function heldSummary(device: Device, document: SharedDocument) {
   const localId = await device.sdk.documents.findLocalIdByDocumentId(
@@ -29,40 +41,7 @@ export async function heldSummary(device: Device, document: SharedDocument) {
   return note;
 }
 
-export function primary(user: User): Device {
-  const device = user.devices[0];
-  if (!device) throw new Error(`${user.name} has no device`);
-  return device;
-}
-
-/**
- * A write the actor may make settles with nothing of it left queued. One
- * that is still queued once the device is idle never reached the API: it
- * was refused, or it is too large for one request and is never sent.
- */
-async function requireWriteReachedApi(
-  device: Device,
-  documentId: string,
-  write: "create" | "edit",
-): Promise<void> {
-  const pending = await device.sdk.containerContents
-    .documentQueries()
-    .listPendingWrites();
-  if (pending.some((item) => item.remoteId === documentId)) {
-    throw device.failure(`${write} did not reach the API`);
-  }
-}
-
-/**
- * Admitting a user takes their identity link: `member` shares one, and the
- * acting device verifies it, as the product's Add by Identity Link does.
- */
-async function admit(device: Device, member: User): Promise<void> {
-  const link = await primary(member).sdk.userIdentities.createLink(
-    "https://app.example.test",
-  );
-  await device.sdk.userIdentities.verifyLink(link);
-}
+export { primary };
 
 /**
  * Users, their devices, and the reference model, driven together. Each
@@ -77,26 +56,23 @@ export class World {
   private readonly workingOrganizations = new Map<string, string>();
   /** Texts each device tried to write without write access. */
   private readonly refusedEdits = new Map<Device, Map<string, Set<string>>>();
-  /** Users each live Device instance has already admitted via identity link. */
-  private readonly admittedByDevice = new WeakMap<Device, Set<string>>();
+  private readonly admitOnce = createAdmitOnce();
 
-  private constructor(private readonly origin: string) {}
+  private constructor(
+    private readonly origin: string,
+    private readonly fastKeyRotation: boolean,
+  ) {}
 
-  private async admitOnce(device: Device, member: User): Promise<void> {
-    const admitted = this.admittedByDevice.get(device);
-    if (admitted?.has(member.userId)) return;
-    await admit(device, member);
-    const next = admitted ?? new Set<string>();
-    next.add(member.userId);
-    this.admittedByDevice.set(device, next);
-  }
-
-  static async create(): Promise<World> {
-    return new World(await startApiServer());
+  static async create(options?: WorldOptions): Promise<World> {
+    return new World(await startApiServer(), options?.fastKeyRotation === true);
   }
 
   async register(name: string): Promise<User> {
-    const { device, keys } = await Device.register(this.origin, name);
+    const { device, keys } = await Device.register(
+      this.origin,
+      name,
+      this.fastKeyRotation,
+    );
     const user: User = { name, userId: device.userId, keys, devices: [device] };
     this.users.push(user);
     this.model.addUser(user.userId);
@@ -111,7 +87,12 @@ export class World {
   /** A fresh install of `user` with an empty local database. */
   async newDevice(user: User): Promise<Device> {
     const label = `${user.name}-device-${user.devices.length + 1}`;
-    const device = await Device.login(this.origin, label, user.keys);
+    const device = await Device.login(
+      this.origin,
+      label,
+      user.keys,
+      this.fastKeyRotation,
+    );
     const organizationId = this.workingOrganizations.get(user.userId);
     if (organizationId) device.enterOrganization(organizationId);
     user.devices.push(device);
@@ -120,7 +101,12 @@ export class World {
 
   /** An install that has not signed in, with an empty database and no key but `user`'s. */
   openBlankDevice(label: string, user?: User): Promise<Device> {
-    return Device.openBlank(this.origin, label, user?.keys);
+    return Device.openBlank(
+      this.origin,
+      label,
+      user?.keys,
+      this.fastKeyRotation,
+    );
   }
 
   /** Registers a newly paired or recovered device under `user`. */

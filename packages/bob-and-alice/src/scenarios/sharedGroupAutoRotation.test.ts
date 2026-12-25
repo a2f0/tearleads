@@ -93,7 +93,7 @@ async function fetchLatestContainerKekEpoch(
 }
 
 test("member continues reading/writing after device removal before admin rotation, then admin auto-rotates shared groups without prompt", async () => {
-  const activeWorld = await World.create();
+  const activeWorld = await World.create({ fastKeyRotation: true });
   world = activeWorld;
 
   // 1. Alice (admin) and Bob (member with laptop + phone) join a shared org.

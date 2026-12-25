@@ -11,24 +11,21 @@ import {
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import {
-  createDeviceRuntimeShell,
   createDeviceStorage,
   type EngineDeviceStorage,
   type EnrolledDeviceCrypto,
   exportDeviceBackupBytes,
   forgeQueuedUpdateSpansInDb,
-  openDeviceEngineClient,
   readEnrolledDeviceCryptoFromDb,
   readFailedDocumentLanesFromDb,
   readRetiredGroupGrantsFromDb,
   readSecurityIncidentsFromDb,
   readVoidedUpdateErrorsFromDb,
   restoreDeviceBackupBytes,
-  shellByClient,
   syncLiveEngineCredentials,
   waitForEngineIdle,
 } from "./engineDeviceHost";
-import { assembleEngineSdk } from "./engineDeviceSdk";
+import { openDeviceRuntime } from "./engineDeviceSdk";
 import type { LoggedError } from "./engineDeviceTypes";
 import { registerHeldIdentity } from "./registration";
 import {
@@ -36,7 +33,7 @@ import {
   queueRelayedDocumentUpdate,
   readQueuedDocumentUpdates,
 } from "./relayedUpdate";
-import { DeviceTransport } from "./transport";
+import type { DeviceTransport } from "./transport";
 import { until } from "./until";
 
 export type { LoggedError };
@@ -63,6 +60,7 @@ export class Device {
     readonly storage: EngineDeviceStorage,
     private readonly origin: string,
     private readonly keys: DeviceKeys | null,
+    private readonly fastKeyRotation: boolean,
   ) {
     this.unsubscribeRuntime = sdk.runtime.subscribe(() => {
       if (this.retired) return;
@@ -80,12 +78,16 @@ export class Device {
     }
   }
 
-  static async register(origin: string, label: string) {
+  static async register(
+    origin: string,
+    label: string,
+    fastKeyRotation = false,
+  ) {
     const keys: DeviceKeys = {
       encapsulationKeyPair: generateKemSeedAndKeyPair(),
       signingKeyPair: generateSigningSeedAndKeyPair(),
     };
-    const device = await Device.open(origin, label, keys);
+    const device = await Device.open(origin, label, keys, { fastKeyRotation });
     if (!(await registerHeldIdentity(device.sdk))) {
       throw device.failure("could not register");
     }
@@ -93,8 +95,13 @@ export class Device {
   }
 
   /** A fresh install of an existing identity: same keys, empty database. */
-  static async login(origin: string, label: string, keys: DeviceKeys) {
-    const device = await Device.open(origin, label, keys);
+  static async login(
+    origin: string,
+    label: string,
+    keys: DeviceKeys,
+    fastKeyRotation = false,
+  ) {
+    const device = await Device.open(origin, label, keys, { fastKeyRotation });
     if (!(await device.sdk.session.login())) {
       throw new Error(`${label} could not log in`);
     }
@@ -102,44 +109,42 @@ export class Device {
   }
 
   /** An install that has not signed in, with its own empty local database. */
-  static openBlank(origin: string, label: string, keys?: DeviceKeys) {
-    return Device.open(origin, label, keys ?? null);
+  static openBlank(
+    origin: string,
+    label: string,
+    keys?: DeviceKeys,
+    fastKeyRotation = false,
+  ) {
+    return Device.open(origin, label, keys ?? null, { fastKeyRotation });
   }
 
   private static async open(
     origin: string,
     label: string,
     keys: DeviceKeys | null,
-    existing?: EngineDeviceStorage,
-    online = true,
+    opts?: {
+      existing?: EngineDeviceStorage;
+      fastKeyRotation?: boolean;
+      online?: boolean;
+    },
   ) {
-    const storage =
-      existing ??
-      createDeviceStorage(
-        origin,
-        label,
-        (upstream) => new DeviceTransport(upstream, label),
-      );
-    let engine!: EngineClient;
-    let shell!: Tearleads;
-    try {
-      engine = await openDeviceEngineClient(storage, origin, online);
-      shell = createDeviceRuntimeShell({ engine, online, origin, storage });
-      if (keys) {
-        await shell.identity.setKeyPairs(keys);
-      }
-      shellByClient.set(engine, shell);
-      const { sdk } = assembleEngineSdk({ engine, origin, shell, storage });
-      return new Device(label, sdk, engine, storage, origin, keys);
-    } catch (error) {
-      shell?.dispose();
-      await engine?.close().catch(() => undefined);
-      if (!existing) {
-        storage.transport.dispose();
-        storage.destroy();
-      }
-      throw error;
-    }
+    const fastKeyRotation = opts?.fastKeyRotation === true;
+    const { engine, sdk, storage } = await openDeviceRuntime({
+      ...opts,
+      fastKeyRotation,
+      keys,
+      label,
+      origin,
+    });
+    return new Device(
+      label,
+      sdk,
+      engine,
+      storage,
+      origin,
+      keys,
+      fastKeyRotation,
+    );
   }
 
   get apiOrigin(): string {
@@ -223,13 +228,11 @@ export class Device {
     if (storage !== this.storage) this.storage.destroy();
     let next: Device | undefined;
     try {
-      next = await Device.open(
-        this.origin,
-        this.label,
-        this.keys,
-        storage,
+      next = await Device.open(this.origin, this.label, this.keys, {
+        existing: storage,
+        fastKeyRotation: this.fastKeyRotation,
         online,
-      );
+      });
       if (savedKeyPackage) {
         await next.sdk.identity.importKeyPackage(savedKeyPackage);
       }
@@ -294,13 +297,11 @@ export class Device {
     await this.engine.close().catch(() => undefined);
     let next: Device | undefined;
     try {
-      next = await Device.open(
-        this.origin,
-        this.label,
-        this.keys,
-        this.storage,
+      next = await Device.open(this.origin, this.label, this.keys, {
+        existing: this.storage,
+        fastKeyRotation: this.fastKeyRotation,
         online,
-      );
+      });
       if (savedKeyPackage) {
         await next.sdk.identity.importKeyPackage(savedKeyPackage);
       }
