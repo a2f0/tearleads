@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 async function bundleSource(
   entrySource: string,
@@ -96,5 +97,90 @@ describe("crypto tree-shaking", () => {
     );
 
     expect(bundled).toContain("TEARLEADS_TEST_FAST_SIGNATURES");
+  });
+
+  test("page-helper exports including >256 KiB sha256Hex run cleanly on @tearleads/core/page-wasm", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tearleads-crypto-page-wasm-"));
+    try {
+      const entryPath = join(dir, "entry.ts");
+      const outPath = join(dir, "bundle.mjs");
+      await Bun.write(
+        entryPath,
+        `import {
+          bytesToHex,
+          hmacSha256,
+          normalizeIdentitySeedPhrase,
+          parseDevicePairingToken,
+          sha256Hex,
+          userDeviceDescriptorRefusal,
+          validateIdentitySeedPhrase,
+        } from "${join(import.meta.dir, "index.ts")}";
+        export {
+          bytesToHex,
+          hmacSha256,
+          normalizeIdentitySeedPhrase,
+          parseDevicePairingToken,
+          sha256Hex,
+          userDeviceDescriptorRefusal,
+          validateIdentitySeedPhrase,
+        };`,
+      );
+      const pageWasmPath = fileURLToPath(
+        import.meta.resolve("@tearleads/core/page-wasm"),
+      );
+      const result = await Bun.build({
+        entrypoints: [entryPath],
+        format: "esm",
+        minify: false,
+        plugins: [
+          {
+            name: "alias-page-wasm",
+            setup(build) {
+              build.onResolve({ filter: /^@tearleads\/core\/wasm$/u }, () => ({
+                path: pageWasmPath,
+              }));
+            },
+          },
+        ],
+        target: "browser",
+      });
+      if (!result.success || !result.outputs[0]) {
+        throw new AggregateError(result.logs, "Failed to bundle page helpers");
+      }
+      await Bun.write(outPath, await result.outputs[0].text());
+      const mod = (await import(pathToFileURL(outPath).href)) as {
+        bytesToHex: (bytes: Uint8Array) => string;
+        hmacSha256: (key: Uint8Array, data: Uint8Array) => Uint8Array;
+        normalizeIdentitySeedPhrase: (phrase: string) => string;
+        parseDevicePairingToken: (raw: string) => unknown;
+        sha256Hex: (data: Uint8Array) => string;
+        userDeviceDescriptorRefusal: (descriptor: {
+          os: unknown;
+          platform: unknown;
+        }) => unknown;
+        validateIdentitySeedPhrase: (phrase: string) => boolean;
+      };
+
+      // Exercise > 256 KiB input so sha256Hex routes through streaming SHA-256.
+      const largeInput = new Uint8Array(300 * 1024);
+      largeInput.fill(0x5a);
+      const expectedHex = mod.bytesToHex(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", largeInput)),
+      );
+      expect(mod.sha256Hex(largeInput)).toBe(expectedHex);
+      expect(
+        mod.hmacSha256(new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])),
+      ).toHaveLength(32);
+      expect(mod.normalizeIdentitySeedPhrase("  Abandon  Art ")).toBe(
+        "abandon art",
+      );
+      expect(mod.validateIdentitySeedPhrase("not valid")).toBe(false);
+      expect(mod.parseDevicePairingToken("invalid")).toBeNull();
+      expect(
+        mod.userDeviceDescriptorRefusal({ os: "macOS", platform: "web" }),
+      ).toBeNull();
+    } finally {
+      await rm(dir, { force: true, recursive: true });
+    }
   });
 });

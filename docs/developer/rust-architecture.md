@@ -22,7 +22,7 @@ options, and 7-effect host runtime specification, see
 | Runtime engines | [`tearleads-engine`](../../packages/core/crates/tearleads-engine/) | `forbid` | Native + `wasm32` client runtime: Loro CRDT, 26 document projectors, FTS5 materializer, encrypted blob store v2, `.tbu` v19 backup/restore, VFS projection/note updates, and `SyncEngine` |
 | Runtime engines | [`tearleads-sqlite`](../../packages/core/crates/tearleads-sqlite/) | `deny` | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 208.0, ChaCha20) driver and POSIX VFS (`0600` mode, symlink and temp-file refusal) |
 | Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` |
-| Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC module (`0` host imports, ≤ 540,000 B gzip) |
+| Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC modules (`0` host imports): full core (`tearleads_wasm_bg.wasm`, ≤ 540,000 B gzip) and slim `page-only` helpers (`page/tearleads_page_wasm_bg.wasm`, ≤ 155,000 B gzip) |
 | Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports (`tearleads_engine_proto_call`) + 5 synchronous `tearleads_host` imports serving stateful Protobuf domain/sync RPCs and all 10 live SQLite-backed ViewModel slices (≤ 2,408,000 B gzip) |
 | Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v6 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, and unified Rust engine handles for Electrobun and Capacitor iOS/Android builds |
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
@@ -33,14 +33,27 @@ options, and 7-effect host runtime specification, see
 
 ## Four host topologies
 
-1. **Core WASM (`tearleads-wasm` — `@tearleads/core/wasm`)**: zero host imports,
-   inlined into `pkg/inline.js` for desktop/mobile WebViews, Node, Bun, and the
-   published `@tearleads/client-sdk` npm package, downloaded as [a file of its
-   own](../../packages/app-web/README.md#the-page-core) by the production web
-   app, and statically imported on Cloudflare Workers
-   ([`packages/api/src/worker/core/index.ts`](../../packages/api/src/worker/core/index.ts)).
-   Handles all synchronous Protobuf RPCs for `tearleads-core`,
-   `tearleads-client`, and `tearleads-viewmodels`.
+1. **Core WASM (`tearleads-wasm` — `@tearleads/core/wasm` and
+   `@tearleads/core/page-wasm`)**: zero host imports, compiled in two
+   profiles from one crate:
+   - **Full core (`pkg/tearleads_wasm_bg.wasm` / `pkg/inline.js`)**: handles
+     all synchronous Protobuf RPCs for `tearleads-core`, `tearleads-client`,
+     and `tearleads-viewmodels`; statically imported on Cloudflare Workers
+     ([`packages/api/src/worker/core/index.ts`](../../packages/api/src/worker/core/index.ts))
+     and inlined for Node, Bun, tests, and the published
+     `@tearleads/client-sdk` npm package.
+   - **Slim page helpers (`pkg/page/tearleads_page_wasm_bg.wasm` /
+     `pkg/page/inline.js`, Cargo feature `page-only`)**: routes only the
+     stateless browser/renderer helper RPCs (`DocumentProjectorService`,
+     `SliceViewModelService`, the 7 stateless `RuntimeViewModelService`
+     methods, `ClassifyDatabaseErrorChain`, `ParseBackupFileHeader`,
+     `ClassifySyncRefusal`, `HashService` SHA-256/streaming/HMAC,
+     `CanonicalService` JSON/framing/signer helpers, seed-phrase
+     normalization/validation, and pairing-token parse/format), stripping PQC,
+     envelope, keying verification, transparency, and stateful ViewModel
+     sessions. Downloaded as [a file of its
+     own](../../packages/app-web/README.md#the-page-core) by the production web
+     app and inlined into Capacitor and Electrobun renderer WebViews.
 2. **Co-located Engine WASM (`tearleads-engine-wasm` —
    `@tearleads/core/engine-wasm`)**: browser Dedicated Worker runtime
    (`engine-worker.js` + `tearleads_engine_wasm.wasm`) co-locating

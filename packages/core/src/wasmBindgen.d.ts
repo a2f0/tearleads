@@ -1,5 +1,9 @@
 import type { CoreWasmTransport } from "./transport";
 
+export declare function createIsolatedWasmTransport(
+  getModule: () => WebAssembly.Module | BufferSource,
+): CoreWasmTransport;
+
 export declare function createWasmTransport(
   getModule: () => WebAssembly.Module | BufferSource,
 ): CoreWasmTransport;

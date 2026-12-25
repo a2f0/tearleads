@@ -12,8 +12,6 @@ const UTF8_DECODER = new TextDecoder("utf-8", {
   ignoreBOM: true,
 });
 
-let runtimeState: WasmRuntimeState = INITIAL_WASM_RUNTIME_STATE;
-
 function readExportFunction(
   exports: WebAssembly.Exports,
   name: keyof Omit<TearleadsWasmExports, "memory">,
@@ -54,94 +52,59 @@ function validateWasmExports(
   };
 }
 
-function requireExports(): TearleadsWasmExports {
-  if (runtimeState.status !== "ready") {
+function freeBestEffort(
+  exports: TearleadsWasmExports,
+  ptr: number,
+  len: number,
+): void {
+  if (ptr === 0 || len === 0) return;
+  try {
+    exports.tearleads_wasm_free(ptr, len);
+  } catch {
+    // Best-effort cleanup; transport callers also invoke resetSync().
+  }
+}
+
+function allocateRequestBuffer(
+  exports: TearleadsWasmExports,
+  requestBytes: Uint8Array,
+): number {
+  const reqLen = requestBytes.byteLength;
+  if (reqLen === 0) return 0;
+  const reqPtr = exports.tearleads_wasm_alloc(reqLen) >>> 0;
+  if (reqPtr === 0) {
     throw new Error(
-      "tearleads-wasm module is not initialized; call initSync first",
+      `tearleads-wasm failed to allocate ${reqLen} request bytes`,
     );
   }
-  return runtimeState.exports;
-}
-
-export function initSync(options: {
-  readonly module: WebAssembly.Module | BufferSource;
-}): TearleadsWasmExports {
-  if (runtimeState.status === "ready") {
-    return runtimeState.exports;
-  }
-  const compiled =
-    options.module instanceof WebAssembly.Module
-      ? options.module
-      : new WebAssembly.Module(options.module);
-  const instance = new WebAssembly.Instance(compiled, {});
-  const memory: unknown = Reflect.get(instance.exports, "memory");
-  if (!(memory instanceof WebAssembly.Memory)) {
-    throw new Error('Invalid tearleads-wasm module: missing "memory" export');
-  }
-  runtimeState = transitionWasmRuntimeState(runtimeState, {
-    memory,
-    type: "memoryCaptured",
-  });
-  const exports = validateWasmExports(instance.exports, memory);
-  runtimeState = transitionWasmRuntimeState(runtimeState, {
-    exports,
-    type: "ready",
-  });
-  return exports;
-}
-
-export function resetSync(): void {
-  const memory = getWasmRuntimeMemory(runtimeState);
   try {
-    if (memory !== undefined) {
-      new Uint8Array(memory.buffer).fill(0);
-    }
-  } catch {
-    // Best-effort wipe if linear memory is already detached after a trap.
-  }
-  runtimeState = transitionWasmRuntimeState(runtimeState, { type: "reset" });
-}
-
-export function dispatch(requestBytes: Uint8Array): Uint8Array {
-  const exports = requireExports();
-  const reqLen = requestBytes.byteLength;
-  let reqPtr = 0;
-  let dispatched = false;
-  try {
-    if (reqLen > 0) {
-      reqPtr = exports.tearleads_wasm_alloc(reqLen) >>> 0;
-      if (reqPtr === 0) {
-        throw new Error(
-          `tearleads-wasm failed to allocate ${reqLen} request bytes`,
-        );
-      }
-      new Uint8Array(exports.memory.buffer, reqPtr, reqLen).set(requestBytes);
-    }
-    dispatched = true;
-    const respPtr = exports.tearleads_wasm_dispatch(reqPtr, reqLen) >>> 0;
-    const respLen = exports.tearleads_wasm_result_len() >>> 0;
-    if (respPtr === 0 || respLen === 0) {
-      return new Uint8Array(0);
-    }
-    try {
-      return new Uint8Array(exports.memory.buffer, respPtr, respLen).slice();
-    } finally {
-      exports.tearleads_wasm_free(respPtr, respLen);
-    }
+    new Uint8Array(exports.memory.buffer, reqPtr, reqLen).set(requestBytes);
+    return reqPtr;
   } catch (error) {
-    if (!dispatched && reqPtr !== 0 && reqLen > 0) {
-      try {
-        exports.tearleads_wasm_free(reqPtr, reqLen);
-      } catch {
-        // Best-effort cleanup; transport callers also invoke resetSync().
-      }
-    }
+    freeBestEffort(exports, reqPtr, reqLen);
     throw error;
   }
 }
 
-export function core_version(): string {
-  const exports = requireExports();
+function dispatchWithExports(
+  exports: TearleadsWasmExports,
+  requestBytes: Uint8Array,
+): Uint8Array {
+  const reqPtr = allocateRequestBuffer(exports, requestBytes);
+  const respPtr =
+    exports.tearleads_wasm_dispatch(reqPtr, requestBytes.byteLength) >>> 0;
+  const respLen = exports.tearleads_wasm_result_len() >>> 0;
+  if (respPtr === 0 || respLen === 0) {
+    return new Uint8Array(0);
+  }
+  try {
+    return new Uint8Array(exports.memory.buffer, respPtr, respLen).slice();
+  } finally {
+    exports.tearleads_wasm_free(respPtr, respLen);
+  }
+}
+
+function readCoreVersionFromExports(exports: TearleadsWasmExports): string {
   const ptr = exports.tearleads_wasm_core_version_ptr() >>> 0;
   const len = exports.tearleads_wasm_core_version_len() >>> 0;
   if (ptr === 0 || len === 0) {
@@ -151,29 +114,111 @@ export function core_version(): string {
   return UTF8_DECODER.decode(bytes);
 }
 
-export function createWasmTransport(
+function wipeRuntimeMemory(state: WasmRuntimeState): void {
+  const memory = getWasmRuntimeMemory(state);
+  if (memory === undefined) return;
+  try {
+    new Uint8Array(memory.buffer).fill(0);
+  } catch {
+    // Best-effort wipe if linear memory is already detached after a trap.
+  }
+}
+
+function createWasmRuntime() {
+  let runtimeState: WasmRuntimeState = INITIAL_WASM_RUNTIME_STATE;
+
+  const requireExports = (): TearleadsWasmExports => {
+    if (runtimeState.status !== "ready") {
+      throw new Error(
+        "tearleads-wasm module is not initialized; call initSync first",
+      );
+    }
+    return runtimeState.exports;
+  };
+
+  const init = (options: {
+    readonly module: WebAssembly.Module | BufferSource;
+  }): TearleadsWasmExports => {
+    if (runtimeState.status === "ready") {
+      return runtimeState.exports;
+    }
+    const compiled =
+      options.module instanceof WebAssembly.Module
+        ? options.module
+        : new WebAssembly.Module(options.module);
+    const instance = new WebAssembly.Instance(compiled, {});
+    const memory: unknown = Reflect.get(instance.exports, "memory");
+    if (!(memory instanceof WebAssembly.Memory)) {
+      throw new Error('Invalid tearleads-wasm module: missing "memory" export');
+    }
+    runtimeState = transitionWasmRuntimeState(runtimeState, {
+      memory,
+      type: "memoryCaptured",
+    });
+    const exports = validateWasmExports(instance.exports, memory);
+    runtimeState = transitionWasmRuntimeState(runtimeState, {
+      exports,
+      type: "ready",
+    });
+    return exports;
+  };
+
+  const reset = (): void => {
+    wipeRuntimeMemory(runtimeState);
+    runtimeState = transitionWasmRuntimeState(runtimeState, { type: "reset" });
+  };
+
+  const dispatchBytes = (requestBytes: Uint8Array): Uint8Array =>
+    dispatchWithExports(requireExports(), requestBytes);
+
+  const readCoreVersion = (): string =>
+    readCoreVersionFromExports(requireExports());
+
+  const transportFor = (
+    getModule: () => WebAssembly.Module | BufferSource,
+  ): CoreWasmTransport => {
+    const callWithRecovery = <T>(fn: () => T): T => {
+      try {
+        if (runtimeState.status !== "ready") {
+          init({ module: getModule() });
+        }
+        return fn();
+      } catch (error) {
+        reset();
+        throw error;
+      }
+    };
+    return {
+      coreVersion: () => callWithRecovery(readCoreVersion),
+      dispatch: (requestBytes) =>
+        callWithRecovery(() => dispatchBytes(requestBytes)),
+    };
+  };
+
+  return {
+    core_version: readCoreVersion,
+    createWasmTransport: transportFor,
+    dispatch: dispatchBytes,
+    initSync: init,
+    resetSync: reset,
+  };
+}
+
+const defaultRuntime = createWasmRuntime();
+
+export const initSync = defaultRuntime.initSync;
+export const resetSync = defaultRuntime.resetSync;
+export const dispatch = defaultRuntime.dispatch;
+export const core_version = defaultRuntime.core_version;
+export const createWasmTransport = defaultRuntime.createWasmTransport;
+
+/**
+ * Creates a transport backed by its own isolated `WasmRuntimeState`, so two
+ * distinct compiled modules (such as the full core and slim page-helpers WASM)
+ * can coexist in the same JS runtime without sharing instance state.
+ */
+export function createIsolatedWasmTransport(
   getModule: () => WebAssembly.Module | BufferSource,
 ): CoreWasmTransport {
-  const ensureInitialized = () => {
-    if (runtimeState.status !== "ready") {
-      initSync({ module: getModule() });
-    }
-  };
-  const callWithRecovery = <T>(fn: () => T): T => {
-    try {
-      ensureInitialized();
-      return fn();
-    } catch (error) {
-      resetSync();
-      throw error;
-    }
-  };
-  return {
-    coreVersion() {
-      return callWithRecovery(() => core_version());
-    },
-    dispatch(requestBytes) {
-      return callWithRecovery(() => dispatch(requestBytes));
-    },
-  };
+  return createWasmRuntime().createWasmTransport(getModule);
 }

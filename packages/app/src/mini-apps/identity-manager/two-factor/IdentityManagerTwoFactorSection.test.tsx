@@ -1,14 +1,22 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { TwoFactorStatus } from "@tearleads/client-sdk";
+import { readRecordField } from "@tearleads/client-sdk/engine-workflows";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import {
+  createWorkflowTransportHarness,
+  makeBaseSyncStatus,
+} from "../../../../test/helpers/engineIntegrationHarness";
+import * as IdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import { IdentityManagerTwoFactorSection } from "./IdentityManagerTwoFactorSection";
+import { type TwoFactorPanel, useTwoFactorPanel } from "./useTwoFactorPanel";
 
 afterEach(cleanup);
 
@@ -22,58 +30,148 @@ const SIGNED_IN_SEEDLESS = {
   identity: { signingKeyPair: null },
 } as unknown as Model;
 
-function fakeTwoFactor(initial: TwoFactorStatus) {
+function createFakeTwoFactorEngine(
+  initial: TwoFactorStatus,
+  options?: {
+    readonly enableFailure?: {
+      readonly error: string;
+      readonly errorCode: string;
+      readonly status: number;
+    };
+  },
+) {
   let current = initial;
   const calls: string[] = [];
-  return {
-    calls,
-    twoFactor: {
-      beginSetup: async () => {
+  const harness = createWorkflowTransportHarness({
+    onCommand: (command) => {
+      if (command.method === "syncNow") {
+        return { kind: "syncStatus", status: makeBaseSyncStatus() };
+      }
+      throw new Error(`Unexpected command ${command.method}`);
+    },
+    onWorkflow: (_kind, operation, input) => {
+      if (operation === "twoFactorStatus") {
+        return {
+          data: {
+            enabled: current.enabled,
+            recoveryCodesRemaining: current.recoveryCodesRemaining,
+            requiredByOrganizationIds: [...current.requiredByOrganizationIds],
+            sessionVerified: current.sessionVerified,
+          },
+          ok: true,
+        };
+      }
+      if (operation === "twoFactorSetup") {
         calls.push("setup");
         return {
-          otpauthUri: "otpauth://totp/Tearleads:abc",
-          secret: "ABCDEFGH",
+          data: { setupChallenge: "chal-1" },
+          ok: true,
+          sensitiveData: {
+            otpauthUri: "otpauth://totp/Tearleads:abc",
+            secret: "ABCDEFGH",
+          },
         };
-      },
-      disable: async () => {
-        calls.push("disable");
-      },
-      enable: async (code: string, options: { rememberDevice?: boolean }) => {
-        calls.push(`enable:${code}:${String(options.rememberDevice)}`);
+      }
+      if (operation === "twoFactorEnable") {
+        const code = String(readRecordField(input, "totpCode") ?? "");
+        const remember = Boolean(readRecordField(input, "rememberDevice"));
+        calls.push(`enable:${code}:${String(remember)}`);
+        if (options?.enableFailure) {
+          return { ...options.enableFailure, ok: false };
+        }
         current = {
           enabled: true,
           recoveryCodesRemaining: 2,
           requiredByOrganizationIds: [],
           sessionVerified: true,
         };
-        return ["aaaaa-bbbbb", "ccccc-ddddd"];
-      },
-      regenerateRecoveryCodes: async () => ["eeeee-fffff"],
-      status: async () => current,
+        return {
+          data: {},
+          ok: true,
+          sensitiveData: {
+            recoveryCodes: ["aaaaa-bbbbb", "ccccc-ddddd"],
+          },
+        };
+      }
+      return { data: {}, ok: true };
     },
+  });
+  return { calls, client: harness.client };
+}
+
+function mockTwoFactorDependencies(
+  engineClient: ReturnType<typeof createFakeTwoFactorEngine>["client"] | null,
+  model: Model = SIGNED_IN,
+  legacyTwoFactorCalls: string[] = [],
+) {
+  const sdkSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+    identity: {
+      signingFingerprint: "fp-1",
+      signingKeyPair:
+        model === SIGNED_IN_SEEDLESS
+          ? null
+          : {
+              signingPrivateKey: new Uint8Array(32).fill(1),
+              signingPublicKey: new Uint8Array(32).fill(2),
+            },
+      subscribe: () => () => {},
+    },
+    session: { setContext: () => {} },
+    twoFactor: {
+      beginSetup: async () => {
+        legacyTwoFactorCalls.push("legacy:setup");
+        throw new Error("Legacy twoFactor.beginSetup must not be called");
+      },
+      disable: async () => {
+        legacyTwoFactorCalls.push("legacy:disable");
+        throw new Error("Legacy twoFactor.disable must not be called");
+      },
+      enable: async () => {
+        legacyTwoFactorCalls.push("legacy:enable");
+        throw new Error("Legacy twoFactor.enable must not be called");
+      },
+      regenerateRecoveryCodes: async () => {
+        legacyTwoFactorCalls.push("legacy:regenerate");
+        throw new Error("Legacy twoFactor.regenerate must not be called");
+      },
+      status: async () => {
+        legacyTwoFactorCalls.push("legacy:status");
+        throw new Error("Legacy twoFactor.status must not be called");
+      },
+    },
+  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>);
+  const engineSpy = spyOn(
+    IdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(engineClient);
+  return () => {
+    engineSpy.mockRestore();
+    sdkSpy.mockRestore();
   };
 }
 
 function renderSection(
-  fake: ReturnType<typeof fakeTwoFactor>,
+  engineClient: ReturnType<typeof createFakeTwoFactorEngine>["client"] | null,
   model: Model = SIGNED_IN,
+  legacyTwoFactorCalls: string[] = [],
 ) {
-  const spy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-    identity: { signingFingerprint: "fp-1", subscribe: () => () => {} },
-    twoFactor: fake.twoFactor,
-  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>);
+  const restore = mockTwoFactorDependencies(
+    engineClient,
+    model,
+    legacyTwoFactorCalls,
+  );
   render(<IdentityManagerTwoFactorSection model={model} />);
-  return spy;
+  return restore;
 }
 
 test("setting up shows the key, then the recovery codes once, then on", async () => {
-  const fake = fakeTwoFactor({
+  const fake = createFakeTwoFactorEngine({
     enabled: false,
     recoveryCodesRemaining: 0,
     requiredByOrganizationIds: ["org-1"],
     sessionVerified: false,
   });
-  const spy = renderSection(fake);
+  const restore = renderSection(fake.client);
   try {
     expect(
       await screen.findByText(/An organization you belong to requires/),
@@ -101,22 +199,27 @@ test("setting up shows the key, then the recovery codes once, then on", async ()
     });
     expect(screen.queryByText("aaaaa-bbbbb")).toBeNull();
   } finally {
-    spy.mockRestore();
+    restore();
   }
 });
 
 test("a wrong code keeps the setup and says why", async () => {
-  const fake = fakeTwoFactor({
-    enabled: false,
-    recoveryCodesRemaining: 0,
-    requiredByOrganizationIds: [],
-    sessionVerified: false,
-  });
-  const { TwoFactorRequestError } = await import("@tearleads/client-sdk");
-  fake.twoFactor.enable = async () => {
-    throw new TwoFactorRequestError("bad", "two_factor_invalid", 400);
-  };
-  const spy = renderSection(fake);
+  const fake = createFakeTwoFactorEngine(
+    {
+      enabled: false,
+      recoveryCodesRemaining: 0,
+      requiredByOrganizationIds: [],
+      sessionVerified: false,
+    },
+    {
+      enableFailure: {
+        error: "bad",
+        errorCode: "two_factor_invalid",
+        status: 400,
+      },
+    },
+  );
+  const restore = renderSection(fake.client);
   try {
     fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
     fireEvent.change(await screen.findByPlaceholderText("123456"), {
@@ -129,18 +232,18 @@ test("a wrong code keeps the setup and says why", async () => {
     ).toBeTruthy();
     expect(screen.getByAltText("Authenticator setup QR code")).toBeTruthy();
   } finally {
-    spy.mockRestore();
+    restore();
   }
 });
 
 test("a seedless install explains that setup needs a device with the recovery phrase", async () => {
-  const fake = fakeTwoFactor({
+  const fake = createFakeTwoFactorEngine({
     enabled: false,
     recoveryCodesRemaining: 0,
     requiredByOrganizationIds: [],
     sessionVerified: false,
   });
-  const spy = renderSection(fake, SIGNED_IN_SEEDLESS);
+  const restore = renderSection(fake.client, SIGNED_IN_SEEDLESS);
   try {
     expect(
       await screen.findByText(
@@ -152,6 +255,56 @@ test("a seedless install explains that setup needs a device with the recovery ph
     fireEvent.click(button);
     expect(fake.calls).toEqual([]);
   } finally {
-    spy.mockRestore();
+    restore();
+  }
+});
+
+test("when the local engine is unavailable, shows an explicit error and never falls back to page signing", async () => {
+  const legacyCalls: string[] = [];
+  const restore = renderSection(null, SIGNED_IN, legacyCalls);
+  try {
+    expect(
+      await screen.findByText(
+        "Two-factor authentication requires the local engine. Try again once the engine is ready.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(legacyCalls).toEqual([]);
+  } finally {
+    restore();
+  }
+});
+
+test("useTwoFactorPanel actions fail closed without calling legacy page signing when engineClient is null", async () => {
+  const legacyCalls: string[] = [];
+  const restore = mockTwoFactorDependencies(null, SIGNED_IN, legacyCalls);
+  const panelRef: { current: TwoFactorPanel | null } = { current: null };
+  function Probe() {
+    panelRef.current = useTwoFactorPanel();
+    return null;
+  }
+  try {
+    render(<Probe />);
+    await waitFor(() => expect(panelRef.current?.state.status).toBe("failed"));
+
+    for (const runAction of [
+      () => panelRef.current?.beginSetup(),
+      () => panelRef.current?.enable("123456", true),
+      () => panelRef.current?.disable({ code: "123456", method: "totp" }),
+      () => panelRef.current?.regenerate({ code: "123456", method: "totp" }),
+    ]) {
+      let ok: boolean | undefined;
+      await act(async () => {
+        ok = await runAction();
+      });
+      expect(ok).toBe(false);
+      expect(panelRef.current?.error).toBe(
+        "Two-factor authentication requires the local engine. Try again once the engine is ready.",
+      );
+    }
+    expect(legacyCalls).toEqual([]);
+  } finally {
+    restore();
   }
 });

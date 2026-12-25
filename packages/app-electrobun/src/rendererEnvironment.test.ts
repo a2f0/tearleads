@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import {
   createMainProcessSentryDefine,
@@ -189,4 +190,33 @@ test("Windows x64 releases define their own renderer and main-process target", (
     target: "win-x64",
     environment: "staging",
   });
+});
+
+test("the renderer build resolves @tearleads/core/wasm to the slim page WASM", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "renderer-page-wasm-"));
+  try {
+    const entrypoint = join(directory, "renderer.ts");
+    await writeFile(
+      entrypoint,
+      `import { defaultCoreTransport } from "@tearleads/core/wasm";
+       export const version = defaultCoreTransport.coreVersion();`,
+    );
+    const config = createRendererBuildConfig({}, entrypoint);
+    const bundle = await Bun.build({
+      ...config,
+      metafile: true,
+    });
+    expect(bundle.success).toBe(true);
+    const inputs = Object.keys(bundle.metafile?.inputs ?? {}).map((input) =>
+      resolve(input),
+    );
+    const expectedPageWasm = fileURLToPath(
+      import.meta.resolve("@tearleads/core/page-wasm"),
+    );
+    const fullWasm = fileURLToPath(import.meta.resolve("@tearleads/core/wasm"));
+    expect(inputs).toContain(expectedPageWasm);
+    expect(inputs).not.toContain(fullWasm);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

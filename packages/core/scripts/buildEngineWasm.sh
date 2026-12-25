@@ -99,26 +99,9 @@ build_engine() {
   # The levels run no pass: they let the writer keep values on the stack that
   # reading the module back spilled into locals. A second round gains ~1.3 KB:
   # calls hold function numbers, so the first changes the bytes that it compared.
-  for _ in 1 2; do
-    bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$wasm_file"
-    wasm-opt \
-      --optimize-level=2 \
-      --shrink-level=2 \
-      --reorder-functions-by-name \
-      --strip-debug \
-      "${features[@]}" \
-      "$wasm_file" -o "$wasm_file"
-  done
+  order_wasm_functions "$wasm_file" "${features[@]}"
 
-  local name="${wasm_file#"$PKG_ROOT/pkg/"}" raw_bytes gzip_bytes
-  raw_bytes=$(wc -c < "$wasm_file" | tr -d ' ')
-  gzip_bytes=$(gzip -c "$wasm_file" | wc -c | tr -d ' ')
-  if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
-    rm -f "$wasm_file"
-    echo "error: $name gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2
-    exit 1
-  fi
-  echo "Built $name: raw=${raw_bytes}B gzip=${gzip_bytes}B (budget=${max_gzip_bytes}B)"
+  check_wasm_gzip_budget "$wasm_file" "$max_gzip_bytes"
 }
 
 # Engine WASM budget (2,445,000B): raised from 2,430,000B (#3959, combined with

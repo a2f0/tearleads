@@ -33,6 +33,9 @@ import {
 
 export type TwoFactorAction = "disable" | "enable" | "regenerate" | "setup";
 
+const ENGINE_UNAVAILABLE_MESSAGE =
+  "Two-factor authentication requires the local engine. Try again once the engine is ready.";
+
 const REFUSALS: Readonly<Record<string, string>> = {
   [TWO_FACTOR_ERROR_CODES.invalidCode]: "That code did not match. Try again.",
   [TWO_FACTOR_ERROR_CODES.locked]:
@@ -42,6 +45,13 @@ const REFUSALS: Readonly<Record<string, string>> = {
   [TWO_FACTOR_ERROR_CODES.setupMissing]:
     "Setup expired. Start again to get a new key.",
 };
+
+function requireEngineClient(engineClient: EngineClient | null): EngineClient {
+  if (!engineClient) {
+    throw new TwoFactorRequestError(ENGINE_UNAVAILABLE_MESSAGE, null, 0);
+  }
+  return engineClient;
+}
 
 function describeTwoFactorFailure(error: unknown): string {
   if (error instanceof TwoFactorRequestError) {
@@ -69,7 +79,6 @@ function buildTwoFactorPanelActions(input: {
     setupChallengeRef,
     tearleads,
   } = input;
-  const { twoFactor } = tearleads;
   const codes = getOrCreateRecoveryCodesStore(tearleads);
   /** The codes replace this panel, which reads the status anew afterwards. */
   const issueCodes = (
@@ -84,17 +93,14 @@ function buildTwoFactorPanelActions(input: {
     beginSetup: () =>
       run("setup", async (isCurrent) => {
         setupChallengeRef.current = "";
-        if (engineClient) {
-          const res = await beginEngineTwoFactorSetup(engineClient, tearleads);
-          if (isCurrent()) {
-            setupChallengeRef.current = res.setupChallenge;
-          }
-          return { setup: res.setup, type: "setup-started" };
+        const res = await beginEngineTwoFactorSetup(
+          requireEngineClient(engineClient),
+          tearleads,
+        );
+        if (isCurrent()) {
+          setupChallengeRef.current = res.setupChallenge;
         }
-        return {
-          setup: await twoFactor.beginSetup(),
-          type: "setup-started",
-        };
+        return { setup: res.setup, type: "setup-started" };
       }),
     cancelSetup: () => {
       setupChallengeRef.current = "";
@@ -104,27 +110,24 @@ function buildTwoFactorPanelActions(input: {
     disable: (answer: TwoFactorAnswer) =>
       run("disable", async () => {
         await codes.turnOff(() =>
-          engineClient
-            ? disableEngineTwoFactor(engineClient, answer)
-            : twoFactor.disable(answer),
+          disableEngineTwoFactor(requireEngineClient(engineClient), answer),
         );
         return { type: "disabled" };
       }),
     enable: (code: string, rememberDevice: boolean) =>
       issueCodes("enable", () =>
-        engineClient
-          ? enableEngineTwoFactor(engineClient, tearleads, {
-              code,
-              rememberDevice,
-              setupChallenge: setupChallengeRef.current,
-            })
-          : twoFactor.enable(code, { rememberDevice }),
+        enableEngineTwoFactor(requireEngineClient(engineClient), tearleads, {
+          code,
+          rememberDevice,
+          setupChallenge: setupChallengeRef.current,
+        }),
       ),
     regenerate: (answer: TwoFactorAnswer) =>
       issueCodes("regenerate", () =>
-        engineClient
-          ? regenerateEngineTwoFactorRecoveryCodes(engineClient, answer)
-          : twoFactor.regenerateRecoveryCodes(answer),
+        regenerateEngineTwoFactorRecoveryCodes(
+          requireEngineClient(engineClient),
+          answer,
+        ),
       ),
   };
 }
@@ -156,12 +159,10 @@ export function useTwoFactorPanel() {
     // Still loading: this runs again once the engine has opened or failed.
     if (engineOpening) return;
     try {
-      const current = engineClient
-        ? await getEngineTwoFactorStatus(engineClient, {
-            apiBaseUrl,
-            tearleads,
-          })
-        : await tearleads.twoFactor.status();
+      const current = await getEngineTwoFactorStatus(
+        requireEngineClient(engineClient),
+        { apiBaseUrl, tearleads },
+      );
       if (tag === latest.current) dispatch({ current, type: "loaded" });
     } catch (caught) {
       if (tag !== latest.current) return;

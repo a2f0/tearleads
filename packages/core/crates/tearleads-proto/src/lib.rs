@@ -2,6 +2,56 @@
 
 pub use prost::{DecodeError, Message};
 
+/// Rejects an empty Protobuf RPC method name with `on_empty`.
+///
+/// # Errors
+/// Returns `on_empty` when `method` is empty.
+pub fn require_rpc_method<E>(method: &str, on_empty: fn(String) -> E) -> Result<(), E> {
+    if method.is_empty() {
+        return Err(on_empty("RPC method must not be empty".to_owned()));
+    }
+    Ok(())
+}
+
+/// Decodes one Protobuf request payload, runs `handler`, and encodes its
+/// response message.
+///
+/// # Errors
+/// Returns the mapped decode error when `payload` is malformed, or the error
+/// produced by `handler`.
+pub fn dispatch_unary_rpc<Req, Resp, E, F>(
+    payload: &[u8],
+    handler: F,
+    on_decode_error: fn(String) -> E,
+) -> Result<Vec<u8>, E>
+where
+    Req: Message + Default,
+    Resp: Message,
+    F: FnOnce(Req) -> Result<Resp, E>,
+{
+    let request = Req::decode(payload).map_err(|err| on_decode_error(err.to_string()))?;
+    Ok(handler(request)?.encode_to_vec())
+}
+
+/// Encodes a handler result into an [`v1::RpcResponse`].
+#[must_use]
+pub fn encode_rpc_result<E: ::core::fmt::Display>(
+    result: Result<Vec<u8>, E>,
+    code_of: fn(&E) -> v1::ErrorCode,
+) -> v1::RpcResponse {
+    match result {
+        Ok(payload) => v1::RpcResponse {
+            result: Some(v1::rpc_response::Result::Payload(payload)),
+        },
+        Err(err) => v1::RpcResponse {
+            result: Some(v1::rpc_response::Result::Error(v1::ErrorResponse {
+                code: code_of(&err).into(),
+                message: err.to_string(),
+            })),
+        },
+    }
+}
+
 /// Protobuf package `tearleads.core.v1`.
 #[allow(
     clippy::all,
