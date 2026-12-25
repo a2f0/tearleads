@@ -149,6 +149,7 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
     login_req.operation = i32::from(pb::RemoteAuthWorkflowOperation::Login);
     login_req.claim_token = Some(claim_token.to_owned());
     login_req.user_id = Some(alice.user_id.clone());
+    login_req.add_device = true;
     login_req.signing_public_key = Some(alice.signing_pk.clone());
     login_req.signing_secret_key = Some(alice.signing_sk.to_vec());
     login_req.install_session = Some(true);
