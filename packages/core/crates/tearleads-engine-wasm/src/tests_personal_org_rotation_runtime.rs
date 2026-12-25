@@ -105,6 +105,23 @@ pub(super) fn advance_to_next_put(
     }
 }
 
+pub(super) fn set_online(install: &mut Install, online: bool) -> Value {
+    call_ok(
+        &install.host,
+        &mut install.state,
+        "syncSetOnline",
+        &json!({ "online": online }),
+    )
+}
+
+pub(super) fn start_removal_to_put() -> (MockAuthServer, Install, Value, Request) {
+    let (keys, mut server, mut laptop, phone_id) = two_devices();
+    let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
+    let (status, put_req) = advance_to_next_put(&mut laptop, &mut server, started);
+    assert_eq!(marker_of(&laptop), Some(2));
+    (server, laptop, status, put_req)
+}
+
 pub(super) fn marker_of(install: &Install) -> Option<i64> {
     let mut storage = HostStoragePort::new(&install.host);
     get_pending_personal_org_rotation(&mut storage, ORIGIN, TEST_USER_ID).unwrap()
@@ -244,12 +261,7 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     let (keys, mut server, mut laptop, phone_id) = two_devices();
     let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
     let _ = advance_to_principal_policy_get(&mut laptop, &mut server, started);
-    let offline = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "syncSetOnline",
-        &json!({ "online": false }),
-    );
+    let offline = set_online(&mut laptop, false);
     let res = &offline["lastWorkflowResult"];
     assert_eq!(res["ok"], true, "{offline}");
     assert_eq!(res["data"]["personalOrgRotated"], false, "{res}");
@@ -257,12 +269,7 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     assert_eq!(marker_of(&laptop), Some(2));
     assert!(waiting_at_ms(&laptop).is_some());
 
-    let back_online = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "syncSetOnline",
-        &json!({ "online": true }),
-    );
+    let back_online = set_online(&mut laptop, true);
     let retry_req = pending(&back_online).expect("expected immediate retry on reconnect");
     assert!(
         retry_req.url.contains("/auth/device-states/"),
@@ -293,11 +300,8 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
 
 #[test]
 fn unanswered_removal_drop_arms_background_followup_without_restart() {
-    let (keys, mut server, mut laptop, phone_id) = two_devices();
-    let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
-    let (status, put_req) = advance_to_next_put(&mut laptop, &mut server, started);
+    let (mut server, mut laptop, status, put_req) = start_removal_to_put();
     assert_eq!(serve_request(&mut server, &status, put_req.id).0, 200);
-    assert_eq!(marker_of(&laptop), Some(2));
     assert_eq!(held_epochs(&laptop), 1);
 
     let dropped = call_ok(

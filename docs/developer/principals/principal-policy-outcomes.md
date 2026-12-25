@@ -86,7 +86,7 @@ A standalone or background
 (`flushPersonalOrgRotation`) is the exception: its request is not kept on disk
 across a yielding step; if the app closes meanwhile, a later check finds the
 groups that still have an old key. When a personal-organization rotation runs
-inline inside `removeDevice` and its commit `POST` gets no clear answer,
+inline inside `removeDevice` and its commit `PUT` gets no clear answer,
 however, the removal commits its savepoint together with that rotation's journal
 row, and the follow-up rotation resends and settles it.
 
