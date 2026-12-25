@@ -79,6 +79,8 @@ pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, Co
     page_match! {
         "tearleads.core.v1.CoreService/Ping" => core::CoreHandler, ping;
         "tearleads.core.v1.HashService/Sha256" => hash::HashHandler, sha256;
+        "tearleads.core.v1.HashService/Sha256StreamUpdate" => hash::HashHandler, sha256_stream_update;
+        "tearleads.core.v1.HashService/Sha256StreamFinalize" => hash::HashHandler, sha256_stream_finalize;
         "tearleads.core.v1.HashService/HmacSha256" => hash::HashHandler, hmac_sha256;
         "tearleads.core.v1.CanonicalService/CanonicalizeJson" => canonical::CanonicalHandler, canonicalize_json;
         "tearleads.core.v1.CanonicalService/KeyingDomainFrame" => canonical::CanonicalHandler, keying_domain_frame;

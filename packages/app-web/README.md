@@ -17,10 +17,13 @@ serve as a white screen until the next deploy.
 
 ## The page core
 
-The page runs some of the Rust core itself. Other hosts carry that WebAssembly
-inside their script; the production web build serves it as a file of its own,
-`tearleads-core-<hash>.wasm`, which is a smaller download and stays cached
-until the Rust code changes. The development servers keep the inline copy.
+The page runs a slim subset of the Rust core itself
+(`@tearleads/core/pkg/page/tearleads_page_wasm_bg.wasm`, built with
+`tearleads-wasm`'s `page-only` feature). Desktop and mobile renderers carry
+that slim WebAssembly inline; the production web build serves it as a file of
+its own, `tearleads-core-<hash>.wasm`, which is a smaller download and stays
+cached until the Rust code changes. The development servers keep the full
+inline copy.
 
 - [`pageCoreAsset.ts`](scripts/pageCoreAsset.ts) writes the file, preloads it
   from `index.html`, and resolves `@tearleads/core/wasm` to

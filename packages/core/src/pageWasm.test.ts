@@ -42,7 +42,7 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
     expect(pageWasm.byteLength).toBeLessThan(fullWasm.byteLength * 0.5);
   });
 
-  test("answers every browser/renderer page-helper RPC family", () => {
+  test("answers every browser/renderer page-helper RPC family", async () => {
     const core = createCoreServiceClient(pageCoreTransport);
     expect(core.ping({ message: "page" }).message).toBe("page");
 
@@ -50,6 +50,25 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
     expect(
       hash.sha256({ data: new TextEncoder().encode("abc") }).digest,
     ).toHaveLength(32);
+    // Inputs over 256 KiB cross the RPC boundary through streaming SHA-256
+    // (packages/crypto/src/primitives/hashClient.ts).
+    const largeChunk = new Uint8Array(256 * 1024).fill(0x61);
+    const tailChunk = new Uint8Array(64).fill(0x62);
+    const streamState = hash.sha256StreamUpdate({
+      data: largeChunk,
+      state: new Uint8Array(0),
+    }).state;
+    const streamedDigest = hash.sha256StreamFinalize({
+      data: tailChunk,
+      state: streamState,
+    }).digest;
+    const expectedLarge = new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new Uint8Array([...largeChunk, ...tailChunk]),
+      ),
+    );
+    expect(streamedDigest).toEqual(expectedLarge);
     expect(
       hash.hmacSha256({
         data: new TextEncoder().encode("msg"),
