@@ -4,7 +4,7 @@ use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_proto::engine::v1::window_item::Item;
 use tearleads_proto::engine::v1::{
-    ItemSyncState, ItemWindowSort, ListItemWindowRequest, ListItemWindowResponse, WindowItem,
+    ItemWindowSort, ListItemWindowRequest, ListItemWindowResponse, WindowItem,
 };
 
 use super::leading_refusal;
@@ -263,127 +263,6 @@ fn notes_of_no_folder_are_listed_by_organization() -> TestRes {
     Ok(())
 }
 
-/// Six hundred notes that waited before these, more than are listed as waiting at once.
-const WAITING: &[&str] = &[
-    "INSERT INTO containers (id, organization_id, parent_id, metadata_document_id, display_name,
-       local_created_at, local_updated_at, server_created_at)
-     VALUES ('twin', 'org', 'folder', 'server-name', 'Folder', '1', '1', '1'),
-            ('new-folder', 'org', 'folder', NULL, 'New', '1', '1', NULL)",
-    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
-     INSERT INTO document_projection (local_id, container_id, updated_at)
-     SELECT 'other-' || i, 'elsewhere', '1' FROM n",
-    "INSERT INTO document_projection (local_id, document_id, container_id, title, updated_at)
-     VALUES ('edited', 'server-edited', 'folder', '1', '1'),
-            ('filed', 'server-filed', 'folder', '2', '1'),
-            ('linked', 'server-linked', 'folder', '3', '1'),
-            ('moved', 'server-moved', 'folder', '4', '1'),
-            ('new', NULL, 'folder', '5', '1'),
-            ('quiet', 'server-quiet', 'folder', '6', '1'),
-            ('twin', 'server-twin', 'folder', '7', '1')",
-    "INSERT INTO documents (app_kind, local_id, document_id, snapshot_end_version, updated_at)
-     SELECT 'documents', local_id, document_id, 'v', updated_at FROM document_projection",
-    "INSERT INTO document_history_updates
-       (id, app_kind, local_id, update_data, origin, created_at, update_id)
-     SELECT local_id, 'documents', local_id, '', 'local',
-            iif(local_id LIKE 'other-%', '1', '2'), local_id
-     FROM document_projection WHERE local_id LIKE 'other-%' OR local_id IN ('edited', 'twin')
-     UNION ALL SELECT 'more', 'documents', 'edited', '', 'local', '2', 'more'
-     UNION ALL SELECT 'sent', 'documents', 'quiet', '', 'local', '2', NULL
-     UNION ALL SELECT 'name', 'container-metadata', 'twin', '', 'local', '2', 'name'
-     UNION ALL SELECT 'name-2', 'container-metadata', 'twin', '', 'local', '2', 'name-2'
-     UNION ALL SELECT 'name-3', 'container-metadata', 'twin', '', 'local', '2', 'name-3'",
-    "UPDATE documents SET sync_failure_code = 'request_too_large', sync_failure_message = 'big'
-     WHERE local_id = 'edited'",
-    "INSERT INTO document_pending_attachments
-       (local_id, slot_id, name, storage_key, byte_length, content_sha256, created_at)
-     VALUES ('filed', 'a', 'a.txt', 'a', 3, 'sha', '1'), ('filed', 'b', 'b.txt', 'b', 4, 'sha', '1')",
-    "INSERT INTO local_intents (id, lane, intent_type, subject_id, local_id, target_container_id,
-       sync_status, failure_code, last_error, created_at, updated_at)
-     VALUES ('1', 'document.placement', 'document.move', 'server-moved', 'moved', 'folder',
-             'denied', 'move_access_denied', 'no', '1', '1'),
-            ('2', 'document.placement', 'document.move', 'server-linked', NULL, 'folder',
-             'blocked', NULL, NULL, '1', '1'),
-            ('3', 'document.placement', 'document.move', 'server-quiet', 'quiet', 'folder',
-             'synced', NULL, NULL, '1', '1')",
-];
-
-#[test]
-fn each_item_tells_what_of_it_waits() -> TestRes {
-    let mut h = with_rows(WAITING)?;
-    let window = list(&mut h, &in_folder("folder"))?;
-    let quiet = ItemSyncState::default;
-    let mut edited = quiet();
-    edited.blocked = true;
-    edited.pending_update_count = 2;
-    edited.refusal_code = Some("request_too_large".to_owned());
-    edited.last_error = Some("big".to_owned());
-    let mut filed = quiet();
-    filed.pending_attachment_count = 2;
-    filed.pending_attachment_bytes = 7;
-    let mut linked = quiet();
-    linked.blocked = true;
-    linked.has_pending_intent = true;
-    let mut moved = linked.clone();
-    moved.refusal_code = Some("move_access_denied".to_owned());
-    moved.last_error = Some("no".to_owned());
-    let mut new = quiet();
-    new.local_only = true;
-    let mut twin = quiet();
-    twin.pending_update_count = 1;
-    let mut twin_folder = quiet();
-    // What waits of a folder is its name, and its summary says so as well.
-    twin_folder.has_pending_intent = true;
-    twin_folder.pending_update_count = 3;
-    let states = window.items.iter();
-    let states: Vec<_> = states
-        .map(|it| (id_of(it), it.sync_state.clone().unwrap_or_default()))
-        .collect();
-    let expected = [
-        ("twin", twin_folder),
-        ("new-folder", new.clone()),
-        ("edited", edited),
-        ("filed", filed),
-        ("linked", linked),
-        ("moved", moved),
-        ("new", new),
-        ("quiet", quiet()),
-        ("twin", twin),
-    ];
-    assert_eq!(states, expected);
-    Ok(())
-}
-
-#[test]
-fn a_note_waits_behind_the_refused_move_of_a_folder_that_is_not_listed() -> TestRes {
-    let mut h = with_rows(&[
-        "INSERT INTO containers (id, organization_id, parent_id, display_name,
-           local_created_at, local_updated_at)
-         VALUES ('moved', 'org', 'top', 'Moved', '1', '1'),
-                ('below', 'org', 'moved', 'Below', '1', '1')",
-        "INSERT INTO document_projection (local_id, document_id, container_id, updated_at)
-         VALUES ('note', 'server-note', 'below', '1')",
-        "INSERT INTO documents (app_kind, local_id, document_id, snapshot_end_version, updated_at)
-         VALUES ('documents', 'note', 'server-note', 'v', '1')",
-        "INSERT INTO document_history_updates
-           (id, app_kind, local_id, update_data, origin, created_at, update_id)
-         VALUES ('1', 'documents', 'note', '', 'local', '1', '1')",
-        "INSERT INTO local_intents (id, lane, intent_type, subject_id, target_container_id,
-           sync_status, failure_code, last_error, created_at, updated_at)
-         VALUES ('1', 'container.move', 'container.move', 'moved', 'top',
-                 'denied', 'move_access_denied', 'no', '1', '1')",
-    ])?;
-    for (folder, code) in [
-        ("top", "move_access_denied"),
-        ("below", "folder_move_refused"),
-    ] {
-        let window = list(&mut h, &in_folder(folder))?;
-        let state = window.items.first().and_then(|it| it.sync_state.as_ref());
-        let shown = state.map(|it| (it.blocked, it.refusal_code.as_deref()));
-        assert_eq!(shown, Some((true, Some(code))), "{folder}");
-    }
-    Ok(())
-}
-
 #[test]
 fn the_error_belongs_to_the_reason_that_is_shown() {
     use SyncRefusalCode::{
@@ -439,3 +318,6 @@ fn the_error_belongs_to_the_reason_that_is_shown() {
         assert_eq!(leading_refusal(refusals), expected, "{refusals:?}");
     }
 }
+
+#[path = "tests_item_window_waiting.rs"]
+mod waiting;
