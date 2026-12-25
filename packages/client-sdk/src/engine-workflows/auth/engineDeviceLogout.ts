@@ -6,6 +6,7 @@ import {
   EngineRemoteWorkflowError,
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
+import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
 import { resolveRootPublicKeys } from "./engineDeviceIdentityHelpers";
 
@@ -74,7 +75,8 @@ async function tryRevokeEnrolledDeviceOnLogout(input: {
     );
     return { status: "revoked" };
   } catch (error: unknown) {
-    if (input.signal.aborted) {
+    // The workflow has a timer of its own, which can end before the signal's.
+    if (input.signal.aborted || error instanceof WorkflowTimeoutError) {
       return { status: "timed_out" };
     }
     input.tearleads.logError("Failed to revoke device on logout", error);
