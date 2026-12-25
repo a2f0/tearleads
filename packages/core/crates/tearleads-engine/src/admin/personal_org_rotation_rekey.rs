@@ -12,7 +12,8 @@ use super::granted_folders::{FoldersRead, query_folders_to_rewrite, renew_return
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_remat::{
-    collect_member_targets, commit_rotated_group_with_rekeys, load_org_group_maps,
+    RekeyPlanState, collect_member_targets, commit_rotated_group_with_rekeys, load_org_group_maps,
+    with_new_head,
 };
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, ensure_member_targets_resolved, refresh_own_devices,
@@ -27,21 +28,16 @@ use super::policy_mutations::{
 use super::policy_snapshot::{build_group_policy_ref, parse_snapshot_from_summary};
 use crate::sync::SyncError;
 use crate::sync::mutations::{
-    ContainerMutationContext, ContainerMutationPlanHead, ContainerRotationPlanInput,
-    build_container_rekey_plan, outdated_folder_above, path_container_ids,
-    rebase_on_deepest_ancestor,
+    ContainerMutationContext, ContainerRotationPlanInput, build_container_rekey_plan,
+    outdated_folder_above, path_container_ids, rebase_on_deepest_ancestor,
 };
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
-pub(super) struct RekeyPlanState {
-    pub(super) projections_by_id: BTreeMap<String, Value>,
-    pub(super) authored_paths: Vec<Value>,
-    pub(super) temp_keks: StringMap<Zeroizing<[u8; 32]>>,
-    pub(super) heads: Vec<ContainerMutationPlanHead>,
-    pub(super) requests: Vec<Value>,
-}
+/// How many times one group rotation refreshes behind recipients after reading
+/// its folders before returning [`SyncError::RecipientBehind`].
+const MAX_BEHIND_RETRIES: usize = 2;
 
 /// Reads the folders `ids` and verifies them. Leaves out one of `may_be_deleted` that was
 /// deleted, and adds it to `proven` once the proof is verified. See
@@ -260,30 +256,17 @@ where
     Ok(())
 }
 
-/// The directory of the organization once one of its groups is at `head`.
-fn with_new_head(
-    descriptor: &OrganizationAuthorityDescriptor,
-    head: &PrincipalHeadRef,
-) -> OrganizationAuthorityDescriptor {
-    let mut next = descriptor.clone();
-    next.group_heads
-        .retain(|other| other.principal_id != head.principal_id);
-    next.group_heads.push(head.clone());
-    next
-}
-
-/// How many times one group rotation refreshes behind recipients after reading
-/// its folders before returning [`SyncError::RecipientBehind`].
-const MAX_BEHIND_RETRIES: usize = 2;
-
-/// Refreshes any user whose cached device target in `trust` is behind
-/// `checkpoints` (for example after a deletion proof warmed a newer device
-/// chain), then reloads `checkpoints`.
+/// Refreshes any candidate user (group/admin members plus an optional recipient
+/// named by `RecipientBehind`) whose cached device target in `trust` is behind
+/// `checkpoints`, then reloads `checkpoints`.
+#[allow(clippy::too_many_arguments)]
 fn refresh_behind_members<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     actor: &PersonalOrgRotationActor<'_>,
     trust: &mut ResolvedRotationTrust,
+    candidates: &[String],
+    extra: Option<&str>,
     checkpoints: &mut RecipientCheckpoints,
     now_iso: &str,
 ) -> Result<bool, SyncError>
@@ -292,17 +275,19 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut behind: Vec<String> = trust
-        .user_targets
-        .iter()
-        .filter(|(_, target)| {
-            matches!(
-                checkpoints.check_target(target),
-                Err(SyncError::RecipientBehind(_))
-            )
-        })
-        .map(|(uid, _)| uid.clone())
-        .collect();
+    let mut behind = Vec::new();
+    for uid in candidates.iter().map(String::as_str).chain(extra) {
+        let Some(target) = trust.user_targets.get(uid) else {
+            continue;
+        };
+        if matches!(
+            checkpoints.check_target(target),
+            Err(SyncError::RecipientBehind(_))
+        ) && !behind.iter().any(|seen| seen == uid)
+        {
+            behind.push(uid.to_owned());
+        }
+    }
     if behind.is_empty() {
         return Ok(false);
     }
@@ -422,10 +407,21 @@ where
     let mut target_member_targets = collect_member_targets(trust, &target_snap.projection)?;
     let mut admin_targets = collect_member_targets(trust, &admins_snap.projection)?;
     let mut behind_retries = 0_usize;
+    let mut behind_user: Option<String> = None;
     loop {
         // An earlier pass or group may have verified newer devices of a member.
         let mut checkpoints = RecipientCheckpoints::load_with_identities(storage)?;
-        if refresh_behind_members(storage, client, actor, trust, &mut checkpoints, now_iso)? {
+        let extra = behind_user.take();
+        if refresh_behind_members(
+            storage,
+            client,
+            actor,
+            trust,
+            &member_ids,
+            extra.as_deref(),
+            &mut checkpoints,
+            now_iso,
+        )? {
             target_member_targets = collect_member_targets(trust, &target_snap.projection)?;
             admin_targets = collect_member_targets(trust, &admins_snap.projection)?;
         }
@@ -485,10 +481,11 @@ where
                 let grants = &mut target_snap.grants;
                 grants.retain(|grant| !without_grant.contains(&grant.container_id));
             }
-            Err(SyncError::RecipientBehind(Recipient::User(_)))
+            Err(SyncError::RecipientBehind(Recipient::User(uid)))
                 if effects.committed_requests.len() == committed_before
                     && behind_retries < MAX_BEHIND_RETRIES =>
             {
+                behind_user = Some(uid);
                 behind_retries += 1;
             }
             Err(err) => return Err(err),

@@ -8,6 +8,7 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 
+use crate::admin_personal_org_rotation_fixtures::merge_projection_batch_item;
 use crate::admin_roster_vouching_fixtures::{ALICE, NOW_ISO, ORG_ID, RosterUser};
 use crate::admin_shared_org_rotation_fixtures::{SharedOrg, SharedOrgHttp};
 use crate::admin_shared_org_rotation_folder_fixtures::actor;
@@ -20,6 +21,7 @@ use crate::sync_container_stale_projection_helpers::folder_in;
 use crate::sync_container_test_helpers::{
     SplitMixRng, UserActor, ack_from_mutation_request, make_root_plan,
 };
+use crate::sync_folder_deletion_helpers::encode_deletions;
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{TestRng, seed_container};
 
@@ -55,11 +57,17 @@ impl SharedOrgHttp {
         let mut body: Value = serde_json::from_slice(&answer.body).unwrap();
         let failure =
             json!({ "status": 404, "code": "container_not_found", "error": "Container not found" });
-        body["results"].as_array_mut().unwrap().extend(
-            missing
-                .iter()
-                .map(|id| json!({ "containerId": id, "failure": failure })),
-        );
+        for id in &missing {
+            if let Some(proof) = self.deletions.iter().find(|p| p["containerId"] == *id) {
+                let one: Value = serde_json::from_slice(&encode_deletions(&[proof]).body).unwrap();
+                merge_projection_batch_item(&mut body, one);
+            } else {
+                body["results"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({ "containerId": id, "failure": failure }));
+            }
+        }
         json_resp(200, &body)
     }
 

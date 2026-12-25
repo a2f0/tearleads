@@ -136,6 +136,20 @@ impl StatefulPersonalOrgHttp {
     }
 }
 
+/// Merges one single-item writer-projection batch response into `target`.
+pub(crate) fn merge_projection_batch_item(target: &mut Value, mut one: Value) {
+    for key in ["bundles", "policyEvidenceByOrganization"] {
+        target[key]
+            .as_object_mut()
+            .unwrap()
+            .append(one[key].as_object_mut().unwrap());
+    }
+    target["results"]
+        .as_array_mut()
+        .unwrap()
+        .push(one["results"][0].take());
+}
+
 impl HttpPort for StatefulPersonalOrgHttp {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
         let path = request.url.strip_prefix(ORIGIN).unwrap_or(&request.url);
@@ -174,7 +188,7 @@ impl HttpPort for StatefulPersonalOrgHttp {
                 "results": [],
             });
             for id in ids {
-                let mut one: Value =
+                let one: Value =
                     if !self.container.is_null() && self.container["containerId"] == *id {
                         serde_json::from_slice(
                             &encode_container_query_response(&[&self.container]).body,
@@ -191,18 +205,7 @@ impl HttpPort for StatefulPersonalOrgHttp {
                             "results": [{ "containerId": id, "failure": failure }],
                         })
                     };
-                answer["bundles"]
-                    .as_object_mut()
-                    .unwrap()
-                    .append(one["bundles"].as_object_mut().unwrap());
-                answer["policyEvidenceByOrganization"]
-                    .as_object_mut()
-                    .unwrap()
-                    .append(one["policyEvidenceByOrganization"].as_object_mut().unwrap());
-                answer["results"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(one["results"][0].take());
+                merge_projection_batch_item(&mut answer, one);
             }
             return Ok(json_resp(200, &answer));
         }

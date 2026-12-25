@@ -374,7 +374,7 @@ fn rotate_past_a_deleted_container(is_home_changed: bool) {
 /// wrapped to the newer state if still enrolled, or refusing if removed.
 #[test]
 fn a_rotation_that_signs_again_reloads_a_members_newer_devices() {
-    for remove_self in [false, true] {
+    for (remove_self, shared_org) in [(false, false), (true, false), (true, true)] {
         let mut rng = TestRng(77);
         let SharedAdminContainer {
             root,
@@ -397,11 +397,13 @@ fn a_rotation_that_signs_again_reloads_a_members_newer_devices() {
         http.deletion = sign_deletion(&mut SplitMixRng(20), &shared, &dev4_alice.author);
         http.next_chain = Some(later_chain);
 
-        let mut held = HeldProjectionCitations::default();
-        let outcome = run_flush(&mut db, &mut http, &mut rng, &mut held, &mat.actor(&root));
+        let actor = mat.actor(&root);
+        let outcome = rotate(shared_org, &mut db, &mut http, &mut rng, &actor);
         if remove_self {
-            let err = outcome.unwrap_err().to_string();
-            assert!(err.contains("was removed"), "{err}");
+            assert!(
+                matches!(outcome, Err(SyncError::OwnDevice(_))),
+                "shared={shared_org}: {outcome:?}"
+            );
             assert_eq!(http.commit_count, 0);
         } else {
             outcome.unwrap();
@@ -465,6 +467,11 @@ fn a_rotation_refreshes_a_behind_recipient_before_rekeying_live_folders() {
     let outcome = run_flush(&mut db, &mut http, &mut rng, &mut held, &mat.actor(&root));
     // Mock server returns empty containerMutations acks after accepting the Admins commit.
     assert_eq!(http.commit_count, 1, "{outcome:?}");
+    let ack_err = outcome.unwrap_err().to_string();
+    assert!(
+        ack_err.contains("mismatched containerMutations ack count"),
+        "{ack_err}"
+    );
     let latest_admins = http.admins_entries.last().unwrap();
     assert_eq!(
         latest_admins.4[0]["userDeviceStateHash"],
