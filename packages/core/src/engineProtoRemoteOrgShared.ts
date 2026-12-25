@@ -9,7 +9,7 @@ import {
   assertNeverOperation,
   type ProtoInit,
 } from "./engineProtoRemoteMappers";
-import { encodeCredentialBundleFields } from "./engineProtoSyncMappers";
+import { encodeAuthorCredentials } from "./engineProtoSyncMappers";
 import type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
@@ -89,14 +89,6 @@ export function encodePolicySigners(
 type GroupCommitInput = EngineRemoteGroupCommitBaseInput &
   EngineRemoteGroupCommitChange;
 
-function encodeChosenGroupName({
-  chosenGroupName,
-}: {
-  readonly chosenGroupName?: string;
-}) {
-  return chosenGroupName !== undefined ? { chosenGroupName } : {};
-}
-
 function encodeGroupCommitChange(
   change: EngineRemoteGroupCommitChange,
 ): ProtoInit<typeof RemoteGroupCommitSchema> {
@@ -107,11 +99,14 @@ function encodeGroupCommitChange(
       return {};
     case "addUserToGroup":
     case "removeUserFromGroup":
-      return { ...encodeChosenGroupName(change), userId: change.userId };
+      return {
+        chosenGroupName: change.chosenGroupName,
+        userId: change.userId,
+      };
     case "setGrant":
       return {
         accessLevel: change.accessLevel,
-        ...encodeChosenGroupName(change),
+        chosenGroupName: change.chosenGroupName,
         containerId: change.containerId,
       };
     case "revokeGrant":
@@ -125,21 +120,13 @@ export function encodeGroupCommit(
   input: GroupCommitInput,
   secrets: Uint8Array[],
 ): ProtoInit<typeof RemoteGroupCommitSchema> {
-  const { author, callerKeys, signerPublicKeys, userTargets } =
-    encodeCredentialBundleFields(input, secrets);
   return {
-    author,
-    ...(callerKeys !== undefined ? { callerKeys } : {}),
+    author: encodeAuthorCredentials(input.author, secrets),
     ...encodeGroupCommitChange(input),
     groupId: input.groupId,
-    ...(input.organizationStateHash !== undefined
-      ? { organizationStateHash: input.organizationStateHash }
-      : {}),
     ...(input.readModelCursor != null
       ? { readModelCursor: input.readModelCursor }
       : {}),
     scope: encodePolicyJournalScope(input.scope),
-    signerPublicKeys,
-    userTargets,
   };
 }

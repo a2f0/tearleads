@@ -97,7 +97,7 @@ function isEnrolledDeviceAuthor(
   );
 }
 
-function encodeAuthorCredentials(
+export function encodeAuthorCredentials(
   author: EngineWasmSyncAuthorInput,
   secrets: Uint8Array[],
 ) {

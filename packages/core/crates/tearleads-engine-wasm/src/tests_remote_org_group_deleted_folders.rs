@@ -65,7 +65,12 @@ struct Change {
 }
 
 /// This device holds the folder `id`, which is called "Taxes".
-fn store_folder(host: &NativeCallbackHost, id: &str, parent_id: Option<&str>, slot: Option<&str>) {
+pub(super) fn store_folder(
+    host: &NativeCallbackHost,
+    id: &str,
+    parent_id: Option<&str>,
+    slot: Option<&str>,
+) {
     let row = ContainerRecord {
         id: id.to_owned(),
         organization_id: ORG_ID.to_owned(),
@@ -104,7 +109,7 @@ impl SharedFolder {
         let folder = groups.shared_with(&cached_group(&groups.host, GROUP_ID), &actor);
         let other = container(&groups.host, OTHER_ID, None, None, &actor);
         store_folder(&groups.host, CONTAINER_ID, Some(HOME_ID), None);
-        let mut shared = Self {
+        Self {
             groups,
             folder,
             home_before: None,
@@ -116,16 +121,7 @@ impl SharedFolder {
             server: None,
             known_of_deleter: BTreeMap::new(),
             signed_again: 0,
-        };
-        shared.follow(&commit);
-        shared
-    }
-
-    /// The page reloads the directory before its next change.
-    fn follow(&mut self, commit: &Value) {
-        let directory = &commit["organizationPolicy"];
-        let head = compute_authored_policy_head(directory).unwrap();
-        self.groups.directory_hash = head.state_hash;
+        }
     }
 
     /// Asks for a change of the group. The server answers `answer` when the engine
@@ -310,7 +306,6 @@ impl SharedFolder {
         }
         let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
         assert_eq!(outcome, "committed", "{done}");
-        self.follow(body);
         body.clone()
     }
 

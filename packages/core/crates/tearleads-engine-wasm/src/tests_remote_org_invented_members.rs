@@ -1,6 +1,6 @@
-//! A member whom Alice's device has never met. The page asks who they are before it
-//! changes a group with them. The server answers, and it can make up the keys, the
-//! devices and the row of the list that it sends with them.
+//! A member whom Alice's device has never met. It asks who they are before it changes a
+//! group with them. The server answers, and it can make up the keys, the devices and the
+//! row of the list that it sends with them.
 
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 
@@ -148,32 +148,9 @@ impl Installs {
 
     /// Lets Alice join the group that Bob is in. Returns the commit, or why there is none.
     fn change_group(&mut self) -> Value {
-        let imported = self.import_bob();
-        if imported["ok"] != true {
-            return imported;
-        }
-        let Groups { host, state, .. } = &mut self.device;
-        let read = json!({
-            "operation": "deviceStateRead",
-            "userId": BOB_ID,
-            "rootSigningPublicKeyBase64": imported["data"]["signingPublicKey"],
-            "rootRecoveryPublicKeyBase64": imported["data"]["encapsulationPublicKey"],
-        });
-        let started = call_ok(host, state, "remoteAuthWorkflow", &read);
-        let devices = self.serve(started);
-        if devices["ok"] != true {
-            return devices;
-        }
-        let data = &devices["data"];
-        let mut change = self.device.fx.alice.as_new_member(USER_ID);
-        change["userTargets"] = json!([target_json(USER_ID, &self.device.fx.alice), {
-            "userId": BOB_ID,
-            "userDeviceStateHash": data["headStateHash"],
-            "userKeyEpoch": data["headKeyEpoch"],
-            "publicKeyBase64": data["headUserEncryptionPublicKey"],
-            "keyFingerprint": data["headUserEncryptionKeyFingerprint"],
-        }]);
-        let asked = self.device.ask("addUserToGroup", &change);
+        self.device.sign_in();
+        let change = self.device.fx.alice.as_new_member(USER_ID);
+        let asked = self.device.ask_plainly("addUserToGroup", &change);
         self.serve(asked)
     }
 
@@ -206,6 +183,10 @@ fn a_member_whom_the_server_makes_up_is_not_taken_for_the_real_one() {
     installs.posing = None;
     let commit = installs.change_group();
     assert_eq!(members(&commit, "groupPolicy"), [BOB_ID, USER_ID]);
+    // The device keeps what it has read of him once the change has an answer.
+    let refusal = json!({ "error": "no", "code": "forbidden" });
+    let Groups { host, state, .. } = &mut installs.device;
+    let _ = deliver_json(host, state, installs.sent, 403, &refusal);
     assert_eq!(installs.pinned(), Some(installs.bobs()));
 }
 

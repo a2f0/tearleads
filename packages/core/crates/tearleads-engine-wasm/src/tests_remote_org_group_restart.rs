@@ -22,8 +22,6 @@ mod names_read;
 mod removed_members;
 #[path = "tests_remote_org_group_restored.rs"]
 mod restored_policies;
-#[path = "tests_remote_org_group_started_over.rs"]
-mod started_over;
 
 /// The app of `user_id`, which has just started on what `host` has stored.
 fn started(host: NativeCallbackHost, user_id: &str) -> ProtoHarness {
@@ -283,7 +281,7 @@ fn a_folder_that_only_admins_open_is_shared_after_a_restart() {
 /// Earlier versions stored policies that nobody in the organization had signed.
 #[test]
 fn a_stored_group_counts_only_if_the_organization_names_its_state() {
-    let mut groups = Groups::live();
+    let mut groups = Groups::new();
     let _ = groups.create();
     let actor = live_actor(&groups.fx.alice, ORG_ID);
     let folder = groups.shared_with(&cached_group(&groups.host, MEMBER_GRP), &actor);

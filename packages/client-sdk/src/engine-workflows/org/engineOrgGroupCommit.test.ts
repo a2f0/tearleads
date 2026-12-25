@@ -32,11 +32,9 @@ const dummyCommitInput = {
     signerUserId: "user-1",
     signingFingerprint: "sig-1",
   },
-  callerKeys: {},
   containerId: "container-1",
   groupId: "group-1",
   operation: "revokeGrant",
-  organizationStateHash: "hash-1",
   scope: {
     identityBundleFormat: 2,
     identityTrustDomain: "https://api.example.test",
@@ -44,8 +42,6 @@ const dummyCommitInput = {
     signingFingerprint: "sig-1",
     userId: "user-1",
   },
-  signerPublicKeys: {},
-  userTargets: [],
 } as unknown as EngineRemoteGroupCommitBaseInput & {
   readonly containerId: string;
   readonly operation: "revokeGrant";

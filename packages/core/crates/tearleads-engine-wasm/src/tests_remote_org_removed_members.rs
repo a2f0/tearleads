@@ -1,6 +1,5 @@
 //! A person whom another admin has just removed from the organization, while this
-//! device still lists them. The page checks who they are by the list that it has. Only
-//! then it loads the newest policies, and adds the person to a group.
+//! device still lists them. The user adds them to a group.
 
 use tearleads_client::repos::org_read_model::{
     OrgDirectoryUserStatus, load_org_directory_users, load_org_read_model_state,
@@ -13,6 +12,7 @@ use super::*;
 mod invented_members;
 #[path = "tests_remote_org_vouched_joins.rs"]
 mod vouched_joins;
+use vouched_joins::{CUSTOM, MEMBERS};
 #[path = "tests_remote_org_vouched_shares.rs"]
 mod vouched_shares;
 
@@ -20,9 +20,9 @@ mod vouched_shares;
 struct Installs {
     device: Groups,
     server: Groups,
-    /// What the server lists of Bob's devices, and the key that they have.
+    bobs_keys: TestKeys,
+    /// What the server lists of Bob's devices.
     bobs_devices: Value,
-    bobs_key: Value,
     /// Whose keys and devices the server passes off as Bob's.
     posing: Option<TestKeys>,
     /// Whether the server lists Bob as active, as disabled, or not at all.
@@ -51,12 +51,16 @@ impl Installs {
         keys.device_hash.clone_from(&device_hash);
         bob.verify_as(&server.host, BOB_ID);
         server.fx.alice.verify_as(&server.host, USER_ID);
-        server.directory_hash = newest(&server, ORG_ID);
+        let people = json!([
+            target_json(USER_ID, &server.fx.alice),
+            target_json(BOB_ID, &keys)
+        ]);
+        server.install_keys(&people, &json!([]));
         let mut installs = Self {
             device: Groups::new(),
             server,
+            bobs_keys: keys,
             bobs_devices,
-            bobs_key: target_json(BOB_ID, &keys),
             posing: None,
             status: None,
             changes: 0,
@@ -78,10 +82,8 @@ impl Installs {
 
     /// The change that adds Bob to `group`.
     fn with_bob(&self, group: &str) -> Value {
-        let Groups { fx, .. } = &self.server;
-        let mut change = fx.bob.as_new_member(BOB_ID);
+        let mut change = self.server.fx.bob.as_new_member(BOB_ID);
         change["groupId"] = json!(group);
-        change["userTargets"] = json!([target_json(USER_ID, &fx.alice), self.bobs_key]);
         change
     }
 
@@ -258,19 +260,12 @@ impl Installs {
             let read = load_history(&mut self.device, server, &nobody, id, &Value::Null);
             assert_eq!(read["ok"], true, "{read}");
         }
-        let organization = newest(&self.device, ORG_ID);
-        assert_eq!(organization, newest(&self.server, ORG_ID));
-        self.device.directory_hash = organization;
+        assert_eq!(newest(&self.device, ORG_ID), newest(&self.server, ORG_ID));
     }
 
-    /// Loads the newest policies and Bob's devices, and asks to add him to `group`.
+    /// Asks to add Bob to `group`.
     fn add_bob(&mut self, group: &str) -> Value {
-        self.load_policies();
-        let Groups { host, fx, .. } = &self.device;
-        fx.bob.pin_as(host, BOB_ID, IdentityPinProvenance::Observed);
-        let change = self.with_bob(group);
-        let asked = self.device.ask("addUserToGroup", &change);
-        self.serve(asked)
+        self.join(if group == MEMBER_GRP { MEMBERS } else { CUSTOM })
     }
 
     /// The device sends no commit that adds Bob to `group`. It says that the members
@@ -300,16 +295,18 @@ fn members(commit: &Value, policy: &str) -> Vec<String> {
     ids.map(str::to_owned).collect()
 }
 
-/// Another admin removes Bob while Alice adds him. She is refused and sees that he is
-/// gone. After that the members do not vouch for him any more.
+/// The members do not vouch for him any more, whether or not Alice has read their list since.
 #[test]
 fn a_removed_member_does_not_come_back() {
-    for group in [GROUP_ID, MEMBER_GRP] {
+    for (group, has_read) in [(GROUP_ID, false), (MEMBER_GRP, false), (MEMBER_GRP, true)] {
         let mut installs = Installs::new(Some("active"));
         assert_eq!(installs.check_bob(), "roster_vouched");
         installs.remove_bob();
-        installs.assert_refused(group);
-        assert_eq!(installs.check_bob(), "unvouched", "{group}");
+        if has_read {
+            installs.read_list();
+        }
+        let answer = installs.add_bob(group);
+        assert_eq!(answer["data"], json!({ "status": "unvouched" }), "{group}");
     }
 }
 
@@ -370,27 +367,6 @@ fn somebody_new_is_enrolled_with_their_group() {
         assert_eq!(members(&commit, "memberPolicy"), [BOB_ID, USER_ID]);
         assert_eq!(members(&commit, "groupPolicy"), [BOB_ID]);
     }
-}
-
-/// Only the server has said which keys are Bob's.
-#[test]
-fn nobody_is_enrolled_without_an_identity_link() {
-    for group in [GROUP_ID, MEMBER_GRP] {
-        Installs::new(None).assert_refused(group);
-    }
-    let mut installs = Installs::new(Some("active"));
-    installs.remove_bob();
-    installs.read_list();
-    installs.assert_refused(MEMBER_GRP);
-}
-
-#[test]
-fn a_member_whom_the_others_vouch_for_joins_a_group() {
-    let mut installs = Installs::new(Some("active"));
-    assert_eq!(installs.check_bob(), "roster_vouched");
-    let commit = installs.add_bob(GROUP_ID);
-    assert_eq!(commit["memberPolicy"], Value::Null, "{commit}");
-    assert_eq!(members(&commit, "groupPolicy"), [BOB_ID]);
 }
 
 /// Without the newest list, Alice still sees Bob as a member. So she stays refused.
