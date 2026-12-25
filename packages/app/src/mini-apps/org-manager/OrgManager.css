@@ -197,7 +197,7 @@
   width: 100%;
 }
 
-/* A version's first change truncates; the count of the others never does. */
+/* A version's first change truncates; the count and missing-details notice never do. */
 .org-manager-policy-summary {
   display: flex;
   align-items: baseline;
@@ -205,6 +205,8 @@
   min-width: 0;
 }
 
-.org-manager-policy-summary-more {
+.org-manager-policy-summary-more,
+.org-manager-policy-summary-notice {
   flex: none;
+  white-space: nowrap;
 }

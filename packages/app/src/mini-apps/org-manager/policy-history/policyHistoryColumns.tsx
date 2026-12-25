@@ -86,13 +86,14 @@ interface PolicyHistoryCellParams {
 }
 
 /**
- * The first change, and how many more the detail lists. The count sits outside
- * the text that truncates: it is what says a row holds more than it shows.
+ * The first change, how many more the detail lists, and any notice that group
+ * details are missing. The count and notice sit outside the text that truncates
+ * so neither is cut off, and the notice is never counted as a change.
  */
 function PolicyChangeSummary({ names, row }: PolicyHistoryCellParams) {
-  const changes = describePolicyChanges(row, names);
+  const { changes, notice, title } = describePolicyChanges(row, names);
   return (
-    <span className="org-manager-policy-summary" title={changes.join("\n")}>
+    <span className="org-manager-policy-summary" title={title}>
       <MiniAppTableText>{changes[0]}</MiniAppTableText>
       {changes.length > 1 ? (
         <MiniAppTableText
@@ -101,6 +102,15 @@ function PolicyChangeSummary({ names, row }: PolicyHistoryCellParams) {
           truncate={false}
         >
           {getPolicyMoreChangesLabel(changes.length - 1)}
+        </MiniAppTableText>
+      ) : null}
+      {notice ? (
+        <MiniAppTableText
+          className="org-manager-policy-summary-notice"
+          muted
+          truncate={false}
+        >
+          {notice}
         </MiniAppTableText>
       ) : null}
     </span>
