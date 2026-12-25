@@ -6,15 +6,15 @@ use tearleads_engine::editing::{
     DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND, MAX_BLAME_CHARACTER_COUNT,
 };
 use tearleads_proto::engine::v1::{
-    CopyDocumentRequest, CopyDocumentResponse, DeleteDocumentRequest, DeleteDocumentResponse,
-    DocumentHistoryItem, EngineDocumentServiceHandler, InspectDocumentBlameRequest,
-    InspectDocumentBlameResponse, ListDocumentContainerLinksRequest,
-    ListDocumentContainerLinksResponse, ListDocumentHistoryRequest, ListDocumentHistoryResponse,
-    ListDocumentsRequest, ListDocumentsResponse, LocalCopyCondition, PurgeDocumentRequest,
-    PurgeDocumentResponse, ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest,
-    RelinkDocumentResponse, RestoreDocumentContentRequest, RestoreDocumentContentResponse,
-    RunIndexBackfillBatchRequest, RunIndexBackfillBatchResponse, SaveDocumentRequest,
-    SaveDocumentResponse,
+    CheckDocumentFilesRequest, CheckDocumentFilesResponse, CopyDocumentRequest,
+    CopyDocumentResponse, DeleteDocumentRequest, DeleteDocumentResponse, DocumentHistoryItem,
+    EngineDocumentServiceHandler, InspectDocumentBlameRequest, InspectDocumentBlameResponse,
+    ListDocumentContainerLinksRequest, ListDocumentContainerLinksResponse,
+    ListDocumentHistoryRequest, ListDocumentHistoryResponse, ListDocumentsRequest,
+    ListDocumentsResponse, LocalCopyCondition, PurgeDocumentRequest, PurgeDocumentResponse,
+    ReadDocumentRequest, ReadDocumentResponse, RelinkDocumentRequest, RelinkDocumentResponse,
+    RestoreDocumentContentRequest, RestoreDocumentContentResponse, RunIndexBackfillBatchRequest,
+    RunIndexBackfillBatchResponse, SaveDocumentRequest, SaveDocumentResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -41,6 +41,8 @@ use crate::read_transaction::ReadTransaction;
 
 #[path = "proto_document_copy.rs"]
 mod copy;
+#[path = "proto_document_files.rs"]
+mod files;
 
 const DELETE_DOCUMENT_SLICES: &[SliceId] = &[
     SliceId::Explorer,
@@ -70,6 +72,13 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
         request: CopyDocumentRequest,
     ) -> Result<CopyDocumentResponse, Self::Error> {
         copy::handle_copy_document(self, &request)
+    }
+
+    fn check_document_files(
+        &mut self,
+        request: CheckDocumentFilesRequest,
+    ) -> Result<CheckDocumentFilesResponse, Self::Error> {
+        files::handle_check_document_files(self, &request)
     }
 
     fn read_document(

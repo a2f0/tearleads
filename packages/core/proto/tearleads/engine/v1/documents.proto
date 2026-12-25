@@ -21,6 +21,7 @@ service EngineDocumentService {
   rpc RestoreDocumentContent(RestoreDocumentContentRequest) returns (RestoreDocumentContentResponse);
   rpc RunIndexBackfillBatch(RunIndexBackfillBatchRequest) returns (RunIndexBackfillBatchResponse);
   rpc InspectDocumentBlame(InspectDocumentBlameRequest) returns (InspectDocumentBlameResponse);
+  rpc CheckDocumentFiles(CheckDocumentFilesRequest) returns (CheckDocumentFilesResponse);
 }
 
 // Wrapper preserving explicit null (delete field) vs empty string in map<string, NullableStringValue>.
@@ -237,6 +238,40 @@ message ReadDocumentResponse {
   repeated DocumentRowData rows = 5;
   repeated DocumentAttachmentInfo attachments = 6;
   string version_vector = 7;
+}
+
+// A file by the slot that names it and by its content.
+message DocumentFileRef {
+  string slot_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string content_sha256 = 2 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+// Asks which of a document's files this device has. No file is read for it.
+message CheckDocumentFilesRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  repeated DocumentFileRef files = 2;
+}
+
+enum DocumentFileState {
+  DOCUMENT_FILE_STATE_UNSPECIFIED = 0;
+  // It is here, under `storage_key`.
+  DOCUMENT_FILE_STATE_HELD = 1;
+  // The slot has a file on record, and that is gone.
+  DOCUMENT_FILE_STATE_LOST = 2;
+  // It has not been here yet. The sync downloads it.
+  DOCUMENT_FILE_STATE_NOT_YET_HERE = 3;
+  // It could not be opened, which says nothing about whether it is lost.
+  DOCUMENT_FILE_STATE_UNREADABLE = 4;
+}
+
+message CheckedDocumentFile {
+  string slot_id = 1;
+  DocumentFileState state = 2;
+  optional string storage_key = 3;
+}
+
+message CheckDocumentFilesResponse {
+  repeated CheckedDocumentFile files = 1;
 }
 
 // What a local copy still has to be when it is deleted.

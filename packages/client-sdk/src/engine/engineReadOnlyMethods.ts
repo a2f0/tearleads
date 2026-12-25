@@ -33,6 +33,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "inspectDocumentBlame",
   "measureOrgDeviceDataUsage",
   "getPolicyJournalStatus",
+  "checkDocumentFiles",
   "listDocumentContainerLinks",
   "listDocumentHistory",
   "closeDocumentSession",

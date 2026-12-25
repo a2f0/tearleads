@@ -14,6 +14,7 @@ import type { DocumentsRuntime } from "../../workflows/shared/shellRuntimeTypes"
 import {
   applyFakeEdit,
   applyFakeRestore,
+  checkFakeFiles,
   type Edit,
   type EditCommand,
   EMPTY_STORED_DOCUMENT,
@@ -29,8 +30,8 @@ import {
  */
 export class ReplaceableEngine {
   readonly blobs = new Map<string, Uint8Array>();
-  /** If set, `readBlob` rejects with this error. */
-  blobReadError: Error | null = null;
+  /** Whether no file can be opened. */
+  hasUnreadableFiles = false;
   readonly disk = new Map<string, StoredDocument>();
   readonly edits: Edit[] = [];
   readonly openings: boolean[] = [];
@@ -172,11 +173,15 @@ export class ReplaceableEngine {
           intents: [...this.parkedIntents.values()],
           kind: "localIntents",
         };
-      case "readBlob":
-        if (this.blobReadError) throw this.blobReadError;
+      case "checkDocumentFiles":
         return {
-          bytes: this.blobs.get(command.storageKey) ?? null,
-          kind: "blobRead",
+          files: this.hasUnreadableFiles
+            ? command.files.map(({ slotId }) => ({
+                slotId,
+                state: "unreadable",
+              }))
+            : checkFakeFiles(this.blobs, command.files),
+          kind: "documentFilesChecked",
         };
       case "closeDocumentSession": {
         const closed = this.sessions.delete(command.localId);

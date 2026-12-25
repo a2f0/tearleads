@@ -397,11 +397,11 @@ test("a lost-after restore does not repeat when a replaced file is missing or un
   const newBytes = new TextEncoder().encode("new-file");
   const oldAtt = makeAttachment("slot-1", oldBytes, "old.txt");
   const newAtt = makeAttachment("slot-1", newBytes, "new.txt");
-  for (const blobReadError of [null, new Error("blob decryption failed")]) {
+  for (const isUnreadable of [false, true]) {
     const { engine, store } = await openNote(true, {
       attachments: [{ ...newAtt, storageKey: null }],
     });
-    engine.blobReadError = blobReadError;
+    engine.hasUnreadableFiles = isUnreadable;
     engine.nextSteps.push("lost-after");
     expect(
       await store.restoreContent({
