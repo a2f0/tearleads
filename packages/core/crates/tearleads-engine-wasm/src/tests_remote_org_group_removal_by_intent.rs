@@ -3,6 +3,7 @@
 
 use super::super::by_others::with_carol_and;
 use super::super::names::metadata_folder;
+use super::super::recipients::pin_identity;
 use super::*;
 
 /// The signed name of the group.
@@ -108,6 +109,25 @@ fn whoever_stays_and_is_new_to_this_device_gets_the_new_key() {
     assert_eq!(shared.known_of_deleter.len(), 0);
 }
 
+/// Bob is new in the organization, so he joins Members with the same change. Its new key goes
+/// to Carol as well, whom this device has not read.
+#[test]
+fn whoever_is_in_members_gets_its_new_key_when_somebody_joins_a_group() {
+    let (mut shared, _) = with_carol();
+    shared.groups.sign_in();
+    pin_identity(&shared.groups.host, BOB_ID, &shared.groups.fx.bob);
+    shared.server_knows(BOB_ID, &bobs_keys());
+    let asked = shared
+        .groups
+        .ask("addUserToGroup", &remove_from(GROUP_ID, BOB_ID, NAME));
+    let commit = shared.next_change(asked);
+    let given = commit.body["memberPolicy"]["memberEnvelopes"].to_string();
+    for user_id in [USER_ID, BOB_ID, CAROL_ID] {
+        assert!(given.contains(user_id), "{user_id}: {given}");
+    }
+    assert_eq!(recipients(&commit), [BOB_ID]);
+}
+
 #[test]
 fn nobody_leaves_a_group_of_another_name() {
     for (group_id, chosen) in [(GROUP_ID, "Executives"), (MEMBER_GRP, "Admins")] {
@@ -115,7 +135,12 @@ fn nobody_leaves_a_group_of_another_name() {
         let removal = remove_from(group_id, BOB_ID, chosen);
         let done = shared.remove_without_a_change(&removal);
         assert_eq!(done["data"]["outcome"], "other_group_name", "{done}");
-        assert_eq!(shared.incidents(), 1, "{chosen}");
+        let storage = &mut HostStoragePort::new(&shared.groups.host);
+        let [incident] = &list_security_incidents(storage, 10).unwrap()[..] else {
+            panic!("one incident");
+        };
+        assert_eq!(incident.object_kind, "principal");
+        assert_eq!(incident.object_id.as_deref(), Some(group_id));
     }
 }
 

@@ -368,6 +368,8 @@ message ListContactIdentityCandidatesResponse {
 
 message ListPendingWritesRequest {
   optional uint32 limit = 1;
+  // Whether to work out `intent_leavers`.
+  bool with_leavers = 2;
 }
 
 message ListPendingWritesResponse {

@@ -29,7 +29,7 @@ use tearleads_client::repos::move_leavers::{
 };
 use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::move_waits_for_target;
-use tearleads_core::canonical::{StringMap, StringSet, sort_stable_by};
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, is_cancelled};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngine;
@@ -41,24 +41,28 @@ use crate::sync_intent_select::MAX_INTENT_SCAN;
 use crate::sync_refused_moves::RefusedBefore;
 use crate::sync_runtime::WasmSyncRuntime;
 
-/// The moves that can go out, and those that wait for the creation of their new folder, in
-/// the order in which they were made.
 fn list_moves<S: StoragePort + ?Sized>(
     storage: &mut S,
+    status: LocalIntentSyncStatus,
 ) -> Result<Vec<LocalIntentRecord>, SyncError> {
-    let mut list = |status| {
-        let lane = LocalIntentLane::ContainerMove;
-        list_local_intents_by_lane_status_bounded(storage, lane, status, MAX_INTENT_SCAN)
-    };
-    let mut moves = list(LocalIntentSyncStatus::Pending)?;
-    if !moves.is_empty() {
-        let blocked = list(LocalIntentSyncStatus::Blocked)?;
-        // One with a reason was refused.
-        moves.extend(blocked.into_iter().filter(|i| i.failure_code.is_none()));
-        sort_stable_by(&mut moves, |a, b| {
-            (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id))
-        });
-    }
+    let lane = LocalIntentLane::ContainerMove;
+    Ok(list_local_intents_by_lane_status_bounded(
+        storage,
+        lane,
+        status,
+        MAX_INTENT_SCAN,
+    )?)
+}
+
+/// Adds the moves that wait for the creation of their new folder to the `pending` ones.
+fn with_blocked_moves<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    pending: Vec<LocalIntentRecord>,
+) -> Result<Vec<LocalIntentRecord>, SyncError> {
+    let mut moves = pending;
+    let blocked = list_moves(storage, LocalIntentSyncStatus::Blocked)?;
+    // One with a reason was refused.
+    moves.extend(blocked.into_iter().filter(|i| i.failure_code.is_none()));
     Ok(moves)
 }
 
@@ -165,16 +169,10 @@ fn find_never(queue: &[QueuedMove]) -> StringSet {
 }
 
 /// The folders whose move is kept back.
-fn keep_back(queue: &[QueuedMove], never: &StringSet) -> StringSet {
-    let mut kept_back = StringSet::new();
-    for queued in queue {
-        if queued.leavers.iter().any(|b| !never.contains(&b.name)) {
-            let _ = kept_back.insert(queued.name.clone());
-        }
-    }
-
-    // Nothing waits for what never goes.
-    let mut gone = never.clone();
+fn keep_back(queue: &[QueuedMove]) -> StringSet {
+    let with_leavers = queue.iter().filter(|queued| !queued.leavers.is_empty());
+    let mut kept_back: StringSet = with_leavers.map(|queued| queued.name.clone()).collect();
+    let mut gone = StringSet::new();
     loop {
         while let Some(queued) = queue.iter().find(|queued| {
             let mut needs = queued.needs.iter();
@@ -192,7 +190,7 @@ fn keep_back(queue: &[QueuedMove], never: &StringSet) -> StringSet {
             return kept_back;
         };
         let mut leavers = first.leavers.iter();
-        if !leavers.any(|b| gone.contains(&b.name) && !never.contains(&b.name)) {
+        if !leavers.any(|before| gone.contains(&before.name)) {
             let _ = kept_back.remove(&first.name);
         }
         let _ = gone.insert(first.name.clone());
@@ -265,7 +263,7 @@ fn queue_notes<S: StoragePort + ?Sized>(
     };
     Ok(QueuedMove {
         name,
-        waits: waits || waits_for_user,
+        waits,
         waits_for_user: waits_for_user || reasons.user,
         needs: reasons.needs,
         leavers: Vec::new(),
@@ -278,9 +276,6 @@ fn find_kept_back<S: StoragePort + ?Sized>(
     storage: &mut S,
     moves: &[LocalIntentRecord],
 ) -> Result<StringMap<WaitsFor>, SyncError> {
-    if moves.is_empty() {
-        return Ok(StringMap::new());
-    }
     let with_leavers = folders_with_leavers(storage, &engine.config().app_kind)?;
     if with_leavers.is_empty() {
         return Ok(StringMap::new());
@@ -334,10 +329,15 @@ fn find_kept_back<S: StoragePort + ?Sized>(
         }
     }
     let never = find_never(&queue);
-    let kept_back = keep_back(&queue, &never);
+    for queued in &mut queue {
+        queued
+            .leavers
+            .retain(|before| !never.contains(&before.name));
+    }
+    let kept_back = keep_back(&queue);
     let mut waiting = StringMap::new();
     for queued in queue.iter().filter(|q| kept_back.contains(&q.name)) {
-        let mut leavers = queued.leavers.iter().filter(|b| !never.contains(&b.name));
+        let mut leavers = queued.leavers.iter();
         if let Some(first) = leavers.next() {
             let mut all = first.moves.clone();
             all.count += leavers.map(|before| before.moves.count).sum::<u64>();
@@ -359,7 +359,8 @@ pub(crate) fn name_leavers<S: StoragePort + ?Sized>(
     if !writes.local_intents.iter().any(|i| is_folder_move(&i)) {
         return Ok(());
     }
-    let moves = list_moves(storage)?;
+    let pending = list_moves(storage, LocalIntentSyncStatus::Pending)?;
+    let moves = with_blocked_moves(storage, pending)?;
     let kept_back = find_kept_back(engine, storage, &moves)?;
     for intent in writes.local_intents.iter().filter(is_folder_move) {
         let Some(waits_for) = kept_back.get(&intent.subject_id) else {
@@ -382,7 +383,11 @@ pub(crate) fn select_move_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
     later: &mut RefusedBefore,
 ) -> Result<Option<LocalIntentRecord>, SyncError> {
-    let moves = list_moves(storage)?;
+    let pending = list_moves(storage, LocalIntentSyncStatus::Pending)?;
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    let moves = with_blocked_moves(storage, pending)?;
     let kept_back = find_kept_back(&runtime.engine, storage, &moves)?;
     for intent in moves {
         if kept_back.contains_key(&intent.subject_id)
@@ -397,3 +402,7 @@ pub(crate) fn select_move_intent<S: StoragePort + ?Sized>(
     }
     Ok(None)
 }
+
+#[cfg(test)]
+#[path = "tests_move_order.rs"]
+mod tests;
