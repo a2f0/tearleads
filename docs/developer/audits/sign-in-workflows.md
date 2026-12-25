@@ -130,8 +130,9 @@ organizations an administrator's install finds the outdated groups with a
 another administrator signed them. These cases are still open, and each needs a
 change in the engine:
 
-- **A shared group can stay on the old key for a day**, or longer if no
-  administrator's client runs, because the server does not announce new keys.
+- **A shared group can stay on the old key** until an administrator's client runs,
+  and then for up to a day if the server keeps the new key to itself. It normally
+  [names it](../../sync/organization-read-model-sync.md#newer-member-keys).
 - **A group with a deleted folder** does not rotate, see
   [engine cutover gaps](engine-cutover-gaps.md#3-a-deleted-folder-blocks-group-changes).
 - **A personal organization with a member this install never verified** does not
