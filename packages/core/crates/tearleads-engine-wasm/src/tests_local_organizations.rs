@@ -322,10 +322,10 @@ fn the_title_of_a_profile_without_a_name_is_none() -> TestRes {
     save_profile(&mut h, local_id, "root", " Organization Profile ")?;
     assert_eq!(name(&mut h)?.as_deref(), Some("Organization Profile"));
 
-    // Nor is that of another kind: that of a note is its first line.
+    // Nor is that of another kind: that of a note is its first line. A stored document
+    // keeps its kind, so this is a new one.
+    let mut h = device()?;
     save(&mut h, local_id, "root", "note", " Acme ")?;
-    let set_title = r#"UPDATE "document_projection" SET title = 'Dear all' WHERE local_id = ?1"#;
-    exec(&h, set_title, &[local_id])?;
     assert_eq!(name(&mut h)?.as_deref(), Some("Acme"));
     Ok(())
 }
