@@ -21,6 +21,11 @@ wrapped for an old one.
 | After such a look, when the organization changed, a newer key is known, or the user verified the member through a link | The first 2, and 1 for each refused member and each member not read in the last 10 minutes |
 | Any other start, and any other user | None |
 
+Every administrator's install that is online looks when a new key is named, so one
+removed device costs as many looks as there are such installs. The first to finish
+gives the new keys. The others find nothing left to change, or lose the race to
+commit and read again.
+
 A run stops after about 24 requests and begins with the first two again, so a
 look costs about 6 requests for 5 members, 55 for 50, and 550 for 500. They go
 out one after another, never at the same time, because no route answers for
