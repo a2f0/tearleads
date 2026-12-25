@@ -105,8 +105,8 @@ enum RemoteAuthWorkflowOperation {
 }
 
 message RemoteAuthWorkflowRequest {
-  reserved 1;
-  reserved "params_json";
+  reserved 1, 7;
+  reserved "params_json", "use_enrolled_device_key";
   RemoteAuthWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -115,7 +115,6 @@ message RemoteAuthWorkflowRequest {
   ];
   optional string user_id = 5 [(tearleads.core.v1.require_well_formed) = true];
   optional string root_signing_key_fingerprint = 6 [(tearleads.core.v1.require_well_formed) = true];
-  bool use_enrolled_device_key = 7;
   optional bytes signing_public_key = 8;
   optional bytes signing_secret_key = 9 [(tearleads.core.v1.zeroize) = true];
   optional bytes recovery_public_key = 10;
@@ -166,6 +165,8 @@ message RemoteAuthWorkflowRequest {
   bool remember_device = 38;
   RemoteTwoFactorMethod two_factor_method = 39;
   optional string session_id = 40 [(tearleads.core.v1.require_well_formed) = true];
+  // A person asked to use this install with the account, so a login may add it to the devices.
+  bool add_device = 41;
 }
 
 message RemoteAuthWorkflowResponse {

@@ -5,6 +5,7 @@ use tearleads_engine::auth::device_management::DeviceFieldUpdate;
 use tearleads_proto::engine::v1::{RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest};
 use zeroize::Zeroizing;
 
+use crate::commands_remote_auth_key::SignInOffer;
 use crate::commands_remote_auth_pairing_handoff::parse_pairing_handoff_value;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor, OwnedTwoFactorInput};
 use crate::proto_dispatch::{EngineProtoError, require_opt_non_empty, validate_opt_non_empty};
@@ -76,30 +77,24 @@ fn decode_code_and_method(
 }
 
 fn decode_login(req: &RemoteAuthWorkflowRequest) -> Result<AuthWorkflowSpec, EngineProtoError> {
-    let (signing_public_key, signing_secret_key) = if req.use_enrolled_device_key {
-        (None, None)
+    let root_key = if req.signing_public_key.is_some() || req.signing_secret_key.is_some() {
+        let public = require_bytes(req.signing_public_key.as_ref(), "signingPublicKey")?;
+        let secret = require_secret_bytes(req.signing_secret_key.as_ref(), "signingSecretKey")?;
+        Some((public, secret))
     } else {
-        (
-            Some(require_bytes(
-                req.signing_public_key.as_ref(),
-                "signingPublicKey",
-            )?),
-            Some(require_secret_bytes(
-                req.signing_secret_key.as_ref(),
-                "signingSecretKey",
-            )?),
-        )
+        None
     };
     let (two_factor, two_factor_device_token, install_session) = decode_two_factor_tail(req)?;
     Ok(AuthWorkflowSpec::Login {
-        user_id: opt_string(req.user_id.as_deref(), "userId")?,
-        root_signing_key_fingerprint: opt_string(
-            req.root_signing_key_fingerprint.as_deref(),
-            "rootSigningKeyFingerprint",
-        )?,
-        use_enrolled_device_key: req.use_enrolled_device_key,
-        signing_public_key,
-        signing_secret_key,
+        offer: SignInOffer {
+            user_id: opt_string(req.user_id.as_deref(), "userId")?,
+            root_key,
+            root_fingerprint: opt_string(
+                req.root_signing_key_fingerprint.as_deref(),
+                "rootSigningKeyFingerprint",
+            )?,
+            add_device: req.add_device,
+        },
         challenge_hex: opt_string(req.challenge_hex.as_deref(), "challengeHex")?,
         two_factor,
         two_factor_device_token,

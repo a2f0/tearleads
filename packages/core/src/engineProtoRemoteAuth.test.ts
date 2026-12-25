@@ -280,7 +280,6 @@ describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow opera
           {
             claimToken: CLAIM,
             operation: "login",
-            useEnrolledDeviceKey: true,
             userId: USER_ID,
           },
           { operation: "pollDevicePairingStatus", pairingId: "missing-pair" },

@@ -30,7 +30,7 @@ pub use super::device_pairing_approver::{
     ApprovedDevicePairingOutcome, DevicePairingCandidate, approve_device_pairing,
     inspect_device_pairing,
 };
-pub use super::device_pairing_replace::require_stored_device_unknown;
+pub use super::device_pairing_replace::{is_unknown_sign_in_key, require_stored_device_unknown};
 use super::device_pairing_replace::{lists_stored_device, withdraw_paired_device};
 use super::device_pairing_types::persist_paired_enrollment_atomically;
 pub use super::device_pairing_types::{

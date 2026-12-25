@@ -262,7 +262,7 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
         Ok(OpenDocumentSessionResponse {
             snapshot: Some(encode_session_snapshot_proto(
                 out.snapshot,
-                &out.storage_keys,
+                &out.files,
                 Some(out.created),
                 None,
             )),
@@ -353,12 +353,8 @@ impl<H: EngineHostCallbacks> EngineDocumentSessionServiceHandler for EngineDispa
             self.state.bump_slices(&[SliceId::DocumentSession]);
         }
 
-        let mut snapshot = encode_session_snapshot_proto(
-            out.snapshot,
-            &out.storage_keys,
-            None,
-            Some(out.persisted),
-        );
+        let mut snapshot =
+            encode_session_snapshot_proto(out.snapshot, &out.files, None, Some(out.persisted));
         snapshot.overtaken = out.overtaken;
         Ok(ApplyDocumentSessionEditResponse {
             snapshot: Some(snapshot),

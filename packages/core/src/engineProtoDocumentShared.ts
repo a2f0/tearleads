@@ -1,5 +1,6 @@
 import { toOptionalBigInt } from "./engineProtoBackupMethods";
 import type {
+  EngineDocumentAttachmentCopy,
   EngineDocumentAttributionInterval,
   EngineDocumentBlameReport,
   EngineDocumentFieldBlame,
@@ -9,13 +10,14 @@ import type {
 } from "./engineSessionTypes";
 import type { EngineWasmDocumentSummary } from "./engineWasmTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
-import type {
-  DocumentAttachmentInfo,
-  DocumentBlameReport,
-  DocumentFieldBlame,
-  DocumentRowData,
-  DocumentSummary,
-  DocumentValidationIssue,
+import {
+  DocumentAttachmentCopy,
+  type DocumentAttachmentInfo,
+  type DocumentBlameReport,
+  type DocumentFieldBlame,
+  type DocumentRowData,
+  type DocumentSummary,
+  type DocumentValidationIssue,
 } from "./generated/tearleads/engine/v1/documents_pb";
 import type { LoadDocumentSummaryResponse } from "./generated/tearleads/engine/v1/queries_pb";
 import { assertWellFormedString, TearleadsCoreError } from "./rpc";
@@ -108,12 +110,21 @@ export function mapDocumentRowData(
   };
 }
 
+const ATTACHMENT_COPIES: Partial<
+  Record<DocumentAttachmentCopy, EngineDocumentAttachmentCopy>
+> = {
+  [DocumentAttachmentCopy.DIFFERS]: "differs",
+  [DocumentAttachmentCopy.WAITS_FOR_UPLOAD]: "waits-for-upload",
+};
+
 export function mapDocumentAttachmentInfo(
   att: DocumentAttachmentInfo,
 ): EngineDocumentSessionAttachment {
+  const copy = ATTACHMENT_COPIES[att.copy];
   return {
     byteLength: Number(att.byteLength),
     contentSha256: att.contentSha256,
+    ...(copy !== undefined ? { copy } : {}),
     mimeType: att.mimeType ?? null,
     name: att.name,
     slotId: att.slotId,

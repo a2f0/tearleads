@@ -46,7 +46,7 @@ test("only who asks for it learns what has to leave a folder", () => {
 });
 
 test("a folder that is kept back says what has to leave it", () => {
-  const { localIntents } = mapPendingWritesResponse(
+  const { leaversError, localIntents } = mapPendingWritesResponse(
     create(ListPendingWritesResponseSchema, {
       intentLeavers: {
         named: { isFolder: true, name: "Budget", others: 2n },
@@ -58,11 +58,19 @@ test("a folder that is kept back says what has to leave it", () => {
       })),
     }),
   );
+  expect(leaversError).toBeNull();
   expect(localIntents.map(({ leaver }) => leaver)).toEqual([
     { isFolder: true, name: "Budget", others: 2 },
     { isFolder: false, name: null, others: 0 },
     null,
   ]);
+
+  const failed = mapPendingWritesResponse(
+    create(ListPendingWritesResponseSchema, {
+      leaversError: "sqlite: missing table",
+    }),
+  );
+  expect(failed.leaversError).toBe("sqlite: missing table");
 });
 
 test("a waiting write says how its last try ended, if one failed", () => {

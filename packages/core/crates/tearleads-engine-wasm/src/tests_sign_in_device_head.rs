@@ -30,7 +30,6 @@ fn start_sign_in(install: &mut Install) -> Value {
             "operation": "login",
             "claimToken": "a-token-for-this-sign-in",
             "userId": TEST_USER_ID,
-            "useEnrolledDeviceKey": true,
         }),
     )
 }

@@ -1,6 +1,9 @@
 import type { EngineDocumentSessionSnapshot } from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
-import type { DocumentSnapshot } from "../../stores/documents/types";
+import type {
+  DocumentAttachmentStatus,
+  DocumentSnapshot,
+} from "../../stores/documents/types";
 import { refreshEngineUnsavedDocuments } from "../engineDocumentWritesRegistry";
 import {
   buildOpenSessionParams,
@@ -50,6 +53,25 @@ function stillLostFiles(
   );
 }
 
+/**
+ * That a file is lost says more than that it waits. Without a sign-in nothing is
+ * syncing, however long a file waits.
+ */
+export function attachmentStatuses(
+  state: EngineDocumentStoreState,
+  session: EngineDocumentSessionSnapshot,
+  lostFiles: ReadonlySet<string>,
+): Readonly<Record<string, DocumentAttachmentStatus>> {
+  const statuses: Record<string, DocumentAttachmentStatus> = {};
+  for (const { copy, slotId } of session.attachments) {
+    if (lostFiles.has(slotId)) statuses[slotId] = "unavailable";
+    else if (copy === "differs") statuses[slotId] = "intent-mismatch";
+    else if (copy === "waits-for-upload" && state.runtime.auth.isAuthenticated)
+      statuses[slotId] = "syncing";
+  }
+  return statuses;
+}
+
 function applyEngineSessionSnapshotToState(
   state: EngineDocumentStoreState,
   session: EngineDocumentSessionSnapshot,
@@ -76,13 +98,7 @@ function applyEngineSessionSnapshotToState(
     }
   }
   state.storageKeysBySlot = nextStorageKeys;
-  state.statusBySlot = Object.fromEntries(
-    Object.entries(state.statusBySlot).filter(
-      ([slotId, status]) =>
-        activeSlots.has(slotId) &&
-        (status !== "unavailable" || lostFiles.has(slotId)),
-    ),
-  );
+  state.statusBySlot = attachmentStatuses(state, session, lostFiles);
   const mapped = mapEngineSessionToDocumentSnapshot(session, state.snapshot, {
     attachmentStatusBySlotId: { ...state.statusBySlot },
     attachmentStorageKeyBySlotId: { ...state.storageKeysBySlot },
