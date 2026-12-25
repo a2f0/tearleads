@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
-import { renderSharedItemVisual } from "./itemVisual";
+import { getSharedItemDisplayName, renderSharedItemVisual } from "./itemVisual";
 import {
   isAttentionSyncStatus,
   ObjectSyncStateBadge,
@@ -167,4 +167,19 @@ describe("ObjectSyncStateBadge", () => {
     expect(isAttentionSyncStatus("synced")).toBe(false);
     expect(isAttentionSyncStatus("pending")).toBe(false);
   });
+});
+
+test("only the viewer's own contact is called by who they are", () => {
+  const nameOf = (localId: string, name: string) =>
+    getSharedItemDisplayName({
+      currentSelfContactLocalId: "contact-self",
+      currentSigningFingerprint: "fingerprint-1",
+      currentUserId: "user-self",
+      row: { documentKind: "contact", itemKind: "document", localId, name },
+    });
+  expect(nameOf("contact-self", "user-self")).toContain("You");
+  // Somebody shared their folder of contacts, with their own contact in it.
+  expect(nameOf("contact-of-alice", "Untitled contact")).toBe(
+    "Untitled contact",
+  );
 });

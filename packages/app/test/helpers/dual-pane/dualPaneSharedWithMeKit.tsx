@@ -48,15 +48,6 @@ export function rowShowsStatus(
   return row !== null && cellText(row, 3).split(", ").includes(status);
 }
 
-/** The row for the pane's own workspace root. */
-export function workspaceRootRow(pane: HTMLElement): HTMLElement | null {
-  return (
-    sharedWithMeRows(pane).find(
-      (row) => rowName(row) === SHARED_WITH_ME_LABELS.workspaceRoot,
-    ) ?? null
-  );
-}
-
 /**
  * The founder's organization as a dual-pane peer sees it: the first row that
  * is not the peer's own workspace root. Both organizations use the default

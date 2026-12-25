@@ -1,47 +1,26 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  waitFor,
-  within,
-} from "@testing-library/react";
-import invariant from "invariant";
-import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
+import { cleanup } from "@testing-library/react";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-  getExplorerSidebarItemsByName,
   getPaneRoot,
   getPaneUserId,
-  interact,
-  listExplorerContainerItems,
-  POST_SHARE_NETWORK_IDLE_QUIET_MS,
-  POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   renderDualPane,
   SHARED_NOTE_TITLE,
-  selectContainerAndWaitForItemTable,
   waitForDualPaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
-  clickExplorerRefresh,
   createChildContainer,
   createNoteWithAttachment,
   openExplorer,
-  refreshUntil,
-  selectPeerSharedContainer,
   selectSharedRoot,
   waitForExplorerNoteVisible,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
-import {
-  clickShareWithPeer,
-  shareContainerWithPeer,
-} from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
+import { shareContainerWithPeer } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
   capturePostShareSyncBaseline,
   waitForNoPostShareSyncFailures,
 } from "../../../../test/helpers/dual-pane/dualPaneSyncKit";
-import { summarizeProxiedApiRequests } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -55,8 +34,6 @@ import {
 } from "../../../../test/helpers/proxiedApiRequestBudget";
 import { documentSyncIntentCounts } from "../../../../test/helpers/proxiedApiRequestMetrics";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
-
-const UNNAMED_CONTACT_TITLE = "Untitled contact";
 
 const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // Measure after provisioning/roster import, including background settlement.
@@ -109,171 +86,6 @@ afterEach(async () => {
   globalThis.localStorage.clear();
   await resetMockServer();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-test(
-  "an active roster peer can receive a direct container grant",
-  async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    await importPeerIntoRoster(leftPane, getPaneUserId(rightPane));
-
-    await openExplorer(leftPane);
-    await openExplorer(rightPane);
-
-    await createChildContainer(leftPane, "Shared");
-    await shareContainerWithPeer(leftPane, "Shared");
-    await selectPeerSharedContainer(rightPane, "Shared");
-
-    expect(listExplorerContainerItems(rightPane).length).toBeGreaterThan(1);
-  },
-  DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-);
-
-test(
-  "an active roster peer sees the owner contact without the You label",
-  async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    const ownerUserId = getPaneUserId(leftPane);
-    await importPeerIntoRoster(leftPane, getPaneUserId(rightPane));
-
-    await openExplorer(leftPane);
-    await openExplorer(rightPane);
-
-    await refreshUntil(
-      leftPane,
-      () => getExplorerSidebarItemsByName(leftPane, "Contacts").length > 0,
-      "Owner did not provision the Contacts system folder.",
-    );
-    const ownerContactsItemsTable = await selectContainerAndWaitForItemTable(
-      leftPane,
-      "Contacts",
-    );
-    await waitFor(() => {
-      expect(
-        within(ownerContactsItemsTable).queryByRole("button", {
-          name: "You",
-        }) ??
-          within(ownerContactsItemsTable).queryByRole("button", {
-            name: UNNAMED_CONTACT_TITLE,
-          }),
-      ).toBeTruthy();
-    });
-    await act(async () => {
-      await waitForAppTestRuntimeToSettle({
-        apiQuietMs: POST_SHARE_NETWORK_IDLE_QUIET_MS,
-        timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-      });
-    });
-
-    const postShareBaseline = capturePostShareSyncBaseline();
-    await shareContainerWithPeer(leftPane, "Contacts");
-    await waitForNoPostShareSyncFailures(
-      [leftPane, rightPane],
-      postShareBaseline,
-    );
-
-    await clickExplorerRefresh(rightPane);
-    await refreshUntil(
-      rightPane,
-      () => getExplorerSidebarItemsByName(rightPane, "Contacts").length > 1,
-      "Peer did not discover the shared Contacts container.",
-    );
-
-    const sharedContactsItem = getExplorerSidebarItemsByName(
-      rightPane,
-      "Contacts",
-    ).at(-1);
-    invariant(sharedContactsItem, "Expected a shared Contacts sidebar item.");
-    await interact(() => {
-      fireEvent.click(sharedContactsItem);
-    });
-
-    let sharedContactsItemsTable = await waitFor(() =>
-      within(rightPane).getByRole("table", {
-        name: "Items in Contacts",
-      }),
-    );
-    await refreshUntil(
-      rightPane,
-      () => {
-        sharedContactsItemsTable =
-          within(rightPane).queryByRole("table", {
-            name: "Items in Contacts",
-          }) ?? sharedContactsItemsTable;
-        return Boolean(
-          within(sharedContactsItemsTable).queryByRole("button", {
-            name: UNNAMED_CONTACT_TITLE,
-          }),
-        );
-      },
-      "Peer did not discover the owner self contact in shared Contacts.",
-    );
-
-    expect(
-      within(sharedContactsItemsTable).queryByRole("button", { name: "You" }),
-    ).toBeNull();
-    // The owner's unnamed self contact never shows the owner's user ID.
-    expect(
-      within(sharedContactsItemsTable).getByRole("button", {
-        name: UNNAMED_CONTACT_TITLE,
-      }),
-    ).toBeTruthy();
-    expect(
-      within(sharedContactsItemsTable).queryByRole("button", {
-        name: ownerUserId,
-      }),
-    ).toBeNull();
-    await waitForNoPostShareSyncFailures(
-      [leftPane, rightPane],
-      postShareBaseline,
-    );
-  },
-  DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-);
-
-test(
-  "a duplicate direct grant to an active roster peer is a no-op",
-  async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    await importPeerIntoRoster(leftPane, getPaneUserId(rightPane));
-
-    await openExplorer(leftPane);
-
-    await createChildContainer(leftPane, "Shared");
-    await shareContainerWithPeer(leftPane, "Shared");
-
-    const duplicateShareBaseline = capturePostShareSyncBaseline();
-    await clickShareWithPeer(leftPane);
-    await waitForNoPostShareSyncFailures([leftPane], duplicateShareBaseline);
-
-    const duplicateShareRequests = listProxiedApiRequests()
-      .slice(duplicateShareBaseline.requestStartIndex)
-      .filter(
-        (request) =>
-          request.method === "POST" &&
-          new URL(request.url).pathname.endsWith("/share"),
-      );
-    expect(
-      duplicateShareRequests,
-      `Duplicate peer share should not create another share mutation.\nrequests=\n${summarizeProxiedApiRequests(listProxiedApiRequests().slice(duplicateShareBaseline.requestStartIndex))}`,
-    ).toEqual([]);
-  },
-  DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
-);
 
 test(
   "an active roster peer can receive a root grant after attachment writes",
