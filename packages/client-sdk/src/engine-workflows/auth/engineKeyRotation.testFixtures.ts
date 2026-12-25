@@ -12,7 +12,7 @@ import type {
 import { bindEngineKeyRotation } from "./engineKeyRotation";
 import type { KeyRotationTiming } from "./engineKeyRotationMachine";
 
-export const API_BASE_URL = "https://api.example.test";
+const API_BASE_URL = "https://api.example.test";
 export const PERSONAL = "org-own";
 export const ALICE = "alice";
 
@@ -33,31 +33,19 @@ interface SentInput {
 }
 
 type Answer = Readonly<Record<string, unknown>>;
-/** What becomes of a removal's answer. */
-type Removal = "answered" | "hanging" | "lost" | "refused";
 
 /** How a workflow ends, or null while the engine says nothing. */
 function endOfWorkflow(
   input: SentInput,
   isRefused: boolean,
   looks: Array<Answer | null>,
-  local: { readonly removal: Removal; readonly rotationStatus: string },
 ) {
   if (isRefused) return { error: "conflict", ok: false, status: 409 };
   if (input.operation === "removeDevice") {
-    if (local.removal === "answered") {
-      return { data: { status: local.rotationStatus }, ok: true };
-    }
-    if (local.removal === "hanging") return null;
     return {
-      error: "unavailable",
-      ok: false,
-      serverMayHaveCommitted: local.removal === "lost",
-      status: 503,
+      data: { personalOrgRotated: true },
+      ok: true,
     };
-  }
-  if (!("includeAllMembers" in input)) {
-    return { data: { status: local.rotationStatus }, ok: true };
   }
   const data = looks.length > 0 ? looks.shift() : { status: "idle" };
   return data ? { data, ok: true } : null;
@@ -71,12 +59,6 @@ function subscribeTo<T>(listeners: Set<T>, listener: T): () => void {
 function answerEngineCommand(
   command: EngineClientCommand,
   state: {
-    readonly local: {
-      readonly keyEpochCount: number;
-      readonly keyRotationMarked: boolean;
-      readonly removal: Removal;
-      readonly rotationStatus: string;
-    };
     readonly looks: Array<Answer | null>;
     nextId: number;
     refusals: number;
@@ -84,16 +66,6 @@ function answerEngineCommand(
     readonly status: EngineWasmSyncStatus;
   },
 ) {
-  if (command.method === "getDeviceEnrollment") {
-    return {
-      enrollment: {
-        keyEpochCount: state.local.keyEpochCount,
-        keyRotationMarked: state.local.keyRotationMarked,
-        status: "enrolled",
-      },
-      kind: "deviceEnrollment",
-    };
-  }
   if (command.method === "syncStatus") {
     return { kind: "syncStatus", status: state.status };
   }
@@ -108,7 +80,7 @@ function answerEngineCommand(
   const refused =
     input.operation === "flushPersonalOrgRotation" && state.refusals > 0;
   if (refused) state.refusals -= 1;
-  const end = endOfWorkflow(input, refused, state.looks, state.local);
+  const end = endOfWorkflow(input, refused, state.looks);
   const lastWorkflowResult = end && {
     kind: command.method,
     operation: input.operation,
@@ -122,33 +94,23 @@ function answerEngineCommand(
 }
 
 /** An engine that answers from `local` and records what it is asked to send. */
-export function createEngine() {
+function createEngine() {
   const statusListeners = new Set<(status: EngineWasmSyncStatus) => void>();
   const feedListeners = new Set<() => void>();
   const state = {
     local: {
-      keyEpochCount: 1,
-      keyRotationMarked: false,
       /** Holds the answers of org workflows back. */
       orgAnswer: Promise.resolve(),
-      read: Promise.resolve(),
-      removal: "answered" as Removal,
-      rotationStatus: "rotated",
     },
     /** What the next looks at shared organizations end with, null for nothing. */
     looks: [] as Array<Answer | null>,
     nextId: 1,
-    reads: 0,
     refusals: 0,
     sent: [] as SentInput[],
     status: CONNECTED,
   };
   const client = {
     dispatch: async (command: EngineClientCommand) => {
-      if (command.method === "getDeviceEnrollment") {
-        state.reads += 1;
-        await state.local.read;
-      }
       const answered = answerEngineCommand(command, state);
       if (command.method === "remoteOrgWorkflow") {
         await state.local.orgAnswer;
@@ -172,11 +134,8 @@ export function createEngine() {
       state.status = next;
       for (const listener of statusListeners) listener(next);
     },
-    listeners: () => statusListeners.size + feedListeners.size,
     local: state.local,
     looks: state.looks,
-    /** How often a check has asked for this install's own keys. */
-    reads: () => state.reads,
     refuseNext(count: number) {
       state.refusals = count;
     },
@@ -225,9 +184,7 @@ export function follow(intervalMs = 5) {
     repeatMs: null,
   };
   const unbind = bindEngineKeyRotation(engine.client, tearleads, {
-    apiBaseUrl: API_BASE_URL,
     sharedTiming: timing,
-    timing,
   });
   cleanups.push(unbind);
   return { engine, tearleads, unbind };

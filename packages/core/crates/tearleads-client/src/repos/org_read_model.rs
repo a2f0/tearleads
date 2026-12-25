@@ -120,6 +120,34 @@ pub fn load_org_profile_document_ids<S: StoragePort + ?Sized>(
     Ok(out)
 }
 
+/// Returns the personal organization ID owned by `user_id` from local
+/// `organization_read_model_directory_users`, if synced.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn find_personal_organization_id<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    user_id: &str,
+) -> Result<Option<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT organization_id
+           FROM "organization_read_model_directory_users"
+           WHERE user_id = ?1 AND is_personal_organization_owner = 1
+           ORDER BY organization_id ASC
+           LIMIT 1"#,
+        vec![SqlValue::Text(user_id.to_owned())],
+    )?;
+    let Some(row) = res.rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(req_text(
+        row,
+        "organization_read_model_directory_users",
+        "organization_id",
+    )?))
+}
+
 /// Loads `organization_read_model_directory_users` for `organization_id`,
 /// ordered by `sort_order ASC, user_id ASC`. A leave request is returned only
 /// while a check says that the member signed it during their current membership.

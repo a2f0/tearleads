@@ -57,6 +57,10 @@ pub(crate) fn init_sync_runtime_core(
         .sync
         .as_mut()
         .map(|prev| prev.enrollment_retry.handed_to(&user_id));
+    let personal_org_rotation = state
+        .sync
+        .as_mut()
+        .map(|prev| prev.personal_org_rotation.handed_to(&user_id));
     let wanted_names = state
         .sync
         .as_mut()
@@ -65,6 +69,7 @@ pub(crate) fn init_sync_runtime_core(
     let mut runtime = WasmSyncRuntime::new(cfg);
     runtime.checks.group_names = wanted_names.unwrap_or_default();
     runtime.enrollment_retry = open_enrollment.unwrap_or_default();
+    runtime.personal_org_rotation = personal_org_rotation.unwrap_or_default();
     runtime.session_root_binding = carried_root_binding;
     runtime.pending_login_ws_ticket = carried_ws_ticket;
     runtime.primed_bootstrap = carried_primed;

@@ -396,10 +396,39 @@ fn typed_decoder_preserves_device_list_and_approve_fields() {
             ..
         } if lbl == "New Tablet"
     ));
+
+    let remove_with_org = decode_remote_auth_workflow_request(&req_with(
+        RemoteAuthWorkflowOperation::RemoveDevice,
+        |r| {
+            r.user_id = Some("u-1".to_owned());
+            r.signing_public_key = Some(vec![1; 4]);
+            r.recovery_public_key = Some(vec![3; 4]);
+            r.target_device_id = Some("d-1".to_owned());
+            r.organization_id = Some("org-personal".to_owned());
+            r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
+        },
+    ))
+    .unwrap();
+    assert!(matches!(
+        remove_with_org,
+        AuthWorkflowSpec::RemoveDevice {
+            organization_id: Some(ref org_id),
+            ..
+        } if org_id == "org-personal"
+    ));
 }
 
 #[test]
 fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enums() {
+    let remove_req = |f: fn(&mut RemoteAuthWorkflowRequest)| {
+        req_with(RemoteAuthWorkflowOperation::RemoveDevice, |r| {
+            r.user_id = Some("u-1".to_owned());
+            r.signing_public_key = Some(vec![1; 4]);
+            r.recovery_public_key = Some(vec![3; 4]);
+            r.target_device_id = Some("d-1".to_owned());
+            f(r);
+        })
+    };
     let invalid_cases: Vec<RemoteAuthWorkflowRequest> = vec![
         // Missing actor on device management & pairing approval
         req_with(RemoteAuthWorkflowOperation::RenameDevice, |r| {
@@ -414,21 +443,12 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
         }),
-        // REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED (0)
-        req_with(RemoteAuthWorkflowOperation::RemoveDevice, |r| {
-            r.user_id = Some("u-1".to_owned());
-            r.signing_public_key = Some(vec![1; 4]);
-            r.recovery_public_key = Some(vec![3; 4]);
-            r.target_device_id = Some("d-1".to_owned());
-            r.actor = Some(actor_with(RemoteDeviceActorKind::Unspecified, |_| {}));
-        }),
-        // Root actor missing root_keys
-        req_with(RemoteAuthWorkflowOperation::RemoveDevice, |r| {
-            r.user_id = Some("u-1".to_owned());
-            r.signing_public_key = Some(vec![1; 4]);
-            r.recovery_public_key = Some(vec![3; 4]);
-            r.target_device_id = Some("d-1".to_owned());
-            r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |_| {}));
+        // REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED (0), root actor missing root_keys, empty org_id
+        remove_req(|r| r.actor = Some(actor_with(RemoteDeviceActorKind::Unspecified, |_| {}))),
+        remove_req(|r| r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |_| {}))),
+        remove_req(|r| {
+            r.organization_id = Some(String::new());
+            r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
         }),
         // Missing root_keys on Register
         req_with(RemoteAuthWorkflowOperation::Register, |r| {

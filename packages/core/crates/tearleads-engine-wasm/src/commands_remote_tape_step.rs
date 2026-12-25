@@ -14,8 +14,9 @@ use crate::commands_container_delete_purge::{
 };
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
-use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
-use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::commands_remote_dispatch::{
+    TapeStepInput, dispatch_tape_spec, note_committed_auth_or_org_effects,
+};
 use crate::commands_remote_rotation_marker::{
     TapePrecommitReplay, YieldPrecommit, clean_up_unfinished_run, cleanup_refused_precommit,
     keep_yield_precommit, read_yield_precommit, refuse_unmarked_request,
@@ -360,36 +361,7 @@ impl WasmSyncRuntime {
                     };
                     on_remote_container_delete_purge_committed(host, self, id, payload);
                 }
-                if matches!(
-                    input.spec,
-                    RemoteTapeSpec::AuthWorkflow(spec)
-                        if matches!(
-                            **spec,
-                            AuthWorkflowSpec::Login { .. }
-                                | AuthWorkflowSpec::RemoveDevice { .. }
-                                | AuthWorkflowSpec::ApproveDevicePairing { .. }
-                                | AuthWorkflowSpec::FinishDevicePairing { .. }
-                                | AuthWorkflowSpec::EnrollDevice { .. }
-                                | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
-                        )
-                ) || matches!(
-                    input.spec,
-                    RemoteTapeSpec::OrgWorkflow(spec)
-                        if matches!(**spec, OrgWorkflowSpec::ProvisionOrganization { .. }) || matches!(
-                            **spec,
-                            OrgWorkflowSpec::FlushPersonalOrgRotation(ref flush)
-                                if !flush.include_all_members
-                        )
-                ) {
-                    crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
-                    self.note_trust_commit();
-                } else if matches!(
-                    input.spec,
-                    RemoteTapeSpec::OrgWorkflow(spec)
-                        if matches!(**spec, OrgWorkflowSpec::FlushPersonalOrgRotation(_))
-                ) {
-                    self.note_trust_commit();
-                }
+                note_committed_auth_or_org_effects(self, host, input.spec);
             }
             RemoteStepOutcome::Finished {
                 ok: false,
@@ -401,7 +373,29 @@ impl WasmSyncRuntime {
                 self.finalize_remote_logout();
                 *invalidate_slices = vec!["runtime", "sync-queues", "system-monitor"];
             }
-            RemoteStepOutcome::Finished { .. } | RemoteStepOutcome::Diverged { .. } => {
+            RemoteStepOutcome::Finished { payload, .. } => {
+                let may_have_committed = payload
+                    .get("serverMayHaveCommitted")
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                self.arm_unanswered_removal_rotation(
+                    host,
+                    input.spec,
+                    may_have_committed,
+                    host.now_ms(),
+                );
+                self.end_old_session(host, auth_scratch.as_ref());
+            }
+            RemoteStepOutcome::Diverged {
+                server_may_have_committed,
+                ..
+            } => {
+                self.arm_unanswered_removal_rotation(
+                    host,
+                    input.spec,
+                    *server_may_have_committed,
+                    host.now_ms(),
+                );
                 self.end_old_session(host, auth_scratch.as_ref());
             }
             RemoteStepOutcome::Yield(_) => {}

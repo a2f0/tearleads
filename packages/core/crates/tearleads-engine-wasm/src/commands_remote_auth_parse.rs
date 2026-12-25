@@ -25,6 +25,7 @@ use crate::commands_remote_auth_key::SignInOffer;
 
 /// What the page offers to sign a change to the user's devices with (secrets
 /// zeroized on drop). `DeviceChangeSigner` decides whether it is used.
+#[derive(Clone)]
 pub(crate) enum OwnedDeviceActor {
     Root(RootKeyMaterial),
     Device {
@@ -155,6 +156,7 @@ pub(crate) enum AuthWorkflowSpec {
         root_recovery_public_key: Vec<u8>,
         actor: OwnedDeviceActor,
         target_device_id: String,
+        organization_id: Option<String>,
     },
     TwoFactorStatus,
     TwoFactorSetup {

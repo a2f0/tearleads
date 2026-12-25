@@ -170,6 +170,8 @@ message RemoteAuthWorkflowRequest {
   bool add_device = 41;
   // A login with the root key opens a session and does not add this install to the devices.
   bool sign_in_only = 42;
+  // Personal organization to rotate after removing another device.
+  optional string organization_id = 43 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteAuthWorkflowResponse {

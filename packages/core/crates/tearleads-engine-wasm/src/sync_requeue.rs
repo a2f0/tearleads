@@ -11,6 +11,7 @@ use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use crate::commands_documents::has_durable_attachment_work;
 use crate::enrollment_retry::EnrollmentRetryEvent;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::personal_org_rotation_retry::PersonalOrgRotationEvent;
 use crate::remote_tape::RemoteWorkflowOpState;
 use crate::session_renewal::SessionEvent;
 use crate::sync_effects::{AttachmentSyncOpState, DocumentSyncOpState, PendingHttpOp};
@@ -224,6 +225,11 @@ impl WasmSyncRuntime {
                 } else if self.enrollment_retry.in_flight_workflow_id() == Some(op.workflow_id()) {
                     self.enrollment_retry
                         .apply(EnrollmentRetryEvent::Interrupted);
+                } else if self.personal_org_rotation.in_flight_workflow_id()
+                    == Some(op.workflow_id())
+                {
+                    self.personal_org_rotation
+                        .apply(PersonalOrgRotationEvent::Interrupted);
                 } else {
                     match *op {
                         RemoteWorkflowOpState::OrgReadModel(st) if st.background => {

@@ -222,7 +222,7 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
     match spec {
         RemoteTapeSpec::AuthWorkflow(auth) => match &**auth {
             AuthWorkflowSpec::RemoveDevice { user_id, .. } => {
-                if !is_mutating_http_request(request) {
+                if !matches!(request.method, HttpMethod::Put) {
                     return Ok(None);
                 }
                 let epoch =

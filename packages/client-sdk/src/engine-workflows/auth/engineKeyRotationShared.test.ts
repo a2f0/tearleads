@@ -148,8 +148,12 @@ describe("shared organizations", () => {
     expect(
       await removeEngineDevice(engine.client, tearleads, "phone"),
     ).toMatchObject({ personalOrgRotated: true });
-    await until(() => engine.rotations().length === 3);
-    expect(engine.rotations()).toEqual([TEAM, PERSONAL, TEAM]);
+    await until(() => engine.rotations().length === 2);
+    expect(engine.rotations()).toEqual([TEAM, TEAM]);
+    expect(engine.sent[1]).toMatchObject({
+      operation: "removeDevice",
+      organizationId: PERSONAL,
+    });
   });
 
   test("a failed look is reported and tried again", async () => {

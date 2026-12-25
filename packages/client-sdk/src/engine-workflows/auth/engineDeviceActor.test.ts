@@ -101,8 +101,6 @@ test("the page offers the root key it holds and leaves the choice to the engine"
     "updateDeviceDescriptor",
     "approveDevicePairing",
     "removeDevice",
-    // The groups get a new key after a removal.
-    "flushPersonalOrgRotation",
   ]);
   for (const { actor } of asked) {
     expect(actor).toMatchObject({

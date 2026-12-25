@@ -258,6 +258,7 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly rootRecoveryPublicKeyBase64: string;
       readonly actor: EngineRemoteDeviceActorInput;
       readonly targetDeviceId: string;
+      readonly organizationId?: string;
       readonly nowIso?: string;
     }
   | { readonly operation: "twoFactorStatus"; readonly nowIso?: string }

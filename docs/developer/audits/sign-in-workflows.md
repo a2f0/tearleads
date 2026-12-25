@@ -70,7 +70,6 @@ the rest undone.
 
 | Step | What the page decides |
 | --- | --- |
-| `removeEngineDevice` (`engineDevicesAndTwoFactor.ts:253`) | Removes the device, then asks for the rotation in a second call |
 | `registerViaEngine` ([`engineAuthActions.ts:362`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthActions.ts)) | Registers, signs in with the returned challenge, then records the account |
 | Session renewal and logout | Which session is still wanted, and how long to wait. No keys |
 
@@ -280,11 +279,14 @@ changing too.
    to the local identity registry, while loading a saved one (stored with
    authenticated encryption) is not checked again at the start. A
    pairing session needs state in the worker, so it waits for step 9.
-8. **Sign-in and removal as single operations.** Done for the sign-in: the engine
-   picks the key, signs in, adds the install to the devices, and
+8. **Sign-in and removal as single operations.** Done: the engine picks the key,
+   signs in, adds the install to the devices, and
    [repeats that](../client-sdk/runtime-behavior.md) if it failed for a passing
-   reason. The page keeps only the outcome. Still open: removal includes its
-   rotation and its retry. Changes the shared files.
+   reason; removing a device rotates the personal organization in the same
+   workflow, and the engine
+   [repeats that](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
+   after a failed or unanswered removal, a restart, or a newer user key epoch.
+   The page keeps only the outcome. Changes the shared files.
 9. **Keep root keys in the worker.** The service from step 7 holds them for the
    open identity, and calls name that identity instead of carrying keys. One PR
    each for registration and sign-in, for devices, for two-factor, and for the
