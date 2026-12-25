@@ -70,6 +70,17 @@ export function enqueueClientWorkflow<T>(
   );
 }
 
+/**
+ * Runs `read` once every exclusive workflow asked for so far has ended. What such a
+ * workflow saves before it sends a change is there only while it runs.
+ */
+export function readAfterExclusiveWorkflows<T>(
+  client: EngineClient,
+  read: () => Promise<T>,
+): Promise<T> {
+  return enqueueExclusiveWorkflow(client, read);
+}
+
 export async function dispatchAndAwaitWorkflowResult<
   TResult extends EngineWasmSyncWorkflowResult,
 >(
