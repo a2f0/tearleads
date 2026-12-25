@@ -7,10 +7,8 @@ use tearleads_client::execution::HostEffect;
 #[cfg(test)]
 use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_engine::json_obj;
-use tearleads_engine::sync::attachments::BlobAttachmentSummaryWire;
 #[cfg(test)]
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
-use tearleads_engine::sync::document_sync_wire::DocumentSyncResponseWire;
 use tearleads_engine::sync::projections_wire::DecodedContainerProjectionItem;
 #[cfg(test)]
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
@@ -20,58 +18,6 @@ use crate::session_renewal::SessionStanding;
 #[cfg(test)]
 use crate::sync_effects::encode_host_effects;
 use crate::sync_runtime::WasmSyncRuntime;
-
-pub(crate) fn encode_pull_response(resp: &DocumentSyncResponseWire) -> Value {
-    let updates: Vec<Value> = resp
-        .updates
-        .iter()
-        .map(|u| {
-            json_obj! {
-                "id": &u.id,
-                "documentId": &u.document_id,
-                "accessEpoch": u.access_epoch,
-                "authorFingerprint": &u.author_fingerprint,
-                "createdAt": &u.created_at,
-                "dependencyVersionVector": &u.dependency_version_vector,
-                "partialStartVersionVector": &u.partial_start_version_vector,
-                "partialEndVersionVector": &u.partial_end_version_vector,
-                "plaintextHash": &u.plaintext_hash,
-                "encryptedData": &u.encrypted_data,
-                "writeHeader": &u.write_header,
-            }
-        })
-        .collect();
-    json_obj! {
-        "documentId": &resp.document_id,
-        "acceptedOutgoingUpdateIds": &resp.accepted_outgoing_update_ids,
-        "commitLsn": &resp.commit_lsn,
-        "commitLsnTracked": resp.commit_lsn_tracked,
-        "contentKeyBundles": &resp.content_key_bundles,
-        "pullPage": json_obj! {
-            "hasMore": resp.pull_page.has_more,
-            "nextCursor": &resp.pull_page.next_cursor,
-            "throughUpdateCount": resp.pull_page.through_update_count,
-            "throughUpdateId": &resp.pull_page.through_update_id,
-        },
-        "updates": updates,
-    }
-}
-
-pub(crate) fn encode_attachment_summary(att: &BlobAttachmentSummaryWire) -> Value {
-    json_obj! {
-        "bindingId": &att.binding_id,
-        "blobId": &att.blob_id,
-        "slotId": &att.slot_id,
-        "previousBindingId": &att.previous_binding_id,
-        "documentManifestHash": &att.document_manifest_hash,
-        "bindingEvent": &att.binding_event,
-        "writeHeader": &att.write_header,
-        "blobKekTargets": &att.blob_kek_targets,
-        "writeAuthorization": &att.write_authorization,
-        "contentKeyBundle": &att.content_key_bundle,
-        "contentKeyEpoch": att.content_key_epoch,
-    }
-}
 
 pub(crate) fn encode_projection_item(item: DecodedContainerProjectionItem) -> Value {
     match item {

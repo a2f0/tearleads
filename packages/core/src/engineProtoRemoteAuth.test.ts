@@ -151,7 +151,7 @@ function expectSendHttp(
   return eff.requestId;
 }
 
-describe("Typed Protobuf round-trip coverage for all 24 RemoteAuthWorkflow operations", () => {
+describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow operations", () => {
   test("every EngineRemoteAuthWorkflowInput routes cleanly to its Rust executor branch", () => {
     const host = openAuthedAuthHost();
     try {
@@ -194,17 +194,6 @@ describe("Typed Protobuf round-trip coverage for all 24 RemoteAuthWorkflow opera
           },
           "POST",
           "/auth/register",
-        ],
-        [
-          {
-            operation: "deviceStateRead",
-            rootRecoveryPublicKeyBase64: KEM_PUB_B64,
-            rootSigningPublicKeyBase64: SIG_PUB_B64,
-            selfPinRoot: true,
-            userId: USER_ID,
-          },
-          "GET",
-          `/auth/device-states/${USER_ID}`,
         ],
         [{ operation: "twoFactorStatus" }, "GET", "/auth/two-factor"],
         [
@@ -330,13 +319,6 @@ describe("Typed Protobuf round-trip coverage for all 24 RemoteAuthWorkflow opera
             ...DEVICE_TARGET,
             actor: { kind: "root", ...ROOT_KEYS },
             operation: "removeDevice",
-          },
-          {
-            actor: ENROLLED_ACTOR,
-            operation: "rotateDeviceKeyEpoch",
-            rootRecoveryPublicKeyBase64: KEM_PUB_B64,
-            rootSigningPublicKeyBase64: SIG_PUB_B64,
-            userId: USER_ID,
           },
         ];
 

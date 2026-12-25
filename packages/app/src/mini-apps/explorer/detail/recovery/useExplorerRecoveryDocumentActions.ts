@@ -1,7 +1,6 @@
 import type {
   ContainerDocumentLinks,
   ContainerDocumentQueries,
-  ContainerNode,
   DocumentSummary,
   DomainScope,
   EngineClient,
@@ -59,7 +58,6 @@ interface ExplorerRecoveryDocumentActionsParams {
   expandNode: (nodeId: string) => void;
   logError: (message: string | Error, cause?: unknown) => void;
   mergeDocumentSummary: (summary: DocumentSummary) => void;
-  nodes: ReadonlyArray<ContainerNode>;
   onDocumentLinksChanged: (changedContainerIds: Iterable<string>) => void;
   reportBackgroundError: (message: string | null) => void;
   selectedDocumentId: string | null;

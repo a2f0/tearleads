@@ -9,9 +9,11 @@ export type {
 } from "./engineAsyncMethods";
 export { createAsyncEngineHost } from "./engineAsyncMethods";
 export type {
+  EngineCheckedDocumentFile,
   EngineContactSummary,
   EngineDeleteDocumentResult,
   EngineDeviceEnrollmentSummary,
+  EngineDocumentFileRef,
   EngineDocumentHistoryItem,
   EngineDomainMethods,
   EngineListLocalIntentsOptions,
@@ -37,6 +39,8 @@ export {
 export type {
   EngineCancelContainerMoveResult,
   EngineContainerNodeResult,
+  EngineCopyDocumentInput,
+  EngineCopyDocumentResult,
   EngineCreateChildContainerInput,
   EngineCreateChildContainerResult,
   EngineDeleteContainerResult,
@@ -77,6 +81,7 @@ export {
   DocumentSessionCommitMode,
   DocumentSessionWriteAccess,
   type EngineProtoClients,
+  IdentityCheckStatus,
   IdentityPinProvenance,
   ListAllDocumentsSort,
   OrgDeviceDocumentUsageCategory,
@@ -142,7 +147,6 @@ export type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
   EngineRemoteOrgWorkflowInput,
-  EngineRemotePolicyHistorySignerInput,
   EngineRemotePrincipalSignerInput,
 } from "./engineRemoteOrgWorkflowTypes";
 export type {
@@ -252,13 +256,10 @@ export {
 } from "./engineWasmState";
 export type {
   EngineWasmContainerProjectionItem,
-  EngineWasmDocumentPullResponse,
   EngineWasmHostEffect,
   EngineWasmOrganizationMembership,
   EngineWasmPendingDocumentSync,
   EngineWasmProjectionFailure,
-  EngineWasmPullDocumentPageInput,
-  EngineWasmPullPageSummary,
   EngineWasmRealtimeState,
   EngineWasmRefreshRootLaneOptions,
   EngineWasmRemoteWorkflowKind,

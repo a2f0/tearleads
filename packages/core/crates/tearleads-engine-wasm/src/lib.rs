@@ -1,7 +1,7 @@
 //! Co-located browser Dedicated Worker WASM runtime over `tearleads-engine`,
 //! `tearleads-client`, and `tearleads-core`.
 //!
-//! Runs full 87-table SQLite migrations, Loro CRDT document editing, all 26
+//! Runs full 88-table SQLite migrations, Loro CRDT document editing, all 26
 //! document projectors, single-savepoint SQLite materialization, FTS5 hybrid
 //! search, calendar queries, and verified `.tbu` v19 backup/restore
 //! synchronously in-thread over the Dedicated Worker's co-located
@@ -118,6 +118,7 @@ pub mod proto_dispatch;
 mod proto_documents;
 mod proto_documents_encode;
 mod proto_documents_mutations;
+mod proto_identity;
 mod proto_org;
 mod proto_org_encode;
 mod proto_queries;
@@ -449,8 +450,6 @@ mod tests_sessions;
 mod tests_sessions_guards;
 #[cfg(test)]
 mod tests_sessions_sync;
-#[cfg(test)]
-mod tests_sign_in_device_head;
 #[cfg(test)]
 mod tests_slices;
 #[cfg(test)]

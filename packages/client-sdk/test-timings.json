@@ -52,7 +52,6 @@
     "src/engine/engineClientAuthOrgQueries.test.ts": 57,
     "src/client/billing/revenueCatHardening.test.ts": 55,
     "src/data/keyingProjectionVerification/noBrickPolicyProjection.test.ts": 54,
-    "src/engine-workflows/org/enginePolicyResolution.test.ts": 54,
     "src/engine-workflows/auth/engineDeviceActor.test.ts": 52,
     "src/engine-workflows/documents/engineDocumentRow.test.ts": 49,
     "src/sqlite/engine-worker/coLocatedRustEngineLifecycle.test.ts": 46,

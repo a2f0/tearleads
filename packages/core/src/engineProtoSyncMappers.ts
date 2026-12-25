@@ -5,7 +5,6 @@ import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
 import type { EngineRemoteAuthorInput } from "./engineRemoteWorkflowTypes";
 import { assertBoundedSyncHttpBody } from "./engineWasmState";
 import type {
-  EngineWasmPullDocumentPageInput,
   EngineWasmRefreshRootLaneOptions,
   EngineWasmSyncConfig,
   EngineWasmSyncCredentialsInput,
@@ -277,38 +276,6 @@ export function buildSyncRefreshRootLaneRequest(
     includeActiveRootChildLane: options?.includeActiveRootChildLane === true,
     ...(options?.organizationId !== undefined
       ? { organizationId: options.organizationId }
-      : {}),
-  };
-}
-
-export function buildSyncPullDocumentPageRequest(
-  frontier: EngineWasmPullDocumentPageInput,
-) {
-  return {
-    contentKeyEpoch: toRequiredUint32(
-      frontier.contentKeyEpoch,
-      "contentKeyEpoch",
-    ),
-    documentId: frontier.documentId,
-    expectedLinkSetManifestHash: frontier.expectedLinkSetManifestHash,
-    expectedTargetHash: frontier.expectedTargetHash,
-    ...(frontier.localVersionVector !== undefined
-      ? { localVersionVector: frontier.localVersionVector }
-      : {}),
-    ...(frontier.maxPageUpdates !== undefined
-      ? {
-          maxPageUpdates: toOptionalUint32(
-            frontier.maxPageUpdates,
-            "maxPageUpdates",
-          ),
-        }
-      : {}),
-    ...(frontier.minLsn !== undefined ? { minLsn: frontier.minLsn } : {}),
-    ...(frontier.processedThroughUpdateId !== undefined
-      ? { processedThroughUpdateId: frontier.processedThroughUpdateId }
-      : {}),
-    ...(frontier.pullCursor !== undefined
-      ? { pullCursor: frontier.pullCursor }
       : {}),
   };
 }

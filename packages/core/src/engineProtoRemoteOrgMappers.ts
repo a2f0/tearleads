@@ -16,7 +16,6 @@ import {
 } from "./engineProtoRemoteMappers";
 import {
   encodeGroupCommit,
-  encodePolicySigners,
   encodePrincipalSigner,
   IDENTITY_PIN_PROVENANCE_MAP,
   type OrgReqInit,
@@ -116,7 +115,6 @@ function applyPolicyHistoryPageFields(
   req.principalId = input.principalId;
   req.principalType = input.principalType;
   req.pinnedStateHash = input.pinnedStateHash;
-  req.policySigners = encodePolicySigners(input.signers);
   if (input.beforeVersion != null) {
     req.beforeVersion = toRequiredBigInt(
       input.beforeVersion,
@@ -210,7 +208,6 @@ function applyOrgLifecycleAndSync(
         payload.signingPublicKeyBase64,
         "signingPublicKeyBase64",
       );
-      req.policySigners = encodePolicySigners(payload.signers ?? []);
       copyOptStringFields(req, payload, ["readModelCursor"]);
       return null;
     case "createOrganization":

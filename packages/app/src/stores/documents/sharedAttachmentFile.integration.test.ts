@@ -11,6 +11,8 @@ const BYTES = new TextEncoder().encode("one file in two notes");
 const STORAGE_KEY = localAttachmentStorageKey(sha256Hex(BYTES));
 const UPLOAD = { bytes: BYTES, mimeType: "text/plain", name: "one.txt" };
 
+type Send = Parameters<Parameters<typeof engineWithDispatch>[1]>[1];
+
 let vault: NoteVault;
 
 beforeEach(async () => {
@@ -27,69 +29,63 @@ async function readFile(): Promise<Uint8Array | null> {
   return read.kind === "blobRead" ? read.bytes : null;
 }
 
-test("a file is attached although the last other note that named it goes in between", async () => {
+/** The same engine, which runs `before` when an edit arrives. */
+const engineBeforeEdits = (before: (send: Send) => Promise<unknown>) =>
+  engineWithDispatch(vault.client, async (command, send) => {
+    if (command.method === "applyDocumentSessionEdit") await before(send);
+    return send(command);
+  });
+
+test("a file is attached although the last other note that named it just went", async () => {
   const first = await vault.openNote(vault.client, "note-first");
   await first.attachFiles([UPLOAD]);
 
-  let goneInBetween = false;
-  const racing = engineWithDispatch(vault.client, async (command, send) => {
-    const result = await send(command);
-    if (command.method === "writeBlob" && !goneInBetween) {
-      await send({
-        force: true,
-        localId: "note-first",
-        method: "deleteDocument",
-        purgeBlobs: true,
-      });
-      goneInBetween = (await readFile()) === null;
-    }
-    return result;
+  let isGone = false;
+  const racing = engineBeforeEdits(async (send) => {
+    await send({
+      force: true,
+      localId: "note-first",
+      method: "deleteDocument",
+      purgeBlobs: true,
+    });
+    isGone = (await readFile()) === null;
   });
   const second = await vault.openNote(racing, "note-second");
   await second.attachFiles([UPLOAD]);
 
-  expect(goneInBetween).toBe(true);
+  expect(isGone).toBe(true);
   expect(second.getSnapshot().attachments.map(({ name }) => name)).toEqual([
     "one.txt",
   ]);
   expect(await readFile()).toEqual(BYTES);
 });
 
-test("an attach that fails twice reports its error and names no file", async () => {
-  let stored = 0;
-  const losing = engineWithDispatch(vault.client, async (command, send) => {
-    if (command.method === "writeBlob") stored += 1;
-    if (command.method === "applyDocumentSessionEdit") {
-      await send({ method: "deleteBlob", storageKey: STORAGE_KEY });
-    }
-    return send(command);
-  });
-  const note = await vault.openNote(losing, "note-losing");
+test("an attach that fails reports its error and names no file", async () => {
+  const failing = engineBeforeEdits(() =>
+    Promise.reject(new Error("the edit failed")),
+  );
+  const note = await vault.openNote(failing, "note-failing");
 
-  await expect(note.attachFiles([UPLOAD])).rejects.toThrow("writeBlob");
+  await expect(note.attachFiles([UPLOAD])).rejects.toThrow("the edit failed");
 
-  // At first, and once more after the file was lost.
-  expect(stored).toBe(2);
   expect(note.getSnapshot().attachments).toEqual([]);
   expect(note.getSnapshot().attachmentStorageKeyBySlotId).toEqual({});
+  expect(await readFile()).toBeNull();
 });
 
 test("an attach that the document does not take reports it", async () => {
-  let searches = 0;
-  const refusing = engineWithDispatch(vault.client, (command, send) => {
-    if (command.method === "readBlob") searches += 1;
-    return send(
+  const refusing = engineWithDispatch(vault.client, (command, send) =>
+    send(
       command.method === "applyDocumentSessionEdit"
         ? { method: "listContainers" }
         : command,
-    );
-  });
+    ),
+  );
   const note = await vault.openNote(refusing, "note-refusing");
 
   await expect(note.attachFiles([UPLOAD])).rejects.toThrow("did not take");
 
   expect(note.getSnapshot().attachments).toEqual([]);
-  expect(searches).toBe(0);
 });
 
 test("an attach to a note that can only be read reports it and stores no file", async () => {
@@ -116,52 +112,28 @@ test("an attach to a note that can only be read reports it and stores no file", 
   expect(await readFile()).toBeNull();
 });
 
-test("a failed attach reports its own error, not that of the search for lost files", async () => {
-  const failing = engineWithDispatch(vault.client, (command, send) => {
-    if (command.method === "applyDocumentSessionEdit") {
-      return Promise.reject(new Error("the edit failed"));
-    }
-    if (command.method === "readBlob") {
-      return Promise.reject(new Error("the search failed"));
-    }
-    return send(command);
-  });
-  const note = await vault.openNote(failing, "note-failing");
-
-  await expect(note.attachFiles([UPLOAD])).rejects.toThrow("the edit failed");
-});
-
-test("a replacement that fails twice leaves the slot with its file, across restarts", async () => {
+test("a replacement that fails leaves the slot with its file, across restarts", async () => {
   const written = await vault.openNote(vault.client, "note-replacing");
   await written.attachFiles([UPLOAD]);
   const { attachments } = written.getSnapshot();
   const slotId = attachments[0]?.slotId ?? "";
   await vault.restart();
 
+  const failing = engineBeforeEdits(() =>
+    Promise.reject(new Error("the edit failed")),
+  );
+  const note = await vault.openNote(failing, "note-replacing");
   const bytes = new TextEncoder().encode("a newer file");
-  const storageKey = localAttachmentStorageKey(sha256Hex(bytes));
-  const losing = engineWithDispatch(vault.client, async (command, send) => {
-    if (command.method === "applyDocumentSessionEdit") {
-      await send({ method: "deleteBlob", storageKey });
-    }
-    return send(command);
-  });
-  const note = await vault.openNote(losing, "note-replacing");
-
   await expect(
     note.replaceAttachment(slotId, { ...UPLOAD, bytes }),
-  ).rejects.toThrow("writeBlob");
-
+  ).rejects.toThrow("the edit failed");
+  const held = { [slotId]: STORAGE_KEY };
   expect(note.getSnapshot().attachments).toEqual(attachments);
-  expect(note.getSnapshot().attachmentStorageKeyBySlotId).toEqual({
-    [slotId]: STORAGE_KEY,
-  });
+  expect(note.getSnapshot().attachmentStorageKeyBySlotId).toEqual(held);
 
   await vault.restart();
   const reopened = await vault.openNote(vault.client, "note-replacing");
   expect(reopened.getSnapshot().attachments).toEqual(attachments);
-  expect(reopened.getSnapshot().attachmentStorageKeyBySlotId).toEqual({
-    [slotId]: STORAGE_KEY,
-  });
+  expect(reopened.getSnapshot().attachmentStorageKeyBySlotId).toEqual(held);
   expect(await readFile()).toEqual(BYTES);
 });

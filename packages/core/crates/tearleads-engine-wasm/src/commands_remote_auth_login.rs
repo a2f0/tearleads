@@ -225,7 +225,7 @@ fn exec_login<H: EngineHostCallbacks>(
     else {
         return Err(SyncError::Protocol("expected Login spec".to_owned()));
     };
-    // The challenge of a registration is for the root key that it registered.
+    // A caller-supplied challenge (registration or explicit root-key recovery) uses the root key.
     let key = if challenge_hex.is_some() {
         offer.root_key(offer.user_id.clone())?
     } else {
@@ -381,3 +381,7 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_sign_in_device_head.rs"]
+mod tests_sign_in_device_head;

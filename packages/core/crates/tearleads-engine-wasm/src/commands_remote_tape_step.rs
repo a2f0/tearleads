@@ -369,7 +369,6 @@ impl WasmSyncRuntime {
                             **spec,
                             AuthWorkflowSpec::Login { .. }
                                 | AuthWorkflowSpec::RemoveDevice { .. }
-                                | AuthWorkflowSpec::RotateDeviceKeyEpoch { .. }
                                 | AuthWorkflowSpec::ApproveDevicePairing { .. }
                                 | AuthWorkflowSpec::FinishDevicePairing { .. }
                                 | AuthWorkflowSpec::EnrollDevice { .. }

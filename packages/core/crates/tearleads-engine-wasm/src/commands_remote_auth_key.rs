@@ -37,7 +37,8 @@ pub(crate) struct SignInKey {
 
 impl SignInKey {
     pub(crate) fn of_device(row: &UserDeviceEnrollment) -> Result<Self, SyncError> {
-        let keys = decode_enrollment_keys(row)?;
+        let keys = decode_enrollment_keys(row)
+            .map_err(|err| SyncError::from(OwnDeviceFault::Unreadable(err.to_string())))?;
         Ok(Self {
             public: keys.signing_public_key,
             secret: keys.signing_secret_key,
@@ -94,12 +95,16 @@ impl SignInOffer {
         storage: &mut HostStoragePort<'_, H>,
         api_origin: &str,
     ) -> Result<SignInKey, SyncError> {
+        let unreadable =
+            |err: SyncError| SyncError::from(OwnDeviceFault::Unreadable(err.to_string()));
         let account = self.account(storage, api_origin)?;
         if account.is_none() && self.root_keys.is_some() {
             return self.root_key(None);
         }
         let user_id = account.as_deref().unwrap_or_default();
-        let Some(row) = get_user_device_enrollment(storage, api_origin, user_id)? else {
+        let Some(row) = get_user_device_enrollment(storage, api_origin, user_id)
+            .map_err(|err| unreadable(err.into()))?
+        else {
             return if self.root_keys.is_some() && !self.add_device {
                 Err(OwnDeviceFault::Unknown.into())
             } else {

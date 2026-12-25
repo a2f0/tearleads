@@ -11,8 +11,8 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_core::hash::sha256_bytes;
 
 use super::device_chain_pins::{
-    RootPinPolicy, self_pin_root_identity, verify_against_stored_checkpoint,
-    verify_root_identity_pin, verify_server_head_agreement,
+    RootPinPolicy, verify_against_stored_checkpoint, verify_root_identity_pin,
+    verify_server_head_agreement,
 };
 use super::device_chain_read::{
     VerifiedDeviceChainSnapshot, build_verified_snapshot, verify_device_chain_links,
@@ -36,7 +36,6 @@ pub struct DeviceChainReadStep {
     root_recovery_fp: String,
     pin_policy: RootPinPolicy,
     persist_checkpoint: bool,
-    self_pin: bool,
     pages: Option<(Option<UserDeviceChainCheckpoint>, DeviceChainPager)>,
     restarts: u8,
 }
@@ -87,25 +86,6 @@ impl DeviceChainReadStep {
         )
     }
 
-    /// Reads the caller's own chain, and pins the caller's root identity along
-    /// with the result if it is not pinned yet.
-    #[must_use]
-    pub fn self_pinning(
-        user_id: &str,
-        root_signing_public_key: &[u8],
-        root_recovery_public_key: &[u8],
-    ) -> Self {
-        let mut read = Self::new(
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            RootPinPolicy::AllowUnpinnedForPairing,
-            true,
-        );
-        read.self_pin = true;
-        read
-    }
-
     pub(super) fn new(
         user_id: &str,
         root_signing_public_key: &[u8],
@@ -121,7 +101,6 @@ impl DeviceChainReadStep {
             root_recovery_fp: hex_lower(&sha256_bytes(root_recovery_public_key)),
             pin_policy,
             persist_checkpoint,
-            self_pin: false,
             pages: None,
             restarts: 0,
         }
@@ -286,16 +265,6 @@ impl VerifiedReadStep for DeviceChainReadStep {
         {
             self.restarts += 1;
             return Ok(VerifiedReadProgress::Get(self.begin(current)));
-        }
-        if self.self_pin {
-            let _ = self_pin_root_identity(
-                storage,
-                api_origin,
-                &self.user_id,
-                &self.root_signing_public_key,
-                &self.root_recovery_public_key,
-                now_iso,
-            )?;
         }
         self.verify_and_commit(
             storage,

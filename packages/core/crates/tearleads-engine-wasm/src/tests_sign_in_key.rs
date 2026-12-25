@@ -218,7 +218,7 @@ fn the_root_key_finishes_an_enrollment_without_an_answer() {
     assert_eq!(install.key(&[&root_key]), install.root());
 }
 
-/// The server made that challenge for the root key that it had just registered.
+/// A caller-supplied challenge (registration or explicit root-key recovery) uses the root key.
 #[test]
 fn the_challenge_of_a_registration_is_for_the_root_key() {
     let challenge = json!({ "challengeHex": "aa".repeat(32) });
@@ -227,6 +227,10 @@ fn the_challenge_of_a_registration_is_for_the_root_key() {
     assert_eq!(refusal, "enrollment_required");
     let root_key = install.root_key();
     assert_eq!(install.key(&[&root_key, &challenge]), install.root());
+
+    let mut removed = Install::new(Some("removed")).knowing_its_account();
+    let removed_root = removed.root_key();
+    assert_eq!(removed.key(&[&removed_root, &challenge]), removed.root());
 }
 
 #[test]
@@ -235,7 +239,10 @@ fn a_device_that_cannot_be_read_does_not_sign_in() {
     let mut install = Install::new(Some("enrolled")).knowing_its_account();
     run_sql(&install.host, damage);
     let root_key = install.root_key();
-    let _ = install.refusal(&[&root_key, &add_device()]);
+    assert_eq!(
+        install.refusal(&[&root_key, &add_device()]),
+        "device_unreadable"
+    );
 }
 
 /// The answer is not signed, so the device stays what it was: only the list of the user's

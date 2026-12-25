@@ -14,6 +14,11 @@ pub mod v1 {
     include!(concat!(env!("OUT_DIR"), "/tearleads.core.v1.rs"));
 }
 
+/// Where the other packages look for `tearleads.core.v1`.
+mod core {
+    pub(crate) use super::v1;
+}
+
 /// Protobuf packages under `tearleads.client`.
 pub mod client {
     /// Protobuf package `tearleads.client.v1`.

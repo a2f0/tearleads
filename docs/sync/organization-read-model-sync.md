@@ -184,8 +184,11 @@ key [asks the folder's people first](./request-budgets/questions-before-a-write.
 and does not repeat that with each write. If the hint is newer than the epoch
 that the folder names and than what the client has verified, it asks at once, once
 for each hinted number. It reads and verifies the member's device chain then, and
-never wraps to a key because of the hint. A server can leave it out or lie about
-it, which changes only when a client asks.
+never wraps to a key because of the hint. An administrator's client also starts
+its [look at the member keys](./request-budgets/shared-key-look.md) at once if
+the hint is newer than the epoch that a group is wrapped for, and once as long as
+the hint stays the same. A server can leave it out or lie about it, which changes
+only when a client asks.
 
 A device state that opens a key epoch stamps the `directory` lane of every
 organization its user is an active member of. This is the one stamp outside the

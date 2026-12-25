@@ -306,16 +306,6 @@ function applyAuthDevices(
       req.pairingId = payload.pairingId;
       copyOptStringFields(req, payload, ["label"]);
       return null;
-    case "deviceStateRead":
-      applyDeviceTargetCommon(
-        req,
-        RemoteAuthWorkflowOperation.DEVICE_STATE_READ,
-        payload,
-        secrets,
-      );
-      req.selfPinRoot = Boolean(payload.selfPinRoot);
-      req.useCachedEnrollment = Boolean(payload.useCachedEnrollment);
-      return null;
     case "listDevices":
       applyListDevicesFields(req, payload, secrets);
       return null;
@@ -347,14 +337,6 @@ function applyAuthDevices(
         secrets,
       );
       req.targetDeviceId = payload.targetDeviceId;
-      return null;
-    case "rotateDeviceKeyEpoch":
-      applyDeviceTargetCommon(
-        req,
-        RemoteAuthWorkflowOperation.ROTATE_DEVICE_KEY_EPOCH,
-        payload,
-        secrets,
-      );
       return null;
     default:
       return payload;

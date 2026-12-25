@@ -68,15 +68,18 @@ current signed state contract:
   and a `Members` history without the state that it names. On a device that has
   no policy of the organization yet, nothing but the signatures in it vouches for
   the descriptor itself.
-- **Stored false policies:** Earlier app versions let the server's list say which
-  group is `Admins` when the app loaded a group, so a device may have stored a
-  policy that an admin of another group signed. The app refuses such a group when
-  it loads it and records one incident for it. A backup leaves the policy out but
-  contains its checkpoint, so only a new local database without that backup ends
-  this.
-- **Policies in a backup:** A restore takes no policy from the file, whoever wrote
-  it. The device reads them from the server again, checks their signatures and
-  compares them with its checkpoints before it gives anybody a key.
+- **Stored false policies:** Earlier app versions let the server's list say
+  which group is `Admins` when the app loaded a group, so a device may have
+  stored a policy that an admin of another group signed. The app refuses such a
+  group when it loads it and records one incident for it. A backup leaves the
+  policy out, and its checkpoint in the file refuses nothing, but the device
+  keeps its own. So only a new local database ends this.
+- **Policies in a backup:** A restore takes no policy from the file, whoever
+  wrote it. The device reads them from the server again, checks their signatures
+  and compares them with its own checkpoints before it gives anybody a key. The
+  checkpoints in the file [refuse
+  nothing](../backup-and-restore.md#how-far-the-server-had-got), so a new device
+  that restores a file can be shown an older policy.
 - **Waiting work in a backup:** This device signs what it sends, so a restore drops
   the moves and links that wait in the file. What it keeps is new, and never moves
   a folder or note that the server already has. The file cannot choose the key of

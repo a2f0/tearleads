@@ -124,12 +124,22 @@ const REFUSALS: Readonly<Record<string, KeyingVerificationCode>> = {
   "a longer path than the signed one": "missing_dependency",
   "a shorter path than the signed one": "missing_dependency",
   "a path with a gap": "missing_dependency",
+  "a path that loops back to its root": "missing_dependency",
   "a path through another organization": "object_mismatch",
   "an event of another organization": "object_mismatch",
 };
 
 const SCENES: readonly (readonly [string, Scene])[] = [
   ["a folder below a root", deletion(PATH)],
+  [
+    "a folder whose own grant makes the signer an admin",
+    deletion([
+      READER,
+      childOf(READER, "b8", {
+        directGrants: [grant("user", "alice", "admin")],
+      }),
+    ]),
+  ],
   ["a folder two levels down", deletion([...PATH, GRANDCHILD])],
   [
     "a folder by a member of its group",
@@ -279,6 +289,14 @@ const SCENES: readonly (readonly [string, Scene])[] = [
     }),
   ],
   ["a path with a gap", deletion([SECOND, CHILD])],
+  [
+    "a path that loops back to its root",
+    deletion([
+      FIRST,
+      CHILD,
+      childOf(CHILD, "b7", { containerId: FIRST.state.containerId }),
+    ]),
+  ],
   ["a path through another organization", deletion([FOREIGN, CHILD])],
   [
     "an event of another organization",

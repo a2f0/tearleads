@@ -11,8 +11,10 @@ pub use super::checkpoint_decisions::{
 };
 pub use super::principal_policy_checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, advance_principal_policy_checkpoint,
-    get_principal_policy_checkpoint, list_principal_policy_checkpoints, pin_principal_policy_owner,
+    advance_principal_policy_checkpoint_along, get_principal_policy_checkpoint,
+    list_principal_policy_checkpoints, pin_principal_policy_owner,
 };
+use super::restored_checkpoints::{ShownAt, VerifiedState, compare_with_restored_checkpoints};
 use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
 
 /// Monotonic anti-rollback pin in `access_manifest_checkpoints`.
@@ -133,16 +135,42 @@ pub fn delete_access_manifest_checkpoint<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Monotonically advances an `access_manifest_checkpoints` pin inside a
-/// savepoint. Refuses rollbacks (`epoch < stored`) and same-epoch equivocation.
+/// [`advance_access_manifest_checkpoint_along`] for a state without its history.
 ///
 /// # Errors
-/// Returns [`RepoError::RollbackDetected`], [`RepoError::EquivocationDetected`],
-/// [`RepoError::InvalidInput`], or [`RepoError::Storage`].
+/// As there.
 pub fn advance_access_manifest_checkpoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     candidate: &AccessManifestCheckpoint,
 ) -> Result<AccessManifestCheckpoint, RepoError> {
+    advance_access_manifest_checkpoint_along(storage, candidate, false, &|_| None)
+}
+
+/// Monotonically advances an `access_manifest_checkpoints` pin inside a
+/// savepoint. Refuses rollbacks (`epoch < stored`) and same-epoch equivocation.
+///
+/// Compares `candidate` also with what a restored file says, which refuses nothing.
+/// `is_newest` is as in [`VerifiedState`]. `shown_at` gives the manifest hash at an
+/// earlier epoch, if its history shows it.
+///
+/// # Errors
+/// Returns [`RepoError::RollbackDetected`], [`RepoError::EquivocationDetected`],
+/// [`RepoError::InvalidInput`], or [`RepoError::Storage`].
+pub fn advance_access_manifest_checkpoint_along<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    candidate: &AccessManifestCheckpoint,
+    is_newest: bool,
+    shown_at: ShownAt<'_>,
+) -> Result<AccessManifestCheckpoint, RepoError> {
+    let verified = VerifiedState {
+        object_kind: &candidate.object_kind,
+        object_id: &candidate.object_id,
+        organization_id: &candidate.organization_id,
+        position: candidate.epoch,
+        hash: &candidate.manifest_hash,
+        is_newest,
+        now_iso: &candidate.updated_at,
+    };
     if candidate.epoch < 1 {
         return Err(RepoError::invalid_input(
             "access manifest checkpoint epoch must be >= 1",
@@ -159,13 +187,14 @@ pub fn advance_access_manifest_checkpoint<S: StoragePort + ?Sized>(
             &candidate.organization_id,
             &candidate.object_id,
         )?;
-        match decide_access_manifest_checkpoint_transition(
+        let decision = decide_access_manifest_checkpoint_transition(
             existing
                 .as_ref()
                 .map(|row| (row.epoch, row.manifest_hash.as_str())),
             candidate.epoch,
             &candidate.manifest_hash,
-        ) {
+        );
+        match decision {
             AccessManifestCheckpointDecision::InvalidEpoch => {
                 return Err(RepoError::invalid_input(
                     "access manifest checkpoint epoch must be >= 1",
@@ -193,16 +222,16 @@ pub fn advance_access_manifest_checkpoint<S: StoragePort + ?Sized>(
                     ),
                 });
             }
-            AccessManifestCheckpointDecision::KeepExisting => {
-                let Some(row) = existing else {
-                    return Err(RepoError::InvalidInput(
-                        "unexpected KeepExisting decision without stored access checkpoint"
-                            .to_owned(),
-                    ));
-                };
-                return Ok(row);
-            }
-            AccessManifestCheckpointDecision::Advance => {}
+            AccessManifestCheckpointDecision::KeepExisting
+            | AccessManifestCheckpointDecision::Advance => {}
+        }
+        compare_with_restored_checkpoints(tx, &verified, shown_at)?;
+        if decision == AccessManifestCheckpointDecision::KeepExisting {
+            return existing.ok_or_else(|| {
+                RepoError::invalid_input(
+                    "unexpected KeepExisting decision without stored access checkpoint",
+                )
+            });
         }
         let _ = exec_sql(
             tx,

@@ -239,7 +239,7 @@ impl WasmSyncRuntime {
                     }
                 }
             }
-            waiting => return Some(waiting),
+            waiting @ PendingHttpOp::ContainerProjectionsQuery(_) => return Some(waiting),
         }
         None
     }

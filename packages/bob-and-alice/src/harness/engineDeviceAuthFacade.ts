@@ -9,7 +9,6 @@ import {
   bootstrapEngineLocalRootContainer,
   cancelEngineDevicePairing,
   createOrganizationViaEngine,
-  deriveSeedPhraseRootIdentity,
   EngineRemoteWorkflowError,
   ensureAuthenticatedEngineSyncSession,
   ensureUnauthenticatedEngineSyncActive,
@@ -35,6 +34,7 @@ import {
   syncLiveEngineCredentials,
 } from "./engineDeviceSyncControl";
 import type { EngineAuthFacadeDeps } from "./engineDeviceTypes";
+import { nativeIdentityKeys } from "./engineIdentityKeys";
 
 export {
   createEngineRuntimeFacade,
@@ -361,7 +361,7 @@ export function createEngineDevicesFacade(
         shell,
         origin,
         {
-          rootIdentity: await deriveSeedPhraseRootIdentity(seedPhrase),
+          rootIdentity: await nativeIdentityKeys.derivePublic(seedPhrase),
           seedPhrase,
         },
         options,

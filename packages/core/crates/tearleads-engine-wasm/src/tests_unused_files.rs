@@ -1,5 +1,5 @@
-//! When a session deletes the files that nothing uses, and which files the app stores
-//! can become such files at all.
+//! When a session deletes the files that nothing uses, and which files can become such
+//! files at all.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
@@ -8,7 +8,15 @@ use tearleads_client::repos::unused_files::{
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::hex_lower;
-use tearleads_proto::engine::v1::{WriteBlobRequest, WriteBlobResponse};
+use tearleads_proto::engine::v1::apply_document_session_edit_request::Operation;
+use tearleads_proto::engine::v1::document_session_edit::Edit;
+use tearleads_proto::engine::v1::{
+    AddAttachmentsSessionEdit, ApplyDocumentSessionEditRequest, ApplyDocumentSessionEditResponse,
+    ApplySessionEditOperation, CloseDocumentSessionRequest, CloseDocumentSessionResponse,
+    DocumentAttachmentEditInput, DocumentSessionAction, DocumentSessionCommitMode,
+    DocumentSessionEdit, DocumentSessionSnapshot, OpenDocumentSessionRequest,
+    OpenDocumentSessionResponse, WriteBlobRequest, WriteBlobResponse,
+};
 
 use super::{
     FILES_PER_RUN, FIRST_RUN_DELAY_MS, NEXT_ROUND_DELAY_MS, NEXT_RUN_DELAY_MS, UnusedFilesEvent,
@@ -21,37 +29,27 @@ use crate::sync_state::DriverEvent;
 use crate::test_host::NativeCallbackHost;
 use crate::tests::test_blob_key_b64;
 use crate::tests_http_slots::timer;
-use crate::tests_live_sync::{
-    CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine, start_authed_engine,
-};
-use crate::tests_live_sync_fixtures::{LiveActor, call_ok};
+use crate::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine};
+use crate::tests_live_sync_fixtures::call_ok;
 use crate::tests_proto_dispatch::call_proto;
+use crate::tests_proto_sessions::sess_rpc;
+
+use DocumentSessionCommitMode::{Immediate, StageOnly};
 
 /// One device, with the app running on it.
 struct Device {
     host: NativeCallbackHost,
     state: WasmEngineState,
-    actor: LiveActor,
 }
 
 impl Device {
     fn new() -> Self {
-        let (host, state, actor) = setup_authed_engine(false);
-        let mut device = Self { host, state, actor };
-        device.start();
-        device
-    }
-
-    fn start(&mut self) {
+        let (host, state, _) = setup_authed_engine(false);
+        let mut device = Self { host, state };
         let key = json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "unused-files" });
-        let _ = self.call("installBlobKey", &key);
-        let _ = self.sync();
-    }
-
-    /// Closes the app and starts it again.
-    fn restart(&mut self) {
-        self.state = start_authed_engine(&self.host, &self.actor, false);
-        self.start();
+        let _ = device.call("installBlobKey", &key);
+        let _ = device.sync();
+        device
     }
 
     fn call(&mut self, method: &str, params: &Value) -> Value {
@@ -100,7 +98,7 @@ impl Device {
         self.sync()
     }
 
-    /// Has the app store a file, as it does before it adds the file to a note.
+    /// Has the app store something of its own.
     fn store(&mut self, storage_key: &str) {
         let request = WriteBlobRequest {
             storage_key: storage_key.to_owned(),
@@ -113,22 +111,59 @@ impl Device {
         assert!(self.has(storage_key));
     }
 
-    /// Adds the stored file to a note.
-    fn attach(&mut self, storage_key: &str) {
-        let sha = hex_lower(&sha256_bytes(b"bytes"));
-        let file = json!({
-            "slotId": "slot-1", "storageKey": storage_key, "name": "a.txt",
-            "mimeType": "text/plain", "byteLength": 5, "contentSha256": sha,
-        });
-        let _ = self.call(
-            "saveDocument",
-            &json!({
-                "appKind": "documents", "localId": "l-note", "documentId": DOC_ID,
-                "containerId": CTR_ID, "organizationId": ORG_ID, "documentKind": "note",
-                "title": "Note", "text": "See the file", "runtimePeerSeed": RUNTIME_SEED,
-                "attachments": [file],
+    /// Opens a note, which is new at first.
+    fn open_note(&mut self) -> DocumentSessionSnapshot {
+        let mut request = OpenDocumentSessionRequest::default();
+        request.local_id = "l-note".to_owned();
+        request.document_id = Some(DOC_ID.to_owned());
+        request.container_id = Some(CTR_ID.to_owned());
+        request.organization_id = Some(ORG_ID.to_owned());
+        request.document_kind = Some("note".to_owned());
+        request.runtime_peer_seed = RUNTIME_SEED.to_owned();
+        request.create_if_missing = true;
+        let method = sess_rpc("OpenDocumentSession");
+        let opened: OpenDocumentSessionResponse =
+            call_proto(&self.host, &mut self.state, &method, &request).unwrap();
+        opened.snapshot.unwrap()
+    }
+
+    fn change_note(&mut self, operation: Operation) -> DocumentSessionSnapshot {
+        let request = ApplyDocumentSessionEditRequest {
+            local_id: "l-note".to_owned(),
+            operation: Some(operation),
+            encryption: None,
+        };
+        let method = sess_rpc("ApplyDocumentSessionEdit");
+        let changed: ApplyDocumentSessionEditResponse =
+            call_proto(&self.host, &mut self.state, &method, &request).unwrap();
+        changed.snapshot.unwrap()
+    }
+
+    /// Adds a file with each of `contents` to the open note.
+    fn attach(
+        &mut self,
+        contents: &[&str],
+        commit_mode: DocumentSessionCommitMode,
+        base_version: Option<String>,
+    ) -> DocumentSessionSnapshot {
+        let file = |content: &&str| DocumentAttachmentEditInput {
+            slot_id: format!("slot-{content}"),
+            name: format!("{content}.txt"),
+            mime_type: Some("text/plain".to_owned()),
+            data: content.as_bytes().to_vec(),
+        };
+        let attach = AddAttachmentsSessionEdit {
+            attachments: contents.iter().map(file).collect(),
+            settle_deferred_initial_update: true,
+        };
+        self.change_note(Operation::EditOperation(ApplySessionEditOperation {
+            edit: Some(DocumentSessionEdit {
+                edit: Some(Edit::AddAttachments(attach)),
             }),
-        );
+            commit_mode: commit_mode.into(),
+            user_id: None,
+            base_version,
+        }))
     }
 
     /// Leaves files behind that an earlier session queued.
@@ -149,38 +184,59 @@ impl Device {
     }
 }
 
+/// The name of the local file with `content`.
+fn key_of(content: &str) -> String {
+    let sha = hex_lower(&sha256_bytes(content.as_bytes()));
+    format!("blob-local-{sha}")
+}
+
 fn local_key(digit: char) -> String {
     format!("blob-local-{}", digit.to_string().repeat(64))
 }
 
 #[test]
-fn a_file_that_was_never_attached_goes_in_the_next_session() {
+fn a_file_goes_if_the_note_did_not_take_its_edit() {
     let mut device = Device::new();
-    let (attached, forgotten) = (local_key('a'), local_key('b'));
-    device.store(&attached);
-    device.store(&forgotten);
-    assert_eq!(device.queued(), [attached.clone(), forgotten.clone()]);
-    device.attach(&attached);
-    assert_eq!(device.queued(), std::slice::from_ref(&forgotten));
-    let _ = device.sync_after(FIRST_RUN_DELAY_MS + NEXT_ROUND_DELAY_MS);
-    assert!(device.has(&forgotten), "the edit can still come");
+    let old_version = device.open_note().version_vector.clone();
+    let taken = device.attach(&["taken"], Immediate, None);
+    assert!(!taken.overtaken);
+    let late = device.attach(&["late"], Immediate, Some(old_version));
+    assert!(late.overtaken);
+    assert_eq!(late.attachments, taken.attachments);
+    assert_eq!(device.queued(), [key_of("late")]);
 
-    device.restart();
     let _ = device.sync_after(FIRST_RUN_DELAY_MS - 1);
-    assert!(device.has(&forgotten), "in the first minutes");
+    assert!(device.has(&key_of("late")), "in the first minutes");
     let _ = device.sync_after(1);
-    assert!(!device.has(&forgotten));
-    assert!(device.has(&attached));
+    assert!(!device.has(&key_of("late")));
+    assert!(device.has(&key_of("taken")));
     assert_eq!(device.queued(), Vec::<String>::new());
 }
 
-/// The app can still be about to attach it after the user signed in once more.
+/// Its row is written with the edit, so nothing else names the file until then.
 #[test]
-fn a_file_of_this_session_stays_when_the_sign_in_changes() {
+fn an_unsaved_edit_keeps_its_file() {
     let mut device = Device::new();
-    device.store(&local_key('a'));
-    let _ = device.call("clearSession", &json!({}));
-    assert!(device.state.stored_files.contains(&local_key('a')));
+    let _ = device.open_note();
+    let _ = device.attach(&["saved"], StageOnly, None);
+    let _ = device.sync_after(FIRST_RUN_DELAY_MS);
+    assert_eq!(device.queued(), [key_of("saved")]);
+    let flush = DocumentSessionAction::Flush.into();
+    let _ = device.change_note(Operation::Action(flush));
+    assert_eq!(device.queued(), Vec::<String>::new());
+
+    let _ = device.attach(&["discarded"], StageOnly, None);
+    let close = CloseDocumentSessionRequest {
+        local_id: "l-note".to_owned(),
+        discard_unsaved: true,
+    };
+    let method = sess_rpc("CloseDocumentSession");
+    let closed: CloseDocumentSessionResponse =
+        call_proto(&device.host, &mut device.state, &method, &close).unwrap();
+    assert!(closed.discarded_unsaved_edits);
+    let _ = device.sync_after(NEXT_ROUND_DELAY_MS);
+    assert!(device.has(&key_of("saved")));
+    assert!(!device.has(&key_of("discarded")));
 }
 
 #[test]
@@ -197,15 +253,15 @@ fn a_file_that_the_app_stores_for_itself_is_not_queued() {
 fn deleting_the_local_copy_of_a_note_queues_nothing() {
     for (deletes_files, is_left) in [(false, true), (true, false)] {
         let mut device = Device::new();
-        device.store(&local_key('a'));
-        device.attach(&local_key('a'));
+        let _ = device.open_note();
+        let _ = device.attach(&["a"], Immediate, None);
         let deleted = device.call(
             "deleteDocument",
             &json!({ "localId": "l-note", "force": true, "purgeBlobs": deletes_files }),
         );
         assert_eq!(deleted["deleted"], true, "{deleted}");
         assert_eq!(device.queued(), Vec::<String>::new());
-        assert_eq!(device.has(&local_key('a')), is_left);
+        assert_eq!(device.has(&key_of("a")), is_left);
     }
 }
 
@@ -276,19 +332,22 @@ fn a_round_that_goes_on_sets_the_timer() {
 
 /// Otherwise an import would keep all other files from being deleted.
 #[test]
-fn the_files_of_this_session_do_not_hold_up_those_after_them() {
+fn the_files_of_an_unsaved_edit_do_not_hold_up_those_after_them() {
     let mut device = Device::new();
-    let stored: Vec<String> = "0123456789".chars().map(local_key).collect();
-    assert!(stored.len() > FILES_PER_RUN);
-    for key in &stored {
-        device.store(key);
-    }
-    device.left_over(&[local_key('a')]);
+    let contents = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    assert!(contents.len() > FILES_PER_RUN);
+    let _ = device.open_note();
+    let _ = device.attach(&contents, StageOnly, None);
+    let mut held: Vec<String> = contents.map(key_of).to_vec();
+    held.sort();
+    let last = "blob-z".to_owned();
+    assert!(held.iter().all(|key| *key < last));
+    device.left_over(std::slice::from_ref(&last));
     let _ = device.sync_after(FIRST_RUN_DELAY_MS);
     let _ = device.sync_after(NEXT_RUN_DELAY_MS);
-    assert!(!device.has(&local_key('a')));
-    assert_eq!(device.queued(), stored);
-    assert!(stored.iter().all(|key| device.has(key)));
+    assert!(!device.has(&last));
+    assert_eq!(device.queued(), held);
+    assert!(held.iter().all(|key| device.has(key)));
 }
 
 #[test]

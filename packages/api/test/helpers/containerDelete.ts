@@ -1,7 +1,4 @@
-import type {
-  ContainerAccessEventBody,
-  ContainerDeleteAccessEventBody,
-} from "@tearleads/crypto";
+import type { ContainerDeleteAccessEventBody } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import type {
   AccessManifestBundleWire,
@@ -22,7 +19,10 @@ export async function buildContainerDeleteRequest(input: {
   readonly altered?: Partial<
     Pick<
       Parameters<typeof createSignedAccessEvent>[0],
-      "dependencyManifestHashes" | "organizationId" | "previousManifestHash"
+      | "dependencyManifestHashes"
+      | "eventId"
+      | "organizationId"
+      | "previousManifestHash"
     >
   >;
   readonly path: readonly AccessManifestBundleWire[];
@@ -38,7 +38,7 @@ export async function buildContainerDeleteRequest(input: {
     eventType: "container.delete",
   };
   const { event } = await createSignedAccessEvent({
-    body: body as unknown as ContainerAccessEventBody,
+    body,
     dependencyManifestHashes: hashes,
     objectId: containerId,
     objectKind: "container",

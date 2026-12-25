@@ -112,7 +112,9 @@ a removal on this install, and every 10 minutes. Asking costs no request: the
 engine decides from local state whether a look is due
 ([`key_look_schedule.rs`](../../../packages/core/crates/tearleads-engine/src/admin/key_look_schedule.rs)).
 It is due once a day, 10 minutes after a change, and at once if the install
-already knows of a newer key. It never is for a user who is no administrator.
+knows of a newer key or the server's list of members
+[names one](../../sync/organization-read-model-sync.md#newer-member-keys). It
+never is for a user who is no administrator.
 
 A look does not start in the first 5 seconds of a connection, and it waits up to
 two minutes for sync to become quiet. It reads the device chain of every member

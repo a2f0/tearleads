@@ -21,6 +21,8 @@ export interface DirtySliceSaveHints {
   readonly intentEnqueued?: boolean | undefined;
   /** For `ensureSystemContainer`: `true` iff folder metadata was updated. */
   readonly metadataUpdated?: boolean | undefined;
+  /** For `ensureSystemContainer`: `true` iff documents moved into the folder. */
+  readonly documentsMoved?: boolean | undefined;
   /** For `applyDocumentSessionEdit`: `false` for `stageOnly` / `markRelinkedElsewhere`. */
   readonly persisted?: boolean | undefined;
   /** For `applyDocumentSessionEdit`: `true` when `baseVersion` did not match and nothing changed. */
@@ -159,12 +161,9 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   ],
   setIdentityAccountBinding: ["runtime", "explorer", "system-monitor"],
   setOrgSyncPause: ["runtime", "org-manager", "sync-queues", "system-monitor"],
-  syncFetchPurgeProof: SYNC_RUNTIME_SLICES,
   syncInstallCredentials: SYNC_RUNTIME_SLICES,
-  syncListDocumentAttachments: SYNC_RUNTIME_SLICES,
   syncLogout: SYNC_RUNTIME_SLICES,
   syncNow: SYNC_RUNTIME_SLICES,
-  syncPullDocumentPage: SYNC_RUNTIME_SLICES,
   syncQueryContainerProjections: SYNC_RUNTIME_SLICES,
   syncRefreshRootLane: SYNC_RUNTIME_SLICES,
   syncRequestAttachmentSync: SYNC_RUNTIME_SLICES,
@@ -187,6 +186,7 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
 function dirtySlicesForEnsureSystemContainer(
   saveHints?: DirtySliceSaveHints,
 ): ReadonlyArray<string> {
+  if (saveHints?.documentsMoved === true) return CONTAINER_PURGE_SLICES;
   const mutated =
     saveHints?.created === true ||
     saveHints?.promoted === true ||
@@ -290,6 +290,7 @@ export function dirtyEngineSlicesForMethod(
     return saveHints?.[entry.flag] === false ? [] : entry.slices;
   }
   switch (method) {
+    case "copyDocument":
     case "saveDocument":
       return dirtySlicesForSaveDocument(saveHints);
     case "restoreDocumentContent":

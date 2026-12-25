@@ -343,34 +343,7 @@ fn typed_decoder_preserves_register_device_state_and_list_devices_fields() {
 }
 
 #[test]
-fn typed_decoder_preserves_device_state_list_and_approve_fields() {
-    let dsr = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::DeviceStateRead,
-        |r| {
-            r.user_id = Some("u-dsr".to_owned());
-            r.signing_public_key = Some(vec![11, 12]);
-            r.recovery_public_key = Some(vec![13, 14]);
-            r.self_pin_root = true;
-            r.use_cached_enrollment = true;
-        },
-    ))
-    .unwrap();
-    let AuthWorkflowSpec::DeviceStateRead {
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        self_pin_root,
-        use_cached_enrollment,
-    } = dsr
-    else {
-        panic!("expected DeviceStateRead");
-    };
-    assert_eq!(user_id, "u-dsr");
-    assert_eq!(root_signing_public_key, vec![11, 12]);
-    assert_eq!(root_recovery_public_key, vec![13, 14]);
-    assert!(self_pin_root);
-    assert!(use_cached_enrollment);
-
+fn typed_decoder_preserves_device_list_and_approve_fields() {
     let list = decode_remote_auth_workflow_request(&req_with(
         RemoteAuthWorkflowOperation::ListDevices,
         |r| {
@@ -384,14 +357,17 @@ fn typed_decoder_preserves_device_state_list_and_approve_fields() {
     .unwrap();
     let AuthWorkflowSpec::ListDevices {
         user_id,
+        root_signing_public_key,
+        root_recovery_public_key,
         unwrap_secret_key,
         current_device_id,
-        ..
     } = list
     else {
         panic!("expected ListDevices");
     };
     assert_eq!(user_id, "u-list");
+    assert_eq!(root_signing_public_key, vec![21, 22]);
+    assert_eq!(root_recovery_public_key, vec![23, 24]);
     assert_eq!(
         unwrap_secret_key.as_deref().map(Vec::as_slice),
         Some([25_u8, 26].as_slice())
@@ -439,17 +415,19 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
             r.recovery_public_key = Some(vec![3; 4]);
         }),
         // REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED (0)
-        req_with(RemoteAuthWorkflowOperation::RotateDeviceKeyEpoch, |r| {
+        req_with(RemoteAuthWorkflowOperation::RemoveDevice, |r| {
             r.user_id = Some("u-1".to_owned());
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
+            r.target_device_id = Some("d-1".to_owned());
             r.actor = Some(actor_with(RemoteDeviceActorKind::Unspecified, |_| {}));
         }),
         // Root actor missing root_keys
-        req_with(RemoteAuthWorkflowOperation::RotateDeviceKeyEpoch, |r| {
+        req_with(RemoteAuthWorkflowOperation::RemoveDevice, |r| {
             r.user_id = Some("u-1".to_owned());
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
+            r.target_device_id = Some("d-1".to_owned());
             r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |_| {}));
         }),
         // Missing root_keys on Register

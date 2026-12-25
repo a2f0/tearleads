@@ -21,6 +21,7 @@ pub(crate) struct NativeCallbackHost {
     pub(crate) blobs: RefCell<BTreeMap<String, Vec<u8>>>,
     now_ms: Cell<u64>,
     rng_counter: Cell<u64>,
+    has_full_disk: Cell<bool>,
 }
 
 impl NativeCallbackHost {
@@ -31,11 +32,17 @@ impl NativeCallbackHost {
             blobs: RefCell::new(BTreeMap::new()),
             now_ms: Cell::new(1_775_044_800_000),
             rng_counter: Cell::new(1),
+            has_full_disk: Cell::new(false),
         })
     }
 
     pub(crate) fn advance_ms(&self, delta_ms: u64) {
         self.now_ms.set(self.now_ms.get().saturating_add(delta_ms));
+    }
+
+    /// Refuses every file from now on.
+    pub(crate) fn fill_disk(&self) {
+        self.has_full_disk.set(true);
     }
 
     /// Makes this host's random bytes differ from those of other hosts.
@@ -84,6 +91,9 @@ impl EngineHostCallbacks for NativeCallbackHost {
                 .borrow()
                 .get(&key)
                 .map_or(HostBlobReply::NotFound, |b| HostBlobReply::Data(b.clone())),
+            Ok(HostBlobRequest::Write(..)) if self.has_full_disk.get() => {
+                HostBlobReply::Failed("no space left".to_owned())
+            }
             Ok(HostBlobRequest::Write(key, bytes)) => {
                 let _ = self.blobs.borrow_mut().insert(key, bytes);
                 HostBlobReply::Done

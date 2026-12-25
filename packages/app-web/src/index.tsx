@@ -19,6 +19,7 @@ import { stripStripeRedirectParams } from "./stripeRedirectParams";
 import { createWebDirectCheckout } from "./webDirectCheckout";
 import {
   createWebEngineClient,
+  createWebEngineIdentityKeys,
   createWebSeedAccountEngineClient,
   deleteWebEngineDatabase,
 } from "./webEngineClient";
@@ -86,6 +87,7 @@ const hostConfig = createAppHostConfig({
     ? { createSeedAccountEngineClient: createWebSeedAccountEngineClient }
     : {}),
   deleteEngineDatabase: deleteWebEngineDatabase,
+  engineIdentityKeys: createWebEngineIdentityKeys(),
   // Chromium browsers can save a recovery key to their password manager when
   // the user asks, and fill it back in on restore; others have no
   // PasswordCredential, so they offer neither.

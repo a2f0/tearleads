@@ -132,35 +132,6 @@ export interface EngineWasmPendingDocumentSync {
   readonly documentId: string;
 }
 
-export interface EngineWasmPullDocumentPageInput {
-  readonly documentId: string;
-  readonly contentKeyEpoch: number;
-  readonly expectedLinkSetManifestHash: string;
-  readonly expectedTargetHash: string;
-  readonly localVersionVector?: string;
-  readonly maxPageUpdates?: number;
-  readonly minLsn?: string;
-  readonly processedThroughUpdateId?: string;
-  readonly pullCursor?: string;
-}
-
-export interface EngineWasmPullPageSummary {
-  readonly hasMore: boolean;
-  readonly nextCursor: string | null;
-  readonly throughUpdateCount: number;
-  readonly throughUpdateId: string | null;
-}
-
-export interface EngineWasmDocumentPullResponse {
-  readonly documentId: string;
-  readonly acceptedOutgoingUpdateIds: ReadonlyArray<string>;
-  readonly commitLsn: string | null;
-  readonly commitLsnTracked: boolean;
-  readonly contentKeyBundles: ReadonlyArray<unknown>;
-  readonly pullPage: EngineWasmPullPageSummary;
-  readonly updates: ReadonlyArray<Readonly<Record<string, unknown>>>;
-}
-
 export interface EngineWasmProjectionFailure {
   readonly status: number;
   readonly code: string;
@@ -183,32 +154,6 @@ export type EngineWasmContainerProjectionItem =
 
 export type EngineWasmSyncWorkflowResult =
   | {
-      readonly kind: "documentPullPage";
-      readonly requestId: number;
-      readonly ok: true;
-      readonly response: EngineWasmDocumentPullResponse;
-    }
-  | {
-      readonly kind: "documentPullPage";
-      readonly requestId: number;
-      readonly ok: false;
-      readonly error: string;
-    }
-  | {
-      readonly kind: "purgeProofFetch";
-      readonly requestId: number;
-      readonly ok: true;
-      readonly documentId: string;
-      readonly proof: Readonly<Record<string, unknown>>;
-    }
-  | {
-      readonly kind: "purgeProofFetch";
-      readonly requestId: number;
-      readonly ok: false;
-      readonly documentId: string;
-      readonly error: string;
-    }
-  | {
       readonly kind: "containerProjectionsQuery";
       readonly requestId: number;
       readonly ok: true;
@@ -218,20 +163,6 @@ export type EngineWasmSyncWorkflowResult =
       readonly kind: "containerProjectionsQuery";
       readonly requestId: number;
       readonly ok: false;
-      readonly error: string;
-    }
-  | {
-      readonly kind: "documentAttachmentsList";
-      readonly requestId: number;
-      readonly ok: true;
-      readonly documentId: string;
-      readonly attachments: ReadonlyArray<Readonly<Record<string, unknown>>>;
-    }
-  | {
-      readonly kind: "documentAttachmentsList";
-      readonly requestId: number;
-      readonly ok: false;
-      readonly documentId: string;
       readonly error: string;
     }
   | {
@@ -393,22 +324,11 @@ export interface EngineWasmSyncMethods {
    * changes. The host asks for it once it shows them.
    */
   syncWantGroupNames(organizationId: string): EngineWasmSyncStatus;
-  /** Reads one page of a document's updates. */
-  syncPullDocumentPage(
-    frontier: EngineWasmPullDocumentPageInput,
-  ): EngineWasmSyncStatus;
-  /** Reads a document's purge proof. */
-  syncFetchPurgeProof(
-    documentId: string,
-    checkpointManifestHash?: string,
-  ): EngineWasmSyncStatus;
   /** Reads container writer projections. */
   syncQueryContainerProjections(
     containerIds: ReadonlyArray<string>,
     includeMetadataDocument?: boolean,
   ): EngineWasmSyncStatus;
-  /** Reads the server's list of a document's attachments. */
-  syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;
   /**
    * Runs a container mutation (`create`/`share`/`move`/`rekey`/`revoke`), checks
    * a document's history, or recovers its detached attachments.

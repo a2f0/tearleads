@@ -5,6 +5,7 @@ import type { SessionSignInRefusal } from "../../client/session/sessionTypes";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { LegalTermsOutdatedError } from "../../workflows/registration/legalTermsOutdatedError";
+import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
 import {
   isPlainRecord,
   readNonEmptyString,
@@ -98,6 +99,9 @@ export async function loginViaEngine(
   let data: Readonly<Record<string, unknown>>;
   try {
     refuseIfKeptOffline(tearleads, "login");
+    if (!resolveCanonicalApiOrigin(apiBaseUrl)) {
+      throw new Error("Missing or invalid API base URL");
+    }
     data = await signInWithEngine({
       addDevice: options.addDevice,
       apiBaseUrl,
