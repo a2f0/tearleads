@@ -116,6 +116,7 @@ pub mod proto_dispatch;
 mod proto_documents;
 mod proto_documents_encode;
 mod proto_documents_mutations;
+mod proto_identity;
 mod proto_org;
 mod proto_org_encode;
 mod proto_queries;

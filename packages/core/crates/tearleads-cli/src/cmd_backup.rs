@@ -413,6 +413,12 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             )
         ))?;
     }
+    if result.dropped_file_count > 0 {
+        io.write_stdout_line(&format!(
+            "Left out {} not uploaded before the backup, which does not have the content.",
+            plural(result.dropped_file_count, "attachment", None)
+        ))?;
+    }
     Ok(())
 }
 

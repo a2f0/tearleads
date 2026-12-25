@@ -83,6 +83,9 @@ message RestoreBackupResponse {
   optional string signing_fingerprint = 5;
   // Moves and links that waited in the file to be sent, and were left out.
   uint64 dropped_move_count = 6;
+  // Attachments that waited in the file to be uploaded, and were left out, as the
+  // file does not have their content.
+  uint64 dropped_file_count = 7;
 }
 
 message BeginBackupExportRequest {
@@ -183,6 +186,9 @@ message FinishBackupRestoreResponse {
   optional string signing_fingerprint = 5;
   // Moves and links that waited in the file to be sent, and were left out.
   uint64 dropped_move_count = 6;
+  // Attachments that waited in the file to be uploaded, and were left out, as the
+  // file does not have their content.
+  uint64 dropped_file_count = 7;
 }
 
 message AbortBackupSessionRequest {

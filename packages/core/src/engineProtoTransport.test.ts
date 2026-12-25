@@ -20,6 +20,7 @@ import {
   assertStreamChunkBounds,
 } from "./engineWasmState";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+import { IdentityCheckStatus } from "./generated/tearleads/engine/v1/identity_pb";
 import { openNativeMemoryEngine } from "./native";
 import type { CoreWasmTransport } from "./transport";
 
@@ -101,6 +102,17 @@ function assertProtoRoundTrip(
     limit: 5,
   });
   expect(needThumbs.totalCount).toBe(0n);
+
+  const { keyPairs, seedPhrase, signingFingerprint } =
+    clients.identity.createIdentity({});
+  if (!keyPairs) throw new Error("the new identity has no keys");
+  expect(clients.identity.deriveIdentity({ seedPhrase })).toMatchObject({
+    keyPairs,
+    signingFingerprint,
+  });
+  expect(clients.identity.checkIdentity({ keyPairs, seedPhrase }).status).toBe(
+    IdentityCheckStatus.VALID,
+  );
 
   const slices = clients.slices.listSliceRevisions({});
   expect(slices.revisions.length).toBeGreaterThanOrEqual(8);

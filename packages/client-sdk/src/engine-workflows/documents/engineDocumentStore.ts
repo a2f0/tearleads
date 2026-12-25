@@ -17,10 +17,7 @@ import {
   createEngineDocumentStoreMethods,
 } from "./engineDocumentStoreMutations";
 import type { EngineDocumentOpsContext } from "./engineDocumentStoreOps";
-import {
-  recordedStorageKey,
-  unsavedReasonOf,
-} from "./engineDocumentStoreState";
+import { unsavedReasonOf } from "./engineDocumentStoreState";
 import {
   type EngineDocumentTypedFieldsEvent,
   transitionEngineDocumentTypedFields,
@@ -104,7 +101,6 @@ function createOpsContext(
     getDocumentId: () => state.config.documentId,
     getDomainScope: () => state.runtime.state.domainScope,
     getEngineSession: () => state.engineSession,
-    getRecordedStorageKey: (slotId) => recordedStorageKey(state, slotId),
     getSnapshot: () => state.snapshot,
     getStatusBySlot: () => state.statusBySlot,
     getStorageKeysBySlot: () => state.storageKeysBySlot,

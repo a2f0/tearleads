@@ -1,14 +1,7 @@
-import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerContentsStore, ContainerNode } from "../../client";
-import {
-  deriveStableDocumentId,
-  SELF_CONTACT_DOCUMENT_ID_PREFIX,
-} from "../../data/documents/shared/stableDocumentId";
 import type { EngineClient } from "../../engine";
 import type { ContainerContentsStoreRuntime } from "../../workflows/shared/shellRuntimeTypes";
-import { listEngineAllDocuments } from "../documents/engineDocumentList";
-import { runEngineContainerDeletePurge } from "../org/engineContainerRemoteWorkflow";
 import { mapEngineProjectionContainerToNode } from "./engineContainerMappers";
 
 export interface EngineContainerOpsContext {
@@ -21,10 +14,6 @@ export interface EngineContainerOpsContext {
   readonly getNodes: () => ReadonlyArray<ContainerNode>;
   readonly getReady: () => boolean;
   readonly getRuntime: () => ContainerContentsStoreRuntime;
-  readonly getSummary: (
-    containerId: string,
-  ) => EngineWasmContainerSummary | undefined;
-  readonly listSummaries: () => ReadonlyArray<EngineWasmContainerSummary>;
   readonly logError: (message: string, error: unknown) => void;
   readonly refreshLocalContainers: () => Promise<void>;
 }
@@ -39,178 +28,6 @@ function resolveSystemContainerRootTarget(
   return parentId === null || !root
     ? null
     : { organizationId: root.organizationId, parentId };
-}
-
-function isLocalOnlySummary(summary: EngineWasmContainerSummary): boolean {
-  return (
-    !summary.metadataDocumentId &&
-    !summary.serverCreatedAt &&
-    (summary.syncState === undefined || summary.syncState === "local-only")
-  );
-}
-
-function hasRemoteContainerBacking(
-  summary: EngineWasmContainerSummary,
-): boolean {
-  return Boolean(summary.metadataDocumentId || summary.serverCreatedAt);
-}
-
-async function hasPendingContainerIntent(
-  client: EngineClient,
-  containerId: string,
-): Promise<boolean> {
-  const intentsRes = await client.dispatch({ method: "listLocalIntents" });
-  return (
-    intentsRes.kind === "localIntents" &&
-    intentsRes.intents.some(
-      (intent) =>
-        intent.subjectId === containerId && intent.syncStatus !== "synced",
-    )
-  );
-}
-
-const SELF_SYSTEM_FIELD_KEYS = new Set([
-  "encapsulationPublicKey",
-  "isSelf",
-  "userId",
-]);
-
-async function isUneditedEngineSelfContactDuplicate(
-  client: EngineClient,
-  localId: string,
-  siblingDocumentIds: ReadonlySet<string>,
-): Promise<boolean> {
-  if (!localId.startsWith(SELF_CONTACT_DOCUMENT_ID_PREFIX)) return false;
-  const canonicalDocumentId = await deriveStableDocumentId(localId);
-  if (!siblingDocumentIds.has(canonicalDocumentId)) return false;
-  const readRes = await client
-    .dispatch({ localId, method: "readDocument" })
-    .catch(() => null);
-  if (readRes?.kind !== "documentRead") return false;
-  const doc = readRes.document;
-  if (
-    doc.rows.length > 0 ||
-    doc.attachments.length > 0 ||
-    doc.text.trim().length > 0
-  ) {
-    return false;
-  }
-  return Object.entries(doc.fields).every(
-    ([key, value]) =>
-      SELF_SYSTEM_FIELD_KEYS.has(key) ||
-      value === null ||
-      (typeof value === "string" && value.trim() === ""),
-  );
-}
-
-async function foldLocalContainerIntoRemoteSibling(
-  ctx: EngineContainerOpsContext,
-  containerId: string,
-  siblingId: string,
-): Promise<ContainerNode | null> {
-  const [docs, siblingDocs] = await Promise.all([
-    listEngineAllDocuments(ctx.client, { containerId }),
-    listEngineAllDocuments(ctx.client, { containerId: siblingId }),
-  ]);
-  const siblingDocumentIds = new Set(
-    siblingDocs
-      .map((doc) => doc.documentId)
-      .filter((id): id is string => typeof id === "string" && id.length > 0),
-  );
-  for (const doc of docs) {
-    if (
-      doc.documentId === null &&
-      (await isUneditedEngineSelfContactDuplicate(
-        ctx.client,
-        doc.id,
-        siblingDocumentIds,
-      ))
-    ) {
-      const response = await ctx.client.dispatch({
-        force: true,
-        localId: doc.id,
-        method: "deleteDocument",
-        onlyIf: "never-sent",
-      });
-      // One that was registered since moves with the others.
-      if (response.kind === "documentDeleted" && response.result.deleted) {
-        continue;
-      }
-    }
-    await ctx.client.dispatch({
-      method: "relinkDocument",
-      params: {
-        localId: doc.id,
-        sourceContainerId: containerId,
-        targetContainerId: siblingId,
-      },
-    });
-  }
-  await runEngineContainerDeletePurge(
-    ctx.client,
-    { containerId, method: "deleteContainer" },
-    "deleteContainer",
-  );
-  await ctx.refreshLocalContainers();
-  return ctx.getNodes().find((node) => node.id === siblingId) ?? null;
-}
-
-export async function reslotEngineLocalSystemContainer(
-  ctx: EngineContainerOpsContext,
-  containerId: string,
-  systemSlot: ContainerSystemSlot,
-): Promise<ContainerNode | null> {
-  try {
-    await ctx.refreshLocalContainers();
-    const current = ctx.getSummary(containerId);
-    if (!current?.systemSlot || !current.parentId) return null;
-    if (current.systemSlot === systemSlot) {
-      return ctx.getNodes().find((node) => node.id === containerId) ?? null;
-    }
-    if (
-      !isLocalOnlySummary(current) ||
-      (await hasPendingContainerIntent(ctx.client, containerId))
-    ) {
-      return null;
-    }
-    const sibling = ctx
-      .listSummaries()
-      .find(
-        (other) =>
-          other.id !== containerId &&
-          other.parentId === current.parentId &&
-          other.systemSlot === systemSlot,
-      );
-    if (sibling) {
-      return hasRemoteContainerBacking(sibling)
-        ? foldLocalContainerIntoRemoteSibling(ctx, containerId, sibling.id)
-        : null;
-    }
-    await ctx.client.dispatch({
-      method: "upsertContainer",
-      params: {
-        ...(current.displayName !== null
-          ? { displayName: current.displayName }
-          : {}),
-        effectiveAccessLevel: current.effectiveAccessLevel,
-        ...(current.icon ? { icon: current.icon } : {}),
-        id: current.id,
-        ...(current.localCreatedAt
-          ? { localCreatedAt: current.localCreatedAt }
-          : {}),
-        localUpdatedAt: new Date().toISOString(),
-        organizationId: current.organizationId,
-        parentId: current.parentId,
-        rootLaneMember: current.rootLaneMember,
-        systemSlot,
-      },
-    });
-    await ctx.refreshLocalContainers();
-    return ctx.getNodes().find((node) => node.id === containerId) ?? null;
-  } catch (error) {
-    ctx.logError("Failed to reslot local system container in engine", error);
-    return null;
-  }
 }
 
 export async function ensureEngineSystemContainer(
@@ -237,6 +54,9 @@ export async function ensureEngineSystemContainer(
       params: {
         deferRemoteSync,
         ...(options?.icon !== undefined ? { icon: options.icon } : {}),
+        ...(options?.localCopyId !== undefined
+          ? { localCopyId: options.localCopyId }
+          : {}),
         name: trimmedName,
         organizationId: target.organizationId,
         parentId: target.parentId,
@@ -253,7 +73,8 @@ export async function ensureEngineSystemContainer(
       !response.result.created &&
       !response.result.promoted &&
       !response.result.intentEnqueued &&
-      !response.result.metadataUpdated
+      !response.result.metadataUpdated &&
+      !response.result.documentsMoved
     ) {
       return ctx.getNodes().find((node) => node.id === fallback.id) ?? fallback;
     }

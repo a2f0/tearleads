@@ -122,6 +122,18 @@ impl DocumentSessionManager {
             .is_some_and(|session| std::mem::take(&mut session.staged_attachment_edits))
     }
 
+    /// Whether an open document has an edit that attaches the local file `storage_key`
+    /// and is not saved yet. No row names the file until then.
+    #[must_use]
+    pub fn holds_unsaved_file(&self, storage_key: &str) -> bool {
+        self.sessions.values().any(|session| {
+            session
+                .pending_attachment_projections
+                .values()
+                .any(|row| row.storage_key == storage_key)
+        })
+    }
+
     /// Marks an open session as `relinked_elsewhere` (read-only). Returns `true`
     /// if a matching session was open.
     pub fn mark_relinked_elsewhere(&mut self, local_id: &str) -> bool {

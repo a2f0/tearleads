@@ -77,8 +77,21 @@ where
     }))
 }
 
+/// The key of a file that was attached or downloaded on this device.
+#[must_use]
+pub fn local_file_key(content_sha256: &str) -> String {
+    format!("blob-local-{content_sha256}")
+}
+
+/// The key of a file that came with the demo data.
+#[must_use]
+pub fn seed_file_key(content_sha256: &str) -> String {
+    format!("blob-seed-{content_sha256}")
+}
+
 /// The length of the local file `storage_key` if it is there and undamaged.
-pub(crate) fn intact_file_length<B: BlobStorePort + ?Sized>(
+#[must_use]
+pub fn intact_file_length<B: BlobStorePort + ?Sized>(
     blob_store: &mut B,
     storage_key: &str,
     content_sha256: &str,

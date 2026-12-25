@@ -127,8 +127,9 @@ organizations an administrator's install finds the outdated groups with a
 another administrator signed them. These cases are still open, and each needs a
 change in the engine:
 
-- **A shared group can stay on the old key for a day**, or longer if no
-  administrator's client runs, because the server does not announce new keys.
+- **A shared group can stay on the old key** until an administrator's client runs,
+  and then for up to a day if the server keeps the new key to itself. It normally
+  [names it](../../sync/organization-read-model-sync.md#newer-member-keys).
 - **A group with a deleted folder** does not rotate, see
   [engine cutover gaps](engine-cutover-gaps.md#3-a-deleted-folder-blocks-group-changes).
 - **A personal organization with a member this install never verified** does not
@@ -271,10 +272,12 @@ changing too.
    `userIdentities.createLink` in the SDK hashes on the page and under the whole
    API address, so the engine refuses its links where that address has a path.
 7. **An identity service that needs no open database.** It creates an identity,
-   derives one from a phrase, and checks and exports a key package. It needs a
-   new service in the engine, an exception in the worker's `requireOpen`, and the
-   same in the native engine. It can also hold a pairing session, so that new
-   device keys stop crossing the page.
+   derives one from a phrase, and checks and exports a key package. In three PRs.
+   The first is done: `EngineIdentityService` has the calls, and the worker
+   [answers them without a database](../../../packages/client-sdk/src/sqlite/engine-worker/README.md#calls-without-a-database).
+   The page does not use them yet. The second moves creating and deriving over,
+   the third the key package. A pairing session needs state in the worker, so it
+   waits for step 9.
 8. **Sign-in and removal as single operations.** The engine picks the key (done),
    signs in, enrolls and rotates. Removal includes its rotation and its retry.
    The page keeps only the outcome. Changes the shared files.

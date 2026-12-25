@@ -40,6 +40,12 @@ test.each(["online", "offline"])(
     const folder = await current.createFolder(bob, root, "For Alice");
     await current.shareWithUser(bob, folder, alice);
     await writer.idle();
+    // An administrator's install also gives out new keys without a write, but first it has
+    // to read the organization's policy.
+    writer.transport.overrideResponses(
+      ({ path }) => path.startsWith("/principals/organization/"),
+      () => new Response("Unavailable", { status: 503 }),
+    );
     const heardFrom = writer.transport.history.length;
     writer.setOnline(mode === "online");
 

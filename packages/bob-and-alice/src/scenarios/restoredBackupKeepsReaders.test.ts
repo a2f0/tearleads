@@ -83,11 +83,11 @@ async function restoreElsewhere(
   const { alice, aliceDevice, current } = setup;
   const backup = await author.exportBackup();
   const unplugged = await current.reloadDevice(alice, aliceDevice, false);
-  await unplugged.restoreBackup(backup);
+  const { droppedFileCount } = await unplugged.restoreBackup(backup);
   const online = await current.restartDevice(alice, unplugged);
   await (await online.tree()).refresh();
   await online.idle();
-  return online;
+  return { droppedFileCount, online };
 }
 
 test("a folder that a backup calls new stays where it is", async () => {
@@ -104,7 +104,7 @@ test("a folder that a backup calls new stays where it is", async () => {
     [privateFolder.id, sharedFolder.id],
   );
 
-  const online = await restoreElsewhere(setup, author);
+  const { online } = await restoreElsewhere(setup, author);
   expect(await everythingThatReads(current, peer)).toEqual(["hello bob"]);
   expect(await shownPlaces(online, [secret])).toEqual(["/", "Private"]);
   expectNoSecurityIncidents(current);
@@ -124,7 +124,7 @@ test("a note that a backup calls new stays where it is", async () => {
     localId,
   ]);
 
-  const online = await restoreElsewhere(setup, author);
+  const { online } = await restoreElsewhere(setup, author);
   expect(await everythingThatReads(current, peer)).toEqual(["hello bob"]);
   expect(await shownPlaces(online, [secret])).toEqual(["/", "Private"]);
   expectNoSecurityIncidents(current);
@@ -143,7 +143,7 @@ test("an edit that a backup shows in another place waits for the user", async ()
   await store.setText("hello bob, and more");
   await claimPlace(author, hello, privateFolder);
 
-  const online = await restoreElsewhere(setup, author);
+  const { online } = await restoreElsewhere(setup, author);
   expect(await everythingThatReads(current, peer)).toEqual(["hello bob"]);
   expect(await hasUnsentEdit(online, hello.documentId)).toBe(true);
   expectNoSecurityIncidents(current);
@@ -190,7 +190,8 @@ test("a waiting attachment without its file is not uploaded", async () => {
   );
   await author.sdk.blobs.store.deleteBytes(storageKey);
 
-  const online = await restoreElsewhere(setup, author);
+  const { droppedFileCount, online } = await restoreElsewhere(setup, author);
+  expect(droppedFileCount).toBe(1);
   const restored = await openNote(current, online, hello);
   await online.idle();
   const { attachmentStatusBySlotId, attachments } = restored.getSnapshot();
