@@ -77,7 +77,7 @@ function untilRotated(
 }
 
 test("the install that removed a device finishes the rotation after a restart", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const laptop = await world.restartDevice(alice);
   const groupIds = await removePhoneWithoutRotation(world, alice, laptop);
@@ -116,7 +116,7 @@ test("the install that removed a device finishes the rotation after a restart", 
 }, 180_000);
 
 test("a paired install without root keys finishes its own removal after a restart", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const laptop = await world.restartDevice(alice);
   const tablet = await pairNewDevice(world, alice, laptop, "alice-tablet");
@@ -130,7 +130,7 @@ test("a paired install without root keys finishes its own removal after a restar
 }, 180_000);
 
 test("the install that removed a device finishes the rotation after a reload", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const laptop = await world.restartDevice(alice);
   const groupIds = await removePhoneWithoutRotation(world, alice, laptop);
@@ -140,7 +140,7 @@ test("the install that removed a device finishes the rotation after a reload", a
 }, 180_000);
 
 test("a paired install finishes another one's removal when it signs in again", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const laptop = await world.restartDevice(alice);
   const tablet = await pairNewDevice(world, alice, laptop, "alice-tablet");
@@ -183,7 +183,7 @@ async function listsDevice(device: Device, deviceId: string): Promise<boolean> {
 }
 
 test("a removal that the server took unheard is followed up after the app was closed", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const laptop = await world.restartDevice(alice);
   const { groupIds, held, phoneId } = await holdPhoneRemoval(
@@ -201,7 +201,7 @@ test("a removal that the server took unheard is followed up after the app was cl
 }, 180_000);
 
 test("a removal whose answer is lost is followed up without a restart", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const laptop = await world.restartDevice(alice);
   const { groupIds, held, phoneId, removal } = await holdPhoneRemoval(
@@ -225,7 +225,7 @@ test("a removal whose answer is lost is followed up without a restart", async ()
 }, 180_000);
 
 test("a removal that never reached the server does no harm and can be repeated", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const laptop = await world.restartDevice(alice);
   const { groupIds, held, phoneId } = await holdPhoneRemoval(

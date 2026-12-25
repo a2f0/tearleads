@@ -74,7 +74,7 @@ bun run test:turbo
 bun run test:turbo:affected
 
 # Run a specific test
-bun test packages/bob-and-alice/src/bobAndAlice.test.ts
+bun test packages/bob-and-alice/src/harness/accessModel.test.ts
 ```
 
 `bun run check:fast` runs the static gates, `bun run check:affected` adds

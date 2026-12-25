@@ -34,7 +34,7 @@ async function removePhone(world: World, user: User) {
 }
 
 test("a lost phone is shut out of an organization with a deleted folder", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const groups = await loadBuiltinGroupIds(firstDevice(alice));
   const folder = await world.createFolder(alice, world.root(alice), "Gone");
@@ -55,7 +55,7 @@ test("a lost phone is shut out of an organization with a deleted folder", async 
 }, 300_000);
 
 test("a member's lost phone is shut out of a group with a deleted folder", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const bob = await memberOf(world, alice, "bob");
   const { folder, team } = await folderOfGroup(world, alice, bob, "Gone");

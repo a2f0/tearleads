@@ -109,6 +109,11 @@ async function refusedMove() {
     "the refused move to park",
   );
   await device.idle();
+  expect(await refusalOf(device, work)).toEqual({
+    code: "move_access_denied",
+    status: "denied",
+  });
+  expect(await listedInRecovery(device)).toEqual({ count: 1, ids: [work.id] });
   return { alice, archive, bob, device, editors, scenario, shared, work };
 }
 
@@ -226,20 +231,6 @@ test("a folder with a waiting move and unsent text survives when its destination
     }),
   ).toBe("New local draft inside waiting move");
   expectNoSecurityIncidents(world);
-}, 240_000);
-
-test("Recovery lists a folder whose move the server forbids", async () => {
-  const { archive, laptop, plans } = await setUpFolders();
-  laptop.transport.overrideResponses(
-    ({ path }) => path === `/containers/${plans.id}/move`,
-    () => Response.json({ error: "denied" }, { status: 403 }),
-  );
-  await moveInto(laptop, plans, archive);
-  expect(await refusalOf(laptop, plans)).toEqual({
-    code: "move_access_denied",
-    status: "denied",
-  });
-  expect(await listedInRecovery(laptop)).toEqual({ count: 1, ids: [plans.id] });
 }, 240_000);
 
 test("a refused folder move lands once the access is back", async () => {

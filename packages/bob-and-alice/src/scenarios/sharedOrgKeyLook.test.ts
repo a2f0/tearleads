@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
+import { TEST_SHARED_KEY_ROTATION_TIMING } from "../harness/engineDeviceSdk";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   loadBuiltinGroupIds,
@@ -49,7 +50,7 @@ const chainReads = (device: Device) =>
   );
 
 test("an administrator who did not found the organization rotates it, after an outage too", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const { alice, bob, carol, membersId } = await openOrganization(world);
   await renewMemberKey(world, carol, [alice, bob]);
   expect(
@@ -82,8 +83,21 @@ test("an administrator who did not found the organization rotates it, after an o
   // The look counts for a day. A start before that reads nobody's keys.
   const before = chainReads(admin).length;
   const settled = await world.restartDevice(bob, admin);
+  await until(async () => {
+    const status = await settled.engine.dispatch({ method: "syncStatus" });
+    return (
+      status.kind === "syncStatus" &&
+      status.status.realtimeState === "acknowledged"
+    );
+  }, "restarted admin realtime connection to be acknowledged");
   await settled.idle();
-  await Bun.sleep(8_000);
+  // Exceeds afterConnectMs + maxQuietWaitMs so a due look would have run and
+  // read Carol's device chain.
+  const quietWindowMs =
+    TEST_SHARED_KEY_ROTATION_TIMING.afterConnectMs +
+    TEST_SHARED_KEY_ROTATION_TIMING.maxQuietWaitMs +
+    250;
+  await Bun.sleep(quietWindowMs);
   await settled.idle();
   expect(
     chainReads(settled)
@@ -95,7 +109,7 @@ test("an administrator who did not found the organization rotates it, after an o
 }, 240_000);
 
 test("an administrator who is online gives out new keys as soon as a member removed a device", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const { alice, bob, carol, membersId } = await openOrganization(world);
   const admin = primary(alice);
   // Once this look is over, the next one is a day away, or ten minutes after a change.

@@ -88,17 +88,32 @@ export async function expectAccess(
   world: World,
   document: SharedDocument,
 ): Promise<void> {
+  const checks: Array<Promise<void>> = [];
   for (const user of world.allUsers) {
     const canRead = world.model.canRead(user.userId, document.documentId);
     for (const device of user.devices) {
-      if (canRead) {
-        await expectLatestText(world, document, device);
-        continue;
-      }
-      const text = await readText(device, world.documentRef(document));
-      trace(`${device.label} canRead=false read=${text}`);
-      assertNoLeak(world, document, device, text);
+      checks.push(
+        canRead
+          ? expectLatestText(world, document, device)
+          : readText(device, world.documentRef(document)).then((text) => {
+              trace(`${device.label} canRead=false read=${text}`);
+              assertNoLeak(world, document, device, text);
+            }),
+      );
     }
+  }
+  const results = await Promise.allSettled(checks);
+  const failures = results
+    .filter(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    )
+    .map((result) => result.reason);
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) {
+    throw new AggregateError(
+      failures,
+      `${failures.length} devices failed access expectations`,
+    );
   }
 }
 

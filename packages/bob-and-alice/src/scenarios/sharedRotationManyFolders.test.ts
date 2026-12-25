@@ -28,7 +28,7 @@ afterEach(() => {
  * every request of the later ones.
  */
 test("each run rotates one group, however many are outdated", async () => {
-  world = await World.create();
+  world = await World.create({ fastKeyRotation: true });
   const alice = await world.register("alice");
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
