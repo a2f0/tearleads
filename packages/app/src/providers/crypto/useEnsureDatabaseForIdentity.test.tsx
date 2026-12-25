@@ -1,7 +1,12 @@
-import { expect, mock, test } from "bun:test";
-import { act, renderHook } from "@testing-library/react";
+import { afterEach, expect, jest, mock, test } from "bun:test";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { useDatabase } from "../db/DatabaseProvider";
 import { useEnsureDatabaseForIdentity } from "./useEnsureDatabaseForIdentity";
+
+afterEach(() => {
+  cleanup();
+  jest.useRealTimers();
+});
 
 type DbStatus = ReturnType<typeof useDatabase>["status"];
 
@@ -71,6 +76,7 @@ test("reopens a database that returns to idle after it was ready", async () => {
 });
 
 test("schedules exactly one retry per error transition (no double-call)", async () => {
+  jest.useFakeTimers();
   const { ensureIdentityReady, view } = renderEnsure("ready");
   expect(ensureIdentityReady).toHaveBeenCalledTimes(0);
 
@@ -80,15 +86,17 @@ test("schedules exactly one retry per error transition (no double-call)", async 
   act(() => {
     view.rerender({ status: "error" });
   });
-  // Wait past the retry delay (750ms) for the scheduled attempt to fire.
+  // Advance past the retry delay (750ms) for the scheduled attempt to fire.
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    jest.advanceTimersByTime(750);
+    await Promise.resolve();
   });
 
   expect(ensureIdentityReady).toHaveBeenCalledTimes(1);
 });
 
 test("stops auto-retrying once the cap is reached (offline contract)", async () => {
+  jest.useFakeTimers();
   const { ensureIdentityReady, view } = renderEnsure("ready");
 
   // Drive several error transitions, each spaced past the retry delay. The hook
@@ -102,12 +110,13 @@ test("stops auto-retrying once the cap is reached (offline contract)", async () 
       view.rerender({ status: "error" });
     });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 900));
+      jest.advanceTimersByTime(750);
+      await Promise.resolve();
     });
   }
 
   expect(ensureIdentityReady.mock.calls.length).toBeLessThanOrEqual(3);
-}, 15_000);
+});
 
 test("resets the retry budget when the fingerprint changes", () => {
   const ensureIdentityReady = mock(async () => {});
