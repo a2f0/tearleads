@@ -40,8 +40,8 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
   grants: [
     {
       accessLevel: "admin",
+      containerDisplayName: "Workspace",
       containerId: "c-root",
-      containerName: "Workspace",
       createdAt: "2026-01-01T00:00:00Z",
       depth: 0,
       groupName: "Admins",

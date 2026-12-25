@@ -120,7 +120,7 @@ export interface EngineOrgGroupMemberSummary {
 export interface EngineOrgContainerGrantSummary {
   readonly containerId: string;
   /** Null while this device has not read the name of the folder. */
-  readonly containerName: string | null;
+  readonly containerDisplayName: string | null;
   /** The name of the group that has the grant. Null for a person's. */
   readonly groupName: string | null;
   readonly subjectType: string;

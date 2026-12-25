@@ -143,22 +143,6 @@ export function projectEngineGroupMembers(
   };
 }
 
-/** What a grant says of its container, whoever has the grant. */
-function toGrantedContainer(grant: EngineOrgContainerGrantSummary) {
-  return {
-    containerId: grant.containerId,
-    createdAt: grant.createdAt,
-    updatedAt: grant.updatedAt,
-    containerDisplayName: grant.containerName,
-    depth: grant.depth,
-    isBuiltin: grant.isBuiltin,
-    metadataAccessEpoch: grant.metadataAccessEpoch,
-    metadataAccessStateHash: grant.metadataAccessStateHash,
-    metadataDocumentId: grant.metadataDocumentId,
-    parentId: grant.parentId,
-  };
-}
-
 function toContainerGrant(
   grant: EngineOrgContainerGrantSummary,
 ): OrganizationContainerGrant | null {
@@ -170,12 +154,9 @@ function toContainerGrant(
   }
   const isGroup = grant.subjectType === "group";
   return {
-    ...toGrantedContainer(grant),
+    ...grant,
     accessLevel: grant.accessLevel,
     groupId: isGroup ? grant.subjectId : null,
-    groupName: grant.groupName,
-    signingKeyFingerprint: isGroup ? null : grant.signingKeyFingerprint,
-    subjectId: grant.subjectId,
     subjectType: grant.subjectType,
     userId: isGroup ? null : grant.subjectId,
   };
@@ -190,10 +171,7 @@ export function projectEngineGroupContainers(
   for (const grant of readModel.grants) {
     if (grant.subjectType !== "group" || grant.subjectId !== groupId) continue;
     if (!isOrganizationGroupContainerAccessLevel(grant.accessLevel)) continue;
-    containers.push({
-      ...toGrantedContainer(grant),
-      accessLevel: grant.accessLevel,
-    });
+    containers.push({ ...grant, accessLevel: grant.accessLevel });
   }
   return {
     containers,

@@ -38,8 +38,8 @@ const readModel: EngineOrgReadModelResult = {
     {
       ...STORED_GRANT,
       accessLevel: "write",
+      containerDisplayName: "Plans",
       containerId: "folder",
-      containerName: "Plans",
       depth: 0,
       groupName: "Engineers",
       isBuiltin: false,

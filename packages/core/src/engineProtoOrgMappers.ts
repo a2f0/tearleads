@@ -187,8 +187,8 @@ export function mapOrgReadModel(rm: OrgReadModel): EngineOrgReadModelResult {
     directoryUsers: rm.directoryUsers.map(mapOrgDirectoryUser),
     grants: rm.grants.map((g) => ({
       accessLevel: g.accessLevel,
+      containerDisplayName: g.containerName ?? null,
       containerId: g.containerId,
-      containerName: g.containerName ?? null,
       createdAt: g.createdAt,
       depth: Number(g.depth),
       groupName: g.groupName ?? null,
