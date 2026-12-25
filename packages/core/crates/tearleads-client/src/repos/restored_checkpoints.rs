@@ -189,11 +189,16 @@ fn incident_of(
     code: KeyingVerificationCode,
     hash_served: String,
 ) -> SecurityIncidentWrite {
+    // Incidents have one kind for groups and organizations.
+    let object_kind = match verified.object_kind {
+        "group" | "organization" => "principal",
+        other => other,
+    };
     SecurityIncidentWrite {
         trust_domain: None,
         code: code.as_str().to_owned(),
         operation: RESTORED_CHECKPOINT_CONTRADICTED.to_owned(),
-        object_kind: verified.object_kind.to_owned(),
+        object_kind: object_kind.to_owned(),
         object_id: Some(verified.object_id.to_owned()),
         organization_id: Some(verified.organization_id.to_owned()),
         evidence_hashes: StringMap::from([

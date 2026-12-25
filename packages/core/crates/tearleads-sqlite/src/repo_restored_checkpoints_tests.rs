@@ -152,7 +152,7 @@ fn a_groups_policy_is_compared_in_the_same_way() {
     let found = incidents(&mut conn);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].code, "rollback");
-    assert_eq!(found[0].object_kind, "group");
+    assert_eq!(found[0].object_kind, "principal");
     assert_eq!(found[0].operation, RESTORED_CHECKPOINT_CONTRADICTED);
     let known = get_principal_policy_checkpoint(&mut conn, "group", "object").unwrap();
     assert!(matches!(

@@ -113,7 +113,7 @@ fn a_group_that_a_file_has_ahead_is_read_from_its_first_state() {
     let found = incidents(&host);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].operation, RESTORED_CHECKPOINT_CONTRADICTED);
-    assert_eq!(found[0].object_kind, "group");
+    assert_eq!(found[0].object_kind, "principal");
 }
 
 #[test]
