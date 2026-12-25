@@ -325,7 +325,6 @@ export {
   resolveEngineOrganizationMembersHead,
 } from "./org/engineOrgMembersHead";
 export {
-  assertJournalCommitted,
   type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,

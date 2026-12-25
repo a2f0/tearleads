@@ -17,6 +17,7 @@ import {
   type SyncInstallCredentialsPayload,
 } from "../engineLiveSyncCredentials";
 import {
+  EngineRemoteWorkflowError,
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
@@ -168,8 +169,10 @@ export async function prepareOrgMutationEnv(
   };
 }
 
+/** The server's answer to a change, or the reason why there is none, as an error. */
 export function assertJournalCommitted(
   outcome: Readonly<Record<string, unknown>>,
+  operation: string,
   fallbackMessage: string,
 ): Readonly<Record<string, unknown>> {
   if (readRecordField(outcome, "outcome") === "committed") {
@@ -185,7 +188,12 @@ export function assertJournalCommitted(
       errMsg ? { cause: new Error(errMsg) } : undefined,
     );
   }
-  throw new Error(errMsg ?? fallbackMessage);
+  const status = readRecordField(outcome, "status");
+  throw new EngineRemoteWorkflowError(errMsg ?? fallbackMessage, {
+    errorCode: readNonEmptyString(readRecordField(outcome, "errorCode")),
+    operation,
+    status: typeof status === "number" ? status : null,
+  });
 }
 
 async function readOrganizationAgain(
