@@ -11,6 +11,7 @@ use tearleads_engine::admin::policy_history_directory::GroupRole;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::current_folder::is_overtaken;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::Recipient;
 use tearleads_engine::sync::{MutationPorts, SyncError};
@@ -105,6 +106,16 @@ fn in_another_run() -> Settled {
     Settled::Answered((answer, Vec::new()))
 }
 
+/// The key that this device signs the change with.
+fn own_key(spec: &GroupCommitSpec) -> Result<PrincipalPolicySignerKey, SyncError> {
+    let author = spec.author.loaded()?;
+    Ok(PrincipalPolicySignerKey {
+        user_id: author.signer_user_id.clone(),
+        signing_key_fingerprint: author.signer_key_fingerprint(),
+        signing_public_key: author.signer_public_key.clone(),
+    })
+}
+
 impl ChangeBasis {
     pub(crate) fn of(spec: &GroupCommitSpec) -> Self {
         match &spec.organization_state_hash {
@@ -183,12 +194,16 @@ impl ChangeBasis {
             .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
         let organization_id = &spec.scope.organization_id;
         let group_id = &spec.group_id;
+        let (wanted, own) = (
+            (organization_id.as_str(), group_id.as_str()),
+            own_key(spec)?,
+        );
         let is_deletion = matches!(
             &spec.change,
             RequestedGroupChange::Edit(GroupCommitChange::Delete)
         );
         let (organization, group) = if is_deletion {
-            match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
+            match read_directory_of(storage, client, wanted, &own, now_iso)? {
                 // A deletion builds on nothing else.
                 Some(now) if refused_on.as_ref() == Some(&now.state_hash) => {
                     return Ok(Settled::Refused);
@@ -198,7 +213,7 @@ impl ChangeBasis {
             }
         } else {
             let limit = REQUESTS_FOR_READS;
-            let read = read_group_now(storage, client, organization_id, group_id, limit, now_iso)?;
+            let read = read_group_now(storage, client, wanted, &own, limit, now_iso)?;
             let Some(group) = read else {
                 return Ok(in_another_run());
             };
