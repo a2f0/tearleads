@@ -186,6 +186,7 @@ const REFUSED_KEYS_GUIDANCE = refusedData(
 /** The background renewal of a group's key, and any change that needs a person's keys. */
 const KEY_READING_OPERATIONS: ReadonlySet<string> = new Set([
   "container.recipient.verify",
+  "organization.group.add_user",
   "principal.group.rotate",
 ]);
 

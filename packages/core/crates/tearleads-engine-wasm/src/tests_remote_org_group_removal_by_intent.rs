@@ -115,7 +115,12 @@ fn nobody_leaves_a_group_of_another_name() {
         let removal = remove_from(group_id, BOB_ID, chosen);
         let done = shared.remove_without_a_change(&removal);
         assert_eq!(done["data"]["outcome"], "other_group_name", "{done}");
-        assert_eq!(shared.incidents(), 1, "{chosen}");
+        let storage = &mut HostStoragePort::new(&shared.groups.host);
+        let [incident] = &list_security_incidents(storage, 10).unwrap()[..] else {
+            panic!("one incident");
+        };
+        assert_eq!(incident.object_kind, "principal");
+        assert_eq!(incident.object_id.as_deref(), Some(group_id));
     }
 }
 
