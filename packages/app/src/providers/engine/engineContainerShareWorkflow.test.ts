@@ -26,6 +26,7 @@ describe("engineContainerShareWorkflow", () => {
     expect(asked).toEqual([
       {
         input: {
+          accessLevel: "write",
           author: {
             organizationId: "org-1",
             signerDeviceId: "laptop-1",
@@ -34,11 +35,7 @@ describe("engineContainerShareWorkflow", () => {
           },
           containerId: "folder-1",
           operation: "share",
-          recipient: {
-            accessLevel: "write",
-            kind: "user",
-            userId: "user-bob",
-          },
+          subjectId: "user-bob",
         },
         method: "remoteContainerMutation",
       },

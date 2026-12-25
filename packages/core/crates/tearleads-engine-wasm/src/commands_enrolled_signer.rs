@@ -13,10 +13,9 @@ use tearleads_engine::auth::enrolled_signer::{
     EnrolledSigner, enrolled_user_keys, load_enrolled_signer,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
-use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
-use tearleads_engine::sync::{SyncError, WriterKeyMap};
 use zeroize::Zeroizing;
 
 use crate::commands_remote_dispatch::TapeStepInput;
@@ -100,17 +99,6 @@ impl SyncAuthorInputCore {
     }
 }
 
-/// Adds the public key of `signer`, a device of `user_id`, to `signers`.
-fn trust_signer(signer: &EnrolledSigner, user_id: &str, signers: &mut WriterKeyMap) {
-    let fingerprint = signer.fingerprint();
-    for name in [&signer.signer_name, &signer.device_id] {
-        let _ = signers.insert(
-            WriterKeyIdentity::new(user_id, name, &fingerprint),
-            signer.signing_public_key.clone(),
-        );
-    }
-}
-
 /// Adds the user's keys that this install's enrolled device holds, which the page
 /// does not have. They are there before live sync has installed them.
 pub(crate) fn add_enrolled_user_keys<S: StoragePort + ?Sized>(
@@ -162,10 +150,8 @@ impl RemoteTapeSpec {
     pub(crate) fn load_signer(&mut self, signer: EnrolledSigner) {
         match self {
             Self::ContainerMutation(spec) => {
-                let (_, user_id) = spec.author.identity();
-                trust_signer(&signer, user_id, &mut spec.signer_public_keys);
-                let keys = spec.author.load(signer);
-                merge_user_keys(&mut spec.caller_keys.user_secret_keys_by_fingerprint, keys);
+                // The session has the user's keys.
+                let _ = spec.author.load(signer);
             }
             Self::OrgWorkflow(spec) => match &mut **spec {
                 OrgWorkflowSpec::GroupCommit(commit) => {
@@ -181,13 +167,8 @@ impl RemoteTapeSpec {
                     merge_user_keys(&mut held.user_secret_keys_by_fingerprint, keys);
                 }
                 OrgWorkflowSpec::LeaveOrganization { payload, .. } => {
-                    if let LeaveOrgPayload::SignWithEnrolledDevice {
-                        members_head,
-                        user_id,
-                    } = payload
-                    {
+                    if let LeaveOrgPayload::SignWithEnrolledDevice { user_id } = payload {
                         *payload = LeaveOrgPayload::Sign {
-                            members_head: members_head.clone(),
                             signer: OwnedPrincipalSigner {
                                 user_id: std::mem::take(user_id),
                                 device_id: signer.signer_name,

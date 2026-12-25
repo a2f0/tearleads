@@ -14,9 +14,10 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::http::AdminHttpClient;
 use super::policy_signer_identities::corroborate_vouched_signers;
 use super::policy_types::PrincipalHeadRef;
+pub use super::roster_vouching_cache::pin_bundle_fingerprint;
 use super::roster_vouching_history::{
     StagedAdmissionCache, VerifiedMembersHistory, load_verified_members_history, membership_start,
-    pin_bundle_fingerprint, req_state_field,
+    req_state_field,
 };
 use super::roster_vouching_session::RosterVouching;
 use crate::sync::SyncError;

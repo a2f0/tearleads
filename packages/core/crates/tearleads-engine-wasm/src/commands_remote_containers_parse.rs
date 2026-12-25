@@ -2,20 +2,22 @@
 
 use std::fmt;
 
+#[cfg(test)]
 use serde_json::Value;
 #[cfg(test)]
 use tearleads_core::keying::base64::decode_canonical_base64;
 #[cfg(test)]
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
+#[cfg(test)]
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, GroupPrincipalPolicyRef, UserEncryptionTarget,
+    CallerUnwrapKeys, ContainerMutationAuthor, GroupPrincipalPolicyRef,
+    HistoricalGroupPrincipalHead, UserEncryptionTarget,
 };
 #[cfg(test)]
-use tearleads_engine::sync::mutations::{ContainerMutationAuthor, HistoricalGroupPrincipalHead};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-use crate::commands::{opt_str, req_str};
+use crate::commands::req_str;
 use crate::commands_sync_creds::SyncAuthorInputCore;
 #[cfg(test)]
 use crate::remote_tape::{req_b64_bytes, req_b64_secret};
@@ -32,11 +34,9 @@ pub(crate) enum ContainerMutationOp {
         /// [`ContainerMutationSpec::keep_read_model_cursor`].
         read_model_cursor: Option<String>,
     },
-    /// Gives a group access to the folder.
+    /// Gives a group access to the folder. Only a change of the group asks for this.
     ShareWithGroup {
         container_id: String,
-        /// The folder, if the page has read it.
-        folder: Option<Value>,
         group_id: String,
         access_level: String,
         read_model_cursor: Option<String>,
@@ -52,11 +52,6 @@ pub(crate) enum ContainerMutationOp {
 /// Parsed `remoteContainerMutation` specification (all secret material zeroized on drop).
 pub(crate) struct ContainerMutationSpec {
     pub(crate) author: SyncAuthorInputCore,
-    pub(crate) caller_keys: CallerUnwrapKeys,
-    pub(crate) user_targets: tearleads_core::canonical::StringMap<UserEncryptionTarget>,
-    pub(crate) group_policies: tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    pub(crate) signer_public_keys: tearleads_engine::sync::WriterKeyMap,
-    pub(crate) known_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     pub(crate) op: ContainerMutationOp,
 }
 
@@ -309,50 +304,18 @@ pub(crate) fn parse_known_keks(params: &Value) -> Result<KekMap, (&'static str, 
     Ok(map)
 }
 
-#[cfg(test)]
-#[inline(never)]
-fn req_obj_clone(params: &Value, field: &str) -> Result<Value, (&'static str, String)> {
-    params
-        .get(field)
-        .filter(|v| v.is_object())
-        .cloned()
-        .ok_or_else(|| ("invalid_params", format!("'{field}' must be a JSON object")))
-}
-
 /// Parses and validates `remoteContainerMutation` command parameters.
 #[cfg(test)]
 pub(crate) fn parse_container_mutation_spec(
     params: &Value,
 ) -> Result<ContainerMutationSpec, (&'static str, String)> {
     let op = match req_str(params, "operation")? {
-        "share" => {
-            let rec = params.get("recipient").ok_or_else(|| {
-                crate::cmd_errors::err_msg("invalid_params", "missing 'recipient' object")
-            })?;
-            let container_id = req_str(params, "containerId")?.to_owned();
-            let access_level = req_str(rec, "accessLevel")?.to_owned();
-            match req_str(rec, "kind")? {
-                "user" => ContainerMutationOp::ShareWithPerson {
-                    container_id,
-                    user_id: req_str(rec, "userId")?.to_owned(),
-                    access_level,
-                    read_model_cursor: None,
-                },
-                "group" => ContainerMutationOp::ShareWithGroup {
-                    container_id,
-                    folder: Some(req_obj_clone(params, "projection")?),
-                    group_id: req_str(rec, "principalId")?.to_owned(),
-                    access_level,
-                    read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
-                },
-                other => {
-                    return Err((
-                        "invalid_params",
-                        format!("unknown recipient kind '{other}'"),
-                    ));
-                }
-            }
-        }
+        "share" => ContainerMutationOp::ShareWithPerson {
+            container_id: req_str(params, "containerId")?.to_owned(),
+            user_id: req_str(params, "subjectId")?.to_owned(),
+            access_level: req_str(params, "accessLevel")?.to_owned(),
+            read_model_cursor: None,
+        },
         "revoke" => ContainerMutationOp::Revoke {
             container_id: req_str(params, "containerId")?.to_owned(),
             user_id: req_str(params, "subjectId")?.to_owned(),
@@ -366,11 +329,6 @@ pub(crate) fn parse_container_mutation_spec(
     };
     Ok(ContainerMutationSpec {
         author: crate::commands_sync_creds::parse_author_input_json(params)?,
-        caller_keys: parse_caller_keys(params)?,
-        user_targets: parse_user_targets(params)?,
-        group_policies: parse_group_policies(params)?,
-        signer_public_keys: parse_signer_public_keys(params)?,
-        known_keks: parse_known_keks(params)?,
         op,
     })
 }

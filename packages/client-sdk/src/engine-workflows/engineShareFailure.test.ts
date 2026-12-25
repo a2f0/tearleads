@@ -10,11 +10,16 @@ import { shareFailureReason } from "./engineShareFailure";
 import { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 import { OwnDeviceError } from "./org/engineOrgSigner";
 
-const refusal = (errorCode: string | null, serverMayHaveCommitted = false) =>
+const refusal = (
+  errorCode: string | null,
+  serverMayHaveCommitted = false,
+  status: number | null = null,
+) =>
   new EngineRemoteWorkflowError("refused", {
     errorCode,
     operation: "share",
     serverMayHaveCommitted,
+    status,
   });
 
 test("each failure that the user can do something about has a reason", () => {
@@ -30,6 +35,7 @@ test("each failure that the user can do something about has a reason", () => {
     [new PrincipalMutationOutcomeUnknownError(), "unanswered"],
     [new WorkflowTimeoutError("share", 1000), "unanswered"],
     [refusal(null, true), "unanswered"],
+    [refusal(null, true, 503), "unanswered"],
   ] as const;
   for (const [error, reason] of reasons) {
     expect(shareFailureReason(error)).toBe(reason);
@@ -43,7 +49,12 @@ test("the server's own reason comes before a missing answer to an earlier reques
 });
 
 test("any other failure is only logged", () => {
-  for (const error of [refusal(null), refusal("not_found"), new Error("x")]) {
-    expect(shareFailureReason(error)).toBeNull();
-  }
+  // The last one came after the folder got a new key, which the server has.
+  const failures = [
+    refusal(null),
+    refusal("not_found"),
+    new Error("x"),
+    refusal("forbidden", true, 403),
+  ];
+  for (const error of failures) expect(shareFailureReason(error)).toBeNull();
 });

@@ -145,9 +145,8 @@ fn hold_signed_state(host: &NativeCallbackHost, projection: &Value) {
     write_verified_manifest_bundles(&mut HostStoragePort::new(host), &[row], NOW_ISO).unwrap();
 }
 
-/// It was signed for the folder above as that was before.
-#[test]
-fn a_folder_below_is_signed_again_after_a_change_of_the_group() {
+/// The group has Bob and the folder, and the device holds the folder below.
+fn with_a_held_folder_below() -> SharedFolder {
     let mut shared = SharedFolder::new();
     shared.commit_with_the_folder("addUserToGroup", &add_bob());
     let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
@@ -158,8 +157,29 @@ fn a_folder_below_is_signed_again_after_a_change_of_the_group() {
     hold_signed_state(&shared.groups.host, &home);
     store_folder(&shared.groups.host, BELOW_ID, Some(CONTAINER_ID), None);
     assert_eq!(shared.signed_again, 0);
+    shared
+}
+
+/// It was signed for the folder above as that was before.
+#[test]
+fn a_folder_below_is_signed_again_after_a_change_of_the_group() {
+    let mut shared = with_a_held_folder_below();
     shared.commit_with_the_folder("removeUserFromGroup", &remove_bob());
     assert_eq!(shared.signed_again, 1);
+}
+
+/// The server has the change by then.
+#[test]
+fn a_change_of_the_group_stands_whatever_becomes_of_a_folder_below() {
+    // The first one confirms something else than what the device signed.
+    for answer in [(200, "none"), (401, "unauthorized"), (500, "internal")] {
+        let mut shared = with_a_held_folder_below();
+        shared.answer_below = answer;
+        let known = known_keys(&shared.groups.state);
+        shared.commit_with_the_folder("removeUserFromGroup", &remove_bob());
+        assert_eq!(shared.signed_again, 1, "{answer:?}");
+        assert!(known_keys(&shared.groups.state) > known, "{answer:?}");
+    }
 }
 
 /// The folder below keeps its key in the commit, so both get a new one before it.

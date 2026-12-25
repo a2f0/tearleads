@@ -1,6 +1,8 @@
 //! How a test asks for a change of a group: with a session that has the keys, and with a
 //! server that shows what the engine reads before it plans the change.
 
+use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+
 use super::deleted_folders::store_folder;
 use super::names::NAMES_FOLDER;
 use super::recipients::{policy_of, served};
@@ -13,6 +15,16 @@ fn name_of(group_id: &str) -> &'static str {
         MEMBER_GRP => "Members",
         _ => "Family Care",
     }
+}
+
+/// Has `host` know the organization, of which it has met the founder in `trust_domain`.
+/// Returns the organization's policy as the server has it.
+pub(crate) fn known_organization(host: &NativeCallbackHost, trust_domain: &str) -> Value {
+    let fx = build_fixture(host);
+    let by_link = IdentityPinProvenance::Link;
+    fx.alice.pin_in(trust_domain, host, USER_ID, by_link);
+    cache_policy(host, &fx.directory);
+    policy_of(host, ORG_ID)
 }
 
 impl Groups {

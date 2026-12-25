@@ -1,5 +1,4 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import {
   decodeCanonicalBase64Bytes,
   encodePolicyJournalScope,
@@ -14,7 +13,6 @@ import type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
   EngineRemotePolicyHistorySignerInput,
-  EngineRemotePrincipalHeadRefInput,
   EngineRemotePrincipalSignerInput,
 } from "./engineRemoteOrgWorkflowTypes";
 import { IdentityPinProvenance } from "./generated/tearleads/engine/v1/org_pb";
@@ -22,7 +20,6 @@ import type {
   RemoteGroupCommitSchema,
   RemoteOrgWorkflowRequestSchema,
   RemotePolicyHistorySignerSchema,
-  RemotePrincipalHeadRefSchema,
   RemotePrincipalSignerSchema,
 } from "./generated/tearleads/engine/v1/remote_types_pb";
 
@@ -50,21 +47,6 @@ export function encodePrincipalSigner(
       secrets,
     ),
     userId: signer.userId,
-  };
-}
-
-export function encodePrincipalHeadRef(
-  head: EngineRemotePrincipalHeadRefInput,
-): MessageInitShape<typeof RemotePrincipalHeadRefSchema> {
-  return {
-    keyEpoch: toRequiredBigInt(head.keyEpoch, "head.keyEpoch", true),
-    keyFingerprint: head.keyFingerprint,
-    principalId: head.principalId,
-    ...(head.principalType != null
-      ? { principalType: head.principalType }
-      : {}),
-    stateHash: head.stateHash,
-    version: toRequiredBigInt(head.version, "head.version", true),
   };
 }
 

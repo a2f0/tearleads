@@ -364,8 +364,6 @@ mod tests_remote_divergence;
 #[cfg(test)]
 mod tests_remote_enrolled_signer;
 #[cfg(test)]
-mod tests_remote_mutations;
-#[cfg(test)]
 mod tests_remote_mutations_fixtures;
 #[cfg(test)]
 mod tests_remote_operations;

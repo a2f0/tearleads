@@ -42,6 +42,7 @@ mod names;
 mod names_readers;
 #[path = "tests_remote_org_group_recipients.rs"]
 mod recipients;
+pub(crate) use asking::known_organization;
 use names::{FOLDER_ID, create, head_json};
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";

@@ -16,6 +16,7 @@ use tearleads_engine::admin::policy_history_directory::{GroupHistoryReadStep, Gr
 use tearleads_engine::admin::policy_history_page_step::{
     PolicyHistoryPageRead, PolicyHistoryPageReadStep,
 };
+use tearleads_engine::admin::roster_vouching::pin_bundle_fingerprint;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::{
     ExpectedUserIdentityFingerprints, verify_expected_identity_fingerprints,
@@ -155,11 +156,22 @@ fn verify_cached_user_identity_pin(
 }
 
 /// Result of `importVerifiedUser` for a pin the caller may rely on.
-pub(crate) fn encode_imported_user(pin: &TrustedUserIdentityPin) -> ReadOutput {
-    (
-        encode_user_identity_pin(pin, false),
-        vec!["contacts", "org-manager"],
-    )
+pub(crate) fn encode_imported_user(pin: &TrustedUserIdentityPin) -> Result<ReadOutput, SyncError> {
+    let user = encode_linkable_user(pin, false)?;
+    Ok((user, vec!["contacts", "org-manager"]))
+}
+
+/// The pin with the fingerprint that an identity link to this user names.
+fn encode_linkable_user(
+    pin: &TrustedUserIdentityPin,
+    include_found: bool,
+) -> Result<Value, SyncError> {
+    let fingerprint = pin_bundle_fingerprint(&pin.identity_trust_domain, pin)?;
+    let mut user = encode_user_identity_pin(pin, include_found);
+    if let Some(fields) = user.as_object_mut() {
+        fields.insert("bundleFingerprint".to_owned(), Value::String(fingerprint));
+    }
+    Ok(user)
 }
 
 pub(crate) fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_found: bool) -> Value {
@@ -222,7 +234,7 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         };
         verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
         return Ok(PreparedRead::Local((
-            encode_user_identity_pin(&cached, true),
+            encode_linkable_user(&cached, true)?,
             Vec::new(),
         )));
     }
@@ -231,7 +243,7 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
     {
         verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
         if cached.provenance >= *provenance {
-            return Ok(PreparedRead::Local(encode_imported_user(&cached)));
+            return Ok(PreparedRead::Local(encode_imported_user(&cached)?));
         }
         return Ok(PreparedRead::RaisePin {
             pin: Box::new(TrustedUserIdentityPin {

@@ -22,9 +22,7 @@ use crate::proto_remote_org::decode_remote_org_workflow_request;
 use crate::remote_tape::RemoteTapeSpec;
 use crate::tests_remote_auth_parse::{actor_with, sample_root_keys};
 use crate::tests_remote_container_proto::{HEX64_A, HEX64_B, sample_author};
-use crate::tests_remote_org_proto::{
-    decode_spec, org_req, sample_head, sample_scope, sample_signer,
-};
+use crate::tests_remote_org_proto::{decode_spec, org_req, sample_scope, sample_signer};
 
 /// Every field set, whichever operation reads it.
 fn sample_commit() -> RemoteGroupCommit {
@@ -157,7 +155,6 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
     let leave = |edit: fn(&mut RemoteOrgWorkflowRequest)| {
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
             r.organization_id = Some("org-1".to_owned());
-            r.members_head = Some(sample_head(None));
             r.user_id = Some("u-1".to_owned());
             r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
             edit(r);
@@ -167,7 +164,6 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
     assert_eq!(spec.awaited_signer().unwrap().user_id, "u-1");
     for bad in [
         leave(|r| r.user_id = None),
-        leave(|r| r.members_head = None),
         leave(|r| r.signer = Some(sample_signer())),
         leave(|r| r.withdraw = true),
         leave(|r| r.actor = Some(RemoteDeviceActor::default())),
@@ -303,7 +299,6 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
             r.organization_id = Some("org-1".to_owned());
             r.withdraw = true;
-            r.members_head = Some(sample_head(None));
             r.signer = Some(sample_signer());
         }),
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
@@ -351,39 +346,13 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
 }
 
 #[test]
-fn org_decoder_rejects_invalid_head_refs_and_empty_optional_bytes() {
-    let bad_head = |f: fn(&mut tearleads_proto::engine::v1::RemotePrincipalHeadRef)| {
-        let mut h = sample_head(Some("group"));
-        f(&mut h);
-        h
-    };
-    let mut cases: Vec<_> = [
-        bad_head(|h| h.version = 0),
-        bad_head(|h| h.key_epoch = 0),
-        bad_head(|h| h.state_hash = "not-64-hex".to_owned()),
-        bad_head(|h| h.key_fingerprint = "ZZZZ".to_owned()),
-    ]
-    .into_iter()
-    .map(|bad| {
-        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.members_head = Some(bad);
-            r.signer = Some(sample_signer());
-        })
-    })
-    .collect();
-    cases.push(org_req(
-        RemoteOrgWorkflowOperation::CreateOrganization,
-        |r| {
-            r.finalize_replacement = true;
-            r.user_id = Some("u-1".to_owned());
-            r.replaces_organization_id = Some("org-old".to_owned());
-            r.replacement_signer_public_key = Some(Vec::new());
-        },
-    ));
-    for bad_req in cases {
-        assert!(
-            matches!(decode_remote_org_workflow_request(&bad_req), Err(e) if e.code == ErrorCode::InvalidArgument)
-        );
-    }
+fn org_decoder_rejects_empty_optional_bytes() {
+    let bad = org_req(RemoteOrgWorkflowOperation::CreateOrganization, |r| {
+        r.finalize_replacement = true;
+        r.user_id = Some("u-1".to_owned());
+        r.replaces_organization_id = Some("org-old".to_owned());
+        r.replacement_signer_public_key = Some(Vec::new());
+    });
+    let refused = decode_remote_org_workflow_request(&bad);
+    assert!(matches!(refused, Err(err) if err.code == ErrorCode::InvalidArgument));
 }

@@ -1,7 +1,7 @@
 import type { EngineRemoteOrgWorkflowInput } from "./engineRemoteOrgWorkflowTypes";
 import type {
+  EngineRemoteAuthorInput,
   EngineRemoteAuthWorkflowInput,
-  EngineRemoteContainerMutationBaseInput,
   EngineRemoteContainerMutationInput,
   EngineRemoteRootAdminInput,
 } from "./engineRemoteWorkflowTypes";
@@ -28,14 +28,42 @@ export interface EngineWasmSyncSessionInput {
   readonly loginWsTicket?: EngineWasmSyncLoginWsTicket;
 }
 
-export type EngineWasmSyncAuthorInput =
-  EngineRemoteContainerMutationBaseInput["author"];
-
-export interface EngineWasmSyncCredentialsInput
-  extends Omit<
-    EngineRemoteContainerMutationBaseInput,
-    "claimToken" | "nowIso"
-  > {
+export interface EngineWasmSyncCredentialsInput {
+  readonly author: EngineRemoteAuthorInput;
+  readonly callerKeys?: {
+    readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
+    readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
+  };
+  readonly userTargets?: ReadonlyArray<{
+    readonly userId: string;
+    readonly userDeviceStateHash: string;
+    readonly userKeyEpoch: number;
+    readonly publicKeyBase64: string;
+    readonly keyFingerprint: string;
+  }>;
+  readonly groupPolicies?: ReadonlyArray<{
+    readonly principalId: string;
+    readonly version: number;
+    readonly keyEpoch: number;
+    readonly stateHash: string;
+    readonly keyFingerprint: string;
+    readonly encapsulationPublicKeyBase64: string;
+    readonly memberUserIds: ReadonlyArray<string>;
+    readonly historicalHeads?: ReadonlyArray<{
+      readonly version: number;
+      readonly keyEpoch: number;
+      readonly stateHash: string;
+      readonly keyFingerprint: string;
+      readonly memberUserIds: ReadonlyArray<string>;
+    }>;
+  }>;
+  readonly signerPublicKeys?: ReadonlyArray<{
+    readonly userId: string;
+    readonly deviceId: string;
+    readonly keyFingerprint: string;
+    readonly publicKeyBase64: string;
+  }>;
+  readonly knownKeks?: Readonly<Record<string, string>>;
   /** Leaves the credentials alone that are installed already. */
   readonly onlyIfMissing?: boolean;
   readonly runtimePeerSeed?: string;

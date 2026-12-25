@@ -55,6 +55,8 @@ struct SharedFolder {
     known_of_deleter: BTreeMap<String, Value>,
     /// How often the device has signed the folder [`BELOW_ID`] again.
     signed_again: usize,
+    /// What the server answers to that.
+    answer_below: (u16, &'static str),
 }
 
 /// A change that the engine asks the server for.
@@ -89,6 +91,12 @@ pub(super) fn store_folder(
     upsert_container(&mut HostStoragePort::new(host), &row).unwrap();
 }
 
+/// How many keys of folders the session holds.
+fn known_keys(state: &WasmEngineState) -> usize {
+    let executor = state.sync.as_ref().unwrap().executor.as_ref();
+    executor.unwrap().known_container_keks().len()
+}
+
 impl SharedFolder {
     fn new() -> Self {
         Self::of(Groups::new())
@@ -121,6 +129,7 @@ impl SharedFolder {
             server: None,
             known_of_deleter: BTreeMap::new(),
             signed_again: 0,
+            answer_below: (403, "forbidden"),
         }
     }
 
@@ -295,14 +304,19 @@ impl SharedFolder {
         });
         answer["groupPolicy"]["containerMutations"] = acknowledged.collect();
         let Groups { host, state, .. } = &mut self.groups;
+        let known = known_keys(state);
         let mut done = deliver_json(host, state, *id, 200, &answer);
         if done["activeHttpRequestIds"] != json!([]) {
-            // The device signs a folder below again. The server keeps it as it was.
+            // The change is not done yet, so nothing else gets its keys.
+            assert_eq!(known_keys(state), known);
+            // The device signs a folder below again. The server keeps it as it was, unless a
+            // test says otherwise.
             let (id, _, url, _) = first_http(&done);
             assert!(url.ends_with(&format!("/{BELOW_ID}/recite")), "{url}");
             self.signed_again += 1;
-            let refusal = json!({ "error": "kept as it was", "code": "forbidden" });
-            done = deliver_json(host, state, id, 403, &refusal);
+            let (status, code) = self.answer_below;
+            let refusal = json!({ "error": "kept as it was", "code": code });
+            done = deliver_json(host, state, id, status, &refusal);
         }
         let outcome = &done["lastWorkflowResult"]["data"]["outcome"];
         assert_eq!(outcome, "committed", "{done}");

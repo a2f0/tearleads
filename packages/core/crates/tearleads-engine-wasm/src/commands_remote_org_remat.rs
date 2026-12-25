@@ -15,12 +15,13 @@ use tearleads_engine::sync::mutations::stale_levels::StaleLevels;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
     parse_and_verify_container_mutation_ack, parse_descendant_rekeys_required,
-    persist_acknowledged_container_mutations_atomically, recite_held_pinned_descendants,
+    persist_acknowledged_container_mutations_atomically,
 };
 use tearleads_engine::sync::projections::deletion::ProvenDeletions;
 use zeroize::Zeroizing;
 
 use crate::commands_remote_containers::path_container_ids;
+use crate::commands_remote_containers::share::recite_below;
 use crate::commands_remote_org_groups::submit_group_commit;
 use crate::commands_remote_org_groups_parse::GroupCommitSpec;
 use crate::commands_remote_org_remat_plan::{
@@ -352,7 +353,7 @@ pub(crate) fn persist_container_rewrite<H: EngineHostCallbacks>(
             }
         }
         for (org_id, ancestor_ids) in by_org.into_sorted_vec() {
-            let recited_ids = recite_held_pinned_descendants(
+            let recited_ids = recite_below(
                 ports.storage,
                 ports.client.as_sync_client_mut(),
                 ports.rng,

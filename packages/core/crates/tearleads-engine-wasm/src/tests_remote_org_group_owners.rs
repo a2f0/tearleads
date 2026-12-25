@@ -305,8 +305,7 @@ fn a_new_device_shares_a_folder_of_a_group_that_it_has_not_read() {
     let folder = &found["lastWorkflowResult"]["results"][0]["projection"];
     assert_eq!(folder["containerId"], CONTAINER_ID, "{found}");
 
-    let with_bob =
-        json!({ "recipient": { "kind": "user", "userId": BOB_ID, "accessLevel": "read" } });
+    let with_bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
     let asked = groups.ask_container("share", folder, &with_bob);
     let (next, read) = groups.serve_policies(&elsewhere.server, asked);
     assert!(read.contains(&GROUP_ID.to_owned()), "{read:?}");
