@@ -301,7 +301,6 @@ export function useOrgManagerModel() {
   });
   const rosterCatchingUp = useOrgManagerDirectorySync({
     canLoadAuthenticatedOrgData,
-    groups: activeGroups,
     mutating,
     online: appData.state.online,
     organizationId,

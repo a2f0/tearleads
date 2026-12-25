@@ -1,6 +1,5 @@
-//! Remote organization recipient admission (`verifyRosterRecipient`) and
-//! personal-organization device-removal key-epoch rotation
-//! (`flushPersonalOrgRotation`) parsers and executors.
+//! Whether somebody may join an organization's group, and personal-organization
+//! device-removal key-epoch rotation (`flushPersonalOrgRotation`).
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
@@ -25,35 +24,23 @@ use tearleads_engine::auth::enrolled_signer::EnrolledSigner;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::mutations::CallerUnwrapKeys;
-use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-use crate::commands::{opt_str, req_str};
+use crate::commands::req_str;
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
 #[cfg(test)]
 use crate::commands_remote_auth_parse::parse_device_actor;
 use crate::commands_remote_org_group_keys::adopt_committed_groups;
-use crate::commands_remote_org_identity::encode_user_identity_pin;
 #[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
-#[cfg(test)]
-use crate::commands_remote_org_parse::parse_policy_signers_array;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 #[cfg(test)]
 use crate::remote_tape::req_b64_bytes;
 use crate::sync_effects::StepHttpPort;
 use crate::sync_stored_device::DeviceChangeSigner;
-
-pub(crate) struct VerifyRosterRecipientSpec {
-    pub(crate) organization_id: String,
-    pub(crate) user_id: String,
-    pub(crate) members_group_id: Option<String>,
-    pub(crate) members_state_hash: Option<String>,
-    pub(crate) signers: Vec<PrincipalPolicySignerKey>,
-}
 
 pub(crate) struct FlushPersonalOrgRotationSpec {
     pub(crate) organization_id: String,
@@ -63,32 +50,6 @@ pub(crate) struct FlushPersonalOrgRotationSpec {
     pub(crate) actor: OwnedDeviceActor,
     pub(crate) explicit_current_key_epoch: Option<u64>,
     pub(crate) include_all_members: bool,
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_verify_roster_recipient_spec(
-    params: &Value,
-) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let signers = match params.get("signers") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(arr)) => parse_policy_signers_array(arr)?,
-        Some(_) => {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "'signers' must be an array",
-            ));
-        }
-    };
-    Ok(OrgWorkflowSpec::VerifyRosterRecipient(Box::new(
-        VerifyRosterRecipientSpec {
-            organization_id: req_str(params, "organizationId")?.to_owned(),
-            user_id: req_str(params, "userId")?.to_owned(),
-            members_group_id: opt_str(params, "membersGroupId")?.map(str::to_owned),
-            members_state_hash: opt_str(params, "membersStateHash")?.map(str::to_owned),
-            signers,
-        },
-    )))
 }
 
 #[cfg(test)]
@@ -138,46 +99,6 @@ fn keying_refusal_code(err: &SyncError) -> &'static str {
     }
 }
 
-#[inline(never)]
-pub(crate) fn exec_verify_roster_recipient<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    spec: &VerifyRosterRecipientSpec,
-    now_iso: &str,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let input = VerifyRosterRecipientInput {
-        organization_id: &spec.organization_id,
-        user_id: &spec.user_id,
-        members_group_id: spec.members_group_id.as_deref(),
-        members_state_hash: spec.members_state_hash.as_deref(),
-        signers: &spec.signers,
-        operation: "container.share.roster_vouch",
-        now_iso,
-    };
-    match verify_roster_vouched_recipient(storage, client, &input) {
-        Ok(RosterRecipientAdmission::Verified { pin }) => Ok((
-            tearleads_engine::json_obj! {
-                "status": "verified",
-                "pin": encode_user_identity_pin(&pin, false),
-            },
-            Vec::new(),
-        )),
-        Ok(RosterRecipientAdmission::RosterVouched { pin, members_head }) => Ok((
-            tearleads_engine::json_obj! {
-                "status": "roster_vouched",
-                "pin": encode_user_identity_pin(&pin, false),
-                "membersHead": members_head.to_json(),
-            },
-            vec!["contacts", "org-manager"],
-        )),
-        Ok(RosterRecipientAdmission::Unvouched) => Ok((
-            tearleads_engine::json_obj! { "status": "unvouched" },
-            Vec::new(),
-        )),
-        Err(err) => Err(err),
-    }
-}
-
 /// The answer to a change for somebody for whom nobody vouches, or whose keys were refused.
 /// Nothing is sent then. The workflow succeeds, so that the incident of a refusal is kept,
 /// which names `operation`.
@@ -210,9 +131,8 @@ pub(crate) fn refuse_unless_vouched_for<H: EngineHostCallbacks>(
     }
 }
 
-/// Reports a recipient whose vouching failed verification. The check succeeds
-/// with that answer, so the security incident it recorded is kept.
-pub(crate) fn encode_roster_refusal(err: &SyncError) -> Option<(Value, Vec<&'static str>)> {
+/// Reports somebody whose vouching failed verification.
+fn encode_roster_refusal(err: &SyncError) -> Option<(Value, Vec<&'static str>)> {
     matches!(err, SyncError::Keying(_) | SyncError::Crypto(_)).then(|| {
         (
             tearleads_engine::json_obj! {

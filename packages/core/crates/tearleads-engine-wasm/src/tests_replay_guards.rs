@@ -9,14 +9,10 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::host_bridge::HostStoragePort;
-use crate::tests_answered_workflows::{hold_directory, members_answer};
 use crate::tests_http_slot_races::{import_user, open_replay, with_open_replay};
 use crate::tests_http_slots::{Sync, sends_http};
 use crate::tests_live_sync::setup_authed_engine;
 use crate::tests_remote_auth_ops::{call_raw, first_http};
-use crate::tests_remote_org_groups::{
-    GroupFixture, MEMBER_GRP, ORG_ID, build_fixture, cache_policy,
-};
 use crate::tests_remote_org_mutations::gen_keys;
 
 #[test]
@@ -121,48 +117,4 @@ fn raising_a_pin_never_writes_while_signing_out() {
         pin.unwrap().unwrap().provenance,
         IdentityPinProvenance::Observed
     );
-}
-
-/// Loads the Members history at its head, as the group manager does.
-fn load_members_history(sync: &mut Sync, fx: &GroupFixture) -> Value {
-    sync.call(
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "loadPolicyHistory",
-            "organizationId": ORG_ID,
-            "principalType": "group",
-            "principalId": MEMBER_GRP,
-            "pinnedStateHash": fx.members.head.state_hash,
-            "signers": [{
-                "userId": "u-1",
-                "signingPublicKeyBase64": encode_canonical_base64(&fx.alice.verify_key),
-            }],
-        }),
-    )
-}
-
-#[test]
-fn a_cached_history_changes_no_keys_under_a_replay() {
-    let (host, state, _) = setup_authed_engine(true);
-    let mut sync = Sync { host, state };
-    let fx = build_fixture(&sync.host);
-    hold_directory(&sync.host, &fx.directory);
-    cache_policy(&sync.host, &fx.admins);
-    let knows_group = |sync: &Sync| {
-        let runtime = sync.state.sync.as_ref().unwrap();
-        let executor = runtime.executor.as_ref().unwrap();
-        executor.group_policies().get(MEMBER_GRP).is_some()
-    };
-    let without_group = sync.state.sync.as_ref().unwrap().executor.clone();
-    let asked = first_http(&load_members_history(&mut sync, &fx)).0;
-    let loaded = sync.deliver(asked, 200, &members_answer(&fx));
-    assert_eq!(loaded["lastWorkflowResult"]["ok"], true, "{loaded}");
-    assert!(knows_group(&sync));
-
-    sync.state.sync.as_mut().unwrap().executor = without_group;
-    let (mut sync, _) = open_replay(sync);
-    let cached = load_members_history(&mut sync, &fx);
-    assert!(!sends_http(&cached), "{cached}");
-    assert_eq!(cached["lastWorkflowResult"]["ok"], true, "{cached}");
-    assert!(!knows_group(&sync));
 }

@@ -66,7 +66,7 @@ function encodeBase64BytesMap(
   return out;
 }
 
-export function encodeCallerUnwrapKeys(
+function encodeCallerUnwrapKeys(
   callerKeys: EngineWasmSyncCredentialsInput["callerKeys"],
   secrets: Uint8Array[],
 ) {

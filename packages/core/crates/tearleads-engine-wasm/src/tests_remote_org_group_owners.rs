@@ -87,32 +87,36 @@ fn forged_policies(groups: &Groups, eve: &TestKeys) -> NativeCallbackHost {
     server
 }
 
-/// Loads a group's history as the page does, at the state that `server` lists.
-fn load_history(
-    groups: &mut Groups,
-    server: &NativeCallbackHost,
-    eve: &TestKeys,
-    group_id: &str,
-    authority: &Value,
-) -> Value {
+/// Asks for a group's history as the page does, at the state that is `listed`.
+fn ask_for_history(groups: &mut Groups, eve: &TestKeys, group_id: &str, listed: &Value) -> Value {
     let signers = [(USER_ID, &groups.fx.alice), (EVE_ID, eve)].map(|(user_id, keys)| {
         json!({
             "userId": user_id,
             "signingPublicKeyBase64": encode_canonical_base64(&keys.verify_key),
         })
     });
-    let listed = served_policy(server, group_id)["currentState"]["stateHash"].clone();
     let request = json!({
-        "operation": "loadPolicyHistory",
+        "operation": "loadPolicyHistoryPage",
         "organizationId": ORG_ID,
         "principalType": "group",
         "principalId": group_id,
         "pinnedStateHash": listed,
         "signers": signers,
-        "externalAuthority": authority,
     });
     let Groups { host, state, .. } = groups;
-    let mut next = call_ok(host, state, "remoteOrgWorkflow", &request);
+    call_ok(host, state, "remoteOrgWorkflow", &request)
+}
+
+/// Reads a group's history as the page does, at the state that `server` lists.
+fn load_history(
+    groups: &mut Groups,
+    server: &NativeCallbackHost,
+    eve: &TestKeys,
+    group_id: &str,
+) -> Value {
+    let listed = &served_policy(server, group_id)["currentState"]["stateHash"];
+    let mut next = ask_for_history(groups, eve, group_id, listed);
+    let Groups { host, state, .. } = groups;
     while next["activeHttpRequestIds"] != json!([]) {
         let (id, _, url, _) = first_http(&next);
         let asked = [ORG_ID, ADMIN_GRP, MEMBER_GRP, GROUP_ID, FOREIGN];
@@ -122,24 +126,25 @@ fn load_history(
         let answer = served_policy(server, asked.unwrap_or_else(|| panic!("{url}")));
         next = deliver_json(host, state, id, 200, &answer);
     }
-    next["lastWorkflowResult"].clone()
+    let read = next["lastWorkflowResult"].clone();
+    assert!(
+        read["ok"] == false || read["data"]["entries"].is_array(),
+        "{read}"
+    );
+    read
 }
 
 #[test]
-fn a_group_that_the_page_loads_brings_the_sync_no_state_from_outside() {
+fn a_group_that_the_page_reads_is_not_stored_in_a_state_from_outside() {
     let eve = gen_keys(0xa1);
     let mut groups = Groups::live();
     let server = forged_policies(&groups, &eve);
 
-    let admins = load_history(&mut groups, &server, &eve, FOREIGN, &Value::Null);
-    let authority = &admins["data"]["externalAuthority"];
-    let members = load_history(&mut groups, &server, &eve, MEMBER_GRP, authority);
-
-    let sync = groups.state.sync.as_ref().unwrap();
-    let known = sync.executor.as_ref().unwrap().group_policies();
-    let version = known.get(MEMBER_GRP).map(|policy| policy.version);
-    assert_ne!(version, Some(2), "the sync has the forged state; {members}");
+    let before = served_policy(&groups.host, MEMBER_GRP);
+    let _ = load_history(&mut groups, &server, &eve, FOREIGN);
+    let members = load_history(&mut groups, &server, &eve, MEMBER_GRP);
     assert_eq!(members["ok"], false, "{members}");
+    assert_eq!(served_policy(&groups.host, MEMBER_GRP), before);
 }
 
 /// The device has verified `bundle` as the newest state of its group.
@@ -177,16 +182,9 @@ fn a_stored_state_from_outside_is_reported_once_for_its_group() {
     accept(&groups.host, &forged, 2);
 
     for _ in 0..2 {
-        let refused = load_history(&mut groups, &server, &eve, MEMBER_GRP, &Value::Null);
+        let refused = load_history(&mut groups, &server, &eve, MEMBER_GRP);
         assert_eq!(refused["ok"], false, "{refused}");
     }
-    let sync = groups.state.sync.as_ref().unwrap();
-    let known = sync.executor.as_ref().unwrap().group_policies();
-    assert!(
-        known
-            .get(MEMBER_GRP)
-            .is_none_or(|policy| policy.version == 1)
-    );
     assert_reported(&groups.host, MEMBER_GRP);
 }
 
@@ -240,31 +238,13 @@ fn a_false_state_is_found_in_every_group() {
         accept_from_outside(&groups.host, &server, group);
 
         let nobody = gen_keys(0xa1);
-        let refused = load_history(&mut groups, &server, &nobody, group, &Value::Null);
+        let refused = load_history(&mut groups, &server, &nobody, group);
         assert_eq!(
             refused["errorCode"], "false_group_policy",
             "{group}: {refused}"
         );
         assert_reported(&groups.host, group);
     }
-}
-
-/// The page shows Admins and Members under these names, and any other group only
-/// under the name that was signed for it.
-#[test]
-fn a_loaded_group_has_the_role_that_the_organization_signed() {
-    let (mut groups, server) = with_a_custom_group();
-    let nobody = gen_keys(0xa1);
-    for (group, role) in [
-        (ADMIN_GRP, "admins"),
-        (MEMBER_GRP, "members"),
-        (GROUP_ID, "custom"),
-    ] {
-        let loaded = load_history(&mut groups, &server, &nobody, group, &Value::Null);
-        assert_eq!(loaded["data"]["groupRole"], role, "{}", loaded["error"]);
-    }
-    let incidents = list_security_incidents(&mut HostStoragePort::new(&groups.host), 10).unwrap();
-    assert!(incidents.is_empty(), "{incidents:?}");
 }
 
 /// Changes what this device has recorded.

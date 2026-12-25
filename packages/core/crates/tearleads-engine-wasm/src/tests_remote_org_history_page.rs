@@ -3,12 +3,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::admin::policy_history::PolicyHistorySource;
 use tearleads_engine::admin::policy_mutations::{
     InitialOrgPolicyInput, PrincipalSigner, build_initial_organization_policy,
 };
 use tearleads_engine::admin::policy_types::{PrincipalHeadRef, SignedPrincipalPolicyOutput};
+use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_proto::engine::v1::{
     RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest, RemotePolicyHistorySigner,
@@ -19,9 +22,9 @@ use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::proto_remote_org::decode_remote_org_workflow_request;
 use crate::test_host::NativeCallbackHost;
-use crate::tests_answered_workflows::hold_directory;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_container_proto::HEX64_A;
+use crate::tests_remote_org_groups::cache_policy;
 use crate::tests_remote_org_mutations::{
     BOB_ID, GROUP_ID, ORG_ID, TestKeys, USER_ID, build_two_version_group_chain, gen_keys,
     two_version_history,
@@ -45,7 +48,11 @@ fn page_request(build: impl FnOnce(&mut RemoteOrgWorkflowRequest)) -> RemoteOrgW
 
 #[test]
 fn the_decoder_reads_the_page() {
-    let request = page_request(|r| r.before_version = Some(40));
+    let fingerprint = hex_lower(&sha256_bytes(&[0x42; 8]));
+    let request = page_request(|r| {
+        r.before_version = Some(40);
+        r.policy_signers[0].signing_key_fingerprint = Some(fingerprint.clone());
+    });
     let OrgWorkflowSpec::LoadPolicyHistoryPage(read) = decode_spec(&request) else {
         panic!("expected LoadPolicyHistoryPage");
     };
@@ -53,7 +60,10 @@ fn the_decoder_reads_the_page() {
     assert_eq!(read.history.organization_id, "org-1");
     assert_eq!(read.history.principal_type, "group");
     assert_eq!(read.history.principal_id, "grp-1");
-    assert_eq!(read.history.signers.len(), 1);
+    let [signer] = read.history.signers.as_slice() else {
+        panic!("expected one signer");
+    };
+    assert_eq!(signer.signing_key_fingerprint, fingerprint);
     assert!(matches!(
         &read.history.source,
         PolicyHistorySource::Principal { pinned_state_hash: Some(pin), stage_id: None }
@@ -70,8 +80,8 @@ fn the_decoder_refuses_an_unpinned_page() {
     assert_eq!(err.code, ErrorCode::InvalidArgument);
 }
 
-/// The device holds an organization's policy, in which the group with `head` is
-/// Admins.
+/// An organization's policy, in which the group with `head` is Admins, is the newest one
+/// that the device verified.
 pub(crate) fn hold_directory_with(
     host: &NativeCallbackHost,
     alice: &TestKeys,
@@ -103,7 +113,17 @@ pub(crate) fn hold_directory_with(
         },
     )
     .unwrap();
-    hold_directory(host, &directory.request_json);
+    cache_policy(host, &directory.request_json);
+    let _ = advance_principal_policy_checkpoint(
+        &mut storage,
+        "organization",
+        ORG_ID,
+        ORG_ID,
+        i64::try_from(directory.head.version).unwrap(),
+        &directory.head.state_hash,
+        "2026-04-02T00:00:00.000Z",
+    )
+    .unwrap();
 }
 
 fn read_page(head: &SignedPrincipalPolicyOutput, alice: &TestKeys) -> Value {

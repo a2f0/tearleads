@@ -59,7 +59,7 @@ fn a_new_device_accepts_only_a_history_that_continues_the_file() {
         assert!(matches!(pin, PrincipalPolicyPin::Pinned { state_hash, .. } if state_hash == hash));
 
         let nobody = gen_keys(0xb1);
-        let read = load_history(&mut device, &server, &nobody, MEMBER_GRP, &Value::Null);
+        let read = load_history(&mut device, &server, &nobody, MEMBER_GRP);
         assert_eq!(read["ok"], fits, "{read}");
         let storage = &mut HostStoragePort::new(&device.host);
         let kept = get_current_principal_policy_bundle(storage, "group", MEMBER_GRP);

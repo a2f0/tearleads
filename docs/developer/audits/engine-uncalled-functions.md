@@ -79,17 +79,17 @@ and the part of `VoidUpdateProgress` that models it. Nobody takes this now.
 A signed folder names the signed head of its parent. When the parent changes,
 the old client signed the folders below it again in the background, after a
 share, a move, a revoke and a rekey (`child/mutationSubmit.ts:208` in
-`f55c81e03^`). The engine has the code (`recite_held_pinned_descendants`,
-[`workflows_move_recite.rs:337`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)).
+`f55c81e03^`). The engine has the code
+([`recite_held_pinned_descendants`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)).
 
 | Change | Signs the folders below again | Where |
 | --- | --- | --- |
-| Share with a user or a group | Yes | [`commands_remote_containers_share.rs:199`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_share.rs) |
-| Group change | Yes | [`commands_remote_org_remat.rs:208`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat.rs) |
-| Key change of a personal organization | Yes | [`personal_org_rotation_remat.rs:409`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_remat.rs) |
-| Move | No. The app queues a move and sync sends it | [`move_intent_replay.rs:171`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs), then `:213` settles it |
-| Revoke | No. The app asks for it in [`engineOrgGrantRevocation.ts:72`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts) | [`commands_remote_containers_rotate.rs:20`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs) |
-| Rekey | No. Sync does it by itself before it sends an edit | [`ancestor_repair.rs:183`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs) |
+| Share with a user or a group | Yes | [`execute_share`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_share.rs) |
+| Group change | Yes | [`commands_remote_org_remat.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_remat.rs) |
+| Key change of a personal organization | Yes | [`personal_org_rotation_acks.rs`](../../../packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_acks.rs) |
+| Move | No. The app queues a move and sync sends it | [`replay_container_move_intent`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/move_intent_replay.rs) |
+| Revoke | No. The app asks for it in [`engineOrgGrantRevocation.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgGrantRevocation.ts) | [`execute_revoke`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_containers_rotate.rs) |
+| Rekey | No. Sync does it by itself before it sends an edit | [`projection_for_rotation`](../../../packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs) |
 
 `commands_remote_containers_rotate.rs` also had a direct move and a direct
 rekey, which the app did not use. They are gone, and with the move the only

@@ -16,9 +16,8 @@ type ContainerInfoPathEntry = ContainerInfoSecurityDetails["path"][number];
 type ContainerInfoSyncCursor = ContainerInfoRemote["syncCursors"][number];
 
 import {
-  hydrateEngineCustomGroupNames,
-  projectEngineDirectoryAndGroups,
   runEngineSyncQueryContainerProjections,
+  showEngineDirectoryAndGroups,
   syncEngineOrgReadModelOnce,
 } from "@tearleads/client-sdk/engine-workflows";
 import type {
@@ -35,10 +34,10 @@ import {
 } from "../../providers/sdk/TearleadsProvider";
 
 /**
- * Loads what Get Info shows about a container. Group names can take much longer
- * than the rest, so `onGroupsLoading` receives them on their own and the result
- * does not wait for them. A caller that already has the organization's group
- * names passes `null`, and none are loaded.
+ * Loads what Get Info shows about a container. The organization's groups can take
+ * much longer than the rest, so `onGroupsLoading` receives them on their own and
+ * the result does not wait for them. A caller that already has them passes
+ * `null`, and none are loaded.
  */
 export type LoadContainerInfo = (
   containerId: string,
@@ -301,18 +300,14 @@ async function loadOrganizationGroupsForEngineContainer(input: {
     });
   }
   if (readModelRes.kind !== "orgReadModel") return [];
-  const projected = projectEngineDirectoryAndGroups(
-    readModelRes.readModel,
-    userId,
-  );
-  if (!projected) return [];
-  const hydrated = await hydrateEngineCustomGroupNames({
-    ...(apiBaseUrl ? { apiBaseUrl } : {}),
+  const shown = showEngineDirectoryAndGroups({
+    apiBaseUrl,
     client: engineClient,
-    directory: projected,
+    readModel: readModelRes.readModel,
     tearleads,
+    userId,
   });
-  return hydrated.groups;
+  return shown?.groups ?? [];
 }
 
 async function queryContainerProjectionForInfo(

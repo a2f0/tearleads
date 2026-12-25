@@ -325,7 +325,6 @@ export type {
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
   EngineInspectDocumentBlameResult,
-  EngineOpenGroupNameInput,
   EngineOrgDeviceDataUsageResult,
   EngineOrgDeviceDocumentUsageBreakdown,
   EnginePendingDownloadItem,

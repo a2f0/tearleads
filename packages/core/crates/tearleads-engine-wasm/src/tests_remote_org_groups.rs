@@ -48,7 +48,7 @@ use names::{FOLDER_ID, create, head_json};
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
 const ADMIN_GRP: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-pub(crate) const MEMBER_GRP: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const MEMBER_GRP: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const USER_ID: &str = "u-1";
 const BOB_ID: &str = "44444444-4444-4444-8444-444444444444";
 const CONTAINER_ID: &str = "55555555-5555-4555-8555-555555555555";
@@ -59,15 +59,15 @@ mod asking;
 
 type GroupMember = (PrincipalProjectionEntry, MemberEncryptionTarget);
 
-pub(crate) struct GroupFixture {
-    pub(crate) members: SignedPrincipalPolicyOutput,
-    pub(crate) alice: TestKeys,
+struct GroupFixture {
+    members: SignedPrincipalPolicyOutput,
+    alice: TestKeys,
     bob: TestKeys,
-    pub(crate) admins: Value,
-    pub(crate) directory: Value,
+    admins: Value,
+    directory: Value,
 }
 
-pub(crate) fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
+fn build_fixture(host: &NativeCallbackHost) -> GroupFixture {
     fixture_with(host, &[])
 }
 

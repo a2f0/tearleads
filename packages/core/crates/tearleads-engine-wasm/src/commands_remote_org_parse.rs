@@ -1,7 +1,7 @@
 //! Parameter parsers for non-group extended `remoteOrgWorkflow` operations
 //! (`createOrganization`, `leaveOrganization`, `listUserOrganizations`,
 //! `updateOrgProfile`, `updateRosterEntry`,
-//! `setRosterTwoFactorRequired`, `loadPolicyHistory`, `importVerifiedUser`).
+//! `setRosterTwoFactorRequired`, `loadPolicyHistoryPage`, `importVerifiedUser`).
 
 #[cfg(test)]
 use serde_json::Value;
@@ -104,12 +104,8 @@ pub(crate) fn parse_extended_org_workflow_spec(
                 required,
             })
         }
-        "loadPolicyHistory" => parse_load_policy_history(params),
         "loadPolicyHistoryPage" => parse_load_policy_history_page(params),
         "importVerifiedUser" => parse_import_verified_user(params),
-        "verifyRosterRecipient" => {
-            crate::commands_remote_org_admission::parse_verify_roster_recipient_spec(params)
-        }
         "flushPersonalOrgRotation" => {
             crate::commands_remote_org_admission::parse_flush_personal_org_rotation_spec(params)
         }
@@ -288,31 +284,21 @@ pub(crate) fn parse_policy_signers_array(
 fn parse_load_policy_history_page(
     params: &Value,
 ) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let OrgWorkflowSpec::LoadPolicyHistory {
-        organization_id,
-        principal_type,
-        principal_id,
-        pinned_state_hash,
-        signers,
-        ..
-    } = parse_load_policy_history(params)?
-    else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "not a history",
-        ));
-    };
+    let signers_arr = params
+        .get("signers")
+        .and_then(Value::as_array)
+        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
     Ok(OrgWorkflowSpec::LoadPolicyHistoryPage(Box::new(
         PolicyHistoryPageRead {
             history: PolicyHistoryRead {
-                organization_id,
-                principal_type,
-                principal_id,
+                organization_id: req_str(params, "organizationId")?.to_owned(),
+                principal_type: req_str(params, "principalType")?.to_owned(),
+                principal_id: req_str(params, "principalId")?.to_owned(),
                 source: PolicyHistorySource::Principal {
-                    pinned_state_hash,
+                    pinned_state_hash: Some(req_str(params, "pinnedStateHash")?.to_owned()),
                     stage_id: None,
                 },
-                signers,
+                signers: parse_policy_signers_array(signers_arr)?,
                 external_authority: None,
                 expected_references: Vec::new(),
                 now_epoch_ms: 0,
@@ -320,21 +306,4 @@ fn parse_load_policy_history_page(
             before_version: params.get("beforeVersion").and_then(Value::as_u64),
         },
     )))
-}
-
-#[cfg(test)]
-#[inline(never)]
-fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let signers_arr = params
-        .get("signers")
-        .and_then(Value::as_array)
-        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
-    let signers = parse_policy_signers_array(signers_arr)?;
-    Ok(OrgWorkflowSpec::LoadPolicyHistory {
-        organization_id: req_str(params, "organizationId")?.to_owned(),
-        principal_type: req_str(params, "principalType")?.to_owned(),
-        principal_id: req_str(params, "principalId")?.to_owned(),
-        pinned_state_hash: opt_str(params, "pinnedStateHash")?.map(str::to_owned),
-        signers,
-    })
 }

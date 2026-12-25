@@ -4,7 +4,6 @@ import type { Tearleads } from "../../Tearleads";
 import * as authSession from "../auth/engineAuthSessionHelpers";
 import * as liveSyncCredentials from "../engineLiveSyncCredentials";
 import * as remoteWorkflow from "../engineRemoteWorkflow";
-import * as groupNames from "./engineGroupNameHydration";
 import {
   type OrgMutationEnv,
   prepareOrgMutationEnv,
@@ -162,9 +161,6 @@ async function reconcile(readModelApplied: boolean, isLost: boolean) {
   const directory = { groups: [] } as never;
   spyOn(readModelAdapter, "projectEngineDirectoryAndGroups").mockReturnValue(
     directory,
-  );
-  spyOn(groupNames, "hydrateEngineCustomGroupNames").mockImplementation(
-    async (input) => input.directory,
   );
   const lists = await reconcileAfterOrgMutation(
     {
