@@ -7,7 +7,9 @@
 //! intent, we fetch and cryptographically verify the target's
 //! `ContainerWriterProjection` and prove that the epoch-1 `container.create`
 //! manifest of the target (and its ancestor root for system containers) was
-//! signed by the authenticated session user.
+//! signed by the authenticated session user. The user has signed the root of every
+//! shared organization that they founded too, so the root must also belong to a
+//! personal organization (`require_personal_root`, which the folds call).
 
 use serde_json::Value;
 use tearleads_client::repos::containers::VerifiedSessionRoot;

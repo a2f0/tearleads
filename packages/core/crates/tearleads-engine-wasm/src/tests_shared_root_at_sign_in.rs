@@ -146,6 +146,8 @@ fn contacts_from_before_the_sign_in_do_not_move_into_a_shared_organization() {
     );
     let _ = replay_answer(&host, &mut state, 200, &batch);
 
+    let refused = &state.sync.as_ref().unwrap().rejected_reconcile_targets;
+    assert!(refused.contains(&(CLUB.to_owned(), CONTACTS.to_owned(), true)));
     let kept = get_container(storage, "local-contacts").unwrap();
     assert_eq!(kept.unwrap().organization_id, "");
 }

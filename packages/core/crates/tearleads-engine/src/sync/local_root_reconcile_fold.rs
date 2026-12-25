@@ -419,8 +419,8 @@ where
 /// Fetches & cryptographically verifies `remote_container_id`, enforces that
 /// the session user created both `remote_root_id`, the root of a personal
 /// organization, and `remote_container_id` on `system_slot`, records
-/// `verified_session_roots`, and folds `local_container_id` into `remote_container_id` atomically inside a SQLite
-/// `SAVEPOINT`.
+/// `verified_session_roots`, and folds `local_container_id` into
+/// `remote_container_id` atomically inside a SQLite `SAVEPOINT`.
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] when creator/topology verification rejects
