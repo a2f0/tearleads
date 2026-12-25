@@ -36,6 +36,11 @@ final class BackgroundAudioStateTests: XCTestCase {
         step = transitionBackgroundAudio(state: step.state, event: .stopRequested)
         XCTAssertEqual(step.state, .idle)
         XCTAssertEqual(step.actions, [.playerStop, .clearNowPlaying, .deactivateAudioSession])
+
+        // Stopping when already idle must not disturb other apps' audio sessions.
+        let idleStop = transitionBackgroundAudio(state: .idle, event: .stopRequested)
+        XCTAssertEqual(idleStop.state, .idle)
+        XCTAssertEqual(idleStop.actions, [])
     }
 
     func testAudioInterruptionPausesAndResumesWhenAllowed() {
@@ -105,9 +110,9 @@ final class BackgroundAudioStateTests: XCTestCase {
         let traversal = URL(fileURLWithPath: "/var/mobile/Caches/../Documents/secret.db")
         let remote = URL(string: "https://example.com/audio.mp3")!
 
-        XCTAssertTrue(isAllowedBackgroundAudioCacheURL(valid, cachesDirectory: caches))
-        XCTAssertFalse(isAllowedBackgroundAudioCacheURL(traversal, cachesDirectory: caches))
-        XCTAssertFalse(isAllowedBackgroundAudioCacheURL(remote, cachesDirectory: caches))
+        XCTAssertNotNil(resolveAllowedBackgroundAudioCacheURL(valid, cachesDirectory: caches))
+        XCTAssertNil(resolveAllowedBackgroundAudioCacheURL(traversal, cachesDirectory: caches))
+        XCTAssertNil(resolveAllowedBackgroundAudioCacheURL(remote, cachesDirectory: caches))
     }
 
     func testPayloadSerializationMatchesWireContract() {

@@ -15,6 +15,7 @@ import {
   INITIAL_CAPACITOR_BACKGROUND_AUDIO_STATE,
   type NativeBackgroundAudioStatePayload,
   parseNativeBackgroundAudioSnapshot,
+  resolveStagedAudioFileName,
   transitionCapacitorBackgroundAudio,
 } from "./capacitorBackgroundAudioMachine";
 
@@ -69,6 +70,7 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     INITIAL_CAPACITOR_BACKGROUND_AUDIO_STATE;
   private cacheSequence = 0;
   private listenerInitialized = false;
+  private nativeCommandQueue: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<
     (snapshot: BackgroundAudioSnapshot) => void
   >();
@@ -102,69 +104,94 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       type: "load-started",
     });
 
-    let stagedPath: string | null = null;
-    let priorPaths: ReadonlyArray<string> = [];
+    let staged: { readonly path: string; readonly uri: string } | null = null;
     try {
       const bytes = await this.readTrackBytes(track, requestId);
       if (!bytes) {
         return;
       }
-      const staged = await this.deps.writeCacheFile(
-        { data: bytes, fileName: track.fileName },
+      const stagedFile = await this.deps.writeCacheFile(
+        {
+          data: bytes,
+          fileName: resolveStagedAudioFileName(track.fileName, track.mimeType),
+        },
         this.nextCachePrefix(),
       );
-      stagedPath = staged.path;
-      priorPaths = this.dispatch({
-        cachePath: staged.path,
-        requestId,
-        type: "cache-staged",
-      });
+      staged = stagedFile;
       if (this.state.requestId !== requestId) {
-        this.cleanupPaths(priorPaths);
+        await this.cleanupPaths([stagedFile.path]);
         return;
       }
-      await this.handoffStagedTrack(track, staged, requestId, priorPaths);
+      await this.enqueueNative(() =>
+        this.handoffStagedTrack(track, stagedFile, requestId),
+      );
     } catch (error) {
-      this.cleanupPaths(priorPaths);
-      this.failLoad(track, requestId, unknownFailureMessage(error), stagedPath);
+      await this.failLoad(
+        track,
+        requestId,
+        unknownFailureMessage(error),
+        staged?.path ?? null,
+      );
     }
   }
 
-  async pause(): Promise<void> {
-    this.ensureNativeListener();
-    this.applyNativePayload(await this.deps.plugin().pause());
+  pause(): Promise<void> {
+    return this.runTrackedCommand((plugin) => plugin.pause());
   }
 
-  async resume(): Promise<void> {
-    this.ensureNativeListener();
-    this.applyNativePayload(await this.deps.plugin().resume());
+  resume(): Promise<void> {
+    return this.runTrackedCommand((plugin) => plugin.resume());
   }
 
-  async seek(positionSeconds: number): Promise<void> {
-    this.ensureNativeListener();
+  seek(positionSeconds: number): Promise<void> {
     const clamped = Number.isFinite(positionSeconds)
       ? Math.max(0, positionSeconds)
       : 0;
-    this.applyNativePayload(
-      await this.deps.plugin().seek({ positionSeconds: clamped }),
+    return this.runTrackedCommand((plugin) =>
+      plugin.seek({ positionSeconds: clamped }),
     );
   }
 
-  async skipBy(deltaSeconds: number): Promise<void> {
-    this.ensureNativeListener();
+  skipBy(deltaSeconds: number): Promise<void> {
     if (!Number.isFinite(deltaSeconds) || deltaSeconds === 0) {
-      return;
+      return Promise.resolve();
     }
-    this.applyNativePayload(await this.deps.plugin().skipBy({ deltaSeconds }));
+    return this.runTrackedCommand((plugin) => plugin.skipBy({ deltaSeconds }));
   }
 
   async stop(): Promise<void> {
     const toDelete = this.dispatch({ type: "stop-requested" });
-    try {
-      await this.deps.plugin().stop();
-    } finally {
-      this.cleanupPaths(toDelete);
-    }
+    await this.enqueueNative(async () => {
+      try {
+        await this.deps.plugin().stop();
+      } finally {
+        await this.cleanupPaths(toDelete);
+      }
+    });
+  }
+
+  private runTrackedCommand(
+    command: (
+      plugin: NativeBackgroundAudioPlugin,
+    ) => Promise<NativeBackgroundAudioStatePayload>,
+  ): Promise<void> {
+    this.ensureNativeListener();
+    const requestId = this.state.requestId;
+    return this.enqueueNative(async () => {
+      if (this.state.requestId !== requestId) {
+        return;
+      }
+      const payload = await command(this.deps.plugin());
+      if (this.state.requestId === requestId) {
+        this.applyNativePayload(payload);
+      }
+    });
+  }
+
+  private enqueueNative(operation: () => Promise<void>): Promise<void> {
+    const run = this.nativeCommandQueue.then(operation, operation);
+    this.nativeCommandQueue = run.catch(() => undefined);
+    return run;
   }
 
   private async readTrackBytes(
@@ -177,7 +204,7 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       return null;
     }
     if (!bytes || bytes.byteLength === 0) {
-      this.failLoad(
+      await this.failLoad(
         track,
         requestId,
         "Audio bytes are unavailable on this device.",
@@ -192,15 +219,17 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     track: BackgroundAudioTrack,
     staged: { readonly path: string; readonly uri: string },
     requestId: number,
-    priorPaths: ReadonlyArray<string>,
   ): Promise<void> {
+    if (this.state.requestId !== requestId) {
+      await this.cleanupPaths([staged.path]);
+      return;
+    }
     const payload = await this.deps.plugin().loadAndPlay({
       fileUri: staged.uri,
       mimeType: track.mimeType ?? undefined,
       title: track.title,
       trackId: track.trackId,
     });
-    this.cleanupPaths(priorPaths);
     if (this.state.requestId !== requestId) {
       if (this.state.snapshot.status === "idle") {
         await this.deps
@@ -208,29 +237,51 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
           .stop()
           .catch(() => undefined);
       }
-      this.cleanupPaths([staged.path]);
+      await this.cleanupPaths([staged.path]);
       return;
     }
-    this.applyNativePayload(payload);
+    const parsed = parseNativeBackgroundAudioSnapshot(payload) ?? {
+      status: "loading" as const,
+      title: track.title,
+      trackId: track.trackId,
+    };
+    const toDelete = this.dispatch({
+      cachePath: staged.path,
+      requestId,
+      snapshot: parsed,
+      type: "handoff-succeeded",
+    });
+    await this.cleanupPaths(toDelete);
   }
 
-  private failLoad(
+  private async failLoad(
     track: BackgroundAudioTrack,
     requestId: number,
     message: string,
     stagedPath: string | null,
-  ): void {
+  ): Promise<void> {
+    const wasActive = this.state.activeCachePath !== null;
     const toDelete = this.dispatch({
       message,
       requestId,
+      stagedPath,
       title: track.title,
       trackId: track.trackId,
       type: "load-failed",
     });
-    this.cleanupPaths(toDelete);
-    if (stagedPath && !toDelete.includes(stagedPath)) {
-      this.cleanupPaths([stagedPath]);
+    if (wasActive && this.state.requestId === requestId) {
+      await this.enqueueNative(async () => {
+        if (this.state.requestId === requestId) {
+          await this.deps
+            .plugin()
+            .stop()
+            .catch(() => undefined);
+        }
+        await this.cleanupPaths(toDelete);
+      });
+      return;
     }
+    await this.cleanupPaths(toDelete);
   }
 
   private nextCachePrefix(): string {
@@ -238,10 +289,13 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     return `${AUDIO_CACHE_PREFIX}${Date.now().toString(36)}_${this.cacheSequence.toString(36)}_`;
   }
 
-  private cleanupPaths(paths: ReadonlyArray<string>): void {
-    for (const path of paths) {
-      void this.deps.deleteCacheFile(path).catch(() => undefined);
+  private async cleanupPaths(paths: ReadonlyArray<string>): Promise<void> {
+    if (paths.length === 0) {
+      return;
     }
+    await Promise.allSettled(
+      paths.map((path) => this.deps.deleteCacheFile(path)),
+    );
   }
 
   private dispatch(
@@ -269,7 +323,7 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       snapshot: parsed,
       type: "native-state",
     });
-    this.cleanupPaths(pathsToDelete);
+    void this.cleanupPaths(pathsToDelete);
   }
 
   private ensureNativeListener(): void {
@@ -278,6 +332,7 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     }
     this.listenerInitialized = true;
     const plugin = this.deps.plugin();
+    const initialRequestId = this.state.requestId;
     void plugin
       .addListener("stateChange", (payload) => {
         this.applyNativePayload(payload);
@@ -286,7 +341,9 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     void plugin
       .getState()
       .then((payload) => {
-        this.applyNativePayload(payload);
+        if (this.state.requestId === initialRequestId) {
+          this.applyNativePayload(payload);
+        }
       })
       .catch(() => undefined);
   }

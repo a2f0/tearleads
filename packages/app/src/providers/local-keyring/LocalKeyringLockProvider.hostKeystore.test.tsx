@@ -7,9 +7,9 @@ import {
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
+import { createStubBackgroundAudioPlayer } from "../../../test/helpers/backgroundAudioPlayerStub";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
-import type { BackgroundAudioPlayer } from "../../host/BackgroundAudioPlayer";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   LocalKeyringLockProvider,
@@ -44,16 +44,9 @@ test("host-injected WrappingKeyKeystore keeps PIN locking enabled without touchi
   const backingKeystore = createMemoryWrappingKeyKeystore();
   let closeCount = 0;
   const stopAudio = mock(async () => undefined);
-  const backgroundAudioPlayer: BackgroundAudioPlayer = {
-    getSnapshot: () => ({ status: "idle" }),
-    loadAndPlay: async () => undefined,
-    pause: async () => undefined,
-    resume: async () => undefined,
-    seek: async () => undefined,
-    skipBy: async () => undefined,
+  const backgroundAudioPlayer = createStubBackgroundAudioPlayer({
     stop: stopAudio,
-    subscribe: () => () => undefined,
-  };
+  });
   const createWrappingKeyKeystore = (): WrappingKeyKeystore => ({
     close() {
       closeCount += 1;

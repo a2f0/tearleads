@@ -14,6 +14,7 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { classNames } from "../../components/shared/classNames";
 import type { BackgroundAudioTrack } from "../../host/BackgroundAudioPlayer";
+import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
   type FilePreviewKind,
   filePreviewFillsPane,
@@ -93,9 +94,10 @@ export function resolveFileDocumentPreviewCandidate(
 function usePreviewContent(params: {
   blobStore: BlobStore;
   candidate: PreviewCandidate | null;
+  deferAudioRead: boolean;
   logError: LogError;
 }): FileDocumentPreviewContent {
-  const { blobStore, candidate, logError } = params;
+  const { blobStore, candidate, deferAudioRead, logError } = params;
   const kind = candidate?.kind ?? null;
   const mimeType = candidate?.attachment.mimeType;
   const storageKey = candidate?.storageKey ?? null;
@@ -110,6 +112,13 @@ function usePreviewContent(params: {
   useEffect(() => {
     setLoaded(null);
     if (kind === null || storageKey === null) {
+      return;
+    }
+    if (kind === "audio" && deferAudioRead) {
+      setLoaded({
+        content: { kind: "audio", status: "ready", url: "" },
+        storageKey,
+      });
       return;
     }
 
@@ -159,7 +168,7 @@ function usePreviewContent(params: {
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [blobStore, kind, mimeType, storageKey]);
+  }, [blobStore, deferAudioRead, kind, mimeType, storageKey]);
 
   // Until the effect runs for a new file, the previous one's content stays out.
   return loaded !== null && loaded.storageKey === storageKey
@@ -175,6 +184,8 @@ export function useFileDocumentPreview(params: {
 }): FileDocumentPreview | null {
   const { attachmentStorageKeyBySlotId, attachments, blobStore, logError } =
     params;
+  const deferAudioRead =
+    useOptionalAppHostConfig()?.backgroundAudioPlayer !== undefined;
   const candidate = useMemo(
     () =>
       resolveFileDocumentPreviewCandidate(
@@ -183,7 +194,12 @@ export function useFileDocumentPreview(params: {
       ),
     [attachments, attachmentStorageKeyBySlotId],
   );
-  const content = usePreviewContent({ blobStore, candidate, logError });
+  const content = usePreviewContent({
+    blobStore,
+    candidate,
+    deferAudioRead,
+    logError,
+  });
 
   return useMemo(
     () =>

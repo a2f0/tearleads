@@ -86,16 +86,16 @@ internal fun computeSkippedPositionMs(
 
 /**
  * Validates that a `file://` URI resolves strictly inside the app's cache
- * directory so the audio service never reads arbitrary paths or remote URLs.
+ * directory and returns its canonical [File], or `null` when rejected.
  */
-internal fun isAllowedCacheAudioUri(fileUri: String, cacheDir: File): Boolean {
+internal fun resolveAllowedCacheAudioFile(fileUri: String, cacheDir: File): File? {
     val parsed = try {
         URI(fileUri)
     } catch (_: Exception) {
-        return false
+        return null
     }
     if (!"file".equals(parsed.scheme, ignoreCase = true) || parsed.path.isNullOrEmpty()) {
-        return false
+        return null
     }
     return try {
         val canonicalCache = cacheDir.canonicalPath
@@ -104,10 +104,15 @@ internal fun isAllowedCacheAudioUri(fileUri: String, cacheDir: File): Boolean {
         } else {
             canonicalCache + File.separator
         }
-        val canonicalTarget = File(parsed).canonicalPath
-        canonicalTarget.startsWith(prefix) && canonicalTarget.length > prefix.length
+        val canonicalFile = File(parsed).canonicalFile
+        val canonicalTarget = canonicalFile.path
+        if (canonicalTarget.startsWith(prefix) && canonicalTarget.length > prefix.length) {
+            canonicalFile
+        } else {
+            null
+        }
     } catch (_: Exception) {
-        false
+        null
     }
 }
 
@@ -120,7 +125,6 @@ internal fun resolveBackgroundAudioSnapshot(
     title: String,
     playbackState: Int,
     isPlaying: Boolean,
-    playWhenReady: Boolean,
     positionMs: Long,
     durationMs: Long,
     errorMessage: String?,
@@ -153,7 +157,7 @@ internal fun resolveBackgroundAudioSnapshot(
             durationSeconds = durationSeconds,
         )
         MediaPlaybackState.READY -> BackgroundAudioSnapshot(
-            phase = if (isPlaying || playWhenReady) {
+            phase = if (isPlaying) {
                 BackgroundAudioPhase.PLAYING
             } else {
                 BackgroundAudioPhase.PAUSED

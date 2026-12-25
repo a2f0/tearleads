@@ -401,8 +401,6 @@ export interface AppHostRuntimeInput {
 /** @public */
 export interface ResolvedAppHostRuntime {
   readonly apiBaseUrl: string;
-  /** Native background audio player (iOS AVPlayer / Android Media3); omitted on web. */
-  readonly backgroundAudioPlayer?: BackgroundAudioPlayer | undefined;
   readonly wsUrl: string;
 }
 

@@ -54,14 +54,21 @@ final class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         return created
     }
 
-    @objc func getState(_ call: CAPPluginCall) {
+    private func runOnMain(
+        _ call: CAPPluginCall,
+        _ action: @MainActor @escaping (BackgroundAudioController) -> [String: Any]
+    ) {
         Task { @MainActor [weak self] in
             guard let self else {
                 call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
                 return
             }
-            call.resolve(self.ensureController().currentPayload())
+            call.resolve(action(self.ensureController()))
         }
+    }
+
+    @objc func getState(_ call: CAPPluginCall) {
+        runOnMain(call) { $0.currentPayload() }
     }
 
     @objc func loadAndPlay(_ call: CAPPluginCall) {
@@ -71,45 +78,28 @@ final class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let title = call.getString("title") ?? ""
+        let mimeType = call.getString("mimeType")?
+            .split(separator: ";")
+            .first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
         guard let fileURL = URL(string: fileUri),
               let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
-              isAllowedBackgroundAudioCacheURL(fileURL, cachesDirectory: cachesDir) else {
+              let canonicalURL = resolveAllowedBackgroundAudioCacheURL(fileURL, cachesDirectory: cachesDir) else {
             call.reject("fileUri must point to a local cached audio file.", "INVALID_ARGUMENT")
             return
         }
-
-        Task { @MainActor [weak self] in
-            guard let self else {
-                call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
-                return
-            }
-            let payload = self.ensureController().loadAndPlay(
-                trackId: trackId,
-                title: title,
-                fileURL: fileURL
-            )
-            call.resolve(payload)
+        runOnMain(call) {
+            $0.loadAndPlay(trackId: trackId, title: title, fileURL: canonicalURL, mimeType: mimeType)
         }
     }
 
     @objc func pause(_ call: CAPPluginCall) {
-        Task { @MainActor [weak self] in
-            guard let self else {
-                call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
-                return
-            }
-            call.resolve(self.ensureController().applyAndRead(.pauseRequested))
-        }
+        runOnMain(call) { $0.applyAndRead(.pauseRequested) }
     }
 
     @objc func resume(_ call: CAPPluginCall) {
-        Task { @MainActor [weak self] in
-            guard let self else {
-                call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
-                return
-            }
-            call.resolve(self.ensureController().applyAndRead(.playRequested))
-        }
+        runOnMain(call) { $0.applyAndRead(.playRequested) }
     }
 
     @objc func seek(_ call: CAPPluginCall) {
@@ -117,13 +107,7 @@ final class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("positionSeconds is required.", "INVALID_ARGUMENT")
             return
         }
-        Task { @MainActor [weak self] in
-            guard let self else {
-                call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
-                return
-            }
-            call.resolve(self.ensureController().applyAndRead(.seekRequested(positionSeconds: positionSeconds)))
-        }
+        runOnMain(call) { $0.applyAndRead(.seekRequested(positionSeconds: positionSeconds)) }
     }
 
     @objc func skipBy(_ call: CAPPluginCall) {
@@ -131,23 +115,11 @@ final class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("deltaSeconds is required.", "INVALID_ARGUMENT")
             return
         }
-        Task { @MainActor [weak self] in
-            guard let self else {
-                call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
-                return
-            }
-            call.resolve(self.ensureController().applyAndRead(.skipRequested(deltaSeconds: deltaSeconds)))
-        }
+        runOnMain(call) { $0.applyAndRead(.skipRequested(deltaSeconds: deltaSeconds)) }
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        Task { @MainActor [weak self] in
-            guard let self else {
-                call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
-                return
-            }
-            call.resolve(self.ensureController().stop())
-        }
+        runOnMain(call) { $0.stop() }
     }
 }
 
@@ -179,7 +151,7 @@ private final class BackgroundAudioController {
         installRemoteCommands()
     }
 
-    func loadAndPlay(trackId: String, title: String, fileURL: URL) -> [String: Any] {
+    func loadAndPlay(trackId: String, title: String, fileURL: URL, mimeType: String?) -> [String: Any] {
         installObserversAndCommands()
         tearDownPlayer()
 
@@ -187,7 +159,9 @@ private final class BackgroundAudioController {
         let generation = activeGeneration
         apply(event: .loadRequested(trackId: trackId, title: title))
 
-        let item = AVPlayerItem(url: fileURL)
+        let assetOptions: [String: Any] = mimeType.map { [AVURLAssetOverrideMIMETypeKey: $0] } ?? [:]
+        let asset = AVURLAsset(url: fileURL, options: assetOptions)
+        let item = AVPlayerItem(asset: asset)
         let avPlayer = AVPlayer(playerItem: item)
         avPlayer.automaticallyWaitsToMinimizeStalling = true
         self.player = avPlayer

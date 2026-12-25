@@ -25,7 +25,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Capacitor plugin bridging WebView audio controls to [BackgroundAudioService]
- * over a Media3 [MediaController].
+ * over a Media3 [MediaController]. All connection and playback state is
+ * confined to `Dispatchers.Main` via the closed [ControllerConnection] union.
  */
 @CapacitorPlugin(name = "BackgroundAudio")
 class BackgroundAudioPlugin : Plugin() {
@@ -33,12 +34,39 @@ class BackgroundAudioPlugin : Plugin() {
         private const val PROGRESS_POLL_INTERVAL_MS = 500L
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var controller: MediaController? = null
+    private sealed interface ControllerConnection {
+        data object Disconnected : ControllerConnection
+
+        data class Connecting(
+            val future: ListenableFuture<MediaController>,
+            val waiters: MutableList<(Result<MediaController>) -> Unit>,
+        ) : ControllerConnection
+
+        data class Connected(val controller: MediaController) : ControllerConnection
+
+        data object Destroyed : ControllerConnection
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var connection: ControllerConnection = ControllerConnection.Disconnected
     private var progressJob: Job? = null
     private var lastSnapshot: BackgroundAudioSnapshot = BackgroundAudioSnapshot.IDLE
     private var lastErrorMessage: String? = null
+
+    private val controllerListener = object : MediaController.Listener {
+        override fun onDisconnected(controller: MediaController) {
+            scope.launch(Dispatchers.Main) {
+                val active = connection as? ControllerConnection.Connected ?: return@launch
+                if (active.controller !== controller) {
+                    return@launch
+                }
+                connection = ControllerConnection.Disconnected
+                detachController(controller)
+                lastErrorMessage = null
+                emitIfChanged(BackgroundAudioSnapshot.IDLE)
+            }
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -74,21 +102,34 @@ class BackgroundAudioPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        val previous = connection
+        connection = ControllerConnection.Destroyed
         progressJob?.cancel()
         progressJob = null
-        controller?.removeListener(playerListener)
-        controller = null
-        controllerFuture?.let { MediaController.releaseFuture(it) }
-        controllerFuture = null
+        when (previous) {
+            is ControllerConnection.Connected -> {
+                previous.controller.removeListener(playerListener)
+                previous.controller.release()
+            }
+            is ControllerConnection.Connecting -> {
+                val err = IllegalStateException("BackgroundAudio plugin has been destroyed.")
+                previous.waiters.forEach { it(Result.failure(err)) }
+                previous.waiters.clear()
+                MediaController.releaseFuture(previous.future)
+            }
+            ControllerConnection.Disconnected, ControllerConnection.Destroyed -> Unit
+        }
         scope.cancel()
     }
 
     @PluginMethod
     fun getState(call: PluginCall) {
-        withController(call) { ctrl ->
-            val snapshot = readSnapshot(ctrl)
-            lastSnapshot = snapshot
-            call.resolve(snapshot.toJSObject())
+        scope.launch {
+            withController(call) { ctrl ->
+                val snapshot = readSnapshot(ctrl)
+                lastSnapshot = snapshot
+                call.resolve(snapshot.toJSObject())
+            }
         }
     }
 
@@ -102,52 +143,59 @@ class BackgroundAudioPlugin : Plugin() {
         }
         val title = call.getString("title") ?: ""
         val mimeType = call.getString("mimeType")
-        if (!isAllowedCacheAudioUri(fileUri, context.cacheDir)) {
+        val canonicalFile = resolveAllowedCacheAudioFile(fileUri, context.cacheDir)
+        if (canonicalFile == null) {
             call.reject("fileUri must point to a local cached audio file.", "INVALID_ARGUMENT")
             return
         }
 
-        withController(call) { ctrl ->
-            lastErrorMessage = null
-            val metadata = MediaMetadata.Builder()
-                .setTitle(title)
-                .build()
-            val itemBuilder = MediaItem.Builder()
-                .setMediaId(trackId)
-                .setUri(Uri.parse(fileUri))
-                .setMediaMetadata(metadata)
-            if (!mimeType.isNullOrBlank()) {
-                itemBuilder.setMimeType(mimeType)
+        scope.launch {
+            withController(call) { ctrl ->
+                lastErrorMessage = null
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(title)
+                    .build()
+                val itemBuilder = MediaItem.Builder()
+                    .setMediaId(trackId)
+                    .setUri(Uri.fromFile(canonicalFile))
+                    .setMediaMetadata(metadata)
+                if (!mimeType.isNullOrBlank()) {
+                    itemBuilder.setMimeType(mimeType)
+                }
+                ctrl.setMediaItem(itemBuilder.build())
+                ctrl.prepare()
+                ctrl.play()
+                val snapshot = readSnapshot(ctrl)
+                emitIfChanged(snapshot)
+                call.resolve(snapshot.toJSObject())
             }
-            ctrl.setMediaItem(itemBuilder.build())
-            ctrl.prepare()
-            ctrl.play()
-            val snapshot = readSnapshot(ctrl)
-            emitIfChanged(snapshot)
-            call.resolve(snapshot.toJSObject())
         }
     }
 
     @PluginMethod
     fun pause(call: PluginCall) {
-        withController(call) { ctrl ->
-            ctrl.pause()
-            val snapshot = readSnapshot(ctrl)
-            emitIfChanged(snapshot)
-            call.resolve(snapshot.toJSObject())
+        scope.launch {
+            withController(call) { ctrl ->
+                ctrl.pause()
+                val snapshot = readSnapshot(ctrl)
+                emitIfChanged(snapshot)
+                call.resolve(snapshot.toJSObject())
+            }
         }
     }
 
     @PluginMethod
     fun resume(call: PluginCall) {
-        withController(call) { ctrl ->
-            if (ctrl.playbackState == Player.STATE_ENDED) {
-                ctrl.seekTo(0L)
+        scope.launch {
+            withController(call) { ctrl ->
+                if (ctrl.playbackState == Player.STATE_ENDED) {
+                    ctrl.seekTo(0L)
+                }
+                ctrl.play()
+                val snapshot = readSnapshot(ctrl)
+                emitIfChanged(snapshot)
+                call.resolve(snapshot.toJSObject())
             }
-            ctrl.play()
-            val snapshot = readSnapshot(ctrl)
-            emitIfChanged(snapshot)
-            call.resolve(snapshot.toJSObject())
         }
     }
 
@@ -158,12 +206,14 @@ class BackgroundAudioPlugin : Plugin() {
             call.reject("positionSeconds is required.", "INVALID_ARGUMENT")
             return
         }
-        withController(call) { ctrl ->
-            val targetMs = clampSeekPositionMs(positionSeconds, ctrl.duration)
-            ctrl.seekTo(targetMs)
-            val snapshot = readSnapshot(ctrl)
-            emitIfChanged(snapshot)
-            call.resolve(snapshot.toJSObject())
+        scope.launch {
+            withController(call) { ctrl ->
+                val targetMs = clampSeekPositionMs(positionSeconds, ctrl.duration)
+                ctrl.seekTo(targetMs)
+                val snapshot = readSnapshot(ctrl)
+                emitIfChanged(snapshot)
+                call.resolve(snapshot.toJSObject())
+            }
         }
     }
 
@@ -174,71 +224,135 @@ class BackgroundAudioPlugin : Plugin() {
             call.reject("deltaSeconds is required.", "INVALID_ARGUMENT")
             return
         }
-        withController(call) { ctrl ->
-            val targetMs = computeSkippedPositionMs(ctrl.currentPosition, deltaSeconds, ctrl.duration)
-            ctrl.seekTo(targetMs)
-            val snapshot = readSnapshot(ctrl)
-            emitIfChanged(snapshot)
-            call.resolve(snapshot.toJSObject())
+        scope.launch {
+            withController(call) { ctrl ->
+                val targetMs = computeSkippedPositionMs(ctrl.currentPosition, deltaSeconds, ctrl.duration)
+                ctrl.seekTo(targetMs)
+                val snapshot = readSnapshot(ctrl)
+                emitIfChanged(snapshot)
+                call.resolve(snapshot.toJSObject())
+            }
         }
     }
 
     @PluginMethod
     fun stop(call: PluginCall) {
-        val existing = controller
-        if (existing == null && controllerFuture == null) {
-            lastErrorMessage = null
-            emitIfChanged(BackgroundAudioSnapshot.IDLE)
-            call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
-            return
-        }
-        withController(call) { ctrl ->
-            lastErrorMessage = null
-            updateProgressTicker(false)
-            ctrl.stop()
-            ctrl.clearMediaItems()
-            emitIfChanged(BackgroundAudioSnapshot.IDLE)
-            call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
+        scope.launch {
+            when (connection) {
+                ControllerConnection.Destroyed -> {
+                    call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
+                }
+                ControllerConnection.Disconnected -> {
+                    lastErrorMessage = null
+                    emitIfChanged(BackgroundAudioSnapshot.IDLE)
+                    call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
+                }
+                is ControllerConnection.Connecting, is ControllerConnection.Connected -> {
+                    withController(call) { ctrl ->
+                        lastErrorMessage = null
+                        updateProgressTicker(false)
+                        ctrl.stop()
+                        ctrl.clearMediaItems()
+                        emitIfChanged(BackgroundAudioSnapshot.IDLE)
+                        call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
+                    }
+                }
+            }
         }
     }
 
     private fun withController(call: PluginCall, action: (MediaController) -> Unit) {
-        val existing = controller
-        if (existing != null) {
-            scope.launch { action(existing) }
-            return
-        }
-        val future = controllerFuture ?: run {
-            val token = SessionToken(
-                context,
-                ComponentName(context, BackgroundAudioService::class.java),
-            )
-            MediaController.Builder(context, token).buildAsync().also {
-                controllerFuture = it
+        when (val current = connection) {
+            ControllerConnection.Destroyed -> {
+                call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
+            }
+            is ControllerConnection.Connected -> {
+                if (current.controller.isConnected) {
+                    action(current.controller)
+                } else {
+                    connection = ControllerConnection.Disconnected
+                    detachController(current.controller)
+                    connectAndRun(call, action)
+                }
+            }
+            is ControllerConnection.Connecting -> {
+                current.waiters.add(wrapWaiter(call, action))
+            }
+            ControllerConnection.Disconnected -> {
+                connectAndRun(call, action)
             }
         }
+    }
+
+    private fun connectAndRun(call: PluginCall, action: (MediaController) -> Unit) {
+        val token = SessionToken(
+            context,
+            ComponentName(context, BackgroundAudioService::class.java),
+        )
+        val future = MediaController.Builder(context, token)
+            .setListener(controllerListener)
+            .buildAsync()
+        val connecting = ControllerConnection.Connecting(
+            future = future,
+            waiters = mutableListOf(wrapWaiter(call, action)),
+        )
+        connection = connecting
+
         future.addListener(
             {
+                if (connection !== connecting) {
+                    MediaController.releaseFuture(future)
+                    return@addListener
+                }
+                val waiters = connecting.waiters.toList()
+                connecting.waiters.clear()
                 try {
                     val resolved = future.get()
-                    if (controller !== resolved) {
-                        controller?.removeListener(playerListener)
-                        controller = resolved
-                        resolved.addListener(playerListener)
-                        updateProgressTicker(resolved.isPlaying)
+                    if (connection !== connecting) {
+                        resolved.release()
+                        return@addListener
                     }
-                    action(resolved)
+                    connection = ControllerConnection.Connected(resolved)
+                    resolved.addListener(playerListener)
+                    updateProgressTicker(resolved.isPlaying)
+                    waiters.forEach { it(Result.success(resolved)) }
                 } catch (error: Exception) {
-                    controllerFuture = null
-                    call.reject(
-                        error.localizedMessage ?: "Failed to connect to background audio service.",
-                        "AUDIO_SERVICE_UNAVAILABLE",
-                        error,
-                    )
+                    if (connection === connecting) {
+                        connection = ControllerConnection.Disconnected
+                    }
+                    waiters.forEach { it(Result.failure(error)) }
                 }
             },
             ContextCompat.getMainExecutor(context),
         )
+    }
+
+    private fun wrapWaiter(
+        call: PluginCall,
+        action: (MediaController) -> Unit,
+    ): (Result<MediaController>) -> Unit = { result ->
+        result.fold(
+            onSuccess = { ctrl ->
+                if (connection is ControllerConnection.Destroyed) {
+                    call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
+                } else {
+                    action(ctrl)
+                }
+            },
+            onFailure = { error ->
+                call.reject(
+                    error.localizedMessage ?: "Failed to connect to background audio service.",
+                    "AUDIO_SERVICE_UNAVAILABLE",
+                    error as? Exception,
+                )
+            },
+        )
+    }
+
+    private fun detachController(ctrl: MediaController) {
+        updateProgressTicker(false)
+        ctrl.removeListener(playerListener)
+        ctrl.release()
     }
 
     private fun readSnapshot(ctrl: MediaController): BackgroundAudioSnapshot {
@@ -250,7 +364,6 @@ class BackgroundAudioPlugin : Plugin() {
             title = title,
             playbackState = ctrl.playbackState,
             isPlaying = ctrl.isPlaying,
-            playWhenReady = ctrl.playWhenReady,
             positionMs = ctrl.currentPosition,
             durationMs = ctrl.duration,
             errorMessage = lastErrorMessage,
@@ -258,8 +371,11 @@ class BackgroundAudioPlugin : Plugin() {
     }
 
     private fun syncAndNotify() {
-        val ctrl = controller ?: return
-        emitIfChanged(readSnapshot(ctrl))
+        val active = connection as? ControllerConnection.Connected ?: return
+        if (!active.controller.isConnected) {
+            return
+        }
+        emitIfChanged(readSnapshot(active.controller))
     }
 
     private fun emitIfChanged(next: BackgroundAudioSnapshot) {

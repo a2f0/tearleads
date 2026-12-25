@@ -158,6 +158,17 @@ describe("MediaPreview", () => {
     expect(screen.getByText("1:05 / 2:00")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Play Voice memo" }));
     expect(calls.resume).toHaveBeenCalledTimes(1);
+
+    // After playback ends, tapping Play calls resume() to replay without re-decrypting.
+    setSnapshot({
+      durationSeconds: 120,
+      status: "ended",
+      title: "Voice memo",
+      trackId: "blob-audio-1",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Play Voice memo" }));
+    expect(calls.resume).toHaveBeenCalledTimes(2);
+    expect(calls.loadAndPlay).toHaveBeenCalledTimes(1);
   });
 
   test("surfaces loading and playback error states clearly", () => {

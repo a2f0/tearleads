@@ -102,15 +102,19 @@ public func clampAudioPosition(_ seconds: Double, durationSeconds: Double?) -> D
 }
 
 /// Validates that a staged audio file URL resolves strictly inside the app's
-/// Caches directory so the plugin never opens arbitrary paths or remote URLs.
-public func isAllowedBackgroundAudioCacheURL(_ fileURL: URL, cachesDirectory: URL) -> Bool {
+/// Caches directory and returns its canonical URL, or `nil` when rejected.
+public func resolveAllowedBackgroundAudioCacheURL(_ fileURL: URL, cachesDirectory: URL) -> URL? {
     guard fileURL.isFileURL else {
-        return false
+        return nil
     }
     let resolvedCache = cachesDirectory.standardizedFileURL.resolvingSymlinksInPath().path
-    let resolvedFile = fileURL.standardizedFileURL.resolvingSymlinksInPath().path
+    let resolvedURL = fileURL.standardizedFileURL.resolvingSymlinksInPath()
+    let resolvedFile = resolvedURL.path
     let prefix = resolvedCache.hasSuffix("/") ? resolvedCache : resolvedCache + "/"
-    return resolvedFile.hasPrefix(prefix) && resolvedFile.count > prefix.count
+    guard resolvedFile.hasPrefix(prefix), resolvedFile.count > prefix.count else {
+        return nil
+    }
+    return resolvedURL
 }
 
 /// Pure transition function for the native iOS background audio state machine.
@@ -354,6 +358,9 @@ public func transitionBackgroundAudio(
         )
 
     case .stopRequested:
+        guard state.phase != .idle else {
+            return BackgroundAudioTransition(state: .idle, actions: [])
+        }
         return BackgroundAudioTransition(
             state: .idle,
             actions: [.playerStop, .clearNowPlaying, .deactivateAudioSession]

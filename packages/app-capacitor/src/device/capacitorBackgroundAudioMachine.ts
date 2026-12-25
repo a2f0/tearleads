@@ -32,11 +32,13 @@ export type CapacitorBackgroundAudioEvent =
   | {
       readonly cachePath: string;
       readonly requestId: number;
-      readonly type: "cache-staged";
+      readonly snapshot: BackgroundAudioSnapshot;
+      readonly type: "handoff-succeeded";
     }
   | {
       readonly message: string;
       readonly requestId: number;
+      readonly stagedPath: string | null;
       readonly title: string;
       readonly trackId: string;
       readonly type: "load-failed";
@@ -52,6 +54,42 @@ export type CapacitorBackgroundAudioEvent =
 export interface CapacitorBackgroundAudioTransition {
   readonly pathsToDelete: ReadonlyArray<string>;
   readonly state: CapacitorBackgroundAudioState;
+}
+
+const MIME_AUDIO_EXTENSIONS: Readonly<Record<string, string>> = {
+  "audio/aac": ".aac",
+  "audio/aiff": ".aiff",
+  "audio/flac": ".flac",
+  "audio/m4a": ".m4a",
+  "audio/mp3": ".mp3",
+  "audio/mp4": ".m4a",
+  "audio/mpeg": ".mp3",
+  "audio/ogg": ".ogg",
+  "audio/opus": ".opus",
+  "audio/wav": ".wav",
+  "audio/webm": ".webm",
+  "audio/x-aiff": ".aiff",
+  "audio/x-flac": ".flac",
+  "audio/x-m4a": ".m4a",
+  "audio/x-wav": ".wav",
+};
+
+/**
+ * Ensures staged audio cache filenames carry a format extension when the
+ * source filename (such as an unnamed blob ID) omits one, so iOS AVPlayer and
+ * Android Media3 recognize the container format reliably.
+ */
+export function resolveStagedAudioFileName(
+  fileName: string,
+  mimeType: string | null | undefined,
+): string {
+  const trimmed = fileName.trim() || "audio";
+  if (/\.[A-Za-z0-9]{2,5}$/u.test(trimmed)) {
+    return trimmed;
+  }
+  const baseMime = mimeType?.split(";")[0]?.trim().toLowerCase() ?? "";
+  const extension = MIME_AUDIO_EXTENSIONS[baseMime];
+  return extension ? `${trimmed}${extension}` : trimmed;
 }
 
 function finiteNonNegative(value: unknown): number | null {
@@ -120,12 +158,43 @@ function activeCachePaths(state: CapacitorBackgroundAudioState): string[] {
   return state.activeCachePath ? [state.activeCachePath] : [];
 }
 
-function handleCacheStaged(
+function uniquePaths(paths: ReadonlyArray<string | null>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const path of paths) {
+    if (path && !seen.has(path)) {
+      seen.add(path);
+      result.push(path);
+    }
+  }
+  return result;
+}
+
+function handleHandoffSucceeded(
   state: CapacitorBackgroundAudioState,
-  event: Extract<CapacitorBackgroundAudioEvent, { type: "cache-staged" }>,
+  event: Extract<CapacitorBackgroundAudioEvent, { type: "handoff-succeeded" }>,
 ): CapacitorBackgroundAudioTransition {
   if (event.requestId !== state.requestId) {
     return { pathsToDelete: [event.cachePath], state };
+  }
+  const effectiveSnapshot =
+    event.snapshot.status === "loading" &&
+    state.snapshot.status !== "idle" &&
+    state.snapshot.status !== "loading" &&
+    state.snapshot.trackId === event.snapshot.trackId
+      ? state.snapshot
+      : event.snapshot;
+  const terminal =
+    effectiveSnapshot.status === "idle" || effectiveSnapshot.status === "error";
+  if (terminal) {
+    return {
+      pathsToDelete: uniquePaths([state.activeCachePath, event.cachePath]),
+      state: {
+        activeCachePath: null,
+        requestId: state.requestId,
+        snapshot: effectiveSnapshot,
+      },
+    };
   }
   const previous =
     state.activeCachePath && state.activeCachePath !== event.cachePath
@@ -133,7 +202,11 @@ function handleCacheStaged(
       : [];
   return {
     pathsToDelete: previous,
-    state: { ...state, activeCachePath: event.cachePath },
+    state: {
+      activeCachePath: event.cachePath,
+      requestId: state.requestId,
+      snapshot: effectiveSnapshot,
+    },
   };
 }
 
@@ -142,10 +215,10 @@ function handleLoadFailed(
   event: Extract<CapacitorBackgroundAudioEvent, { type: "load-failed" }>,
 ): CapacitorBackgroundAudioTransition {
   if (event.requestId !== state.requestId) {
-    return { pathsToDelete: [], state };
+    return { pathsToDelete: uniquePaths([event.stagedPath]), state };
   }
   return {
-    pathsToDelete: activeCachePaths(state),
+    pathsToDelete: uniquePaths([state.activeCachePath, event.stagedPath]),
     state: {
       activeCachePath: null,
       requestId: state.requestId,
@@ -169,7 +242,7 @@ function handleNativeState(
   if (isStaleWhileLoading) {
     return { pathsToDelete: [], state };
   }
-  if (snapshot.status === "idle") {
+  if (snapshot.status === "idle" || snapshot.status === "error") {
     return {
       pathsToDelete: activeCachePaths(state),
       state: { activeCachePath: null, requestId: state.requestId, snapshot },
@@ -205,8 +278,8 @@ export function transitionCapacitorBackgroundAudio(
           },
         },
       };
-    case "cache-staged":
-      return handleCacheStaged(state, event);
+    case "handoff-succeeded":
+      return handleHandoffSucceeded(state, event);
     case "load-failed":
       return handleLoadFailed(state, event);
     case "native-state":

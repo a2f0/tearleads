@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { cleanup, render } from "@testing-library/react";
+import { createStubBackgroundAudioPlayer } from "../../../test/helpers/backgroundAudioPlayerStub";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
-import type { BackgroundAudioPlayer } from "../../host/BackgroundAudioPlayer";
 import * as IdentityProviderModule from "../identity/IdentityProvider";
 import { AppHostConfigProvider } from "./AppHostConfigProvider";
 import { BackgroundAudioSessionReset } from "./BackgroundAudioSessionReset";
@@ -13,16 +13,7 @@ afterEach(() => {
 
 test("stops background audio when switching identities or signing out, not on initial sign-in", () => {
   const stop = mock(async () => undefined);
-  const player: BackgroundAudioPlayer = {
-    getSnapshot: () => ({ status: "idle" }),
-    loadAndPlay: async () => undefined,
-    pause: async () => undefined,
-    resume: async () => undefined,
-    seek: async () => undefined,
-    skipBy: async () => undefined,
-    stop,
-    subscribe: () => () => undefined,
-  };
+  const player = createStubBackgroundAudioPlayer({ stop });
   const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     backgroundAudioPlayer: player,

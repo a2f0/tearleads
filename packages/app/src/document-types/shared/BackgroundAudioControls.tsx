@@ -206,7 +206,10 @@ export function BackgroundAudioControls(params: {
       void player.pause().catch(() => undefined);
       return;
     }
-    if (metrics.isActive && snapshot.status === "paused") {
+    if (
+      metrics.isActive &&
+      (snapshot.status === "paused" || snapshot.status === "ended")
+    ) {
       void player.resume().catch(() => undefined);
       return;
     }
