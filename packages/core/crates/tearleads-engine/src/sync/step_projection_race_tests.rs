@@ -5,6 +5,7 @@
 
 use serde_json::json;
 use tearleads_client::ports::{HttpRequest, SqlQuery, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
@@ -358,7 +359,10 @@ fn an_older_history_has_an_excuse_while_another_operation_reads_on() {
             assert!(is_asked_again, "{attempt}");
         } else {
             let refused = answered.unwrap_err();
-            assert!(!is_rollback_refusal(&refused), "{refused}");
+            // Not the server's fault for certain, so it stays an error of the storage.
+            let is_storage_error =
+                matches!(refused, SyncError::Repo(RepoError::RollbackDetected { .. }));
+            assert!(is_storage_error, "{refused}");
         }
     }
     assert_eq!(fetch.incidents(), 0);
