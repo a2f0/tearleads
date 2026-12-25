@@ -329,18 +329,18 @@ export function useDocumentSearchQuery(
     params.createInitialState,
     (create) => create?.() ?? INITIAL_SEARCH_QUERY_STATE,
   );
-  // Defer background index and progress refreshes while a search is already in
-  // flight or errored so slow queries publish before running one trailing
-  // refresh and failing queries do not repeatedly log on every sync tick.
-  const deferBackgroundRefresh =
-    queryState.status === "searching" || queryState.status === "error";
+  // Defer intermediate backfill progress refreshes while searching or errored
+  // so failing queries do not repeatedly log on every indexing tick, and defer
+  // background index refreshes while searching so slow queries publish before
+  // running one trailing refresh (while still allowing failed searches to
+  // recover when the index revision advances).
   const settledProgressRefreshRevision = useSettledRevision(
     params.progressRefreshRevision,
-    deferBackgroundRefresh,
+    queryState.status === "searching" || queryState.status === "error",
   );
   const settledRefreshRevision = useSettledRevision(
     params.refreshRevision,
-    deferBackgroundRefresh,
+    queryState.status === "searching",
   );
   const currentInputs = useSearchQueryInputs(
     params,

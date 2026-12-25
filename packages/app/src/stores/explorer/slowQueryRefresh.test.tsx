@@ -21,6 +21,64 @@ afterEach(() => {
   }
 });
 
+const SAMPLE_SEARCH_ROW = {
+  containerId: "ctr-1",
+  documentKind: "contact",
+  itemKind: "document",
+  localId: "loc-1",
+  snippetSegments: [],
+  title: "Ada",
+  updatedAt: "2026-12-25T00:00:00.000Z",
+} as unknown as DocumentSearchResult["rows"][number];
+
+function renderSearchQueryHarness(
+  searchDocuments: () => Promise<DocumentSearchResult>,
+) {
+  const clientSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(null);
+  const tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
+    {
+      containerContents: { searchDocuments },
+    } as unknown as Tearleads,
+  );
+  const runtimeSpy = spyOn(
+    TearleadsProvider,
+    "useTearleadsRuntime",
+  ).mockReturnValue({
+    infra: { dbStatus: "ready" },
+    util: { logError: () => undefined },
+  } as unknown as TearleadsProvider.RuntimeSnapshot);
+  restorers.push(
+    () => clientSpy.mockRestore(),
+    () => tearleadsSpy.mockRestore(),
+    () => runtimeSpy.mockRestore(),
+  );
+
+  const searchScope = { kind: "global" as const };
+  const sort = { direction: "desc" as const, key: "relevance" as const };
+  const emptyStrings: ReadonlyArray<string> = [];
+  return renderHook(
+    ({ refreshRevision }: { refreshRevision: number }) =>
+      useDocumentSearchQuery({
+        containersReady: true,
+        currentOrganizationId: "org-1",
+        documentKindsFilterList: undefined,
+        effectiveQuery: "ada",
+        limit: 50,
+        offset: 0,
+        progressRefreshRevision: 0,
+        refreshRevision,
+        searchScope,
+        sort,
+        visibleForeignSystemContainerNames: emptyStrings,
+        visibleSystemSlots: emptyStrings,
+      }),
+    { initialProps: { refreshRevision: 1 } },
+  );
+}
+
 test("useExplorerContainerItemWindow publishes a slow listing across revision bumps then runs one trailing reload", async () => {
   const resolvers: Array<
     (window: {
@@ -108,54 +166,12 @@ test("useExplorerContainerItemWindow publishes a slow listing across revision bu
 });
 
 test("useDocumentSearchQuery publishes a slow search across refreshRevision bumps then runs one trailing search", async () => {
-  const clientSpy = spyOn(
-    UseIdentityEngineClient,
-    "useIdentityEngineClient",
-  ).mockReturnValue(null);
   const resolvers: Array<(result: DocumentSearchResult) => void> = [];
-  const tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
-    {
-      containerContents: {
-        searchDocuments: () =>
-          new Promise<DocumentSearchResult>((resolve) => {
-            resolvers.push(resolve);
-          }),
-      },
-    } as unknown as Tearleads,
-  );
-  const runtimeSpy = spyOn(
-    TearleadsProvider,
-    "useTearleadsRuntime",
-  ).mockReturnValue({
-    infra: { dbStatus: "ready" },
-    util: { logError: () => undefined },
-  } as unknown as TearleadsProvider.RuntimeSnapshot);
-  restorers.push(
-    () => clientSpy.mockRestore(),
-    () => tearleadsSpy.mockRestore(),
-    () => runtimeSpy.mockRestore(),
-  );
-
-  const searchScope = { kind: "global" as const };
-  const sort = { direction: "desc" as const, key: "relevance" as const };
-  const emptyStrings: ReadonlyArray<string> = [];
-  const view = renderHook(
-    ({ refreshRevision }: { refreshRevision: number }) =>
-      useDocumentSearchQuery({
-        containersReady: true,
-        currentOrganizationId: "org-1",
-        documentKindsFilterList: undefined,
-        effectiveQuery: "ada",
-        limit: 50,
-        offset: 0,
-        progressRefreshRevision: 0,
-        refreshRevision,
-        searchScope,
-        sort,
-        visibleForeignSystemContainerNames: emptyStrings,
-        visibleSystemSlots: emptyStrings,
+  const view = renderSearchQueryHarness(
+    () =>
+      new Promise<DocumentSearchResult>((resolve) => {
+        resolvers.push(resolve);
       }),
-    { initialProps: { refreshRevision: 1 } },
   );
   await waitFor(() => expect(resolvers).toHaveLength(1));
 
@@ -164,18 +180,9 @@ test("useDocumentSearchQuery publishes a slow search across refreshRevision bump
   view.rerender({ refreshRevision: 3 });
   expect(resolvers).toHaveLength(1);
 
-  const initialMatch = {
-    containerId: "ctr-1",
-    documentKind: "contact",
-    itemKind: "document",
-    localId: "loc-1",
-    snippetSegments: [],
-    title: "Ada",
-    updatedAt: "2026-12-25T00:00:00.000Z",
-  } as unknown as DocumentSearchResult["rows"][number];
   await act(async () => {
     resolvers[0]?.({
-      rows: [initialMatch],
+      rows: [SAMPLE_SEARCH_ROW],
       totalCount: 1,
       unhydratedDocumentCount: 0,
     });
@@ -184,12 +191,12 @@ test("useDocumentSearchQuery publishes a slow search across refreshRevision bump
 
   // Search #1 published its rows and triggered one single trailing search.
   expect(readDisplayedSearchResults(view.result.current).rows).toEqual([
-    initialMatch,
+    SAMPLE_SEARCH_ROW,
   ]);
   await waitFor(() => expect(resolvers).toHaveLength(2));
 
   const hydratedMatch = {
-    ...initialMatch,
+    ...SAMPLE_SEARCH_ROW,
     avatar: {
       byteLength: 4096,
       mimeType: "image/webp",
@@ -208,4 +215,34 @@ test("useDocumentSearchQuery publishes a slow search across refreshRevision bump
     hydratedMatch,
   ]);
   expect(resolvers).toHaveLength(2);
+});
+
+test("useDocumentSearchQuery recovers from a failed search when refreshRevision advances", async () => {
+  let searchCalls = 0;
+  let shouldFail = true;
+  const view = renderSearchQueryHarness(async () => {
+    searchCalls += 1;
+    if (shouldFail) {
+      throw new Error("database busy");
+    }
+    return {
+      rows: [SAMPLE_SEARCH_ROW],
+      totalCount: 1,
+      unhydratedDocumentCount: 0,
+    };
+  });
+  await waitFor(() => {
+    expect(view.result.current.status).toBe("error");
+  });
+  expect(searchCalls).toBe(1);
+
+  shouldFail = false;
+  view.rerender({ refreshRevision: 2 });
+  await waitFor(() => {
+    expect(view.result.current.status).toBe("ready");
+  });
+  expect(readDisplayedSearchResults(view.result.current).rows).toEqual([
+    SAMPLE_SEARCH_ROW,
+  ]);
+  expect(searchCalls).toBe(2);
 });
