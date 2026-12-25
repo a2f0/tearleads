@@ -1,5 +1,4 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import {
   Menu,
   MenuItem,
@@ -8,6 +7,14 @@ import {
 } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
+import {
+  createBlobRows,
+  EMPTY_BLOB_STORE,
+} from "../../../../../test/helpers/explorer/blobBrowserFixtures";
+import {
+  focusInNewElement,
+  mockTouchFirstDevice,
+} from "../../../../../test/helpers/explorer/openFocusFixtures";
 import {
   MiniAppTabList,
   MiniAppTabPanel,
@@ -19,28 +26,7 @@ import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 
 afterEach(cleanup);
 
-const BLOB_STORE: BlobStore = {
-  deleteBytes: async () => undefined,
-  openByteSource: async () => null,
-  readBytes: async () => null,
-  writeByteSource: async () => undefined,
-  writeBytes: async () => undefined,
-};
-
-const ROWS: BlobInfo[] = ["1", "2"].map((id) => ({
-  blobId: `blob-${id}`,
-  byteLength: 1,
-  createdAt: null,
-  documentCount: 1,
-  key: `blob:blob-${id}`,
-  mimeType: "text/plain",
-  name: `file-${id}`,
-  organizationId: null,
-  referenceCount: 0,
-  references: [],
-  storageKey: `storage-${id}`,
-  updatedAt: "2026-05-17T00:00:00.000Z",
-}));
+const ROWS = createBlobRows(2);
 
 const LIST_ROUTE: BlobBrowserRoute = { blobId: null, storageKey: null };
 
@@ -49,7 +35,7 @@ const loadBlobInfo = async () => ({ rows: ROWS, totalCount: ROWS.length });
 function BlobBrowser(props: { route?: BlobBrowserRoute | undefined }) {
   return (
     <ExplorerBlobBrowserPanel
-      blobStore={BLOB_STORE}
+      blobStore={EMPTY_BLOB_STORE}
       loadBlobInfo={loadBlobInfo}
       nodes={[]}
       online
@@ -131,18 +117,6 @@ function ExplorerWindow(props: { hidden: boolean }) {
       </section>
     </WindowMenuProvider>
   );
-}
-
-function focusOpener(attributes: Record<string, string> = {}) {
-  const container = document.createElement("div");
-  for (const [name, value] of Object.entries(attributes)) {
-    container.setAttribute(name, value);
-  }
-  const opener = document.createElement("button");
-  container.append(opener);
-  document.body.append(container);
-  opener.focus();
-  return { opener, remove: () => container.remove() };
 }
 
 async function renderSettled(element: React.ReactElement) {
@@ -230,7 +204,7 @@ test("opening from a menu leaves focus in the box, not back on the menu's trigge
 });
 
 test("a deep link to one blob leaves focus alone while its list loads", async () => {
-  const { opener, remove } = focusOpener();
+  const { button: opener, remove } = focusInNewElement();
   try {
     await renderSettled(
       <BlobBrowser route={{ blobId: null, storageKey: "storage-1" }} />,
@@ -242,7 +216,9 @@ test("a deep link to one blob leaves focus alone while its list loads", async ()
 });
 
 test("a window that opens on the blob browser focuses the box once the window shows", async () => {
-  const { opener, remove } = focusOpener({ "data-keyboard-pane-host": "true" });
+  const { button: opener, remove } = focusInNewElement({
+    "data-keyboard-pane-host": "true",
+  });
   // Even a tab of that other window: only the box's own strip keeps focus.
   opener.setAttribute("role", "tab");
   try {
@@ -263,7 +239,7 @@ test("focus in another window or a dialog stays there", async () => {
     { "data-keyboard-pane-host": "true" },
     { role: "dialog" },
   ]) {
-    const { opener, remove } = focusOpener(attributes);
+    const { button: opener, remove } = focusInNewElement(attributes);
     try {
       const view = render(<ExplorerWindow hidden={false} />);
       await act(async () => undefined);
@@ -282,7 +258,7 @@ test("focus in another window or a dialog stays there", async () => {
 test("choosing a blob for a document starts in the search box", async () => {
   const view = await renderSettled(
     <BlobPickSurface
-      blobStore={BLOB_STORE}
+      blobStore={EMPTY_BLOB_STORE}
       loadBlobInfo={loadBlobInfo}
       onCancel={() => undefined}
       online
@@ -295,15 +271,7 @@ test("choosing a blob for a document starts in the search box", async () => {
 });
 
 test("a touch-first device opens the blob browser without raising the keyboard", async () => {
-  const matchMedia = spyOn(window, "matchMedia").mockImplementation(
-    (query: string) =>
-      ({
-        addEventListener: () => undefined,
-        matches: query === "(pointer: coarse)",
-        media: query,
-        removeEventListener: () => undefined,
-      }) as unknown as MediaQueryList,
-  );
+  const matchMedia = mockTouchFirstDevice();
   try {
     const view = await renderSettled(<BlobBrowser />);
     expect(document.activeElement).not.toBe(searchBox(view));
