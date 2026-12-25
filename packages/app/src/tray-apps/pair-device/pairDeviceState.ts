@@ -23,7 +23,7 @@ export type PairDeviceState =
     };
 
 export interface PairDeviceAvailability {
-  /** True when the tray app must hide/close (locked, screensaver, backup pending, restore unsettled). */
+  /** True when the tray app must hide/close (locked, screensaver, identity creation/restoration or backup pending, restore unsettled). */
   readonly blocked: boolean;
   readonly identityTransitionInFlight: boolean;
   readonly isAuthenticated: boolean;
