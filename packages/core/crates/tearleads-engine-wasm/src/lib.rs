@@ -34,6 +34,7 @@ mod commands_document_summaries;
 mod commands_documents;
 mod commands_enrolled_signer;
 mod commands_held_places;
+mod commands_item_window;
 mod commands_leave_request_check;
 mod commands_org;
 mod commands_org_read_model;

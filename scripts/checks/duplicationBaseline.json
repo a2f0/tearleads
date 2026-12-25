@@ -143,7 +143,7 @@
     "packages/client-sdk/src/engine": 160,
     "packages/client-sdk/src/engine-workflows/auth": 119,
     "packages/client-sdk/src/engine-workflows/org": 312,
-    "packages/client-sdk/src/sqlite/engine-worker": 1233,
+    "packages/client-sdk/src/sqlite/engine-worker": 1244,
     "packages/core/crates/tearleads-bench/src": 115,
     "packages/core/crates/tearleads-cli/src": 1881,
     "packages/core/crates/tearleads-cli/src/keepass": 158,

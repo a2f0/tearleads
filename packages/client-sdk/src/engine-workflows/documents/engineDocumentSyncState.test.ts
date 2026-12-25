@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { EnginePendingWritesResult } from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
-import { listEngineContainerItemWindow } from "./engineContainerItemWindow";
 import { loadEngineDocumentSyncState } from "./engineDocumentSyncState";
 
 type QueuedUpdate = EnginePendingWritesResult["queuedUpdates"][number];
@@ -66,20 +65,6 @@ const REFUSED_NOTE_MOVE: LocalIntent = {
   targetContainerId: "folder",
   updatedAt: AT,
 };
-const FOLDER_NAME: QueuedUpdate = {
-  ...NOTE_EDIT,
-  appKind: "container-metadata",
-  documentId: "server-name",
-  localId: "subfolder",
-};
-const REFUSED_FOLDER_MOVE: LocalIntent = {
-  ...REFUSED_NOTE_MOVE,
-  id: "folder-move",
-  intentType: "container.move",
-  lane: "container.move",
-  localId: null,
-  subjectId: "subfolder",
-};
 const HELD_NOTE = {
   appKind: "documents",
   containerIds: ["folder"],
@@ -90,29 +75,6 @@ const HELD_NOTE = {
 
 function engineWith(waiting: Partial<EnginePendingWritesResult>): EngineClient {
   const answers: Record<string, unknown> = {
-    listAllDocuments: {
-      kind: "allDocuments",
-      result: {
-        documents: [
-          { documentId: "server-note", localId: "note", title: "Note" },
-        ],
-      },
-    },
-    listContainers: {
-      containers: [
-        {
-          displayName: "Subfolder",
-          id: "subfolder",
-          metadataDocumentId: "server-name",
-          organizationId: "org",
-          parentId: "folder",
-          serverCreatedAt: AT,
-          syncState: "pending",
-          systemSlot: null,
-        },
-      ],
-      kind: "containers",
-    },
     listPendingWrites: {
       kind: "pendingWrites",
       result: {
@@ -141,23 +103,6 @@ async function onPage(waiting: Partial<EnginePendingWritesResult>) {
     async () => ({ containerId: "folder", documentId: "server-note" }),
   );
   return [state.refusalCode, state.lastError];
-}
-
-async function inFolder(waiting: Partial<EnginePendingWritesResult>) {
-  const { rows } = await listEngineContainerItemWindow(engineWith(waiting), {
-    containerId: "folder",
-    limit: 10,
-    offset: 0,
-    sort: { direction: "asc", key: "name" },
-  });
-  const shown = ({ syncState }: (typeof rows)[number]) => [
-    syncState.refusalCode,
-    syncState.lastError,
-  ];
-  return {
-    note: rows.filter((row) => row.itemKind === "document").map(shown)[0],
-    subfolder: rows.filter((row) => row.itemKind === "container").map(shown)[0],
-  };
 }
 
 const noteCases: ReadonlyArray<
@@ -246,7 +191,6 @@ const noteCases: ReadonlyArray<
 for (const [situation, waiting, refusalCode, lastError] of noteCases) {
   test(`a note shows the error of the reason that it names: ${situation}`, async () => {
     expect(await onPage(waiting)).toEqual([refusalCode, lastError]);
-    expect((await inFolder(waiting)).note).toEqual([refusalCode, lastError]);
   });
 }
 
@@ -263,24 +207,4 @@ test("an error without a reason is still shown", async () => {
     queuedUpdates: [{ ...NOTE_EDIT, syncFailureMessage: EDIT_ERROR }],
   };
   expect(await onPage(waiting)).toEqual([null, EDIT_ERROR]);
-  expect((await inFolder(waiting)).note).toEqual([
-    "server_rejected",
-    EDIT_ERROR,
-  ]);
-});
-
-test("a folder shows the error of the reason that it names", async () => {
-  const shown = async (name: Partial<QueuedUpdate>) =>
-    (
-      await inFolder({
-        localIntents: [REFUSED_FOLDER_MOVE],
-        queuedUpdates: [{ ...FOLDER_NAME, ...name }],
-      })
-    ).subfolder;
-  expect(await shown({})).toEqual(["move_access_denied", MOVE_ERROR]);
-  expect(await shown(TOO_LARGE)).toEqual(["request_too_large", EDIT_ERROR]);
-  expect(await shown({ syncFailureCode: "folder_place_changed" })).toEqual([
-    "folder_place_changed",
-    null,
-  ]);
 });

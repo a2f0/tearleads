@@ -45,7 +45,7 @@ export function storedRefusal(
  * The refusal that is shown, with the error of that same reason. An error that
  * belongs to another reason is left out.
  */
-export function leadingRefusal(
+function leadingRefusal(
   ...refusals: ReadonlyArray<StoredRefusal>
 ): StoredRefusal {
   const refusalCode = leadingRefusalCode(

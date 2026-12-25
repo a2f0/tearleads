@@ -32,6 +32,12 @@ export type {
   EngineRecordSecurityIncidentInput,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
+export type {
+  EngineItemSyncState,
+  EngineListItemWindowInput,
+  EngineListItemWindowResult,
+  EngineWindowItem,
+} from "./engineItemWindow";
 export {
   isEngineLocalIntentLane,
   isEngineLocalIntentStatus,

@@ -8,6 +8,7 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "getDatabaseCharacteristics",
   "listLocalOrganizations",
   "listAllDocuments",
+  "listItemWindow",
   "digestDocuments",
   "digestDocumentFolders",
   "loadDocumentSummary",
@@ -64,11 +65,16 @@ function isOptPosInt(value: unknown): boolean {
   );
 }
 
+function isNonNegInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isUint32(value: unknown): boolean {
+  return isNonNegInt(value) && value <= 0xffff_ffff;
+}
+
 function isOptNonNegInt(value: unknown): boolean {
-  return (
-    value === undefined ||
-    (typeof value === "number" && Number.isInteger(value) && value >= 0)
-  );
+  return value === undefined || isNonNegInt(value);
 }
 
 function isOptStringList(
@@ -97,6 +103,32 @@ function isValidIdentityBindingInput(value: unknown): boolean {
     (prov === undefined ||
       (typeof prov === "string" && VALID_PROVENANCE.has(prov))) &&
     isOptStr(prop(value, "firstSeenAt"))
+  );
+}
+
+const VALID_ITEM_SORT = new Set<unknown>([
+  "created",
+  "modified",
+  "name",
+  "type",
+]);
+
+function isValidItemWindowInput(input: unknown): boolean {
+  if (!isPlainRecord(input)) return false;
+  const sort = prop(input, "sort");
+  return (
+    isPlainRecord(sort) &&
+    VALID_ITEM_SORT.has(prop(sort, "key")) &&
+    (prop(sort, "direction") === "asc" || prop(sort, "direction") === "desc") &&
+    isNullableStr(prop(input, "containerId")) &&
+    isUint32(prop(input, "limit")) &&
+    isNonNegInt(prop(input, "offset")) &&
+    isOptStringList(prop(input, "accessibleOrganizationIds")) &&
+    isOptNullableStr(prop(input, "currentOrganizationId")) &&
+    isOptStr(prop(input, "documentKind")) &&
+    isOptBool(prop(input, "documentsOnly")) &&
+    isOptStringList(prop(input, "visibleForeignNames")) &&
+    isOptStringList(prop(input, "visibleSystemSlots"))
   );
 }
 
@@ -194,6 +226,7 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
       );
     },
   ],
+  ["listItemWindow", (obj) => isValidItemWindowInput(prop(obj, "input"))],
   [
     "digestDocuments",
     (obj) => {

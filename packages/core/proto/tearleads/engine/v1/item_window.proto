@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package tearleads.engine.v1;
+
+import "tearleads/core/v1/rpc.proto";
+import "tearleads/engine/v1/containers.proto";
+import "tearleads/engine/v1/documents.proto";
+
+// A page of what a folder shows, as `EngineQueryService.ListItemWindow` lists it.
+
+enum ItemWindowSort {
+  ITEM_WINDOW_SORT_UNSPECIFIED = 0;
+  // Folders come first.
+  ITEM_WINDOW_SORT_NAME = 1;
+  ITEM_WINDOW_SORT_TYPE = 2;
+  ITEM_WINDOW_SORT_CREATED = 3;
+  ITEM_WINDOW_SORT_MODIFIED = 4;
+}
+
+message ListItemWindowRequest {
+  // Without it, the documents that no folder shows are listed.
+  optional string container_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  // Leaves out the folders in it.
+  bool documents_only = 2;
+  optional string document_kind = 3 [(tearleads.core.v1.require_well_formed) = true];
+  // Of the documents that no folder shows, only those of these organizations are listed, and
+  // those of none. If it is empty, it stands for the current organization.
+  repeated string accessible_organization_ids = 4 [(tearleads.core.v1.require_well_formed) = true];
+  optional string current_organization_id = 5 [(tearleads.core.v1.require_well_formed) = true];
+  // The system folders that are shown: those with one of these slots, and those of another
+  // organization with one of these names.
+  repeated string visible_system_slots = 6 [(tearleads.core.v1.require_well_formed) = true];
+  repeated string visible_foreign_names = 7 [(tearleads.core.v1.require_well_formed) = true];
+  ItemWindowSort sort = 8;
+  bool descending = 9;
+  uint64 offset = 10;
+  uint32 limit = 11;
+}
+
+message ListItemWindowResponse {
+  repeated WindowItem items = 1;
+  // How many there are in all.
+  uint64 total_count = 2;
+}
+
+message WindowItem {
+  oneof item {
+    ContainerSummary folder = 1;
+    DocumentSummary document = 2;
+  }
+  ItemSyncState sync_state = 3;
+}
+
+// What of an item waits to be sent.
+message ItemSyncState {
+  // Something was refused, or it waits for the user.
+  bool blocked = 1;
+  bool has_pending_intent = 2;
+  // The server has no copy yet.
+  bool local_only = 3;
+  uint64 pending_update_count = 4;
+  uint32 pending_attachment_count = 5;
+  uint64 pending_attachment_bytes = 6;
+  // The reason that comes first, and the error that belongs to it.
+  optional string refusal_code = 7;
+  optional string last_error = 8;
+}

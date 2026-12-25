@@ -40,12 +40,10 @@ WHERE "#
 /// The extra columns of the projection rows named by a `p.local_id` filter.
 pub(crate) const EXTRA_META_SQL: &str = summaries_sql!("p.local_id");
 
-const LIST_IN_CONTAINER_SQL: &str = concat!(
-    summaries_sql!(
-        "p.local_id, p.document_id, p.container_id, p.organization_id, \
-         p.document_kind, p.icon, p.title, p.updated_at"
-    ),
-    "p.container_id = ?1 ORDER BY p.updated_at DESC, p.local_id ASC"
+/// Whole summaries, for [`list_summaries`].
+const SUMMARIES_SQL: &str = summaries_sql!(
+    "p.local_id, p.document_id, p.container_id, p.organization_id, \
+     p.document_kind, p.icon, p.title, p.updated_at"
 );
 
 /// An empty hash is no hash, as in [`decode_extra_meta`]. The position `0/0` is none: a
@@ -108,10 +106,21 @@ pub(crate) fn list_container_document_summaries_proto<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
 ) -> Result<Vec<DocumentSummary>, (&'static str, String)> {
+    let which = "p.container_id = ?1 ORDER BY p.updated_at DESC, p.local_id ASC";
+    list_summaries(storage, which, container_id)
+}
+
+/// The enriched summaries of the documents that `which` selects, which reads `value` as `?1`.
+#[inline(never)]
+pub(crate) fn list_summaries<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    which: &str,
+    value: &str,
+) -> Result<Vec<DocumentSummary>, (&'static str, String)> {
     let res = storage
         .exec(&SqlQuery {
-            sql: LIST_IN_CONTAINER_SQL.to_owned(),
-            bindings: vec![SqlValue::Text(container_id.to_owned())],
+            sql: [SUMMARIES_SQL, which].concat(),
+            bindings: vec![SqlValue::Text(value.to_owned())],
         })
         .map_err(crate::cmd_errors::repo_err)?;
     res.rows

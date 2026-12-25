@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { EnginePendingWritesResult } from "@tearleads/core/engine-wasm";
 import type { EngineClient } from "../../engine";
-import { listEngineContainerItemWindow } from "./engineContainerItemWindow";
 import { createEngineDocumentQueries } from "./engineDocumentQueries";
 import { mapEnginePendingWrites } from "./engineDocumentQueryMappers";
 
@@ -370,33 +369,6 @@ test("an item's own refusal is shown before the one that it waits for", async ()
   };
   const entries = mapEnginePendingWrites(result);
   expect(entries.map((entry) => entry.primaryRefusalCode)).toEqual([own, own]);
-
-  const folder = {
-    displayName: "Moved",
-    id: "moved-folder",
-    metadataDocumentId: "meta",
-    organizationId: "",
-    parentId: "folder",
-    serverCreatedAt: CREATED_AT,
-    syncState: "pending",
-    systemSlot: null,
-  };
-  const note = { documentId: "server-note", localId: "note", title: "Note" };
-  const answers: Record<string, unknown> = {
-    listAllDocuments: { kind: "allDocuments", result: { documents: [note] } },
-    listContainers: { containers: [folder], kind: "containers" },
-    listPendingWrites: { kind: "pendingWrites", result },
-  };
-  const client = {
-    dispatch: async ({ method }: { method: string }) => answers[method],
-  } as unknown as EngineClient;
-  const { rows } = await listEngineContainerItemWindow(client, {
-    containerId: "folder",
-    limit: 10,
-    offset: 0,
-    sort: { direction: "asc", key: "name" },
-  });
-  expect(rows.map((row) => row.syncState.refusalCode)).toEqual([own, own]);
 });
 
 test("held places surface folder_place_changed, attach verified path, and confirm via confirmHeldPlace", async () => {
