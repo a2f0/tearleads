@@ -5,6 +5,7 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { createEngineDocumentLinks } from "@tearleads/client-sdk/engine-workflows";
+import { makeBaseSyncStatus } from "./engineIntegrationHarness";
 import {
   clearInMemoryTestEngineVaults,
   createInMemoryEngineClientFactory,
@@ -40,6 +41,32 @@ export function engineWithDispatch(
     dispatch: ((command: Parameters<Dispatch>[0]) =>
       wrap(command, send)) as Dispatch,
   });
+}
+
+/** The engine `client` with a sync that reports what the test says. */
+export function engineWithSync(
+  client: EngineClient,
+  wrap: Parameters<typeof engineWithDispatch>[1],
+) {
+  const listeners = new Set<Parameters<EngineClient["onSyncStatus"]>[0]>();
+  let status = makeBaseSyncStatus();
+  const answering = engineWithDispatch(client, async (command, send) =>
+    command.method === "syncStatus"
+      ? { kind: "syncStatus", status }
+      : wrap(command, send),
+  );
+  return {
+    engine: engineWith(answering, {
+      onSyncStatus(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    }),
+    report(next: Parameters<typeof makeBaseSyncStatus>[0]) {
+      status = makeBaseSyncStatus(next);
+      for (const listener of listeners) listener(status);
+    },
+  };
 }
 
 /** One folder of notes on the real engine, which a test can close and reopen. */

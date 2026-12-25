@@ -31,7 +31,11 @@ import {
 export class ReplaceableEngine {
   readonly blobs = new Map<string, Uint8Array>();
   /** Whether no file can be opened. */
-  hasUnreadableFiles = false;
+  /** What became of every file, if not what the disk says. */
+  fileState:
+    | { readonly state: "unreadable" }
+    | { readonly state: "held"; readonly storageKey: string }
+    | null = null;
   readonly disk = new Map<string, StoredDocument>();
   readonly edits: Edit[] = [];
   readonly openings: boolean[] = [];
@@ -173,16 +177,13 @@ export class ReplaceableEngine {
           intents: [...this.parkedIntents.values()],
           kind: "localIntents",
         };
-      case "checkDocumentFiles":
-        return {
-          files: this.hasUnreadableFiles
-            ? command.files.map(({ slotId }) => ({
-                slotId,
-                state: "unreadable",
-              }))
-            : checkFakeFiles(this.blobs, command.files),
-          kind: "documentFilesChecked",
-        };
+      case "checkDocumentFiles": {
+        const { fileState } = this;
+        const files = fileState
+          ? command.files.map(({ slotId }) => ({ slotId, ...fileState }))
+          : checkFakeFiles(this.blobs, command.files);
+        return { files, kind: "documentFilesChecked" };
+      }
       case "closeDocumentSession": {
         const closed = this.sessions.delete(command.localId);
         return {

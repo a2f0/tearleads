@@ -61,9 +61,11 @@ describe("the files of a document over Protobuf", () => {
     expect(operation).toMatchObject({
       case: "editOperation",
       value: {
-        operation: {
-          case: "replaceAttachment",
-          value: { attachment: { data, name: "a.txt", slotId: "slot" } },
+        edit: {
+          edit: {
+            case: "replaceAttachment",
+            value: { attachment: { data, name: "a.txt", slotId: "slot" } },
+          },
         },
       },
     });

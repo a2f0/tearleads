@@ -5,8 +5,8 @@ import { sha256Hex } from "@tearleads/crypto";
 import { makeBaseSyncStatus } from "../../../test/helpers/engineIntegrationHarness";
 import {
   createNoteVault,
-  engineWith,
   engineWithDispatch,
+  engineWithSync,
   type NoteVault,
 } from "../../../test/helpers/noteVault";
 
@@ -15,9 +15,6 @@ const DOCUMENT_ID = "remote-lost-file";
 const BYTES = new TextEncoder().encode("a file this device has lost");
 const STORAGE_KEY = localAttachmentStorageKey(sha256Hex(BYTES));
 const UPLOAD = { bytes: BYTES, mimeType: "text/plain", name: "lost.txt" };
-
-type SyncStatusListener = Parameters<EngineClient["onSyncStatus"]>[0];
-type Wrap = Parameters<typeof engineWithDispatch>[1];
 
 let vault: NoteVault;
 
@@ -80,35 +77,12 @@ function engineRecording(
   });
 }
 
-/** The same engine with a sync that reports what the test says. */
-function engineWithSync(wrap: Wrap) {
-  const listeners = new Set<SyncStatusListener>();
-  let status = makeBaseSyncStatus();
-  const answering = engineWithDispatch(vault.client, async (command, send) =>
-    command.method === "syncStatus"
-      ? { kind: "syncStatus", status }
-      : wrap(command, send),
-  );
-  return {
-    engine: engineWith(answering, {
-      onSyncStatus(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-    }),
-    report(next: Parameters<typeof makeBaseSyncStatus>[0]) {
-      status = makeBaseSyncStatus(next);
-      for (const listener of listeners) listener(status);
-    },
-  };
-}
-
 /** An engine that counts the requests for lost files. */
 function engineWithRequests(
   takesRequest: () => boolean | Promise<void> = () => true,
 ) {
   let count = 0;
-  const sync = engineWithSync(async (command, send) => {
+  const sync = engineWithSync(vault.client, async (command, send) => {
     if (command.method !== "syncRequestAttachmentSync") return send(command);
     count += 1;
     if ((await takesRequest()) === false) {
@@ -178,7 +152,7 @@ test("a lost file is marked as unavailable until it is back", async () => {
 
 test("the end of a sync looks again for a lost file", async () => {
   const checks: string[] = [];
-  const { engine, report } = engineWithSync((command, send) => {
+  const { engine, report } = engineWithSync(vault.client, (command, send) => {
     if (command.method === "checkDocumentFiles") {
       checks.push(...command.files.map(({ contentSha256 }) => contentSha256));
     }
