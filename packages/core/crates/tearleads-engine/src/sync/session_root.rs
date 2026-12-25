@@ -170,7 +170,8 @@ fn find_known_root<S: StoragePort + ?Sized>(
 /// without a session. A returning user finds their documents again before the
 /// next sign-in. Other organizations that the user founded may be shared, so their
 /// roots do not count, even if the server hides the personal one. `None` when
-/// several users of this install have such a root.
+/// several personal roots are on record: those of two users, or a replaced one that
+/// is not cleared yet.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the local records cannot be read.

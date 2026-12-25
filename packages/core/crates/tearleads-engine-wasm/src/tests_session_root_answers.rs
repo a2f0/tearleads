@@ -175,9 +175,10 @@ fn a_page_without_a_session_gets_only_the_personal_root() {
         ask_root(&host, "").local_root_container_id
     };
     // A device that the server has never shown the personal root.
-    let club_alone = without_session(CLUB, SHARED);
-    assert_eq!(club_alone, None, "the club may be shared");
+    assert_eq!(without_session(CLUB, SHARED), None, "it may be shared");
     assert_eq!(without_session(ORG, ROOT).as_deref(), Some(ROOT));
+    // Its replacement, before the old one is cleared.
+    assert_eq!(without_session(NEW_ORG, NEW_ROOT), None);
 }
 
 #[test]

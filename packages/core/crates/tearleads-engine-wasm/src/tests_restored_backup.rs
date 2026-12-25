@@ -51,6 +51,9 @@ const BOB: &str = "user-bob";
 /// Another organization, and its root folder.
 const CLUB: &str = "org-club";
 const CLUB_ROOT: &str = "40000000-0000-4000-8000-0000000000d2";
+/// Bob's personal organization: its id is derived from his root folder.
+const BOBS_ORG: &str = "6635a975-949f-485d-8c43-1a67d9a77369";
+const BOBS_ROOT: &str = "40000000-0000-4000-8000-0000000000d2";
 
 /// A backup, and what else somebody has put into the file.
 pub(crate) struct BackupFile {
@@ -141,11 +144,16 @@ fn device_with_root(root: Option<&str>) -> (NativeCallbackHost, WasmEngineState,
     (host, state, actor)
 }
 
-/// The device holds the root folder of the club, which `founder` has signed.
-fn hold_club(host: &NativeCallbackHost, founder: &str) {
+/// The device holds the root folder of an organization, which `founder` has signed.
+fn hold_root(host: &NativeCallbackHost, organization: &str, root: &str, founder: &str) {
     let storage = &mut HostStoragePort::new(host);
-    upsert_container(storage, &remote_root_row(CLUB_ROOT, CLUB)).unwrap();
-    upsert_verified_session_root(storage, &verified_root(CLUB, CLUB_ROOT, founder)).unwrap();
+    upsert_container(storage, &remote_root_row(root, organization)).unwrap();
+    upsert_verified_session_root(storage, &verified_root(organization, root, founder)).unwrap();
+}
+
+/// The device holds the root folder of the club that the user has founded.
+fn hold_club(host: &NativeCallbackHost) {
+    hold_root(host, CLUB, CLUB_ROOT, USER_ID);
 }
 
 /// Where a note goes that the user writes before the next sign-in.
@@ -272,20 +280,20 @@ fn a_new_device_learns_its_root_at_the_sign_in_and_not_from_a_backup() {
     }
 }
 
-/// Bob's identity and his folder in the file are real. Only the mark is not that says
-/// "these are the user's own keys", and the user's own root is missing.
+/// Bob's identity and his personal root folder in the file are real. Only the mark is not
+/// that says "these are the user's own keys", and the user's own root is missing.
 #[test]
 fn a_backup_does_not_turn_somebody_elses_root_into_the_users() {
-    let bob = LiveActor::new(78, CLUB, BOB, "device-bob");
+    let bob = LiveActor::new(78, BOBS_ORG, BOB, "device-bob");
     // A device that signed in before it knew its root has only Bob's on record.
     for own_root in [None, Some(ROOT_ID)] {
         let (host, _, _) = device_with_root(own_root);
-        hold_club(&host, BOB);
+        hold_root(&host, BOBS_ORG, BOBS_ROOT, BOB);
         pin_identity(&host, &bob, IdentityPinProvenance::Observed);
         assert_eq!(root_without_a_session(&host).as_deref(), own_root);
 
         let (elsewhere, _, _) = device_with_root(None);
-        hold_club(&elsewhere, BOB);
+        hold_root(&elsewhere, BOBS_ORG, BOBS_ROOT, BOB);
         pin_identity(&elsewhere, &bob, IdentityPinProvenance::SelfPin);
         let file = BackupFile::of(&elsewhere).without_folder(ROOT_ID);
         file.restore_onto(&host);
@@ -293,12 +301,12 @@ fn a_backup_does_not_turn_somebody_elses_root_into_the_users() {
     }
 }
 
-/// The user has founded the club too, and shares its root. While both roots are there,
-/// nothing says which one is personal. A file can leave out the personal one.
+/// The user has founded the club too, and shares its root. Its id tells that it is not the
+/// personal one. A file can leave out the personal one.
 #[test]
 fn a_backup_without_the_personal_root_does_not_choose_the_shared_one() {
     let (host, _, _) = device_with_root(Some(ROOT_ID));
-    hold_club(&host, USER_ID);
+    hold_club(&host);
     assert_eq!(root_without_a_session(&host).as_deref(), Some(ROOT_ID));
 
     let file = BackupFile::of(&host).without_folder(ROOT_ID);
@@ -311,7 +319,7 @@ fn a_backup_without_the_personal_root_does_not_choose_the_shared_one() {
 #[test]
 fn a_club_that_is_gone_does_not_hide_the_personal_root() {
     let (host, _, _) = device_with_root(Some(ROOT_ID));
-    hold_club(&host, USER_ID);
+    hold_club(&host);
     let storage = &mut HostStoragePort::new(&host);
     let _ = quarantine_containers_discovery(storage, &[(CLUB_ROOT, NOW)]).unwrap();
     assert_eq!(root_without_a_session(&host).as_deref(), Some(ROOT_ID));
@@ -325,7 +333,7 @@ fn a_club_that_is_gone_does_not_hide_the_personal_root() {
 #[test]
 fn a_personal_root_that_is_gone_is_not_replaced_by_the_shared_one() {
     let (host, _, _) = device_with_root(Some(ROOT_ID));
-    hold_club(&host, USER_ID);
+    hold_club(&host);
     let storage = &mut HostStoragePort::new(&host);
     let _ = quarantine_containers_discovery(storage, &[(ROOT_ID, NOW)]).unwrap();
     assert_eq!(root_without_a_session(&host), None);
