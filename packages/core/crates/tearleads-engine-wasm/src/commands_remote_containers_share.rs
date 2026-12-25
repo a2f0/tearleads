@@ -5,6 +5,7 @@ use std::cell::Cell;
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
@@ -23,6 +24,7 @@ use crate::commands_remote_containers_parse::{ContainerMutationOp, ContainerMuta
 use crate::commands_remote_containers_rotate::{already_so, encode_mutation_ack};
 use crate::commands_remote_org_admission::refuse_unless_vouched_for;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::step_http_port::lacks_an_answer;
 use crate::sync_effects::StepHttpPort;
 
 type Answer = (Value, Vec<&'static str>);
@@ -178,6 +180,33 @@ fn recipient_of<'a>(
     }
 }
 
+/// Signs the folders below `container_id` again, which was shared, and returns them. The
+/// share has gone through by then and stands. If this fails, nothing of it is stored: the
+/// folders are then as if another device had signed them again.
+fn recite_below<H: EngineHostCallbacks>(
+    env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
+    container_id: &str,
+) -> Result<Vec<String>, SyncError> {
+    let (client, rng, ctx) = (&mut *env.client, &mut *env.rng, env.ctx);
+    let mut failure = None;
+    let recited = run_in_savepoint(env.storage, "recite_below_share", |tx| {
+        let organization_id = &ctx.author.organization_id;
+        let shared = [container_id.to_owned()];
+        recite_held_pinned_descendants(tx, client, rng, organization_id, &shared, ctx).map_err(
+            |err| {
+                let undone = RepoError::InvalidInput(err.to_string());
+                failure = Some(err);
+                undone
+            },
+        )
+    });
+    match (recited, failure) {
+        (Err(RepoError::InvalidInput(_)), Some(err)) if lacks_an_answer(&err) => Err(err),
+        (Err(RepoError::InvalidInput(_)), Some(_)) => Ok(Vec::new()),
+        (recited, _) => Ok(recited?),
+    }
+}
+
 /// Plans and sends a share of the folder of `projection` once.
 pub(crate) fn execute_share<H: EngineHostCallbacks>(
     env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
@@ -200,14 +229,7 @@ pub(crate) fn execute_share<H: EngineHostCallbacks>(
         ctx,
         env.known_keks,
     )?;
-    let recited_ids = recite_held_pinned_descendants(
-        env.storage,
-        env.client,
-        env.rng,
-        &ctx.author.organization_id,
-        &[container_id.to_owned()],
-        ctx,
-    )?;
+    let recited_ids = recite_below(env, container_id)?;
     let mut evict_container_ids =
         tearleads_core::canonical::StringSet::from_iter([container_id.to_owned()]);
     for cid in recited_ids {
