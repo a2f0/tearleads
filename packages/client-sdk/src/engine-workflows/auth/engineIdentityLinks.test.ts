@@ -300,3 +300,50 @@ test("userIdentities.createLink matches the real engine when apiBaseUrl carries 
     }
   }
 });
+
+test("engine identity links resolve relative apiBaseUrl against ambient location", async () => {
+  const hadLocation = "location" in globalThis;
+  const originalLocation = globalThis.location;
+  Reflect.set(globalThis, "location", {
+    href: "https://app.example.test/app/settings",
+  });
+  cleanups.push(() => {
+    if (hadLocation) {
+      Reflect.set(globalThis, "location", originalLocation);
+    } else {
+      Reflect.deleteProperty(globalThis, "location");
+    }
+  });
+
+  const { bindings, shared } = await openShell();
+  const link = await createEngineIdentityLinkForUser({
+    ...shared,
+    apiBaseUrl: "/api",
+    appUrl: APP_URL,
+    userId: ALICE_ID,
+  });
+  expect(decodeIdentityLink(link ?? "")).toEqual({
+    fingerprint: OWN_FINGERPRINT,
+    identityTrustDomain: "https://app.example.test/api",
+    userId: ALICE_ID,
+  });
+  expect(bindings).toHaveLength(1);
+  expect(bindings[0]).toMatchObject({
+    identityTrustDomain: "https://app.example.test",
+    userId: ALICE_ID,
+  });
+
+  const relativeBobLink = `${APP_URL}${IDENTITY_LINK_PATH}${encodeIdentityLinkToken(
+    {
+      fingerprint: BOBS_FINGERPRINT,
+      identityTrustDomain: "https://app.example.test/api",
+      userId: BOB_ID,
+    },
+  )}`;
+  const verified = await verifyEngineIdentityLink({
+    ...shared,
+    apiBaseUrl: "/api",
+    link: relativeBobLink,
+  });
+  expect(verified.userId).toBe(BOB_ID);
+});

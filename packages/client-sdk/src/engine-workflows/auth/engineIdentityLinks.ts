@@ -1,5 +1,4 @@
 import {
-  canonicalIdentityTrustDomain,
   decodeIdentityLink,
   encodeIdentityLinkToken,
   IDENTITY_LINK_PATH,
@@ -7,6 +6,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { ResolvedUserIdentity } from "../../client";
+import { resolveIdentityTrustDomain } from "../../data/trustedUserIdentity/trustDomain";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { resolveCanonicalApiOrigin } from "../engineLiveSyncCredentials";
@@ -16,6 +16,14 @@ import {
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
+
+function requireIdentityTrustDomain(apiBaseUrl: string): string {
+  const domain = resolveIdentityTrustDomain({ apiBaseUrl });
+  if (!domain) {
+    throw new Error("API base URL is invalid");
+  }
+  return domain;
+}
 
 /** An identity that the engine has checked, with what a link to its user names. */
 interface VerifiedUserIdentity extends ResolvedUserIdentity {
@@ -78,7 +86,7 @@ export async function verifyEngineIdentityLink(input: {
   if (!expectation) {
     throw new Error("Identity link is invalid");
   }
-  const expectedDomain = canonicalIdentityTrustDomain(input.apiBaseUrl);
+  const expectedDomain = requireIdentityTrustDomain(input.apiBaseUrl);
   if (expectation.identityTrustDomain !== expectedDomain) {
     throw new Error("Identity link belongs to a different server");
   }
@@ -263,7 +271,7 @@ export async function createEngineIdentityLinkForUser(input: {
   readonly userId: string;
 }): Promise<string | null> {
   const { client, userId } = input;
-  const identityTrustDomain = canonicalIdentityTrustDomain(input.apiBaseUrl);
+  const identityTrustDomain = requireIdentityTrustDomain(input.apiBaseUrl);
   const keys = ownIdentityKeys(input.sdk, userId);
   // A pin is for good, so a user id that only this device has chosen gets none.
   if (keys && !input.sdk.session.userIdAcknowledged) return null;

@@ -120,7 +120,9 @@ test("useIdentityLinks.createLink uses the engine instead of sdk.userIdentities.
   expect(engineLink).toBe(await sdk.userIdentities.createLink(APP_URL));
 });
 
-test("usePublishIdentityLink waits for the engine and publishes without calling sdk.userIdentities.createLink", async () => {
+async function renderPublisher(
+  hostConfig: ReturnType<typeof createPathApiHostConfig>,
+) {
   const state: {
     publishedLeft: string | null;
     tearleads: Tearleads | null;
@@ -139,7 +141,7 @@ test("usePublishIdentityLink waits for the engine and publishes without calling 
     <DualPaneProvider peerUserIdsEnabled>
       <PaneSideProvider side="left">
         <IdentityManagerTestRuntime
-          hostConfig={createPathApiHostConfig()}
+          hostConfig={hostConfig}
           onTearleadsReady={(sdk) => {
             state.tearleads = sdk;
           }}
@@ -153,6 +155,11 @@ test("usePublishIdentityLink waits for the engine and publishes without calling 
   await waitFor(() => expect(state.tearleads).not.toBeNull());
   const sdk = state.tearleads;
   if (!sdk) throw new Error("Expected initialized Tearleads runtime.");
+  return { sdk, state };
+}
+
+test("usePublishIdentityLink waits for the engine and publishes without calling sdk.userIdentities.createLink", async () => {
+  const { sdk, state } = await renderPublisher(createPathApiHostConfig());
   const sdkCreateLinkSpy = spyOn(sdk.userIdentities, "createLink");
   const sdkCreateLinkForSpy = spyOn(sdk.userIdentities, "createLinkFor");
 
@@ -166,6 +173,58 @@ test("usePublishIdentityLink waits for the engine and publishes without calling 
 
   sdkCreateLinkSpy.mockRestore();
   sdkCreateLinkForSpy.mockRestore();
+  expect(state.publishedLeft).toBe(
+    await sdk.userIdentities.createLink(APP_URL),
+  );
+});
+
+test("usePublishIdentityLink holds off until userId is acknowledged", async () => {
+  const { sdk, state } = await renderPublisher(createPathApiHostConfig());
+  const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(23));
+  const signingFingerprint = await toFingerprint(
+    signingKeyPair.signingPublicKey,
+  );
+  await act(async () => {
+    await sdk.identity.setKeyPairs({
+      encapsulationKeyPair: generateKemSeedAndKeyPair(),
+      signingFingerprint,
+      signingKeyPair,
+    });
+    sdk.session.setUserId(USER_ID);
+  });
+  expect(sdk.session.userIdAcknowledged).toBe(false);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(state.publishedLeft).toBeNull();
+
+  await act(async () => {
+    sdk.session.setContext({
+      authToken: "test-token",
+      containerId: "container-1",
+      isAuthenticated: true,
+      organizationId: "org-1",
+      userId: USER_ID,
+    });
+  });
+  await waitFor(() => expect(state.publishedLeft).toBeTruthy());
+  expect(state.publishedLeft).toBe(
+    await sdk.userIdentities.createLink(APP_URL),
+  );
+});
+
+test("usePublishIdentityLink falls back when EngineProvider has no engine factory", async () => {
+  const { sdk, state } = await renderPublisher(
+    createPathApiHostConfig().withOverrides({
+      createEngineClient: undefined,
+      deleteEngineDatabase: undefined,
+    }),
+  );
+
+  await act(async () => {
+    await signInWithSeed(sdk, 24);
+  });
+  await waitFor(() => expect(state.publishedLeft).toBeTruthy());
   expect(state.publishedLeft).toBe(
     await sdk.userIdentities.createLink(APP_URL),
   );

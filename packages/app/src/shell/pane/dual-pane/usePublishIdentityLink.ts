@@ -16,7 +16,7 @@ export function usePublishIdentityLink(): void {
   const { peerUserIdsEnabled, setLeftIdentityLink, setRightIdentityLink } =
     useDualPane();
   const sdk = useTearleads();
-  const engineHost = useOptionalEngineHost();
+  const engineAvailable = useOptionalEngineHost()?.available ?? false;
   const engineClient = useIdentityEngineClient();
   const { apiBaseUrl, identityLinkWebUrl } = useAppHostConfig();
   const runtime = useTearleadsRuntime();
@@ -28,7 +28,7 @@ export function usePublishIdentityLink(): void {
     if (!peerUserIdsEnabled || !userId || !signingFingerprint) {
       return;
     }
-    if (engineHost !== null && (!engineClient || !userIdAcknowledged)) {
+    if (engineAvailable && (!engineClient || !userIdAcknowledged)) {
       return;
     }
 
@@ -67,8 +67,8 @@ export function usePublishIdentityLink(): void {
     };
   }, [
     apiBaseUrl,
+    engineAvailable,
     engineClient,
-    engineHost,
     identityLinkWebUrl,
     sdk,
     signingFingerprint,

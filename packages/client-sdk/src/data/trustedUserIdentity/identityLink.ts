@@ -1,4 +1,5 @@
 import {
+  canonicalIdentityTrustDomain,
   computeUserIdentityBundleFingerprint,
   decodeIdentityLink,
   encodeIdentityLinkToken,
@@ -36,12 +37,15 @@ export function parseIdentityLink(value: string): IdentityLinkExpectation {
  * how the engine pins identities and verifies incoming links even when
  * `identityTrustDomain` carries a base path.
  */
-export function identityLinkFingerprint(
+export async function identityLinkFingerprint(
   identity: ValidatedUserIdentityCandidate,
 ): Promise<string> {
+  const origin = new URL(
+    canonicalIdentityTrustDomain(identity.identityTrustDomain),
+  ).origin;
   return computeUserIdentityBundleFingerprint({
     ...identity,
-    identityTrustDomain: new URL(identity.identityTrustDomain).origin,
+    identityTrustDomain: origin,
   });
 }
 

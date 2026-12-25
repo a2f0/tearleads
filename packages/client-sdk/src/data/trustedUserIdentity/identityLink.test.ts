@@ -74,3 +74,15 @@ test("identity link rejects malformed, ambiguous, unsupported and non-HTTP links
   ])
     expect(() => parseIdentityLink(malformed)).toThrow();
 });
+
+test("identityLinkFingerprint rejects non-HTTP(S) and malformed trust domains asynchronously", async () => {
+  const { identity } = await identityLinkFixture();
+  for (const badDomain of [
+    "not-a-url",
+    "file:///tmp/api",
+    "data:text/plain,a",
+  ]) {
+    const candidate = { ...identity, identityTrustDomain: badDomain };
+    await expect(identityLinkFingerprint(candidate)).rejects.toThrow();
+  }
+});
