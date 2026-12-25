@@ -7,39 +7,42 @@ use std::thread;
 
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError, WebSocketPort as _};
 use tearleads_host::http_port::NativeHttpPort;
-use tearleads_host::targets::extract_url_origin;
 use tearleads_host::ws_port::NativeWebSocketPort;
 use tearleads_proto::engine::v1 as pb;
 
 use super::events::{HttpMetricOutcome, NativePushEvent, PushEventQueue};
 use super::proto::{build_http_request, extract_server_timing, organizations_refused_for_payment};
-use super::runtime::{CompletedHttp, CompletedWsDial, DriverShared, build_http_port};
-use super::worker::{DriverLoopState, apply_callback_status, dispatch_engine_callback};
+use super::runtime::{CompletedHttp, CompletedWsDial, DriverShared};
+use super::worker::{apply_callback_status, dispatch_engine_callback};
+use super::ws_state::{DriverLoopState, WsTransportState};
 use crate::engine_entry::NativeEngineEntry;
 
 const MAX_CONCURRENT_HTTP_WORKERS: usize = 16;
 
+/// Returns the pinned [`NativeHttpPort`] configured via `enable_native_sync`
+/// (`apiOrigin`) or a successful `SyncInit`. Fails closed when unset so no
+/// request can synthesize a per-URL port and bypass cross-origin `Authorization`
+/// refusal.
 fn acquire_http_port(
     shared: &Arc<Mutex<DriverShared>>,
     generation: u64,
     request_id: u64,
-    url: &str,
     cancel: &Arc<AtomicBool>,
 ) -> Option<Result<Arc<NativeHttpPort>, String>> {
     let mut guard = shared.lock().ok()?;
     if guard.shutdown || guard.generation != generation {
         return None;
     }
-    let port = match guard.http_port.clone() {
-        Some(existing) => Ok(existing),
-        None => extract_url_origin(url)
-            .map_err(|e| e.to_string())
-            .and_then(|(origin, _)| build_http_port(&origin, guard.http_timeout)),
-    };
-    if port.is_ok() {
-        guard.in_flight_http.insert(request_id, Arc::clone(cancel));
+    match guard.http_port.clone() {
+        Some(port) => {
+            guard.in_flight_http.insert(request_id, Arc::clone(cancel));
+            Some(Ok(port))
+        }
+        None => Some(Err(
+            "Native sync HTTP origin is not configured; call SyncInit or pass apiOrigin."
+                .to_owned(),
+        )),
     }
-    Some(port)
 }
 
 pub(crate) fn spawn_http_effect(
@@ -67,9 +70,7 @@ pub(crate) fn spawn_http_effect(
         }
     };
     let cancel = Arc::new(AtomicBool::new(false));
-    let Some(port_res) =
-        acquire_http_port(shared, generation, effect.request_id, &request.url, &cancel)
-    else {
+    let Some(port_res) = acquire_http_port(shared, generation, effect.request_id, &cancel) else {
         return;
     };
     let http_port = match port_res {
@@ -155,18 +156,12 @@ fn launch_http_worker_thread(
             let result = http_port.send_with_max_bytes(&request, max_bytes);
             counter_clone.fetch_sub(1, Ordering::AcqRel);
             if cancel.load(Ordering::Acquire) {
-                events.push(NativePushEvent::HttpMetricFinish {
-                    request_id: req_id,
-                    method: method_label.to_owned(),
-                    url: request.url,
-                    outcome: HttpMetricOutcome::Cancelled,
-                    status: None,
-                    server_timing: None,
-                });
+                emit_cancelled_metric(&events, req_id, method_label, request.url);
                 return;
             }
             if let Ok(mut guard) = worker_shared.lock() {
                 if guard.shutdown || guard.generation != generation {
+                    emit_cancelled_metric(&events, req_id, method_label, request.url);
                     return;
                 }
                 guard.completed_http.push_back(CompletedHttp {
@@ -197,6 +192,22 @@ fn launch_http_worker_thread(
             PortError::Network(format!("Failed to spawn HTTP worker thread: {err}")),
         );
     }
+}
+
+fn emit_cancelled_metric(
+    events: &PushEventQueue,
+    request_id: u64,
+    method_label: &str,
+    url: String,
+) {
+    events.push(NativePushEvent::HttpMetricFinish {
+        request_id,
+        method: method_label.to_owned(),
+        url,
+        outcome: HttpMetricOutcome::Cancelled,
+        status: None,
+        server_timing: None,
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -231,9 +242,7 @@ pub(crate) fn spawn_ws_dial(
     generation: u64,
     url: String,
 ) {
-    if let Some(mut existing) = state.ws.take() {
-        existing.close(Some(1000), Some("reconnect"));
-    }
+    state.close_socket_local(Some(1000), Some("reconnect"));
     let (ws_gen, timeout) = {
         let Ok(mut guard) = shared.lock() else {
             return;
@@ -241,12 +250,13 @@ pub(crate) fn spawn_ws_dial(
         if guard.shutdown || guard.generation != generation {
             return;
         }
-        guard.ws_generation = guard.ws_generation.saturating_add(1);
-        (guard.ws_generation, guard.ws_connect_timeout)
+        let next_ws_gen = guard.bump_ws_generation();
+        (next_ws_gen, guard.ws_connect_timeout)
     };
+    state.ws = WsTransportState::Dialing { ws_gen };
     let worker_shared = Arc::clone(shared);
     let worker_wake = Arc::clone(wake);
-    let _ = thread::Builder::new()
+    let spawn_res = thread::Builder::new()
         .name("tearleads-ws-dial".to_owned())
         .spawn(move || {
             let mut port = NativeWebSocketPort::with_timeout(timeout);
@@ -269,6 +279,21 @@ pub(crate) fn spawn_ws_dial(
                 open_port.close(Some(1000), Some("driver_gone"));
             }
         });
+    if let Err(err) = spawn_res
+        && let Ok(mut guard) = shared.lock()
+        && !guard.shutdown
+        && guard.generation == generation
+        && guard.ws_generation == ws_gen
+    {
+        guard.completed_ws_dial.push_back(CompletedWsDial {
+            generation,
+            ws_generation: ws_gen,
+            result: Err(PortError::Network(format!(
+                "Failed to spawn WebSocket dial thread: {err}"
+            ))),
+        });
+        wake.notify_all();
+    }
 }
 
 pub(crate) fn handle_completed_http(
@@ -279,20 +304,6 @@ pub(crate) fn handle_completed_http(
     events: &Arc<PushEventQueue>,
     completed: CompletedHttp,
 ) {
-    if completed.cancel.load(Ordering::Acquire) {
-        return;
-    }
-    let still_current = shared.lock().is_ok_and(|mut g| {
-        if let Some(slot) = g.in_flight_http.get(&completed.request_id)
-            && Arc::ptr_eq(slot, &completed.cancel)
-        {
-            g.in_flight_http.remove(&completed.request_id);
-        }
-        !g.shutdown && g.generation == completed.generation
-    });
-    if !still_current {
-        return;
-    }
     let CompletedHttp {
         generation,
         request_id,
@@ -302,6 +313,18 @@ pub(crate) fn handle_completed_http(
         cancel,
         result,
     } = completed;
+    let still_current = shared.lock().is_ok_and(|mut g| {
+        if let Some(slot) = g.in_flight_http.get(&request_id)
+            && Arc::ptr_eq(slot, &cancel)
+        {
+            g.in_flight_http.remove(&request_id);
+        }
+        !g.shutdown && g.generation == generation
+    });
+    if cancel.load(Ordering::Acquire) || !still_current {
+        emit_cancelled_metric(events, request_id, method_label, url);
+        return;
+    }
     match result {
         Ok(resp) => deliver_http_ok(
             entry,
@@ -378,10 +401,14 @@ fn deliver_http_ok(
     };
     if let Some((status, dirty)) = dispatch_engine_callback(
         entry,
+        shared,
+        generation,
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
         &deliver_req,
     ) {
-        apply_callback_status(state, shared, wake, events, generation, &status, dirty);
+        apply_callback_status(
+            entry, state, shared, wake, events, generation, &status, dirty,
+        );
     }
     if !cancel.load(Ordering::Acquire) {
         for org_id in payment_orgs {
@@ -421,9 +448,13 @@ fn deliver_http_err(
     };
     if let Some((status, dirty)) = dispatch_engine_callback(
         entry,
+        shared,
+        generation,
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpError",
         &deliver_req,
     ) {
-        apply_callback_status(state, shared, wake, events, generation, &status, dirty);
+        apply_callback_status(
+            entry, state, shared, wake, events, generation, &status, dirty,
+        );
     }
 }

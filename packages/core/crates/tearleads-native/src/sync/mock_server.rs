@@ -16,13 +16,21 @@ use serde_json::{Value, json};
 use tungstenite::Message;
 
 #[derive(Clone, Copy)]
-pub(super) enum MockServerMode {
+pub(crate) enum MockServerMode {
     HealthyRealtime,
     SessionRefreshRequired,
     PaymentRequiredOnMemberships,
+    /// Refuses `old_token` with 401 `session_refresh_required`, handles
+    /// `/auth/challenge`, `/auth/verify` (returning `new_token`), and
+    /// `/auth/logout`, then serves healthy realtime/discovery for `new_token`.
+    RenewExpiredToken {
+        old_token: &'static str,
+        new_token: &'static str,
+        user_id: &'static str,
+    },
 }
 
-pub(super) fn spawn_mock_api_server(mode: MockServerMode) -> (String, Arc<AtomicBool>) {
+pub(crate) fn spawn_mock_api_server(mode: MockServerMode) -> (String, Arc<AtomicBool>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -155,6 +163,45 @@ fn handle_mock_connection(stream: &mut TcpStream, mode: MockServerMode, stop: &A
             }
         }
         return;
+    }
+
+    if let MockServerMode::RenewExpiredToken {
+        old_token,
+        new_token,
+        user_id,
+    } = mode
+    {
+        if path.starts_with("/auth/challenge") {
+            let body = json!({ "challenge": "a".repeat(64) }).to_string();
+            write_json_response(stream, "200 OK", &body);
+            return;
+        }
+        if path.starts_with("/auth/verify") {
+            let body = json!({
+                "authenticated": true,
+                "userId": user_id,
+                "token": new_token,
+                "twoFactorDeviceToken": "tf-renewed-device-token"
+            })
+            .to_string();
+            write_json_response(stream, "200 OK", &body);
+            return;
+        }
+        if path.starts_with("/auth/logout") {
+            write_json_response(stream, "200 OK", r#"{"revoked":true}"#);
+            return;
+        }
+        let has_old_bearer = head_str.lines().any(|line| {
+            line.to_ascii_lowercase().starts_with("authorization:") && line.contains(old_token)
+        });
+        if has_old_bearer {
+            write_json_response(
+                stream,
+                "401 Unauthorized",
+                r#"{"code":"session_refresh_required","error":"expired"}"#,
+            );
+            return;
+        }
     }
 
     if matches!(mode, MockServerMode::SessionRefreshRequired) {

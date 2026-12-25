@@ -7,9 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tearleads_engine_wasm::{WasmEngineState, dispatch_engine_proto_with_state};
 
 use crate::engine_abi::NativeEngineHost;
-use crate::sync::background::BackgroundSyncControl;
 use crate::sync::events::PushEventQueue;
-use crate::sync::runtime::NativeSyncDriver;
+use crate::sync::handle_mode::HandleSyncState;
 
 pub(crate) struct NativeEngineInstance {
     pub(crate) host: NativeEngineHost,
@@ -25,45 +24,17 @@ impl NativeEngineInstance {
 
 pub(crate) struct NativeEngineEntry {
     pub(crate) instance: Mutex<NativeEngineInstance>,
-    driver: Mutex<Option<Arc<NativeSyncDriver>>>,
+    pub(crate) sync_state: Arc<HandleSyncState>,
     pub(crate) events: Arc<PushEventQueue>,
-    pub(crate) bg_sync: Arc<BackgroundSyncControl>,
 }
 
 impl NativeEngineEntry {
     fn new(instance: NativeEngineInstance) -> Self {
         Self {
             instance: Mutex::new(instance),
-            driver: Mutex::new(None),
+            sync_state: Arc::new(HandleSyncState::new()),
             events: Arc::new(PushEventQueue::new()),
-            bg_sync: Arc::new(BackgroundSyncControl::new()),
         }
-    }
-
-    pub(crate) fn active_driver(&self) -> Option<Arc<NativeSyncDriver>> {
-        self.driver.lock().ok().and_then(|g| g.clone())
-    }
-
-    pub(crate) fn has_active_driver(&self) -> bool {
-        self.driver.lock().is_ok_and(|g| g.is_some())
-    }
-
-    pub(crate) fn take_driver(&self) -> Result<Option<Arc<NativeSyncDriver>>, String> {
-        self.driver
-            .lock()
-            .map(|mut g| g.take())
-            .map_err(|_| "Native sync driver lock poisoned.".to_owned())
-    }
-
-    pub(crate) fn install_driver(
-        &self,
-        driver: Arc<NativeSyncDriver>,
-    ) -> Result<(), (String, Arc<NativeSyncDriver>)> {
-        let Ok(mut guard) = self.driver.lock() else {
-            return Err(("Native sync driver lock poisoned.".to_owned(), driver));
-        };
-        *guard = Some(driver);
-        Ok(())
     }
 }
 

@@ -11,17 +11,18 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError, WebSocketFrame, WebSocketPort as _};
 use tearleads_host::http_port::NativeHttpPort;
 use tearleads_host::ws_port::NativeWebSocketPort;
-use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
 use zeroize::Zeroizing;
 
 use super::background::{
-    BackgroundRunGuard, BackgroundSyncOutcome, QUIET_SETTLE_MS, call_proto, encode_result_json,
+    BackgroundSyncOutcome, QUIET_SETTLE_MS, call_proto, encode_result_json,
     has_pending_local_intents, list_revisions, status_is_idle,
 };
-use super::cold_start_pump::pump_cold_start_events;
+use super::cold_start_pump::{bootstrap_cold_start, deliver_simple_status, pump_cold_start_events};
+use super::handle_mode::BackgroundRunGuard;
 use super::proto::{build_http_request, diff_slice_revisions};
 use super::runtime::build_http_port;
+use super::ws_state::WsTransportState;
 use crate::engine_entry::NativeEngineEntry;
 
 const LOOP_POLL_MS: u64 = 15;
@@ -64,14 +65,14 @@ pub(crate) struct ColdStartRunner {
     cancel: Arc<AtomicBool>,
     pub(crate) inbox: Arc<Mutex<BgInbox>>,
     wake: Arc<Condvar>,
-    pub(crate) ws: Option<NativeWebSocketPort>,
+    pub(crate) ws: WsTransportState,
     pub(crate) ws_gen: u64,
     pub(crate) timers: BTreeMap<u64, Instant>,
     invalidated: BTreeSet<String>,
     pub(crate) http_completed: u64,
     pub(crate) http_errors: u64,
     user_id: String,
-    current_token: Zeroizing<String>,
+    pub(crate) current_token: Zeroizing<String>,
     claimed_renewal_wf_id: Option<u64>,
     renewed_token: Option<Zeroizing<String>>,
     renewed_two_factor_token: Option<Zeroizing<String>>,
@@ -134,10 +135,16 @@ impl ColdStartRunner {
         }
     }
 
+    pub(crate) fn close_ws_and_bump(&mut self, code: Option<u16>, reason: Option<&str>) {
+        self.ws_gen = self.ws_gen.saturating_add(1);
+        self.ws.close_and_disconnect(code, reason);
+    }
+
     pub(crate) fn apply_status(&mut self, mut status: pb::SyncStatus) {
         self.maybe_claim_renewal(&status);
         let effects = std::mem::take(&mut status.effects);
         self.latest_status = status;
+        let mut ws_send_failed = false;
         for effect in effects {
             let Some(inner) = effect.effect else {
                 continue;
@@ -145,11 +152,12 @@ impl ColdStartRunner {
             match inner {
                 pb::host_effect::Effect::SendHttp(http_eff) => self.spawn_http(&http_eff),
                 pb::host_effect::Effect::ConnectWebSocket(ws_eff) => {
+                    ws_send_failed = false;
                     self.spawn_ws(ws_eff.url.clone());
                 }
                 pb::host_effect::Effect::SendWebSocket(send_eff) => {
                     if let Some(frame) = send_eff.frame.as_ref()
-                        && let Some(ws) = self.ws.as_mut()
+                        && let Some(port) = self.ws.open_port_mut()
                     {
                         let port_frame = match frame {
                             pb::send_web_socket_effect::Frame::Text(t) => {
@@ -159,18 +167,18 @@ impl ColdStartRunner {
                                 WebSocketFrame::Binary(b.clone())
                             }
                         };
-                        if let Err(err) = ws.send(port_frame)
+                        if let Err(err) = port.send(port_frame)
                             && !matches!(err, PortError::Busy(_))
                         {
-                            self.ws = None;
+                            self.close_ws_and_bump(None, None);
+                            ws_send_failed = true;
                         }
                     }
                 }
                 pb::host_effect::Effect::CloseWebSocket(close_eff) => {
-                    if let Some(mut ws) = self.ws.take() {
-                        let code = close_eff.code.and_then(|c| u16::try_from(c).ok());
-                        ws.close(code, close_eff.reason.as_deref());
-                    }
+                    ws_send_failed = false;
+                    let code = close_eff.code.and_then(|c| u16::try_from(c).ok());
+                    self.close_ws_and_bump(code, close_eff.reason.as_deref());
                 }
                 pb::host_effect::Effect::ScheduleTimer(t) => {
                     self.timers.insert(
@@ -185,6 +193,13 @@ impl ColdStartRunner {
                     self.invalidated.extend(inv.slice_keys);
                 }
             }
+        }
+        if ws_send_failed {
+            deliver_simple_status(
+                self,
+                "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
+                &pb::SyncOnWsCloseRequest { code: Some(1006) },
+            );
         }
     }
 
@@ -207,7 +222,7 @@ impl ColdStartRunner {
         let cancel = Arc::clone(&self.cancel);
         let inbox = Arc::clone(&self.inbox);
         let wake = Arc::clone(&self.wake);
-        let _ = thread::Builder::new()
+        let spawn_res = thread::Builder::new()
             .name(format!("tearleads-bg-http-{req_id}"))
             .spawn(move || {
                 let result = port.send_with_max_bytes(&request, max_bytes);
@@ -222,19 +237,28 @@ impl ColdStartRunner {
                     wake.notify_all();
                 }
             });
+        if let Err(err) = spawn_res
+            && let Ok(mut guard) = self.inbox.lock()
+        {
+            guard.http_done.push_back(BgHttpDone {
+                request_id: req_id,
+                result: Err(PortError::Network(format!(
+                    "Failed to spawn background HTTP thread: {err}"
+                ))),
+            });
+            self.wake.notify_all();
+        }
     }
 
     fn spawn_ws(&mut self, url: String) {
-        if let Some(mut existing) = self.ws.take() {
-            existing.close(Some(1000), Some("reconnect"));
-        }
-        self.ws_gen = self.ws_gen.saturating_add(1);
+        self.close_ws_and_bump(Some(1000), Some("reconnect"));
         let ws_gen = self.ws_gen;
+        self.ws = WsTransportState::Dialing { ws_gen };
         let timeout = self.ws_timeout;
         let cancel = Arc::clone(&self.cancel);
         let inbox = Arc::clone(&self.inbox);
         let wake = Arc::clone(&self.wake);
-        let _ = thread::Builder::new()
+        let spawn_res = thread::Builder::new()
             .name("tearleads-bg-ws".to_owned())
             .spawn(move || {
                 let mut port = NativeWebSocketPort::with_timeout(timeout);
@@ -250,13 +274,22 @@ impl ColdStartRunner {
                     wake.notify_all();
                 }
             });
+        if let Err(err) = spawn_res
+            && let Ok(mut guard) = self.inbox.lock()
+        {
+            guard.ws_done.push_back(BgWsDialDone {
+                ws_gen,
+                result: Err(PortError::Network(format!(
+                    "Failed to spawn background WebSocket thread: {err}"
+                ))),
+            });
+            self.wake.notify_all();
+        }
     }
 
     fn cleanup(&mut self) {
         self.cancel.store(true, Ordering::Release);
-        if let Some(mut ws) = self.ws.take() {
-            ws.close(Some(1000), Some("bg_sync_done"));
-        }
+        self.close_ws_and_bump(Some(1000), Some("bg_sync_done"));
         let _ = call_proto::<_, pb::SyncLogoutResponse>(
             &self.entry,
             "tearleads.engine.v1.EngineSyncService/SyncLogout",
@@ -281,7 +314,7 @@ pub(crate) fn run_cold_start_mode(
     let http_port = build_http_port(&params.api_origin, http_timeout)?;
     let before_revs = list_revisions(entry);
     let wake = Arc::new(Condvar::new());
-    run_guard.control.attach_wake(Arc::clone(&wake));
+    run_guard.state.attach_bg_wake(&wake);
 
     let mut runner = ColdStartRunner {
         entry: Arc::clone(entry),
@@ -290,7 +323,7 @@ pub(crate) fn run_cold_start_mode(
         cancel: Arc::clone(&run_guard.cancel),
         inbox: Arc::new(Mutex::new(BgInbox::default())),
         wake,
-        ws: None,
+        ws: WsTransportState::Disconnected,
         ws_gen: 0,
         timers: BTreeMap::new(),
         invalidated: BTreeSet::new(),
@@ -333,74 +366,6 @@ pub(crate) fn run_cold_start_mode(
             .as_deref()
             .map(String::as_str),
     ))
-}
-
-fn bootstrap_cold_start(
-    runner: &mut ColdStartRunner,
-    params: &ColdStartParams,
-) -> Result<(), String> {
-    let init_resp: pb::SyncInitResponse = call_proto(
-        &runner.entry,
-        "tearleads.engine.v1.EngineSyncService/SyncInit",
-        &pb::SyncInitRequest {
-            api_origin: params.api_origin.clone(),
-            app_kind: Some(params.app_kind.clone()),
-            user_id: params.user_id.clone(),
-            device_id: params.device_id.clone(),
-        },
-    )?;
-    if let Some(status) = init_resp.status {
-        runner.apply_status(status);
-    }
-    let sess_resp: pb::SyncSetSessionResponse = call_proto(
-        &runner.entry,
-        "tearleads.engine.v1.EngineSyncService/SyncSetSession",
-        &pb::SyncSetSessionRequest {
-            user_id: params.user_id.clone(),
-            token: (*runner.current_token).clone(),
-            issued_at_ms: params.issued_at_ms,
-            login_ws_ticket: None,
-        },
-    )?;
-    if let Some(status) = sess_resp.status {
-        runner.apply_status(status);
-    }
-    if let Some(creds_bytes) = params.credentials_proto.as_ref() {
-        let creds_req = pb::SyncInstallCredentialsRequest::decode(creds_bytes.as_slice())
-            .map_err(|err| format!("Failed to decode credentialsProtoBase64: {err}"))?;
-        let creds_resp: pb::SyncInstallCredentialsResponse = call_proto(
-            &runner.entry,
-            "tearleads.engine.v1.EngineSyncService/SyncInstallCredentials",
-            &creds_req,
-        )?;
-        if let Some(status) = creds_resp.status {
-            runner.apply_status(status);
-        }
-    }
-    if params.initial_crawl {
-        let crawl_resp: pb::SyncRequestCrawlResponse = call_proto(
-            &runner.entry,
-            "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl",
-            &pb::SyncRequestCrawlRequest {
-                parent_id: None,
-                container_id: None,
-                reset_backoff: true,
-                retry_item_id: None,
-            },
-        )?;
-        if let Some(status) = crawl_resp.status {
-            runner.apply_status(status);
-        }
-    }
-    let step_resp: pb::SyncStepResponse = call_proto(
-        &runner.entry,
-        "tearleads.engine.v1.EngineSyncService/SyncStep",
-        &pb::SyncStepRequest {},
-    )?;
-    if let Some(status) = step_resp.status {
-        runner.apply_status(status);
-    }
-    Ok(())
 }
 
 fn drive_cold_start_loop(

@@ -6,11 +6,15 @@ pub(crate) mod background;
 mod cold_start;
 mod cold_start_pump;
 pub(crate) mod events;
+pub(crate) mod handle_mode;
 mod http;
 pub(crate) mod proto;
 pub(crate) mod runtime;
 mod worker;
+mod ws_state;
 
+#[cfg(test)]
+mod lifecycle_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -114,6 +114,18 @@ pub(crate) fn decode_rpc_payload<M: tearleads_proto::Message + Default>(
     }
 }
 
+macro_rules! strip_outcome_status {
+    ($payload:expr, $resp_ty:ty, $variant:path) => {{
+        let mut msg = <$resp_ty>::decode($payload.as_slice()).ok()?;
+        let Some($variant(status)) = msg.outcome.as_mut() else {
+            return None;
+        };
+        let original = status.clone();
+        status.effects.clear();
+        (original, msg.encode_to_vec())
+    }};
+}
+
 /// Extracts `SyncStatus` (with its emitted `effects`) from `response_bytes`
 /// when `method` carries one, and returns `(original_status, stripped_rpc_response_bytes)`
 /// where `effects` has been cleared in the returned wire bytes so callers never
@@ -139,50 +151,26 @@ pub(crate) fn extract_and_strip_sync_status(
             status.effects.clear();
             (original, msg.encode_to_vec())
         }
-        SyncStatusResponseShape::DeleteContainerOutcome => {
-            let mut msg = pb::DeleteContainerResponse::decode(payload.as_slice()).ok()?;
-            let Some(pb::delete_container_response::Outcome::RemoteSyncStatus(status)) =
-                msg.outcome.as_mut()
-            else {
-                return None;
-            };
-            let original = status.clone();
-            status.effects.clear();
-            (original, msg.encode_to_vec())
-        }
-        SyncStatusResponseShape::PurgeContainerOutcome => {
-            let mut msg = pb::PurgeContainerResponse::decode(payload.as_slice()).ok()?;
-            let Some(pb::purge_container_response::Outcome::RemoteSyncStatus(status)) =
-                msg.outcome.as_mut()
-            else {
-                return None;
-            };
-            let original = status.clone();
-            status.effects.clear();
-            (original, msg.encode_to_vec())
-        }
-        SyncStatusResponseShape::EmptyTrashOutcome => {
-            let mut msg = pb::EmptyTrashResponse::decode(payload.as_slice()).ok()?;
-            let Some(pb::empty_trash_response::Outcome::RemoteSyncStatus(status)) =
-                msg.outcome.as_mut()
-            else {
-                return None;
-            };
-            let original = status.clone();
-            status.effects.clear();
-            (original, msg.encode_to_vec())
-        }
-        SyncStatusResponseShape::PurgeDocumentOutcome => {
-            let mut msg = pb::PurgeDocumentResponse::decode(payload.as_slice()).ok()?;
-            let Some(pb::purge_document_response::Outcome::RemoteSyncStatus(status)) =
-                msg.outcome.as_mut()
-            else {
-                return None;
-            };
-            let original = status.clone();
-            status.effects.clear();
-            (original, msg.encode_to_vec())
-        }
+        SyncStatusResponseShape::DeleteContainerOutcome => strip_outcome_status!(
+            payload,
+            pb::DeleteContainerResponse,
+            pb::delete_container_response::Outcome::RemoteSyncStatus
+        ),
+        SyncStatusResponseShape::PurgeContainerOutcome => strip_outcome_status!(
+            payload,
+            pb::PurgeContainerResponse,
+            pb::purge_container_response::Outcome::RemoteSyncStatus
+        ),
+        SyncStatusResponseShape::EmptyTrashOutcome => strip_outcome_status!(
+            payload,
+            pb::EmptyTrashResponse,
+            pb::empty_trash_response::Outcome::RemoteSyncStatus
+        ),
+        SyncStatusResponseShape::PurgeDocumentOutcome => strip_outcome_status!(
+            payload,
+            pb::PurgeDocumentResponse,
+            pb::purge_document_response::Outcome::RemoteSyncStatus
+        ),
         SyncStatusResponseShape::None => return None,
     };
 

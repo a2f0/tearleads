@@ -1,11 +1,9 @@
-//! Background sync coordinator, request parsing, cancellation control, and
-//! `mode = "drain"` exit-grace runner for
-//! `tearleads_native_engine_run_background_sync` and
-//! `tearleads_native_engine_cancel_background_sync`.
+//! Background sync request parsing, `mode = "drain"` exit-grace runner, and
+//! shared helpers for `tearleads_native_engine_run_background_sync`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -14,6 +12,7 @@ use tearleads_proto::engine::v1 as pb;
 use zeroize::Zeroizing;
 
 use super::cold_start::{ColdStartParams, run_cold_start_mode};
+use super::handle_mode::BackgroundRunGuard;
 use super::proto::{
     decode_rpc_payload, diff_slice_revisions, encode_rpc_request, index_slice_revisions,
 };
@@ -43,96 +42,6 @@ impl BackgroundSyncOutcome {
             Self::Cancelled => "cancelled",
             Self::SignInRequired => "sign_in_required",
             Self::OfflineOrError => "offline_or_error",
-        }
-    }
-}
-
-#[derive(Debug)]
-struct ActiveRunHandle {
-    cancel: Arc<AtomicBool>,
-    extra_wake: Option<Arc<Condvar>>,
-}
-
-/// Per-handle cancellation coordinator for active background sync runs.
-#[derive(Debug, Default)]
-pub(crate) struct BackgroundSyncControl {
-    active: Mutex<Option<ActiveRunHandle>>,
-    wake: Condvar,
-}
-
-impl BackgroundSyncControl {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    fn begin_run(self: &Arc<Self>) -> Result<BackgroundRunGuard, String> {
-        let mut guard = self
-            .active
-            .lock()
-            .map_err(|_| "Background sync control lock poisoned.".to_owned())?;
-        if guard.is_some() {
-            return Err("Background sync is already running on this handle.".to_owned());
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
-        *guard = Some(ActiveRunHandle {
-            cancel: Arc::clone(&cancel),
-            extra_wake: None,
-        });
-        Ok(BackgroundRunGuard {
-            control: Arc::clone(self),
-            cancel,
-        })
-    }
-
-    pub(crate) fn attach_wake(&self, extra_wake: Arc<Condvar>) {
-        if let Ok(mut guard) = self.active.lock()
-            && let Some(active) = guard.as_mut()
-        {
-            active.extra_wake = Some(extra_wake);
-        }
-    }
-
-    /// Cancels any active background sync run on this handle and wakes its
-    /// coordinator immediately.
-    pub(crate) fn request_cancel(&self) {
-        if let Ok(guard) = self.active.lock()
-            && let Some(active) = guard.as_ref()
-        {
-            active.cancel.store(true, Ordering::Release);
-            self.wake.notify_all();
-            if let Some(extra) = active.extra_wake.as_ref() {
-                extra.notify_all();
-            }
-        }
-    }
-
-    fn wait_for_cancel(&self, timeout: Duration, cancel: &AtomicBool) {
-        if cancel.load(Ordering::Acquire) || timeout.is_zero() {
-            return;
-        }
-        if let Ok(guard) = self.active.lock()
-            && !cancel.load(Ordering::Acquire)
-        {
-            let _ = self.wake.wait_timeout(guard, timeout);
-        }
-    }
-}
-
-pub(crate) struct BackgroundRunGuard {
-    pub(crate) control: Arc<BackgroundSyncControl>,
-    pub(crate) cancel: Arc<AtomicBool>,
-}
-
-impl Drop for BackgroundRunGuard {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-        if let Ok(mut guard) = self.control.active.lock() {
-            if let Some(active) = guard.take()
-                && let Some(extra) = active.extra_wake
-            {
-                extra.notify_all();
-            }
-            self.control.wake.notify_all();
         }
     }
 }
@@ -312,16 +221,13 @@ pub(crate) fn run_background_sync(
     req_json: &[u8],
 ) -> Result<Vec<u8>, String> {
     let request = parse_request(req_json)?;
-    let run_guard = entry.bg_sync.begin_run()?;
     match request {
-        BackgroundSyncRequest::Drain { budget } => Ok(run_drain_mode(entry, &run_guard, budget)),
+        BackgroundSyncRequest::Drain { budget } => {
+            let run_guard = entry.sync_state.begin_drain()?;
+            Ok(run_drain_mode(entry, &run_guard, budget))
+        }
         BackgroundSyncRequest::ColdStart(params) => {
-            if entry.has_active_driver() {
-                return Err(
-                    "Cannot run cold_start background sync while foreground native sync driver is active on this handle; use mode=\"drain\" or a dedicated handle."
-                        .to_owned(),
-                );
-            }
+            let run_guard = entry.sync_state.begin_cold_start()?;
             run_cold_start_mode(entry, &run_guard, &params)
         }
     }
@@ -367,7 +273,7 @@ fn run_drain_mode(
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             break BackgroundSyncOutcome::BudgetExhausted;
         };
-        run_guard.control.wait_for_cancel(
+        run_guard.state.wait_for_bg_cancel(
             remaining.min(Duration::from_millis(DRAIN_POLL_MS)),
             &run_guard.cancel,
         );

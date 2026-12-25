@@ -1,4 +1,4 @@
-//! Pure black-box C ABI v6 transport wrapper for conformance tests.
+//! Pure black-box C ABI v7 transport wrapper for conformance tests.
 //!
 //! Imports ONLY `tearleads_native::tearleads_native_*` symbols and
 //! `tearleads_proto` messages — zero internal Tearleads engine, client, core,

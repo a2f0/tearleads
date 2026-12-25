@@ -12,6 +12,40 @@ use crate::buffer::{
 };
 use crate::engine_entry::lookup_engine;
 
+fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
+    let config = NativeSyncDriverConfig::parse_json(raw)?;
+    let entry = lookup_engine(handle)?;
+    if let Some(prev) = entry.sync_state.begin_driver_reconfigure()? {
+        prev.shutdown();
+    }
+    if !config.enabled {
+        entry.events.close();
+        entry
+            .sync_state
+            .finish_driver_reconfigure(None)
+            .map_err(|(msg, _)| msg)?;
+        return Ok(());
+    }
+    let weak = Arc::downgrade(&entry);
+    let driver = match NativeSyncDriver::start(weak, Arc::clone(&entry.events), &config) {
+        Ok(d) => Arc::new(d),
+        Err(msg) => {
+            entry.sync_state.abort_driver_reconfigure();
+            return Err(msg);
+        }
+    };
+    entry
+        .sync_state
+        .finish_driver_reconfigure(Some(driver))
+        .map_err(|(msg, orphan)| {
+            if let Some(d) = orphan {
+                d.shutdown();
+            }
+            entry.events.close();
+            msg
+        })
+}
+
 /// Enables or disables the in-process Rust `NativeSyncDriver` on an open
 /// native engine handle.
 ///
@@ -33,53 +67,11 @@ pub unsafe extern "C" fn tearleads_native_engine_enable_native_sync(
     // SAFETY: Guarded FFI entry point reading validated config slice and writing optional error pointers.
     unsafe {
         ffi_guard(out_err_ptr, out_err_len, || {
-            let raw = match read_input_slice(config_ptr, config_len) {
-                Ok(slice) => slice,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                    return STATUS_ERROR;
-                }
-            };
-            let config = match NativeSyncDriverConfig::parse_json(raw) {
-                Ok(cfg) => cfg,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                    return STATUS_ERROR;
-                }
-            };
-            let entry = match lookup_engine(handle) {
-                Ok(entry) => entry,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                    return STATUS_ERROR;
-                }
-            };
-            let previous = match entry.take_driver() {
-                Ok(prev) => prev,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                    return STATUS_ERROR;
-                }
-            };
-            if let Some(prev) = previous {
-                prev.shutdown();
-            }
-            if !config.enabled {
-                entry.events.close();
-                return STATUS_OK;
-            }
-            let weak = Arc::downgrade(&entry);
-            let driver = match NativeSyncDriver::start(weak, Arc::clone(&entry.events), &config) {
-                Ok(d) => d,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
-                    return STATUS_ERROR;
-                }
-            };
-            match entry.install_driver(Arc::new(driver)) {
+            match read_input_slice(config_ptr, config_len)
+                .and_then(|raw| enable_native_sync_inner(handle, raw))
+            {
                 Ok(()) => STATUS_OK,
-                Err((msg, orphan)) => {
-                    orphan.shutdown();
+                Err(msg) => {
                     write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
                     STATUS_ERROR
                 }
@@ -135,21 +127,10 @@ pub unsafe extern "C" fn tearleads_native_engine_run_background_sync(
     // SAFETY: Guarded FFI entry point reading request bytes and writing output buffer.
     unsafe {
         ffi_guard(out_ptr, out_len, || {
-            let raw = match read_input_slice(req_ptr, req_len) {
-                Ok(slice) => slice,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_ptr, out_len);
-                    return STATUS_ERROR;
-                }
-            };
-            let entry = match lookup_engine(handle) {
-                Ok(entry) => entry,
-                Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_ptr, out_len);
-                    return STATUS_ERROR;
-                }
-            };
-            match run_background_sync(&entry, raw) {
+            let result = read_input_slice(req_ptr, req_len)
+                .and_then(|raw| Ok((lookup_engine(handle)?, raw)))
+                .and_then(|(entry, raw)| run_background_sync(&entry, raw));
+            match result {
                 Ok(json_bytes) => {
                     write_output_buffer(json_bytes, out_ptr, out_len);
                     STATUS_OK
@@ -175,7 +156,7 @@ pub unsafe extern "C" fn tearleads_native_engine_cancel_background_sync(handle: 
         let Ok(entry) = lookup_engine(handle) else {
             return STATUS_ERROR;
         };
-        entry.bg_sync.request_cancel();
+        entry.sync_state.request_bg_cancel();
         STATUS_OK
     }))
     .unwrap_or(STATUS_ERROR)

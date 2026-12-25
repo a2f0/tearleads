@@ -1,9 +1,9 @@
 //! Public handle API and shared coordination state for the in-process native
 //! Rust sync effect driver (`NativeSyncDriver`).
 //!
-//! Lock discipline: `NativeEngineEntry::instance` is ONLY locked during fast
-//! synchronous `dispatch_engine_proto_with_state` calls — NEVER during HTTP
-//! requests, WebSocket dials/polls, or driver shutdown joins.
+//! Lock hierarchy (strictly acyclic):
+//! `NativeEngineEntry::instance` -> `DriverShared` -> (leaf, never calls back
+//! into `instance` or joins threads). `PushEventQueue` is an independent leaf.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +17,10 @@ use tearleads_host::ws_port::{DEFAULT_WS_CONNECT_TIMEOUT_SECS, NativeWebSocketPo
 use tearleads_proto::engine::v1 as pb;
 
 use super::events::{NativePushEvent, PushEventQueue};
-use super::proto::{extract_and_strip_sync_status, parse_sync_init_origin, parse_sync_set_online};
+use super::proto::{
+    decode_rpc_request, extract_and_strip_sync_status, parse_sync_init_origin,
+    parse_sync_set_online,
+};
 use super::worker::run_driver_loop;
 use crate::engine_entry::NativeEngineEntry;
 
@@ -133,6 +136,12 @@ impl DriverShared {
         self.in_flight_http.clear();
     }
 
+    pub(crate) fn bump_ws_generation(&mut self) -> u64 {
+        self.ws_generation = self.ws_generation.saturating_add(1);
+        self.completed_ws_dial.clear();
+        self.ws_generation
+    }
+
     fn bump_generation_and_reset(&mut self) -> u64 {
         self.generation = self.generation.saturating_add(1);
         self.ws_generation = self.ws_generation.saturating_add(1);
@@ -190,49 +199,20 @@ impl NativeSyncDriver {
         })
     }
 
-    /// Applies synchronous pre-dispatch lifecycle resets (`SyncInit`,
-    /// `SyncSetOnline(false)`, `SyncLogout`) and returns the generation tag
-    /// under which any effects from this `proto_call` should be scheduled.
-    pub(crate) fn before_proto_call(&self, method: &str, payload: &[u8]) -> u64 {
-        let Ok(mut guard) = self.shared.lock() else {
-            return 0;
-        };
-        match method {
-            "tearleads.engine.v1.EngineSyncService/SyncInit" => {
-                if let Some(origin) = parse_sync_init_origin(payload) {
-                    guard.http_port = build_http_port(&origin, guard.http_timeout).ok();
-                }
-                let driver_gen = guard.bump_generation_and_reset();
-                self.wake.notify_all();
-                driver_gen
-            }
-            "tearleads.engine.v1.EngineSyncService/SyncSetOnline" => {
-                if parse_sync_set_online(payload) == Some(false) {
-                    guard.cancel_in_flight_http();
-                }
-                guard.generation
-            }
-            "tearleads.engine.v1.EngineSyncService/SyncLogout" => {
-                let driver_gen = guard.bump_generation_and_reset();
-                self.wake.notify_all();
-                driver_gen
-            }
-            _ => guard.generation,
-        }
-    }
-
-    /// Extracts and strips `SyncStatus.effects` from a completed `proto_call`
-    /// response, handing transport effects to the driver loop.
-    pub(crate) fn after_proto_call(
+    /// Atomically processes a completed `proto_call` while the caller still
+    /// holds `entry.instance.lock()`, ensuring lifecycle transitions (`SyncInit`,
+    /// `SyncSetOnline(false)`, `SyncLogout`) and effect scheduling are strictly
+    /// serialized with engine execution and skipped whenever the RPC returned
+    /// an error.
+    pub(crate) fn on_proto_call_completed(
         &self,
-        generation: u64,
-        method: &str,
+        request_bytes: &[u8],
         response_bytes: &[u8],
     ) -> Option<Vec<u8>> {
+        let decoded = decode_rpc_request(request_bytes)?;
+        let method = decoded.method.as_str();
         let (status, stripped_bytes) = extract_and_strip_sync_status(method, response_bytes)?;
-        if status.effects.is_empty() {
-            return Some(stripped_bytes);
-        }
+
         let mut transport_effects = Vec::with_capacity(status.effects.len());
         let mut invalidated = BTreeSet::new();
         for effect in status.effects {
@@ -244,21 +224,48 @@ impl NativeSyncDriver {
                 None => {}
             }
         }
+
+        let mut should_wake = false;
+        if let Ok(mut guard) = self.shared.lock()
+            && !guard.shutdown
+        {
+            match method {
+                "tearleads.engine.v1.EngineSyncService/SyncInit" => {
+                    if let Some(origin) = parse_sync_init_origin(&decoded.payload) {
+                        guard.http_port = build_http_port(&origin, guard.http_timeout).ok();
+                    }
+                    let _ = guard.bump_generation_and_reset();
+                    should_wake = true;
+                }
+                "tearleads.engine.v1.EngineSyncService/SyncSetOnline" => {
+                    if parse_sync_set_online(&decoded.payload) == Some(false) {
+                        guard.cancel_in_flight_http();
+                        let _ = guard.bump_ws_generation();
+                        should_wake = true;
+                    }
+                }
+                "tearleads.engine.v1.EngineSyncService/SyncLogout" => {
+                    let _ = guard.bump_generation_and_reset();
+                    should_wake = true;
+                }
+                _ => {}
+            }
+            if !transport_effects.is_empty() {
+                let current_gen = guard.generation;
+                guard.commands.push_back(DriverCommand::ApplyEffects {
+                    generation: current_gen,
+                    effects: transport_effects,
+                });
+                should_wake = true;
+            }
+        }
+        if should_wake {
+            self.wake.notify_all();
+        }
         if !invalidated.is_empty() {
             self.events.push(NativePushEvent::InvalidateSlices {
                 slice_keys: invalidated.into_iter().collect(),
             });
-        }
-        if !transport_effects.is_empty()
-            && let Ok(mut guard) = self.shared.lock()
-            && !guard.shutdown
-            && guard.generation == generation
-        {
-            guard.commands.push_back(DriverCommand::ApplyEffects {
-                generation,
-                effects: transport_effects,
-            });
-            self.wake.notify_all();
         }
         Some(stripped_bytes)
     }
@@ -277,5 +284,11 @@ impl NativeSyncDriver {
         {
             let _ = handle.join();
         }
+    }
+}
+
+impl Drop for NativeSyncDriver {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }

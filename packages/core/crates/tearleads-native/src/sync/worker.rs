@@ -1,14 +1,14 @@
 //! Foreground [`super::runtime::NativeSyncDriver`] actor loop:
-//! dispatches effect batches, polls active WebSocket frames, fires due timers,
-//! and delivers results back into the engine with slice-revision diffing.
+//! dispatches effect batches, manages the explicit [`WsTransportState`] state
+//! machine, fires due timers, and delivers callbacks into the engine only when
+//! the driver's generation is still current under `entry.instance.lock()`.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::AtomicUsize;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort as _, WebSocketState};
-use tearleads_host::ws_port::{NativeWebSocketPort, WebSocketPoll};
+use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort as _};
+use tearleads_host::ws_port::WebSocketPoll;
 use tearleads_proto::engine::v1 as pb;
 
 use super::events::{NativePushEvent, PushEventQueue};
@@ -18,36 +18,18 @@ use super::proto::{
     index_slice_revisions,
 };
 use super::runtime::{CompletedHttp, CompletedWsDial, DriverCommand, DriverShared};
+use super::ws_state::{DriverLoopState, WsTransportState};
 use crate::engine_entry::NativeEngineEntry;
 
 const WS_POLL_INTERVAL_MS: u64 = 15;
 const MAX_IDLE_TIMER_WAIT_MS: u64 = 500;
 
-pub(crate) struct DriverLoopState {
-    pub(crate) ws: Option<NativeWebSocketPort>,
-    pub(crate) timers: BTreeMap<u64, Instant>,
-    pub(crate) http_workers_active: Arc<AtomicUsize>,
-}
-
-impl DriverLoopState {
-    fn new() -> Self {
-        Self {
-            ws: None,
-            timers: BTreeMap::new(),
-            http_workers_active: Arc::new(AtomicUsize::new(0)),
-        }
-    }
-
-    fn reset_transport(&mut self) {
-        self.timers.clear();
-        if let Some(mut ws) = self.ws.take() {
-            ws.close(Some(1000), Some("driver_reset"));
-        }
-    }
-}
-
+/// Dispatches one engine sync callback while checking under `entry.instance`
+/// that `shared` is neither shut down nor moved to a newer generation.
 pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
     entry: &Arc<NativeEngineEntry>,
+    shared: &Arc<Mutex<DriverShared>>,
+    expected_generation: u64,
     method: &str,
     req: &Req,
 ) -> Option<(pb::SyncStatus, Vec<String>)> {
@@ -60,6 +42,12 @@ pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
         let Ok(mut inst) = entry.instance.lock() else {
             return None;
         };
+        let still_valid = shared
+            .lock()
+            .is_ok_and(|g| !g.shutdown && g.generation == expected_generation);
+        if !still_valid {
+            return None;
+        }
         let before = inst.dispatch_raw(&list_req);
         let resp = inst.dispatch_raw(&call_req);
         let after = inst.dispatch_raw(&list_req);
@@ -76,7 +64,9 @@ pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
     Some((status, dirty_slices))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_callback_status(
+    entry: &Arc<NativeEngineEntry>,
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
@@ -103,11 +93,12 @@ pub(crate) fn apply_callback_status(
     }
     events.push(NativePushEvent::from_sync_status(status));
     if !follow_up.is_empty() {
-        execute_effects(state, shared, wake, events, generation, follow_up);
+        execute_effects(entry, state, shared, wake, events, generation, follow_up);
     }
 }
 
 fn execute_effects(
+    entry: &Arc<NativeEngineEntry>,
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
@@ -115,6 +106,7 @@ fn execute_effects(
     generation: u64,
     effects: Vec<pb::HostEffect>,
 ) {
+    let mut ws_send_failed = false;
     for effect in effects {
         let Some(inner) = effect.effect else {
             continue;
@@ -124,11 +116,12 @@ fn execute_effects(
                 spawn_http_effect(state, shared, wake, events, generation, &http_eff);
             }
             pb::host_effect::Effect::ConnectWebSocket(ws_eff) => {
+                ws_send_failed = false;
                 spawn_ws_dial(state, shared, wake, generation, ws_eff.url.clone());
             }
             pb::host_effect::Effect::SendWebSocket(send_eff) => {
                 if let Some(frame) = send_eff.frame.as_ref()
-                    && let Some(ws) = state.ws.as_mut()
+                    && let Some(ws) = state.ws.open_port_mut()
                 {
                     let port_frame = match frame {
                         pb::send_web_socket_effect::Frame::Text(t) => {
@@ -141,18 +134,18 @@ fn execute_effects(
                     if let Err(err) = ws.send(port_frame)
                         && !matches!(err, PortError::Busy(_))
                     {
-                        state.ws = None;
+                        disconnect_ws_and_bump(state, shared, None, None);
                         events.push(NativePushEvent::SyncTrace {
                             message: format!("WebSocket send failed: {err}"),
                         });
+                        ws_send_failed = true;
                     }
                 }
             }
             pb::host_effect::Effect::CloseWebSocket(close_eff) => {
-                if let Some(mut ws) = state.ws.take() {
-                    let code = close_eff.code.and_then(|c| u16::try_from(c).ok());
-                    ws.close(code, close_eff.reason.as_deref());
-                }
+                ws_send_failed = false;
+                let code = close_eff.code.and_then(|c| u16::try_from(c).ok());
+                disconnect_ws_and_bump(state, shared, code, close_eff.reason.as_deref());
             }
             pb::host_effect::Effect::ScheduleTimer(t) => {
                 state.timers.insert(
@@ -172,6 +165,31 @@ fn execute_effects(
             }
         }
     }
+    if ws_send_failed
+        && let Some((status, dirty)) = dispatch_engine_callback(
+            entry,
+            shared,
+            generation,
+            "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
+            &pb::SyncOnWsCloseRequest { code: Some(1006) },
+        )
+    {
+        apply_callback_status(
+            entry, state, shared, wake, events, generation, &status, dirty,
+        );
+    }
+}
+
+fn disconnect_ws_and_bump(
+    state: &mut DriverLoopState,
+    shared: &Arc<Mutex<DriverShared>>,
+    code: Option<u16>,
+    reason: Option<&str>,
+) {
+    state.close_socket_local(code, reason);
+    if let Ok(mut guard) = shared.lock() {
+        let _ = guard.bump_ws_generation();
+    }
 }
 
 fn poll_active_websocket(
@@ -186,7 +204,7 @@ fn poll_active_websocket(
     let mut closed_code: Option<u32> = None;
     let mut close_trace: Option<String> = None;
 
-    if let Some(ws) = state.ws.as_mut() {
+    if let Some(ws) = state.ws.open_port_mut() {
         loop {
             match ws.try_recv_frame() {
                 Ok(WebSocketPoll::Frame(WebSocketFrame::Text(text))) => incoming_text.push(text),
@@ -216,24 +234,32 @@ fn poll_active_websocket(
     for text in incoming_text {
         if let Some((status, dirty)) = dispatch_engine_callback(
             entry,
+            shared,
+            generation,
             "tearleads.engine.v1.EngineSyncService/SyncOnWsFrame",
             &pb::SyncOnWsFrameRequest { text },
         ) {
-            apply_callback_status(state, shared, wake, events, generation, &status, dirty);
+            apply_callback_status(
+                entry, state, shared, wake, events, generation, &status, dirty,
+            );
         }
     }
 
     if let Some(code) = closed_code {
-        state.ws = None;
+        disconnect_ws_and_bump(state, shared, None, None);
         if let Some(trace) = close_trace {
             events.push(NativePushEvent::SyncTrace { message: trace });
         }
         if let Some((status, dirty)) = dispatch_engine_callback(
             entry,
+            shared,
+            generation,
             "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
             &pb::SyncOnWsCloseRequest { code: Some(code) },
         ) {
-            apply_callback_status(state, shared, wake, events, generation, &status, dirty);
+            apply_callback_status(
+                entry, state, shared, wake, events, generation, &status, dirty,
+            );
         }
     }
 }
@@ -241,10 +267,9 @@ fn poll_active_websocket(
 struct DriverBatch {
     shutdown: bool,
     generation: u64,
-    ws_generation: u64,
-    commands: std::collections::VecDeque<DriverCommand>,
-    http_done: std::collections::VecDeque<CompletedHttp>,
-    ws_dials: std::collections::VecDeque<CompletedWsDial>,
+    commands: VecDeque<DriverCommand>,
+    http_done: VecDeque<CompletedHttp>,
+    ws_dials: VecDeque<CompletedWsDial>,
 }
 
 fn wait_for_driver_batch(
@@ -258,10 +283,7 @@ fn wait_for_driver_batch(
         && guard.completed_ws_dial.is_empty()
         && !guard.shutdown
     {
-        let has_ws = state
-            .ws
-            .as_ref()
-            .is_some_and(|w| w.state() == WebSocketState::Open);
+        let has_ws = state.ws.is_open();
         let next_timer = state.timers.values().min().copied();
         guard = match compute_loop_wait(has_ws, next_timer) {
             Some(dur) if !dur.is_zero() => wake.wait_timeout(guard, dur).ok()?.0,
@@ -272,7 +294,6 @@ fn wait_for_driver_batch(
     Some(DriverBatch {
         shutdown: guard.shutdown,
         generation: guard.generation,
-        ws_generation: guard.ws_generation,
         commands: std::mem::take(&mut guard.commands),
         http_done: std::mem::take(&mut guard.completed_http),
         ws_dials: std::mem::take(&mut guard.completed_ws_dial),
@@ -285,37 +306,65 @@ fn handle_ws_dial_result(
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
     events: &Arc<PushEventQueue>,
-    gens: (u64, u64),
     dial: CompletedWsDial,
 ) {
-    let (generation, ws_generation) = gens;
-    if dial.generation != generation || dial.ws_generation != ws_generation {
+    let is_live = shared.lock().is_ok_and(|g| {
+        !g.shutdown && g.generation == dial.generation && g.ws_generation == dial.ws_generation
+    });
+    let expecting = matches!(
+        state.ws,
+        WsTransportState::Dialing { ws_gen } if ws_gen == dial.ws_generation
+    );
+    if !is_live || !expecting {
         if let Ok(mut ws) = dial.result {
             ws.close(Some(1000), Some("stale_dial"));
         }
         return;
     }
     match dial.result {
-        Ok(ws) => {
-            state.ws = Some(ws);
+        Ok(port) => {
+            state.ws = WsTransportState::Open(Box::new(port));
             if let Some((status, dirty)) = dispatch_engine_callback(
                 entry,
+                shared,
+                dial.generation,
                 "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
                 &pb::SyncOnWsOpenRequest {},
             ) {
-                apply_callback_status(state, shared, wake, events, generation, &status, dirty);
+                apply_callback_status(
+                    entry,
+                    state,
+                    shared,
+                    wake,
+                    events,
+                    dial.generation,
+                    &status,
+                    dirty,
+                );
             }
         }
         Err(err) => {
+            state.ws = WsTransportState::Disconnected;
             events.push(NativePushEvent::SyncTrace {
                 message: format!("WebSocket open failed: {err}"),
             });
             if let Some((status, dirty)) = dispatch_engine_callback(
                 entry,
+                shared,
+                dial.generation,
                 "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
                 &pb::SyncOnWsCloseRequest { code: Some(1006) },
             ) {
-                apply_callback_status(state, shared, wake, events, generation, &status, dirty);
+                apply_callback_status(
+                    entry,
+                    state,
+                    shared,
+                    wake,
+                    events,
+                    dial.generation,
+                    &status,
+                    dirty,
+                );
             }
         }
     }
@@ -344,21 +393,21 @@ pub(crate) fn run_driver_loop(
                     generation: eff_gen,
                     effects,
                 } if eff_gen == batch.generation => {
-                    execute_effects(&mut state, shared, wake, events, batch.generation, effects);
+                    execute_effects(
+                        &entry,
+                        &mut state,
+                        shared,
+                        wake,
+                        events,
+                        batch.generation,
+                        effects,
+                    );
                 }
                 DriverCommand::ApplyEffects { .. } => {}
             }
         }
         for dial in batch.ws_dials {
-            handle_ws_dial_result(
-                &entry,
-                &mut state,
-                shared,
-                wake,
-                events,
-                (batch.generation, batch.ws_generation),
-                dial,
-            );
+            handle_ws_dial_result(&entry, &mut state, shared, wake, events, dial);
         }
         for completed in batch.http_done {
             handle_completed_http(&entry, &mut state, shared, wake, events, completed);
@@ -373,10 +422,13 @@ pub(crate) fn run_driver_loop(
             state.timers.remove(&timer_id);
             if let Some((status, dirty)) = dispatch_engine_callback(
                 &entry,
+                shared,
+                batch.generation,
                 "tearleads.engine.v1.EngineSyncService/SyncOnTimer",
                 &pb::SyncOnTimerRequest { timer_id },
             ) {
                 apply_callback_status(
+                    &entry,
                     &mut state,
                     shared,
                     wake,
@@ -387,7 +439,7 @@ pub(crate) fn run_driver_loop(
                 );
             }
         }
-        if state.ws.is_some() {
+        if state.ws.is_open() {
             poll_active_websocket(&entry, &mut state, shared, wake, events, batch.generation);
         }
     }

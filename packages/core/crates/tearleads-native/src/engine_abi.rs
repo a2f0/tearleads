@@ -19,7 +19,6 @@ use crate::buffer::{
 use crate::engine_blobs::NativeBlobBackend;
 use crate::engine_entry::{NativeEngineInstance, lookup_engine, register_engine, remove_engine};
 use crate::sqlite_abi::decode_guard_fn;
-use crate::sync::proto::decode_rpc_request;
 
 /// Native [`EngineHostCallbacks`] adapter bypassing JSON SQL/blob shims via
 /// direct overrides over `NativeSqliteConnection` and `NativeBlobBackend`.
@@ -86,6 +85,18 @@ impl EngineHostCallbacks for NativeEngineHost {
             .lock()
             .map_err(|_| BlobError::Io("native engine blob lock poisoned".to_owned()))?;
         guard.delete(storage_key)
+    }
+}
+
+#[cfg(test)]
+impl NativeEngineHost {
+    pub(crate) fn with_db_for_test<R>(
+        &self,
+        f: impl FnOnce(&mut NativeSqliteConnection) -> R,
+    ) -> R {
+        #[allow(clippy::expect_used)]
+        let mut guard = self.db.lock().expect("test db lock");
+        f(&mut guard)
     }
 }
 
@@ -325,13 +336,7 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     return STATUS_ERROR;
                 }
             };
-            let active_driver = entry.active_driver();
-            let pre_call = active_driver.as_ref().and_then(|driver| {
-                let decoded = decode_rpc_request(req)?;
-                let driver_gen = driver.before_proto_call(&decoded.method, &decoded.payload);
-                Some((driver_gen, decoded.method.clone()))
-            });
-            let resp = {
+            let final_resp = {
                 let Ok(mut inst) = entry.instance.lock() else {
                     write_error_json(
                         "invalid",
@@ -342,13 +347,12 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     );
                     return STATUS_ERROR;
                 };
-                inst.dispatch_raw(req)
-            };
-            let final_resp = match (active_driver.as_ref(), pre_call) {
-                (Some(driver), Some((driver_gen, method))) => driver
-                    .after_proto_call(driver_gen, &method, &resp)
-                    .unwrap_or(resp),
-                _ => resp,
+                let resp = inst.dispatch_raw(req);
+                if let Some(driver) = entry.sync_state.active_driver() {
+                    driver.on_proto_call_completed(req, &resp).unwrap_or(resp)
+                } else {
+                    resp
+                }
             };
             write_output_buffer(final_resp, out_ptr, out_len);
             STATUS_OK
@@ -356,9 +360,9 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
     }
 }
 
-/// Closes a native engine handle, stopping any active native sync driver or
-/// background sync pass, zeroizing installed session secrets, and dropping its
-/// SQLite connection and blob backend.
+/// Closes a native engine handle, cancelling and awaiting any active background
+/// sync pass, shutting down any active native sync driver, zeroizing installed
+/// session secrets, and dropping its SQLite connection and blob backend.
 ///
 /// # Safety
 /// Safe to call with any handle value; closing an unknown handle returns an error.
@@ -369,11 +373,7 @@ pub unsafe extern "C" fn tearleads_native_engine_close(handle: u64) -> i32 {
         let Ok(Some(entry)) = remove_engine(handle) else {
             return STATUS_ERROR;
         };
-        entry.bg_sync.request_cancel();
-        if let Ok(Some(driver)) = entry.take_driver() {
-            driver.shutdown();
-        }
-        entry.events.close();
+        entry.sync_state.close_and_wait(&entry.events);
         let mut inst = entry
             .instance
             .lock()
