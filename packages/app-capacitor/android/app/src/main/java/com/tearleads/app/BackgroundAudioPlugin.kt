@@ -51,7 +51,6 @@ class BackgroundAudioPlugin : Plugin() {
     private var connection: ControllerConnection = ControllerConnection.Disconnected
     private var progressJob: Job? = null
     private var lastSnapshot: BackgroundAudioSnapshot = BackgroundAudioSnapshot.IDLE
-    private var lastErrorMessage: String? = null
 
     private val controllerListener = object : MediaController.Listener {
         override fun onDisconnected(controller: MediaController) {
@@ -60,9 +59,7 @@ class BackgroundAudioPlugin : Plugin() {
                 if (active.controller !== controller) {
                     return@launch
                 }
-                connection = ControllerConnection.Disconnected
-                detachController(controller)
-                lastErrorMessage = null
+                transitionConnection(ControllerConnection.Disconnected)
                 emitIfChanged(BackgroundAudioSnapshot.IDLE)
             }
         }
@@ -70,9 +67,6 @@ class BackgroundAudioPlugin : Plugin() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState != Player.STATE_IDLE) {
-                lastErrorMessage = null
-            }
             syncAndNotify()
         }
 
@@ -82,7 +76,6 @@ class BackgroundAudioPlugin : Plugin() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            lastErrorMessage = null
             syncAndNotify()
         }
 
@@ -95,36 +88,24 @@ class BackgroundAudioPlugin : Plugin() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            lastErrorMessage = error.localizedMessage ?: "Audio playback failed."
             updateProgressTicker(false)
             syncAndNotify()
         }
     }
 
     override fun handleOnDestroy() {
-        val previous = connection
-        connection = ControllerConnection.Destroyed
-        progressJob?.cancel()
-        progressJob = null
-        when (previous) {
-            is ControllerConnection.Connected -> {
-                previous.controller.removeListener(playerListener)
-                previous.controller.release()
-            }
-            is ControllerConnection.Connecting -> {
-                val err = IllegalStateException("BackgroundAudio plugin has been destroyed.")
-                previous.waiters.forEach { it(Result.failure(err)) }
-                previous.waiters.clear()
-                MediaController.releaseFuture(previous.future)
-            }
-            ControllerConnection.Disconnected, ControllerConnection.Destroyed -> Unit
-        }
+        transitionConnection(ControllerConnection.Destroyed)
         scope.cancel()
     }
 
     @PluginMethod
     fun getState(call: PluginCall) {
         scope.launch {
+            if (connection is ControllerConnection.Disconnected && !BackgroundAudioService.isRunning) {
+                lastSnapshot = BackgroundAudioSnapshot.IDLE
+                call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
+                return@launch
+            }
             withController(call) { ctrl ->
                 val snapshot = readSnapshot(ctrl)
                 lastSnapshot = snapshot
@@ -142,7 +123,7 @@ class BackgroundAudioPlugin : Plugin() {
             return
         }
         val title = call.getString("title") ?: ""
-        val mimeType = call.getString("mimeType")
+        val mimeType = normalizeAudioMimeType(call.getString("mimeType"))
         val canonicalFile = resolveAllowedCacheAudioFile(fileUri, context.cacheDir)
         if (canonicalFile == null) {
             call.reject("fileUri must point to a local cached audio file.", "INVALID_ARGUMENT")
@@ -151,7 +132,6 @@ class BackgroundAudioPlugin : Plugin() {
 
         scope.launch {
             withController(call) { ctrl ->
-                lastErrorMessage = null
                 val metadata = MediaMetadata.Builder()
                     .setTitle(title)
                     .build()
@@ -159,7 +139,7 @@ class BackgroundAudioPlugin : Plugin() {
                     .setMediaId(trackId)
                     .setUri(Uri.fromFile(canonicalFile))
                     .setMediaMetadata(metadata)
-                if (!mimeType.isNullOrBlank()) {
+                if (mimeType != null) {
                     itemBuilder.setMimeType(mimeType)
                 }
                 ctrl.setMediaItem(itemBuilder.build())
@@ -243,13 +223,15 @@ class BackgroundAudioPlugin : Plugin() {
                     call.reject("BackgroundAudio plugin has been destroyed.", "PLUGIN_DESTROYED")
                 }
                 ControllerConnection.Disconnected -> {
-                    lastErrorMessage = null
+                    // Stop any surviving in-process playback service (for example after
+                    // Activity/WebView recreation) without spinning up a new service
+                    // when playback is already inactive.
+                    BackgroundAudioService.stopPlaybackIfRunning()
                     emitIfChanged(BackgroundAudioSnapshot.IDLE)
                     call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
                 }
                 is ControllerConnection.Connecting, is ControllerConnection.Connected -> {
                     withController(call) { ctrl ->
-                        lastErrorMessage = null
                         updateProgressTicker(false)
                         ctrl.stop()
                         ctrl.clearMediaItems()
@@ -258,6 +240,35 @@ class BackgroundAudioPlugin : Plugin() {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Single transition point for [connection], ensuring previous controller or
+     * in-flight future resources are torn down cleanly when leaving a state.
+     */
+    private fun transitionConnection(next: ControllerConnection) {
+        val previous = connection
+        if (previous === next) {
+            return
+        }
+        connection = next
+        if (previous is ControllerConnection.Connected) {
+            updateProgressTicker(false)
+            previous.controller.removeListener(playerListener)
+            previous.controller.release()
+        } else if (previous is ControllerConnection.Connecting && next !is ControllerConnection.Connected) {
+            val err = IllegalStateException("BackgroundAudio plugin connection closed.")
+            val waiters = previous.waiters.toList()
+            previous.waiters.clear()
+            waiters.forEach { it(Result.failure(err)) }
+            MediaController.releaseFuture(previous.future)
+        }
+        if (next is ControllerConnection.Connected) {
+            next.controller.addListener(playerListener)
+            updateProgressTicker(next.controller.isPlaying)
+        } else if (next is ControllerConnection.Destroyed) {
+            updateProgressTicker(false)
         }
     }
 
@@ -270,8 +281,7 @@ class BackgroundAudioPlugin : Plugin() {
                 if (current.controller.isConnected) {
                     action(current.controller)
                 } else {
-                    connection = ControllerConnection.Disconnected
-                    detachController(current.controller)
+                    transitionConnection(ControllerConnection.Disconnected)
                     connectAndRun(call, action)
                 }
             }
@@ -296,7 +306,7 @@ class BackgroundAudioPlugin : Plugin() {
             future = future,
             waiters = mutableListOf(wrapWaiter(call, action)),
         )
-        connection = connecting
+        transitionConnection(connecting)
 
         future.addListener(
             {
@@ -312,13 +322,11 @@ class BackgroundAudioPlugin : Plugin() {
                         resolved.release()
                         return@addListener
                     }
-                    connection = ControllerConnection.Connected(resolved)
-                    resolved.addListener(playerListener)
-                    updateProgressTicker(resolved.isPlaying)
+                    transitionConnection(ControllerConnection.Connected(resolved))
                     waiters.forEach { it(Result.success(resolved)) }
                 } catch (error: Exception) {
                     if (connection === connecting) {
-                        connection = ControllerConnection.Disconnected
+                        transitionConnection(ControllerConnection.Disconnected)
                     }
                     waiters.forEach { it(Result.failure(error)) }
                 }
@@ -349,16 +357,13 @@ class BackgroundAudioPlugin : Plugin() {
         )
     }
 
-    private fun detachController(ctrl: MediaController) {
-        updateProgressTicker(false)
-        ctrl.removeListener(playerListener)
-        ctrl.release()
-    }
-
     private fun readSnapshot(ctrl: MediaController): BackgroundAudioSnapshot {
         val item = ctrl.currentMediaItem
         val trackId = item?.mediaId?.takeIf { it.isNotEmpty() }
         val title = item?.mediaMetadata?.title?.toString() ?: ""
+        val errorMessage = ctrl.playerError?.let { error ->
+            error.localizedMessage ?: "Audio playback failed."
+        }
         return resolveBackgroundAudioSnapshot(
             trackId = trackId,
             title = title,
@@ -366,7 +371,7 @@ class BackgroundAudioPlugin : Plugin() {
             isPlaying = ctrl.isPlaying,
             positionMs = ctrl.currentPosition,
             durationMs = ctrl.duration,
-            errorMessage = lastErrorMessage,
+            errorMessage = errorMessage,
         )
     }
 

@@ -1,10 +1,15 @@
-import type { BackgroundAudioPlayer } from "../../src/host/BackgroundAudioPlayer";
+import type {
+  BackgroundAudioPlayer,
+  BackgroundAudioSnapshot,
+} from "../../src/host/BackgroundAudioPlayer";
+
+const IDLE_SNAPSHOT: BackgroundAudioSnapshot = { status: "idle" };
 
 export function createStubBackgroundAudioPlayer(
   overrides: Partial<BackgroundAudioPlayer> = {},
 ): BackgroundAudioPlayer {
   return {
-    getSnapshot: () => ({ status: "idle" }),
+    getSnapshot: () => IDLE_SNAPSHOT,
     loadAndPlay: async () => undefined,
     pause: async () => undefined,
     resume: async () => undefined,

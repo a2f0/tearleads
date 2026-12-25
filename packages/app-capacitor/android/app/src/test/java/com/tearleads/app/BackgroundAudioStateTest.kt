@@ -85,6 +85,10 @@ class BackgroundAudioStateTest {
         assertEquals(60_000L, computeSkippedPositionMs(55_000L, 15.0, 60_000L))
         assertNull(sanitizeDurationSeconds(-1L))
         assertEquals(30.0, sanitizeDurationSeconds(30_000L)!!, 0.001)
+        assertEquals("audio/mp4", normalizeAudioMimeType("audio/mp4; codecs=mp4a.40.2"))
+        assertEquals("audio/mpeg", normalizeAudioMimeType(" audio/mpeg "))
+        assertNull(normalizeAudioMimeType("  "))
+        assertNull(normalizeAudioMimeType(null))
     }
 
     @Test

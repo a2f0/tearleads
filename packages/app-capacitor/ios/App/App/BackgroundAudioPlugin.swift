@@ -2,13 +2,15 @@ import AVFoundation
 import Capacitor
 import Foundation
 import MediaPlayer
+import os
 
 /// Native iOS background audio plugin backed by `AVAudioSession` (`.playback`),
 /// `AVPlayer`, `MPNowPlayingInfoCenter`, and `MPRemoteCommandCenter`.
 ///
 /// Playback continues when the user switches apps or locks the screen, with
-/// lock-screen and Control Center transport controls. Calling `stop` pauses
-/// playback, clears Now Playing metadata, and deactivates the audio session.
+/// lock-screen and Control Center transport controls enabled only while a track
+/// is active. Calling `stop` pauses playback, disables remote commands, clears
+/// Now Playing metadata, and deactivates the audio session.
 @objc(BackgroundAudioPlugin)
 final class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "BackgroundAudioPlugin"
@@ -27,11 +29,7 @@ final class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     override func load() {
         Task { @MainActor [weak self] in
-            guard let self else {
-                return
-            }
-            let controller = self.ensureController()
-            controller.installObserversAndCommands()
+            self?.ensureController().installSystemObservers()
         }
     }
 
@@ -124,12 +122,13 @@ final class BackgroundAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 }
 
 /// Main-actor controller owning the `AVPlayer`, `AVAudioSession`, Now Playing
-/// metadata, and remote transport command registrations.
+/// metadata, and scoped remote transport command registrations.
 @MainActor
 private final class BackgroundAudioController {
     private static let skipIntervalSeconds: Double = 15
 
     private let onStateChange: ([String: Any]) -> Void
+    private let remoteCommandsActive = OSAllocatedUnfairLock(initialState: false)
     private var state: BackgroundAudioState = .idle
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -146,13 +145,8 @@ private final class BackgroundAudioController {
         backgroundAudioPayload(for: state)
     }
 
-    func installObserversAndCommands() {
-        installSystemObservers()
-        installRemoteCommands()
-    }
-
     func loadAndPlay(trackId: String, title: String, fileURL: URL, mimeType: String?) -> [String: Any] {
-        installObserversAndCommands()
+        installSystemObservers()
         tearDownPlayer()
 
         activeGeneration &+= 1
@@ -188,7 +182,7 @@ private final class BackgroundAudioController {
         }
         notificationTokens.removeAll()
         tearDownPlayer()
-        removeRemoteCommands()
+        disableRemoteCommands()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
@@ -215,6 +209,10 @@ private final class BackgroundAudioController {
                 false,
                 options: [.notifyOthersOnDeactivation]
             )
+        case .enableRemoteCommands:
+            enableRemoteCommands()
+        case .disableRemoteCommands:
+            disableRemoteCommands()
         case .playerPlay:
             player?.play()
         case .playerPause:
@@ -232,16 +230,41 @@ private final class BackgroundAudioController {
     }
 
     private func refreshNowPlayingInfo() {
-        guard state.trackId != nil, state.phase != .idle, state.phase != .error else {
+        let title: String
+        let elapsed: Double
+        let rate: Double
+        let duration: Double?
+        switch state {
+        case let .loading(_, trackTitle):
+            title = trackTitle
+            elapsed = 0
+            rate = 0
+            duration = nil
+        case let .playing(_, trackTitle, positionSeconds, durationSeconds):
+            title = trackTitle
+            elapsed = positionSeconds
+            rate = 1.0
+            duration = durationSeconds
+        case let .paused(_, trackTitle, positionSeconds, durationSeconds, _):
+            title = trackTitle
+            elapsed = positionSeconds
+            rate = 0
+            duration = durationSeconds
+        case let .ended(_, trackTitle, durationSeconds):
+            title = trackTitle
+            elapsed = durationSeconds ?? 0
+            rate = 0
+            duration = durationSeconds
+        case .idle, .error:
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: state.title,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: state.positionSeconds,
-            MPNowPlayingInfoPropertyPlaybackRate: state.phase == .playing ? 1.0 : 0.0
+            MPMediaItemPropertyTitle: title,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: rate
         ]
-        if let duration = state.durationSeconds {
+        if let duration {
             info[MPMediaItemPropertyPlaybackDuration] = duration
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -294,17 +317,13 @@ private final class BackgroundAudioController {
         player = nil
     }
 
-    private func installSystemObservers() {
+    func installSystemObservers() {
         guard notificationTokens.isEmpty else {
             return
         }
         let center = NotificationCenter.default
         notificationTokens.append(
-            center.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime,
-                object: nil,
-                queue: .main
-            ) { [weak self] notification in
+            center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] notification in
                 Task { @MainActor [weak self] in
                     guard let self,
                           let finishedItem = notification.object as? AVPlayerItem,
@@ -316,11 +335,7 @@ private final class BackgroundAudioController {
             }
         )
         notificationTokens.append(
-            center.addObserver(
-                forName: .AVPlayerItemFailedToPlayToEndTime,
-                object: nil,
-                queue: .main
-            ) { [weak self] notification in
+            center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: nil, queue: .main) { [weak self] notification in
                 Task { @MainActor [weak self] in
                     guard let self,
                           let failedItem = notification.object as? AVPlayerItem,
@@ -333,11 +348,7 @@ private final class BackgroundAudioController {
             }
         )
         notificationTokens.append(
-            center.addObserver(
-                forName: AVAudioSession.interruptionNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] notification in
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notification in
                 guard let userInfo = notification.userInfo,
                       let rawType = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
                       let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
@@ -358,11 +369,7 @@ private final class BackgroundAudioController {
             }
         )
         notificationTokens.append(
-            center.addObserver(
-                forName: AVAudioSession.routeChangeNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] notification in
+            center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] notification in
                 guard let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                       let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
                       reason == .oldDeviceUnavailable else {
@@ -375,97 +382,67 @@ private final class BackgroundAudioController {
         )
     }
 
-    private func installRemoteCommands() {
+    private func enableRemoteCommands() {
+        remoteCommandsActive.withLock { $0 = true }
         guard remoteCommandTargets.isEmpty else {
             return
         }
         let commandCenter = MPRemoteCommandCenter.shared()
+        let activeLock = remoteCommandsActive
 
-        commandCenter.playCommand.isEnabled = true
-        remoteCommandTargets.append((
-            commandCenter.playCommand,
-            commandCenter.playCommand.addTarget { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.apply(event: .playRequested)
+        func register(_ command: MPRemoteCommand, handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus) {
+            command.isEnabled = true
+            let token = command.addTarget { event in
+                guard activeLock.withLock({ $0 }) else {
+                    return .noSuchContent
                 }
-                return .success
+                return handler(event)
             }
-        ))
+            remoteCommandTargets.append((command, token))
+        }
 
-        commandCenter.pauseCommand.isEnabled = true
-        remoteCommandTargets.append((
-            commandCenter.pauseCommand,
-            commandCenter.pauseCommand.addTarget { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.apply(event: .pauseRequested)
-                }
-                return .success
+        register(commandCenter.playCommand) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.apply(event: .playRequested) }
+            return .success
+        }
+        register(commandCenter.pauseCommand) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.apply(event: .pauseRequested) }
+            return .success
+        }
+        register(commandCenter.togglePlayPauseCommand) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.apply(event: self.state.phase == .playing ? .pauseRequested : .playRequested)
             }
-        ))
-
-        commandCenter.togglePlayPauseCommand.isEnabled = true
-        remoteCommandTargets.append((
-            commandCenter.togglePlayPauseCommand,
-            commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    if self.state.phase == .playing {
-                        self.apply(event: .pauseRequested)
-                    } else {
-                        self.apply(event: .playRequested)
-                    }
-                }
-                return .success
+            return .success
+        }
+        register(commandCenter.changePlaybackPositionCommand) { [weak self] event in
+            guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
             }
-        ))
-
-        commandCenter.changePlaybackPositionCommand.isEnabled = true
-        remoteCommandTargets.append((
-            commandCenter.changePlaybackPositionCommand,
-            commandCenter.changePlaybackPositionCommand.addTarget { [weak self] event in
-                guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
-                    return .commandFailed
-                }
-                let target = positionEvent.positionTime
-                Task { @MainActor [weak self] in
-                    self?.apply(event: .seekRequested(positionSeconds: target))
-                }
-                return .success
-            }
-        ))
-
-        commandCenter.skipForwardCommand.isEnabled = true
+            let target = positionEvent.positionTime
+            Task { @MainActor [weak self] in self?.apply(event: .seekRequested(positionSeconds: target)) }
+            return .success
+        }
         commandCenter.skipForwardCommand.preferredIntervals = [NSNumber(value: Self.skipIntervalSeconds)]
-        remoteCommandTargets.append((
-            commandCenter.skipForwardCommand,
-            commandCenter.skipForwardCommand.addTarget { [weak self] event in
-                let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? Self.skipIntervalSeconds
-                Task { @MainActor [weak self] in
-                    self?.apply(event: .skipRequested(deltaSeconds: interval))
-                }
-                return .success
-            }
-        ))
-
-        commandCenter.skipBackwardCommand.isEnabled = true
+        register(commandCenter.skipForwardCommand) { [weak self] event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? Self.skipIntervalSeconds
+            Task { @MainActor [weak self] in self?.apply(event: .skipRequested(deltaSeconds: interval)) }
+            return .success
+        }
         commandCenter.skipBackwardCommand.preferredIntervals = [NSNumber(value: Self.skipIntervalSeconds)]
-        remoteCommandTargets.append((
-            commandCenter.skipBackwardCommand,
-            commandCenter.skipBackwardCommand.addTarget { [weak self] event in
-                let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? Self.skipIntervalSeconds
-                Task { @MainActor [weak self] in
-                    self?.apply(event: .skipRequested(deltaSeconds: -interval))
-                }
-                return .success
-            }
-        ))
+        register(commandCenter.skipBackwardCommand) { [weak self] event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? Self.skipIntervalSeconds
+            Task { @MainActor [weak self] in self?.apply(event: .skipRequested(deltaSeconds: -interval)) }
+            return .success
+        }
     }
 
-    private func removeRemoteCommands() {
+    private func disableRemoteCommands() {
+        remoteCommandsActive.withLock { $0 = false }
         for (command, target) in remoteCommandTargets {
             command.removeTarget(target)
+            command.isEnabled = false
         }
         remoteCommandTargets.removeAll()
     }

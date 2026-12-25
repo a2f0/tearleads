@@ -9,8 +9,14 @@ export interface NativeBackgroundAudioStatePayload {
   readonly trackId?: unknown;
 }
 
+export type CapacitorBackgroundAudioLifecycle =
+  | { readonly kind: "ready" }
+  | { readonly kind: "loading-local"; readonly requestId: number }
+  | { readonly kind: "stopping"; readonly requestId: number };
+
 export interface CapacitorBackgroundAudioState {
   readonly activeCachePath: string | null;
+  readonly lifecycle: CapacitorBackgroundAudioLifecycle;
   readonly requestId: number;
   readonly snapshot: BackgroundAudioSnapshot;
 }
@@ -18,6 +24,7 @@ export interface CapacitorBackgroundAudioState {
 export const INITIAL_CAPACITOR_BACKGROUND_AUDIO_STATE: CapacitorBackgroundAudioState =
   {
     activeCachePath: null,
+    lifecycle: { kind: "ready" },
     requestId: 0,
     snapshot: { status: "idle" },
   };
@@ -28,6 +35,10 @@ export type CapacitorBackgroundAudioEvent =
       readonly title: string;
       readonly trackId: string;
       readonly type: "load-started";
+    }
+  | {
+      readonly requestId: number;
+      readonly type: "handoff-started";
     }
   | {
       readonly cachePath: string;
@@ -49,6 +60,10 @@ export type CapacitorBackgroundAudioEvent =
     }
   | {
       readonly type: "stop-requested";
+    }
+  | {
+      readonly requestId: number;
+      readonly type: "stop-settled";
     };
 
 export interface CapacitorBackgroundAudioTransition {
@@ -170,6 +185,22 @@ function uniquePaths(paths: ReadonlyArray<string | null>): string[] {
   return result;
 }
 
+function handleHandoffStarted(
+  state: CapacitorBackgroundAudioState,
+  event: Extract<CapacitorBackgroundAudioEvent, { type: "handoff-started" }>,
+): CapacitorBackgroundAudioTransition {
+  if (
+    event.requestId !== state.requestId ||
+    state.lifecycle.kind !== "loading-local"
+  ) {
+    return { pathsToDelete: [], state };
+  }
+  return {
+    pathsToDelete: [],
+    state: { ...state, lifecycle: { kind: "ready" } },
+  };
+}
+
 function handleHandoffSucceeded(
   state: CapacitorBackgroundAudioState,
   event: Extract<CapacitorBackgroundAudioEvent, { type: "handoff-succeeded" }>,
@@ -191,6 +222,7 @@ function handleHandoffSucceeded(
       pathsToDelete: uniquePaths([state.activeCachePath, event.cachePath]),
       state: {
         activeCachePath: null,
+        lifecycle: { kind: "ready" },
         requestId: state.requestId,
         snapshot: effectiveSnapshot,
       },
@@ -204,6 +236,7 @@ function handleHandoffSucceeded(
     pathsToDelete: previous,
     state: {
       activeCachePath: event.cachePath,
+      lifecycle: { kind: "ready" },
       requestId: state.requestId,
       snapshot: effectiveSnapshot,
     },
@@ -217,10 +250,15 @@ function handleLoadFailed(
   if (event.requestId !== state.requestId) {
     return { pathsToDelete: uniquePaths([event.stagedPath]), state };
   }
+  const lifecycle: CapacitorBackgroundAudioLifecycle =
+    state.activeCachePath !== null
+      ? { kind: "stopping", requestId: state.requestId }
+      : { kind: "ready" };
   return {
     pathsToDelete: uniquePaths([state.activeCachePath, event.stagedPath]),
     state: {
       activeCachePath: null,
+      lifecycle,
       requestId: state.requestId,
       snapshot: {
         message: event.message,
@@ -236,6 +274,12 @@ function handleNativeState(
   state: CapacitorBackgroundAudioState,
   snapshot: BackgroundAudioSnapshot,
 ): CapacitorBackgroundAudioTransition {
+  if (
+    state.lifecycle.kind === "stopping" ||
+    state.lifecycle.kind === "loading-local"
+  ) {
+    return { pathsToDelete: [], state };
+  }
   const isStaleWhileLoading =
     state.snapshot.status === "loading" &&
     (snapshot.status === "idle" || snapshot.trackId !== state.snapshot.trackId);
@@ -245,7 +289,12 @@ function handleNativeState(
   if (snapshot.status === "idle" || snapshot.status === "error") {
     return {
       pathsToDelete: activeCachePaths(state),
-      state: { activeCachePath: null, requestId: state.requestId, snapshot },
+      state: {
+        activeCachePath: null,
+        lifecycle: { kind: "ready" },
+        requestId: state.requestId,
+        snapshot,
+      },
     };
   }
   return {
@@ -254,11 +303,28 @@ function handleNativeState(
   };
 }
 
+function handleStopSettled(
+  state: CapacitorBackgroundAudioState,
+  event: Extract<CapacitorBackgroundAudioEvent, { type: "stop-settled" }>,
+): CapacitorBackgroundAudioTransition {
+  if (
+    state.lifecycle.kind === "stopping" &&
+    state.lifecycle.requestId === event.requestId
+  ) {
+    return {
+      pathsToDelete: [],
+      state: { ...state, lifecycle: { kind: "ready" } },
+    };
+  }
+  return { pathsToDelete: [], state };
+}
+
 /**
  * Pure transition for the Capacitor background audio host adapter.
- * Async load operations carry a monotonic `requestId` so a superseded or
- * stopped load never takes over state and always schedules its staged decrypted
- * cache file for immediate deletion.
+ * Async load and stop operations carry a monotonic `requestId` and an explicit
+ * lifecycle barrier so superseded loads and in-flight native progress ticks
+ * cannot resurrect stale playback state, and staged decrypted cache files are
+ * always scheduled for deletion.
  */
 export function transitionCapacitorBackgroundAudio(
   state: CapacitorBackgroundAudioState,
@@ -270,6 +336,7 @@ export function transitionCapacitorBackgroundAudio(
         pathsToDelete: [],
         state: {
           activeCachePath: state.activeCachePath,
+          lifecycle: { kind: "loading-local", requestId: event.requestId },
           requestId: event.requestId,
           snapshot: {
             status: "loading",
@@ -278,20 +345,27 @@ export function transitionCapacitorBackgroundAudio(
           },
         },
       };
+    case "handoff-started":
+      return handleHandoffStarted(state, event);
     case "handoff-succeeded":
       return handleHandoffSucceeded(state, event);
     case "load-failed":
       return handleLoadFailed(state, event);
     case "native-state":
       return handleNativeState(state, event.snapshot);
-    case "stop-requested":
+    case "stop-requested": {
+      const nextRequestId = state.requestId + 1;
       return {
         pathsToDelete: activeCachePaths(state),
         state: {
           activeCachePath: null,
-          requestId: state.requestId + 1,
+          lifecycle: { kind: "stopping", requestId: nextRequestId },
+          requestId: nextRequestId,
           snapshot: { status: "idle" },
         },
       };
+    }
+    case "stop-settled":
+      return handleStopSettled(state, event);
   }
 }

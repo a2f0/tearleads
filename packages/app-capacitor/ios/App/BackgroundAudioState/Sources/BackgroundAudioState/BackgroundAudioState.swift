@@ -11,41 +11,44 @@ public enum BackgroundAudioPhase: String, Equatable, Sendable {
 }
 
 /// Complete state of the single active native background audio session.
-public struct BackgroundAudioState: Equatable, Sendable {
-    public let phase: BackgroundAudioPhase
-    public let trackId: String?
-    public let title: String
-    public let positionSeconds: Double
-    public let durationSeconds: Double?
-    public let errorMessage: String?
-    public let resumeAfterInterruption: Bool
-
-    public static let idle = BackgroundAudioState(
-        phase: .idle,
-        trackId: nil,
-        title: "",
-        positionSeconds: 0,
-        durationSeconds: nil,
-        errorMessage: nil,
-        resumeAfterInterruption: false
+/// Each case carries only the data valid for that phase so invalid combinations
+/// are unrepresentable.
+public enum BackgroundAudioState: Equatable, Sendable {
+    case idle
+    case loading(trackId: String, title: String)
+    case playing(
+        trackId: String,
+        title: String,
+        positionSeconds: Double,
+        durationSeconds: Double?
     )
-
-    public init(
-        phase: BackgroundAudioPhase,
-        trackId: String?,
+    case paused(
+        trackId: String,
         title: String,
         positionSeconds: Double,
         durationSeconds: Double?,
-        errorMessage: String?,
         resumeAfterInterruption: Bool
-    ) {
-        self.phase = phase
-        self.trackId = trackId
-        self.title = title
-        self.positionSeconds = positionSeconds
-        self.durationSeconds = durationSeconds
-        self.errorMessage = errorMessage
-        self.resumeAfterInterruption = resumeAfterInterruption
+    )
+    case ended(
+        trackId: String,
+        title: String,
+        durationSeconds: Double?
+    )
+    case error(
+        trackId: String,
+        title: String,
+        message: String
+    )
+
+    public var phase: BackgroundAudioPhase {
+        switch self {
+        case .idle: return .idle
+        case .loading: return .loading
+        case .playing: return .playing
+        case .paused: return .paused
+        case .ended: return .ended
+        case .error: return .error
+        }
     }
 }
 
@@ -70,6 +73,8 @@ public enum BackgroundAudioEvent: Equatable, Sendable {
 public enum BackgroundAudioAction: Equatable, Sendable {
     case activateAudioSession
     case deactivateAudioSession
+    case enableRemoteCommands
+    case disableRemoteCommands
     case playerPlay
     case playerPause
     case playerSeek(Double)
@@ -124,273 +129,305 @@ public func transitionBackgroundAudio(
 ) -> BackgroundAudioTransition {
     switch event {
     case let .loadRequested(trackId, title):
-        let next = BackgroundAudioState(
-            phase: .loading,
-            trackId: trackId,
-            title: title,
-            positionSeconds: 0,
-            durationSeconds: nil,
-            errorMessage: nil,
-            resumeAfterInterruption: false
-        )
         return BackgroundAudioTransition(
-            state: next,
-            actions: [.activateAudioSession, .updateNowPlaying]
+            state: .loading(trackId: trackId, title: title),
+            actions: [.activateAudioSession, .enableRemoteCommands, .updateNowPlaying]
         )
 
     case let .itemReady(durationSeconds):
-        guard state.phase == .loading, let trackId = state.trackId else {
+        guard case let .loading(trackId, title) = state else {
             return BackgroundAudioTransition(state: state, actions: [])
         }
-        let next = BackgroundAudioState(
-            phase: .playing,
-            trackId: trackId,
-            title: state.title,
-            positionSeconds: 0,
-            durationSeconds: sanitizeAudioDuration(durationSeconds),
-            errorMessage: nil,
-            resumeAfterInterruption: false
-        )
         return BackgroundAudioTransition(
-            state: next,
+            state: .playing(
+                trackId: trackId,
+                title: title,
+                positionSeconds: 0,
+                durationSeconds: sanitizeAudioDuration(durationSeconds)
+            ),
             actions: [.playerPlay, .updateNowPlaying]
         )
 
     case .playRequested:
-        guard let trackId = state.trackId else {
-            return BackgroundAudioTransition(state: state, actions: [])
-        }
-        switch state.phase {
-        case .paused:
-            let next = BackgroundAudioState(
-                phase: .playing,
-                trackId: trackId,
-                title: state.title,
-                positionSeconds: state.positionSeconds,
-                durationSeconds: state.durationSeconds,
-                errorMessage: nil,
-                resumeAfterInterruption: false
-            )
+        switch state {
+        case let .paused(trackId, title, positionSeconds, durationSeconds, _):
             return BackgroundAudioTransition(
-                state: next,
-                actions: [.activateAudioSession, .playerPlay, .updateNowPlaying]
+                state: .playing(
+                    trackId: trackId,
+                    title: title,
+                    positionSeconds: positionSeconds,
+                    durationSeconds: durationSeconds
+                ),
+                actions: [.activateAudioSession, .enableRemoteCommands, .playerPlay, .updateNowPlaying]
             )
-        case .ended:
-            let next = BackgroundAudioState(
-                phase: .playing,
-                trackId: trackId,
-                title: state.title,
-                positionSeconds: 0,
-                durationSeconds: state.durationSeconds,
-                errorMessage: nil,
-                resumeAfterInterruption: false
-            )
+        case let .ended(trackId, title, durationSeconds):
             return BackgroundAudioTransition(
-                state: next,
-                actions: [.activateAudioSession, .playerSeek(0), .playerPlay, .updateNowPlaying]
+                state: .playing(
+                    trackId: trackId,
+                    title: title,
+                    positionSeconds: 0,
+                    durationSeconds: durationSeconds
+                ),
+                actions: [.activateAudioSession, .enableRemoteCommands, .playerSeek(0), .playerPlay, .updateNowPlaying]
             )
         case .idle, .loading, .playing, .error:
             return BackgroundAudioTransition(state: state, actions: [])
         }
 
     case .pauseRequested:
-        guard state.phase == .playing, let trackId = state.trackId else {
+        guard case let .playing(trackId, title, positionSeconds, durationSeconds) = state else {
             return BackgroundAudioTransition(state: state, actions: [])
         }
-        let next = BackgroundAudioState(
-            phase: .paused,
-            trackId: trackId,
-            title: state.title,
-            positionSeconds: state.positionSeconds,
-            durationSeconds: state.durationSeconds,
-            errorMessage: nil,
-            resumeAfterInterruption: false
-        )
         return BackgroundAudioTransition(
-            state: next,
+            state: .paused(
+                trackId: trackId,
+                title: title,
+                positionSeconds: positionSeconds,
+                durationSeconds: durationSeconds,
+                resumeAfterInterruption: false
+            ),
             actions: [.playerPause, .updateNowPlaying]
         )
 
     case let .seekRequested(positionSeconds):
-        guard let trackId = state.trackId,
-              state.phase == .playing || state.phase == .paused || state.phase == .ended else {
+        switch state {
+        case let .playing(trackId, title, _, durationSeconds):
+            let clamped = clampAudioPosition(positionSeconds, durationSeconds: durationSeconds)
+            return BackgroundAudioTransition(
+                state: .playing(
+                    trackId: trackId,
+                    title: title,
+                    positionSeconds: clamped,
+                    durationSeconds: durationSeconds
+                ),
+                actions: [.playerSeek(clamped), .updateNowPlaying]
+            )
+        case let .paused(trackId, title, _, durationSeconds, resumeAfterInterruption):
+            let clamped = clampAudioPosition(positionSeconds, durationSeconds: durationSeconds)
+            return BackgroundAudioTransition(
+                state: .paused(
+                    trackId: trackId,
+                    title: title,
+                    positionSeconds: clamped,
+                    durationSeconds: durationSeconds,
+                    resumeAfterInterruption: resumeAfterInterruption
+                ),
+                actions: [.playerSeek(clamped), .updateNowPlaying]
+            )
+        case let .ended(trackId, title, durationSeconds):
+            let clamped = clampAudioPosition(positionSeconds, durationSeconds: durationSeconds)
+            return BackgroundAudioTransition(
+                state: .paused(
+                    trackId: trackId,
+                    title: title,
+                    positionSeconds: clamped,
+                    durationSeconds: durationSeconds,
+                    resumeAfterInterruption: false
+                ),
+                actions: [.playerSeek(clamped), .updateNowPlaying]
+            )
+        case .idle, .loading, .error:
             return BackgroundAudioTransition(state: state, actions: [])
         }
-        let clamped = clampAudioPosition(positionSeconds, durationSeconds: state.durationSeconds)
-        let nextPhase: BackgroundAudioPhase = state.phase == .ended ? .paused : state.phase
-        let next = BackgroundAudioState(
-            phase: nextPhase,
-            trackId: trackId,
-            title: state.title,
-            positionSeconds: clamped,
-            durationSeconds: state.durationSeconds,
-            errorMessage: nil,
-            resumeAfterInterruption: state.resumeAfterInterruption
-        )
-        return BackgroundAudioTransition(
-            state: next,
-            actions: [.playerSeek(clamped), .updateNowPlaying]
-        )
 
     case let .skipRequested(deltaSeconds):
         guard deltaSeconds.isFinite else {
             return BackgroundAudioTransition(state: state, actions: [])
         }
-        let target = state.positionSeconds + deltaSeconds
-        return transitionBackgroundAudio(state: state, event: .seekRequested(positionSeconds: target))
+        let currentPosition: Double
+        switch state {
+        case let .playing(_, _, positionSeconds, _), let .paused(_, _, positionSeconds, _, _):
+            currentPosition = positionSeconds
+        case let .ended(_, _, durationSeconds):
+            currentPosition = durationSeconds ?? 0
+        case .idle, .loading, .error:
+            return BackgroundAudioTransition(state: state, actions: [])
+        }
+        return transitionBackgroundAudio(
+            state: state,
+            event: .seekRequested(positionSeconds: currentPosition + deltaSeconds)
+        )
 
     case let .progressUpdated(positionSeconds, durationSeconds):
-        guard let trackId = state.trackId,
-              state.phase == .playing || state.phase == .paused else {
+        switch state {
+        case let .playing(trackId, title, _, existingDuration):
+            let resolvedDuration = sanitizeAudioDuration(durationSeconds) ?? existingDuration
+            let clamped = clampAudioPosition(positionSeconds, durationSeconds: resolvedDuration)
+            return BackgroundAudioTransition(
+                state: .playing(
+                    trackId: trackId,
+                    title: title,
+                    positionSeconds: clamped,
+                    durationSeconds: resolvedDuration
+                ),
+                actions: [.updateNowPlaying]
+            )
+        case let .paused(trackId, title, _, existingDuration, resumeAfterInterruption):
+            let resolvedDuration = sanitizeAudioDuration(durationSeconds) ?? existingDuration
+            let clamped = clampAudioPosition(positionSeconds, durationSeconds: resolvedDuration)
+            return BackgroundAudioTransition(
+                state: .paused(
+                    trackId: trackId,
+                    title: title,
+                    positionSeconds: clamped,
+                    durationSeconds: resolvedDuration,
+                    resumeAfterInterruption: resumeAfterInterruption
+                ),
+                actions: [.updateNowPlaying]
+            )
+        case .idle, .loading, .ended, .error:
             return BackgroundAudioTransition(state: state, actions: [])
         }
-        let resolvedDuration = sanitizeAudioDuration(durationSeconds) ?? state.durationSeconds
-        let clamped = clampAudioPosition(positionSeconds, durationSeconds: resolvedDuration)
-        let next = BackgroundAudioState(
-            phase: state.phase,
-            trackId: trackId,
-            title: state.title,
-            positionSeconds: clamped,
-            durationSeconds: resolvedDuration,
-            errorMessage: nil,
-            resumeAfterInterruption: state.resumeAfterInterruption
-        )
-        return BackgroundAudioTransition(state: next, actions: [.updateNowPlaying])
 
     case .playbackEnded:
-        guard let trackId = state.trackId, state.phase != .idle else {
+        switch state {
+        case let .loading(trackId, title):
+            return BackgroundAudioTransition(
+                state: .ended(trackId: trackId, title: title, durationSeconds: nil),
+                actions: [.updateNowPlaying]
+            )
+        case let .playing(trackId, title, _, durationSeconds),
+             let .paused(trackId, title, _, durationSeconds, _):
+            return BackgroundAudioTransition(
+                state: .ended(trackId: trackId, title: title, durationSeconds: durationSeconds),
+                actions: [.updateNowPlaying]
+            )
+        case .idle, .ended, .error:
             return BackgroundAudioTransition(state: state, actions: [])
         }
-        let next = BackgroundAudioState(
-            phase: .ended,
-            trackId: trackId,
-            title: state.title,
-            positionSeconds: state.durationSeconds ?? state.positionSeconds,
-            durationSeconds: state.durationSeconds,
-            errorMessage: nil,
-            resumeAfterInterruption: false
-        )
-        return BackgroundAudioTransition(state: next, actions: [.updateNowPlaying])
 
     case let .playbackFailed(message):
-        guard let trackId = state.trackId else {
-            return BackgroundAudioTransition(state: .idle, actions: [.playerStop, .clearNowPlaying, .deactivateAudioSession])
-        }
         let cleanMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        let next = BackgroundAudioState(
-            phase: .error,
-            trackId: trackId,
-            title: state.title,
-            positionSeconds: 0,
-            durationSeconds: nil,
-            errorMessage: cleanMessage.isEmpty ? "Audio playback failed." : cleanMessage,
-            resumeAfterInterruption: false
-        )
-        return BackgroundAudioTransition(
-            state: next,
-            actions: [.playerStop, .clearNowPlaying, .deactivateAudioSession]
-        )
-
-    case .interruptionBegan:
-        guard state.phase == .playing, let trackId = state.trackId else {
+        let resolvedMessage = cleanMessage.isEmpty ? "Audio playback failed." : cleanMessage
+        switch state {
+        case let .loading(trackId, title),
+             let .playing(trackId, title, _, _),
+             let .paused(trackId, title, _, _, _),
+             let .ended(trackId, title, _):
+            return BackgroundAudioTransition(
+                state: .error(trackId: trackId, title: title, message: resolvedMessage),
+                actions: [.playerStop, .disableRemoteCommands, .clearNowPlaying, .deactivateAudioSession]
+            )
+        case .idle, .error:
             return BackgroundAudioTransition(state: state, actions: [])
         }
-        let next = BackgroundAudioState(
-            phase: .paused,
-            trackId: trackId,
-            title: state.title,
-            positionSeconds: state.positionSeconds,
-            durationSeconds: state.durationSeconds,
-            errorMessage: nil,
-            resumeAfterInterruption: true
-        )
+
+    case .interruptionBegan:
+        guard case let .playing(trackId, title, positionSeconds, durationSeconds) = state else {
+            return BackgroundAudioTransition(state: state, actions: [])
+        }
         return BackgroundAudioTransition(
-            state: next,
+            state: .paused(
+                trackId: trackId,
+                title: title,
+                positionSeconds: positionSeconds,
+                durationSeconds: durationSeconds,
+                resumeAfterInterruption: true
+            ),
             actions: [.playerPause, .updateNowPlaying]
         )
 
     case let .interruptionEnded(shouldResume):
-        guard state.phase == .paused, state.resumeAfterInterruption, let trackId = state.trackId else {
+        guard case let .paused(trackId, title, positionSeconds, durationSeconds, true) = state else {
             return BackgroundAudioTransition(state: state, actions: [])
         }
         if shouldResume {
-            let next = BackgroundAudioState(
-                phase: .playing,
-                trackId: trackId,
-                title: state.title,
-                positionSeconds: state.positionSeconds,
-                durationSeconds: state.durationSeconds,
-                errorMessage: nil,
-                resumeAfterInterruption: false
-            )
             return BackgroundAudioTransition(
-                state: next,
+                state: .playing(
+                    trackId: trackId,
+                    title: title,
+                    positionSeconds: positionSeconds,
+                    durationSeconds: durationSeconds
+                ),
                 actions: [.activateAudioSession, .playerPlay, .updateNowPlaying]
             )
         }
-        let next = BackgroundAudioState(
-            phase: .paused,
-            trackId: trackId,
-            title: state.title,
-            positionSeconds: state.positionSeconds,
-            durationSeconds: state.durationSeconds,
-            errorMessage: nil,
-            resumeAfterInterruption: false
+        return BackgroundAudioTransition(
+            state: .paused(
+                trackId: trackId,
+                title: title,
+                positionSeconds: positionSeconds,
+                durationSeconds: durationSeconds,
+                resumeAfterInterruption: false
+            ),
+            actions: []
         )
-        return BackgroundAudioTransition(state: next, actions: [])
 
     case .routeAudioUnavailable:
-        guard state.phase == .playing, let trackId = state.trackId else {
+        guard case let .playing(trackId, title, positionSeconds, durationSeconds) = state else {
             return BackgroundAudioTransition(state: state, actions: [])
         }
-        let next = BackgroundAudioState(
-            phase: .paused,
-            trackId: trackId,
-            title: state.title,
-            positionSeconds: state.positionSeconds,
-            durationSeconds: state.durationSeconds,
-            errorMessage: nil,
-            resumeAfterInterruption: false
-        )
         return BackgroundAudioTransition(
-            state: next,
+            state: .paused(
+                trackId: trackId,
+                title: title,
+                positionSeconds: positionSeconds,
+                durationSeconds: durationSeconds,
+                resumeAfterInterruption: false
+            ),
             actions: [.playerPause, .updateNowPlaying]
         )
 
     case .stopRequested:
-        guard state.phase != .idle else {
+        if case .idle = state {
             return BackgroundAudioTransition(state: .idle, actions: [])
         }
         return BackgroundAudioTransition(
             state: .idle,
-            actions: [.playerStop, .clearNowPlaying, .deactivateAudioSession]
+            actions: [.playerStop, .disableRemoteCommands, .clearNowPlaying, .deactivateAudioSession]
         )
     }
 }
 
 /// Serializes state into the Capacitor JS event/return payload.
 public func backgroundAudioPayload(for state: BackgroundAudioState) -> [String: Any] {
-    var payload: [String: Any] = ["status": state.phase.rawValue]
-    if let trackId = state.trackId {
-        payload["trackId"] = trackId
-        payload["title"] = state.title
+    switch state {
+    case .idle:
+        return ["status": BackgroundAudioPhase.idle.rawValue]
+    case let .loading(trackId, title):
+        return [
+            "status": BackgroundAudioPhase.loading.rawValue,
+            "trackId": trackId,
+            "title": title
+        ]
+    case let .playing(trackId, title, positionSeconds, durationSeconds):
+        var payload: [String: Any] = [
+            "status": BackgroundAudioPhase.playing.rawValue,
+            "trackId": trackId,
+            "title": title,
+            "positionSeconds": positionSeconds
+        ]
+        if let durationSeconds {
+            payload["durationSeconds"] = durationSeconds
+        }
+        return payload
+    case let .paused(trackId, title, positionSeconds, durationSeconds, _):
+        var payload: [String: Any] = [
+            "status": BackgroundAudioPhase.paused.rawValue,
+            "trackId": trackId,
+            "title": title,
+            "positionSeconds": positionSeconds
+        ]
+        if let durationSeconds {
+            payload["durationSeconds"] = durationSeconds
+        }
+        return payload
+    case let .ended(trackId, title, durationSeconds):
+        var payload: [String: Any] = [
+            "status": BackgroundAudioPhase.ended.rawValue,
+            "trackId": trackId,
+            "title": title
+        ]
+        if let durationSeconds {
+            payload["durationSeconds"] = durationSeconds
+        }
+        return payload
+    case let .error(trackId, title, message):
+        return [
+            "status": BackgroundAudioPhase.error.rawValue,
+            "trackId": trackId,
+            "title": title,
+            "message": message
+        ]
     }
-    switch state.phase {
-    case .playing, .paused:
-        payload["positionSeconds"] = state.positionSeconds
-        if let duration = state.durationSeconds {
-            payload["durationSeconds"] = duration
-        }
-    case .ended:
-        if let duration = state.durationSeconds {
-            payload["durationSeconds"] = duration
-        }
-    case .error:
-        if let errorMessage = state.errorMessage {
-            payload["message"] = errorMessage
-        }
-    case .idle, .loading:
-        break
-    }
-    return payload
 }

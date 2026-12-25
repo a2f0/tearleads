@@ -63,6 +63,10 @@ internal object MediaPlaybackState {
 internal fun sanitizeDurationSeconds(durationMs: Long): Double? =
     if (durationMs > 0L) durationMs / 1000.0 else null
 
+/** Strips optional MIME parameters (such as `; codecs=...`) for Media3. */
+internal fun normalizeAudioMimeType(raw: String?): String? =
+    raw?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() }
+
 internal fun clampSeekPositionMs(targetSeconds: Double, durationMs: Long): Long {
     if (!targetSeconds.isFinite()) {
         return 0L

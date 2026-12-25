@@ -161,10 +161,12 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
 
   async stop(): Promise<void> {
     const toDelete = this.dispatch({ type: "stop-requested" });
+    const stopRequestId = this.state.requestId;
     await this.enqueueNative(async () => {
       try {
         await this.deps.plugin().stop();
       } finally {
+        this.dispatch({ requestId: stopRequestId, type: "stop-settled" });
         await this.cleanupPaths(toDelete);
       }
     });
@@ -224,6 +226,7 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       await this.cleanupPaths([staged.path]);
       return;
     }
+    this.dispatch({ requestId, type: "handoff-started" });
     const payload = await this.deps.plugin().loadAndPlay({
       fileUri: staged.uri,
       mimeType: track.mimeType ?? undefined,
@@ -231,12 +234,13 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       trackId: track.trackId,
     });
     if (this.state.requestId !== requestId) {
-      if (this.state.snapshot.status === "idle") {
-        await this.deps
-          .plugin()
-          .stop()
-          .catch(() => undefined);
-      }
+      // Stop native before deleting the staged file regardless of whether a
+      // stop or a newer loadAndPlay superseded this request: the native queue
+      // guarantees no newer load has reached native yet.
+      await this.deps
+        .plugin()
+        .stop()
+        .catch(() => undefined);
       await this.cleanupPaths([staged.path]);
       return;
     }
@@ -271,13 +275,17 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     });
     if (wasActive && this.state.requestId === requestId) {
       await this.enqueueNative(async () => {
-        if (this.state.requestId === requestId) {
-          await this.deps
-            .plugin()
-            .stop()
-            .catch(() => undefined);
+        try {
+          if (this.state.requestId === requestId) {
+            await this.deps
+              .plugin()
+              .stop()
+              .catch(() => undefined);
+          }
+        } finally {
+          this.dispatch({ requestId, type: "stop-settled" });
+          await this.cleanupPaths(toDelete);
         }
-        await this.cleanupPaths(toDelete);
       });
       return;
     }

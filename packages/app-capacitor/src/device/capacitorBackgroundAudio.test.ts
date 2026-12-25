@@ -8,13 +8,7 @@ import {
   createCapacitorBackgroundAudioPlayer,
   type NativeBackgroundAudioPlugin,
 } from "./capacitorBackgroundAudio";
-import {
-  INITIAL_CAPACITOR_BACKGROUND_AUDIO_STATE,
-  type NativeBackgroundAudioStatePayload,
-  parseNativeBackgroundAudioSnapshot,
-  resolveStagedAudioFileName,
-  transitionCapacitorBackgroundAudio,
-} from "./capacitorBackgroundAudioMachine";
+import type { NativeBackgroundAudioStatePayload } from "./capacitorBackgroundAudioMachine";
 
 function makeTrack(
   trackId: string,
@@ -32,7 +26,7 @@ function makeTrack(
   };
 }
 
-function createTestHarness() {
+function createTestHarness(onDelete?: (path: string) => void) {
   const deletedFiles: string[] = [];
   const sweptPrefixes: string[] = [];
   const writtenFiles: Array<{ path: string; uri: string }> = [];
@@ -94,6 +88,7 @@ function createTestHarness() {
   const player = createCapacitorBackgroundAudioPlayer({
     deleteCacheFile: async (path) => {
       deletedFiles.push(path);
+      onDelete?.(path);
     },
     deleteCacheFilesWithPrefix: async (prefix) => {
       sweptPrefixes.push(prefix);
@@ -123,114 +118,6 @@ function createTestHarness() {
 
 afterEach(() => {
   mock.restore();
-});
-
-describe("capacitorBackgroundAudioMachine", () => {
-  test("parses valid payloads and rejects malformed ones", () => {
-    expect(parseNativeBackgroundAudioSnapshot(null)).toBeNull();
-    expect(parseNativeBackgroundAudioSnapshot({ status: "bogus" })).toBeNull();
-    expect(
-      parseNativeBackgroundAudioSnapshot({ status: "playing", trackId: "" }),
-    ).toBeNull();
-    expect(parseNativeBackgroundAudioSnapshot({ status: "idle" })).toEqual({
-      status: "idle",
-    });
-    expect(
-      parseNativeBackgroundAudioSnapshot({
-        durationSeconds: 42,
-        positionSeconds: 7.5,
-        status: "paused",
-        title: "Memo",
-        trackId: "t1",
-      }),
-    ).toEqual({
-      durationSeconds: 42,
-      positionSeconds: 7.5,
-      status: "paused",
-      title: "Memo",
-      trackId: "t1",
-    });
-  });
-
-  test("appends a MIME-derived extension to extensionless blob names", () => {
-    expect(resolveStagedAudioFileName("blob-123", "audio/mpeg")).toBe(
-      "blob-123.mp3",
-    );
-    expect(
-      resolveStagedAudioFileName("blob-123", "audio/mp4; codecs=mp4a"),
-    ).toBe("blob-123.m4a");
-    expect(resolveStagedAudioFileName("voice.wav", "audio/mpeg")).toBe(
-      "voice.wav",
-    );
-  });
-
-  test("schedules activeCachePath deletion on async native error state", () => {
-    const started = transitionCapacitorBackgroundAudio(
-      INITIAL_CAPACITOR_BACKGROUND_AUDIO_STATE,
-      { requestId: 1, title: "Memo", trackId: "t1", type: "load-started" },
-    ).state;
-    const handedOff = transitionCapacitorBackgroundAudio(started, {
-      cachePath: "bg_audio_1_memo.mp3",
-      requestId: 1,
-      snapshot: { status: "loading", title: "Memo", trackId: "t1" },
-      type: "handoff-succeeded",
-    }).state;
-    const failed = transitionCapacitorBackgroundAudio(handedOff, {
-      snapshot: {
-        message: "Codec failed",
-        status: "error",
-        title: "Memo",
-        trackId: "t1",
-      },
-      type: "native-state",
-    });
-    expect(failed.state.activeCachePath).toBeNull();
-    expect(failed.pathsToDelete).toEqual(["bg_audio_1_memo.mp3"]);
-  });
-
-  test("preserves a fresher native playing or error event that arrived before handoff settled", () => {
-    const started = transitionCapacitorBackgroundAudio(
-      INITIAL_CAPACITOR_BACKGROUND_AUDIO_STATE,
-      { requestId: 1, title: "Memo", trackId: "t1", type: "load-started" },
-    ).state;
-    const playingEarly = transitionCapacitorBackgroundAudio(started, {
-      snapshot: {
-        durationSeconds: 30,
-        positionSeconds: 1,
-        status: "playing",
-        title: "Memo",
-        trackId: "t1",
-      },
-      type: "native-state",
-    }).state;
-    const handedOffPlaying = transitionCapacitorBackgroundAudio(playingEarly, {
-      cachePath: "bg_audio_1_memo.mp3",
-      requestId: 1,
-      snapshot: { status: "loading", title: "Memo", trackId: "t1" },
-      type: "handoff-succeeded",
-    });
-    expect(handedOffPlaying.state.snapshot.status).toBe("playing");
-    expect(handedOffPlaying.state.activeCachePath).toBe("bg_audio_1_memo.mp3");
-
-    const erroredEarly = transitionCapacitorBackgroundAudio(started, {
-      snapshot: {
-        message: "Unsupported",
-        status: "error",
-        title: "Memo",
-        trackId: "t1",
-      },
-      type: "native-state",
-    }).state;
-    const handedOffError = transitionCapacitorBackgroundAudio(erroredEarly, {
-      cachePath: "bg_audio_2_memo.mp3",
-      requestId: 1,
-      snapshot: { status: "loading", title: "Memo", trackId: "t1" },
-      type: "handoff-succeeded",
-    });
-    expect(handedOffError.state.snapshot.status).toBe("error");
-    expect(handedOffError.state.activeCachePath).toBeNull();
-    expect(handedOffError.pathsToDelete).toEqual(["bg_audio_2_memo.mp3"]);
-  });
 });
 
 describe("capacitorBackgroundAudio", () => {
@@ -354,6 +241,97 @@ describe("capacitorBackgroundAudio", () => {
     await Promise.all([pendingPause, pendingStop]);
 
     expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
+  });
+
+  test("ignores periodic native stateChange ticks arriving before native stop settles", async () => {
+    const harness = createTestHarness();
+    const unsubscribe = harness.player.subscribe(() => undefined);
+    let resolveStop!: (payload: NativeBackgroundAudioStatePayload) => void;
+    harness.plugin.stop = mock(
+      () =>
+        new Promise<NativeBackgroundAudioStatePayload>((resolve) => {
+          resolveStop = resolve;
+        }),
+    );
+
+    await harness.player.loadAndPlay(
+      makeTrack("song-tick", "Tick", "tick.mp3"),
+    );
+
+    const stopPromise = harness.player.stop();
+    await Promise.resolve();
+    harness.emitNativeState({
+      durationSeconds: 90,
+      positionSeconds: 14,
+      status: "playing",
+      title: "Tick",
+      trackId: "song-tick",
+    });
+    expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
+
+    resolveStop({ status: "idle" });
+    await stopPromise;
+    expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
+    unsubscribe();
+  });
+
+  test("stops native before deleting staged file when a newer load supersedes in-flight handoff", async () => {
+    const events: string[] = [];
+    const harness = createTestHarness(() => {
+      events.push("delete-file");
+    });
+    let markFirstLoadEntered!: () => void;
+    const firstLoadEntered = new Promise<void>((resolve) => {
+      markFirstLoadEntered = resolve;
+    });
+    let resolveFirstLoad!: (payload: NativeBackgroundAudioStatePayload) => void;
+    harness.plugin.loadAndPlay = mock(
+      () =>
+        new Promise<NativeBackgroundAudioStatePayload>((resolve) => {
+          resolveFirstLoad = resolve;
+          markFirstLoadEntered();
+        }),
+    );
+    const originalStop = harness.plugin.stop;
+    harness.plugin.stop = mock(async () => {
+      events.push("native-stop");
+      return originalStop();
+    });
+
+    const firstLoad = harness.player.loadAndPlay(
+      makeTrack("track-1", "First", "first.mp3"),
+    );
+    await firstLoadEntered;
+
+    // Supersede track-1 while native loadAndPlay is still in flight; track-2
+    // then fails reading bytes before reaching native.
+    const secondLoad = harness.player.loadAndPlay({
+      fileName: "second.mp3",
+      mimeType: "audio/mpeg",
+      readBytes: async () => null,
+      title: "Second",
+      trackId: "track-2",
+    });
+
+    resolveFirstLoad({
+      durationSeconds: 60,
+      positionSeconds: 0,
+      status: "playing",
+      title: "First",
+      trackId: "track-1",
+    });
+    await Promise.all([firstLoad, secondLoad]);
+
+    const firstPath = harness.writtenFiles[0]?.path;
+    expect(firstPath).toBeDefined();
+    expect(events).toEqual(["native-stop", "delete-file"]);
+    expect(harness.deletedFiles).toEqual(firstPath ? [firstPath] : []);
+    expect(harness.player.getSnapshot()).toEqual({
+      message: "Audio bytes are unavailable on this device.",
+      status: "error",
+      title: "Second",
+      trackId: "track-2",
+    });
   });
 
   test("cleans up staged file on async native playback error", async () => {

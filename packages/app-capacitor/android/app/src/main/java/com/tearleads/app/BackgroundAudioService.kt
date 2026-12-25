@@ -20,12 +20,29 @@ import androidx.media3.session.MediaSessionService
 class BackgroundAudioService : MediaSessionService() {
     companion object {
         private const val SKIP_INTERVAL_MS = 15_000L
+
+        @Volatile
+        private var activeInstance: BackgroundAudioService? = null
+
+        val isRunning: Boolean
+            get() = activeInstance != null
+
+        /**
+         * Stops any surviving in-process playback service on the main thread
+         * without binding or spawning a new service when none is active.
+         */
+        fun stopPlaybackIfRunning(): Boolean {
+            val service = activeInstance ?: return false
+            service.stopPlaybackAndSelf()
+            return true
+        }
     }
 
     private var mediaSession: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -68,7 +85,18 @@ class BackgroundAudioService : MediaSessionService() {
         }
     }
 
+    private fun stopPlaybackAndSelf() {
+        mediaSession?.player?.let { player ->
+            player.stop()
+            player.clearMediaItems()
+        }
+        stopSelf()
+    }
+
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         mediaSession?.run {
             player.release()
             release()
