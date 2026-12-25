@@ -239,14 +239,14 @@ impl WasmSyncRuntime {
     fn settle_interrupted_login<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        st: Box<TapeWorkflowOpState>,
+        st: TapeWorkflowOpState,
         reason: &str,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
         let workflow_id = st.workflow_id;
         let delivered = self.deliver_tape_workflow(
             host,
-            *st,
+            st,
             Err(PortError::Network(reason.to_owned())),
             effects,
         );
@@ -270,7 +270,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
         let st = self.take_signed_in_login(Some(host.now_ms()))?;
-        self.settle_interrupted_login(host, st, "device enrollment timed out", effects)
+        self.settle_interrupted_login(host, *st, "device enrollment timed out", effects)
     }
 
     /// Settles an already-authenticated foreground `Login` when going offline so the
@@ -282,7 +282,7 @@ impl WasmSyncRuntime {
     ) {
         if let Some(st) = self.take_signed_in_login(None)
             && let Some(result) =
-                self.settle_interrupted_login(host, st, "device is offline", effects)
+                self.settle_interrupted_login(host, *st, "device is offline", effects)
         {
             self.cancelled_workflow_results.push(result);
         }
