@@ -1,9 +1,13 @@
 //! A folder in the folder that a key change left out. Bob opens the folder above with
 //! the key that it still has, and everything that hangs on that key with it.
 
+use tearleads_client::repos::verified_manifests::{
+    VerifiedAccessManifestBundle, write_verified_manifest_bundles,
+};
 use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
+use tearleads_engine::sync::projections_wire::compute_access_manifest_bundle_digest;
 
 use super::*;
 
@@ -121,6 +125,60 @@ impl SharedFolder {
         let key = opened_with(&held, wraps).pop()?;
         let epoch = u32::try_from(epoch.as_u64().unwrap()).unwrap();
         Some(compute_container_kek_material_id(BELOW_ID, epoch, &key).unwrap())
+    }
+}
+
+/// The device has read the folder that `projection` ends at, as sync does.
+fn hold_signed_state(host: &NativeCallbackHost, projection: &Value) {
+    let bundle = &projection["path"].as_array().unwrap().last().unwrap();
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    let row = VerifiedAccessManifestBundle {
+        manifest_hash: text(&bundle["manifestHash"]),
+        organization_id: ORG_ID.to_owned(),
+        object_kind: "container".to_owned(),
+        object_id: text(&bundle["state"]["containerId"]),
+        epoch: bundle["state"]["epoch"].as_i64().unwrap(),
+        bundle_json: bundle.to_string(),
+        bundle_digest: compute_access_manifest_bundle_digest(bundle).unwrap(),
+        verified_at: NOW_ISO.to_owned(),
+    };
+    write_verified_manifest_bundles(&mut HostStoragePort::new(host), &[row], NOW_ISO).unwrap();
+}
+
+/// The group has Bob and the folder, and the device holds the folder below.
+fn with_a_held_folder_below() -> SharedFolder {
+    let mut shared = SharedFolder::new();
+    shared.commit_with_the_folder("addUserToGroup", &add_bob());
+    let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    shared.below = Some(shared.make_folder_below(&alice));
+    shared.share_the_folder_below();
+    store_folder(&shared.groups.host, HOME_ID, None, None);
+    let home = json!({ "path": [shared.folder["path"][0]] });
+    hold_signed_state(&shared.groups.host, &home);
+    store_folder(&shared.groups.host, BELOW_ID, Some(CONTAINER_ID), None);
+    assert_eq!(shared.signed_again, 0);
+    shared
+}
+
+/// It was signed for the folder above as that was before.
+#[test]
+fn a_folder_below_is_signed_again_after_a_change_of_the_group() {
+    let mut shared = with_a_held_folder_below();
+    shared.commit_with_the_folder("removeUserFromGroup", &remove_bob());
+    assert_eq!(shared.signed_again, 1);
+}
+
+/// The server has the change by then.
+#[test]
+fn a_change_of_the_group_stands_whatever_becomes_of_a_folder_below() {
+    // The first one confirms something else than what the device signed.
+    for answer in [(200, "none"), (401, "unauthorized"), (500, "internal")] {
+        let mut shared = with_a_held_folder_below();
+        shared.answer_below = answer;
+        let known = known_keys(&shared.groups.state);
+        shared.commit_with_the_folder("removeUserFromGroup", &remove_bob());
+        assert_eq!(shared.signed_again, 1, "{answer:?}");
+        assert!(known_keys(&shared.groups.state) > known, "{answer:?}");
     }
 }
 

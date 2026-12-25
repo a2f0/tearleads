@@ -16,7 +16,7 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 
 - No file in the two folders signs, wraps or opens anything. An engine RPC
   already does that for every step. What the page still does is derive one pair
-  of keys, hash two identity bundles, and decide which call to make next.
+  of keys, and decide which call to make next.
 - The page holds the root keys of a root-key identity (package version 1) and
   sends them to the engine with each call that needs them. A device-backed
   identity (version 2) has only root public keys there. Device keys stay in the
@@ -37,8 +37,6 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 | Step | Callers | Does a secret leave the worker? | Engine RPC |
 | --- | --- | --- | --- |
 | Derives both root key pairs from the seed phrase before a recovery, keeps the public halves and zeroes the rest (`deriveSeedPhraseRootIdentity` in [`engineSeedRecoveryOrchestrator.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineSeedRecoveryOrchestrator.ts)) | [`useDevicePairingAndRecoveryActions.ts`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no, the page has the phrase already | None. The fingerprint names the account's local database, so it is needed before the engine can open that. Step 7 below would move it |
-| Hashes an identity bundle again after the engine has checked it ([`engineIdentityLinks.ts:99`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)) | `useIdentityLinks.ts:82` | no, public keys only | `importVerifiedUser` compares `expectedBundleFingerprint` before it stores the pin |
-| Hashes an identity bundle to write a link for another user (`engineIdentityLinks.ts:215`) | `useIdentityLinks.ts:30` | no | `importVerifiedUser` would have to return the bundle fingerprint |
 
 ### Secrets the page sends to the engine
 
@@ -265,14 +263,14 @@ changing too.
    change uses the enrolled device when there is one, and no root key after a
    removal. The engine
    [decides that](../user-device-pairing.md#changing-the-users-devices).
-6. **Drop the second bundle check**, and let `importVerifiedUser` return the
-   bundle fingerprint for a new link. Its answer is JSON, so `remote.proto` stays
-   as it is. The cached identities must carry the fingerprint too, and a link to
-   the user's own account needs another source for it: today
-   `resolveEngineVerifiedIdentity` answers that case from the page's keys
-   (`engineIdentityLinks.ts:127`). After steps 5 and 6, only
-   `deriveSeedPhraseRootIdentity` in `engine-workflows/auth` reaches the page's
-   WASM, until step 7.
+6. **Drop the second bundle check.** Done. `importVerifiedUser` returns the bundle
+   fingerprint for a link to somebody else. For a link to the user's own account,
+   `setIdentityAccountBinding` returns it, since that needs no session and works
+   before the sign-in has pinned the user's keys. A user id that no server has
+   confirmed gets neither link nor pin. Only `deriveSeedPhraseRootIdentity` in
+   `engine-workflows/auth` reaches the page's WASM now, until step 7. Still open:
+   `userIdentities.createLink` in the SDK hashes on the page and under the whole
+   API address, so the engine refuses its links where that address has a path.
 7. **An identity service that needs no open database.** It creates an identity,
    derives one from a phrase, and checks and exports a key package. It needs a
    new service in the engine, an exception in the worker's `requireOpen`, and the
@@ -296,5 +294,5 @@ Step 7 alone lets the unlock paths of root-key identities leave the page's WASM
 file, which is step 8 of the
 [page WASM audit](page-wasm-callers.md#proposed-order-for-b6). The page would
 still hold the keys. Step 9 is what takes them off the page, and it saves no
-download. Steps 6 and 7 remove the two `auth` entries from that audit's
-[Phase 4 table](page-wasm-callers.md#phase-4).
+download. Step 6 removed one of the two `auth` entries from that audit's
+[Phase 4 table](page-wasm-callers.md#phase-4), and step 7 removes the other.

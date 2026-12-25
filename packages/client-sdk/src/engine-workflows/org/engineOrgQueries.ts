@@ -15,6 +15,11 @@ import type { Tearleads } from "../../Tearleads";
 import type { RootRequestOutcome } from "../../workflows/root";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
+  buildSyncCredentialsPayload,
+  installMissingSyncCredentials,
+  resolveEncryptionSecretKeys,
+} from "../engineLiveSyncCredentials";
+import {
   EngineRemoteWorkflowError,
   isPlainRecord,
   readRecordField,
@@ -31,7 +36,7 @@ export interface EngineOrgSessionOptions {
   readonly tearleads?: Tearleads | undefined;
 }
 
-const LEAVE_LISTING_TIMEOUT_MS = 15_000;
+const FOLDER_LISTING_TIMEOUT_MS = 15_000;
 
 const pauseListenersByClient = new WeakMap<EngineClient, Set<() => void>>();
 const inFlightReadModelSyncByClient = new WeakMap<
@@ -331,11 +336,26 @@ function encodeLeaveRequestSigner(signer: EngineOrgSigner, userId: string) {
 }
 
 /**
+ * Has the folders of an organization listed. A device that has met nobody there learns from
+ * them who may sign for it.
+ */
+export async function listOrganizationFolders(
+  client: EngineClient,
+  organizationId: string,
+): Promise<void> {
+  await runEngineRefreshRootLane(client, {
+    organizationId,
+    timeoutMs: FOLDER_LISTING_TIMEOUT_MS,
+  });
+}
+
+/**
  * Files the signed request. Returns null if this device does not know the organization's
  * folders, as in the first moments of a new device, and does not learn of them now.
  */
 async function askToLeave(
   client: EngineClient,
+  tearleads: Tearleads,
   organizationId: string,
   author: { readonly signer: EngineOrgSigner; readonly userId: string },
 ) {
@@ -349,10 +369,15 @@ async function askToLeave(
   };
   const data = await ask();
   if (data) return data;
-  await runEngineRefreshRootLane(client, {
-    organizationId,
-    timeoutMs: LEAVE_LISTING_TIMEOUT_MS,
+  const { auth, crypto } = tearleads.runtime.input();
+  const credentials = await buildSyncCredentialsPayload({
+    encryptionKeys: resolveEncryptionSecretKeys(crypto),
+    organizationId: auth.organizationId ?? organizationId,
+    signer: author.signer.credentials,
+    userId: author.userId,
   });
+  await installMissingSyncCredentials(client, credentials);
+  await listOrganizationFolders(client, organizationId);
   return ask();
 }
 
@@ -399,7 +424,7 @@ export async function setEngineOrganizationLeaveRequested(
       };
     }
 
-    const data = await askToLeave(client, organizationId, author);
+    const data = await askToLeave(client, tearleads, organizationId, author);
     if (!data) {
       return {
         httpStatus: null,

@@ -45,10 +45,21 @@ async function askToLeave(answers: ReadonlyArray<Record<string, unknown>>) {
   } as unknown as Awaited<ReturnType<typeof orgSigner.resolveEngineOrgSigner>>);
   const tearleads = {
     identity: { signingFingerprint: "fp-bob" },
-    runtime: { input: () => ({ auth: { userId: "user-bob" }, crypto: {} }) },
+    runtime: {
+      input: () => ({
+        auth: { organizationId: "org-open", userId: "user-bob" },
+        crypto: {},
+      }),
+    },
   } as unknown as Tearleads;
+  const client = {
+    dispatch: async (command: Record<string, unknown>) => {
+      steps.push(command);
+      return { kind: "ok" };
+    },
+  } as unknown as EngineClient;
   const result = await setEngineOrganizationLeaveRequested(
-    {} as EngineClient,
+    client,
     tearleads,
     ORGANIZATION_ID,
     true,
@@ -70,10 +81,22 @@ test("to leave an organization, the page names only the organization", async () 
   expect(steps).toEqual([ASKED]);
 });
 
-test("a device that does not know the organization yet lists its folders first", async () => {
+test("a device that does not know the organization yet gets its keys and lists the folders first", async () => {
   const { result, steps } = await askToLeave([NOT_READY, FILED]);
   expect(result.status).toBe("updated");
-  expect(steps).toEqual([ASKED, ORGANIZATION_ID, ASKED]);
+  expect(steps).toEqual([
+    ASKED,
+    {
+      // Live sync goes on with these, so they name the organization that is open.
+      credentials: expect.objectContaining({
+        author: expect.objectContaining({ organizationId: "org-open" }),
+        onlyIfMissing: true,
+      }),
+      method: "syncInstallCredentials",
+    },
+    ORGANIZATION_ID,
+    ASKED,
+  ]);
 });
 
 test("an organization that stays unknown is asked for twice", async () => {
@@ -83,5 +106,5 @@ test("an organization that stays unknown is asked for twice", async () => {
     message: "Organization membership evidence is not synced locally yet.",
     status: "failed",
   });
-  expect(steps).toHaveLength(3);
+  expect(steps).toHaveLength(4);
 });

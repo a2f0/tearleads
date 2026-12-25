@@ -22,7 +22,10 @@ import {
   assertJournalCommitted,
   type OrgMutationEnv,
 } from "./engineOrgMutationEnv";
-import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
+import {
+  listOrganizationFolders,
+  syncEngineOrgReadModelOnce,
+} from "./engineOrgQueries";
 
 type GroupHead = ReferencedPrincipalHead & { readonly principalType: "group" };
 
@@ -123,6 +126,25 @@ export async function readOrganizationAgain(
   );
 }
 
+/** Does what the engine needs before it goes on after `answer`. False if it is done. */
+async function preparesNextRun(
+  client: EngineClient,
+  { organizationId, userId }: EnginePolicyJournalScope,
+  answer: unknown,
+): Promise<boolean> {
+  if (answer === "earlier_change_settled") {
+    // The user sees what became of it, even if this change is refused.
+    await readOrganizationAgain(client, { organizationId, userId });
+    return true;
+  }
+  if (answer === "not_ready") {
+    // As in the first moments of a new device, or of a new member.
+    await listOrganizationFolders(client, organizationId);
+    return true;
+  }
+  return answer === "continue";
+}
+
 /**
  * Makes one group change that the engine plans itself: it finds out what became of an
  * earlier one whose answer never came, reads the policies and the people, and starts over if
@@ -139,6 +161,7 @@ export async function runEngineGroupChange(
   failureMessage: string,
 ): Promise<CommittedGroupChange | null> {
   let diverged = 0;
+  let hasListedFolders = false;
   for (let run = 0; run < MAX_RUNS; run += 1) {
     let outcome: Readonly<Record<string, unknown>>;
     try {
@@ -155,12 +178,12 @@ export async function runEngineGroupChange(
     throwIfRefused(input, outcome);
     const answer = readRecordField(outcome, "outcome");
     if (answer === "already_so") return null;
-    if (answer === "earlier_change_settled") {
-      // The user sees what became of it, even if this change is refused.
-      await readOrganizationAgain(client, input.scope);
-      continue;
-    }
-    if (answer !== "continue") {
+    const isUnknownStill = answer === "not_ready" && hasListedFolders;
+    hasListedFolders ||= answer === "not_ready";
+    if (
+      isUnknownStill ||
+      !(await preparesNextRun(client, input.scope, answer))
+    ) {
       return readCommitted(outcome, input.operation, failureMessage);
     }
   }
