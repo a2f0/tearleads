@@ -6,7 +6,9 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::group_names::{UnreadGroupName, save_group_name};
+use tearleads_client::repos::group_names::{
+    StoredGroupName, UnreadGroupName, list_group_names, save_group_name,
+};
 use tearleads_client::repos::org_read_model::load_org_read_model_state;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::StringMap;
@@ -14,7 +16,7 @@ use zeroize::Zeroizing;
 
 use super::group_metadata::{GroupNameFailure, open_group_name};
 use super::group_name_schedule::NameMiss;
-use super::policy_history_directory::{GroupHistory, GroupHistoryReadStep};
+use super::policy_history_directory::{GroupHistory, GroupHistoryReadStep, GroupRole};
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -104,9 +106,13 @@ where
     O: FnMut(&mut S, &Value) -> Result<ContainerKeys, SyncError>,
 {
     let mut report = GroupNamesReport::default();
+    if names.is_empty() {
+        return Ok(report);
+    }
     let mut pass = Pass {
         client,
         read,
+        stored: list_group_names(storage, read.organization_id)?,
         open_container,
         containers: StringMap::new(),
         has_read_members: false,
@@ -156,9 +162,22 @@ fn miss_of(err: &SyncError) -> NameMiss {
     }
 }
 
+/// Whether the state `old` among the verified `entries` of a group sealed the same name as
+/// `new`. A change of the members or of their rights leaves the name as it was sealed.
+fn seals_the_same(entries: &[Value], old: &str, new: &str) -> bool {
+    let sealed_in = |state_hash: &str| {
+        let mut states = entries.iter().map(|entry| &entry["state"]);
+        let state = states.find(|state| state["stateHash"] == state_hash)?;
+        state["payloadCiphertextHash"].as_str()
+    };
+    sealed_in(old).is_some_and(|sealed| sealed_in(new) == Some(sealed))
+}
+
 struct Pass<'a, 'c, H: HttpPort + ?Sized, K: ClockPort + ?Sized, O> {
     client: &'a mut SyncHttpClient<'c, H, K>,
     read: &'a GroupNamesRead<'a>,
+    /// What this device has read out of earlier states.
+    stored: Vec<StoredGroupName>,
     open_container: O,
     /// The containers that seal names, as the server has them. Nothing verified them.
     containers: StringMap<Value>,
@@ -209,6 +228,9 @@ where
         let missing = GroupNameFailure::Missing;
         let policy = self.read_policy(storage, &group.group_id, &group.state_hash);
         let policy = policy.map_err(missing)?;
+        if let Some(name) = self.name_as_before(&group.group_id, &policy) {
+            return Ok(name);
+        }
         match self.open(storage, &policy) {
             Err(GroupNameFailure::Missing(SyncError::ContainerKekTargetUnreachable { .. }))
                 if !self.has_read_members => {}
@@ -226,6 +248,20 @@ where
             }
         }
         self.open(storage, &policy)
+    }
+
+    /// The name that this device has read before, if the group still has it. Nobody has to
+    /// open it again then.
+    fn name_as_before(&self, group_id: &str, policy: &GroupHistory) -> Option<String> {
+        let stored = self.stored.iter().find(|it| it.group_id == group_id)?;
+        let GroupHistory { role, summary } = policy;
+        let is_same = *role == GroupRole::Custom
+            && seals_the_same(
+                &summary.entries,
+                &stored.state_hash,
+                &summary.head.state_hash,
+            );
+        stored.name.clone().filter(|_| is_same)
     }
 
     fn read_policy<S: StoragePort + ?Sized>(
@@ -280,6 +316,28 @@ mod tests {
     use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
     use super::*;
+
+    #[test]
+    fn only_a_name_that_was_sealed_once_is_the_same() {
+        let state = |hash: &str, sealed: &str| {
+            let state = crate::json_obj! { "stateHash": hash, "payloadCiphertextHash": sealed };
+            crate::json_obj! { "state": state }
+        };
+        let entries = [
+            state("1", "Family"),
+            state("2", "Family"),
+            state("3", "Work"),
+        ];
+        assert!(seals_the_same(&entries, "1", "2"));
+        for (old, new) in [
+            ("1", "3"),
+            ("2", "3"),
+            ("unknown", "3"),
+            ("unknown", "none"),
+        ] {
+            assert!(!seals_the_same(&entries, old, new), "{old} {new}");
+        }
+    }
 
     #[test]
     fn every_false_policy_is_kept_and_one_other_refusal() {
