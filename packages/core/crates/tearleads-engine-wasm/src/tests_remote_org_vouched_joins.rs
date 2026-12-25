@@ -20,6 +20,34 @@ impl Installs {
         self.device.ask_plainly("addUserToGroup", &joining)
     }
 
+    /// Lets Bob into the group while the page shows the lists up to `shown`. Returns whether
+    /// they are complete after the answer, which `brings` what is new or does not.
+    fn completes_the_lists(&mut self, shown: &str, brings: bool) -> Value {
+        self.device.sign_in();
+        let (group, chosen) = CUSTOM;
+        let joining = json!({
+            "groupId": group, "userId": BOB_ID, "chosenGroupName": chosen,
+            "readModelCursor": shown,
+        });
+        let asked = self.device.ask_plainly("addUserToGroup", &joining);
+        let commit = self.serve(asked);
+        let mut answer = json!({});
+        for name in ["organizationPolicy", "groupPolicy"] {
+            answer[name] = receipt(&commit[name]);
+        }
+        if brings {
+            answer["readModel"] = json!({
+                "version": 6, "organizationId": ORG_ID, "mode": "delta", "hasMore": false,
+                "nextCursor": "cursor-2", "currentUser": { "isOrgAdmin": true }, "lanes": {},
+            });
+        }
+        let Groups { host, state, .. } = &mut self.device;
+        let done = deliver_json(host, state, self.sent, 200, &answer);
+        let data = &done["lastWorkflowResult"]["data"];
+        assert_eq!(data["outcome"], "committed", "{done}");
+        data["readModelApplied"].clone()
+    }
+
     /// The change that lets Bob in, or why there is none.
     pub(super) fn join(&mut self, group: (&str, &str)) -> Value {
         let asked = self.ask_to_join(group);
@@ -43,6 +71,22 @@ fn a_member_whom_the_others_vouch_for_joins_a_group() {
     let given = &commit["groupPolicy"]["memberEnvelopes"][0];
     assert_eq!(given["userId"], BOB_ID, "{commit}");
     assert_eq!(installs.reported(), [""; 0]);
+}
+
+/// Then the page need not read them again.
+#[test]
+fn a_change_says_whether_its_answer_completed_the_lists() {
+    for (shown, brings, completes) in [
+        ("cursor-1", true, true),
+        ("cursor-1", false, false),
+        // Something else had changed before, and the answer does not have that.
+        ("cursor-0", true, false),
+    ] {
+        let mut installs = Installs::new(Some("active"));
+        assert_eq!(installs.changes, 1);
+        let is_complete = installs.completes_the_lists(shown, brings);
+        assert_eq!(is_complete, completes, "{shown} {brings}");
+    }
 }
 
 #[test]

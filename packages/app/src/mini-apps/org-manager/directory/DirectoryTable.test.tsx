@@ -392,6 +392,22 @@ test("a settled empty roster reports itself as unavailable", () => {
   expect(view.getByText(ORG_MANAGER_LABELS.directoryUnavailable)).toBeTruthy();
 });
 
+test("somebody who was disabled is shown as that", () => {
+  const view = render(
+    <DirectoryTable
+      directory={{
+        ...directory,
+        users: [{ ...rosterUser, status: "disabled" }],
+      }}
+      pending={false}
+      selectedUserId={null}
+      selectUser={() => undefined}
+    />,
+  );
+  expect(view.getByText(ORG_MANAGER_LABELS.disabled)).toBeTruthy();
+  expect(view.queryByText(ORG_MANAGER_LABELS.active)).toBeNull();
+});
+
 test("an active roster user without an assigned seat is marked as unable to sync", () => {
   const view = render(
     <DirectoryTable
