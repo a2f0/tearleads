@@ -13,19 +13,24 @@ import {
   identityLinkFromToken,
 } from "./identityLinkAppUrl";
 
-/** Shared helper used by both `useIdentityLinks` and `useIdentityLinkResolver`. */
+const SIGN_IN_TO_SHARE_ERROR = "Sign in before sharing your identity link.";
+
+/** Shared helper used by `useIdentityLinks`, `useIdentityLinkResolver`, and `usePublishIdentityLink`. */
 export async function createIdentityLinkForUser(input: {
   readonly apiBaseUrl: string;
+  readonly appUrl?: string | undefined;
   readonly engineClient?: EngineClient | null | undefined;
-  readonly identityLinkWebUrl: string | undefined;
+  readonly identityLinkWebUrl?: string | undefined;
   readonly sdk: Tearleads;
   readonly userId: string;
 }): Promise<string | null> {
-  const appUrl = identityLinkAppUrl({
-    apiBaseUrl: input.apiBaseUrl,
-    configuredUrl: input.identityLinkWebUrl,
-    currentHref: window.location.href,
-  });
+  const appUrl =
+    input.appUrl ??
+    identityLinkAppUrl({
+      apiBaseUrl: input.apiBaseUrl,
+      configuredUrl: input.identityLinkWebUrl,
+      currentHref: window.location.href,
+    });
   if (input.engineClient) {
     return createEngineIdentityLinkForUser({
       apiBaseUrl: input.apiBaseUrl,
@@ -51,10 +56,23 @@ export function useIdentityLinks() {
       }),
     [apiBaseUrl, identityLinkWebUrl],
   );
-  const createLink = useCallback(
-    () => sdk.userIdentities.createLink(appUrl()),
-    [appUrl, sdk],
-  );
+  const createLink = useCallback(async () => {
+    const url = appUrl();
+    const userId = sdk.session.userId;
+    const link = userId
+      ? await createIdentityLinkForUser({
+          apiBaseUrl,
+          appUrl: url,
+          engineClient,
+          sdk,
+          userId,
+        })
+      : null;
+    if (!link) {
+      throw new Error(SIGN_IN_TO_SHARE_ERROR);
+    }
+    return link;
+  }, [apiBaseUrl, appUrl, engineClient, sdk]);
   const createLinkFor = useCallback(
     // Async so an unconfigured app URL rejects instead of throwing.
     (userId: string) =>

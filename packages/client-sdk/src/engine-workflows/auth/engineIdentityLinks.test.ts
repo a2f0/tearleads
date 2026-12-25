@@ -1,15 +1,26 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { openNativeMemoryEngine } from "@tearleads/core/native";
 import {
   decodeIdentityLink,
   encodeIdentityLinkToken,
+  generateKemSeedAndKeyPair,
+  generateSigningKeyPair,
   IDENTITY_LINK_PATH,
+  toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createEnrollmentTestEngine,
   createRootShell,
 } from "../../../test/helpers/client/enrollmentTestEngine";
-import type { EngineClient } from "../../engine";
+import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
+import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
+import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import {
+  createDirectEngineTransport,
+  createEngineClient,
+  type EngineClient,
+} from "../../engine";
 import * as remoteWorkflow from "../engineRemoteWorkflow";
 import {
   createEngineIdentityLinkForUser,
@@ -202,4 +213,90 @@ test("a user id that no server has confirmed gets no link and no pin", async () 
   expect(await linkFor(BOB_ID)).toBeNull();
   expect(bindings).toEqual([]);
   expect(imports).toEqual([]);
+});
+
+test("userIdentities.createLink matches the real engine when apiBaseUrl carries a path", async () => {
+  const nativeEngine = openNativeMemoryEngine();
+  nativeEngine.migrateSchema();
+  const client = createEngineClient(
+    createDirectEngineTransport(nativeEngine, { closeHostOnClose: true }),
+  );
+  const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(11));
+  const sdk = createEngineRuntimeShell({
+    apiBaseUrl: API_BASE_URL,
+    blobStoreFactory: () => createMemoryBlobStore(),
+    identity: {
+      encapsulationKeyPair: generateKemSeedAndKeyPair(),
+      signingFingerprint: await toFingerprint(signingKeyPair.signingPublicKey),
+      signingKeyPair,
+    },
+    logger: quietLogger,
+    online: true,
+  });
+  cleanups.push(() => {
+    sdk.dispose();
+    void client.close();
+  });
+
+  sdk.session.setContext({ userId: ALICE_ID });
+  const sdkLink = await sdk.userIdentities.createLink(APP_URL);
+  const sdkLinkFor = await sdk.userIdentities.createLinkFor(ALICE_ID, APP_URL);
+  const engineLink = await createEngineIdentityLinkForUser({
+    apiBaseUrl: API_BASE_URL,
+    appUrl: APP_URL,
+    client,
+    sdk,
+    userId: ALICE_ID,
+  });
+
+  expect(engineLink).toBeTruthy();
+  expect(sdkLink).toBe(engineLink as string);
+  expect(sdkLinkFor).toBe(engineLink);
+
+  // Confirm the real engine's importVerifiedUser (pinOnly) computes and accepts
+  // the exact same fingerprint against its api_origin.
+  const nowMs = Date.now();
+  await client.dispatch({
+    config: {
+      apiOrigin: "https://api.example.test",
+      deviceId: "dev-link",
+      userId: ALICE_ID,
+    },
+    initialCrawl: false,
+    method: "syncStart",
+    session: {
+      issuedAtMs: nowMs,
+      loginWsTicket: { issuedAtMs: nowMs, ticket: "ws-link" },
+      token: "tok",
+      userId: ALICE_ID,
+    },
+  });
+  const parsed = decodeIdentityLink(sdkLink);
+  expect(parsed).toMatchObject({
+    identityTrustDomain: API_BASE_URL,
+    userId: ALICE_ID,
+  });
+  if (!parsed) throw new Error("Expected decoded identity link.");
+  const pinResult = await client.dispatch({
+    input: {
+      expectedBundleFingerprint: parsed.fingerprint,
+      operation: "importVerifiedUser",
+      pinOnly: true,
+      provenance: "self",
+      userId: ALICE_ID,
+    },
+    method: "remoteOrgWorkflow",
+  });
+  expect(pinResult.kind).toBe("syncStatus");
+  if (pinResult.kind === "syncStatus") {
+    const workflow = pinResult.status.lastWorkflowResult;
+    expect(workflow?.ok).toBe(true);
+    if (workflow?.ok) {
+      expect(workflow.data).toMatchObject({
+        bundleFingerprint: parsed.fingerprint,
+        found: true,
+        userId: ALICE_ID,
+      });
+    }
+  }
 });

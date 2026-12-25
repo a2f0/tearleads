@@ -13,9 +13,11 @@ import {
 
 test("identity link commits the exact two-key bundle with an independent hash oracle", async () => {
   const { identity, remote, link } = await identityLinkFixture();
+  const origin = new URL(LINK_TRUST_DOMAIN).origin;
+  expect(origin).not.toBe(LINK_TRUST_DOMAIN);
   const bytes = JSON.stringify([
     "tearleads.identity-link.v1",
-    LINK_TRUST_DOMAIN,
+    origin,
     LINK_USER_ID,
     "ML-DSA-87",
     remote.signingPublicKey,

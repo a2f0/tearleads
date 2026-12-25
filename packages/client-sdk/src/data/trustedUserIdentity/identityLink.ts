@@ -31,11 +31,18 @@ export function parseIdentityLink(value: string): IdentityLinkExpectation {
   return decodeIdentityLink(value) ?? invalidLink();
 }
 
-/** Versioned, domain-separated tuple: exact keys, algorithms and account scope. */
+/**
+ * Versioned, domain-separated tuple over the canonical API origin, matching
+ * how the engine pins identities and verifies incoming links even when
+ * `identityTrustDomain` carries a base path.
+ */
 export function identityLinkFingerprint(
   identity: ValidatedUserIdentityCandidate,
 ): Promise<string> {
-  return computeUserIdentityBundleFingerprint(identity);
+  return computeUserIdentityBundleFingerprint({
+    ...identity,
+    identityTrustDomain: new URL(identity.identityTrustDomain).origin,
+  });
 }
 
 export async function createIdentityLink(

@@ -1,6 +1,9 @@
 import { useEffect } from "react";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { identityLinkAppUrl } from "../../../providers/identity-links/identityLinkAppUrl";
+import { createIdentityLinkForUser } from "../../../providers/identity-links/useIdentityLinks";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -13,13 +16,19 @@ export function usePublishIdentityLink(): void {
   const { peerUserIdsEnabled, setLeftIdentityLink, setRightIdentityLink } =
     useDualPane();
   const sdk = useTearleads();
+  const engineHost = useOptionalEngineHost();
+  const engineClient = useIdentityEngineClient();
   const { apiBaseUrl, identityLinkWebUrl } = useAppHostConfig();
   const runtime = useTearleadsRuntime();
   const userId = runtime.auth.userId;
+  const userIdAcknowledged = sdk.session.userIdAcknowledged;
   const signingFingerprint = runtime.crypto.signingFingerprint;
   const side = usePaneSide();
   useEffect(() => {
     if (!peerUserIdsEnabled || !userId || !signingFingerprint) {
+      return;
+    }
+    if (engineHost !== null && (!engineClient || !userIdAcknowledged)) {
       return;
     }
 
@@ -38,9 +47,15 @@ export function usePublishIdentityLink(): void {
     } catch {
       // A native host without a configured web app URL keeps the default.
     }
-    void sdk.userIdentities.createLink(appUrl).then(
+    void createIdentityLinkForUser({
+      apiBaseUrl,
+      appUrl,
+      engineClient,
+      sdk,
+      userId,
+    }).then(
       (link) => {
-        if (!active) return;
+        if (!active || !link) return;
         published = link;
         setter(link);
       },
@@ -52,10 +67,13 @@ export function usePublishIdentityLink(): void {
     };
   }, [
     apiBaseUrl,
+    engineClient,
+    engineHost,
     identityLinkWebUrl,
     sdk,
     signingFingerprint,
     userId,
+    userIdAcknowledged,
     side,
     peerUserIdsEnabled,
     setLeftIdentityLink,
