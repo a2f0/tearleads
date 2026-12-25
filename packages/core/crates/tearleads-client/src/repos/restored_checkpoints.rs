@@ -66,6 +66,10 @@ enum Standing {
 }
 
 /// `shown` is the hash at the place of `restored`, if the server has shown it.
+///
+/// Every object kind (`container`, `document`, `blob`, `group`, `organization`) belongs to
+/// a single organization and never changes it (`checkpoints::list_access_manifest_checkpoints_of_object`,
+/// `false_deletions`), so a restored row naming another organization is always `ObjectMismatch`.
 fn standing_of(
     restored: &RestoredCheckpoint,
     verified: &VerifiedState<'_>,
@@ -170,7 +174,10 @@ pub fn compare_with_restored_checkpoints<S: StoragePort + ?Sized>(
     shown_at: ShownAt<'_>,
 ) -> Result<(), RepoError> {
     for restored in list_restored_checkpoints(storage, verified.object_kind, verified.object_id)? {
-        let shown = shown_at(restored.position);
+        let shown = (restored.organization_id == verified.organization_id
+            && verified.position > restored.position)
+            .then(|| shown_at(restored.position))
+            .flatten();
         match standing_of(&restored, verified, shown.as_deref()) {
             Standing::Open => continue,
             Standing::Confirmed => {}

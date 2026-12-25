@@ -108,6 +108,33 @@ fn a_state_that_contradicts_a_file_is_accepted_and_recorded_once() {
 }
 
 #[test]
+fn an_organization_mismatch_records_the_served_head_not_its_history() {
+    let mut conn = after_a_restore(&[restored("document", 9, "a")]);
+    let served = AccessManifestCheckpoint {
+        object_kind: "document".to_owned(),
+        organization_id: "other".to_owned(),
+        object_id: "object".to_owned(),
+        epoch: 12,
+        manifest_hash: hash("d"),
+        updated_at: NOW.to_owned(),
+    };
+    let history = |epoch| (epoch == 9).then(|| hash("c"));
+    let kept =
+        advance_access_manifest_checkpoint_along(&mut conn, &served, true, &history).unwrap();
+    assert_eq!(kept, served);
+    let found = incidents(&mut conn);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "object_mismatch");
+    let evidence = &found[0].evidence_hashes_json;
+    assert!(evidence.contains(&format!("\"restoredFileHash\":\"{}\"", hash("a"))));
+    assert!(
+        evidence.contains(&format!("\"servedHash\":\"{}\"", hash("d"))),
+        "{evidence}"
+    );
+    assert!(!is_open(&mut conn, "document"));
+}
+
+#[test]
 fn a_state_that_confirms_a_file_leaves_no_incident() {
     let mut conn = after_a_restore(&[restored("container", 9, "a")]);
     let _ = serve(&mut conn, &folder("org", 9, "a")).unwrap();
