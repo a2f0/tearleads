@@ -34,7 +34,7 @@ impl SignedFolders {
 
     /// The signed path of `id`. A folder that only a test knows is signed in the one
     /// that this device shows it in.
-    fn path_to(&self, host: &NativeCallbackHost, id: &str) -> SignedPath {
+    pub(crate) fn path_to(&self, host: &NativeCallbackHost, id: &str) -> SignedPath {
         let known = self.paths.borrow().iter().find(|(it, _)| it == id).cloned();
         if let Some((_, path)) = known {
             return path;

@@ -145,9 +145,8 @@ fn an_offline_queue_drains_on_reconnect() -> Result<(), SimError> {
     Ok(())
 }
 
-#[test]
-fn an_edit_whose_answer_was_lost_is_stored_once() -> Result<(), SimError> {
-    let mut app = Fixture::settled(0xA991_0025)?;
+fn commit_with_lost_response(seed: u64) -> Result<(Fixture, String, usize), SimError> {
+    let mut app = Fixture::settled(seed)?;
     let note = app.note.clone();
     let stored = |app: &Fixture| app.world.server().unwrap().documents[&note].updates.len();
     let before = stored(&app);
@@ -158,6 +157,30 @@ fn an_edit_whose_answer_was_lost_is_stored_once() -> Result<(), SimError> {
     // Losing the network loses the answer, so the phone still owes the edit.
     app.device(PHONE).go_offline()?;
     assert_eq!(app.queued_updates(PHONE, &note), 1);
+    Ok((app, note, before))
+}
+
+fn queued_local_entries(
+    app: &mut Fixture,
+    local_id: &str,
+) -> Result<Vec<(String, Option<String>)>, SimError> {
+    let params = pb::DocumentHistorySliceParams {
+        local_id: Some(local_id.to_owned()),
+        include_payloads: true,
+        limit: None,
+    };
+    let history = app.device(PHONE).slice(params)?.state;
+    Ok(history
+        .updates
+        .iter()
+        .filter(|update| update.status == "queued_local")
+        .map(|update| (update.id.clone(), update.update_data.clone()))
+        .collect())
+}
+
+#[test]
+fn an_edit_whose_answer_was_lost_is_stored_once() -> Result<(), SimError> {
+    let (mut app, note, before) = commit_with_lost_response(0xA991_0025)?;
 
     // The phone encrypts the edit again, so the server refuses it. The phone
     // then pulls, and finds the edit among the stored updates.
@@ -168,9 +191,84 @@ fn an_edit_whose_answer_was_lost_is_stored_once() -> Result<(), SimError> {
         app.device(PHONE).go_online()
     })?;
     assert_eq!(app.queued_updates(PHONE, &note), 0);
-    assert_eq!(stored(&app), before + 1);
+    assert_eq!(
+        app.world.server().unwrap().documents[&note].updates.len(),
+        before + 1
+    );
     assert_eq!(app.text(LAPTOP, &note), "Market\nmilk");
     app.expect_healthy(PHONE);
+    Ok(())
+}
+
+#[test]
+fn an_edit_whose_answer_was_lost_is_stored_once_after_restart() -> Result<(), SimError> {
+    let (mut app, note, before) = commit_with_lost_response(0xA991_0026)?;
+    let queued_before_restart = queued_local_entries(&mut app, &note)?;
+    assert_eq!(queued_before_restart.len(), 1);
+
+    // Restart on the same DB while offline; the queued update id survives.
+    app.expect_silent_phone("restart offline with lost commit response", |app| {
+        app.device(PHONE).close();
+        app.device(PHONE).open()?;
+        app.device(PHONE).start_sync()
+    })?;
+    assert_eq!(
+        queued_local_entries(&mut app, &note)?,
+        queued_before_restart
+    );
+
+    // Replaying after restart resends the same update id; the server deduplicates it.
+    app.device(PHONE).go_online()?;
+    app.world.settle()?;
+    assert_eq!(app.queued_updates(PHONE, &note), 0);
+    assert_eq!(
+        app.world.server().unwrap().documents[&note].updates.len(),
+        before + 1
+    );
+    assert_eq!(app.text(LAPTOP, &note), "Market\nmilk");
+    assert_eq!(app.text(PHONE, &note), "Market\nmilk");
+    app.expect_healthy(PHONE);
+    app.expect_healthy(LAPTOP);
+    Ok(())
+}
+
+#[test]
+fn two_quick_edits_and_restart_queue_each_edit_once() -> Result<(), SimError> {
+    for sync_between in [false, true] {
+        let mut app = Fixture::settled(if sync_between {
+            0xA991_0027
+        } else {
+            0xA991_0028
+        })?;
+        let note = app.note.clone();
+        if !sync_between {
+            app.device(PHONE).go_offline()?;
+        }
+        app.device(PHONE)
+            .write_text(&note, "Groceries\nmilk\nfirst")?;
+        if sync_between {
+            // Start the sync pass for the first edit without delivering the server's reply,
+            // then make a second edit and restart offline.
+            app.device(PHONE).go_offline()?;
+        }
+        app.device(PHONE)
+            .write_text(&note, "Groceries\nmilk\nfirst\nsecond")?;
+        app.device(PHONE).close();
+        app.device(PHONE).open()?;
+        app.device(PHONE).start_sync()?;
+
+        let queued = queued_local_entries(&mut app, &note)?;
+        assert_eq!(queued.len(), 2, "sync_between={sync_between}");
+        assert!(queued[0].1.is_some() && queued[1].1.is_some());
+        assert_ne!(queued[0].1, queued[1].1, "sync_between={sync_between}");
+
+        app.device(PHONE).go_online()?;
+        app.world.settle()?;
+        assert_eq!(app.queued_updates(PHONE, &note), 0);
+        assert_eq!(app.text(LAPTOP, &note), "Groceries\nmilk\nfirst\nsecond");
+        app.expect_healthy(PHONE);
+        app.expect_healthy(LAPTOP);
+    }
     Ok(())
 }
 

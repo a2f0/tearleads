@@ -325,6 +325,25 @@ fn a_note_is_shown_in_its_signed_folder_after_its_move_was_refused_for_good() {
 }
 
 #[test]
+fn a_note_stays_in_its_moved_folder_while_the_move_is_unavailable() {
+    let mut device = Device::with_moved_note(Some(SINCE));
+    device.move_status = 503;
+    device.serve();
+    assert!(device.moves > 0);
+    assert_eq!(device.move_status(), Some(LocalIntentSyncStatus::Pending));
+    device.read();
+    assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
+    assert_eq!(device.linked_to(), [ARCHIVE]);
+
+    device.move_status = 200;
+    device.host.advance_ms(2_000);
+    device.serve();
+    assert!(device.is_moved);
+    assert_no_placement_intent(&device.host, DOC_ID);
+    assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
+}
+
+#[test]
 fn an_entry_that_takes_a_note_out_of_its_own_folder_is_closed_and_the_text_goes_out() {
     let mut device = Device::with_wrong_entry();
     device.read();

@@ -72,6 +72,10 @@ pub(crate) struct PurgeMock<'a> {
     pub(crate) others: &'a Value,
     /// Answers unlinks and deletions with this id in the address with 403.
     pub(crate) forbidden_contains: Option<&'a str>,
+    /// Answers the second and later unlinks with `(status, body)` instead of 200.
+    pub(crate) fail_second_unlink: Option<(u16, &'a Value)>,
+    /// Answers purge requests with `(status, body)` instead of 200.
+    pub(crate) fail_purge: Option<(u16, &'a Value)>,
     /// What the user does on this device while the server answers at this address.
     pub(crate) meanwhile: Option<&'a Meanwhile<'a>>,
 }
@@ -109,6 +113,7 @@ pub(crate) fn drive_purge_tape(
     mock: &PurgeMock<'_>,
 ) -> (Value, Vec<String>) {
     let mut mutating_order = Vec::new();
+    let mut unlink_count = 0usize;
     // An unlink that the server accepts changes what it answers from then on.
     let mut shared_proj = mock.shared_proj.clone();
     for _ in 0..80 {
@@ -143,6 +148,13 @@ pub(crate) fn drive_purge_tape(
             cur = deliver_http_json(host, state, req_id, 200, &json!([]));
         } else if method == "POST" && url.contains("/unlink") {
             mutating_order.push(format!("UNLINK:{url}"));
+            unlink_count += 1;
+            if unlink_count >= 2
+                && let Some((status, body)) = mock.fail_second_unlink
+            {
+                cur = deliver_http_json(host, state, req_id, status, body);
+                continue;
+            }
             let refused = mock.forbidden_contains.is_some_and(|s| url.contains(s));
             if !refused && url.contains(mock.doc_shared) {
                 let request = decode_send_http_body(&cur);
@@ -152,6 +164,10 @@ pub(crate) fn drive_purge_tape(
             cur = deliver_http_json(host, state, req_id, status, &json!({ "ok": !refused }));
         } else if method == "POST" && url.contains("/purge") {
             mutating_order.push(format!("PURGE:{url}"));
+            if let Some((status, body)) = mock.fail_purge {
+                cur = deliver_http_json(host, state, req_id, status, body);
+                continue;
+            }
             let req_body = decode_send_http_body(&cur);
             let (document_id, proj) =
                 other_in(mock, &url).unwrap_or((mock.doc_only, mock.only_proj));

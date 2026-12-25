@@ -116,26 +116,9 @@ async function expectLeftIn(
   expectNoSecurityIncidents(world);
 }
 
-const REFUSALS = {
-  "a changed document": [409, { error: "Changed" }],
-  "a folder that is gone": [
-    404,
-    { code: "container_not_found", error: "Not found" },
-  ],
-  "a forbidden one": [403, { error: "Forbidden" }],
-} as const;
-
-for (const [name, [status, answer]] of Object.entries(REFUSALS)) {
-  test(`a folder that a document was taken out of goes although the next unlink meets ${name}`, async () => {
-    const setup = await setUpLinked(2, true);
-    let unlinks = 0;
-    setup.phone.transport.overrideResponses(isUnlink, () =>
-      unlinks++ === 0 ? null : Response.json(answer, { status }),
-    );
-    await expectLeftIn(setup.others[0], setup);
-  }, 240_000);
-}
-
+// Synthetic second-unlink refusals (409, 404 container_not_found, 403) and
+// purge 409 are covered in Rust (`tests_remote_purge_unlinks.rs`); keep one
+// real-API partial-deletion smoke check here.
 test("a folder that a document was taken out of goes although its purge is refused", async () => {
   const setup = await setUpLinked(2, false);
   setup.phone.transport.overrideResponses(isPurge, () =>

@@ -43,8 +43,8 @@ struct Device {
     state: WasmEngineState,
     folders: StringMap<Value>,
     note: Value,
-    /// The signed state of `STUCK` before its move.
-    stuck: Value,
+    /// The signed state of each folder before its move.
+    states: StringMap<Value>,
     answers: StringMap<u16>,
     sent_texts: usize,
     invalidated: Vec<String>,
@@ -63,15 +63,14 @@ impl Device {
         let owner = (&actor.author, &actor.target, &actor.kem_sk);
         let team = behind_its_parent(&host, &office, &team, owner, &StringMap::new());
         let mut folders = StringMap::from([(TEAM.to_owned(), served(&team))]);
-        let mut stuck = Value::Null;
+        let mut states = StringMap::new();
         for id in [ARCHIVE, STUCK, OTHER, EMPTY] {
             let folder = inside(id, (ROOT_ID, &root));
-            if id == STUCK {
-                stuck = folder.bundle["state"].clone();
-            }
+            let _ = states.insert(id.to_owned(), folder.bundle["state"].clone());
             let _ = folders.insert(id.to_owned(), projection_batch(ORG_ID, &[&root, &folder]));
         }
         let drafts = inside(CTR_ID, (ROOT_ID, &root));
+        let _ = states.insert(CTR_ID.to_owned(), drafts.bundle["state"].clone());
         let _ = folders.insert(
             CTR_ID.to_owned(),
             projection_batch(ORG_ID, &[&root, &drafts]),
@@ -104,7 +103,7 @@ impl Device {
             state,
             folders,
             note,
-            stuck,
+            states,
             answers: StringMap::new(),
             sent_texts: 0,
             invalidated: Vec::new(),
@@ -184,7 +183,10 @@ impl Device {
                     let status = self.answers.get(path).copied().unwrap_or(403);
                     let answer = match status {
                         200 if path == "/documents" => build_doc_create_ack(&body),
-                        200 => build_move_ack(&body, &self.stuck),
+                        200 => build_move_ack(
+                            &body,
+                            self.states.get(path.split('/').nth(2).unwrap()).unwrap(),
+                        ),
                         202 => json!({
                             "code": "principal_history_preparation_pending", "committed": false,
                         }),
