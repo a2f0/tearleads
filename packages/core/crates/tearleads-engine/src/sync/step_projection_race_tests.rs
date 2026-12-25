@@ -262,7 +262,8 @@ fn a_peer_chain_that_moved_meanwhile_is_read_again() {
 }
 
 /// The folder is signed by somebody whose devices this device has verified further than the
-/// server shows them now.
+/// server shows them now. After a restart it reads the whole list again, and otherwise only
+/// what is new.
 #[test]
 fn an_older_history_of_a_signer_is_recorded_once_no_other_operation_explains_it() {
     let fx = build_device_chain_fixture();
@@ -270,11 +271,12 @@ fn an_older_history_of_a_signer_is_recorded_once_no_other_operation_explains_it(
         "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
         "links": [fx.link1, fx.link2],
     });
-    let older = json!({
-        "head": { "userId": fx.user_id, "version": 1, "stateHash": fx.hash1 },
-        "links": [],
-    });
-    for is_overtaken in [false, true] {
+    let cases = [(false, false), (false, true), (true, false), (true, true)];
+    for (is_restarted, is_overtaken) in cases {
+        let older = json!({
+            "head": { "userId": fx.user_id, "version": 1, "stateHash": fx.hash1 },
+            "links": if is_restarted { vec![&fx.link1] } else { Vec::new() },
+        });
         let mut fetch = Fetch::new();
         pin_fixture_root_identity(&mut fetch.storage, &fx);
         let mut first = PeerChainWarmupStep::new(vec![fx.user_id.to_owned()], &StringSet::new());
@@ -282,6 +284,9 @@ fn an_older_history_of_a_signer_is_recorded_once_no_other_operation_explains_it(
             let _ = fetch
                 .run(|deps, _, _| first.step(deps, incoming, &mut StringSet::new()))
                 .unwrap();
+        }
+        if is_restarted {
+            fetch.exec = Fetch::new().exec;
         }
 
         let signed = fetch.answer.to_string().replace(USER_ID, fx.user_id);
@@ -304,7 +309,7 @@ fn an_older_history_of_a_signer_is_recorded_once_no_other_operation_explains_it(
             read_signer(&mut fetch);
         }
         let refused = answer_older(&mut fetch).unwrap_err();
-        assert!(matches!(refused, SyncError::Repo(_)), "{refused:?}");
+        assert_eq!(matches!(refused, SyncError::Repo(_)), is_restarted);
         assert!(is_rollback_refusal(&refused), "{refused}");
         let incidents = list_security_incidents(&mut fetch.storage, 10).unwrap();
         let [incident] = incidents.as_slice() else {

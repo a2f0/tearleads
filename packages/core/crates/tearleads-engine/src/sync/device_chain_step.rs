@@ -15,7 +15,7 @@ use super::device_chain::{
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::verified_read::{
     MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction,
-    take_read_response,
+    as_contradiction, take_read_response,
 };
 
 /// Whose chain to read, and from where.
@@ -151,13 +151,27 @@ fn refuse_no_chain(prep: &PreparedDeviceChainSync) -> Result<(), SyncError> {
     )))
 }
 
-/// [`refuse_no_chain`] for pages that were read from the start of the chain.
+/// Refuses that the server shows less of a user's chain than this device had verified when it
+/// asked for the rest, or no chain at all as [`refuse_no_chain`] does.
 pub(super) fn refuse_withheld_chain(
+    api_origin: &str,
+    user_id: &str,
     prep: &PreparedDeviceChainSync,
     pages: &FetchedDeviceChainPages,
 ) -> Result<(), SyncError> {
     if prep.start_version == 0 && pages.links.is_empty() {
         refuse_no_chain(prep)?;
+    }
+    let shown = pages.server_head_version.unwrap_or(prep.start_version);
+    if shown < prep.start_version {
+        let version = |it| i64::try_from(it).unwrap_or(i64::MAX);
+        return Err(as_contradiction(SyncError::Repo(
+            RepoError::RollbackDetected {
+                scope: device_chain_scope(api_origin, user_id),
+                stored_version: version(prep.start_version),
+                candidate_version: version(shown),
+            },
+        )));
     }
     Ok(())
 }

@@ -5,11 +5,10 @@
 
 use serde_json::json;
 use tearleads_client::repos::identity_pins::{
-    advance_user_device_chain_checkpoint, get_user_device_chain_checkpoint,
+    IdentityPinProvenance, advance_user_device_chain_checkpoint, get_user_device_chain_checkpoint,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::sync::attention::SyncRefusalCode;
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORIGIN, RosterUser};
@@ -19,7 +18,6 @@ use crate::test_support::TestRng;
 
 use super::content_key_signer_fixture::DOC;
 use super::coordinator_types::classify_sync_error;
-use super::hex_lower;
 use super::mutations::ContainerShareRecipient;
 use super::purge_world::{ALICE_, CAROL_, DAVE_, EVE_, Person, ROOT, TRASH, World};
 use super::purge_world_people::carol_adds_dave;
@@ -255,13 +253,13 @@ fn an_older_history_of_a_signers_devices_is_recorded_for_them() {
 
 /// This device has verified one more change of the person's devices than the server shows.
 fn verify_longer_list_of(world: &mut World, person: &Person) {
-    let fingerprint = |key: &[u8]| hex_lower(&sha256_bytes(key));
+    let pin = person.user.pin(IdentityPinProvenance::Observed);
     let known = get_user_device_chain_checkpoint(
         &mut world.db,
         ORIGIN,
-        person.user.user_id,
-        &fingerprint(&person.actor.author.signer_public_key),
-        &fingerprint(&person.actor.target.public_key),
+        &pin.user_id,
+        &pin.signing_key_fingerprint,
+        &pin.encapsulation_key_fingerprint,
     );
     let mut longer = known.unwrap().unwrap();
     longer.version += 1;
