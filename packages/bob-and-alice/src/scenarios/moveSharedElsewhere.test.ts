@@ -110,7 +110,10 @@ for (const shared of ["plans", "inside"] as const) {
     expect(await queuedChanges(laptop)).toBe(0);
     await expectAccess(world, document);
     await expectAccess(world, note);
-    if (shared === "inside" && it.lowest) await expectAccess(world, it.lowest);
+    if (shared === "inside") {
+      if (!it.lowest) throw new Error("expected Deeper note");
+      await expectAccess(world, it.lowest);
+    }
     expectNoSecurityIncidents(world);
   }, 240_000);
 }

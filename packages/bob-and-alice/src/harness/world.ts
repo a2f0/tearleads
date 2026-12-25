@@ -10,6 +10,7 @@ import { readServedKeyEpoch } from "./servedFolder";
 import { trace } from "./trace";
 import {
   createAdmitOnce,
+  heldSummary,
   primary,
   requireWriteReachedApi,
   settleOrganizationMutation,
@@ -30,18 +31,7 @@ export type {
   WorldOptions,
 } from "./worldTypes";
 
-export async function heldSummary(device: Device, document: SharedDocument) {
-  const localId = await device.sdk.documents.findLocalIdByDocumentId(
-    document.documentId,
-  );
-  const note = (await device.sdk.documents.list())?.rows.find(
-    (row) => row.id === localId,
-  );
-  if (!note) throw new Error(`${device.label} does not hold the document`);
-  return note;
-}
-
-export { primary };
+export { heldSummary, primary };
 
 /**
  * Users, their devices, and the reference model, driven together. Each

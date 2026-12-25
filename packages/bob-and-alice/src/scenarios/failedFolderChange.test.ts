@@ -93,7 +93,6 @@ test(
   async () => {
     const scene = await sharedNote();
     const { alice, archive, child, laptop, note: document, oldKey } = scene;
-    const { world } = scene;
     const isWrite = documentWrite(document.documentId);
     const { history } = laptop.transport;
 
@@ -108,17 +107,17 @@ test(
     const moved = history.length;
     lost.drop();
     await scene.store.setText("after the move");
-    world.model.moveContainer(child.id, archive.id);
-    world.model.edit(document.documentId, alice.userId, "after the move");
+    scene.world.model.moveContainer(child.id, archive.id);
+    scene.world.model.edit(document.documentId, alice.userId, "after the move");
 
     const stored = () =>
       history.slice(moved).find((sent) => isWrite(sent) && sent.status === 200);
     await until(() => Boolean(stored()), "the edit to be stored", 30_000);
     expect(keyOfWrite(stored()?.body)).not.toEqual(oldKey);
     await laptop.idle();
-    await world.newDevice(alice);
-    await expectAccess(world, document);
-    expectNoSecurityIncidents(world);
+    await scene.world.newDevice(alice);
+    await expectAccess(scene.world, document);
+    expectNoSecurityIncidents(scene.world);
   },
   TIMEOUT_MS,
 );
@@ -393,38 +392,41 @@ interface Scene {
   readonly laptop: Device;
   readonly note: SharedDocument;
   readonly store: NonNullable<Awaited<ReturnType<typeof readDocument>>>;
-  /** The keys that Alice's last edit named before anything was moved. */
-  readonly oldKey: readonly string[];
 }
 
-/** Alice's note in Shared / Child, which Bob reads, and her Archive. */
-async function sharedNote(needBeforeEdit = true): Promise<Scene> {
+type SceneWithOldKey = Scene & { readonly oldKey: readonly string[] };
+
+/** Alice's note in Shared/Child (writes "before" + oldKey when true). */
+async function sharedNote(needBeforeEdit?: true): Promise<SceneWithOldKey>;
+async function sharedNote(needBeforeEdit: false): Promise<Scene>;
+async function sharedNote(
+  needBeforeEdit = true,
+): Promise<Scene | SceneWithOldKey> {
   world = await World.create({ fastLaneBackoff: true });
   const alice = await world.register("alice");
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
-  const root = world.root(alice);
-  const archive = await world.createFolder(alice, root, "Archive");
-  const shared = await world.createFolder(alice, root, "Shared");
+  const archive = await world.createFolder(alice, world.root(alice), "Archive");
+  const shared = await world.createFolder(alice, world.root(alice), "Shared");
   const child = await world.createFolder(alice, shared, "Child");
   const note = await world.createDocument(alice, child, "first");
   await world.shareWithUser(alice, shared, bob);
   const laptop = primary(alice);
   const store = await readDocument(laptop, world.documentRef(note));
   if (!store) throw new Error("expected Alice's note");
-  let oldKey: readonly string[] = [];
-  if (needBeforeEdit) {
-    await store.setText("before");
-    world.model.edit(note.documentId, alice.userId, "before");
-    await laptop.idle();
-    const last = laptop.transport.history.findLast(
-      documentWrite(note.documentId),
-    );
-    oldKey = keyOfWrite(last?.body);
-  }
-  await expectAccess(world, note);
   const folders = { archive, child, shared };
-  return { alice, bob, laptop, note, oldKey, store, world, ...folders };
+  const base: Scene = { alice, bob, laptop, note, store, world, ...folders };
+  if (!needBeforeEdit) {
+    await expectAccess(world, note);
+    return base;
+  }
+  await store.setText("before");
+  world.model.edit(note.documentId, alice.userId, "before");
+  await laptop.idle();
+  const isWrite = documentWrite(note.documentId);
+  const oldKey = keyOfWrite(laptop.transport.history.findLast(isWrite)?.body);
+  await expectAccess(world, note);
+  return { ...base, oldKey };
 }
 
 /** A second note in Shared, whose edit must not wait for a change of Child. */

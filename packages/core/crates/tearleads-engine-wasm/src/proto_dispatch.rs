@@ -268,6 +268,12 @@ fn error_response(code: ErrorCode, message: String) -> RpcResponse {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn handle_set_lane_backoff(state: &mut WasmEngineState, payload: &[u8]) -> RpcResponse {
+    if !state.local_seeding_enabled() {
+        return error_response(
+            ErrorCode::InvalidArgument,
+            "[local_seeding_disabled] SetLaneBackoff requires allowLocalSeeding: true".to_owned(),
+        );
+    }
     let Some((base_slice, max_slice)) = payload.split_at_checked(8) else {
         return error_response(
             ErrorCode::InvalidArgument,
@@ -333,36 +339,45 @@ mod tests {
         RpcResponse::decode(bytes.as_slice()).map_err(|err| err.to_string())
     }
 
+    fn encode_bounds(base_ms: u64, max_ms: u64) -> Vec<u8> {
+        [base_ms.to_le_bytes(), max_ms.to_le_bytes()].concat()
+    }
+
     #[test]
-    fn set_lane_backoff_validates_and_applies_across_sync_init() -> Result<(), String> {
-        let mut state = WasmEngineState::new();
-        let bad_len = call_set_backoff(&mut state, vec![0; 8])?;
+    fn set_lane_backoff_requires_local_seeding_and_valid_bounds() -> Result<(), String> {
+        let mut uninit = WasmEngineState::new();
         assert!(matches!(
-            bad_len.result,
+            call_set_backoff(&mut uninit, encode_bounds(100, 1_000))?.result,
             Some(rpc_response::Result::Error(_))
         ));
-        let bad_zero = call_set_backoff(
-            &mut state,
-            [0_u64.to_le_bytes(), 500_u64.to_le_bytes()].concat(),
-        )?;
+        let mut latched_false = WasmEngineState::new();
+        latched_false
+            .latch_local_seeding_policy(false)
+            .map_err(|(_, m)| m)?;
         assert!(matches!(
-            bad_zero.result,
-            Some(rpc_response::Result::Error(_))
-        ));
-        let bad_order = call_set_backoff(
-            &mut state,
-            [500_u64.to_le_bytes(), 100_u64.to_le_bytes()].concat(),
-        )?;
-        assert!(matches!(
-            bad_order.result,
+            call_set_backoff(&mut latched_false, encode_bounds(100, 1_000))?.result,
             Some(rpc_response::Result::Error(_))
         ));
 
-        let ok = call_set_backoff(
-            &mut state,
-            [100_u64.to_le_bytes(), 1_000_u64.to_le_bytes()].concat(),
-        )?;
-        assert!(matches!(ok.result, Some(rpc_response::Result::Payload(_))));
+        let mut state = WasmEngineState::new();
+        state.latch_local_seeding_policy(true).map_err(|(_, m)| m)?;
+        for bad in [vec![0; 8], encode_bounds(0, 500), encode_bounds(500, 100)] {
+            assert!(matches!(
+                call_set_backoff(&mut state, bad)?.result,
+                Some(rpc_response::Result::Error(_))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn set_lane_backoff_applies_across_sync_init_and_refused_moves() -> Result<(), String> {
+        let mut state = WasmEngineState::new();
+        state.latch_local_seeding_policy(true).map_err(|(_, m)| m)?;
+        assert!(matches!(
+            call_set_backoff(&mut state, encode_bounds(100, 1_000))?.result,
+            Some(rpc_response::Result::Payload(_))
+        ));
 
         let init_req = RpcRequest {
             method: "tearleads.engine.v1.EngineSyncService/SyncInit".to_owned(),
@@ -379,16 +394,35 @@ mod tests {
         assert_eq!(rt.engine.scheduler().backoff_bounds(), (100, 1_000));
         assert_eq!(rt.record_adoption_retry_backoff("ctr-1", 10_000), 10_100);
         assert_eq!(rt.record_adoption_retry_backoff("ctr-1", 10_100), 10_300);
+        let move_intent = tearleads_client::repos::intents::LocalIntentRecord {
+            id: "intent-1".to_owned(),
+            lane: tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+            subject_id: "ctr-move".to_owned(),
+            intent_type: "container.move".to_owned(),
+            local_id: None,
+            source_container_id: None,
+            target_container_id: "target-a".to_owned(),
+            replace_linked_containers: false,
+            remote_container_id: None,
+            remote_metadata_document_id: None,
+            remote_metadata_access_state_hash: None,
+            sync_status: tearleads_client::repos::intents::LocalIntentSyncStatus::Pending,
+            failure_code: None,
+            last_error: None,
+            last_attempted_at: None,
+            hold: tearleads_client::repos::intents::LocalIntentHold::None,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        };
+        assert_eq!(rt.record_refused_move_retry(&move_intent, 20_000), 20_100);
+        assert_eq!(rt.record_refused_move_retry(&move_intent, 20_100), 20_300);
 
-        // Updating after SyncInit updates the live scheduler too.
-        let ok2 = call_set_backoff(
-            &mut state,
-            [50_u64.to_le_bytes(), 250_u64.to_le_bytes()].concat(),
-        )?;
-        assert!(matches!(ok2.result, Some(rpc_response::Result::Payload(_))));
+        assert!(matches!(
+            call_set_backoff(&mut state, encode_bounds(50, 250))?.result,
+            Some(rpc_response::Result::Payload(_))
+        ));
         let rt_after = state.sync.as_ref().ok_or("sync present")?;
         assert_eq!(rt_after.engine.scheduler().backoff_bounds(), (50, 250));
-        // Default state without SetLaneBackoff stays at (2_000, 60_000).
         let default_rt = crate::sync_runtime::WasmSyncRuntime::new(SyncEngineConfig {
             api_origin: "https://api.tearleads.test".to_owned(),
             app_kind: "documents".to_owned(),

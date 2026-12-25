@@ -1,6 +1,7 @@
 import type { AccessLevel, AccessModel } from "./accessModel";
 import type { Device } from "./device";
 import { setEngineSyncOnline } from "./engineDeviceSyncControl";
+import { trace } from "./trace";
 import type { Folder, Group, SharedDocument, User } from "./worldTypes";
 
 interface ModelOwner {
@@ -13,6 +14,17 @@ export function primary(user: User): Device {
   return device;
 }
 
+export async function heldSummary(device: Device, document: SharedDocument) {
+  const localId = await device.sdk.documents.findLocalIdByDocumentId(
+    document.documentId,
+  );
+  const note = (await device.sdk.documents.list())?.rows.find(
+    (row) => row.id === localId,
+  );
+  if (!note) throw new Error(`${device.label} does not hold the document`);
+  return note;
+}
+
 /** Creates several sibling folders on `actor`'s device and settles once. */
 export async function createFoldersBatch(
   world: ModelOwner,
@@ -20,6 +32,7 @@ export async function createFoldersBatch(
   parent: Folder,
   names: readonly string[],
 ): Promise<Folder[]> {
+  trace("createFoldersBatch");
   const device = primary(actor);
   const tree = await device.tree();
   const created: Folder[] = [];
@@ -44,13 +57,8 @@ export async function linkDocumentToFoldersBatch(
   device: Device = primary(actor),
 ): Promise<void> {
   if (folders.length === 0) return;
-  const localId = await device.sdk.documents.findLocalIdByDocumentId(
-    document.documentId,
-  );
-  const note = (await device.sdk.documents.list())?.rows.find(
-    (row) => row.id === localId,
-  );
-  if (!note) throw new Error(`${device.label} does not hold the document`);
+  trace("linkDocumentToFoldersBatch");
+  const note = await heldSummary(device, document);
   const links = device.sdk.containerContents.documentLinks();
   // Hold the engine offline while queuing sibling links so an earlier link
   // intent is not already in flight when the next target folder is added.
@@ -85,6 +93,7 @@ export async function shareFoldersWithGroupBatch(
   device: Device = primary(actor),
 ): Promise<void> {
   if (folders.length === 0) return;
+  trace("shareFoldersWithGroupBatch");
   const tree = await device.tree();
   for (const folder of folders) {
     await device.holdFolder(folder.id);

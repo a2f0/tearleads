@@ -44,8 +44,14 @@ export function createDeviceStorage(
     databaseId: `${label}-${crypto.randomUUID()}`,
     runtimePeerSeed,
   };
+  const host = engineHostForNewDevices();
+  if (fastLaneBackoff && host !== "native") {
+    throw new Error(
+      "fastLaneBackoff requires the native engine host and cannot be combined with keepWasmEngineHost",
+    );
+  }
   const backing =
-    engineHostForNewDevices() === "native"
+    host === "native"
       ? createNativeDeviceBacking(identity, { fastLaneBackoff })
       : createWasmDeviceBacking(identity);
   try {

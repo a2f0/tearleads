@@ -276,14 +276,32 @@ mod tests {
             ..ContainerRestorationOutcome::default()
         };
         let mut now_ms = 1_000;
-        let mut pauses = Vec::new();
+        let mut restoration_pauses = Vec::new();
         for _ in 0..5 {
             engine.record_container_restorations(&refused, now_ms);
             let next_ms = engine.restoration_pace.not_before_ms();
-            pauses.push(next_ms - now_ms);
+            restoration_pauses.push(next_ms - now_ms);
             now_ms = next_ms;
         }
-        assert_eq!(pauses, [100, 200, 400, 500, 500]);
+        assert_eq!(restoration_pauses, [100, 200, 400, 500, 500]);
+
+        let mut lane_pauses = Vec::new();
+        let lane = SyncLaneKind::LocalIntents;
+        engine.scheduler_mut().request_immediate(lane, None);
+        let mut lane_now = 10_000;
+        for _ in 0..5 {
+            let admitted = engine.scheduler_mut().admit_next(lane_now).unwrap();
+            assert!(engine.scheduler_mut().settle_failure(
+                &admitted.key,
+                admitted.token,
+                lane_now,
+                true
+            ));
+            let next_ms = engine.scheduler_mut().next_wakeup_ms().unwrap();
+            lane_pauses.push(next_ms - lane_now);
+            lane_now = next_ms;
+        }
+        assert_eq!(lane_pauses, [100, 200, 400, 500, 500]);
     }
 
     fn engine() -> SyncEngine {

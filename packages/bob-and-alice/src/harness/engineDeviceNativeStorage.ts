@@ -71,19 +71,6 @@ function toRecords(rows: ReadonlyArray<unknown>): Record<string, unknown>[] {
   return records;
 }
 
-/**
- * One install on `tearleads-native`: a ChaCha20-encrypted SQLite file and a
- * blob directory in a temporary directory of its own, which a restart
- * reopens and `destroy` removes once the engine has closed.
- *
- * The engine owns the only connection the native library will open on that
- * file, so the harness reaches its rows through a second native connection
- * that attaches the same file under the same key. Both connections run in
- * the one SQLite library, which arbitrates their file locks as it does for
- * any two connections, and the attached file stays under the write guard the
- * engine registered: once the engine has closed, the attachment reads and
- * writes nothing.
- */
 const TEST_LANE_BACKOFF_METHOD = new TextEncoder().encode(
   "tearleads.engine.v1.EngineTestControl/SetLaneBackoff",
 );
@@ -129,6 +116,7 @@ function openNativeVaultEngine(
     databaseKey,
     blobDirectory,
     {
+      allowLocalSeeding: fastLaneBackoff,
       blobEncryption: {
         key: identity.blobKey,
         namespace: identity.databaseId,
@@ -137,15 +125,33 @@ function openNativeVaultEngine(
     },
   );
   if (fastLaneBackoff) {
-    applyTestLaneBackoff(
-      host,
-      TEST_LANE_BACKOFF_BASE_MS,
-      TEST_LANE_BACKOFF_MAX_MS,
-    );
+    try {
+      applyTestLaneBackoff(
+        host,
+        TEST_LANE_BACKOFF_BASE_MS,
+        TEST_LANE_BACKOFF_MAX_MS,
+      );
+    } catch (error) {
+      host.close();
+      throw error;
+    }
   }
   return host;
 }
 
+/**
+ * One install on `tearleads-native`: a ChaCha20-encrypted SQLite file and a
+ * blob directory in a temporary directory of its own, which a restart
+ * reopens and `destroy` removes once the engine has closed.
+ *
+ * The engine owns the only connection the native library will open on that
+ * file, so the harness reaches its rows through a second native connection
+ * that attaches the same file under the same key. Both connections run in
+ * the one SQLite library, which arbitrates their file locks as it does for
+ * any two connections, and the attached file stays under the write guard the
+ * engine registered: once the engine has closed, the attachment reads and
+ * writes nothing.
+ */
 export function createNativeDeviceBacking(
   identity: DeviceStorageIdentity,
   options?: { readonly fastLaneBackoff?: boolean | undefined },
