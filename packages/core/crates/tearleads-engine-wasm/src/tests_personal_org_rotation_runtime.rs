@@ -91,6 +91,20 @@ pub(super) fn advance_to_principal_policy_get(
     panic!("inline personal-org rotation never requested /principals/");
 }
 
+pub(super) fn advance_to_next_put(
+    install: &mut Install,
+    server: &mut MockAuthServer,
+    mut status: Value,
+) -> (Value, Request) {
+    loop {
+        let req = pending(&status).expect("expected request");
+        if req.method == "PUT" {
+            return (status, req);
+        }
+        status = answer_request(&install.host, &mut install.state, server, &status, req.id);
+    }
+}
+
 pub(super) fn marker_of(install: &Install) -> Option<i64> {
     let mut storage = HostStoragePort::new(&install.host);
     get_pending_personal_org_rotation(&mut storage, ORIGIN, TEST_USER_ID).unwrap()
@@ -280,20 +294,8 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
 #[test]
 fn unanswered_removal_drop_arms_background_followup_without_restart() {
     let (keys, mut server, mut laptop, phone_id) = two_devices();
-    let mut status = start_removal_with_org(&mut laptop, &keys, &phone_id);
-    let put_req = loop {
-        let req = pending(&status).expect("expected request");
-        if req.method == "PUT" {
-            break req;
-        }
-        status = answer_request(
-            &laptop.host,
-            &mut laptop.state,
-            &mut server,
-            &status,
-            req.id,
-        );
-    };
+    let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
+    let (status, put_req) = advance_to_next_put(&mut laptop, &mut server, started);
     assert_eq!(serve_request(&mut server, &status, put_req.id).0, 200);
     assert_eq!(marker_of(&laptop), Some(2));
     assert_eq!(held_epochs(&laptop), 1);

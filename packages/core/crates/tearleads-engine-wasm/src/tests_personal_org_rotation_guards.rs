@@ -7,14 +7,14 @@ use tearleads_client::ports::{HttpMethod, HttpRequest};
 use tearleads_client::repos::incidents::list_security_incidents;
 
 use super::runtime_tests::{
-    PERSONAL_ORG, advance_to_principal_policy_get, held_epochs, marker_of, start_removal_with_org,
-    two_devices, waiting_at_ms,
+    PERSONAL_ORG, advance_to_next_put, advance_to_principal_policy_get, held_epochs, marker_of,
+    start_removal_with_org, two_devices, waiting_at_ms,
 };
 use crate::host_bridge::HostStoragePort;
 use crate::remote_tape::RemoteWorkflowOpState;
 use crate::sync_effects::PendingHttpOp;
-use crate::tests_remote_auth_ops::deliver_json;
-use crate::tests_remote_pairing_fixtures::answer_request;
+use crate::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::tests_remote_pairing_fixtures::serve_request;
 use crate::tests_remote_unanswered_rotation::pending;
 
 /// A keying refusal during inline personal-org rotation must be recorded under
@@ -73,20 +73,8 @@ fn inline_rotation_keying_refusal_records_principal_group_rotate_incident() {
 #[test]
 fn definite_4xx_refusal_on_device_removal_put_clears_marker_and_skips_retry() {
     let (keys, mut server, mut laptop, phone_id) = two_devices();
-    let mut status = start_removal_with_org(&mut laptop, &keys, &phone_id);
-    let put_req = loop {
-        let req = pending(&status).expect("expected request");
-        if req.method == "PUT" {
-            break req;
-        }
-        status = answer_request(
-            &laptop.host,
-            &mut laptop.state,
-            &mut server,
-            &status,
-            req.id,
-        );
-    };
+    let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
+    let (_status, put_req) = advance_to_next_put(&mut laptop, &mut server, started);
     assert_eq!(marker_of(&laptop), Some(2));
 
     let refused = deliver_json(
@@ -164,4 +152,57 @@ fn step_limit_during_inline_rotation_commits_removal_and_arms_retry() {
         "step-limit settlement must arm background retry"
     );
     assert_eq!(held_epochs(&laptop), 2);
+}
+
+/// If the first removal `PUT` conflicts with 409 (e.g. concurrent rename) and
+/// the retried `PUT` is cancelled in flight by going offline, the pending
+/// rotation marker must survive so the background follow-up reads the device
+/// chain instead of treating the removal as refused.
+#[test]
+fn conflict_409_then_offline_during_retry_put_keeps_marker_and_reads_chain() {
+    let (keys, mut server, mut laptop, phone_id) = two_devices();
+    let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
+    let (_status1, put1) = advance_to_next_put(&mut laptop, &mut server, started);
+    assert_eq!(marker_of(&laptop), Some(2));
+
+    let after_409 = deliver_json(
+        &laptop.host,
+        &mut laptop.state,
+        put1.id,
+        409,
+        &json!({ "code": "user_device_state_conflict", "error": "conflict" }),
+    );
+    let (status2, put2) = advance_to_next_put(&mut laptop, &mut server, after_409);
+    assert_ne!(put2.id, put1.id);
+    // The server commits the retried PUT before the client goes offline.
+    assert_eq!(serve_request(&mut server, &status2, put2.id).0, 200);
+
+    let _offline = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "syncSetOnline",
+        &json!({ "online": false }),
+    );
+    assert_eq!(
+        marker_of(&laptop),
+        Some(2),
+        "cancelling retried PUT in flight must keep the pending-rotation marker"
+    );
+    assert!(
+        waiting_at_ms(&laptop).is_some(),
+        "cancelling retried PUT in flight must arm background follow-up"
+    );
+
+    let back_online = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "syncSetOnline",
+        &json!({ "online": true }),
+    );
+    let chain_req = pending(&back_online).expect("expected follow-up device chain read");
+    assert!(
+        chain_req.url.contains("/auth/device-states/"),
+        "expected follow-up to read device chain, got {}",
+        chain_req.url
+    );
 }

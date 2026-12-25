@@ -10,6 +10,7 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::org_read_model::find_personal_organization_id;
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 use tearleads_engine::auth::pinned_root_keys;
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 
 use super::{
@@ -55,7 +56,7 @@ impl WasmSyncRuntime {
         &self,
         host: &H,
         user_id: &str,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, ()> {
         if let Some(org_id) = self
             .memberships
             .applied
@@ -63,19 +64,21 @@ impl WasmSyncRuntime {
             .find(|m| m.is_personal_organization_owner)
             .map(|m| m.organization_id.clone())
         {
-            return Some(org_id);
+            return Ok(Some(org_id));
         }
         if let Some((_, org_id, _)) = self
             .session_root_binding
             .as_ref()
             .filter(|(uid, _, _)| uid == user_id)
         {
-            return Some(org_id.clone());
+            return Ok(Some(org_id.clone()));
         }
         let mut storage = HostStoragePort::new(host);
-        find_personal_organization_id(&mut storage, user_id)
-            .ok()
-            .flatten()
+        match find_personal_organization_id(&mut storage, user_id) {
+            Ok(org_id) => Ok(org_id),
+            Err(RepoError::Storage(PortError::Busy(_))) => Err(()),
+            Err(_) => Ok(None),
+        }
     }
 
     /// Arms background follow-up when `RemoveDevice` failed or was cancelled
@@ -104,10 +107,11 @@ impl WasmSyncRuntime {
         if !may_have_committed {
             return;
         }
-        let Some(org_id) = organization_id
-            .clone()
-            .or_else(|| self.resolve_personal_organization_id(host, user_id))
-        else {
+        let Some(org_id) = organization_id.clone().or_else(|| {
+            self.resolve_personal_organization_id(host, user_id)
+                .ok()
+                .flatten()
+        }) else {
             self.personal_org_rotation
                 .apply(PersonalOrgRotationEvent::LocalCheckWanted);
             return;
@@ -135,7 +139,7 @@ impl WasmSyncRuntime {
         host: &H,
         user_id: &str,
     ) -> Result<Option<(Box<OpenPersonalOrgRotation>, bool)>, ()> {
-        let Some(organization_id) = self.resolve_personal_organization_id(host, user_id) else {
+        let Some(organization_id) = self.resolve_personal_organization_id(host, user_id)? else {
             return Ok(None);
         };
         let api_origin = self.engine.config().api_origin.clone();
@@ -163,11 +167,15 @@ impl WasmSyncRuntime {
         if !rotation_marked && (key_epoch_count <= 1 || already_checked) {
             return Ok(None);
         }
-        let Ok((root_signing_public_key, root_recovery_public_key)) =
-            pinned_root_keys(&mut storage, &api_origin, user_id)
-        else {
-            return Ok(None);
-        };
+        let (root_signing_public_key, root_recovery_public_key) =
+            match pinned_root_keys(&mut storage, &api_origin, user_id) {
+                Ok(keys) => keys,
+                Err(
+                    SyncError::Repo(RepoError::Storage(PortError::Busy(_)))
+                    | SyncError::Port(PortError::Busy(_)),
+                ) => return Err(()),
+                Err(_) => return Ok(None),
+            };
         Ok(Some((
             Box::new(OpenPersonalOrgRotation {
                 user_id: user_id.to_owned(),

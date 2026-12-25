@@ -315,8 +315,8 @@ pub(crate) fn keep_yield_precommit<S: StoragePort + ?Sized>(
             user_id,
             target_key_epoch,
         } => {
-            let had_existing =
-                enroll_repo::get_pending_personal_org_rotation(storage, api_origin, user_id)?
+            let had_existing = replay.rotation_marker.is_none()
+                && enroll_repo::get_pending_personal_org_rotation(storage, api_origin, user_id)?
                     .is_some();
             run_in_commit_savepoint(storage, |tx| {
                 Ok(enroll_repo::mark_pending_personal_org_rotation(
@@ -327,7 +327,10 @@ pub(crate) fn keep_yield_precommit<S: StoragePort + ?Sized>(
                     now_iso,
                 )?)
             })?;
-            if !had_existing && replay.rotation_marker.is_none() {
+            if let Some(kept) = replay.rotation_marker.as_deref_mut() {
+                kept.target_key_epoch = kept.target_key_epoch.max(*target_key_epoch);
+                kept.step_index = step_index;
+            } else if !had_existing {
                 replay.rotation_marker = Some(Box::new(KeptRotationMarker {
                     api_origin: api_origin.to_owned(),
                     user_id: user_id.clone(),

@@ -94,7 +94,7 @@ function answerEngineCommand(
 }
 
 /** An engine that answers from `local` and records what it is asked to send. */
-function createEngine() {
+export function createEngine(initialStatus: EngineWasmSyncStatus = CONNECTED) {
   const statusListeners = new Set<(status: EngineWasmSyncStatus) => void>();
   const feedListeners = new Set<() => void>();
   const state = {
@@ -107,7 +107,7 @@ function createEngine() {
     nextId: 1,
     refusals: 0,
     sent: [] as SentInput[],
-    status: CONNECTED,
+    status: initialStatus,
   };
   const client = {
     dispatch: async (command: EngineClientCommand) => {
@@ -173,18 +173,21 @@ export function signedIn() {
   return tearleads;
 }
 
-export function follow(intervalMs = 5) {
-  const engine = createEngine();
-  const tearleads = signedIn();
-  const timing: KeyRotationTiming = {
+export function testTiming(intervalMs = 5): KeyRotationTiming {
+  return {
     afterConnectMs: 0,
     maxQuietWaitMs: intervalMs,
     maxRetryMs: intervalMs,
     minIntervalMs: intervalMs,
     repeatMs: null,
   };
+}
+
+export function follow(intervalMs = 5) {
+  const engine = createEngine();
+  const tearleads = signedIn();
   const unbind = bindEngineKeyRotation(engine.client, tearleads, {
-    sharedTiming: timing,
+    sharedTiming: testTiming(intervalMs),
   });
   cleanups.push(unbind);
   return { engine, tearleads, unbind };
