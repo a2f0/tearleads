@@ -141,7 +141,9 @@ The app suite runs the Rust engine through `@tearleads/core`'s native library
 missing or older than its Rust/Protobuf/ABI sources, and no helper falls back
 to the WASM engine, which core's
 [conformance suite](../../packages/core/src/protoConformance.test.ts) and the
-web E2E suite hold to the same behavior.
+web E2E suite hold to the same behavior. The few tests that open the WASM engine
+themselves fail if its file is older than those sources, and `build:native` does
+not renew it. Rust test files do not count as sources.
 
 - [`createInMemoryEngineClientFactory`](../../packages/app/test/helpers/inMemoryEngineClientFactory.ts)
   gives each database name the engine's in-memory database, which is gone when

@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   createEngineWasmHost,
   type EngineWasmBlobStore,
   type EngineWasmSqliteDatabase,
 } from "@tearleads/core/engine-wasm";
+import { readEngineWasm } from "@tearleads/test-utils";
 import {
   type DeviceBacking,
   type DeviceSql,
@@ -23,8 +23,7 @@ let cachedWasmModule: WebAssembly.Module | null = null;
 
 async function loadEngineWasmModule(): Promise<WebAssembly.Module> {
   if (!cachedWasmModule) {
-    const bytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    cachedWasmModule = new WebAssembly.Module(bytes);
+    cachedWasmModule = new WebAssembly.Module(readEngineWasm(ENGINE_WASM_PATH));
   }
   return cachedWasmModule;
 }

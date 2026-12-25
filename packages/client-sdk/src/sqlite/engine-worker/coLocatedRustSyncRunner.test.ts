@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { readEngineWasm } from "@tearleads/test-utils";
 import { realSqliteWasmBackend } from "./coLocatedEngine.testUtils";
 import { dispatchEngineRequest } from "./coLocatedRustEngine.testUtils";
 import {
@@ -100,7 +100,7 @@ async function flushAsyncTicks(count = 10): Promise<void> {
 
 describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_engine_wasm.wasm)", () => {
   test("executes UI SQLite queries without blocking during in-flight async fetch, populates containers, declares WS interest, and aborts on close", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const invalidated: string[][] = [];
     const sockets: MockSyncWebSocket[] = [];
     const fetchedUrls: string[] = [];
@@ -306,7 +306,7 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
   });
 
   test("rejects oversized HTTP content-length responses without buffering and schedules backoff", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const statusHistory: Array<{
       readonly pendingHttpRequestId: number | null;
       readonly effects: ReadonlyArray<{ readonly type: string }>;
@@ -384,7 +384,7 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
   });
 
   test("syncLogout aborts in-flight crawl fetch and unexpected binary WS frame closes with 1003", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const sockets: MockSyncWebSocket[] = [];
     const syncErrors: Error[] = [];
     const abortedUrls: string[] = [];

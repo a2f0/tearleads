@@ -1,5 +1,4 @@
 import { Database } from "bun:sqlite";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   createEngineWasmHost,
@@ -12,7 +11,7 @@ import {
   type VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import type { NoBrickOutcome } from "@tearleads/test-utils";
+import { type NoBrickOutcome, readEngineWasm } from "@tearleads/test-utils";
 import {
   buildContainerKekJson,
   bundleJson,
@@ -137,7 +136,7 @@ export function createNoBrickEngineDevice(input: {
     },
     database: createBunSqliteAdapter(db),
     nowMs: () => nowMs,
-    wasmModule: new Uint8Array(readFileSync(ENGINE_WASM_PATH)),
+    wasmModule: readEngineWasm(ENGINE_WASM_PATH),
   });
   host.migrateSchema();
   db.query(

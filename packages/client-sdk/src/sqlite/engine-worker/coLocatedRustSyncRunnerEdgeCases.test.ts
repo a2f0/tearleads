@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { readEngineWasm } from "@tearleads/test-utils";
 import { realSqliteWasmBackend } from "./coLocatedEngine.testUtils";
 import { dispatchEngineRequest } from "./coLocatedRustEngine.testUtils";
 import { createCoLocatedRustEngineWorkerHost } from "./coLocatedRustEngineWorker";
@@ -37,7 +37,7 @@ async function flushAsyncTicks(count = 10): Promise<void> {
 
 describe("coLocatedRustSyncRunner generation safety, callback isolation, and fetch timeout", () => {
   test("consecutive syncStart calls: stale fetch rejection never deletes new generation AbortController", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const signals: AbortSignal[] = [];
     let rejectFirstFetch!: (err: Error) => void;
     let callCount = 0;
@@ -137,7 +137,7 @@ describe("coLocatedRustSyncRunner generation safety, callback isolation, and fet
   });
 
   test("throwing onSyncStatus, onInvalidateSlices, and onSyncError never stalls effects or poisons worker queue", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     let fetchCount = 0;
     const host = createCoLocatedRustEngineWorkerHost({
       backend: realSqliteWasmBackend,
@@ -234,7 +234,7 @@ describe("coLocatedRustSyncRunner generation safety, callback isolation, and fet
   });
 
   test("hung sync fetch times out via httpTimeoutMs and frees the HTTP slot", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const host = createCoLocatedRustEngineWorkerHost({
       backend: realSqliteWasmBackend,
       nowMs: () => 1_750_000_000_000,
