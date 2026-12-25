@@ -8,28 +8,41 @@ import {
   type PrincipalPolicySnapshotPage,
   type PrincipalStateResponse,
 } from "@tearleads/validators/response";
+import { followPreparedProjectionResponse } from "./projectionRouteHistory";
+
+const SOURCE_HEAD_FIELDS = [
+  "principalType",
+  "principalId",
+  "version",
+  "stateHash",
+  "keyEpoch",
+  "keyFingerprint",
+] as const;
 
 function matchesSourceHead(
   state: PrincipalStateResponse,
   head: PrincipalPolicyHistorySourceResponse["head"],
 ): boolean {
-  return (
-    state.principalType === head.principalType &&
-    state.principalId === head.principalId &&
-    state.version === head.version &&
-    state.stateHash === head.stateHash &&
-    state.keyEpoch === head.keyEpoch &&
-    state.keyFingerprint === head.keyFingerprint
-  );
+  return SOURCE_HEAD_FIELDS.every((field) => state[field] === head[field]);
 }
 
 function assertPageContinuesHistory(
   page: PrincipalPolicySnapshotPage,
   head: PrincipalPolicyHistorySourceResponse["head"],
   afterVersion: number,
+  pinnedPage: PrincipalPolicySnapshotPage | undefined,
 ): void {
   if (!matchesSourceHead(page.currentState, head)) {
     throw new Error("/principals/history page head disagreed with source head");
+  }
+  if (
+    pinnedPage &&
+    (!Bun.deepEquals(page.currentProjection, pinnedPage.currentProjection) ||
+      !Bun.deepEquals(page.currentGrants, pinnedPage.currentGrants))
+  ) {
+    throw new Error(
+      "/principals/history page changed currentProjection or currentGrants",
+    );
   }
   const through = afterVersion + page.previousStates.length;
   const consecutive = page.previousStates.every(
@@ -59,32 +72,11 @@ function assertPageContinuesHistory(
   }
 }
 
-async function fetchPreparedHistoryPage(
-  url: URL,
-  token: string,
-): Promise<Response> {
-  const seenProgress = new Set<string>();
-  for (let attempt = 0; attempt < 2048; attempt += 1) {
-    const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (response.status !== 202) return response;
-    const pending = getProjectionPolicyHistoryOperation.responses[202].parse(
-      await response.json(),
-    );
-    if (seenProgress.has(pending.progressToken)) {
-      throw new Error("Principal history preparation stalled");
-    }
-    seenProgress.add(pending.progressToken);
-    await new Promise<void>((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("Principal history preparation exceeded the fixture budget");
-}
-
 /**
  * Walks every public page of `GET /principals/history` over real HTTP,
- * following 202 preparation continuations, checking head and cursor
- * continuity, and enforcing `knownStateHash` omission on subsequent pages.
+ * following 202 preparation continuations, checking head, projection, grant,
+ * and cursor continuity, and enforcing `knownStateHash` omission on subsequent
+ * pages.
  */
 export async function fetchProjectionPolicyHistoryPages(input: {
   readonly origin: string;
@@ -93,7 +85,7 @@ export async function fetchProjectionPolicyHistoryPages(input: {
 }): Promise<PrincipalPolicySnapshotPage[]> {
   const pages: PrincipalPolicySnapshotPage[] = [];
   let afterVersion = 0;
-  let knownCurrentState: PrincipalStateResponse | undefined;
+  let pinnedPage: PrincipalPolicySnapshotPage | undefined;
   while (true) {
     const path = operationRequestPathWithQuery(
       getProjectionPolicyHistoryOperation,
@@ -101,14 +93,15 @@ export async function fetchProjectionPolicyHistoryPages(input: {
       {
         grant: input.source.grant,
         afterVersion,
-        ...(knownCurrentState
-          ? { knownStateHash: knownCurrentState.stateHash }
+        ...(pinnedPage
+          ? { knownStateHash: pinnedPage.currentState.stateHash }
           : {}),
       },
     );
-    const response = await fetchPreparedHistoryPage(
-      new URL(path, input.origin),
-      input.token,
+    const url = new URL(path, input.origin);
+    const response = await followPreparedProjectionResponse(
+      () => fetch(url, { headers: { Authorization: `Bearer ${input.token}` } }),
+      25,
     );
     if (response.status !== 200) {
       throw new Error(
@@ -119,21 +112,26 @@ export async function fetchProjectionPolicyHistoryPages(input: {
     if (!isPrincipalPolicySnapshotPageResponse(body)) {
       throw new Error("Invalid /principals/history response body");
     }
-    if (knownCurrentState && body.currentState !== null) {
+    if (pinnedPage && body.currentState !== null) {
       throw new Error(
         "Server returned currentState despite knownStateHash being sent",
       );
     }
-    if (!knownCurrentState && body.currentState === null) {
+    if (!pinnedPage && body.currentState === null) {
       throw new Error("Missing currentState on first /principals/history page");
     }
-    const currentState = knownCurrentState ?? body.currentState;
+    const currentState = pinnedPage?.currentState ?? body.currentState;
     if (!currentState) {
       throw new Error("Missing currentState on /principals/history page");
     }
-    knownCurrentState ??= currentState;
     const page: PrincipalPolicySnapshotPage = { ...body, currentState };
-    assertPageContinuesHistory(page, input.source.head, afterVersion);
+    assertPageContinuesHistory(
+      page,
+      input.source.head,
+      afterVersion,
+      pinnedPage,
+    );
+    pinnedPage ??= page;
     pages.push(page);
     if (page.historyPage.nextAfterVersion === null) {
       return pages;
