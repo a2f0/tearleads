@@ -53,7 +53,6 @@ const HISTORY_PAGE: EngineRemoteOrgWorkflowInput = {
   pinnedStateHash: HEX64_A,
   principalId: GROUP_ID,
   principalType: "group",
-  signers: [{ signingPublicKeyBase64: SIG_PUB_B64, userId: USER_ID }],
 };
 
 /** Every read of a group asks first what the organization says of it. */
@@ -115,7 +114,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
       pinnedStateHash: HEX64_A,
       principalId: GROUP_ID,
     });
-    expect(request.policySigners).toHaveLength(1);
   });
 
   test("a group commit carries the change and its author, and no key but the author's", () => {

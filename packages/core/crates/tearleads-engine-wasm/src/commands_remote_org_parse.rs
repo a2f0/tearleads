@@ -4,20 +4,7 @@
 //! `setRosterTwoFactorRequired`, `loadPolicyHistoryPage`, `importVerifiedUser`).
 
 #[cfg(test)]
-use serde_json::Value;
 #[cfg(test)]
-use tearleads_client::repos::identity_pins::IdentityPinProvenance;
-#[cfg(test)]
-use tearleads_core::hash::sha256_bytes;
-#[cfg(test)]
-use tearleads_engine::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
-#[cfg(test)]
-use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageRead;
-#[cfg(test)]
-use tearleads_engine::sync::hex_lower;
-#[cfg(test)]
-use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
-
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
@@ -27,6 +14,15 @@ use crate::commands_remote_org_groups_parse::{parse_group_commit_spec, parse_own
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 #[cfg(test)]
 use crate::remote_tape::req_b64_bytes;
+#[cfg(test)]
+use serde_json::Value;
+#[cfg(test)]
+use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+#[cfg(test)]
+#[cfg(test)]
+use tearleads_engine::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
+#[cfg(test)]
+use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageRead;
 
 pub(crate) enum LeaveOrgPayload {
     Withdraw,
@@ -247,47 +243,10 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
 }
 
 #[cfg(test)]
-pub(crate) fn parse_policy_signers_array(
-    signers_arr: &[Value],
-) -> Result<Vec<PrincipalPolicySignerKey>, (&'static str, String)> {
-    let mut signers = Vec::with_capacity(signers_arr.len());
-    for item in signers_arr {
-        let pk_field = if item.get("signingPublicKeyBase64").is_some() {
-            "signingPublicKeyBase64"
-        } else {
-            "publicKeyBase64"
-        };
-        let user_id = req_str(item, "userId")?.to_owned();
-        let signing_public_key = req_b64_bytes(item, pk_field)?;
-        let derived_fp = hex_lower(&sha256_bytes(&signing_public_key));
-        if let Some(provided_fp) = opt_str(item, "signingKeyFingerprint")?
-            && !provided_fp.eq_ignore_ascii_case(&derived_fp)
-        {
-            return Err((
-                "invalid_params",
-                format!(
-                    "signer '{user_id}' signingKeyFingerprint '{provided_fp}' does not match {pk_field}"
-                ),
-            ));
-        }
-        signers.push(PrincipalPolicySignerKey {
-            user_id,
-            signing_key_fingerprint: derived_fp,
-            signing_public_key,
-        });
-    }
-    Ok(signers)
-}
-
-#[cfg(test)]
 #[inline(never)]
 fn parse_load_policy_history_page(
     params: &Value,
 ) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let signers_arr = params
-        .get("signers")
-        .and_then(Value::as_array)
-        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
     Ok(OrgWorkflowSpec::LoadPolicyHistoryPage(Box::new(
         PolicyHistoryPageRead {
             history: PolicyHistoryRead {
@@ -298,7 +257,7 @@ fn parse_load_policy_history_page(
                     pinned_state_hash: Some(req_str(params, "pinnedStateHash")?.to_owned()),
                     stage_id: None,
                 },
-                signers: parse_policy_signers_array(signers_arr)?,
+                signers: Vec::new(),
                 external_authority: None,
                 expected_references: Vec::new(),
                 now_epoch_ms: 0,
