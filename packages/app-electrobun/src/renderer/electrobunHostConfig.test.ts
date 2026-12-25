@@ -52,6 +52,7 @@ describe("createElectrobunHostConfig", () => {
     expect(config.storagePersistence).toBe(PERSISTENT_STORAGE_POLICY);
     expect(config.createEngineClient).toBeDefined();
     expect(config.deleteEngineDatabase).toBeDefined();
+    expect(config.engineIdentityKeys).toBeDefined();
     expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
     expect(config.createWrappingKeyKeystore?.().provider).toBe(
       "electrobun-os-keychain",
