@@ -1,13 +1,15 @@
-export { decryptAsRecipient } from "./encapsulation/decryptAsRecipient";
-export { encryptForRecipients } from "./encapsulation/encryptForRecipients";
-export type { EncapsulationKeyPair } from "./encapsulation/generateKeyPair";
 export {
-  generateKemKeyPair,
-  generateKemSeedAndKeyPair,
+  type EncapsulationKeyPair,
   ML_KEM1024_CIPHERTEXT_BYTES,
   ML_KEM1024_PUBLIC_KEY_BYTES,
   ML_KEM1024_SECRET_KEY_BYTES,
   ML_KEM1024_SEED_BYTES,
+} from "./encapsulation/constants";
+export { decryptAsRecipient } from "./encapsulation/decryptAsRecipient";
+export { encryptForRecipients } from "./encapsulation/encryptForRecipients";
+export {
+  generateKemKeyPair,
+  generateKemSeedAndKeyPair,
 } from "./encapsulation/generateKeyPair";
 export type { EncryptedEnvelope, RecipientEntry } from "./encapsulation/types";
 export { unwrapDek } from "./encapsulation/unwrapDek";
@@ -61,12 +63,12 @@ export {
   unwrapContentKeyFromContainerKek,
   wrapContentKeyToContainerPublicKey,
 } from "./envelopes/mlKemContentKeyEnvelope";
+export { canonicalAuthOrigin } from "./identity/canonicalAuthOrigin";
 export {
   AUTH_CHALLENGE_BYTES,
   AUTH_CHALLENGE_HEX_LENGTH,
   authChallengeSigningBytes,
   CHALLENGE_TTL_SECONDS,
-  canonicalAuthOrigin,
   generateChallenge,
   twoFactorEnableSigningBytes,
   twoFactorSetupSigningBytes,
@@ -81,20 +83,29 @@ export {
   createIdentitySeedPhrase,
   createIdentitySeedPhraseFromEntropy,
   generateIdentityKeyPairsFromSeedPhrase,
-  IDENTITY_SEED_PHRASE_DERIVATION_SUITE,
-  IDENTITY_SEED_PHRASE_ENTROPY_BYTES,
-  IDENTITY_SEED_PHRASE_STRENGTH_BITS,
-  IDENTITY_SEED_PHRASE_WORDS,
   type IdentitySeedPhraseKeyPairs,
   normalizeIdentitySeedPhrase,
   validateIdentitySeedPhrase,
 } from "./identity/identitySeedPhrase";
+export {
+  IDENTITY_SEED_PHRASE_DERIVATION_SUITE,
+  IDENTITY_SEED_PHRASE_ENTROPY_BYTES,
+  IDENTITY_SEED_PHRASE_STRENGTH_BITS,
+  IDENTITY_SEED_PHRASE_WORDS,
+} from "./identity/identitySeedPhraseConstants";
 export { canonicalIdentityTrustDomain } from "./identity/identityTrustDomain";
 export {
   generateUserDeviceKeys,
   type UserDeviceKeys,
 } from "./identity/userDeviceKeys";
 export { computeUserIdentityBundleFingerprint } from "./identity/userIdentityBundle";
+export {
+  isKeyingVerificationCode,
+  KEYING_VERIFICATION_CODES,
+  type KeyingVerificationCode,
+  KeyingVerificationError,
+  type KeyingVerificationResult,
+} from "./keying/core/verificationError";
 export type {
   AccessEvent,
   AccessEventType,
@@ -165,8 +176,6 @@ export type {
   KeyingCanonicalJson,
   KeyingHashDomain,
   KeyingLocalCheckpointStore,
-  KeyingVerificationCode,
-  KeyingVerificationResult,
   ManagedPrincipalKind,
   PrincipalHistoryIndexNode,
   PrincipalHistorySigner,
@@ -209,10 +218,7 @@ export type {
   UserDeviceChainDevice,
   UserDeviceChainKeyEpoch,
   UserDeviceChainProgress,
-  UserDeviceDescriptor,
-  UserDeviceDescriptorRefusal,
   UserDeviceEntry,
-  UserDevicePlatform,
   UserDevicePublicKeys,
   UserDeviceStateAuthor,
   UserDeviceStateBundle,
@@ -368,9 +374,6 @@ export {
   identityStateTransparencyLeaf,
   isContainerKekMaterialId,
   isKeyingCanonicalJson,
-  isKeyingVerificationCode,
-  KEYING_VERIFICATION_CODES,
-  KeyingVerificationError,
   largestPowerOfTwoLessThan,
   MAX_CONTAINER_KEY_EPOCH,
   MAX_CONTAINER_RECITATION_EPOCH,
@@ -439,7 +442,6 @@ export {
   signDocumentContentKeyBundle,
   signTransparencyTreeHead,
   signWriteHeader,
-  USER_DEVICE_PLATFORMS,
   USER_DEVICE_STATE_SUITE,
   USER_KEYRING_SEAL_SUITE,
   unwrapContainerKekParentWrap,
@@ -486,6 +488,12 @@ export {
   verifyUserDeviceStateBundle,
   verifyWriteHeader,
 } from "./keying/index";
+export {
+  USER_DEVICE_PLATFORMS,
+  type UserDeviceDescriptor,
+  type UserDeviceDescriptorRefusal,
+  type UserDevicePlatform,
+} from "./keying/userDeviceState/userDeviceDescriptorTypes";
 export {
   decryptGroupMetadata,
   encodeBuiltinGroupMetadata,
@@ -583,13 +591,15 @@ export {
   verifySignedPrincipalState,
   verifySignedPrincipalStateResult,
 } from "./principalState/principalStateVerification";
-export type { SigningKeyPair } from "./signing/generateKeyPair";
 export {
-  generateSigningKeyPair,
-  generateSigningSeedAndKeyPair,
   ML_DSA87_PUBLIC_KEY_BYTES,
   ML_DSA87_SECRET_KEY_BYTES,
   ML_DSA87_SIGNATURE_BYTES,
+  type SigningKeyPair,
+} from "./signing/constants";
+export {
+  generateSigningKeyPair,
+  generateSigningSeedAndKeyPair,
 } from "./signing/generateKeyPair";
 export { sign } from "./signing/sign";
 export { verify } from "./signing/verify";

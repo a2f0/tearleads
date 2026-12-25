@@ -93,8 +93,6 @@ export {
 export * from "./core/canonicalJsonTypes";
 export type { KeyingHashDomain } from "./core/keyingHashDomains";
 export {
-  isKeyingVerificationCode,
-  KEYING_VERIFICATION_CODES,
   type KeyingVerificationCode,
   KeyingVerificationError,
   type KeyingVerificationResult,
@@ -284,10 +282,6 @@ export {
 export {
   normalizeUserDeviceDescriptor,
   openUserDeviceDescriptor,
-  USER_DEVICE_PLATFORMS,
-  type UserDeviceDescriptor,
-  type UserDeviceDescriptorRefusal,
-  type UserDevicePlatform,
   userDeviceDescriptorRefusal,
 } from "./userDeviceState/userDeviceDescriptor";
 export {

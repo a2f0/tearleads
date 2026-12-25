@@ -1,14 +1,13 @@
 import { pqcClient } from "../primitives/pqcClient";
 import { randomBytes } from "../primitives/randomBytes";
+import type { SigningKeyPair } from "./constants";
 
-export interface SigningKeyPair {
-  readonly signingPublicKey: Uint8Array;
-  readonly signingPrivateKey: Uint8Array;
-}
-
-export const ML_DSA87_PUBLIC_KEY_BYTES = 2592;
-export const ML_DSA87_SECRET_KEY_BYTES = 4896;
-export const ML_DSA87_SIGNATURE_BYTES = 4627;
+export {
+  ML_DSA87_PUBLIC_KEY_BYTES,
+  ML_DSA87_SECRET_KEY_BYTES,
+  ML_DSA87_SIGNATURE_BYTES,
+  type SigningKeyPair,
+} from "./constants";
 
 // ML-DSA-87 provides Level 5 security of NIST's Post-Quantum Cryptography standardization (FIPS 204).
 export function generateSigningKeyPair(seed: Uint8Array): SigningKeyPair {

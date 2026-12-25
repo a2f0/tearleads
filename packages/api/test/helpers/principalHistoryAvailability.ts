@@ -30,6 +30,7 @@ import {
   registerAndAuthenticateUsers,
 } from "./principalPolicyReadFixtures";
 import { clearStoredPolicySnapshotCache } from "./principalSnapshotVerificationCache";
+import { fetchProjectionPolicyHistoryPages } from "./projectionPolicyHistoryPages";
 import {
   createPureApiDocument,
   syncPureApiDocument,
@@ -277,15 +278,15 @@ export async function assertPrincipalHistoryAvailability(
       ...projection.policyEvidence.groups,
     ];
     for (const source of sources) {
-      const pages = await Array.fromAsync(
-        coldClient.getProjectionPolicyHistoryPages(source),
-      );
+      const pages = await fetchProjectionPolicyHistoryPages({
+        origin: coldServer.url.origin,
+        source,
+        token: coldServer.token,
+      });
       expect(pages.length).toBeGreaterThan(0);
       expect(
         pages.some(
-          (page) =>
-            page.ok &&
-            page.data.currentState.stateHash === source.head.stateHash,
+          (page) => page.currentState.stateHash === source.head.stateHash,
         ),
       ).toBe(true);
       pageCount += pages.length;

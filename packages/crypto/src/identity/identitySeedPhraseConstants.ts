@@ -1,0 +1,5 @@
+export const IDENTITY_SEED_PHRASE_DERIVATION_SUITE =
+  "bip39-english-256-hkdf-sha256-ml-dsa87-ml-kem1024-v1";
+export const IDENTITY_SEED_PHRASE_ENTROPY_BYTES = 32;
+export const IDENTITY_SEED_PHRASE_STRENGTH_BITS = 256;
+export const IDENTITY_SEED_PHRASE_WORDS = 24;

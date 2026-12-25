@@ -180,18 +180,13 @@ the latter mode invalidates old grants. The public development cursor key cannot
 authorize these reads. A grant has no expiry because every read reauthorizes; it
 never establishes a client checkpoint or permits access after revocation.
 
-`ApiClient.getProjectionPolicyHistoryPages` accepts a source containing `head`
-and `grant`, plus an optional offset and an optional held head state. It shares
-the 15-second per-request deadline and preparation handling, validates exact
-head, public artifacts and cursor continuity, and checks identity changes after
-each consumer yield.
-
-A held head state must match the source head's exact reference. The client then
-sends its hash as `knownStateHash`, and the server answers each page with
-`currentState: null`, which the client accepts only for a request that named
-one. It places its own copy in every page, so the final page appends and checks
-that copy exactly as a served one: signature, predecessor link, and head
-equality. The engine names no held state and reads every head from the server.
+Callers request pages by supplying the source's opaque `grant` and an optional
+`afterVersion` cursor. A caller that already holds a verified copy of the
+source head may also pass its hash as `knownStateHash`; the server then answers
+each page with `currentState: null`, which a reader accepts only for a request
+that named one, checking its own copy's signature, predecessor link, and head
+equality on the final page. The engine names no held state and reads every head
+from the server.
 
 The compact source builder checks every
 [manifest](../glossary/access.md#access-manifest) citation against the signed
