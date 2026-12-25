@@ -84,7 +84,10 @@ export async function requireDeletableOrganizationGroup(
     .limit(1);
   if (!group) {
     // A 404 does not prove to the client that nothing was changed, and this does.
-    if (await wasOrganizationGroupDeleted(input)) {
+    const { executor, groupId, organizationId } = input;
+    if (
+      await wasOrganizationGroupDeleted({ executor, groupId, organizationId })
+    ) {
       throw new OrganizationManagerError("Group was already deleted", 409);
     }
     throw new OrganizationManagerError("Group not found", 404);
