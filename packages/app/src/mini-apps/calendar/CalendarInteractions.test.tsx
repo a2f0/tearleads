@@ -5,15 +5,14 @@ import {
 } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   clickPaneAppMenuItem,
-  createTestHostConfig,
   generateIdentityAndWaitForDb,
   openExplorer,
   openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
+  renderPane,
 } from "../../../test/helpers/paneTestUtils";
 import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 
@@ -23,8 +22,14 @@ afterEach(async () => {
   await cleanupPaneTestEnvironment();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
+async function openReadyPane() {
+  const view = renderPane();
+  await generateIdentityAndWaitForDb(view);
+  return view;
+}
+
 async function findCalendarWindow(
-  view: ReturnType<typeof renderLifecyclePane>["view"],
+  view: ReturnType<typeof renderPane>,
 ): Promise<HTMLElement> {
   let calendarWindow: HTMLElement | null = null;
   await waitFor(() => {
@@ -44,7 +49,7 @@ async function findCalendarWindow(
 }
 
 async function createCalendarFromMiniApp(
-  view: ReturnType<typeof renderLifecyclePane>["view"],
+  view: ReturnType<typeof renderPane>,
   calendarWindow: HTMLElement,
   name: string,
 ): Promise<void> {
@@ -74,12 +79,7 @@ test(
   "Open in Calendar hand-off opens Calendar, un-hides hidden target calendar, and clears route segments",
   async () => {
     const today = localTodayIso();
-    const { view } = renderLifecyclePane(
-      createTestHostConfig({
-        localIdentityNamespace: "calendar-open-in-calendar",
-      }),
-    );
-    await generateIdentityAndWaitForDb(view);
+    const view = await openReadyPane();
 
     const explorer = await openExplorer(view);
     const explorerPanel = within(explorer);
@@ -147,12 +147,7 @@ test(
   "Calendar preserves event draft and focus across calendar switches, supports keyboard shortcuts, and pre-fills timed slots including 23:00",
   async () => {
     const today = localTodayIso();
-    const { view } = renderLifecyclePane(
-      createTestHostConfig({
-        localIdentityNamespace: "calendar-interactions-shortcuts",
-      }),
-    );
-    await generateIdentityAndWaitForDb(view);
+    const view = await openReadyPane();
 
     fireEvent.contextMenu(view.getByRole("application"), {
       clientX: 140,
@@ -325,12 +320,7 @@ test(
     const today = localTodayIso();
     const targetDate = addDaysIso(today, 1);
     const miniMonthDate = addDaysIso(today, 2);
-    const { view } = renderLifecyclePane(
-      createTestHostConfig({
-        localIdentityNamespace: "calendar-date-context-menu",
-      }),
-    );
-    await generateIdentityAndWaitForDb(view);
+    const view = await openReadyPane();
 
     fireEvent.contextMenu(view.getByRole("application"), {
       clientX: 140,

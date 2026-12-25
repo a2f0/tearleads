@@ -155,9 +155,7 @@ test(
 test(
   "a signed-out to-do list hides team chrome, preserves open editors on cancel, and moves, nests, deletes, and clears items",
   async () => {
-    const { view } = renderLifecyclePane(
-      createTestHostConfig({ localIdentityNamespace: "todo-list-delete" }),
-    );
+    const view = renderPane();
     await generateIdentityAndWaitForDb(view);
     const explorer = await openExplorer(view);
     const panel = within(explorer);

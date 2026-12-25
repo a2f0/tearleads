@@ -7,18 +7,20 @@ import {
   useTestApiAppHandlers,
 } from "../../../test/helpers/msw/server";
 import {
+  listLifecyclePendingWritesCount,
   renderLifecyclePane,
   waitForLifecycleQuiet,
 } from "../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
+  createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+  waitForPaneRuntimeToSettle,
 } from "../../../test/helpers/paneTestUtils";
 import {
-  createAccount,
   type Install,
-  installConfig,
   pairInstall,
+  signedIn,
   TIMEOUT,
 } from "../../../test/helpers/removedInstallKit";
 import {
@@ -36,35 +38,60 @@ afterEach(() => window.history.replaceState(null, "", "/"));
 
 async function goOnline(install: Install, online: boolean): Promise<void> {
   await interact(() => install.sdk().network.setOnline(online));
-  await waitForLifecycleQuiet();
+  if (online) {
+    await waitFor(
+      async () =>
+        expect(
+          await listLifecyclePendingWritesCount(
+            install.sdk(),
+            install.engineClient(),
+          ),
+        ).toBe(0),
+      TIMEOUT,
+    );
+  }
+  await waitForPaneRuntimeToSettle();
 }
 
 /** Writes the note as the install does whose address the other one has. */
 async function writeAtHome(install: Install, localId: string, text: string) {
   const { documentContainerId, organizationId } = install.sdk().session;
-  if (!documentContainerId || !organizationId) throw new Error("No account.");
+  if (!documentContainerId) throw new Error("No root container.");
   await engineOf(install).dispatch({
     method: "saveDocument",
     params: {
       containerId: documentContainerId,
       documentKind: "note",
       localId,
-      organizationId,
+      ...(organizationId ? { organizationId } : {}),
       text,
     },
   });
-  await engineOf(install).dispatch({ method: "syncNow" });
+  if (organizationId) {
+    await engineOf(install).dispatch({ method: "syncNow" });
+  }
 }
 
 /** An address that the laptop made, opened on the phone before the note is there. */
 async function openAddressEarly() {
   useTestApiAppHandlers();
   const noteId = crypto.randomUUID();
-  const laptop = renderLifecyclePane(installConfig("laptop", false));
-  await createAccount(laptop);
-  const phone = renderLifecyclePane(installConfig("phone", false), {
-    address: `/app/notes/note/${noteId}`,
-  });
+  const laptop = renderLifecyclePane(
+    createTestHostConfig({
+      autoProvisionIdentity: true,
+      reopenableEngineVaults: false,
+    }),
+  );
+  await waitFor(() => expect(signedIn(laptop)).toBe(true), TIMEOUT);
+  await waitForPaneRuntimeToSettle();
+  const phone = renderLifecyclePane(
+    createTestHostConfig({
+      autoProvisionIdentity: true,
+      promptAccountName: true,
+      reopenableEngineVaults: false,
+    }),
+    { address: `/app/notes/note/${noteId}` },
+  );
   await pairInstall(phone, laptop);
   const editor = await findNoteEditor(phone.pane);
   await waitFor(() => expect(editor.disabled).toBe(false), TIMEOUT);
@@ -106,19 +133,26 @@ async function goTo(address: string): Promise<void> {
     window.history.pushState(null, "", address);
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
-  await waitForLifecycleQuiet();
+  await waitForPaneRuntimeToSettle();
 }
 
 async function openBlankAddress() {
-  useTestApiAppHandlers();
   const noteId = crypto.randomUUID();
   const address = `/app/notes/note/${noteId}`;
-  const phone = renderLifecyclePane(installConfig("phone", false), {
-    address,
+  const phone = renderLifecyclePane(createTestHostConfig(), { address });
+  const generateButton = await within(phone.pane).findByRole(
+    "button",
+    { name: "Generate Key Pair" },
+    TIMEOUT,
+  );
+  await interact(() => {
+    fireEvent.click(generateButton);
   });
-  await createAccount(phone);
   const editor = await findNoteEditor(phone.pane);
-  await waitFor(() => expect(editor.disabled).toBe(false), TIMEOUT);
+  await waitFor(() => {
+    expect(editor.disabled).toBe(false);
+    expect(phone.sdk().session.documentContainerId).toBeTruthy();
+  }, TIMEOUT);
   return { address, noteId, phone };
 }
 
@@ -135,10 +169,13 @@ test(
       TIMEOUT,
     );
     await typeNote(phone.pane, "From the other tab. And here.");
-    await waitForLifecycleQuiet();
-    expect(await storedNoteTexts(phone)).toEqual([
-      "From the other tab. And here.",
-    ]);
+    await waitFor(
+      async () =>
+        expect(await storedNoteTexts(phone)).toEqual([
+          "From the other tab. And here.",
+        ]),
+      TIMEOUT,
+    );
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );
@@ -162,7 +199,7 @@ test(
         expect(await storedNoteTexts(phone)).toEqual(["From the laptop."]),
       TIMEOUT,
     );
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     expect(window.location.pathname).toBe(address);
     expect((await findNoteEditor(phone.pane)).value).toBe("Typed here.");
     stored.resolve();
@@ -180,10 +217,8 @@ test.each(["slow", "refused"] as const)(
     const { phone } = await openBlankAddress();
     const noteId = crypto.randomUUID();
     const arrivedId = await deriveStableDocumentId(noteId);
-    // The server would take this for a new note, and give it another ID.
-    await goOnline(phone, false);
     await writeAtHome(phone, arrivedId, "From the laptop.");
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
 
     const answered = Promise.withResolvers<void>();
     beforeOpening(phone, noteId, async () => {
@@ -214,20 +249,20 @@ test(
   "a note that arrived while another one was open is there after Back",
   async () => {
     const { address, noteId, phone } = await openBlankAddress();
-    // The server would take the notes for new ones, and give them other IDs.
-    await goOnline(phone, false);
     await writeAtHome(phone, crypto.randomUUID(), "Another note.");
     const name = "Another note.";
     const row = await within(phone.pane).findByRole("button", { name });
     await interact(() => {
       fireEvent.click(row);
     });
-    await waitForLifecycleQuiet();
-    expect((await findNoteEditor(phone.pane)).value).toBe(name);
+    await waitFor(
+      async () => expect((await findNoteEditor(phone.pane)).value).toBe(name),
+      TIMEOUT,
+    );
 
     const arrivedId = await deriveStableDocumentId(noteId);
     await writeAtHome(phone, arrivedId, "From the laptop.");
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     await goTo(address);
     await waitFor(
       async () =>
@@ -254,7 +289,7 @@ test.each(["stored", "refused"] as const)(
       window.history.pushState(null, "", "/app/notes/note/another-note");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     expect((await findNoteEditor(phone.pane)).value).toBe("");
     expect(await storedNoteTexts(phone)).toEqual(
       fate === "stored" ? ["Typed here."] : [],
@@ -287,8 +322,11 @@ test(
     await interact(() => {
       fireEvent.click(rows[1] as HTMLElement);
     });
-    await waitForLifecycleQuiet();
-    expect((await findNoteEditor(phone.pane)).value).toBe("Typed here.");
+    await waitFor(
+      async () =>
+        expect((await findNoteEditor(phone.pane)).value).toBe("Typed here."),
+      TIMEOUT,
+    );
     await typeNote(phone.pane, "Typed here again.");
     await waitFor(
       () => expect(createdAs).toEqual([documentId, documentId]),
@@ -309,7 +347,7 @@ test(
         }),
       );
     });
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     await typeNote(phone.pane, "New here.");
     await writeAtHome(laptop, noteId, "From the laptop.");
     await waitFor(async () => {

@@ -71,6 +71,7 @@ for (const [appId, contentSelector] of [
                   createLocalKeyring: keyring.createLocalKeyring,
                   localIdentityNamespace: `bootstrap-${appId}`,
                   promptAccountName: true,
+                  reopenableEngineVaults: false,
                 })}
               >
                 <SessionProbe />
