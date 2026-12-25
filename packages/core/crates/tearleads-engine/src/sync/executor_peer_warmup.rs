@@ -231,7 +231,7 @@ impl PeerChainWarmupStep {
         let named = self.named_states.get(&state.user_id);
         let read = state.chain.step_with_deps(deps, incoming);
         match read.map_err(|err| match named {
-            // An answer that is only older is no refusal: another operation may have read on.
+            // An older answer is no refusal if another operation has read on meanwhile.
             Some(_) => record_refusal(deps, &state.user_id, err),
             // Whoever reads what they have signed records it.
             None => of_devices(&state.user_id, err),

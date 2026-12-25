@@ -81,6 +81,8 @@ pub(crate) struct DeviceChainSyncStep {
     target: DeviceChainTarget,
     pages: Option<(PreparedDeviceChainSync, DeviceChainPager)>,
     restarts: u8,
+    /// Whether another operation moved the checkpoint while the pages were on their way.
+    is_overtaken: bool,
 }
 
 /// Whether two reads of one checkpoint row saw the same head.
@@ -97,6 +99,7 @@ impl DeviceChainSyncStep {
             target,
             pages: None,
             restarts: 0,
+            is_overtaken: false,
         }
     }
 
@@ -162,16 +165,14 @@ pub(super) fn refuse_withheld_chain(
     if prep.start_version == 0 && pages.links.is_empty() {
         refuse_no_chain(prep)?;
     }
-    let shown = pages.server_head_version.unwrap_or(prep.start_version);
+    let shown = pages.server_head_version.unwrap_or(0);
     if shown < prep.start_version {
         let version = |it| i64::try_from(it).unwrap_or(i64::MAX);
-        return Err(as_contradiction(SyncError::Repo(
-            RepoError::RollbackDetected {
-                scope: device_chain_scope(api_origin, user_id),
-                stored_version: version(prep.start_version),
-                candidate_version: version(shown),
-            },
-        )));
+        return Err(SyncError::Repo(RepoError::RollbackDetected {
+            scope: device_chain_scope(api_origin, user_id),
+            stored_version: version(prep.start_version),
+            candidate_version: version(shown),
+        }));
     }
     Ok(())
 }
@@ -207,7 +208,12 @@ impl DeviceChainSyncStep {
             prep,
             pages,
         );
-        let synced = verified.map_err(as_certain_contradiction)?;
+        // The server was asked after this device had verified what the checkpoint says.
+        let synced = verified.map_err(if self.is_overtaken {
+            as_certain_contradiction
+        } else {
+            as_contradiction
+        })?;
         deps.exec.note_trust_commit();
         deps.exec
             .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?;
@@ -245,9 +251,9 @@ impl DeviceChainSyncStep {
             return Ok(VerifiedReadProgress::Get(path));
         }
         let current = self.prepare(storage, api_origin)?;
-        if !same_chain_checkpoint(current.stored_cp.as_ref(), prep.stored_cp.as_ref())
-            && self.restarts < MAX_VERIFIED_READ_RESTARTS
-        {
+        self.is_overtaken =
+            !same_chain_checkpoint(current.stored_cp.as_ref(), prep.stored_cp.as_ref());
+        if self.is_overtaken && self.restarts < MAX_VERIFIED_READ_RESTARTS {
             self.restarts += 1;
             return Ok(VerifiedReadProgress::Get(self.begin(current)));
         }

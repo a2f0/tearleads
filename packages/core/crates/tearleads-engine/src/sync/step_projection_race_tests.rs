@@ -265,16 +265,22 @@ fn a_peer_chain_that_moved_meanwhile_is_read_again() {
 /// server shows them now. After a restart it reads the whole list again, and otherwise only
 /// what is new.
 #[test]
-fn an_older_history_of_a_signer_is_recorded_once_no_other_operation_explains_it() {
+fn an_older_history_of_a_signer_is_recorded_once_it_is_not_asked_for_again() {
     let fx = build_device_chain_fixture();
     let newer = json!({
         "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
         "links": [fx.link1, fx.link2],
     });
-    let cases = [(false, false), (false, true), (true, false), (true, true)];
-    for (is_restarted, is_overtaken) in cases {
+    let head = json!({ "userId": fx.user_id, "version": 1, "stateHash": fx.hash1 });
+    for (is_restarted, is_overtaken, head) in [
+        (false, false, &head),
+        (false, false, &json!(null)),
+        (false, true, &head),
+        (true, false, &head),
+        (true, true, &head),
+    ] {
         let older = json!({
-            "head": { "userId": fx.user_id, "version": 1, "stateHash": fx.hash1 },
+            "head": head,
             "links": if is_restarted { vec![&fx.link1] } else { Vec::new() },
         });
         let mut fetch = Fetch::new();
@@ -309,7 +315,6 @@ fn an_older_history_of_a_signer_is_recorded_once_no_other_operation_explains_it(
             read_signer(&mut fetch);
         }
         let refused = answer_older(&mut fetch).unwrap_err();
-        assert_eq!(matches!(refused, SyncError::Repo(_)), is_restarted);
         assert!(is_rollback_refusal(&refused), "{refused}");
         let incidents = list_security_incidents(&mut fetch.storage, 10).unwrap();
         let [incident] = incidents.as_slice() else {

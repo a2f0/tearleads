@@ -244,11 +244,16 @@ fn a_second_history_of_a_signers_devices_deletes_nothing_and_is_recorded_once() 
 /// The same if the list is only older than the one that this device has verified. Nobody can
 /// have read further meanwhile, as nothing else runs.
 #[test]
-fn an_older_history_of_a_signers_devices_is_recorded_for_them() {
-    let mut world = deleted_by_dave(true);
-    verify_longer_list_of(&mut world, &DAVE_);
-    let expected = ("rollback", "container.recipient.verify");
-    keeps_the_note(&mut world, expected, ("user", DAVE_.user.user_id));
+fn an_older_history_of_a_signers_devices_deletes_nothing_and_is_recorded() {
+    let him = ("user", DAVE_.user.user_id);
+    for (is_shared_after, operation, subject) in [
+        (false, "document.deletion", ("document", DOC)),
+        (true, "container.recipient.verify", him),
+    ] {
+        let mut world = deleted_by_dave(is_shared_after);
+        verify_longer_list_of(&mut world, &DAVE_);
+        keeps_the_note(&mut world, ("rollback", operation), subject);
+    }
 }
 
 /// This device has verified one more change of the person's devices than the server shows.

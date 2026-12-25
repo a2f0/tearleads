@@ -22,7 +22,6 @@ use super::step_policy_warmup::{
 };
 use super::step_projection_checkpoints::record_keying_security_incident;
 use super::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
-use super::vouched_users::older_devices;
 
 /// What is known of an organization's Admins group.
 #[derive(Debug)]
@@ -81,15 +80,6 @@ impl GroupPolicyWarmupStep {
                 deps.env.now_iso,
             );
         }
-    }
-
-    /// [`Self::record_refusal`] for an `err` that no other operation explains.
-    pub(super) fn record_final_refusal<P: StepPorts>(
-        &self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        err: &SyncError,
-    ) {
-        self.record_refusal(deps, older_devices(err).as_ref().unwrap_or(err));
     }
 
     /// Records `err` as an incident of the policy being verified, or of
