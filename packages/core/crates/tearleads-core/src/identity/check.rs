@@ -56,12 +56,26 @@ pub fn check_identity_key_pairs(
     let derived = derive_identity_key_pairs(&phrase.entropy)
         .map_err(|_| IdentityCheckError::SeedPhraseInvalid)?;
     // The public keys belong to these secret keys, as was just checked.
-    if *derived.signing_secret_key != *keys.signing_secret_key
-        || *derived.encapsulation_secret_key != *keys.encapsulation_secret_key
+    if !ct_eq(&derived.signing_secret_key, &keys.signing_secret_key)
+        || !ct_eq(
+            &derived.encapsulation_secret_key,
+            &keys.encapsulation_secret_key,
+        )
     {
         return Err(IdentityCheckError::SeedPhraseDiffers);
     }
     Ok(Some(phrase.normalized))
+}
+
+fn ct_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (x, y) in left.iter().zip(right.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 fn encapsulation_keys_match(
@@ -75,7 +89,7 @@ fn encapsulation_keys_match(
     let sent = Zeroizing::new(sent);
     // A secret key of another pair answers with another secret, not with an error.
     ml_kem1024_decapsulate(&ciphertext, &keys.encapsulation_secret_key)
-        .is_ok_and(|received| *Zeroizing::new(received) == *sent)
+        .is_ok_and(|received| ct_eq(&Zeroizing::new(received), &sent))
 }
 
 #[cfg(test)]

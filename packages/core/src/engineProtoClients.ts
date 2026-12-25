@@ -62,6 +62,7 @@ export {
   BlobInfoSortKey,
 } from "./generated/tearleads/engine/v1/blobs_pb";
 export { ContainerSyncState } from "./generated/tearleads/engine/v1/containers_pb";
+export { IdentityCheckStatus } from "./generated/tearleads/engine/v1/identity_pb";
 export {
   AuthoredPrincipalMutationKind,
   IdentityPinProvenance,
