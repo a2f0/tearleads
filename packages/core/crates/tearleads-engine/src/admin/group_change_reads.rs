@@ -44,11 +44,17 @@ pub struct GroupNow {
     pub grants: StringMap<String>,
 }
 
-/// Whoever has signed a policy is read by what the signed lists name of them. Only this
-/// device needs no such read, since it holds the key `own` that it signs with.
-fn by_signed_lists(own: &PrincipalPolicySignerKey) -> ResolvedRotationTrust {
+/// Whoever has signed a policy is read by what the signed lists name of them.
+fn by_signed_lists() -> ResolvedRotationTrust {
     let mut trust = ResolvedRotationTrust::new();
     trust.is_shared = true;
+    trust
+}
+
+/// As [`by_signed_lists`], but this device is not read, since it holds the key `own` that it
+/// signs with.
+fn by_signed_lists_and(own: &PrincipalPolicySignerKey) -> ResolvedRotationTrust {
+    let mut trust = by_signed_lists();
     trust.policy_signers.push(own.clone());
     trust
 }
@@ -87,7 +93,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let (trust, now_ms) = (by_signed_lists(own), epoch_ms(client));
+    let (trust, now_ms) = (by_signed_lists_and(own), epoch_ms(client));
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut groups = Vec::with_capacity(loaded.descriptor.group_heads.len());
@@ -203,7 +209,7 @@ where
     K: ClockPort + ?Sized,
 {
     let now_ms = epoch_ms(client);
-    let trust = by_signed_lists(own);
+    let trust = by_signed_lists_and(own);
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut heads = loaded.descriptor.group_heads.iter();
