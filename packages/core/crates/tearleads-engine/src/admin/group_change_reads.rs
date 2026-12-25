@@ -11,6 +11,7 @@ use super::policy_history_directory::GroupRole;
 use super::policy_snapshot::parse_snapshot_from_summary;
 use super::shared_org_rotation_policies::{LoadedOrganization, load_group, load_organization};
 use crate::sync::SyncError;
+use crate::sync::principal_sync::PrincipalPolicySignerKey;
 
 /// If a run has sent more requests than this for groups, another one makes the change, which
 /// needs some as well.
@@ -43,10 +44,12 @@ pub struct GroupNow {
     pub grants: StringMap<String>,
 }
 
-/// Whoever has signed a policy is read by what the signed lists name of them.
-fn by_signed_lists() -> ResolvedRotationTrust {
+/// Whoever has signed a policy is read by what the signed lists name of them. Only this
+/// device needs no such read, since it holds the key `own` that it signs with.
+fn by_signed_lists(own: &PrincipalPolicySignerKey) -> ResolvedRotationTrust {
     let mut trust = ResolvedRotationTrust::new();
     trust.is_shared = true;
+    trust.policy_signers.push(own.clone());
     trust
 }
 
@@ -75,6 +78,7 @@ fn load_all<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
+    own: &PrincipalPolicySignerKey,
     stop_at: usize,
     now_iso: &str,
 ) -> Result<Option<(LoadedOrganization, Vec<VerifiedPrincipalHistorySummary>)>, SyncError>
@@ -83,7 +87,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let (trust, now_ms) = (by_signed_lists(), epoch_ms(client));
+    let (trust, now_ms) = (by_signed_lists(own), epoch_ms(client));
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut groups = Vec::with_capacity(loaded.descriptor.group_heads.len());
@@ -111,6 +115,7 @@ pub fn read_directory_with_groups<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
+    own: &PrincipalPolicySignerKey,
     stop_at: usize,
     now_iso: &str,
 ) -> Result<Option<OrganizationNow>, SyncError>
@@ -119,7 +124,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let loaded = load_all(storage, client, organization_id, stop_at, now_iso)?;
+    let loaded = load_all(storage, client, organization_id, own, stop_at, now_iso)?;
     Ok(loaded.map(|(loaded, _)| now(loaded)))
 }
 
@@ -137,8 +142,8 @@ where
 pub fn read_group_now<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
-    organization_id: &str,
-    group_id: &str,
+    (organization_id, group_id): (&str, &str),
+    own: &PrincipalPolicySignerKey,
     stop_at: usize,
     now_iso: &str,
 ) -> Result<Option<GroupNow>, SyncError>
@@ -147,8 +152,8 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let Some((loaded, groups)) = load_all(storage, client, organization_id, stop_at, now_iso)?
-    else {
+    let read = load_all(storage, client, organization_id, own, stop_at, now_iso)?;
+    let Some((loaded, groups)) = read else {
         return Ok(None);
     };
     let mut in_group = None;
@@ -188,8 +193,8 @@ where
 pub fn read_directory_of<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
-    organization_id: &str,
-    group_id: &str,
+    (organization_id, group_id): (&str, &str),
+    own: &PrincipalPolicySignerKey,
     now_iso: &str,
 ) -> Result<Option<OrganizationNow>, SyncError>
 where
@@ -198,7 +203,7 @@ where
     K: ClockPort + ?Sized,
 {
     let now_ms = epoch_ms(client);
-    let trust = by_signed_lists();
+    let trust = by_signed_lists(own);
     let loaded = load_organization(storage, client, &trust, organization_id, now_iso, now_ms)
         .map_err(|refused| refused.error)?;
     let mut heads = loaded.descriptor.group_heads.iter();
