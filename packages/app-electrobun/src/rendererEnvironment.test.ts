@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import {
   createMainProcessSentryDefine,
@@ -206,15 +207,15 @@ test("the renderer build resolves @tearleads/core/wasm to the slim page WASM", a
       metafile: true,
     });
     expect(bundle.success).toBe(true);
-    const inputs = Object.keys(bundle.metafile?.inputs ?? {});
-    expect(
-      inputs.some((input) =>
-        input.endsWith("packages/core/pkg/page/inline.js"),
-      ),
-    ).toBe(true);
-    expect(
-      inputs.some((input) => input.endsWith("packages/core/pkg/inline.js")),
-    ).toBe(false);
+    const inputs = Object.keys(bundle.metafile?.inputs ?? {}).map((input) =>
+      resolve(input),
+    );
+    const expectedPageWasm = fileURLToPath(
+      import.meta.resolve("@tearleads/core/page-wasm"),
+    );
+    const fullWasm = fileURLToPath(import.meta.resolve("@tearleads/core/wasm"));
+    expect(inputs).toContain(expectedPageWasm);
+    expect(inputs).not.toContain(fullWasm);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
