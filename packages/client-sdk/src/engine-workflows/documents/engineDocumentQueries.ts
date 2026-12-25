@@ -307,7 +307,10 @@ function createEngineRecoveryQueryMethods(
         : [];
     },
     async listPendingWrites() {
-      const response = await client.dispatch({ method: "listPendingWrites" });
+      const response = await client.dispatch({
+        method: "listPendingWrites",
+        withLeavers: true,
+      });
       return response.kind === "pendingWrites"
         ? mapEnginePendingWrites(response.result)
         : [];

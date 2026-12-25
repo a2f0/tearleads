@@ -65,7 +65,10 @@ fn waiting_writes_name_their_organization_and_last_attempt() -> TestRes<()> {
 
     let waiting: ListPendingWritesResponse = h.call(
         &query_rpc("ListPendingWrites"),
-        &ListPendingWritesRequest { limit: None },
+        &ListPendingWritesRequest {
+            limit: None,
+            with_leavers: false,
+        },
     )?;
 
     let text = |local_id: &str| {

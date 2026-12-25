@@ -107,6 +107,7 @@ export type CoLocatedRustEngineQueryRequest =
       readonly id: number;
       readonly method: "listPendingWrites";
       readonly limit?: number;
+      readonly withLeavers?: boolean;
     }
   | {
       readonly id: number;

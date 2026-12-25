@@ -155,6 +155,17 @@ test("copies a healthy entry's status", async () => {
   ]);
 });
 
+test("copies how many items a folder waits for, and no name of them", async () => {
+  const leaver = { isFolder: false, name: "Budget", others: 2 };
+  const [text] = await copyEntry(
+    item({
+      objectKind: "container",
+      operations: [operation({ kind: "move", leaver })],
+    }),
+  );
+  expect(text).toEndWith("- move x1: pending\n  Items to Leave First: 3");
+});
+
 test("copies a blocked create's typed hold reason", async () => {
   const written = await copyEntry(
     item({
