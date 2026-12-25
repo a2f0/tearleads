@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use tearleads_client::subsystems::identity::USER_KEY_EPOCH_STALE_ERROR_CODE;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
@@ -161,11 +162,12 @@ impl OutdatedRecipients {
         }
     }
 
-    /// The groups whose newer state the server names when it refuses a request
-    /// that cites an older one.
+    /// Whom the server names when it refuses a request: the groups that it cites an older
+    /// state of, or the people for whose older keys it wraps one.
     fn cited_by_refusal<S: StoragePort + ?Sized>(
         storage: &mut S,
         err: &SyncError,
+        exec: &DefaultSyncLaneExecutor,
     ) -> Result<Self, SyncError> {
         let mut named = Self::default();
         let SyncError::HttpStatus {
@@ -177,6 +179,13 @@ impl OutdatedRecipients {
         else {
             return Ok(named);
         };
+        if code == USER_KEY_EPOCH_STALE_ERROR_CODE {
+            let people = body.get("userIds").and_then(Value::as_array);
+            let people = people.into_iter().flatten().filter_map(Value::as_str);
+            // Without a key of theirs, nothing was wrapped for them.
+            let people = people.filter(|id| exec.user_targets().contains_key(id));
+            named.users = people.map(str::to_owned).collect();
+        }
         if code != CODE_PRINCIPAL_POLICY_STALE {
             return Ok(named);
         }
@@ -208,7 +217,7 @@ impl OutdatedRecipients {
     pub(super) fn named_by<S: StoragePort + ?Sized>(
         storage: &mut S,
         err: &SyncError,
-        held: &StringMap<GroupPrincipalPolicyRef>,
+        exec: &DefaultSyncLaneExecutor,
         reads: &mut RecipientReads,
     ) -> Result<Self, SyncError> {
         let mut named = match err {
@@ -227,7 +236,7 @@ impl OutdatedRecipients {
             },
             SyncError::RecipientBehind(Recipient::Group(id)) => {
                 let known = get_principal_policy_checkpoint(storage, "group", id)?;
-                let group = held.get(id).zip(known);
+                let group = exec.group_policies().get(id).zip(known);
                 Self {
                     groups: group
                         .map(|(policy, known)| held_group(policy, &known.organization_id))
@@ -241,7 +250,7 @@ impl OutdatedRecipients {
                 cited.add_cited(storage, (**state).clone())?;
                 cited
             }
-            other => Self::cited_by_refusal(storage, other)?,
+            other => Self::cited_by_refusal(storage, other, exec)?,
         };
         named
             .users

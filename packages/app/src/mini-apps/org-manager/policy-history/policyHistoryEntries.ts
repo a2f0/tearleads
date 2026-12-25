@@ -213,11 +213,28 @@ export function describeUnnamedChange({
     : POLICY_HISTORY_LABELS.noMembershipChanges;
 }
 
-/** Everything a version changed, a phrase each. Never empty. */
+/** One version's list summary: named changes, plus any missing-details notice. */
+export interface PolicyHistoryChangeSummary {
+  /** Named changes, or one fallback phrase when none is named. Never empty. */
+  readonly changes: readonly string[];
+  /**
+   * Shown beside named changes when group details could not be read; null
+   * when they were read, or when no named changes exist (already in `changes[0]`).
+   */
+  readonly notice: string | null;
+  /** Full newline-separated tooltip covering every change and any notice. */
+  readonly title: string;
+}
+
+/**
+ * Everything a version changed, a phrase each, without hiding missing group
+ * details. `changes` never includes the missing-details notice alongside named
+ * changes, so "+N more" counts only actual changes.
+ */
 export function describePolicyChanges(
   row: PolicyHistoryRow,
   names: PolicyHistoryNames,
-): string[] {
+): PolicyHistoryChangeSummary {
   const phrases = [
     ...(getPolicyGroupChanges(row.entry)?.changes ?? []).flatMap((change) =>
       describeGroupChange(change, names),
@@ -226,5 +243,19 @@ export function describePolicyChanges(
       describeMemberChange(change, names),
     ),
   ];
-  return phrases.length === 0 ? [describeUnnamedChange(row)] : phrases;
+  if (phrases.length === 0) {
+    const fallback = describeUnnamedChange(row);
+    return { changes: [fallback], notice: null, title: fallback };
+  }
+  const missingGroupDetails =
+    getPolicyGroupChanges(row.entry)?.changes === null;
+  return {
+    changes: phrases,
+    notice: missingGroupDetails
+      ? POLICY_HISTORY_LABELS.groupDetailsUnavailableNotice
+      : null,
+    title: missingGroupDetails
+      ? [...phrases, POLICY_HISTORY_LABELS.groupDetailsUnavailable].join("\n")
+      : phrases.join("\n"),
+  };
 }

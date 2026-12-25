@@ -51,7 +51,7 @@ export function bucketLocationCasingOnly(
   if (!before || !after) return false;
   const { location: oldLocation, ...oldValues } = before;
   const { location: newLocation, ...newValues } = after;
-  // Cloudflare 5.24's finite location codes, not a generic string normalizer.
+  // Cloudflare 5.30's finite location codes, not a generic string normalizer.
   // IDs, credentials, policy and every unlisted field still compare exactly.
   return (
     typeof oldLocation === "string" &&
