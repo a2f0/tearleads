@@ -14,6 +14,7 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::current_folder::is_overtaken;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::recipient_checkpoints::Recipient;
 use tearleads_engine::sync::{MutationPorts, SyncError};
 
 use super::access::{answer_without_commit, refuse_unknown_newcomer};
@@ -139,7 +140,9 @@ impl ChangeBasis {
                 ..
             }
         );
-        if !(is_unexplained || is_overtaken(err)) || conflicts > MAX_CONFLICTS {
+        // Whoever reads a group that was out of date reads the organization with it.
+        let is_behind = matches!(err, SyncError::RecipientBehind(Recipient::Organization(_)));
+        if !(is_unexplained || is_behind || is_overtaken(err)) || conflicts > MAX_CONFLICTS {
             return false;
         }
         let refused_on = is_unexplained.then(|| std::mem::take(state_hash));
