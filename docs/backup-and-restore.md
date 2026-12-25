@@ -116,7 +116,8 @@ and checks for purge-pin conflicts before writing any attachment bytes or
 touching SQLite. A wrong password, truncated file, tampered header, or
 conflicting purge checkpoint stops the restore before it changes local data.
 Restoring an older snapshot preserves known document purges, founders, identity
-pins, grant retirements, security incidents, and monotone checkpoints.
+pins, grant retirements, security incidents, and the device's own
+[checkpoints](./glossary/sync.md#checkpoint).
 
 ### What a restore does not take from the file
 
@@ -126,10 +127,11 @@ so exports leave the following out, and a restore ignores it in a file that has
 it:
 
 - **Policies and access manifests:** who is in a group, which keys a group has,
-  and who may open a folder. They start empty after a restore. The next sync reads
-  them from the server again and compares them with the checkpoints that the
-  restore has merged. Until then the device opens and edits the notes that it
-  holds, but it shares nothing and changes no group.
+  and who may open a folder. They start empty after a restore. The next sync
+  reads them from the server again and compares them with the device's own
+  checkpoints. Until then the device opens and edits the notes that it holds,
+  but it shares nothing and changes no group.
+- **How far the server had got:** see [below](#how-far-the-server-had-got).
 - **Which root folder is the user's:** new notes go there. The device keeps what
   it knows itself. If it has never signed in, or if the file lacks the root folder
   of the user's personal organization, it makes a new folder until the next
@@ -163,6 +165,38 @@ The tables that a restore ignores are listed in
 [`device_tables.rs`](../packages/core/crates/tearleads-engine/src/backup/device_tables.rs),
 and the definitions are replaced in
 [`own_definitions.rs`](../packages/core/crates/tearleads-engine/src/backup/own_definitions.rs).
+
+### How far the server had got
+
+A backup contains the device's [checkpoints](./glossary/sync.md#checkpoint): the
+last state that it had verified of each folder, note and group. A device refuses
+everything older than its checkpoint. If it took one from a file, a wrong number
+in the file would stop an honest server for good. So a restore keeps the
+device's own checkpoints as they are, and puts what the file says beyond them
+into a table of its own, `restored_checkpoints`. It is not part of a later
+backup, and the next restore replaces it.
+
+The device compares the next state that it verifies with that table:
+
+- **It is the state that the file names, or its history contains that one:** the
+  row goes.
+- **It contradicts the file,** because it is older, is another state at the same
+  place, or belongs to another organization: the device follows the server and
+  records one incident with the operation `backup.checkpoint` and both hashes.
+  The row goes. System Monitor's Security tab says that a restored backup is the
+  reason.
+- **It is later, and the history does not show the place that the file names:**
+  the row waits.
+
+This gives up a protection. After a restore on a new device, the server can show
+an older state of a group, which still lists a person who was removed since, and
+the device may wrap new keys for that person. The incident says so afterwards,
+but does not prevent it. A device that is set up from the recovery key has [the
+same limit](./security-guarantees/boundaries.md#rollback-and-split-view). A
+restore on a device that has synced before does not weaken what it knows itself.
+
+If the file names another state at exactly the place of the device's own
+checkpoint, the restore is refused, and nothing changes.
 
 ### What waits in the file
 

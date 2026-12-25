@@ -56,6 +56,23 @@ test("a false organization that was accepted is not called refused", () => {
   ).toBe(accepted);
 });
 
+test("a backup that contradicts the server does not ask to start over", () => {
+  for (const code of ["rollback", "equivocation", "object_mismatch"] as const) {
+    const incident = { code, operation: "backup.checkpoint" };
+    const guidance = getSecurityIncidentGuidance(incident);
+    expect(guidance.recovery).toBe("followed");
+    expect(guidance.explanation).toContain("backup that was restored");
+    expect(securityIncidentsStartOver("followed", [incident])).toBe(false);
+    expect(
+      listSecurityIncidentRecoveries([
+        { code: "hash_mismatch", operation },
+        incident,
+        { code: "rollback", operation },
+      ]),
+    ).toEqual(["restore", "followed", "report"]);
+  }
+});
+
 test("a refused deletion says that the copy stays, whatever its code", () => {
   for (const code of ["object_mismatch", "equivocation"] as const) {
     const guidance = getSecurityIncidentGuidance({

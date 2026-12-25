@@ -7,6 +7,7 @@ use super::checkpoint_decisions::{
     PrincipalPolicyCheckpointDecision, PrincipalPolicyPinRef, PrincipalPolicyStateRef,
     decide_principal_policy_checkpoint_transition,
 };
+use super::restored_checkpoints::{VerifiedState, compare_with_restored_checkpoints};
 use super::{RepoError, exec_sql, opt_i64, opt_text, req_text, run_in_savepoint};
 
 /// Pin state for a managed principal in `principal_policy_checkpoints`.
@@ -197,7 +198,8 @@ pub fn pin_principal_policy_owner<S: StoragePort + ?Sized>(
 }
 
 /// Advances a `principal_policy_checkpoints` pin monotonically while enforcing
-/// immutable organization ownership.
+/// immutable organization ownership. Compares the state also with what a restored file
+/// says, which refuses nothing.
 ///
 /// # Errors
 /// Returns [`RepoError::OwnershipMismatch`], [`RepoError::RollbackDetected`],
@@ -218,6 +220,14 @@ pub fn advance_principal_policy_checkpoint<S: StoragePort + ?Sized>(
         ));
     }
     let scope = format!("principal_policy:{principal_type}/{principal_id}");
+    let verified = VerifiedState {
+        object_kind: principal_type,
+        object_id: principal_id,
+        organization_id,
+        position: version,
+        hash: state_hash,
+        now_iso: updated_at,
+    };
     run_in_savepoint(storage, "advance_policy_cp", |tx| {
         let existing = get_principal_policy_checkpoint(tx, principal_type, principal_id)?;
         let decision = decide_principal_policy_checkpoint_transition(
@@ -264,16 +274,16 @@ pub fn advance_principal_policy_checkpoint<S: StoragePort + ?Sized>(
                     detail: format!("version {stored_version} state hash mismatch"),
                 });
             }
-            PrincipalPolicyCheckpointDecision::KeepExisting => {
-                let Some(row) = existing else {
-                    return Err(RepoError::InvalidInput(
-                        "unexpected KeepExisting decision without stored policy checkpoint"
-                            .to_owned(),
-                    ));
-                };
-                return Ok(row);
-            }
-            PrincipalPolicyCheckpointDecision::Advance => {}
+            PrincipalPolicyCheckpointDecision::KeepExisting
+            | PrincipalPolicyCheckpointDecision::Advance => {}
+        }
+        compare_with_restored_checkpoints(tx, &verified, |_| None)?;
+        if decision == PrincipalPolicyCheckpointDecision::KeepExisting {
+            return existing.ok_or_else(|| {
+                RepoError::invalid_input(
+                    "unexpected KeepExisting decision without stored policy checkpoint",
+                )
+            });
         }
         let _ = exec_sql(
             tx,

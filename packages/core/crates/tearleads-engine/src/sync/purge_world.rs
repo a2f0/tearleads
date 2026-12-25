@@ -343,6 +343,11 @@ impl World {
         pin_head(&mut self.db, "document", &self.note.manifest);
     }
 
+    /// The hash of the state that the note has on the server.
+    pub(super) fn head_of_note(&self) -> String {
+        hash_of(&self.note.manifest)
+    }
+
     /// This device syncs the note once more, after a move that it has not seen.
     pub(super) fn sync_note_again(&mut self) {
         self.read_folder(self.note_folder).unwrap();

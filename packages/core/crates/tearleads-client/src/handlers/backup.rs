@@ -240,9 +240,11 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
         let result = match kind {
             SecurityAnchorKind::AccessManifestCheckpoints => {
                 merge_access_manifest_checkpoints(current.as_ref(), restored.as_ref())
+                    .map(|merged| merged.own)
             }
             SecurityAnchorKind::PrincipalPolicyCheckpoints => {
                 merge_principal_policy_checkpoints(current.as_ref(), restored.as_ref())
+                    .map(|merged| merged.own)
             }
             SecurityAnchorKind::TrustedUserIdentityPins => {
                 merge_trusted_identity_pins(current.as_ref(), restored.as_ref())

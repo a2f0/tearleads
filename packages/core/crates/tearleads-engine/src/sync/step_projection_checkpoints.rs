@@ -5,7 +5,8 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint_along,
+    get_access_manifest_checkpoint,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::refused_roots::ROOT_REFUSED;
@@ -24,7 +25,7 @@ use super::served_organization::{
     settle_false_records,
 };
 use super::step_projection::ProjectionTarget;
-use super::{SyncError, WriterKeyMap};
+use super::{SyncError, WriterKeyMap, manifest_epoch::hash_at_epoch};
 
 const MAX_CHECKPOINT_LINEAGE_STEPS: usize = 2048;
 
@@ -129,8 +130,9 @@ fn advance_checked_checkpoint<S: StoragePort + ?Sized>(
             "access manifest does not descend from the local checkpoint",
         )));
     }
-    let _ = advance_access_manifest_checkpoint(storage, candidate).map_err(map_checkpoint_err)?;
-    Ok(())
+    let shown_at = |epoch| hash_at_epoch(&candidate.manifest_hash, epoch, links);
+    advance_access_manifest_checkpoint_along(storage, candidate, shown_at)
+        .map_or_else(|err| Err(map_checkpoint_err(err)), |_| Ok(()))
 }
 
 /// The paths of every folder that a document's keys are wrapped to: those that

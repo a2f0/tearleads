@@ -7,10 +7,9 @@ Models the security-anchor restore merge rules implemented in
 - `anchors_pins.rs`: `merge_trusted_identity_pins` and `merge_organization_founders`
 - `anchors_terminal.rs`: `merge_document_purge_checkpoints`
 
-Proves rollback freedom, equivocation refusal, immutable key/purge/founder
-binding, and idempotence over all possible row pairs, commutativity of every
-merge but that of identity pins, and that a file has no say in how a pin was
-established.
+Proves that a restore changes no checkpoint of this device, equivocation refusal,
+immutable key/purge/founder binding, and idempotence over all possible row pairs, and
+that a file has no say in how a pin was established.
 -/
 
 namespace Tearleads.Backup
@@ -35,75 +34,88 @@ structure AccessCheckpointRow where
   manifestHash : Nat
   deriving DecidableEq, Repr
 
-/-- Monotonic highest-epoch merge of two `access_manifest_checkpoints` rows
-sharing the same scope key. Mirrors `merge_access_manifest_checkpoints`. -/
-def mergeAccessCheckpoint
-    (current restored : AccessCheckpointRow) : Except AnchorError AccessCheckpointRow :=
-  if restored.epoch > current.epoch then
-    .ok restored
-  else if current.epoch > restored.epoch then
-    .ok current
-  else if current.manifestHash = restored.manifestHash then
-    .ok current
-  else
-    .error .equivocation
+/-- What a restore makes of one checkpoint of a file. -/
+structure MergedCheckpoint where
+  /-- This device's own, which is the only one that can refuse a state. -/
+  own : Option AccessCheckpointRow
+  /-- What the file says beyond it, which is compared with the server later. -/
+  fromFile : Option AccessCheckpointRow
+  deriving DecidableEq, Repr
 
-/-- Restoring a backup can never roll back an access-manifest checkpoint epoch. -/
-theorem mergeAccess_no_rollback
-    (current restored merged : AccessCheckpointRow)
+/-- Compares a row of the file with this device's own row for the same object, if it
+has one. Mirrors `merge_access_manifest_checkpoints`. -/
+def mergeAccessCheckpoint
+    (current : Option AccessCheckpointRow) (restored : AccessCheckpointRow) :
+    Except AnchorError MergedCheckpoint :=
+  match current with
+  | none => .ok { own := none, fromFile := some restored }
+  | some own =>
+    if restored.epoch > own.epoch then
+      .ok { own := some own, fromFile := some restored }
+    else if own.epoch > restored.epoch then
+      .ok { own := some own, fromFile := none }
+    else if own.manifestHash = restored.manifestHash then
+      .ok { own := some own, fromFile := none }
+    else
+      .error .equivocation
+
+/-- A restore neither moves nor makes a checkpoint of this device. -/
+theorem mergeAccess_keeps_own
+    (current : Option AccessCheckpointRow) (restored : AccessCheckpointRow)
+    (merged : MergedCheckpoint)
     (hOk : mergeAccessCheckpoint current restored = .ok merged) :
-    merged.epoch ≥ current.epoch ∧ merged.epoch ≥ restored.epoch := by
+    merged.own = current := by
   unfold mergeAccessCheckpoint at hOk
-  if h1 : restored.epoch > current.epoch then
-    simp only [h1, ↓reduceIte] at hOk
-    cases hOk; omega
-  else if h2 : current.epoch > restored.epoch then
-    simp only [h1, h2, ↓reduceIte] at hOk
-    cases hOk; omega
-  else if h3 : current.manifestHash = restored.manifestHash then
-    simp only [h1, h2, h3, ↓reduceIte] at hOk
-    cases hOk; omega
-  else
-    simp only [h1, h2, h3, ↓reduceIte] at hOk
+  cases current with
+  | none => cases hOk; rfl
+  | some own =>
+    simp only at hOk
+    split at hOk
+    · cases hOk; rfl
+    · split at hOk
+      · cases hOk; rfl
+      · split at hOk
+        · cases hOk; rfl
+        · cases hOk
+
+/-- What is kept of a file is its row, and only one that is further than this device. -/
+theorem mergeAccess_from_file_is_further
+    (own restored kept : AccessCheckpointRow) (merged : MergedCheckpoint)
+    (hOk : mergeAccessCheckpoint (some own) restored = .ok merged)
+    (hKept : merged.fromFile = some kept) :
+    kept = restored ∧ kept.epoch > own.epoch := by
+  unfold mergeAccessCheckpoint at hOk
+  simp only at hOk
+  split at hOk
+  · rename_i hFurther
     cases hOk
+    cases hKept
+    exact ⟨rfl, hFurther⟩
+  · split at hOk
+    · cases hOk; cases hKept
+    · split at hOk
+      · cases hOk; cases hKept
+      · cases hOk
 
 /-- Same-epoch differing hashes are always refused as equivocation. -/
 theorem mergeAccess_equivocation_refused
-    (current restored : AccessCheckpointRow)
-    (hEpoch : current.epoch = restored.epoch)
-    (hDiff : current.manifestHash ≠ restored.manifestHash) :
-    mergeAccessCheckpoint current restored = .error .equivocation := by
+    (own restored : AccessCheckpointRow)
+    (hEpoch : own.epoch = restored.epoch)
+    (hDiff : own.manifestHash ≠ restored.manifestHash) :
+    mergeAccessCheckpoint (some own) restored = .error .equivocation := by
   unfold mergeAccessCheckpoint
-  have h1 : ¬ (restored.epoch > current.epoch) := by omega
-  have h2 : ¬ (current.epoch > restored.epoch) := by omega
+  have h1 : ¬ (restored.epoch > own.epoch) := by omega
+  have h2 : ¬ (own.epoch > restored.epoch) := by omega
   simp only [h1, h2, hDiff, ↓reduceIte]
 
-/-- Access-manifest checkpoint merge is commutative. -/
-theorem mergeAccess_comm (a b : AccessCheckpointRow) :
-    mergeAccessCheckpoint a b = mergeAccessCheckpoint b a := by
-  unfold mergeAccessCheckpoint
-  if h1 : b.epoch > a.epoch then
-    have h2 : ¬ (a.epoch > b.epoch) := by omega
-    simp only [h1, h2, ↓reduceIte]
-  else if h2 : a.epoch > b.epoch then
-    simp only [h1, h2, ↓reduceIte]
-  else
-    have hEq : a.epoch = b.epoch := by omega
-    if hHash : a.manifestHash = b.manifestHash then
-      cases a; cases b
-      simp only at hEq hHash
-      subst hEq; subst hHash
-      simp only [h1, ↓reduceIte]
-    else
-      have hHashSym : b.manifestHash ≠ a.manifestHash := Ne.symm hHash
-      simp only [h1, h2, hHash, hHashSym, ↓reduceIte]
-
-/-- Access-manifest checkpoint merge is idempotent. -/
-theorem mergeAccess_idem (a : AccessCheckpointRow) :
-    mergeAccessCheckpoint a a = .ok a := by
-  unfold mergeAccessCheckpoint
-  have hNotGt : ¬ (a.epoch > a.epoch) := Nat.lt_irrefl a.epoch
-  simp only [hNotGt, ↓reduceIte]
+/-- Restoring the same file again changes nothing. -/
+theorem mergeAccess_twice
+    (current : Option AccessCheckpointRow) (restored : AccessCheckpointRow)
+    (merged : MergedCheckpoint)
+    (hOk : mergeAccessCheckpoint current restored = .ok merged) :
+    mergeAccessCheckpoint merged.own restored = .ok merged := by
+  rw [mergeAccess_keeps_own current restored merged hOk]
+  exact hOk
 
 /-- How a device established a trusted identity pin. -/
 inductive Provenance where
@@ -229,21 +241,21 @@ theorem mergeFounder_ok_iff_equal (a b : FounderRow) :
   else
     simp only [h, ↓reduceIte, reduceCtorEq]
 
-/-- info: 'Tearleads.Backup.mergeAccess_no_rollback' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Tearleads.Backup.mergeAccess_keeps_own' does not depend on any axioms -/
 #guard_msgs in
-#print axioms mergeAccess_no_rollback
+#print axioms mergeAccess_keeps_own
+
+/-- info: 'Tearleads.Backup.mergeAccess_from_file_is_further' does not depend on any axioms -/
+#guard_msgs in
+#print axioms mergeAccess_from_file_is_further
 
 /-- info: 'Tearleads.Backup.mergeAccess_equivocation_refused' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms mergeAccess_equivocation_refused
 
-/-- info: 'Tearleads.Backup.mergeAccess_comm' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tearleads.Backup.mergeAccess_twice' does not depend on any axioms -/
 #guard_msgs in
-#print axioms mergeAccess_comm
-
-/-- info: 'Tearleads.Backup.mergeAccess_idem' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms mergeAccess_idem
+#print axioms mergeAccess_twice
 
 /-- info: 'Tearleads.Backup.mergeIdentityPin_ignores_file_provenance' does not depend on any axioms -/
 #guard_msgs in

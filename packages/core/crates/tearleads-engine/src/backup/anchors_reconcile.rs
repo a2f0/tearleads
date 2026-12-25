@@ -15,6 +15,7 @@ use tearleads_client::backup::anchors_terminal::{
 };
 use tearleads_client::backup::table::{BackupTable, is_security_anchor_table_name};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::restored_checkpoints::RestoredCheckpoint;
 use tearleads_client::schema::fts5_tables;
 
 use super::EngineBackupError;
@@ -44,8 +45,16 @@ fn unique_table_by_name<'a>(
     Ok(found)
 }
 
-/// Runs all 7 monotonic security-anchor backup merges matching
-/// `securityAnchorBackupMerge.ts`.
+/// What a restore writes.
+#[derive(Debug, Clone)]
+pub struct MergedTables {
+    /// The tables of the file, with the security anchors that this device keeps.
+    pub tables: Vec<BackupTable>,
+    /// What the file says about the server beyond the checkpoints of this device.
+    pub restored_checkpoints: Vec<RestoredCheckpoint>,
+}
+
+/// Merges the 7 security anchors of a file with those of this device.
 ///
 /// # Errors
 /// Returns [`BackupError::Invalid`] or [`BackupError::PurgeConflict`] when any
@@ -54,7 +63,7 @@ pub fn merge_all_security_anchors(
     current_anchors: &[BackupTable],
     restored_tables: &[BackupTable],
     now_ms: f64,
-) -> Result<Vec<BackupTable>, BackupError> {
+) -> Result<MergedTables, BackupError> {
     let pair = |name: &str| -> Result<(Option<&BackupTable>, Option<&BackupTable>), BackupError> {
         Ok((
             unique_table_by_name(current_anchors, name)?,
@@ -82,8 +91,8 @@ pub fn merge_all_security_anchors(
         .cloned()
         .collect();
     for merged in [
-        merged_access,
-        merged_policy,
+        merged_access.own,
+        merged_policy.own,
         merged_identity,
         merged_founder,
         merged_purge,
@@ -95,7 +104,10 @@ pub fn merge_all_security_anchors(
     {
         out.push(merged);
     }
-    Ok(out)
+    Ok(MergedTables {
+        tables: out,
+        restored_checkpoints: [merged_access.from_file, merged_policy.from_file].concat(),
+    })
 }
 
 /// Side-effect-free security-anchor preflight against live SQLite before any

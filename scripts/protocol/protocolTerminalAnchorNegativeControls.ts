@@ -40,8 +40,16 @@ export const TERMINAL_ANCHOR_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     id: "terminal-anchor-restores-older-checkpoint",
     module: MODULE,
     config: CONFIG,
-    constants: { MergeCheckpointsByMax: "FALSE" },
+    constants: { PreserveAnchors: "FALSE" },
     expect: { kind: "action", name: "CheckpointsNeverRegress" },
-    why: "A restore must keep the higher of the local and backup checkpoint positions, or an older backup rolls verification back.",
+    why: "A restore must keep the checkpoint of this device, or an older backup rolls verification back.",
+  },
+  {
+    id: "terminal-anchor-takes-checkpoint-from-file",
+    module: MODULE,
+    config: CONFIG,
+    constants: { KeepOwnCheckpoints: "FALSE" },
+    expect: { kind: "invariant", name: "CheckpointsWereVerified" },
+    why: "Anybody can have written a backup. A checkpoint out of one that the server never reached refuses an honest server for good (#4256).",
   },
 ];

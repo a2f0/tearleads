@@ -40,7 +40,8 @@ const TYPED_PLACES: &str = "typed_places_1";
 
 /// Records above the manifest epoch that this device verified last, which are the
 /// only ones that can have had a listing passed over. No listing looks older than
-/// a record below it, such as one from an older backup.
+/// a record below it, such as one from an older backup. For a record out of a file,
+/// the file also has the manifest epoch.
 ///
 /// A record is in the organization of the folders that hold it, or else in the
 /// one its projection names. Only a pin of that organization is its `own`: a
@@ -61,7 +62,11 @@ const WRONG: &str = r#"WITH placed AS MATERIALIZED (
              WHERE d.app_kind = 'documents' AND p.local_id = d.local_id
                AND p.organization_id <> '')
          ) AS placed_in
-    FROM "access_manifest_checkpoints" AS c
+    FROM (SELECT object_kind, organization_id, object_id, epoch
+            FROM "access_manifest_checkpoints"
+          UNION ALL
+          SELECT object_kind, organization_id, object_id, position
+            FROM "restored_checkpoints") AS c
     CROSS JOIN "documents" AS d
       ON d.document_id = c.object_id
      AND d.app_kind IN ('documents', 'container-metadata')

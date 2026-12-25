@@ -15,6 +15,9 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, delete_principal_policy_bundle, load_current_and_retained_bundles,
     save_current_principal_policy_bundle,
 };
+use tearleads_client::repos::restored_checkpoints::{
+    VerifiedState, compare_with_restored_checkpoints,
+};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -50,6 +53,8 @@ pub(super) struct FinalizeHistoryContext<'a> {
 }
 
 struct HistoryPersistPayload<'a> {
+    /// The verified entries, the first version first.
+    entries: &'a [(String, Value)],
     entry_rows: &'a [PrincipalHistoryEntry],
     node_rows: &'a [PrincipalHistoryProofNode],
     stage: Option<&'a PrincipalHistoryStage>,
@@ -169,6 +174,14 @@ pub(crate) fn store_verified_policy<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// The hash of the state that `entries`, a whole history, have at `version`.
+fn hash_at_version(entries: &[(String, Value)], version: i64) -> Option<String> {
+    let index = usize::try_from(version).ok()?.checked_sub(1)?;
+    let (_, entry) = entries.get(index)?;
+    let head = parse_head_from_state(entry.get("state")?).ok()?;
+    Some(head.state_hash)
+}
+
 fn persist_verified_history_rows<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &FinalizeHistoryContext<'_>,
@@ -196,6 +209,17 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
             head_state_hash,
             ctx.now_iso,
         )?;
+        let verified = VerifiedState {
+            object_kind: ctx.principal_type,
+            object_id: ctx.principal_id,
+            organization_id: ctx.organization_id,
+            position: version_i64,
+            hash: head_state_hash,
+            now_iso: ctx.now_iso,
+        };
+        compare_with_restored_checkpoints(tx, &verified, |version| {
+            hash_at_version(payload.entries, version)
+        })?;
         if let Some(bundle_row) = payload.stored_bundle {
             store_verified_policy(tx, bundle_row, version_i64)?;
         }
@@ -273,6 +297,7 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         version_i64,
         &head.state_hash,
         &HistoryPersistPayload {
+            entries: &walk.leaf_entries,
             entry_rows: &entry_rows,
             node_rows: &node_rows,
             stage: stage.as_ref(),

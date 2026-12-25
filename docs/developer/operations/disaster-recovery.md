@@ -23,25 +23,28 @@ local database clears them, which also discards that device's unsent edits
 and its security history
 ([trusted user identity](../client-sdk/trusted-user-identity.md)).
 
-Each device lists its incidents in System Monitor's Security tab, with what
-each code means and what to do about it. An alert in the app's pane raises new
+Each device lists its incidents in System Monitor's Security tab, with what each
+code means and what to do about it. An alert in the app's pane raises new
 incidents until the user dismisses it, and each identity dismisses its own. A
-document or folder an incident names shows a banner until the local database
-is purged. A `rollback` or `equivocation` asks the user to confirm with
-whoever runs the server that it was restored. If it was, the user exports
-local changes from Backup / Restore, then removes the identity in Identity
-Manager and restores it from its recovery key, which purges the stranded local
-database. If it was not, the user reports possible tampering and keeps the
-device, whose checkpoints detected it. An incident with the operation
-`group.accepted` is about a false group policy that an earlier version stored. It
-asks the user to copy their notes and to start over from the recovery key, and
-not from a backup of that device. A backup no longer contains the policy, but it
-contains its checkpoint, with which the device would refuse the true policy.
-Other codes ask the user to report the incident, and say what to do if the
-device [remembers wrong keys](#a-device-that-remembers-wrong-keys). The System
-Monitor support report includes the ledger's codes and object references but no
-evidence hashes. A restore can also strand a device without recording an
-incident; its user only sees edits that do not sync.
+document or folder an incident names shows a banner until the local database is
+purged. A `rollback` or `equivocation` asks the user to confirm with whoever
+runs the server that it was restored. If it was, the user exports local changes
+from Backup / Restore, then removes the identity in Identity Manager and
+restores it from its recovery key, which purges the stranded local database. If
+it was not, the user reports possible tampering and keeps the device, whose
+checkpoints detected it. An incident with the operation `group.accepted` is
+about a false group policy that an earlier version stored. It asks the user to
+copy their notes and to start over from the recovery key. A backup of that
+device does not contain the policy, but can name its checkpoint, so a device
+that restores it records an incident about the true policy. An incident with the
+operation `backup.checkpoint` says that a restored backup [had another or a
+later state](../../backup-and-restore.md#how-far-the-server-had-got) than the
+server shows. The device follows the server, and nobody has to start over. Other
+codes ask the user to report the incident, and say what to do if the device
+[remembers wrong keys](#a-device-that-remembers-wrong-keys). The System Monitor
+support report includes the ledger's codes and object references but no evidence
+hashes. A restore can also strand a device without recording an incident; its
+user only sees edits that do not sync.
 
 Where the Seed tab is shown (the demo profile, or developer mode), its
 Disaster Recovery Fixtures section seeds a folder and notes and records the
