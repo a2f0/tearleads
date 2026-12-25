@@ -40,7 +40,7 @@ pub(super) const PHONE_ID: &str = "77777777-7777-4777-8777-777777777777";
 fn served_policy(host: &NativeCallbackHost, id: &str) -> Value {
     let mut storage = HostStoragePort::new(host);
     let mut held = |kind| get_current_principal_policy_bundle(&mut storage, kind, id).unwrap();
-    let held = held("organization").or_else(|| held("group")).unwrap();
+    let held = held("organization").or_else(|| held("group")).expect(id);
     let kind = &held.principal_type;
     let parse = |raw: &str| serde_json::from_str::<Value>(raw).unwrap();
     let mut served = json!({ "principalType": kind, "principalId": id });

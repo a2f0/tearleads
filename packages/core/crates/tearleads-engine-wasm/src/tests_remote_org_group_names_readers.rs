@@ -219,10 +219,11 @@ fn nobody_is_looked_up_for_a_state_that_no_admin_signed() {
     let mut stranger = live_actor(&office.groups.fx.bob, ORG_ID);
     BOB_ID.clone_into(&mut stranger.author.signer_user_id);
     stranger.author.signer_device_id = format!("device:{PHONE_ID}:{}", "a".repeat(64));
-    let stray = metadata_folder(&office.groups.host, &stranger, &[]);
+    // With another key than the folder has now.
+    office.groups.host.start_rng_at(3_000_000);
+    let stray = metadata_folder(&office.groups.host, &stranger, &[]).bundle;
     let mut folder = office.folder();
-    let mut stray = stray.bundle;
-    stray["state"]["containerKeyEpochId"] = json!("an earlier key");
+    assert_ne!(stray["state"]["containerKeyEpochId"], key_of(&folder));
     folder["containerKeks"][0]["containerManifestHistory"] = json!([stray]);
     let asked = office.create(&folder);
     assert_eq!(sealed_with(&asked), key_of(&folder));
