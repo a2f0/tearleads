@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
+use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
@@ -231,9 +232,14 @@ const BELOW_ID: &str = "88888888-8888-4888-8888-888888888888";
 impl Shared {
     /// This device holds [`BELOW_ID`] and has verified it.
     fn hold_a_folder_below(&self) {
+        let above = Some((CONTAINER_ID, &self.groups.container));
+        self.hold_below(above);
+    }
+
+    /// This device lists [`BELOW_ID`] in the container. `above` is where it was signed to be.
+    fn hold_below(&self, above: Option<(&str, &ContainerFixture)>) {
         let host = &self.groups.host;
         let alice = live_actor(&self.groups.fx.alice, ORG_ID);
-        let above = Some((CONTAINER_ID, &self.groups.container));
         let below = container(host, BELOW_ID, above, None, &alice);
         store_folder(host, CONTAINER_ID, None, None);
         store_folder(host, BELOW_ID, Some(CONTAINER_ID), None);
@@ -267,16 +273,20 @@ fn known_keys(shared: &Shared) -> usize {
     executor.unwrap().known_container_keks().len()
 }
 
-/// The step after the server accepted a share of the container: the device signs the folder
-/// below again.
-fn sign_below_again(shared: &mut Shared) -> u64 {
-    shared.hold_a_folder_below();
+/// The step after the server accepted a share of the container.
+fn share_above(shared: &mut Shared) -> Value {
     let folder = shared.projection.clone();
     let asked = shared.groups.share_with_bob(&folder, &with_bob("read"));
     let (id, sent) = share_in(&asked);
     let ack = build_share_ack(&sent, &folder["path"][0]["state"]);
     let Groups { host, state, .. } = &mut shared.groups;
-    let next = deliver_json(host, state, id, 200, &ack);
+    deliver_json(host, state, id, 200, &ack)
+}
+
+/// After the share, the device signs the folder below again.
+fn sign_below_again(shared: &mut Shared) -> u64 {
+    shared.hold_a_folder_below();
+    let next = share_above(shared);
     let (id, _, url, _) = first_http(&next);
     assert!(url.ends_with(&format!("/{BELOW_ID}/recite")), "{url}");
     id
@@ -305,6 +315,31 @@ fn a_share_stands_whatever_becomes_of_the_folders_below() {
         assert_eq!(result["data"]["ack"]["containerId"], CONTAINER_ID);
         assert_eq!(known_keys(&shared), 1, "{status}");
     }
+}
+
+/// Its list and the signature disagree, so the device refuses to sign it again.
+#[test]
+fn a_folder_that_was_not_signed_to_be_below_is_an_incident_of_the_share() {
+    let mut shared = Shared::new();
+    shared.hold_below(None);
+    let done = share_above(&mut shared);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+    let mut storage = HostStoragePort::new(&shared.groups.host);
+    let incidents = list_security_incidents(&mut storage, 10).unwrap();
+    let told: Vec<_> = incidents
+        .iter()
+        .map(|it| {
+            (
+                it.code.as_str(),
+                it.operation.as_str(),
+                it.object_id.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [("missing_dependency", "container.recite", Some(CONTAINER_ID))]
+    );
 }
 
 /// Nothing can be read before live sync has started.
