@@ -60,19 +60,15 @@ pub struct GroupNamesReport {
 }
 
 impl GroupNamesReport {
-    /// Keeps why a name was not read, if that is to be recorded. No later pass comes across
-    /// what sets a name aside for good. Anything else comes again, and may well have the same
-    /// cause for every group, so one is enough. So it is for a false policy that several
-    /// groups depend on, as that of Admins.
-    fn keep_refusal(&mut self, group_id: &str, err: SyncError, miss: NameMiss) {
-        let is_final = miss == NameMiss::Refused;
+    /// Keeps why a name was not read, if that is to be recorded. No later pass comes across a
+    /// false policy, so each is kept, but only once if several groups depend on it, as on that
+    /// of Admins. Anything else comes again, and may well have the same cause for every group,
+    /// so one of those is enough.
+    fn keep_refusal(&mut self, group_id: &str, err: SyncError) {
         let cause = false_group(&err);
         let mut kept = self.refusals.iter();
-        let is_known = cause.is_some() && kept.any(|(_, kept)| false_group(kept) == cause);
-        if keying_incident_code(&err).is_some()
-            && (is_final || self.refusals.is_empty())
-            && !is_known
-        {
+        let is_new = kept.all(|(_, kept)| false_group(kept) != cause);
+        if is_new && keying_incident_code(&err).is_some() {
             self.refusals.push((group_id.to_owned(), err));
         }
     }
@@ -134,7 +130,7 @@ where
                 }
                 report.kept_policies |= !matches!(err, SyncError::Port(_));
                 report.missed.push((group.clone(), miss));
-                report.keep_refusal(&group.group_id, err, miss);
+                report.keep_refusal(&group.group_id, err);
                 continue;
             }
         };
@@ -286,7 +282,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_refusal_that_no_later_pass_comes_across_is_kept() {
+    fn every_false_policy_is_kept_and_one_other_refusal() {
         let outdated = || {
             let code = KeyingVerificationCode::Rollback;
             SyncError::Keying(KeyingRefusal::verification(code, "older"))
@@ -297,19 +293,30 @@ mod tests {
                 group_id: group_id.to_owned(),
             })
         };
-        let mut report = GroupNamesReport::default();
-        let hidden = SyncError::protocol("no signature is wrong");
-        for (id, err, miss) in [
-            ("hidden", hidden, NameMiss::Refused),
-            ("outdated", outdated(), NameMiss::Missed),
-            ("outdated too", outdated(), NameMiss::Missed),
-            ("false", is_false("false"), NameMiss::Refused),
-            ("depends", is_false("admins"), NameMiss::Refused),
-            ("depends too", is_false("admins"), NameMiss::Refused),
-        ] {
-            report.keep_refusal(id, err, miss);
-        }
-        let kept: Vec<_> = report.refusals.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(kept, ["outdated", "false", "depends"]);
+        let hidden = || SyncError::protocol("no signature is wrong");
+        let kept = |found: Vec<(&str, SyncError)>| {
+            let mut report = GroupNamesReport::default();
+            for (id, err) in found {
+                report.keep_refusal(id, err);
+            }
+            let kept = report.refusals.into_iter().map(|(id, _)| id);
+            kept.collect::<Vec<_>>()
+        };
+        let others_first = vec![
+            ("hidden", hidden()),
+            ("outdated", outdated()),
+            ("outdated too", outdated()),
+            ("false", is_false("false")),
+            ("depends", is_false("admins")),
+            ("depends too", is_false("admins")),
+        ];
+        assert_eq!(kept(others_first), ["outdated", "false", "depends"]);
+        let false_first = vec![
+            ("false", is_false("false")),
+            ("hidden", hidden()),
+            ("outdated", outdated()),
+            ("outdated too", outdated()),
+        ];
+        assert_eq!(kept(false_first), ["false", "outdated"]);
     }
 }
