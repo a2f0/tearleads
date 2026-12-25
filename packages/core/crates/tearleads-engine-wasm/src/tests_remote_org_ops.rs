@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -191,4 +191,71 @@ fn remote_org_import_verified_user_rolls_back_on_fingerprint_mismatch() {
         &json!({ "identityTrustDomain": "https://api.example", "signingKeyFingerprint": bob_fp }),
     );
     assert_eq!(check_pinned["userId"], "u-bob");
+}
+
+/// Nothing but the engine compares a link with the keys that the server sends.
+#[test]
+fn an_identity_link_to_other_keys_is_refused() {
+    let (bob_pk, _) = ml_dsa87_keygen(&[0x51_u8; 32]).unwrap();
+    let (bob_kem, _) = ml_kem1024_keygen(&[0x52_u8; 64]).unwrap();
+    let import = |link: &str| {
+        json!({
+            "operation": "importVerifiedUser",
+            "userId": "u-bob",
+            "provenance": "link",
+            "expectedBundleFingerprint": link,
+            "useCachedPin": true
+        })
+    };
+    let pin_only = json!({
+        "operation": "importVerifiedUser",
+        "userId": "u-bob",
+        "provenance": "link",
+        "pinOnly": true
+    });
+    for is_known in [false, true] {
+        let (host, mut state) = setup_sync(true);
+        if is_known {
+            // Only observed: no link has confirmed him yet.
+            call_ok(
+                &host,
+                &mut state,
+                "setIdentityAccountBinding",
+                &json!({
+                    "identityTrustDomain": "https://api.example",
+                    "userId": "u-bob",
+                    "signingPublicKeyBase64": encode_canonical_base64(&bob_pk),
+                    "encapsulationPublicKeyBase64": encode_canonical_base64(&bob_kem),
+                    "provenance": "observed"
+                }),
+            );
+        }
+        let mut run = |params: &Value| {
+            let started = call_ok(&host, &mut state, "remoteOrgWorkflow", params);
+            if started["lastWorkflowResult"].is_object() {
+                return started["lastWorkflowResult"].clone();
+            }
+            let (request, _, _, _) = first_http(&started);
+            let served = json!({
+                "userId": "u-bob",
+                "signingPublicKey": encode_canonical_base64(&bob_pk),
+                "signingKeyFingerprint": hex_lower(&sha256_bytes(&bob_pk)),
+                "encapsulationPublicKey": encode_canonical_base64(&bob_kem),
+                "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(&bob_kem)),
+            });
+            deliver_json(&host, &mut state, request, 200, &served)["lastWorkflowResult"].clone()
+        };
+
+        let refused = run(&import(&"f".repeat(64)));
+        assert_eq!(refused["ok"], false, "{refused}");
+        let error = refused["error"].as_str().unwrap();
+        assert!(error.contains("does not match expected fingerprint"));
+        // He is not confirmed by it.
+        assert_eq!(run(&pin_only)["data"]["found"], false);
+
+        let link =
+            user_identity_bundle_fingerprint("https://api.example", "u-bob", &bob_pk, &bob_kem);
+        assert_eq!(run(&import(&link))["ok"], true);
+        assert_eq!(run(&pin_only)["data"]["found"], true);
+    }
 }

@@ -144,14 +144,14 @@ function ownIdentityKeys(
 
 const ownLinksByClient = new WeakMap<
   EngineClient,
-  { readonly bundleFingerprint: string; readonly identity: string }
+  { readonly fingerprint: Promise<string>; readonly identity: string }
 >();
 
 /**
  * What a link to the signed-in user names. The engine answers it when it pins the
  * user's own keys, which needs no session and works before the sign-in has pinned them.
  */
-async function readOwnBundleFingerprint(input: {
+function readOwnBundleFingerprint(input: {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
   readonly keys: OwnIdentityKeys;
@@ -159,7 +159,9 @@ async function readOwnBundleFingerprint(input: {
 }): Promise<string> {
   // The engine files every pin under the origin, also where the link has a path.
   const identityTrustDomain = resolveCanonicalApiOrigin(input.apiBaseUrl);
-  if (!identityTrustDomain) throw new Error("API base URL is invalid");
+  if (!identityTrustDomain) {
+    return Promise.reject(new Error("API base URL is invalid"));
+  }
   const binding = {
     encapsulationPublicKeyBase64: bytesToBase64(
       input.keys.encapsulationPublicKey,
@@ -169,20 +171,26 @@ async function readOwnBundleFingerprint(input: {
     signingPublicKeyBase64: bytesToBase64(input.keys.signingPublicKey),
     userId: input.userId,
   } as const;
-  // Pinning makes the views of the page read again, so it happens once.
+  // Pinning makes the views of the page read again, so only a failed one is repeated.
   const identity = JSON.stringify(binding);
   const known = ownLinksByClient.get(input.client);
-  if (known?.identity === identity) return known.bundleFingerprint;
-  const result = await input.client.dispatch({
-    input: binding,
-    method: "setIdentityAccountBinding",
+  if (known?.identity === identity) return known.fingerprint;
+  const fingerprint = input.client
+    .dispatch({ input: binding, method: "setIdentityAccountBinding" })
+    .then((result) => {
+      if (result.kind !== "identityAccountBinding") {
+        throw new Error("The engine did not confirm the user's own identity");
+      }
+      return result.binding.bundleFingerprint;
+    });
+  const asked = { fingerprint, identity };
+  ownLinksByClient.set(input.client, asked);
+  fingerprint.catch(() => {
+    if (ownLinksByClient.get(input.client) === asked) {
+      ownLinksByClient.delete(input.client);
+    }
   });
-  if (result.kind !== "identityAccountBinding") {
-    throw new Error("The engine did not confirm the user's own identity");
-  }
-  const { bundleFingerprint } = result.binding;
-  ownLinksByClient.set(input.client, { bundleFingerprint, identity });
-  return bundleFingerprint;
+  return fingerprint;
 }
 
 export async function resolveEngineVerifiedIdentity(input: {

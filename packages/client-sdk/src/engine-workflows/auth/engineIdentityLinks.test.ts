@@ -46,16 +46,18 @@ afterEach(() => {
 });
 
 /** A signed-out shell whose engine answers the import of Bob with `bob`. */
-async function openShell(bob: Readonly<Record<string, unknown>> = BOB) {
+async function openShell(bob: Error | Readonly<Record<string, unknown>> = BOB) {
   const engine = createEnrollmentTestEngine([]);
   const sdk = await createRootShell({ engine: engine.client });
   const imports: unknown[] = [];
   const bindings: unknown[] = [];
+  const failures: Error[] = [];
   const workflow = spyOn(
     remoteWorkflow,
     "runEngineRemoteOrgWorkflow",
   ).mockImplementation(async (_client, input) => {
     imports.push(input);
+    if (bob instanceof Error) throw bob;
     return bob;
   });
   const dispatch = spyOn(engine.client, "dispatch").mockImplementation((async (
@@ -64,6 +66,8 @@ async function openShell(bob: Readonly<Record<string, unknown>> = BOB) {
     if (command.method !== "setIdentityAccountBinding") {
       throw new Error(`unexpected ${command.method}`);
     }
+    const failure = failures.pop();
+    if (failure) throw failure;
     bindings.push(command.input);
     return {
       binding: { bundleFingerprint: OWN_FINGERPRINT },
@@ -79,6 +83,7 @@ async function openShell(bob: Readonly<Record<string, unknown>> = BOB) {
   const shared = { apiBaseUrl: API_BASE_URL, client: engine.client, sdk };
   return {
     bindings,
+    failures,
     imports,
     linkFor: (userId: string) =>
       createEngineIdentityLinkForUser({ ...shared, appUrl: APP_URL, userId }),
@@ -91,7 +96,11 @@ test("the engine names the fingerprint in the user's own link, without a session
   const { bindings, imports, linkFor, sdk } = await openShell();
   expect(sdk.session.isAuthenticated).toBe(false);
 
-  const link = await linkFor(ALICE_ID);
+  const [link, sameLink] = await Promise.all([
+    linkFor(ALICE_ID),
+    linkFor(ALICE_ID),
+  ]);
+  expect(sameLink).toBe(link);
   expect(decodeIdentityLink(link ?? "")).toEqual({
     fingerprint: OWN_FINGERPRINT,
     identityTrustDomain: API_BASE_URL,
@@ -164,5 +173,24 @@ test("an identity without a fingerprint is no answer", async () => {
   await expect(
     verifyEngineIdentityLink({ ...shared, link: LINK_TO_BOB }),
   ).rejects.toThrow("incomplete");
+  expect(await linkFor(BOB_ID)).toBeNull();
+});
+
+test("an engine that fails once is asked again for the user's own link", async () => {
+  const { failures, linkFor } = await openShell();
+  failures.push(new Error("the database is closed"));
+  await expect(linkFor(ALICE_ID)).rejects.toThrow("the database is closed");
+  expect(await linkFor(ALICE_ID)).toStartWith(APP_URL);
+});
+
+test("a link to other keys says what to do, and its user stays unknown", async () => {
+  const { linkFor, shared } = await openShell(
+    new Error(
+      "fetched user identity bundle fingerprint does not match expected fingerprint",
+    ),
+  );
+  await expect(
+    verifyEngineIdentityLink({ ...shared, link: LINK_TO_BOB }),
+  ).rejects.toThrow("The identity keys do not match this link.");
   expect(await linkFor(BOB_ID)).toBeNull();
 });
