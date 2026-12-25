@@ -39,8 +39,8 @@ hooks. Four files run at a time, so they are not elapsed time.
   are from before the last one, in `createRetryAfterPeerChange`, which saves
   about 60.
 
-There are 112 test files: 105 scenarios, 6 harness tests, and
-[`bobAndAlice.test.ts`](../../../packages/bob-and-alice/src/bobAndAlice.test.ts).
+There were 112 test files at the time of the audit: 105 scenarios, 6 harness
+tests, and `bobAndAlice.test.ts` (since retired under B4).
 The timings table has them all, as CI measured them on 24 December 2026.
 
 ## How the verdicts were given

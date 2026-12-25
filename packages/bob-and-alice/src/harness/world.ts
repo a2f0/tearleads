@@ -77,8 +77,19 @@ export class World {
   private readonly workingOrganizations = new Map<string, string>();
   /** Texts each device tried to write without write access. */
   private readonly refusedEdits = new Map<Device, Map<string, Set<string>>>();
+  /** Users each live Device instance has already admitted via identity link. */
+  private readonly admittedByDevice = new WeakMap<Device, Set<string>>();
 
   private constructor(private readonly origin: string) {}
+
+  private async admitOnce(device: Device, member: User): Promise<void> {
+    const admitted = this.admittedByDevice.get(device);
+    if (admitted?.has(member.userId)) return;
+    await admit(device, member);
+    const next = admitted ?? new Set<string>();
+    next.add(member.userId);
+    this.admittedByDevice.set(device, next);
+  }
 
   static async create(): Promise<World> {
     return new World(await startApiServer());
@@ -174,7 +185,7 @@ export class World {
       throw new Error(`${device.label} is not a device of ${owner.name}`);
     const directory = await device.sdk.organizations.loadDirectoryAndGroups();
     if (!directory) throw new Error(`${owner.name} has no directory`);
-    await admit(device, member);
+    await this.admitOnce(device, member);
     await device.sdk.organizations.addUserToGroup({
       expectedGroupName: "Members",
       groupId: directory.memberGroupId,
@@ -331,7 +342,7 @@ export class World {
     device: Device = primary(actor),
   ) {
     trace(`shareWithUser`);
-    await admit(device, recipient);
+    await this.admitOnce(device, recipient);
     const shared = await (await device.tree()).shareWithUser(
       folder.id,
       recipient.userId,
@@ -358,7 +369,7 @@ export class World {
   async addToGroup(actor: User, group: Group, member: User): Promise<void> {
     trace(`addToGroup`);
     const device = primary(actor);
-    await admit(device, member);
+    await this.admitOnce(device, member);
     await device.sdk.organizations.addUserToGroup({
       expectedGroupName: group.name,
       groupId: group.id,

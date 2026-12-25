@@ -95,7 +95,7 @@ it or not. The seconds are from after the changes. The repeated worlds
 
 | File | Seconds | Establishes | Only the real API shows | Covered by |
 | --- | --- | --- | --- | --- |
-| [`bobAndAlice`](../../../../packages/bob-and-alice/src/bobAndAlice.test.ts) | 0.1 | A signed message survives encryption to one reader, a flipped byte is rejected, and a signature fails on another message. It calls `@tearleads/crypto` only. | Nothing. | The tests below. |
+| `bobAndAlice.test.ts` (retired) | 0.1 | A signed message survives encryption to one reader, a flipped byte is rejected, and a signature fails on another message. It calls `@tearleads/crypto` only. | Nothing. | The tests below. |
 
 No single test matches the whole file. Each assertion has its own:
 

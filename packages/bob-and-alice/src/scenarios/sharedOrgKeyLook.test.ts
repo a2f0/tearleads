@@ -80,10 +80,11 @@ test("an administrator who did not found the organization rotates it, after an o
   await admin.idle();
 
   // The look counts for a day. A start before that reads nobody's keys.
+  // 400 ms is 8x the harness's 50 ms shared afterConnectMs delay.
   const before = chainReads(admin).length;
   const settled = await world.restartDevice(bob, admin);
   await settled.idle();
-  await Bun.sleep(8_000);
+  await Bun.sleep(400);
   await settled.idle();
   expect(
     chainReads(settled)

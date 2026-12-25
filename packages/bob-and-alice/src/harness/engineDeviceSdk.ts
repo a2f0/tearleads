@@ -19,6 +19,21 @@ import type {
   EngineDeviceStorage,
 } from "./engineDeviceTypes";
 
+// Shorten idle key-rotation timers in bob-and-alice while keeping `repeatMs`
+// long so periodic polling cannot mask event-driven triggers.
+const TEST_KEY_ROTATION_TIMING = {
+  afterConnectMs: 0,
+  maxQuietWaitMs: 500,
+  maxRetryMs: 2_000,
+  minIntervalMs: 250,
+  repeatMs: null,
+};
+const TEST_SHARED_KEY_ROTATION_TIMING = {
+  ...TEST_KEY_ROTATION_TIMING,
+  afterConnectMs: 50,
+  repeatMs: 10 * 60_000,
+};
+
 function buildOverlayShell(
   shell: Tearleads,
   overrides: Partial<Tearleads>,
@@ -115,6 +130,8 @@ export function assembleEngineSdk(input: {
   });
   const unbindKeyRotation = bindEngineKeyRotation(engine, shell, {
     apiBaseUrl: origin,
+    sharedTiming: TEST_SHARED_KEY_ROTATION_TIMING,
+    timing: TEST_KEY_ROTATION_TIMING,
   });
 
   const unsubBilling = engine.onPaymentRequired?.((organizationId) =>

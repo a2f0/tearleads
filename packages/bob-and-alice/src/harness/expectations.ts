@@ -88,18 +88,21 @@ export async function expectAccess(
   world: World,
   document: SharedDocument,
 ): Promise<void> {
+  const checks: Array<Promise<void>> = [];
   for (const user of world.allUsers) {
     const canRead = world.model.canRead(user.userId, document.documentId);
     for (const device of user.devices) {
-      if (canRead) {
-        await expectLatestText(world, document, device);
-        continue;
-      }
-      const text = await readText(device, world.documentRef(document));
-      trace(`${device.label} canRead=false read=${text}`);
-      assertNoLeak(world, document, device, text);
+      checks.push(
+        canRead
+          ? expectLatestText(world, document, device)
+          : readText(device, world.documentRef(document)).then((text) => {
+              trace(`${device.label} canRead=false read=${text}`);
+              assertNoLeak(world, document, device, text);
+            }),
+      );
     }
   }
+  await Promise.all(checks);
 }
 
 /** An honest API must never trip a device's trust-boundary checks. */
