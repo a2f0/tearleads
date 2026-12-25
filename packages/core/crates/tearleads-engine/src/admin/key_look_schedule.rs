@@ -20,6 +20,7 @@ use tearleads_client::repos::org_read_model::{
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::{StringMap, StringSet};
 
+use super::member_key_look::NAMED_BY_SERVER;
 use super::shared_org_rotation::KeyLookState;
 use super::shared_org_rotation_refusals::encode_key_refusals;
 use crate::auth::device_keys::decode_key_epoch_secrets;
@@ -69,8 +70,11 @@ pub struct KeyLookFacts {
     /// What this install knows without a request and a look could act on: member
     /// keys that are newer than the ones a group is wrapped for, as
     /// `{userId}:{keyEpoch}`, and after a refusal the members whom it has verified
-    /// itself, as `{userId}:verified`. The server may have made an epoch up. That
-    /// costs one look, and no key is ever wrapped because of it.
+    /// itself, as `{userId}:verified`.
+    ///
+    /// An epoch that only the server names is `{userId}:named:{keyEpoch}`. It may be
+    /// made up, which costs one look. As it is a reason of its own, it cannot pass for
+    /// a key that the install learns of later. No key is ever wrapped because of it.
     pub reasons: StringSet,
     /// Whether the organization has somebody besides the user.
     pub has_other_members: bool,
@@ -324,13 +328,16 @@ fn known_newer_keys<S: StoragePort + ?Sized>(
                 .trusted_user_chain(user_id)
                 .map(|chain| f64_to_u64(chain.head_key_epoch))
                 .transpose()?
-                .unwrap_or(0)
-                .max(named_epochs.get(user_id).copied().unwrap_or(0));
+                .unwrap_or(0);
             if user_id == own_user_id {
                 current = current.max(own_epoch);
             }
             if current > wrapped {
                 let _ = reasons.insert(format!("{user_id}:{current}"));
+            }
+            let named = named_epochs.get(user_id).copied().unwrap_or(0);
+            if named > wrapped.max(current) {
+                let _ = reasons.insert(format!("{user_id}{NAMED_BY_SERVER}:{named}"));
             }
         }
     }

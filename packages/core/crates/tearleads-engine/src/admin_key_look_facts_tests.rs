@@ -144,10 +144,12 @@ impl Install {
             .unwrap();
     }
 
-    /// The server's list of members says that Bob's newest key has this epoch.
-    fn name_key_of_bob(&mut self, key_epoch: i64) {
+    /// The server's list of members says that the user's newest key has this epoch.
+    fn name_key_of(&mut self, user_id: &str, key_epoch: i64) {
         let mut update = directory(&["alice", "bob"], &["alice"]);
-        update.directory_users.as_mut().unwrap()[1].user_key_epoch = Some(key_epoch);
+        for user in update.directory_users.as_mut().unwrap() {
+            user.user_key_epoch = (user.user_id == user_id).then_some(key_epoch);
+        }
         update.requested_cursor = Some(update.state.cursor.clone());
         let applied = apply_org_read_model_response(&mut self.db, &update).unwrap();
         assert_eq!(applied, ApplyOrgReadModelOutcome::Applied);
@@ -324,13 +326,13 @@ fn a_newer_key_that_the_list_of_members_names_makes_a_look_due() {
     let mut install = Install::new(&["alice", "bob"], &["alice"]);
     install.look(NOW_MS);
     for no_news in [-1, 0, 1] {
-        install.name_key_of_bob(no_news);
+        install.name_key_of("bob", no_news);
         assert_eq!(install.begin(NOW_MS + 1), None, "{no_news}");
     }
 
-    install.name_key_of_bob(2);
+    install.name_key_of("bob", 2);
     let facts = install.begin(NOW_MS + 1).unwrap();
-    assert_eq!(Vec::from_iter(facts.reasons), ["bob:2"]);
+    assert_eq!(Vec::from_iter(facts.reasons), ["bob:named:2"]);
 
     // Nothing is newer than the wraps once the groups were rotated.
     install.cache_group("members", &["alice", "bob"], 2);
@@ -343,9 +345,34 @@ fn an_epoch_that_the_server_made_up_costs_one_look() {
     let mut install = Install::new(&["alice", "bob"], &["alice"]);
     install.look(NOW_MS);
     for made_up in [7, 8] {
-        install.name_key_of_bob(made_up);
+        install.name_key_of("bob", made_up);
         install.look(NOW_MS + 1);
         assert_eq!(install.begin(NOW_MS + 2), None, "{made_up}");
+    }
+}
+
+/// Otherwise the server could put off the look that locks a removed device out: by naming
+/// the key too early, or one that is never reached.
+#[test]
+fn an_epoch_that_the_server_made_up_hides_no_key_that_is_known() {
+    for made_up in [2, 99] {
+        for (user_id, known) in [("bob", "bob:2"), ("alice", "alice:2")] {
+            let mut install = Install::new(&["alice", "bob"], &["alice"]);
+            install.name_key_of(user_id, made_up);
+            install.look(NOW_MS);
+            assert_eq!(install.begin(NOW_MS + 1), None);
+            if user_id == "bob" {
+                install.verify_chain_of_bob(2);
+            } else {
+                install.hold_own_keys(2);
+            }
+            let facts = install.begin(NOW_MS + 1).expect("the look is due");
+            assert!(
+                facts.reasons.contains(known),
+                "{made_up} {:?}",
+                facts.reasons
+            );
+        }
     }
 }
 

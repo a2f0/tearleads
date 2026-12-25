@@ -16,6 +16,10 @@ use crate::sync::{SyncError, f64_to_u64};
 /// again, because the member may have removed a device since.
 const CHAIN_IS_FRESH_FOR_MS: u64 = 10 * 60 * 1000;
 
+/// Follows the user in a reason to look that only the server has given, see
+/// [`KeyLookFacts::reasons`](super::key_look_schedule::KeyLookFacts::reasons).
+pub(super) const NAMED_BY_SERVER: &str = ":named";
+
 /// A member's device chain, verified against the pinned root keys.
 #[derive(Debug)]
 pub(super) struct ReadMemberChain {
@@ -59,8 +63,8 @@ pub struct UnfinishedKeyLook {
     /// The wraps of each group state, by its hash.
     pub(super) groups: StringMap<Arc<[WrappedMember]>>,
     chains: StringMap<Arc<ReadMemberChain>>,
-    /// The newest key epoch of each member that was a reason to read their chain again.
-    named_epochs: StringMap<u64>,
+    /// The reasons given by the server that have dropped a kept chain already.
+    tried_names: StringSet,
     /// Members whom a verified administrator vouches for, besides the pinned ones.
     pub(super) admitted: StringSet,
     /// Members whose key must not be used, and why.
@@ -90,7 +94,7 @@ impl UnfinishedKeyLook {
     /// known from `reasons` (`"{userId}:{epoch}"`) or `known_chains`, so the next
     /// look fetches the newer chain instead of reusing the stale cache.
     ///
-    /// An epoch from `reasons` does so once. The server may have made it up, and a look
+    /// An epoch that only the server names does so once. It may be made up, and a look
     /// that takes several runs would otherwise read the same chains in each of them.
     pub fn drop_older_chains(
         &mut self,
@@ -103,15 +107,18 @@ impl UnfinishedKeyLook {
                 let _ = newer_epochs.insert(user_id.clone(), epoch);
             }
         }
+        let tried_before = std::mem::take(&mut self.tried_names);
         for reason in reasons {
-            if let Some((user_id, raw_epoch)) = reason.rsplit_once(':')
+            if let Some((mut user_id, raw_epoch)) = reason.rsplit_once(':')
                 && let Ok(epoch) = raw_epoch.parse::<u64>()
-                && self
-                    .named_epochs
-                    .get(user_id)
-                    .is_none_or(|&named| named < epoch)
             {
-                let _ = self.named_epochs.insert(user_id.to_owned(), epoch);
+                if let Some(named) = user_id.strip_suffix(NAMED_BY_SERVER) {
+                    let _ = self.tried_names.insert(reason.clone());
+                    if tried_before.contains(reason) {
+                        continue;
+                    }
+                    user_id = named;
+                }
                 let next = newer_epochs.get(user_id).copied().unwrap_or(0).max(epoch);
                 let _ = newer_epochs.insert(user_id.to_owned(), next);
             }
@@ -130,7 +137,7 @@ impl UnfinishedKeyLook {
         if self.members() != Some(members) {
             let before = std::mem::take(self);
             self.phase = KeyLookPhase::InProgress(members.clone());
-            self.named_epochs = before.named_epochs;
+            self.tried_names = before.tried_names;
             match before.phase {
                 KeyLookPhase::InProgress(prev)
                     if prev.organization_id == members.organization_id =>
@@ -172,7 +179,7 @@ impl UnfinishedKeyLook {
                 .chains
                 .retain(|user_id, _| !before.refused.contains_key(user_id));
             self.chains = before.chains;
-            self.named_epochs = before.named_epochs;
+            self.tried_names = before.tried_names;
             self.phase = KeyLookPhase::FinishedWithRefusal(members);
         }
     }
