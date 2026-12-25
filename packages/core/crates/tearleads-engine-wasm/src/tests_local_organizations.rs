@@ -356,3 +356,40 @@ fn an_unreadable_document_only_leaves_its_organization_unnamed() -> TestRes {
     );
     Ok(())
 }
+
+#[test]
+fn a_server_named_profile_must_be_an_org_profile_in_that_organization() -> TestRes {
+    // Empty database returns empty list.
+    let mut empty = ProtoHarness::open_migrated()?;
+    assert_eq!(list(&mut empty)?, []);
+
+    // Non-profile document whose local_id matches profile_document_id is ignored.
+    let mut h = device()?;
+    read_model(&h, ORG, "2026-01-01")?;
+    save(&mut h, PROFILE_ID, "root", "tool", "Drill")?;
+    assert_eq!(name(&mut h)?, None);
+
+    // A profile belonging to another organization cannot spoof ORG's name (by local_id or document_id).
+    let mut cross = device()?;
+    root(&cross, "root-2", "org-2", "2026-01-03")?;
+    read_model(&cross, ORG, "2026-01-01")?;
+    let mut req = SaveDocumentRequest::default();
+    PROFILE_ID.clone_into(&mut req.local_id);
+    req.container_id = Some("root-2".to_owned());
+    req.organization_id = Some("org-2".to_owned());
+    req.document_kind = Some(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned());
+    let _ = req.fields.insert(
+        "name".to_owned(),
+        NullableStringValue {
+            value: Some("Spoofed".to_owned()),
+        },
+    );
+    "local-organizations".clone_into(&mut req.runtime_peer_seed);
+    let _: SaveDocumentResponse = cross.call(&doc_rpc("SaveDocument"), &req)?;
+    set_remote_id(&cross, PROFILE_ID)?;
+
+    let listed = list(&mut cross)?;
+    let org_entry = listed.iter().find(|(id, _, _)| id == ORG);
+    assert_eq!(org_entry.and_then(|(_, n, _)| n.as_deref()), None);
+    Ok(())
+}

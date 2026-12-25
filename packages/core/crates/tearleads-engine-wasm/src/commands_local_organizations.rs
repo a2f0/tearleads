@@ -29,7 +29,8 @@ UNION ALL SELECT organization_id, NULL, NULL FROM "organization_sync_pauses""#;
 /// The title of a profile is its trimmed name, or a fixed text if it has none. Nothing but
 /// the document itself tells that from a name that reads the same.
 const NAMES_SQL: &str = r#"WITH known AS (
-  SELECT key AS place, 'org-profile:' || (value ->> 0) AS made_here,
+  SELECT key AS place, value ->> 0 AS org_id,
+         'org-profile:' || (value ->> 0) AS made_here,
          value ->> 1 AS profile_id, value ->> 2 AS folder_id
   FROM json_each(?1))
 SELECT k.place, p.local_id,
@@ -37,8 +38,13 @@ SELECT k.place, p.local_id,
               AND p.title <> 'Organization Profile' THEN p.title END AS name
 FROM known k
 CROSS JOIN "document_projection" p
-  ON p.local_id = k.made_here OR p.local_id = k.profile_id
-  OR (p.document_id = k.profile_id AND p.document_kind = 'organization_profile')
+  ON p.local_id = k.made_here
+  OR (p.document_kind = 'organization_profile'
+      AND (p.local_id = k.profile_id OR p.document_id = k.profile_id)
+      AND COALESCE(
+            p.organization_id,
+            (SELECT c.organization_id FROM "containers" c WHERE c.id = p.container_id)
+          ) = k.org_id)
   OR p.container_id = k.folder_id
 CROSS JOIN "documents" d
   ON d.app_kind = 'documents' AND d.local_id = p.local_id
@@ -138,6 +144,9 @@ fn read_names<H: EngineHostCallbacks>(
     host: &H,
     entries: &mut [OrganizationEntry],
 ) -> Result<(), RepoError> {
+    if entries.is_empty() {
+        return Ok(());
+    }
     let text = |id: Option<&String>| id.map_or(Value::Null, |id| Value::String(id.clone()));
     let asked = entries.iter().map(|it| {
         Value::Array(vec![
