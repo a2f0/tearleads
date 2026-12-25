@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { emptyBacktracePrinter } from "./wasmBacktracePrinter";
 import {
   diffWasmSizeReports,
   inspectWasmBinary,
@@ -170,6 +171,11 @@ async function buildSymbolizedWasm(
   );
   assertStackBelowData(new Uint8Array(await readFile(rawWasm)));
   const stem = target.artifact.replace(/\.wasm$/, "");
+  const linkedPath = join(workDir, `${stem}.linked.wasm`);
+  await copyFile(rawWasm, linkedPath);
+  if (target.printsBacktraces) {
+    await rewriteWasm(linkedPath, emptyBacktracePrinter);
+  }
   const symbolizedPath = join(workDir, `${stem}.named.wasm`);
   runOrThrow(
     "wasm-opt",
@@ -182,7 +188,7 @@ async function buildSymbolizedWasm(
       "--debuginfo",
       "--strip-dwarf",
       ...WASM_FEATURES,
-      rawWasm,
+      linkedPath,
       "-o",
       symbolizedPath,
     ],

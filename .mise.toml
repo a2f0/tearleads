@@ -13,7 +13,7 @@ shellcheck = "0.12.0"
 "github:oasdiff/oasdiff" = "1.46.0"
 "github:tlaplus/tlaplus" = { version = "1.7.4", asset_pattern = "tla2tools.jar" }
 "github:leanprover/lean4" = "4.35.0"
-terraform = "1.16.1"
+terraform = "1.17.3"
 tflint = "0.66.0"
 
 [settings]
