@@ -4944,7 +4944,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "JSON array of what the install knew without a request and could act\non: `{userId}:{keyEpoch}` for a member's key that is newer than the one a group is\nwrapped for, and `{userId}:verified` for a refused member whom it had verified\nitself. A reason in it gives no reason to look again."
+          "description": "JSON array of what the install knew without a request and could act\non: `{userId}:{keyEpoch}` for a member's key that is newer than the one a group is\nwrapped for, `{userId}:named:{keyEpoch}` for one that the server names, and\n`{userId}:verified` for a refused member whom it had verified itself. A reason in it\ngives no reason to look again."
         },
         {
           "name": "refusals_json",

@@ -306,6 +306,7 @@ function useBackupRestoreState() {
   const [lastSummary, setLastSummary] = useState<BackupSummary | null>(null);
   // Set by a successful restore, until the next operation or file.
   const [restored, setRestored] = useState<{
+    readonly droppedFileCount: number;
     readonly droppedMoveCount: number;
     readonly foldersAreHidden: boolean;
   } | null>(null);

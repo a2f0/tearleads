@@ -4,18 +4,13 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::admin::policy_history::PolicyHistorySource;
 use tearleads_engine::admin::policy_mutations::{
     InitialOrgPolicyInput, PrincipalSigner, build_initial_organization_policy,
 };
 use tearleads_engine::admin::policy_types::{PrincipalHeadRef, SignedPrincipalPolicyOutput};
-use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_proto::engine::v1::{
-    RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest, RemotePolicyHistorySigner,
-};
+use tearleads_proto::engine::v1::{RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest};
 use tearleads_proto::v1::ErrorCode;
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
@@ -37,22 +32,13 @@ fn page_request(build: impl FnOnce(&mut RemoteOrgWorkflowRequest)) -> RemoteOrgW
         r.principal_type = Some("group".to_owned());
         r.principal_id = Some("grp-1".to_owned());
         r.pinned_state_hash = Some(HEX64_A.to_owned());
-        r.policy_signers = vec![RemotePolicyHistorySigner {
-            user_id: "u-1".to_owned(),
-            signing_public_key: vec![0x42; 8],
-            signing_key_fingerprint: None,
-        }];
         build(r);
     })
 }
 
 #[test]
 fn the_decoder_reads_the_page() {
-    let fingerprint = hex_lower(&sha256_bytes(&[0x42; 8]));
-    let request = page_request(|r| {
-        r.before_version = Some(40);
-        r.policy_signers[0].signing_key_fingerprint = Some(fingerprint.clone());
-    });
+    let request = page_request(|r| r.before_version = Some(40));
     let OrgWorkflowSpec::LoadPolicyHistoryPage(read) = decode_spec(&request) else {
         panic!("expected LoadPolicyHistoryPage");
     };
@@ -60,10 +46,6 @@ fn the_decoder_reads_the_page() {
     assert_eq!(read.history.organization_id, "org-1");
     assert_eq!(read.history.principal_type, "group");
     assert_eq!(read.history.principal_id, "grp-1");
-    let [signer] = read.history.signers.as_slice() else {
-        panic!("expected one signer");
-    };
-    assert_eq!(signer.signing_key_fingerprint, fingerprint);
     assert!(matches!(
         &read.history.source,
         PolicyHistorySource::Principal { pinned_state_hash: Some(pin), stage_id: None }
@@ -126,17 +108,13 @@ pub(crate) fn hold_directory_with(
     .unwrap();
 }
 
-fn read_page(head: &SignedPrincipalPolicyOutput, alice: &TestKeys) -> Value {
+fn read_page(head: &SignedPrincipalPolicyOutput) -> Value {
     json!({
         "operation": "loadPolicyHistoryPage",
         "organizationId": ORG_ID,
         "principalType": "group",
         "principalId": GROUP_ID,
         "pinnedStateHash": head.head.state_hash,
-        "signers": [{
-            "userId": USER_ID,
-            "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-        }],
     })
 }
 
@@ -146,7 +124,7 @@ fn a_page_names_the_signer_and_the_change_of_every_version() {
     let (alice, bob) = (gen_keys(0x65), gen_keys(0x75));
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
     hold_directory_with(&host, &alice, &g2.head);
-    let read = read_page(&g2, &alice);
+    let read = read_page(&g2);
 
     // A lost connection is no refusal: the page is only not there yet.
     let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read);
@@ -197,12 +175,7 @@ fn a_page_whose_signature_does_not_verify_is_refused() {
     let (alice, bob) = (gen_keys(0x65), gen_keys(0x75));
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
     hold_directory_with(&host, &alice, &g2.head);
-    let started = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &read_page(&g2, &alice),
-    );
+    let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read_page(&g2));
     let mut answer = two_version_history(&g1, &g2);
     answer["currentState"]["signature"] = answer["previousStates"][0]["state"]["signature"].clone();
     let request = first_http(&started).0;

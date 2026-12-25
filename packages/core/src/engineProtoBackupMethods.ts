@@ -195,6 +195,7 @@ function mapInspectBackupResponse(
 }
 
 function mapRestoreSummary(res: {
+  readonly droppedFileCount: bigint;
   readonly droppedMoveCount: bigint;
   readonly rebuiltFtsTables: bigint;
   readonly restoredBlobCount: bigint;
@@ -203,6 +204,7 @@ function mapRestoreSummary(res: {
   readonly tableCount: bigint;
 }): EngineWasmBackupRestoreResult {
   return {
+    droppedFileCount: Number(res.droppedFileCount),
     droppedMoveCount: Number(res.droppedMoveCount),
     rebuiltFtsTables: Number(res.rebuiltFtsTables),
     restoredBlobCount: Number(res.restoredBlobCount),

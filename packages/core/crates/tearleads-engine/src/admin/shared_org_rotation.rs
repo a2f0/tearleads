@@ -1,7 +1,7 @@
 //! Rotation of a shared organization's groups after a member's key changed.
 //!
-//! The server does not announce that a member removed a device. An
-//! administrator's install looks: it reads each member's device chain and
+//! The server only hints that a member removed a device, and nobody has to believe
+//! it. An administrator's install looks: it reads each member's device chain and
 //! compares the key epochs with the ones that the group keys are wrapped for. A
 //! run sends a limited number of requests and rotates at most one group. The
 //! caller repeats it until the look is finished. Folders that are shared with a

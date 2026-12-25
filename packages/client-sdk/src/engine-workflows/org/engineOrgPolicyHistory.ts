@@ -15,10 +15,7 @@ import {
   parseGroupPolicyHistoryPage,
   parseOrganizationPolicyHistoryPage,
 } from "./engineOrgPolicyHistoryPage";
-import {
-  resolvePolicyReader,
-  resolvePolicyReaderSigners,
-} from "./enginePolicyReader";
+import { resolvePolicyReader } from "./enginePolicyReader";
 
 interface PolicyHistoryPageInput {
   readonly apiBaseUrl: string;
@@ -30,7 +27,6 @@ interface PolicyHistoryPageInput {
 interface PolicyHistoryReader {
   readonly organizationId: string;
   readonly readModel: EngineOrgReadModelResult;
-  readonly signers: Awaited<ReturnType<typeof resolvePolicyReaderSigners>>;
 }
 
 /**
@@ -64,13 +60,7 @@ async function openPolicyHistoryReader({
     userId,
     online,
   );
-  if (!readModel) return null;
-  const signers = await resolvePolicyReaderSigners({
-    ...reader,
-    apiBaseUrl,
-    client,
-  });
-  return { organizationId, readModel, signers };
+  return readModel ? { organizationId, readModel } : null;
 }
 
 /** One page of what each version of the organization's policy changed. */
@@ -80,7 +70,7 @@ export async function loadEngineOrganizationPolicyHistory(
   const reader = await openPolicyHistoryReader(input);
   const stateHash = reader?.readModel.state?.organizationStateHash;
   if (!reader || !stateHash) return withoutAnswer(input);
-  const { organizationId, signers } = reader;
+  const { organizationId } = reader;
   const page = await runEngineRemoteOrgWorkflow(input.client, {
     ...(input.beforeVersion === undefined
       ? {}
@@ -90,7 +80,6 @@ export async function loadEngineOrganizationPolicyHistory(
     pinnedStateHash: stateHash,
     principalId: organizationId,
     principalType: "organization",
-    signers,
   });
   return parseOrganizationPolicyHistoryPage(page, organizationId);
 }
@@ -101,7 +90,7 @@ export async function loadEngineGroupPolicyHistory(
 ): Promise<OrganizationGroupPolicyHistory | null> {
   const reader = await openPolicyHistoryReader(input);
   if (!reader) return withoutAnswer(input);
-  const { organizationId, readModel, signers } = reader;
+  const { organizationId, readModel } = reader;
   const { client, groupId } = input;
   const group = readModel.groups.find((item) => item.groupId === groupId);
   if (!group?.stateHash) return withoutAnswer(input);
@@ -114,7 +103,6 @@ export async function loadEngineGroupPolicyHistory(
     pinnedStateHash: group.stateHash,
     principalId: groupId,
     principalType: "group",
-    signers,
   });
   return parseGroupPolicyHistoryPage(page, organizationId, groupId);
 }

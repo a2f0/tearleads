@@ -341,6 +341,8 @@ pub struct RestoredDatabase {
     pub rebuilt_fts_tables: usize,
     /// Number of moves and links of the file that waited to be sent, and were left out.
     pub dropped_move_count: usize,
+    /// Number of attachments that waited to be uploaded, and were left out without their file.
+    pub dropped_file_count: usize,
 }
 
 /// Atomically replaces the rows of all non-device-local SQLite tables with those of
@@ -443,11 +445,12 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         replace_restored_checkpoints(storage, &merged.restored_checkpoints)?;
         forget_all_listing_marks(storage)?;
         let dropped_move_count = drop_waiting_moves(storage, &signed_parents, now_iso)?;
-        check_waiting_work(storage, restored_files, &own_files)?;
+        let dropped_file_count = check_waiting_work(storage, restored_files, &own_files)?;
         reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;
         Ok(RestoredDatabase {
             rebuilt_fts_tables: rebuild_all_fts5_tables(storage)?,
             dropped_move_count,
+            dropped_file_count,
         })
     })();
 
