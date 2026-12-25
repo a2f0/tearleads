@@ -69,7 +69,9 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
   private state: CapacitorBackgroundAudioState =
     INITIAL_CAPACITOR_BACKGROUND_AUDIO_STATE;
   private cacheSequence = 0;
+  private hasUnownedNativeCache = false;
   private listenerInitialized = false;
+  private receivedNativeEvent = false;
   private nativeCommandQueue: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<
     (snapshot: BackgroundAudioSnapshot) => void
@@ -77,9 +79,7 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
   private readonly startupCleanup: Promise<void>;
 
   constructor(private readonly deps: CapacitorBackgroundAudioDeps) {
-    this.startupCleanup = deps
-      .deleteCacheFilesWithPrefix(AUDIO_CACHE_PREFIX)
-      .catch(() => undefined);
+    this.startupCleanup = this.reconcileStartupCache();
   }
 
   getSnapshot = (): BackgroundAudioSnapshot => this.state.snapshot;
@@ -109,6 +109,12 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       const bytes = await this.readTrackBytes(track, requestId);
       if (!bytes) {
         return;
+      }
+      if (this.hasUnownedNativeCache) {
+        await this.stopAndSweepUnownedNativeCache();
+        if (this.state.requestId !== requestId) {
+          return;
+        }
       }
       const stagedFile = await this.deps.writeCacheFile(
         {
@@ -163,13 +169,69 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     const toDelete = this.dispatch({ type: "stop-requested" });
     const stopRequestId = this.state.requestId;
     await this.enqueueNative(async () => {
+      await this.startupCleanup;
       try {
         await this.deps.plugin().stop();
       } finally {
         this.dispatch({ requestId: stopRequestId, type: "stop-settled" });
+        await this.sweepUnownedPrefixIfFlagged();
         await this.cleanupPaths(toDelete);
       }
     });
+  }
+
+  private async reconcileStartupCache(): Promise<void> {
+    const payload = await this.deps
+      .plugin()
+      .getState()
+      .catch(() => null);
+    const parsed = parseNativeBackgroundAudioSnapshot(payload);
+    if (!parsed || parsed.status === "idle" || parsed.status === "error") {
+      await this.deps
+        .deleteCacheFilesWithPrefix(AUDIO_CACHE_PREFIX)
+        .catch(() => undefined);
+      return;
+    }
+    this.hasUnownedNativeCache = true;
+    if (this.state.requestId === 0 && !this.receivedNativeEvent) {
+      this.applyNativePayload(payload);
+    }
+  }
+
+  private stopAndSweepUnownedNativeCache(): Promise<void> {
+    return this.enqueueNative(async () => {
+      if (!this.hasUnownedNativeCache) {
+        return;
+      }
+      await this.deps
+        .plugin()
+        .stop()
+        .catch(() => undefined);
+      await this.sweepUnownedPrefixIfFlagged();
+    });
+  }
+
+  private sweepUnownedNativeCacheIfIdle(): Promise<void> {
+    return this.enqueueNative(async () => {
+      if (
+        !this.hasUnownedNativeCache ||
+        this.state.lifecycle.kind !== "ready" ||
+        this.state.activeCachePath !== null
+      ) {
+        return;
+      }
+      await this.sweepUnownedPrefixIfFlagged();
+    });
+  }
+
+  private async sweepUnownedPrefixIfFlagged(): Promise<void> {
+    if (!this.hasUnownedNativeCache) {
+      return;
+    }
+    this.hasUnownedNativeCache = false;
+    await this.deps
+      .deleteCacheFilesWithPrefix(AUDIO_CACHE_PREFIX)
+      .catch(() => undefined);
   }
 
   private runTrackedCommand(
@@ -264,8 +326,12 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     message: string,
     stagedPath: string | null,
   ): Promise<void> {
-    const wasActive = this.state.activeCachePath !== null;
+    const isCurrent = this.state.requestId === requestId;
+    const hadUnownedNative = isCurrent && this.hasUnownedNativeCache;
+    const hadActiveNative =
+      isCurrent && (this.state.activeCachePath !== null || hadUnownedNative);
     const toDelete = this.dispatch({
+      hasUnownedNative: hadUnownedNative,
       message,
       requestId,
       stagedPath,
@@ -273,17 +339,18 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       trackId: track.trackId,
       type: "load-failed",
     });
-    if (wasActive && this.state.requestId === requestId) {
+    if (hadActiveNative) {
       await this.enqueueNative(async () => {
         try {
-          if (this.state.requestId === requestId) {
-            await this.deps
-              .plugin()
-              .stop()
-              .catch(() => undefined);
-          }
+          // Always stop native before unlinking the previous track's file:
+          // FIFO queueing guarantees no newer load has reached native yet.
+          await this.deps
+            .plugin()
+            .stop()
+            .catch(() => undefined);
         } finally {
           this.dispatch({ requestId, type: "stop-settled" });
+          await this.sweepUnownedPrefixIfFlagged();
           await this.cleanupPaths(toDelete);
         }
       });
@@ -332,6 +399,14 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
       type: "native-state",
     });
     void this.cleanupPaths(pathsToDelete);
+    if (
+      this.hasUnownedNativeCache &&
+      (parsed.status === "idle" || parsed.status === "error") &&
+      this.state.lifecycle.kind === "ready" &&
+      this.state.activeCachePath === null
+    ) {
+      void this.sweepUnownedNativeCacheIfIdle();
+    }
   }
 
   private ensureNativeListener(): void {
@@ -340,20 +415,14 @@ class CapacitorBackgroundAudioPlayerImpl implements BackgroundAudioPlayer {
     }
     this.listenerInitialized = true;
     const plugin = this.deps.plugin();
-    const initialRequestId = this.state.requestId;
     void plugin
       .addListener("stateChange", (payload) => {
+        this.receivedNativeEvent = true;
         this.applyNativePayload(payload);
       })
-      .catch(() => undefined);
-    void plugin
-      .getState()
-      .then((payload) => {
-        if (this.state.requestId === initialRequestId) {
-          this.applyNativePayload(payload);
-        }
-      })
-      .catch(() => undefined);
+      .catch(() => {
+        this.listenerInitialized = false;
+      });
   }
 }
 

@@ -47,6 +47,7 @@ export type CapacitorBackgroundAudioEvent =
       readonly type: "handoff-succeeded";
     }
   | {
+      readonly hasUnownedNative?: boolean | undefined;
       readonly message: string;
       readonly requestId: number;
       readonly stagedPath: string | null;
@@ -251,7 +252,7 @@ function handleLoadFailed(
     return { pathsToDelete: uniquePaths([event.stagedPath]), state };
   }
   const lifecycle: CapacitorBackgroundAudioLifecycle =
-    state.activeCachePath !== null
+    state.activeCachePath !== null || event.hasUnownedNative
       ? { kind: "stopping", requestId: state.requestId }
       : { kind: "ready" };
   return {

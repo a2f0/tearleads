@@ -29,16 +29,18 @@ function buildSeekMetrics(
   rawPosition: number,
   durationSeconds: number | null,
 ): { readonly canSeek: boolean; readonly clampedPosition: number } {
+  const safePosition =
+    Number.isFinite(rawPosition) && rawPosition > 0 ? rawPosition : 0;
   if (
     durationSeconds === null ||
     !Number.isFinite(durationSeconds) ||
     durationSeconds <= 0
   ) {
-    return { canSeek: false, clampedPosition: 0 };
+    return { canSeek: false, clampedPosition: safePosition };
   }
   return {
     canSeek: true,
-    clampedPosition: Math.min(Math.max(0, rawPosition), durationSeconds),
+    clampedPosition: Math.min(safePosition, durationSeconds),
   };
 }
 
@@ -166,7 +168,7 @@ function AudioTransportBar(params: {
         }}
         step={0.5}
         type="range"
-        value={metrics.clampedPosition}
+        value={metrics.canSeek ? metrics.clampedPosition : 0}
       />
       <button
         aria-label={`Skip forward ${SKIP_DELTA_SECONDS} seconds`}

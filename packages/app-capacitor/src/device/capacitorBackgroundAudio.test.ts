@@ -10,29 +10,42 @@ import {
 } from "./capacitorBackgroundAudio";
 import type { NativeBackgroundAudioStatePayload } from "./capacitorBackgroundAudioMachine";
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 function makeTrack(
   trackId: string,
   title: string,
   fileName: string,
   mimeType = "audio/mpeg",
-  bytes: ReadonlyArray<number> = [1, 2, 3],
+  bytes: ReadonlyArray<number> | null = [1, 2, 3],
 ): BackgroundAudioTrack {
   return {
     fileName,
     mimeType,
-    readBytes: async () => new Uint8Array(bytes),
+    readBytes: async () => (bytes === null ? null : new Uint8Array(bytes)),
     title,
     trackId,
   };
 }
 
-function createTestHarness(onDelete?: (path: string) => void) {
+function createTestHarness(options?: {
+  deleteCacheFile?: (path: string) => Promise<void>;
+  initialState?: NativeBackgroundAudioStatePayload;
+  onDelete?: (path: string) => void;
+}) {
   const deletedFiles: string[] = [];
   const sweptPrefixes: string[] = [];
   const writtenFiles: Array<{ path: string; uri: string }> = [];
   let listener: ((payload: NativeBackgroundAudioStatePayload) => void) | null =
     null;
-  let statePayload: NativeBackgroundAudioStatePayload = { status: "idle" };
+  let statePayload: NativeBackgroundAudioStatePayload =
+    options?.initialState ?? { status: "idle" };
 
   const plugin: NativeBackgroundAudioPlugin = {
     addListener: mock(async (_eventName, cb) => {
@@ -45,13 +58,13 @@ function createTestHarness(onDelete?: (path: string) => void) {
       return handle;
     }),
     getState: mock(async () => statePayload),
-    loadAndPlay: mock(async (options) => {
+    loadAndPlay: mock(async (opts) => {
       statePayload = {
         durationSeconds: 90,
         positionSeconds: 0,
         status: "playing",
-        title: options.title,
-        trackId: options.trackId,
+        title: opts.title,
+        trackId: opts.trackId,
       };
       return statePayload;
     }),
@@ -87,8 +100,11 @@ function createTestHarness(onDelete?: (path: string) => void) {
   let fileSeq = 0;
   const player = createCapacitorBackgroundAudioPlayer({
     deleteCacheFile: async (path) => {
+      if (options?.deleteCacheFile) {
+        await options.deleteCacheFile(path);
+      }
       deletedFiles.push(path);
-      onDelete?.(path);
+      options?.onDelete?.(path);
     },
     deleteCacheFilesWithPrefix: async (prefix) => {
       sweptPrefixes.push(prefix);
@@ -161,77 +177,50 @@ describe("capacitorBackgroundAudio", () => {
   });
 
   test("awaits cache file deletion before stop resolves", async () => {
-    let deleteResolved = false;
-    let finishDelete!: () => void;
-    const plugin: NativeBackgroundAudioPlugin = {
-      addListener: mock(async () => ({ remove: async () => undefined })),
-      getState: mock(async () => ({ status: "idle" })),
-      loadAndPlay: mock(async ({ title, trackId }) => ({
-        durationSeconds: 30,
-        positionSeconds: 0,
-        status: "playing",
-        title,
-        trackId,
-      })),
-      pause: mock(async () => ({ status: "idle" })),
-      resume: mock(async () => ({ status: "idle" })),
-      seek: mock(async () => ({ status: "idle" })),
-      skipBy: mock(async () => ({ status: "idle" })),
-      stop: mock(async () => ({ status: "idle" })),
-    };
-    const player = createCapacitorBackgroundAudioPlayer({
-      deleteCacheFile: () =>
-        new Promise<void>((resolve) => {
-          finishDelete = () => {
-            deleteResolved = true;
-            resolve();
-          };
-        }),
-      deleteCacheFilesWithPrefix: async () => undefined,
-      plugin: () => plugin,
-      writeCacheFile: async (req, prefix) => ({
-        path: `${prefix}${req.fileName}`,
-        uri: `file:///cache/${prefix}${req.fileName}`,
-      }),
+    const deleteEntered = deferred<void>();
+    const allowDelete = deferred<void>();
+    const harness = createTestHarness({
+      deleteCacheFile: async () => {
+        deleteEntered.resolve();
+        await allowDelete.promise;
+      },
     });
 
-    await player.loadAndPlay(
+    await harness.player.loadAndPlay(
       makeTrack("a", "A", "a.mp3", "audio/mpeg", [1, 2]),
     );
 
     let stopSettled = false;
-    const stopPromise = player.stop().then(() => {
+    const stopPromise = harness.player.stop().then(() => {
       stopSettled = true;
     });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(deleteResolved).toBe(false);
+    await deleteEntered.promise;
+    expect(harness.deletedFiles).toEqual([]);
     expect(stopSettled).toBe(false);
 
-    finishDelete();
+    allowDelete.resolve();
     await stopPromise;
-    expect(deleteResolved).toBe(true);
+    expect(harness.deletedFiles).toHaveLength(1);
     expect(stopSettled).toBe(true);
   });
 
   test("ignores stale in-flight pause response that resolves after stop", async () => {
     const harness = createTestHarness();
-    let resolvePause!: (payload: NativeBackgroundAudioStatePayload) => void;
-    harness.plugin.pause = mock(
-      () =>
-        new Promise<NativeBackgroundAudioStatePayload>((resolve) => {
-          resolvePause = resolve;
-        }),
-    );
+    const pauseEntered = deferred<void>();
+    const pauseResult = deferred<NativeBackgroundAudioStatePayload>();
+    harness.plugin.pause = mock(() => {
+      pauseEntered.resolve();
+      return pauseResult.promise;
+    });
 
     await harness.player.loadAndPlay(
       makeTrack("song-1", "Song", "song.mp3", "audio/mpeg", [1, 2]),
     );
 
     const pendingPause = harness.player.pause();
-    await Promise.resolve();
+    await pauseEntered.promise;
     const pendingStop = harness.player.stop();
-    resolvePause({
+    pauseResult.resolve({
       durationSeconds: 90,
       positionSeconds: 12,
       status: "paused",
@@ -246,20 +235,19 @@ describe("capacitorBackgroundAudio", () => {
   test("ignores periodic native stateChange ticks arriving before native stop settles", async () => {
     const harness = createTestHarness();
     const unsubscribe = harness.player.subscribe(() => undefined);
-    let resolveStop!: (payload: NativeBackgroundAudioStatePayload) => void;
-    harness.plugin.stop = mock(
-      () =>
-        new Promise<NativeBackgroundAudioStatePayload>((resolve) => {
-          resolveStop = resolve;
-        }),
-    );
+    const stopEntered = deferred<void>();
+    const stopResult = deferred<NativeBackgroundAudioStatePayload>();
+    harness.plugin.stop = mock(() => {
+      stopEntered.resolve();
+      return stopResult.promise;
+    });
 
     await harness.player.loadAndPlay(
       makeTrack("song-tick", "Tick", "tick.mp3"),
     );
 
     const stopPromise = harness.player.stop();
-    await Promise.resolve();
+    await stopEntered.promise;
     harness.emitNativeState({
       durationSeconds: 90,
       positionSeconds: 14,
@@ -269,7 +257,7 @@ describe("capacitorBackgroundAudio", () => {
     });
     expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
 
-    resolveStop({ status: "idle" });
+    stopResult.resolve({ status: "idle" });
     await stopPromise;
     expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
     unsubscribe();
@@ -277,21 +265,17 @@ describe("capacitorBackgroundAudio", () => {
 
   test("stops native before deleting staged file when a newer load supersedes in-flight handoff", async () => {
     const events: string[] = [];
-    const harness = createTestHarness(() => {
-      events.push("delete-file");
+    const harness = createTestHarness({
+      onDelete: () => {
+        events.push("delete-file");
+      },
     });
-    let markFirstLoadEntered!: () => void;
-    const firstLoadEntered = new Promise<void>((resolve) => {
-      markFirstLoadEntered = resolve;
+    const firstEntered = deferred<void>();
+    const firstResult = deferred<NativeBackgroundAudioStatePayload>();
+    harness.plugin.loadAndPlay = mock(() => {
+      firstEntered.resolve();
+      return firstResult.promise;
     });
-    let resolveFirstLoad!: (payload: NativeBackgroundAudioStatePayload) => void;
-    harness.plugin.loadAndPlay = mock(
-      () =>
-        new Promise<NativeBackgroundAudioStatePayload>((resolve) => {
-          resolveFirstLoad = resolve;
-          markFirstLoadEntered();
-        }),
-    );
     const originalStop = harness.plugin.stop;
     harness.plugin.stop = mock(async () => {
       events.push("native-stop");
@@ -301,19 +285,13 @@ describe("capacitorBackgroundAudio", () => {
     const firstLoad = harness.player.loadAndPlay(
       makeTrack("track-1", "First", "first.mp3"),
     );
-    await firstLoadEntered;
+    await firstEntered.promise;
 
-    // Supersede track-1 while native loadAndPlay is still in flight; track-2
-    // then fails reading bytes before reaching native.
-    const secondLoad = harness.player.loadAndPlay({
-      fileName: "second.mp3",
-      mimeType: "audio/mpeg",
-      readBytes: async () => null,
-      title: "Second",
-      trackId: "track-2",
-    });
+    const secondLoad = harness.player.loadAndPlay(
+      makeTrack("track-2", "Second", "second.mp3", "audio/mpeg", null),
+    );
 
-    resolveFirstLoad({
+    firstResult.resolve({
       durationSeconds: 60,
       positionSeconds: 0,
       status: "playing",
@@ -369,20 +347,17 @@ describe("capacitorBackgroundAudio", () => {
 
   test("cancels stale async load if stop is called while decrypting bytes", async () => {
     const harness = createTestHarness();
-    let resolveBytes!: (bytes: Uint8Array<ArrayBuffer>) => void;
+    const bytesDeferred = deferred<Uint8Array<ArrayBuffer>>();
     const pendingLoad = harness.player.loadAndPlay({
       fileName: "slow.mp3",
       mimeType: "audio/mpeg",
-      readBytes: () =>
-        new Promise((resolve) => {
-          resolveBytes = resolve;
-        }),
+      readBytes: () => bytesDeferred.promise,
       title: "Slow track",
       trackId: "track-slow",
     });
 
     await harness.player.stop();
-    resolveBytes(new Uint8Array([9, 8, 7]));
+    bytesDeferred.resolve(new Uint8Array([9, 8, 7]));
     await pendingLoad;
 
     expect(harness.writtenFiles).toHaveLength(0);
@@ -390,29 +365,7 @@ describe("capacitorBackgroundAudio", () => {
     expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
   });
 
-  test("cleans up staged file and records error state when native load fails", async () => {
-    const harness = createTestHarness();
-    harness.plugin.loadAndPlay = mock(async () => {
-      throw new Error("Decoder failed");
-    });
-
-    await harness.player.loadAndPlay(
-      makeTrack("track-broken", "Broken", "broken.ogg", "audio/ogg", [1, 2]),
-    );
-
-    expect(harness.writtenFiles).toHaveLength(1);
-    const brokenPath = harness.writtenFiles[0]?.path;
-    expect(brokenPath).toBeDefined();
-    expect(harness.deletedFiles).toEqual(brokenPath ? [brokenPath] : []);
-    expect(harness.player.getSnapshot()).toEqual({
-      message: "Decoder failed",
-      status: "error",
-      title: "Broken",
-      trackId: "track-broken",
-    });
-  });
-
-  test("stops previous active track and deletes both files when next track fails", async () => {
+  test("stops previous active track and deletes staged files when next track fails", async () => {
     const harness = createTestHarness();
     await harness.player.loadAndPlay(
       makeTrack("track-good", "Good", "good.mp3", "audio/mpeg", [1, 2]),
@@ -421,11 +374,11 @@ describe("capacitorBackgroundAudio", () => {
     expect(goodPath).toBeDefined();
 
     harness.plugin.loadAndPlay = mock(async () => {
-      throw new Error("Bad second track");
+      throw new Error("Decoder failed");
     });
 
     await harness.player.loadAndPlay(
-      makeTrack("track-bad", "Bad", "bad.mp3", "audio/mpeg", [3, 4]),
+      makeTrack("track-bad", "Bad", "bad.ogg", "audio/ogg", [3, 4]),
     );
     const badPath = harness.writtenFiles[1]?.path;
     expect(badPath).toBeDefined();
@@ -433,6 +386,12 @@ describe("capacitorBackgroundAudio", () => {
     expect(harness.deletedFiles).toEqual(
       goodPath && badPath ? [goodPath, badPath] : [],
     );
+    expect(harness.player.getSnapshot()).toEqual({
+      message: "Decoder failed",
+      status: "error",
+      title: "Bad",
+      trackId: "track-bad",
+    });
   });
 
   test("receives native lock-screen state updates via listener", async () => {
@@ -466,7 +425,71 @@ describe("capacitorBackgroundAudio", () => {
       title: "Episode 1",
       trackId: "track-ep1",
     });
-
     unsubscribe();
+  });
+
+  test("preserves live native cache on startup after reload and sweeps it on stop", async () => {
+    const harness = createTestHarness({
+      initialState: {
+        durationSeconds: 120,
+        positionSeconds: 42,
+        status: "playing",
+        title: "Surviving track",
+        trackId: "track-live",
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(harness.sweptPrefixes).toEqual([]);
+    expect(harness.player.getSnapshot()).toEqual({
+      durationSeconds: 120,
+      positionSeconds: 42,
+      status: "playing",
+      title: "Surviving track",
+      trackId: "track-live",
+    });
+
+    await harness.player.stop();
+    expect(harness.sweptPrefixes).toEqual(["bg_audio_"]);
+    expect(harness.player.getSnapshot()).toEqual({ status: "idle" });
+  });
+
+  test("failLoad stops native before unlinking track 1 even when track 3 supersedes it", async () => {
+    const events: string[] = [];
+    const harness = createTestHarness({
+      onDelete: () => {
+        events.push("delete-file");
+      },
+    });
+    await harness.player.loadAndPlay(makeTrack("t1", "One", "one.mp3"));
+
+    const pauseEntered = deferred<void>();
+    const pauseResult = deferred<NativeBackgroundAudioStatePayload>();
+    harness.plugin.pause = mock(() => {
+      pauseEntered.resolve();
+      return pauseResult.promise;
+    });
+    const originalStop = harness.plugin.stop;
+    harness.plugin.stop = mock(async () => {
+      events.push("native-stop");
+      return originalStop();
+    });
+
+    const pendingPause = harness.player.pause();
+    await pauseEntered.promise;
+    const secondLoad = harness.player.loadAndPlay(
+      makeTrack("t2", "Two", "two.mp3", "audio/mpeg", null),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const thirdLoad = harness.player.loadAndPlay(
+      makeTrack("t3", "Three", "three.mp3", "audio/mpeg", null),
+    );
+    pauseResult.resolve({ status: "paused", title: "One", trackId: "t1" });
+    await Promise.all([pendingPause, secondLoad, thirdLoad]);
+
+    expect(events).toEqual(["native-stop", "delete-file"]);
   });
 });

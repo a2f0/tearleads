@@ -235,6 +235,8 @@ class BackgroundAudioPlugin : Plugin() {
                         updateProgressTicker(false)
                         ctrl.stop()
                         ctrl.clearMediaItems()
+                        transitionConnection(ControllerConnection.Disconnected)
+                        BackgroundAudioService.stopPlaybackIfRunning()
                         emitIfChanged(BackgroundAudioSnapshot.IDLE)
                         call.resolve(BackgroundAudioSnapshot.IDLE.toJSObject())
                     }

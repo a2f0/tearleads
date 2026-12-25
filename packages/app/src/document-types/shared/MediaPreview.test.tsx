@@ -198,5 +198,19 @@ describe("MediaPreview", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "Unsupported audio codec.",
     );
+
+    // Unknown duration still renders live elapsed time while keeping seek disabled.
+    setSnapshot({
+      durationSeconds: null,
+      positionSeconds: 14,
+      status: "playing",
+      title: "Voice memo",
+      trackId: "blob-audio-1",
+    });
+    expect(screen.getByText("0:14 / --:--")).toBeTruthy();
+    const slider = screen.getByRole("slider", {
+      name: "Seek Voice memo",
+    }) as HTMLInputElement;
+    expect(slider.disabled).toBe(true);
   });
 });
