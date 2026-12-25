@@ -25,9 +25,8 @@ fn downloaded(server: &Groups) -> Groups {
 pub(super) fn with_groups(server: &Groups, groups: &[&str]) -> Groups {
     let mut device = Groups::new();
     (device.host, device.state) = setup_sync(true);
-    let nobody = gen_keys(0xb1);
     for group in groups {
-        let read = load_history(&mut device, &server.host, &nobody, group);
+        let read = load_history(&mut device, &server.host, group);
         assert_eq!(read["ok"], true, "{read}");
     }
     device
@@ -42,7 +41,7 @@ fn read_again(device: &mut Groups) {
         assert!(envelopes.starts_with('['), "not as the engine writes it");
     }
     let listed = served_policy(&device.host, GROUP_ID)["currentState"]["stateHash"].clone();
-    let read = ask_for_history(device, &gen_keys(0xb1), GROUP_ID, &listed);
+    let read = ask_for_history(device, GROUP_ID, &listed);
     assert_eq!(read["activeHttpRequestIds"], json!([]), "{read}");
     let page = &read["lastWorkflowResult"]["data"];
     assert!(page["entries"].is_array(), "{read}");
@@ -172,8 +171,7 @@ fn a_name_waits_while_the_stored_group_and_organization_differ() {
         let refused = stored_name(&device, &folder, user_keys(&server.fx.bob));
         assert_no_key(&refused, part);
 
-        let nobody = gen_keys(0xb1);
-        let read = load_history(&mut device, &server.host, &nobody, MEMBER_GRP);
+        let read = load_history(&mut device, &server.host, MEMBER_GRP);
         assert_eq!(read["ok"], true, "{part}: {read}");
         device.state = start_app(&device.host, BOB_ID, true);
         let opened = stored_name(&device, &folder, user_keys(&server.fx.bob));

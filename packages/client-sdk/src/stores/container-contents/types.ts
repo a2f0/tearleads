@@ -109,6 +109,11 @@ export interface CreateChildContainerOptions {
 
 export interface EnsureSystemContainerOptions {
   icon?: string | null | undefined;
+  /**
+   * A folder that this device made for the same purpose, on whichever slot. It takes the slot if
+   * no folder has it. If the account's folder has it, the copy folds into that one.
+   */
+  localCopyId?: string | undefined;
   skipAdvancedManagedRoot?: boolean | undefined;
   deferRemoteBootstrap?: boolean | undefined;
   deferRemoteSync?: boolean | undefined;
@@ -131,10 +136,6 @@ export interface ContainerContentsStore {
   moveContainer: (
     containerId: string,
     parentId: string,
-  ) => Promise<ContainerNode | null>;
-  reslotLocalSystemContainer: (
-    containerId: string,
-    systemSlot: ContainerSystemSlot,
   ) => Promise<ContainerNode | null>;
   purgeContainer: (
     containerId: string,

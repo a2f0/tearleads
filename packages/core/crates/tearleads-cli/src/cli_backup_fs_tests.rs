@@ -248,8 +248,8 @@ pub(crate) fn make_saved_env(
     })
 }
 
-/// The folder "Projects" waits to be moved.
-fn put_waiting_move(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
+/// The folder "Projects" waits to be moved, and a file that is gone to be uploaded.
+fn put_waiting_work(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
     let (target, fingerprint) = (TargetName::Production, &id.fingerprint);
     let mut store = NativeAccountStore::open_persistent(
         data_dir,
@@ -258,13 +258,20 @@ fn put_waiting_move(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> 
         &id.secret_key,
         1_700_000_000_000,
     )?;
-    let sql = "INSERT INTO local_intents(id,lane,intent_type,subject_id,target_container_id,sync_status,created_at,updated_at) VALUES ('move','container.move','container.move','c-projects','c-gone','pending','now','now')";
-    let put = store.db_mut().exec(&SqlQuery {
-        sql: sql.to_owned(),
-        bindings: Vec::new(),
+    let put = [
+        "INSERT INTO local_intents(id,lane,intent_type,subject_id,target_container_id,sync_status,created_at,updated_at) VALUES ('move','container.move','container.move','c-projects','c-gone','pending','now','now')",
+        "INSERT INTO document_pending_attachments(local_id,slot_id,name,storage_key,byte_length,content_sha256,created_at) VALUES ('doc-plan','slot-gone','gone.txt','gone',1,'sha','now')",
+    ]
+    .map(|sql| {
+        store.db_mut().exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: Vec::new(),
+        })
     });
     store.close_now();
-    let _ = put.map_err(RepoError::Storage)?;
+    for result in put {
+        let _ = result.map_err(RepoError::Storage)?;
+    }
     Ok(())
 }
 
@@ -275,7 +282,7 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
     let data_dir = tmp.path().join("data");
     fs::create_dir_all(&data_dir)?;
     seed_rich_account_store(&data_dir, &id)?;
-    put_waiting_move(&data_dir, &id)?;
+    put_waiting_work(&data_dir, &id)?;
     let mut env = make_saved_env(data_dir.clone(), &id)?;
 
     let archive = tmp.path().join("vault.tbu");
@@ -372,8 +379,12 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
         &mut restore_io,
     )?;
     assert!(restore_io.stdout_str().contains("Restored "));
-    let left_out = "Left out 1 move or link not sent before the backup.";
-    assert!(restore_io.stdout_str().contains(left_out));
+    for left_out in [
+        "Left out 1 move or link not sent before the backup.",
+        "Left out 1 attachment not uploaded before the backup, which does not have the content.",
+    ] {
+        assert!(restore_io.stdout_str().contains(left_out), "{left_out}");
+    }
 
     let mut cat_blob = MockIo::new();
     run_cli(

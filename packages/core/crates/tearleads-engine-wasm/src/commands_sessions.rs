@@ -6,6 +6,7 @@ use tearleads_core::canonical::StringMap;
 
 #[cfg(test)]
 use serde_json::Value;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections, list_pending_attachments,
 };
@@ -75,28 +76,57 @@ pub(crate) struct CloseSessionCoreOutput {
     pub(crate) discarded_unsaved_edits: bool,
 }
 
+/// The local file that a document's rows name for a slot.
+pub(crate) struct RecordedFile {
+    pub(crate) storage_key: String,
+    pub(crate) content_sha256: String,
+}
+
+/// The files on record by slot. One that waits for its upload is the newer one.
+pub(crate) fn recorded_files<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+) -> Result<StringMap<RecordedFile>, RepoError> {
+    let settled = list_attachment_blob_projections(storage, local_id)?;
+    let waiting = list_pending_attachments(storage, local_id)?;
+    let settled = settled
+        .into_iter()
+        .filter(|row| row.detached_at.is_none())
+        .map(|row| (row.slot_id, row.storage_key, row.content_sha256));
+    let waiting = waiting.iter().map(|row| {
+        (
+            row.slot_id.clone(),
+            row.storage_key.clone(),
+            row.content_sha256.clone(),
+        )
+    });
+    let mut recorded = StringMap::new();
+    for (slot_id, storage_key, content_sha256) in settled.chain(waiting) {
+        let _ = recorded.insert(
+            slot_id,
+            RecordedFile {
+                storage_key,
+                content_sha256,
+            },
+        );
+    }
+    Ok(recorded)
+}
+
 fn load_attachment_storage_keys<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
     has_attachments: bool,
 ) -> StringMap<String> {
-    let mut map = StringMap::new();
     if !has_attachments {
-        return map;
+        return StringMap::new();
     }
-    if let Ok(projections) = list_attachment_blob_projections(storage, local_id) {
-        for proj in projections {
-            if proj.detached_at.is_none() {
-                let _ = map.insert(proj.slot_id, proj.storage_key);
-            }
-        }
-    }
-    if let Ok(pending) = list_pending_attachments(storage, local_id) {
-        for row in pending {
-            let _ = map.insert(row.slot_id, row.storage_key);
-        }
-    }
-    map
+    let recorded = recorded_files(storage, local_id).unwrap_or_default();
+    StringMap::from_pairs(
+        recorded
+            .into_iter()
+            .map(|(slot_id, file)| (slot_id, file.storage_key)),
+    )
 }
 
 pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(

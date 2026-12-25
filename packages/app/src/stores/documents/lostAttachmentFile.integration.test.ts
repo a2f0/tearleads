@@ -5,8 +5,8 @@ import { sha256Hex } from "@tearleads/crypto";
 import { makeBaseSyncStatus } from "../../../test/helpers/engineIntegrationHarness";
 import {
   createNoteVault,
-  engineWith,
   engineWithDispatch,
+  engineWithSync,
   type NoteVault,
 } from "../../../test/helpers/noteVault";
 
@@ -15,9 +15,6 @@ const DOCUMENT_ID = "remote-lost-file";
 const BYTES = new TextEncoder().encode("a file this device has lost");
 const STORAGE_KEY = localAttachmentStorageKey(sha256Hex(BYTES));
 const UPLOAD = { bytes: BYTES, mimeType: "text/plain", name: "lost.txt" };
-
-type SyncStatusListener = Parameters<EngineClient["onSyncStatus"]>[0];
-type Wrap = Parameters<typeof engineWithDispatch>[1];
 
 let vault: NoteVault;
 
@@ -65,7 +62,7 @@ async function bringFileBack(): Promise<void> {
 
 /** The same engine, whose answers record another local file for the note. */
 function engineRecording(
-  recorded: () => { readonly storageKey?: string },
+  recorded: () => { readonly storageKey: string },
 ): EngineClient {
   return engineWithDispatch(vault.client, async (command, send) => {
     const answer = await send(command);
@@ -80,35 +77,12 @@ function engineRecording(
   });
 }
 
-/** The same engine with a sync that reports what the test says. */
-function engineWithSync(wrap: Wrap) {
-  const listeners = new Set<SyncStatusListener>();
-  let status = makeBaseSyncStatus();
-  const answering = engineWithDispatch(vault.client, async (command, send) =>
-    command.method === "syncStatus"
-      ? { kind: "syncStatus", status }
-      : wrap(command, send),
-  );
-  return {
-    engine: engineWith(answering, {
-      onSyncStatus(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-    }),
-    report(next: Parameters<typeof makeBaseSyncStatus>[0]) {
-      status = makeBaseSyncStatus(next);
-      for (const listener of listeners) listener(status);
-    },
-  };
-}
-
 /** An engine that counts the requests for lost files. */
 function engineWithRequests(
   takesRequest: () => boolean | Promise<void> = () => true,
 ) {
   let count = 0;
-  const sync = engineWithSync(async (command, send) => {
+  const sync = engineWithSync(vault.client, async (command, send) => {
     if (command.method !== "syncRequestAttachmentSync") return send(command);
     count += 1;
     if ((await takesRequest()) === false) {
@@ -177,9 +151,11 @@ test("a lost file is marked as unavailable until it is back", async () => {
 });
 
 test("the end of a sync looks again for a lost file", async () => {
-  const reads: string[] = [];
-  const { engine, report } = engineWithSync((command, send) => {
-    if (command.method === "readBlob") reads.push(command.storageKey);
+  const checks: string[] = [];
+  const { engine, report } = engineWithSync(vault.client, (command, send) => {
+    if (command.method === "checkDocumentFiles") {
+      checks.push(...command.files.map(({ contentSha256 }) => contentSha256));
+    }
     return send(command);
   });
   const note = await openWithLostFile(engine);
@@ -191,11 +167,11 @@ test("the end of a sync looks again for a lost file", async () => {
     });
 
   // This sync did not bring the file.
-  reads.length = 0;
+  checks.length = 0;
   start();
-  expect(reads).toEqual([]);
+  expect(checks).toEqual([]);
   report({});
-  expect(reads).toEqual([STORAGE_KEY]);
+  expect(checks).toEqual([sha256Hex(BYTES)]);
   await vault.client.dispatch({
     method: "readBlob",
     storageKey: STORAGE_KEY,
@@ -213,11 +189,11 @@ test("the end of a sync looks again for a lost file", async () => {
   await back;
   expect(shownFile(note).storageKey).toBe(STORAGE_KEY);
 
-  // A held file is not read again.
-  reads.length = 0;
+  // Nobody looks for a held file again.
+  checks.length = 0;
   start();
   report({});
-  expect(reads).toEqual([]);
+  expect(checks).toEqual([]);
   unsubscribe();
 });
 
@@ -389,10 +365,11 @@ test("the same file attached again is not marked", async () => {
   });
 });
 
-test("a failed read does not mark a file", async () => {
+test("a check that fails does not mark a file", async () => {
+  await loseFile();
   const failing = engineWithDispatch(vault.client, (command, send) =>
-    command.method === "readBlob"
-      ? Promise.reject(new Error("the read failed"))
+    command.method === "checkDocumentFiles"
+      ? Promise.reject(new Error("the check failed"))
       : send(command),
   );
   const note = await openNote(failing);
@@ -428,7 +405,7 @@ for (const { bytes, isLost, title } of [
     let replace: (() => Promise<void>) | undefined;
     const racing = engineWithDispatch(vault.client, async (command, send) => {
       const answer = await send(command);
-      if (command.method === "readBlob" && replace) {
+      if (command.method === "checkDocumentFiles" && replace) {
         const run = replace;
         replace = undefined;
         await run();
@@ -449,13 +426,21 @@ for (const { bytes, isLost, title } of [
   });
 }
 
-test("a file that was never downloaded is not marked", async () => {
-  await loseFile();
-  // On a new device the engine records no file until the first download is done.
-  const note = await openNote(engineRecording(() => ({})));
-  await note.checkHeldAttachments();
-  expect(shownFile(note)).toMatchObject({
-    status: undefined,
-    storageKey: undefined,
+for (const state of ["not-yet-here", "unreadable"] as const) {
+  test(`a file that is ${state} is not marked`, async () => {
+    const answering = engineWithDispatch(vault.client, async (command, send) =>
+      command.method === "checkDocumentFiles"
+        ? {
+            files: command.files.map(({ slotId }) => ({ slotId, state })),
+            kind: "documentFilesChecked",
+          }
+        : send(command),
+    );
+    const note = await openNote(answering);
+    await note.checkHeldAttachments();
+    expect(shownFile(note)).toMatchObject({
+      status: undefined,
+      storageKey: STORAGE_KEY,
+    });
   });
-});
+}

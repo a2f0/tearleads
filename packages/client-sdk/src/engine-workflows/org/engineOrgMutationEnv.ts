@@ -1,12 +1,6 @@
-import type {
-  EnginePolicyJournalScope,
-  EngineRemotePolicyHistorySignerInput,
-} from "@tearleads/core/engine-wasm";
+import type { EnginePolicyJournalScope } from "@tearleads/core/engine-wasm";
 import type { OrganizationDirectoryAndGroups } from "../../client";
-import {
-  PendingPrincipalMutationError,
-  PrincipalMutationOutcomeUnknownError,
-} from "../../data/principals/principalMutationJournalRecord";
+import { PrincipalMutationOutcomeUnknownError } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
@@ -26,10 +20,7 @@ import {
 import { showEngineDirectoryAndGroups } from "./engineGroupNames";
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
 import { policyJournalScopeOf } from "./engineOrgSigner";
-import {
-  resolvePolicyReader,
-  resolvePolicyReaderSigners,
-} from "./enginePolicyReader";
+import { resolvePolicyReader } from "./enginePolicyReader";
 
 export interface OrgMutationEnv {
   readonly apiBaseUrl: string;
@@ -72,44 +63,6 @@ export async function findOrSyncOrgReadModel(
     : null;
 }
 
-/**
- * Finds out what became of the change that is saved under `scope`, so that the next one
- * can be made: the same request goes out again, and the organization's signed history
- * settles it if the server refuses it. Returns whether there was one.
- */
-export async function settleSavedGroupChange(
-  client: EngineClient,
-  journal: {
-    readonly scope: EnginePolicyJournalScope;
-    readonly signingPublicKeyBase64: string;
-  },
-  readSigners: () => Promise<
-    ReadonlyArray<EngineRemotePolicyHistorySignerInput>
-  >,
-): Promise<boolean> {
-  const saved = await client.dispatch({
-    method: "getPolicyJournalStatus",
-    ...journal,
-  });
-  if (saved.kind !== "policyJournalStatus" || saved.status.status === "empty") {
-    return false;
-  }
-  try {
-    const outcome = await runEngineRemoteOrgWorkflow(client, {
-      operation: "policyJournalRecover",
-      ...journal,
-      signers: await readSigners(),
-    });
-    if (readRecordField(outcome, "outcome") !== "outcome_unknown") return true;
-    throw new Error(
-      readNonEmptyString(readRecordField(outcome, "error")) ??
-        "The server gave no answer",
-    );
-  } catch (cause) {
-    throw new PendingPrincipalMutationError({ cause });
-  }
-}
-
 export async function prepareOrgMutationEnv(
   client: EngineClient,
   tearleads: Tearleads,
@@ -133,20 +86,6 @@ export async function prepareOrgMutationEnv(
     organizationId,
     userId,
   });
-  const settled = await settleSavedGroupChange(
-    client,
-    {
-      scope: journalScope,
-      signingPublicKeyBase64: signer.publicKeyBase64,
-    },
-    () => resolvePolicyReaderSigners({ ...reader, apiBaseUrl, client }),
-  );
-  if (settled && tearleads.network.online) {
-    // The user sees what became of it, even if the next change is refused.
-    await syncEngineOrgReadModelOnce(client, organizationId, userId).catch(
-      () => undefined,
-    );
-  }
   const readModel = await findOrSyncOrgReadModel(
     client,
     organizationId,

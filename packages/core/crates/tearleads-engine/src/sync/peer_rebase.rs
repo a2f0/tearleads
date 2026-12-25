@@ -5,7 +5,9 @@
 use loro::{ID, LoroDoc, PeerID, VersionVector};
 use zeroize::Zeroizing;
 
-use crate::crdt::{decode_version_vector, encode_encoded_version_vector, export_updates_since};
+use crate::crdt::{
+    carry_edits, decode_version_vector, encode_encoded_version_vector, export_updates_since,
+};
 
 use super::SyncError;
 use super::document_sync_wire::DocumentPeerFrontier;
@@ -174,8 +176,7 @@ pub fn plan_peer_refusal_recovery(
     let diff = live
         .diff(&kept_frontiers, &live.oplog_frontiers())
         .map_err(|e| SyncError::Crdt(e.into()))?;
-    fork.apply_diff(diff)
-        .map_err(|e| SyncError::Crdt(e.into()))?;
+    carry_edits(&fork, &diff)?;
     fork.commit();
 
     if fork.get_deep_value() != live.get_deep_value() {

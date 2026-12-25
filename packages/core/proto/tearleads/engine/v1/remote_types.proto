@@ -104,12 +104,6 @@ message RemotePrincipalSigner {
   bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
 }
 
-message RemotePolicyHistorySigner {
-  string user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
-  bytes signing_public_key = 2;
-  optional string signing_key_fingerprint = 3 [(tearleads.core.v1.require_well_formed) = true];
-}
-
 // One change to an organization group, named by what the user asked for. The engine reads
 // the policies and the keys of the people itself, then authors and signs every policy and
 // container mutation the change takes.
@@ -140,7 +134,7 @@ message RemoteGroupCommit {
 }
 
 message RemoteOrgWorkflowRequest {
-  reserved 1, 14 to 16, 24, 25, 28 to 46, 53, 54, 56 to 58, 65 to 69, 77, 78;
+  reserved 1, 14 to 16, 24, 25, 28 to 46, 53 to 58, 65 to 69, 77, 78;
   reserved "params_json", "journal", "request_json", "name", "payload_ciphertext", "initial_projection";
   reserved "member_targets", "initial_grants", "external_authority_head", "organization_policy_json";
   reserved "current", "target_member", "target_encryption", "signer_encryption_secret_key";
@@ -150,7 +144,7 @@ message RemoteOrgWorkflowRequest {
   reserved "external_authority_json", "authority_group_id", "authority_state_hash";
   reserved "expected_references", "root_container_id", "request_body_json", "creation_intent";
   reserved "leave_request_json", "grant", "known_current_state_json", "stage_id", "members_head";
-  reserved "members_group_id", "members_state_hash";
+  reserved "members_group_id", "members_state_hash", "policy_signers";
   RemoteOrgWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -185,11 +179,10 @@ message RemoteOrgWorkflowRequest {
   // Explicit clear flag: neither set nor cleared fails closed on profile updates.
   bool clear_profile_document_id = 48;
   optional bool required = 49;
-  // `loadPolicyHistoryPage`; the signers also with `policyJournalRecover`.
+  // `loadPolicyHistoryPage`.
   optional string principal_type = 50 [(tearleads.core.v1.require_well_formed) = true];
   optional string principal_id = 51 [(tearleads.core.v1.require_well_formed) = true];
   optional string pinned_state_hash = 52 [(tearleads.core.v1.require_well_formed) = true];
-  repeated RemotePolicyHistorySigner policy_signers = 55;
   // `importVerifiedUser`.
   IdentityPinProvenance provenance = 59;
   optional string expected_signing_key_fingerprint = 60 [(tearleads.core.v1.require_well_formed) = true];

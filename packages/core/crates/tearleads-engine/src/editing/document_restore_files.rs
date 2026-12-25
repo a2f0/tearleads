@@ -7,7 +7,7 @@ use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{DocumentAttachment, list_document_attachments};
-use crate::sync::attachments::intact_file_length;
+use crate::sync::attachments::{intact_file_length, local_file_key};
 
 use super::super::error::EditingError;
 use super::super::session_ops::replace_attachment_no_commit;
@@ -47,10 +47,6 @@ fn held_length<B: BlobStorePort + ?Sized>(
     content_sha256: &str,
 ) -> Option<u64> {
     intact_file_length(blobs?, &local_file_key(content_sha256), content_sha256)
-}
-
-fn local_file_key(content_sha256: &str) -> String {
-    format!("blob-local-{content_sha256}")
 }
 
 /// The rows of the restored files. Without a blob id, they wait for an upload.

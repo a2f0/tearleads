@@ -251,6 +251,8 @@ export async function hidesRestoredFolders(
 export interface EngineStreamingRestoreResult {
   /** Moves and links that waited in the backup to be synced, and were left out. */
   readonly droppedMoveCount: number;
+  /** Files that waited to be uploaded, and were left out as the backup lacks them. */
+  readonly droppedFileCount: number;
   readonly summary: BackupSummary;
 }
 
@@ -314,9 +316,15 @@ export async function restoreLocalBackupViaEngineClient(
 
     // `EngineWasmBackupRestoreResult` reports restored row/table/blob counts
     // without restored byte totals or missing-blob counts.
-    const { droppedMoveCount, restoredBlobCount, rowCount, tableCount } =
-      finishPayload.result;
+    const {
+      droppedFileCount,
+      droppedMoveCount,
+      restoredBlobCount,
+      rowCount,
+      tableCount,
+    } = finishPayload.result;
     return {
+      droppedFileCount,
       droppedMoveCount,
       summary: {
         blobBytes: 0,

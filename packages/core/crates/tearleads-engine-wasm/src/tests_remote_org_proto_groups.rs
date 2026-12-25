@@ -8,7 +8,7 @@ use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::auth::enrolled_signer::EnrolledSigner;
 use tearleads_proto::engine::v1::{
     RemoteDeviceActor, RemoteDeviceActorKind, RemoteGroupCommit, RemoteOrgWorkflowOperation,
-    RemoteOrgWorkflowRequest, RemotePolicyHistorySigner,
+    RemoteOrgWorkflowRequest,
 };
 use tearleads_proto::v1::ErrorCode;
 use zeroize::Zeroizing;
@@ -284,17 +284,6 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
             r.root_signing_public_key = Some(vec![1; 4]);
             r.root_recovery_public_key = Some(vec![3; 4]);
             r.current_key_epoch = Some(0);
-        }),
-        org_req(RemoteOrgWorkflowOperation::LoadPolicyHistoryPage, |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.principal_type = Some("group".to_owned());
-            r.principal_id = Some("grp-1".to_owned());
-            r.pinned_state_hash = Some(HEX64_A.to_owned());
-            r.policy_signers = vec![RemotePolicyHistorySigner {
-                user_id: "u-1".to_owned(),
-                signing_public_key: vec![0x42; 8],
-                signing_key_fingerprint: Some(HEX64_A.to_owned()),
-            }];
         }),
     ];
     for bad_org in bad_org_cases {

@@ -2,6 +2,7 @@ import type {
   EngineDocumentSessionEdit,
   EngineDocumentSessionSnapshot,
 } from "@tearleads/core/engine-wasm";
+import { sha256Hex } from "@tearleads/crypto";
 import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import { hasEngineCode } from "../engineErrorCode";
 
@@ -78,7 +79,8 @@ function remainingReplacement(
   edit: EditOf<"replaceAttachment">,
   session: EngineDocumentSessionSnapshot,
 ): EngineDocumentSessionEdit | null {
-  const { contentSha256, mimeType, name, slotId } = edit.attachment;
+  const { data, mimeType, name, slotId } = edit.attachment;
+  const contentSha256 = sha256Hex(data);
   const isReplaced = session.attachments.some(
     (held) =>
       held.slotId === slotId &&

@@ -13,10 +13,12 @@ export interface EngineDocumentSessionAttachment {
   readonly storageKey?: string | null | undefined;
 }
 
-export interface EngineDocumentSessionAttachmentInput
-  extends EngineDocumentSessionAttachment {
-  readonly storageKey?: string;
-  readonly blobId?: string | null;
+/** A file to attach. The engine stores it with the edit, and names it itself. */
+export interface EngineDocumentSessionAttachmentInput {
+  readonly slotId: string;
+  readonly name: string;
+  readonly mimeType: string | null;
+  readonly data: Uint8Array;
 }
 
 export interface EngineDocumentSessionRow {

@@ -19,6 +19,7 @@ import {
 export const EXTRA_ENGINE_METHODS = new Set<string>([
   "getContainer",
   "deleteDocument",
+  "checkDocumentFiles",
   "listDocumentContainerLinks",
   "listDocumentHistory",
   "listContacts",
@@ -195,6 +196,22 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
   [
     "applyDocumentSessionEdit",
     (obj) => isValidApplySessionEditParams(prop(obj, "params")),
+  ],
+  [
+    "checkDocumentFiles",
+    (obj) => {
+      const files = prop(obj, "files");
+      return (
+        isNonEmptyString(prop(obj, "localId")) &&
+        Array.isArray(files) &&
+        files.every(
+          (file) =>
+            isPlainRecord(file) &&
+            isNonEmptyString(prop(file, "slotId")) &&
+            isNonEmptyString(prop(file, "contentSha256")),
+        )
+      );
+    },
   ],
   [
     "closeDocumentSession",

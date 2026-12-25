@@ -176,7 +176,7 @@ from the file.
 | A folder or note that was moved, or linked to another folder | Dropped. It is shown where it was before, or where the file has it if the file lacks the old folder. The app says how many moves and links it left out. The first sync then shows where the server has it |
 | A new folder or note | Kept and sent. If the server already has one with that ID, it stays where the server has it |
 | An edit of a note | Kept and sent. If the file shows the note in another place than the one where the edit was made, the edit waits until the user confirms the place |
-| An attachment | Kept and sent if its content is in the file, or if this device already had it waiting in the same note. The upload starts anew, with a new key |
+| An attachment | Kept and sent if its content is in the file, or if this device already had it waiting in the same note. The upload starts anew, with a new key. Otherwise it is dropped, and the app says how many files it left out |
 | The removal of an attachment | Kept and sent. It names no file of this device any more, unless the same note had it here too |
 
 A file can use the local ID of one note for another. So "the same note" is the one

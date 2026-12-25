@@ -1,16 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { runEngineRefreshRootLane } from "@tearleads/client-sdk/engine-workflows";
-import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
-import {
-  bootRealEngineAppRuntime,
-  listEngineContainerDocumentIds,
-  upsertEngineTestContainer,
-} from "../../../test/helpers/rustEngineStoreTestHarness";
+import { bootRealEngineAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
 import { getSelfContactLocalId } from "../../stores/contacts/selfContact";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
 import { useSystemBootstrap } from "./SystemBootstrapProvider";
@@ -120,50 +115,6 @@ test("SystemBootstrapProvider provisions Contacts and self-contact cleanly in ru
       expect(remainingContacts).toHaveLength(1);
       expect(remainingContacts[0]?.id).toBe(localContacts.id);
     }
-
-    // 3. Reslotting a local-only legacy Contacts folder when a remote-backed
-    // target Contacts folder exists migrates its documents and removes the
-    // legacy duplicate without creating a second Contacts folder (#3946).
-    const legacySlot = "contacts-legacy-v0" as ContainerSystemSlot;
-    const legacyFolderId = "99999999-9999-4999-8999-999999999999";
-    const remoteContactsId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const migratedDocId = "doc-legacy-contact-1";
-    await upsertEngineTestContainer(booted.client, {
-      displayName: "Contacts",
-      id: legacyFolderId,
-      organizationId: booted.organizationId,
-      parentId: booted.rootContainerId,
-      systemSlot: legacySlot,
-    });
-    await booted.client.dispatch({
-      method: "saveDocument",
-      params: {
-        containerId: legacyFolderId,
-        documentKind: "contact",
-        fields: { firstName: "Legacy", lastName: "Entry" },
-        localId: migratedDocId,
-        organizationId: booted.organizationId,
-        text: "",
-      },
-    });
-    await upsertEngineTestContainer(booted.client, {
-      displayName: "Contacts",
-      id: remoteContactsId,
-      metadataDocumentId: "meta-remote-contacts",
-      organizationId: booted.organizationId,
-      parentId: booted.rootContainerId,
-      serverCreatedAt: "2026-04-01T00:00:00.000Z",
-      systemSlot: "contacts-target-v2",
-    });
-    const reslotted =
-      await captured.deviceFirst?.containerStore.reslotLocalSystemContainer?.(
-        legacyFolderId,
-        "contacts-target-v2" as ContainerSystemSlot,
-      );
-    expect(reslotted?.id).toBe(remoteContactsId);
-    expect(
-      await listEngineContainerDocumentIds(booted.client, remoteContactsId),
-    ).toContain(migratedDocId);
   } finally {
     booted.unmount();
   }

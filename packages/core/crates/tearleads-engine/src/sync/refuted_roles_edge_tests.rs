@@ -227,6 +227,7 @@ fn ensure_system_container_does_not_release_into_unverified_remote_folder() {
         &mut db,
         &mut TestRng(23),
         &EnsureSystemContainerInput {
+            local_copy_id: None,
             organization_id: "org-1",
             parent_id: "root",
             system_slot: ROLE,
@@ -242,7 +243,7 @@ fn ensure_system_container_does_not_release_into_unverified_remote_folder() {
     )
     .unwrap();
     assert!(
-        !res.released_documents,
+        !res.documents_moved,
         "ensure_system_container must not release held docs into unverified remote folder"
     );
     assert_eq!(shown_in(&mut db).as_deref(), Some("looks-real"));

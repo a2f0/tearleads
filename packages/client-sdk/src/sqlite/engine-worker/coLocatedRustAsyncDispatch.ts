@@ -140,6 +140,7 @@ type ContainerDocExtraCommand = Extract<
     readonly method:
       | "getContainer"
       | "deleteDocument"
+      | "checkDocumentFiles"
       | "listDocumentContainerLinks"
       | "listDocumentHistory"
       | "listContacts";
@@ -175,6 +176,11 @@ async function dispatchContainerDocExtra(
             ? { purgeBlobs: command.purgeBlobs }
             : {}),
         }),
+      };
+    case "checkDocumentFiles":
+      return {
+        files: await engine.checkDocumentFiles(command.localId, command.files),
+        kind: "documentFilesChecked",
       };
     case "listDocumentContainerLinks":
       return {
@@ -285,6 +291,7 @@ function dispatchExtraCommand(
   switch (command.method) {
     case "getContainer":
     case "deleteDocument":
+    case "checkDocumentFiles":
     case "listDocumentContainerLinks":
     case "listDocumentHistory":
     case "listContacts":

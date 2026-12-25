@@ -8,31 +8,25 @@ use tearleads_client::repos::unused_files::{
 };
 
 use crate::blobs::BlobStorePort;
-use crate::sync::is_sha256_hex;
 
 use super::local_files::{GivenUpFile, delete_unnamed_local_file};
 
-/// Queues the file `storage_key`, which the app is about to store, until the edit that
-/// attaches it writes its row. Without that edit, nothing would ever name the file.
+/// Queues the attachment file `storage_key`, which is about to be stored, until the
+/// edit that attaches it writes its row. Without that edit, nothing would ever name the
+/// file.
 ///
-/// Only a new attachment file is queued. The app stores other things the same way, and
-/// a file that is already here, or that a row names, may be the only copy of something
-/// that a note's history can restore. If any of that cannot be read, the file is not
-/// queued either, and stays.
+/// Only a new file is queued. One that is already here, or that a row names, may be the
+/// only copy of something that a note's history can restore. If any of that cannot be
+/// read, the file is not queued either, and stays.
 pub fn queue_file_before_storing<S, B>(storage: &mut S, blob_store: &mut B, storage_key: &str)
 where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
 {
-    let is_attachment_file = storage_key
-        .strip_prefix("blob-local-")
-        .is_some_and(is_sha256_hex);
-    if is_attachment_file
-        && matches!(
-            is_storage_key_referenced_by_any_attachment(storage, storage_key),
-            Ok(false)
-        )
-        && matches!(blob_store.open_byte_source(storage_key), Ok(None))
+    if matches!(
+        is_storage_key_referenced_by_any_attachment(storage, storage_key),
+        Ok(false)
+    ) && matches!(blob_store.open_byte_source(storage_key), Ok(None))
     {
         let _ = queue_orphan_blob_reclaims(storage, &[storage_key.to_owned()]);
     }
