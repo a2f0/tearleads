@@ -16,10 +16,11 @@ use tearleads_proto::engine::v1::{
     ListCalendarSourcesResponse, ListContactIdentityCandidatesRequest,
     ListContactIdentityCandidatesResponse, ListContactsRequest, ListContactsResponse,
     ListDocumentFinalVoidUpdateIdsRequest, ListDocumentFinalVoidUpdateIdsResponse,
-    ListDownloadHistoryRequest, ListDownloadHistoryResponse, ListPendingDownloadsRequest,
-    ListPendingDownloadsResponse, ListPendingWritesRequest, ListPendingWritesResponse,
-    LoadDocumentSummaryRequest, LoadDocumentSummaryResponse, QueryCalendarRequest,
-    QueryCalendarResponse, QueryScopeKind, SearchDocumentsRequest, SearchDocumentsResponse,
+    ListDownloadHistoryRequest, ListDownloadHistoryResponse, ListItemWindowRequest,
+    ListItemWindowResponse, ListPendingDownloadsRequest, ListPendingDownloadsResponse,
+    ListPendingWritesRequest, ListPendingWritesResponse, LoadDocumentSummaryRequest,
+    LoadDocumentSummaryResponse, QueryCalendarRequest, QueryCalendarResponse, QueryScopeKind,
+    SearchDocumentsRequest, SearchDocumentsResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -34,6 +35,7 @@ use crate::commands_contacts::{
 use crate::commands_document_digests::{digest_document_folders, digest_documents};
 use crate::commands_document_summaries::with_security;
 use crate::commands_held_places::confirm_held_place_proto;
+use crate::commands_item_window::list_item_window;
 use crate::commands_pending_writes::list_pending_writes_core;
 use crate::commands_queries::{
     ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, find_document_summary_core,
@@ -94,6 +96,16 @@ fn decode_document_filter<'a>(
 
 impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_, H> {
     type Error = EngineProtoError;
+
+    fn list_item_window(
+        &mut self,
+        request: ListItemWindowRequest,
+    ) -> Result<ListItemWindowResponse, Self::Error> {
+        // The folders, the documents and what waits have to fit together.
+        let _read = ReadTransaction::begin(self.host);
+        list_item_window(self.host, &mut self.state.primary_doc_cache, &request)
+            .map_err(EngineProtoError::from_cmd_err)
+    }
 
     fn list_all_documents(
         &mut self,

@@ -9,6 +9,10 @@ import {
   mapLoadedDocumentSummary,
 } from "./engineProtoDocumentShared";
 import {
+  buildListItemWindowRequest,
+  mapListItemWindowResponse,
+} from "./engineProtoItemWindowMappers";
+import {
   buildListContactIdentityCandidatesRequest,
   buildListPendingWritesRequest,
   mapCompletedDownloadItem,
@@ -48,6 +52,7 @@ export type EngineProtoQueryMethodKey =
   | "listDocumentFinalVoidUpdateIds"
   | "listDownloadHistory"
   | "listPendingDownloads"
+  | "listItemWindow"
   | "listPendingWrites"
   | "loadDocumentSummary"
   | "queryCalendar"
@@ -255,6 +260,11 @@ export function createQueryProtoMethods(
     ...createDocumentDigestMethods(clients),
     ...createDocumentSummaryMethods(clients),
     ...createPendingQueueProtoMethods(clients),
+    listItemWindow(input) {
+      return mapListItemWindowResponse(
+        clients.queries.listItemWindow(buildListItemWindowRequest(input)),
+      );
+    },
     listAllDocuments(options) {
       return mapListAllDocumentsResponse(
         clients.queries.listAllDocuments(buildListAllDocumentsRequest(options)),
@@ -326,6 +336,11 @@ export function createAsyncQueryProtoMethods(
     ...createAsyncDocumentDigestMethods(clients),
     ...createAsyncDocumentSummaryMethods(clients),
     ...createAsyncPendingQueueProtoMethods(clients),
+    async listItemWindow(input) {
+      return mapListItemWindowResponse(
+        await clients.queries.listItemWindow(buildListItemWindowRequest(input)),
+      );
+    },
     async listAllDocuments(options) {
       return mapListAllDocumentsResponse(
         await clients.queries.listAllDocuments(

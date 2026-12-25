@@ -17,7 +17,7 @@ use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
 use crate::commands::req_str;
-use crate::commands_pending_writes::{PendingAttachmentRow, QueuedUpdateRow};
+use crate::commands_pending_writes::{PendingAttachmentRow, QueuedUpdateRow, opt_text};
 use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{EngineProtoError, require_non_empty};
@@ -51,17 +51,19 @@ fn container_display_name<H: EngineHostCallbacks>(
 /// Annotates queued updates, pending attachments, and placement/container intents
 /// whose unsent work is waiting on a verified signed folder path, returning each
 /// active held place plus the count of held local-only items not represented by
-/// any update, attachment, or intent row.
+/// any update, attachment, or intent row. `only` leaves out what has no ID in it, as in
+/// [`list_unsynced_local_intents`](tearleads_client::repos::intents).
 pub(crate) fn name_held_places<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
+    only: Option<&str>,
     updates: &mut [QueuedUpdateRow],
     attachments: &mut [PendingAttachmentRow],
     intents: &mut [LocalIntentRecord],
 ) -> Result<(Vec<PendingHeldPlace>, usize), (&'static str, String)> {
     let found = storage
         .exec(&SqlQuery {
-            sql: "SELECT t.app_kind,t.local_id,t.held_path,d.document_id,(d.local_id IS NOT NULL AND d.document_id IS NULL) lo,(EXISTS(SELECT 1 FROM document_history_updates u WHERE u.app_kind=t.app_kind AND u.local_id=t.local_id AND u.update_id IS NOT NULL) OR EXISTS(SELECT 1 FROM document_pending_attachments a WHERE t.app_kind<>'container-metadata' AND a.local_id=t.local_id) OR EXISTS(SELECT 1 FROM local_intents i WHERE i.sync_status<>'synced' AND ((t.app_kind<>'container-metadata' AND i.lane='document.placement' AND (i.local_id=t.local_id OR (NULLIF(i.local_id,'') IS NULL AND d.document_id IS NOT NULL AND i.subject_id=d.document_id))) OR (t.app_kind='container-metadata' AND i.lane IN ('container.create','container.move') AND i.subject_id=t.local_id)))) hp FROM document_typed_places t LEFT JOIN documents d ON d.app_kind=t.app_kind AND d.local_id=t.local_id WHERE t.held_path IS NOT NULL AND t.container_id=(SELECT MIN(container_id) FROM document_typed_places WHERE app_kind=t.app_kind AND local_id=t.local_id AND held_path IS NOT NULL) ORDER BY t.app_kind,t.local_id".to_owned(),
-            bindings: Vec::new(),
+            sql: "SELECT t.app_kind,t.local_id,t.held_path,d.document_id,(d.local_id IS NOT NULL AND d.document_id IS NULL) lo,(EXISTS(SELECT 1 FROM document_history_updates u WHERE u.app_kind=t.app_kind AND u.local_id=t.local_id AND u.update_id IS NOT NULL) OR EXISTS(SELECT 1 FROM document_pending_attachments a WHERE t.app_kind<>'container-metadata' AND a.local_id=t.local_id) OR EXISTS(SELECT 1 FROM local_intents i WHERE i.sync_status<>'synced' AND ((t.app_kind<>'container-metadata' AND i.lane='document.placement' AND (i.local_id=t.local_id OR (NULLIF(i.local_id,'') IS NULL AND d.document_id IS NOT NULL AND i.subject_id=d.document_id))) OR (t.app_kind='container-metadata' AND i.lane IN ('container.create','container.move') AND i.subject_id=t.local_id)))) hp FROM document_typed_places t LEFT JOIN documents d ON d.app_kind=t.app_kind AND d.local_id=t.local_id WHERE t.held_path IS NOT NULL AND (?1 IS NULL OR t.local_id IN (SELECT value FROM json_each(?1))) AND t.container_id=(SELECT MIN(container_id) FROM document_typed_places WHERE app_kind=t.app_kind AND local_id=t.local_id AND held_path IS NOT NULL) ORDER BY t.app_kind,t.local_id".to_owned(),
+            bindings: vec![opt_text(only)],
         })
         .map_err(crate::cmd_errors::repo_err)?;
     if found.rows.is_empty() {
