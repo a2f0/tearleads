@@ -298,6 +298,19 @@ fn only_a_folder_with_a_proven_role_gives_the_name() -> TestRes {
     let set_slot = r#"UPDATE "containers" SET system_slot = ?1 WHERE id = 'names'"#;
     exec(&h, set_slot, &[&names_slot("org-2")?])?;
     assert_eq!(name(&mut h)?, None, "the role is that of another one");
+
+    // A child folder carrying the metadata slot cannot supply the org name.
+    let mut child = ProtoHarness::open_migrated()?;
+    root(&child, "root", ORG, "2026-01-02")?;
+    folder(
+        &child,
+        "a-child-names",
+        ORG,
+        ["root", &names_slot(ORG)?],
+        "2026-01-01",
+    )?;
+    save_profile(&mut child, "spoof", "a-child-names", "Child Spoof")?;
+    assert_eq!(name(&mut child)?, None);
     Ok(())
 }
 
@@ -388,6 +401,24 @@ fn a_server_named_profile_must_be_an_org_profile_in_that_organization() -> TestR
     let _: SaveDocumentResponse = cross.call(&doc_rpc("SaveDocument"), &req)?;
     set_remote_id(&cross, PROFILE_ID)?;
 
+    let listed = list(&mut cross)?;
+    let org_entry = listed.iter().find(|(id, _, _)| id == ORG);
+    assert_eq!(org_entry.and_then(|(_, n, _)| n.as_deref()), None);
+
+    // A document in another org whose local_id matches org-profile:<ORG> cannot spoof ORG either.
+    let mut made_req = SaveDocumentRequest::default();
+    format!("org-profile:{ORG}").clone_into(&mut made_req.local_id);
+    made_req.container_id = Some("root-2".to_owned());
+    made_req.organization_id = Some("org-2".to_owned());
+    made_req.document_kind = Some(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned());
+    let _ = made_req.fields.insert(
+        "name".to_owned(),
+        NullableStringValue {
+            value: Some("Cross Org Spoof".to_owned()),
+        },
+    );
+    "local-organizations".clone_into(&mut made_req.runtime_peer_seed);
+    let _: SaveDocumentResponse = cross.call(&doc_rpc("SaveDocument"), &made_req)?;
     let listed = list(&mut cross)?;
     let org_entry = listed.iter().find(|(id, _, _)| id == ORG);
     assert_eq!(org_entry.and_then(|(_, n, _)| n.as_deref()), None);

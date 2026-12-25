@@ -38,13 +38,15 @@ SELECT k.place, p.local_id,
               AND p.title <> 'Organization Profile' THEN p.title END AS name
 FROM known k
 CROSS JOIN "document_projection" p
-  ON p.local_id = k.made_here
-  OR (p.document_kind = 'organization_profile'
-      AND (p.local_id = k.profile_id OR p.document_id = k.profile_id)
-      AND COALESCE(
-            p.organization_id,
-            (SELECT c.organization_id FROM "containers" c WHERE c.id = p.container_id)
-          ) = k.org_id)
+  ON (
+       (p.local_id = k.made_here
+        OR (p.document_kind = 'organization_profile'
+            AND (p.local_id = k.profile_id OR p.document_id = k.profile_id)))
+       AND COALESCE(
+             NULLIF((SELECT c.organization_id FROM "containers" c WHERE c.id = p.container_id), ''),
+             p.organization_id
+           ) = k.org_id
+     )
   OR p.container_id = k.folder_id
 CROSS JOIN "documents" d
   ON d.app_kind = 'documents' AND d.local_id = p.local_id
@@ -80,10 +82,12 @@ impl KnownOrganization {
             it.parent_id.is_none() && it.system_slot.is_none() && !holds_names(claims.get(&it.id))
         });
         // Anybody can claim the role for a folder of their own, so a claim gives no name.
-        let names_folder = self
-            .folders
-            .iter()
-            .find(|it| holds_names(it.system_slot.as_ref()) && !claims.contains_key(&it.id));
+        // Only a root container (`parent_id.is_none()`) may serve as the metadata folder.
+        let names_folder = self.folders.iter().find(|it| {
+            it.parent_id.is_none()
+                && holds_names(it.system_slot.as_ref())
+                && !claims.contains_key(&it.id)
+        });
         let made = self.folders.iter().map(|it| &it.local_created_at);
         let since = root.map(|it| &it.local_created_at).or(made.min());
         OrganizationEntry {
