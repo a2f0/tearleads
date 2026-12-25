@@ -15,6 +15,11 @@ import type { Tearleads } from "../../Tearleads";
 import type { RootRequestOutcome } from "../../workflows/root";
 import { ensureAuthenticatedEngineSyncSession } from "../auth/engineAuthSessionHelpers";
 import {
+  buildSyncCredentialsPayload,
+  installMissingSyncCredentials,
+  resolveEncryptionSecretKeys,
+} from "../engineLiveSyncCredentials";
+import {
   EngineRemoteWorkflowError,
   isPlainRecord,
   readRecordField,
@@ -350,6 +355,7 @@ export async function listOrganizationFolders(
  */
 async function askToLeave(
   client: EngineClient,
+  tearleads: Tearleads,
   organizationId: string,
   author: { readonly signer: EngineOrgSigner; readonly userId: string },
 ) {
@@ -363,6 +369,14 @@ async function askToLeave(
   };
   const data = await ask();
   if (data) return data;
+  const { auth, crypto } = tearleads.runtime.input();
+  const credentials = await buildSyncCredentialsPayload({
+    encryptionKeys: resolveEncryptionSecretKeys(crypto),
+    organizationId: auth.organizationId ?? organizationId,
+    signer: author.signer.credentials,
+    userId: author.userId,
+  });
+  await installMissingSyncCredentials(client, credentials);
   await listOrganizationFolders(client, organizationId);
   return ask();
 }
@@ -410,7 +424,7 @@ export async function setEngineOrganizationLeaveRequested(
       };
     }
 
-    const data = await askToLeave(client, organizationId, author);
+    const data = await askToLeave(client, tearleads, organizationId, author);
     if (!data) {
       return {
         httpStatus: null,
