@@ -18,7 +18,11 @@ import {
 import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
 
 function requireIdentityTrustDomain(apiBaseUrl: string): string {
-  const domain = resolveIdentityTrustDomain({ apiBaseUrl });
+  const trimmed = apiBaseUrl.trim();
+  const domain =
+    trimmed.length > 0
+      ? resolveIdentityTrustDomain({ apiBaseUrl: trimmed })
+      : null;
   if (!domain) {
     throw new Error("API base URL is invalid");
   }

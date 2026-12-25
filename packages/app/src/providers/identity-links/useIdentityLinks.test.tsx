@@ -124,13 +124,16 @@ async function renderPublisher(
   hostConfig: ReturnType<typeof createPathApiHostConfig>,
 ) {
   const state: {
+    engineReady: boolean;
     publishedLeft: string | null;
     tearleads: Tearleads | null;
-  } = { publishedLeft: null, tearleads: null };
+  } = { engineReady: false, publishedLeft: null, tearleads: null };
 
   function Publisher() {
     usePublishIdentityLink();
+    const client = useIdentityEngineClient();
     const { leftIdentityLink } = useDualPane();
+    state.engineReady = client !== null;
     useEffect(() => {
       state.publishedLeft = leftIdentityLink;
     }, [leftIdentityLink]);
@@ -192,6 +195,7 @@ test("usePublishIdentityLink holds off until userId is acknowledged", async () =
     });
     sdk.session.setUserId(USER_ID);
   });
+  await waitFor(() => expect(state.engineReady).toBe(true));
   expect(sdk.session.userIdAcknowledged).toBe(false);
   await act(async () => {
     await Promise.resolve();
