@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { KeyingVerificationError } from "../core/verificationError";
 import { principalPolicyDirectoryEvidence } from "../principalPolicy/principalPolicyCrossingLookup";
@@ -144,8 +144,8 @@ function outcomeOf(run: () => unknown): unknown {
   }
 }
 
-test("property: the TypeScript path helpers answer as the core's path rules do", () => {
-  fc.assert(
+test("property: the TypeScript path helpers answer as the core's path rules do", async () => {
+  await fc.assert(
     fc.property(
       caseArb,
       ({ membershipAt, minimumAccessLevel, userId, ...plan }) => {

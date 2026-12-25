@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { compareCanonicalStrings } from "../../primitives/canonicalOrdering";
 import { sha256Hex } from "../../primitives/seedDerivation";
 import {
@@ -60,8 +60,8 @@ function serialize(value: unknown): string {
 }
 
 describe("canonical JSON parity with the TypeScript serializer", () => {
-  test("serializes every canonical value to the same text", () => {
-    fc.assert(
+  test("serializes every canonical value to the same text", async () => {
+    await fc.assert(
       fc.property(canonicalJson, (value) => {
         const expected = legacySerializeCanonicalJson(value);
         expect(serialize(value)).toBe(expected);
@@ -74,7 +74,7 @@ describe("canonical JSON parity with the TypeScript serializer", () => {
 
   test("frames and hashes every canonical value to the same bytes", async () => {
     await fc.assert(
-      fc.asyncProperty(domain, canonicalJson, async (name, value) => {
+      fc.property(domain, canonicalJson, async (name, value) => {
         const frame = legacyDomainFrame(name, value);
         const payload = value as KeyingCanonicalJson;
         expect(utf8.decode(encodeDomainPayload(name, payload))).toBe(frame);
@@ -86,8 +86,8 @@ describe("canonical JSON parity with the TypeScript serializer", () => {
     );
   });
 
-  test("spells every finite double as Number::toString does", () => {
-    fc.assert(
+  test("spells every finite double as Number::toString does", async () => {
+    await fc.assert(
       fc.property(
         fc.array(canonicalNumber, { minLength: 1, maxLength: 64 }),
         (numbers) => {
@@ -101,14 +101,14 @@ describe("canonical JSON parity with the TypeScript serializer", () => {
     );
   });
 
-  test("reads any spelling of a number as the double JSON.parse reads", () => {
+  test("reads any spelling of a number as the double JSON.parse reads", async () => {
     const spellings = (value: number): string[] => [
       value.toExponential(),
       value.toPrecision(17),
       value.toExponential(20),
       value.toExponential(20).replace("e", "E"),
     ];
-    fc.assert(
+    await fc.assert(
       fc.property(canonicalNumber, (value) => {
         for (const text of spellings(value)) {
           const parsed: unknown = JSON.parse(text);
@@ -124,8 +124,8 @@ describe("canonical JSON parity with the TypeScript serializer", () => {
     );
   });
 
-  test("normalizes and refuses exactly as the TypeScript guard did", () => {
-    fc.assert(
+  test("normalizes and refuses exactly as the TypeScript guard did", async () => {
+    await fc.assert(
       fc.property(
         canonicalJson,
         fc.array(fc.nat(), { maxLength: 4 }),
@@ -161,8 +161,8 @@ describe("canonical JSON parity with the TypeScript serializer", () => {
     );
   });
 
-  test("orders keys as compareCanonicalStrings orders them", () => {
-    fc.assert(
+  test("orders keys as compareCanonicalStrings orders them", async () => {
+    await fc.assert(
       fc.property(
         fc.uniqueArray(wellFormedText, { minLength: 2, maxLength: 12 }),
         (keys) => {
@@ -177,8 +177,8 @@ describe("canonical JSON parity with the TypeScript serializer", () => {
     );
   });
 
-  test("keeps the order the TypeScript guard gave a normalized copy", () => {
-    fc.assert(
+  test("keeps the order the TypeScript guard gave a normalized copy", async () => {
+    await fc.assert(
       fc.property(canonicalJson, (value) => {
         // JSON.stringify writes keys in the order the copy holds them.
         expect(
