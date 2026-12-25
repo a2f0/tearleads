@@ -20,7 +20,7 @@ use crate::tests_live_sync_fixtures::{LiveActor, know_founder};
 use crate::tests_mutations::ROOT_ID;
 use crate::tests_session_root::{
     ask_root, pin_identity, remote_root_row, replay_answer, root_batch, root_incidents,
-    selected_root, verified_root,
+    selected_root, sync_with_root_history, verified_root,
 };
 
 /// A shared organization that the user has founded. Its id is random.
@@ -62,7 +62,9 @@ fn a_sign_in_cannot_name_the_root_of_a_shared_organization() {
 fn a_known_root_of_a_shared_organization_is_not_the_users_own() {
     let (host, _state, _actor) = sign_in_to_the_club();
     let storage = &mut HostStoragePort::new(&host);
-    for (organization, root) in [(CLUB, CLUB_ROOT), (ORG_ID, ROOT_ID)] {
+    // A wrong row for the personal organization does not hide the right one after it.
+    let rows = [(CLUB, CLUB_ROOT), (ORG_ID, CLUB_ROOT), (ORG_ID, ROOT_ID)];
+    for (organization, root) in rows {
         let known = verified_root(organization, root, USER_ID);
         upsert_verified_session_root(storage, &known).unwrap();
     }
@@ -75,6 +77,15 @@ fn a_known_root_of_a_shared_organization_is_not_the_users_own() {
     assert_eq!(root_of(&host, CLUB, Some(USER_ID)), None);
     let club = root_of(&host, CLUB, None);
     assert_eq!(club.as_deref(), Some(CLUB_ROOT), "it is the club's root");
+}
+
+/// The device has opened the club's root and holds its signed history, but no row about it.
+#[test]
+fn the_history_of_a_shared_root_does_not_make_it_the_users_own() {
+    let (host, _state) = sync_with_root_history(CLUB, CLUB_ROOT, USER_ID);
+    let club = root_of(&host, CLUB, None);
+    assert_eq!(club.as_deref(), Some(CLUB_ROOT), "the history is there");
+    assert_eq!(root_of(&host, CLUB, Some(USER_ID)), None);
 }
 
 #[test]

@@ -377,9 +377,9 @@ where
 }
 
 /// Fetches & cryptographically verifies `remote_root_id`, enforces that the
-/// session user signed its epoch-1 `container.create` and that it is the root of
-/// their personal organization, records `verified_session_roots`, and folds `local_root_id` into `remote_root_id`
-/// atomically inside a SQLite `SAVEPOINT`.
+/// session user signed its epoch-1 `container.create` and that it is the root of a
+/// personal organization, records `verified_session_roots`, and folds
+/// `local_root_id` into `remote_root_id` atomically inside a SQLite `SAVEPOINT`.
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] when creator/topology verification rejects
@@ -417,9 +417,9 @@ where
 }
 
 /// Fetches & cryptographically verifies `remote_container_id`, enforces that
-/// the session user created both `remote_root_id` and `remote_container_id` on
-/// `system_slot`, records `verified_session_roots`, and folds
-/// `local_container_id` into `remote_container_id` atomically inside a SQLite
+/// the session user created both `remote_root_id`, the root of a personal
+/// organization, and `remote_container_id` on `system_slot`, records
+/// `verified_session_roots`, and folds `local_container_id` into `remote_container_id` atomically inside a SQLite
 /// `SAVEPOINT`.
 ///
 /// # Errors

@@ -4,8 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::VecDeque;
-
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
@@ -352,10 +350,14 @@ fn a_row_by_another_signer_neither_counts_nor_blocks_the_users_root() {
 /// An install of an earlier version: it opened the key of the root that
 /// `signer_id` made, as every sync does, but wrote no root row.
 fn engine_with_root_history(signer_id: &str) -> NativeCallbackHost {
-    sync_with_root_history(signer_id).0
+    sync_with_root_history(ORG_ID, ROOT_ID, signer_id).0
 }
 
-pub(crate) fn sync_with_root_history(signer_id: &str) -> (NativeCallbackHost, WasmEngineState) {
+pub(crate) fn sync_with_root_history(
+    organization_id: &str,
+    root_id: &str,
+    signer_id: &str,
+) -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state, actor) = setup_authed_engine(false);
     let mut signer = LiveActor::new(92, ORG_ID, signer_id, "device-removed-since");
     if signer_id == USER_ID {
@@ -363,22 +365,21 @@ pub(crate) fn sync_with_root_history(signer_id: &str) -> (NativeCallbackHost, Wa
         signer.target = actor.target.clone();
     }
     install_credentials_with_extra_signer(&host, &mut state, &actor, &signer);
-    if signer_id != USER_ID {
-        know_founder(&host, ORG_ID, signer_id);
+    if (organization_id, signer_id) != (ORG_ID, USER_ID) {
+        know_founder(&host, organization_id, signer_id);
     }
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     let root = build_container_fixture_impl(
         &mut HostRng::new(&host),
-        ORG_ID,
-        ROOT_ID,
+        organization_id,
+        root_id,
         None,
         None,
         &signer,
         Some(&actor),
     );
-    let answer = json_http(200, &projection_batch(ORG_ID, &[&root]));
-    let mut http = QueueHttp(VecDeque::from([answer]));
-    let clock = FixedClock(1_765_000_000_000);
+    let answer = json_http(200, &projection_batch(organization_id, &[&root]));
+    let (mut http, clock) = (QueueHttp([answer].into()), FixedClock(1_765_000_000_000));
     let mut client = SyncHttpClient::new(ORIGIN, &mut http, &clock).unwrap();
     client
         .set_session(SessionContext {
@@ -396,12 +397,12 @@ pub(crate) fn sync_with_root_history(signer_id: &str) -> (NativeCallbackHost, Wa
             &mut client,
             &PureRustBulkCrypto,
             &mut HeldProjectionCitations::default(),
-            ROOT_ID,
+            root_id,
             false,
             NOW,
         )
         .unwrap();
-    upsert_container(&mut storage, &remote_root_row(ROOT_ID, ORG_ID)).unwrap();
+    upsert_container(&mut storage, &remote_root_row(root_id, organization_id)).unwrap();
     (host, state)
 }
 

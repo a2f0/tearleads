@@ -10,8 +10,8 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::{
-    ContainerRecord, VerifiedSessionRoot, get_verified_organization_root, get_verified_root_signer,
-    list_all_containers, upsert_verified_session_root,
+    ContainerRecord, VerifiedSessionRoot, get_verified_root_signer, list_all_containers,
+    list_verified_organization_roots, upsert_verified_session_root,
 };
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
@@ -151,9 +151,8 @@ fn find_known_root<S: StoragePort + ?Sized>(
         RootAuthority::FirstVerified => None,
     };
     let may_be_it = |root_id: &str| owner.is_none() || is_personal_root(organization_id, root_id);
-    if let Some(root) = get_verified_organization_root(storage, organization_id, owner)?
-        && may_be_it(&root)
-    {
+    let recorded = list_verified_organization_roots(storage, organization_id, owner)?;
+    if let Some(root) = recorded.into_iter().find(|root_id| may_be_it(root_id)) {
         return Ok(Some(KnownRoot::Recorded(root)));
     }
     for container in list_all_containers(storage)? {
