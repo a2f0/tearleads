@@ -27,7 +27,8 @@ use crate::document_placements::orphaned_documents_from_where;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_containers::encode_container_summary;
 use crate::proto_dispatch::{EngineProtoError, validate_opt_non_empty};
-use crate::session_state::ContainerPrimaryDocCache;
+use crate::read_transaction::ReadTransaction;
+use crate::session_state::{ContainerPrimaryDocCache, WasmEngineState};
 
 const MAX_ITEMS: usize = 200;
 
@@ -193,7 +194,8 @@ fn list_documents<H: EngineHostCallbacks>(
         folder: None,
         id: sql_raw_str(row, "local_id"),
         name: sql_raw_str(row, "title").to_lowercase(),
-        kind: sql_raw_str(row, "document_kind").to_lowercase(),
+        kind:
+            sql_str(row, "document_kind").map_or_else(|| "note".to_owned(), |it| it.to_lowercase()),
         time: sql_str(row, "time"),
     }));
     Ok(())
@@ -286,9 +288,22 @@ fn document_item(document: DocumentSummary, waiting: &WaitingWrites) -> WindowIt
     }
 }
 
+/// Validates, opens a read transaction, and returns one page of a folder or orphaned documents.
+pub(crate) fn list_item_window_proto<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    request: &ListItemWindowRequest,
+) -> Result<ListItemWindowResponse, EngineProtoError> {
+    validate_item_window(request)?;
+    // The folders, the documents and what waits have to fit together.
+    let _read = ReadTransaction::begin(host);
+    list_item_window(host, &mut state.primary_doc_cache, request)
+        .map_err(EngineProtoError::from_cmd_err)
+}
+
 /// Lists all items to sort and count them, and reads only those of the page in full.
 #[inline(never)]
-pub(crate) fn list_item_window<H: EngineHostCallbacks>(
+fn list_item_window<H: EngineHostCallbacks>(
     host: &H,
     cache: &mut ContainerPrimaryDocCache,
     request: &ListItemWindowRequest,

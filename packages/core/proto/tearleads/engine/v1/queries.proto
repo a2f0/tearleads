@@ -390,6 +390,8 @@ message ListPendingWritesResponse {
   map<string, FailedTry> intent_last_tries = 11;
   // What has to leave a folder before it is moved, by the ID of the folder's move.
   map<string, PendingLeaver> intent_leavers = 12;
+  // Why `intent_leavers` could not be worked out, if it was asked for and failed.
+  optional string leavers_error = 13;
 }
 
 message ListPendingDownloadsRequest {}

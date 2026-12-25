@@ -35,7 +35,7 @@ use crate::commands_contacts::{
 use crate::commands_document_digests::{digest_document_folders, digest_documents};
 use crate::commands_document_summaries::with_security;
 use crate::commands_held_places::confirm_held_place_proto;
-use crate::commands_item_window::{list_item_window, validate_item_window};
+use crate::commands_item_window::list_item_window_proto;
 use crate::commands_pending_writes::list_pending_writes_core;
 use crate::commands_queries::{
     ListAllDocumentsCoreInput, encode_rich_document_summaries_proto, find_document_summary_core,
@@ -99,13 +99,9 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
 
     fn list_item_window(
         &mut self,
-        request: ListItemWindowRequest,
+        req: ListItemWindowRequest,
     ) -> Result<ListItemWindowResponse, Self::Error> {
-        validate_item_window(&request)?;
-        // The folders, the documents and what waits have to fit together.
-        let _read = ReadTransaction::begin(self.host);
-        list_item_window(self.host, &mut self.state.primary_doc_cache, &request)
-            .map_err(EngineProtoError::from_cmd_err)
+        list_item_window_proto(self.host, self.state, &req)
     }
 
     fn list_all_documents(
@@ -393,16 +389,21 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         let limit = validate_opt_limit(request.limit, "limit", 500, 2000)?;
         let mut res =
             list_pending_writes_core(self.host, limit).map_err(EngineProtoError::from_cmd_err)?;
+        let mut leavers_error = None;
         if let Some(sync) = self.state.sync.as_ref() {
             sync.name_failed_tries(&mut res);
             let mut storage = HostStoragePort::new(self.host);
-            // An error is left out, because the reason only explains something. The choice of
-            // the next move reads the same, so that the sync reports it.
-            if request.with_leavers && name_leavers(&sync.engine, &mut storage, &mut res).is_err() {
+            // Keep the list usable if computing folder-move leavers fails, and return the
+            // error so the caller logs it (sync never reads leaver names and skips leaver
+            // resolution when every folder move is waiting for a new folder).
+            if request.with_leavers
+                && let Err(err) = name_leavers(&sync.engine, &mut storage, &mut res)
+            {
                 res.intent_leavers.clear();
+                leavers_error = Some(err.to_string());
             }
         }
-        Ok(encode_pending_writes_proto(res))
+        Ok(encode_pending_writes_proto(res, leavers_error))
     }
 
     fn list_pending_downloads(

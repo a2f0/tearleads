@@ -10,13 +10,14 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     AddAttachmentsSessionEdit, ApplyDocumentSessionEditRequest, ApplyDocumentSessionEditResponse,
     ApplySessionEditOperation, BatchSessionEdit, BlobEncryptionOverride,
-    CloseDocumentSessionRequest, CloseDocumentSessionResponse, DocumentAttachmentEditInput,
-    DocumentAttachmentInfo, DocumentSessionAction, DocumentSessionCommitMode, DocumentSessionEdit,
-    DocumentSessionWriteAccess, InspectDocumentHistoryRequest, InspectDocumentHistoryResponse,
-    NullableStringValue, OpenDocumentSessionRequest, OpenDocumentSessionResponse,
-    PatchFieldsSessionEdit, ReadBlobRequest, ReadBlobResponse, RemoveAttachmentsSessionEdit,
-    ReplaceAttachmentSessionEdit, SaveDocumentRequest, SetFieldSessionEdit, SetIconSessionEdit,
-    SetTextSessionEdit, SpliceTextSessionEdit, TextSpliceEncoding, UpsertRowSessionEdit,
+    CloseDocumentSessionRequest, CloseDocumentSessionResponse, DocumentAttachmentCopy,
+    DocumentAttachmentEditInput, DocumentAttachmentInfo, DocumentSessionAction,
+    DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionWriteAccess,
+    InspectDocumentHistoryRequest, InspectDocumentHistoryResponse, NullableStringValue,
+    OpenDocumentSessionRequest, OpenDocumentSessionResponse, PatchFieldsSessionEdit,
+    ReadBlobRequest, ReadBlobResponse, RemoveAttachmentsSessionEdit, ReplaceAttachmentSessionEdit,
+    SaveDocumentRequest, SetFieldSessionEdit, SetIconSessionEdit, SetTextSessionEdit,
+    SpliceTextSessionEdit, TextSpliceEncoding, UpsertRowSessionEdit,
     apply_document_session_edit_request, document_session_edit,
 };
 use tearleads_proto::v1::ErrorCode;
@@ -388,6 +389,7 @@ fn assert_attached(
         byte_length: u64::try_from(bytes.len())?,
         content_sha256,
         storage_key: Some(storage_key.clone()),
+        copy: DocumentAttachmentCopy::WaitsForUpload.into(),
     };
     assert_eq!(answer.snapshot.ok_or("missing")?.attachments, [attached]);
     let read: ReadBlobResponse = h.call(

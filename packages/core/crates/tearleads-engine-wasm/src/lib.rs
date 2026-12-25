@@ -47,6 +47,7 @@ mod commands_query_scope;
 mod commands_remote;
 mod commands_remote_auth;
 mod commands_remote_auth_devices;
+mod commands_remote_auth_key;
 mod commands_remote_auth_login;
 mod commands_remote_auth_pairing;
 mod commands_remote_auth_pairing_handoff;

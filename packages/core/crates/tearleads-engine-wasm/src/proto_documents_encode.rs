@@ -14,7 +14,7 @@ use tearleads_engine::editing::{
 };
 use tearleads_engine::projectors::DocumentFieldValidationIssue;
 use tearleads_proto::engine::v1::{
-    BlobEncryptionOverride, DocumentAttachmentInfo,
+    BlobEncryptionOverride, DocumentAttachmentCopy, DocumentAttachmentInfo,
     DocumentAttributionInterval as ProtoDocumentAttributionInterval, DocumentBlameContributor,
     DocumentBlameReport as ProtoDocumentBlameReport, DocumentFieldBlame,
     DocumentFoundingUpdate as ProtoDocumentFoundingUpdate, DocumentHistoryAttachmentsChange,
@@ -27,6 +27,7 @@ use tearleads_proto::engine::v1::{
     PeerWriterAttribution, TextBlameRange, TextBlameWriter, document_raw_field_value,
 };
 
+use crate::commands_sessions::RecordedFile;
 use crate::proto_containers_recovery::usize_to_u64;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, validate_opt_non_empty};
 
@@ -164,16 +165,32 @@ pub(crate) fn encode_row_data(row: DocumentRow) -> DocumentRowData {
 
 pub(crate) fn encode_attachment_info(
     att: DocumentAttachment,
-    storage_keys: Option<&StringMap<String>>,
+    files: Option<&StringMap<RecordedFile>>,
 ) -> DocumentAttachmentInfo {
-    let storage_key = storage_keys.and_then(|map| map.get(&att.slot_id).cloned());
+    let file = files.and_then(|map| map.get(&att.slot_id));
+    let copy = file.map_or(DocumentAttachmentCopy::Unspecified, |file| {
+        copy_of(file, &att.content_sha256)
+    });
     DocumentAttachmentInfo {
         slot_id: att.slot_id,
         name: att.name,
         mime_type: att.mime_type,
         byte_length: att.byte_length,
         content_sha256: att.content_sha256,
-        storage_key,
+        storage_key: file.map(|file| file.storage_key.clone()),
+        copy: copy.into(),
+    }
+}
+
+/// That it is another file comes first: whoever shows it must not take it for the
+/// recorded one, whether it waits or not.
+fn copy_of(file: &RecordedFile, content_sha256: &str) -> DocumentAttachmentCopy {
+    if file.content_sha256 != content_sha256 {
+        DocumentAttachmentCopy::Differs
+    } else if file.waits_for_upload {
+        DocumentAttachmentCopy::WaitsForUpload
+    } else {
+        DocumentAttachmentCopy::Unspecified
     }
 }
 
@@ -199,7 +216,7 @@ const fn map_write_access(access: DocumentSessionWriteAccess) -> ProtoWriteAcces
 
 pub(crate) fn encode_session_snapshot_proto(
     snap: DocumentSessionSnapshot,
-    storage_keys: &StringMap<String>,
+    files: &StringMap<RecordedFile>,
     created: Option<bool>,
     persisted: Option<bool>,
 ) -> ProtoDocumentSessionSnapshot {
@@ -219,7 +236,7 @@ pub(crate) fn encode_session_snapshot_proto(
         attachments: snap
             .attachments
             .into_iter()
-            .map(|att| encode_attachment_info(att, Some(storage_keys)))
+            .map(|att| encode_attachment_info(att, Some(files)))
             .collect(),
         field_validation_issues: snap
             .field_validation_issues

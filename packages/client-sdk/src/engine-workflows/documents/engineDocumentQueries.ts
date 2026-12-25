@@ -241,8 +241,11 @@ async function retryEnginePendingWrite(
     .catch(() => undefined);
 }
 
+type EngineQueryLogError = (message: string, cause?: unknown) => void;
+
 function createEngineRecoveryQueryMethods(
   client: EngineClient,
+  logError?: EngineQueryLogError,
 ): Pick<
   ContainerDocumentQueries,
   | "confirmHeldPlace"
@@ -257,6 +260,9 @@ function createEngineRecoveryQueryMethods(
   | "listRecoveryFolders"
   | "retryPendingWriteItem"
 > {
+  // Deduplicate identical persistent leaver-lookup failures so repeated
+  // write-queue refreshes do not flood the app's bounded diagnostic log.
+  let lastLoggedLeaversError: string | null = null;
   return {
     confirmHeldPlace: (input) => confirmEngineHeldPlace(client, input),
     async discardRecoveryFolder(input) {
@@ -306,14 +312,26 @@ function createEngineRecoveryQueryMethods(
         ? response.items.map(mapEnginePendingDownload)
         : [];
     },
-    async listPendingWrites() {
+    async listPendingWrites(options) {
+      const withLeavers = options?.withLeavers === true;
       const response = await client.dispatch({
         method: "listPendingWrites",
-        withLeavers: true,
+        ...(withLeavers ? { withLeavers: true } : {}),
       });
-      return response.kind === "pendingWrites"
-        ? mapEnginePendingWrites(response.result)
-        : [];
+      if (response.kind !== "pendingWrites") return [];
+      const leaversError = response.result.leaversError ?? null;
+      if (leaversError) {
+        if (leaversError !== lastLoggedLeaversError) {
+          lastLoggedLeaversError = leaversError;
+          (logError ?? console.error)(
+            "Failed to resolve pending folder move blockers",
+            leaversError,
+          );
+        }
+      } else if (withLeavers) {
+        lastLoggedLeaversError = null;
+      }
+      return mapEnginePendingWrites(response.result);
     },
     listRecoveryFolderMoveIds: () => listEngineFolderMoveIds(client),
     async listRecoveryFolders(input) {
@@ -337,10 +355,11 @@ function createEngineRecoveryQueryMethods(
 export function createEngineDocumentQueries(
   client: EngineClient,
   fallback: ContainerDocumentQueries,
+  logError?: EngineQueryLogError,
 ): ContainerDocumentQueries {
   return {
     ...fallback,
-    ...createEngineRecoveryQueryMethods(client),
+    ...createEngineRecoveryQueryMethods(client, logError),
     listContainerDocumentSidebarWindow: (input) =>
       listEngineContainerDocumentSidebarWindow(client, input),
     listContainerItemWindow: (input) =>

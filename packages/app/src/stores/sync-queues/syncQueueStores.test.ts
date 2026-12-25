@@ -81,3 +81,43 @@ test("each domain scope has its own queues", () => {
     getOrCreatePendingDownloadQueueStore(second),
   );
 });
+
+test("only a detailed write-queue watch asks for folder leavers", async () => {
+  const domainScope = createDomainScope();
+  const store = getOrCreatePendingWriteQueueStore(domainScope);
+  const calls: Array<{ readonly withLeavers?: boolean } | undefined> = [];
+  const queries = {
+    listPendingWrites: async (options?: { readonly withLeavers?: boolean }) => {
+      calls.push(options);
+      return [];
+    },
+  } as unknown as ContainerDocumentQueries;
+
+  const stopTray = store.watch(queries);
+  await Promise.resolve();
+  expect(calls).toEqual([undefined]);
+
+  const stopWriteQueue = store.watch(queries, { detailed: true });
+  await Promise.resolve();
+  expect(calls).toEqual([undefined, { withLeavers: true }]);
+
+  store.syncEngineRevision(1);
+  store.syncEngineRevision(2);
+  await Promise.resolve();
+  expect(calls).toEqual([
+    undefined,
+    { withLeavers: true },
+    { withLeavers: true },
+  ]);
+
+  stopWriteQueue();
+  store.syncEngineRevision(3);
+  await Promise.resolve();
+  expect(calls).toEqual([
+    undefined,
+    { withLeavers: true },
+    { withLeavers: true },
+    undefined,
+  ]);
+  stopTray();
+});
