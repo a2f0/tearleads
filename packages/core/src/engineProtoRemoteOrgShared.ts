@@ -1,8 +1,5 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import {
-  decodeCanonicalBase64Bytes,
-  encodePolicyJournalScope,
-} from "./engineProtoOrgJournalMappers";
+import { encodePolicyJournalScope } from "./engineProtoOrgJournalMappers";
 import { decodeSigningKeyPair } from "./engineProtoRemoteAuthShared";
 import {
   assertNeverOperation,
@@ -12,14 +9,12 @@ import { encodeAuthorCredentials } from "./engineProtoSyncMappers";
 import type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
-  EngineRemotePolicyHistorySignerInput,
   EngineRemotePrincipalSignerInput,
 } from "./engineRemoteOrgWorkflowTypes";
 import { IdentityPinProvenance } from "./generated/tearleads/engine/v1/org_pb";
 import type {
   RemoteGroupCommitSchema,
   RemoteOrgWorkflowRequestSchema,
-  RemotePolicyHistorySignerSchema,
   RemotePrincipalSignerSchema,
 } from "./generated/tearleads/engine/v1/remote_types_pb";
 
@@ -48,24 +43,6 @@ export function encodePrincipalSigner(
     ),
     userId: signer.userId,
   };
-}
-
-export function encodePolicySigners(
-  signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput> | undefined,
-): Array<MessageInitShape<typeof RemotePolicyHistorySignerSchema>> {
-  return (signers ?? []).map((s) => {
-    const rawPub = s.signingPublicKeyBase64 ?? s.publicKeyBase64 ?? "";
-    return {
-      ...(s.signingKeyFingerprint != null
-        ? { signingKeyFingerprint: s.signingKeyFingerprint }
-        : {}),
-      signingPublicKey: decodeCanonicalBase64Bytes(
-        rawPub,
-        "signers.signingPublicKeyBase64",
-      ),
-      userId: s.userId,
-    };
-  });
 }
 
 type GroupCommitInput = EngineRemoteGroupCommitBaseInput &
