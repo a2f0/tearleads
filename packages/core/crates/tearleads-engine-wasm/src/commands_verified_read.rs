@@ -1,5 +1,5 @@
-//! Step-driven verified reads (`importVerifiedUser`, `loadPolicyHistory`,
-//! `loadPolicyHistoryPage`, `deviceStateRead`, `listDevices`) on [`crate::sync_runtime::WasmSyncRuntime`].
+//! Step-driven verified reads (`importVerifiedUser`, `loadPolicyHistoryPage`,
+//! `deviceStateRead`, `listDevices`) on [`crate::sync_runtime::WasmSyncRuntime`].
 //!
 //! Each response advances the read once and nothing is replayed, so a read may
 //! run beside background sync even though both fill the same caches.
@@ -13,8 +13,6 @@ use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
-use tearleads_engine::admin::policy_history::PolicyHistoryReadStep;
-use tearleads_engine::admin::policy_history_directory::{GroupHistory, GroupHistoryReadStep};
 use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageReadStep;
 use tearleads_engine::auth::{DeviceChainReadStep, DeviceListReadStep};
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -27,11 +25,10 @@ use tearleads_engine::sync::verified_read::{VerifiedReadProgress, VerifiedReadSt
 use crate::commands_remote::RemoteTapeRawOutput;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
-use crate::commands_remote_org_group_keys::warm_executor_group;
 use crate::commands_remote_org_identity::{
-    encode_imported_user, encode_policy_history, prepare_import_verified_user,
-    prepare_load_policy_history, prepare_load_policy_history_page,
+    encode_imported_user, prepare_import_verified_user, prepare_load_policy_history_page,
 };
+use crate::commands_sync_creds::refresh_live_executor_enrollment_keys;
 use crate::commands_verified_device_read::{
     encode_device_list, encode_device_state, prepare_device_list, prepare_device_state_read,
 };
@@ -64,9 +61,6 @@ pub(crate) enum PreparedRead {
 /// One read and its position in it.
 pub(crate) enum VerifiedRead {
     UserIdentity(UserIdentityReadStep),
-    PolicyHistory(Box<PolicyHistoryReadStep>),
-    /// The sync executor learns the group's keys.
-    GroupHistory(Box<GroupHistoryReadStep>),
     PolicyHistoryPage(Box<PolicyHistoryPageReadStep>),
     DeviceState(Box<DeviceChainReadStep>),
     DeviceList(Box<DeviceListReadStep<'static, PureRustBulkCrypto>>),
@@ -228,13 +222,10 @@ impl WasmSyncRuntime {
         let api_origin = self.engine.config().api_origin.as_str();
         match request {
             VerifiedReadRequest::Org(spec) => match *spec {
-                spec @ OrgWorkflowSpec::ImportVerifiedUser { .. } => {
-                    prepare_import_verified_user(&mut storage, api_origin, &spec)
-                }
                 OrgWorkflowSpec::LoadPolicyHistoryPage(read) => Ok(
                     prepare_load_policy_history_page(self.executor.as_ref(), *read, now_ms),
                 ),
-                spec => prepare_load_policy_history(self.executor.as_ref(), spec, now_ms),
+                spec => prepare_import_verified_user(&mut storage, api_origin, &spec),
             },
             VerifiedReadRequest::Auth(spec) => match *spec {
                 spec @ AuthWorkflowSpec::DeviceStateRead { .. } => {
@@ -330,10 +321,8 @@ impl WasmSyncRuntime {
         match progress {
             Ok(VerifiedReadProgress::Get(path)) => Ok(VerifiedReadProgress::Get(path)),
             Ok(VerifiedReadProgress::Done(output)) => {
-                // An answer found locally may arrive while another workflow replays
-                // with the keys this would change.
-                if answered || !self.driver.has_open_replay() {
-                    self.on_verified_read_committed(host, &st.read, &output);
+                if matches!(st.read, VerifiedRead::DeviceState(_)) {
+                    refresh_live_executor_enrollment_keys(host, self);
                 }
                 Ok(VerifiedReadProgress::Done(output.encode()))
             }
@@ -365,23 +354,6 @@ impl WasmSyncRuntime {
             executor.note_trust_commit();
         }
     }
-
-    /// Shares what a finished read verified with the live sync executor.
-    fn on_verified_read_committed<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        read: &VerifiedRead,
-        output: &VerifiedReadResult,
-    ) {
-        if let Some(executor) = self.executor.as_mut()
-            && let VerifiedReadResult::GroupHistory(group) = output
-        {
-            warm_executor_group(executor, None, &group.summary);
-        }
-        if matches!(read, VerifiedRead::DeviceState(_)) {
-            crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
-        }
-    }
 }
 
 fn record_read_incident<H: EngineHostCallbacks>(
@@ -391,9 +363,7 @@ fn record_read_incident<H: EngineHostCallbacks>(
     err: &SyncError,
 ) {
     let operation = match st.read {
-        VerifiedRead::PolicyHistory(_)
-        | VerifiedRead::GroupHistory(_)
-        | VerifiedRead::PolicyHistoryPage(_) => "principal.policy.recover",
+        VerifiedRead::PolicyHistoryPage(_) => "principal.policy.recover",
         _ => st.names.operation,
     };
     tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
@@ -411,8 +381,6 @@ fn record_read_incident<H: EngineHostCallbacks>(
 /// Verified result of a finished read.
 enum VerifiedReadResult {
     UserIdentity(Box<TrustedUserIdentityPin>),
-    PolicyHistory(Box<tearleads_engine::admin::policy_history::VerifiedPrincipalHistorySummary>),
-    GroupHistory(Box<GroupHistory>),
     /// Only for display, and already encoded.
     PolicyHistoryPage(Value),
     DeviceState(
@@ -425,14 +393,6 @@ impl VerifiedReadResult {
     fn encode(self) -> ReadOutput {
         match self {
             Self::UserIdentity(pin) => encode_imported_user(&pin),
-            Self::PolicyHistory(summary) => (
-                encode_policy_history(*summary, None),
-                vec!["org-manager", "system-monitor"],
-            ),
-            Self::GroupHistory(group) => (
-                encode_policy_history(group.summary, Some(group.role)),
-                vec!["org-manager", "system-monitor"],
-            ),
             // Invalidating the view that asked would make it ask again.
             Self::PolicyHistoryPage(page) => (page, Vec::new()),
             Self::DeviceState(snapshot) => (
@@ -465,16 +425,6 @@ impl VerifiedRead {
             Self::UserIdentity(step) => {
                 done(step.step(storage, api_origin, now_iso, body)?, |pin| {
                     VerifiedReadResult::UserIdentity(Box::new(pin))
-                })
-            }
-            Self::PolicyHistory(step) => {
-                done(step.step(storage, api_origin, now_iso, body)?, |summary| {
-                    VerifiedReadResult::PolicyHistory(Box::new(summary))
-                })
-            }
-            Self::GroupHistory(step) => {
-                done(step.step(storage, api_origin, now_iso, body)?, |group| {
-                    VerifiedReadResult::GroupHistory(Box::new(group))
                 })
             }
             Self::PolicyHistoryPage(step) => done(

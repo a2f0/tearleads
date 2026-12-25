@@ -325,7 +325,6 @@ export function dispatchExtraEngineCommand(
     case "remoteBillingWorkflow":
     case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
-    case "openGroupName":
       return dispatchWorkflowEngineCommand(engine, request, syncRunner);
     case "getOrgReadModel":
     case "listOrgSyncPauses":

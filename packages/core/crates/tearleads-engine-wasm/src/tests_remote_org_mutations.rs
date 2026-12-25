@@ -329,51 +329,36 @@ pub(crate) fn build_two_version_group_chain(
 }
 
 #[test]
-fn remote_org_load_verified_merkle_policy_history() {
+fn a_page_of_a_history_records_how_far_it_was_verified() {
     let (host, mut state) = setup_sync(true);
-    let alice = gen_keys(0x65);
-    let bob = gen_keys(0x75);
+    let (alice, bob) = (gen_keys(0x65), gen_keys(0x75));
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
     hold_directory_with(&host, &alice, &g2.head);
-    let bad_fp = call_raw(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "loadPolicyHistory",
-            "organizationId": ORG_ID,
-            "principalType": "group",
-            "principalId": GROUP_ID,
-            "pinnedStateHash": g2.head.state_hash,
-            "signers": [{
-                "userId": USER_ID,
-                "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-                "signingKeyFingerprint": "0".repeat(64)
-            }],
-        }),
-    );
+    let mut read = json!({
+        "operation": "loadPolicyHistoryPage",
+        "organizationId": ORG_ID,
+        "principalType": "group",
+        "principalId": GROUP_ID,
+        "pinnedStateHash": g2.head.state_hash,
+        "signers": [{
+            "userId": USER_ID,
+            "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
+            "signingKeyFingerprint": "0".repeat(64),
+        }],
+    });
+    let bad_fp = call_raw(&host, &mut state, "remoteOrgWorkflow", &read);
     assert_eq!(bad_fp["ok"], false);
     assert_eq!(bad_fp["code"], "invalid_params");
 
-    let hist_start = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "loadPolicyHistory",
-            "organizationId": ORG_ID,
-            "principalType": "group",
-            "principalId": GROUP_ID,
-            "pinnedStateHash": g2.head.state_hash,
-            "signers": [{ "userId": USER_ID, "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key) }],
-        }),
-    );
-    let (h_id, hm, _, _) = first_http(&hist_start);
-    assert_eq!(hm, "GET");
+    read["signers"][0]["signingKeyFingerprint"] = json!(alice.signing_fp);
+    let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read);
+    let (request, method, ..) = first_http(&started);
+    assert_eq!(method, "GET");
     let history = two_version_history(&g1, &g2);
-    let hist_done = deliver_json(&host, &mut state, h_id, 200, &history);
-    assert_eq!(hist_done["lastWorkflowResult"]["ok"], true);
-    assert_eq!(hist_done["lastWorkflowResult"]["data"]["treeSize"], 2);
+    let done = deliver_json(&host, &mut state, request, 200, &history);
+    let result = &done["lastWorkflowResult"];
+    assert_eq!(result["ok"], true, "{done}");
+    assert_eq!(result["data"]["entries"].as_array().unwrap().len(), 2);
     let mut storage = HostStoragePort::new(&host);
     let cp = get_principal_policy_checkpoint(&mut storage, "group", GROUP_ID)
         .unwrap()

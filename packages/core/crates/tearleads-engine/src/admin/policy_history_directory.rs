@@ -113,20 +113,6 @@ pub fn organization_names<S: StoragePort + ?Sized>(
     }))
 }
 
-/// What the newest policy that this device has verified for `organization_id`
-/// says `group_id` is, if this device holds that policy.
-///
-/// # Errors
-/// Returns [`SyncError`] if storage cannot be read.
-pub fn organization_group_role<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    group_id: &str,
-) -> Result<Option<GroupRole>, SyncError> {
-    Ok(held_directory(storage, organization_id)?
-        .map(|directory| GroupRole::in_directory(&directory, group_id)))
-}
-
 /// Who founded the organization, if this device holds a policy of it.
 pub(super) fn founder_of<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -207,16 +193,6 @@ pub enum GroupRole {
 }
 
 impl GroupRole {
-    /// The name that the client knows it by.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Admins => "admins",
-            Self::Members => "members",
-            Self::Custom => "custom",
-        }
-    }
-
     #[must_use]
     pub(super) fn in_directory(
         directory: &OrganizationAuthorityDescriptor,

@@ -287,11 +287,10 @@ Rust. Step-driven RPCs on `EngineSyncService`, `EngineRemoteWorkflowService`,
 sync-coupled container/document mutations return a `SyncStatus` message
 containing an ordered list of `HostEffect` values
 ([`sync_types.proto`](../../packages/core/proto/tearleads/engine/v1/sync_types.proto));
-local/utility RPCs (`ClearRemoteSyncState`, `OpenGroupName`,
-`TakeRemoteWorkflowResult`, `SeedLocal*`, `SeedVerifyLocal`,
-`ResolveBillingView`) return their own typed responses without `SyncStatus`.
-The host executes each effect asynchronously and delivers results back via
-`EngineSyncService`:
+local/utility RPCs (`ClearRemoteSyncState`, `TakeRemoteWorkflowResult`,
+`SeedLocal*`, `SeedVerifyLocal`, `ResolveBillingView`) return their own typed
+responses without `SyncStatus`. The host executes each effect asynchronously and
+delivers results back via `EngineSyncService`:
 
 | `HostEffect` | Host action | Feedback RPC | Required invariants |
 | --- | --- | --- | --- |
@@ -359,8 +358,7 @@ A narrow set of `*_json` fields intentionally carry **opaque HTTP wire JSON
 objects** that originate from or are signed for the REST API. Hosts treat these
 fields as opaque JSON without mutating key names or schema structure:
 
-- **Request fields** (`OpenGroupNameRequest.projection_json`,
-  `pairing_session_handoff_json`): carry both
+- **Request field** (`pairing_session_handoff_json`): carries both
   `[(require_well_formed) = true]` and `[(zeroize) = true]`.
 - **Workflow result payload** (`data_json` on `TakeRemoteWorkflowResultResponse`
   and `RemoteWorkflowResult`, the `remote_workflow` arm of

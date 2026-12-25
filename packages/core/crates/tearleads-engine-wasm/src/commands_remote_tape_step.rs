@@ -480,7 +480,7 @@ pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
         "revokeGrant" | "revoke" => "principal.grant.revoke",
         "createGrant" => "principal.grant.create",
         "flushPersonalOrgRotation" => ROTATION_OPERATION,
-        "commitGroupPolicy" | "loadPolicyHistory" | "syncReadModel" => "principal.policy.recover",
+        "commitGroupPolicy" | "syncReadModel" => "principal.policy.recover",
         other => other,
     };
     tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(

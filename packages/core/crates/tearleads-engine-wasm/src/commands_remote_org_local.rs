@@ -27,9 +27,7 @@ use tearleads_viewmodels::slice::SliceId;
 
 #[cfg(test)]
 use crate::commands::{opt_bool, opt_str, req_str};
-use crate::commands_remote_org_admission::{
-    FlushPersonalOrgRotationSpec, VerifyRosterRecipientSpec,
-};
+use crate::commands_remote_org_admission::FlushPersonalOrgRotationSpec;
 use crate::commands_remote_org_groups_parse::GroupCommitSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
 #[cfg(test)]
@@ -97,13 +95,6 @@ pub(crate) enum OrgWorkflowSpec {
         user_id: String,
         required: bool,
     },
-    LoadPolicyHistory {
-        organization_id: String,
-        principal_type: String,
-        principal_id: String,
-        pinned_state_hash: Option<String>,
-        signers: Vec<PrincipalPolicySignerKey>,
-    },
     LoadPolicyHistoryPage(Box<PolicyHistoryPageRead>),
     ImportVerifiedUser {
         /// Whose policies say who an `observed` user is.
@@ -116,7 +107,6 @@ pub(crate) enum OrgWorkflowSpec {
         use_cached_pin: bool,
         pin_only: bool,
     },
-    VerifyRosterRecipient(Box<VerifyRosterRecipientSpec>),
     FlushPersonalOrgRotation(Box<FlushPersonalOrgRotationSpec>),
 }
 

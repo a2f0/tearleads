@@ -10,9 +10,7 @@ use tearleads_proto::engine::v1::{
 };
 
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
-use crate::commands_remote_org_admission::{
-    FlushPersonalOrgRotationSpec, VerifyRosterRecipientSpec,
-};
+use crate::commands_remote_org_admission::FlushPersonalOrgRotationSpec;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
 use crate::proto_dispatch::{EngineProtoError, require_opt_non_empty};
@@ -186,20 +184,6 @@ fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, E
     })
 }
 
-fn decode_load_policy_history(
-    req: &RemoteOrgWorkflowRequest,
-) -> Result<OrgWorkflowSpec, EngineProtoError> {
-    Ok(OrgWorkflowSpec::LoadPolicyHistory {
-        organization_id: require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?
-            .to_owned(),
-        principal_type: require_opt_non_empty(req.principal_type.as_deref(), "principalType")?
-            .to_owned(),
-        principal_id: require_opt_non_empty(req.principal_id.as_deref(), "principalId")?.to_owned(),
-        pinned_state_hash: opt_string(req.pinned_state_hash.as_deref(), "pinnedStateHash")?,
-        signers: decode_policy_signers_proto(&req.policy_signers)?,
-    })
-}
-
 fn decode_load_policy_history_page(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
@@ -268,21 +252,6 @@ fn decode_org_and_user_ids(
         require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?.to_owned(),
         require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned(),
     ))
-}
-
-fn decode_verify_roster_recipient(
-    req: &RemoteOrgWorkflowRequest,
-) -> Result<OrgWorkflowSpec, EngineProtoError> {
-    let (organization_id, user_id) = decode_org_and_user_ids(req)?;
-    Ok(OrgWorkflowSpec::VerifyRosterRecipient(Box::new(
-        VerifyRosterRecipientSpec {
-            organization_id,
-            user_id,
-            members_group_id: opt_string(req.members_group_id.as_deref(), "membersGroupId")?,
-            members_state_hash: opt_string(req.members_state_hash.as_deref(), "membersStateHash")?,
-            signers: decode_policy_signers_proto(&req.policy_signers)?,
-        },
-    )))
 }
 
 fn decode_flush_personal_org_rotation(
@@ -401,10 +370,8 @@ pub(crate) fn decode_remote_org_workflow_request(
                 })?,
             }
         }
-        RemoteOrgWorkflowOperation::LoadPolicyHistory => decode_load_policy_history(req)?,
         RemoteOrgWorkflowOperation::LoadPolicyHistoryPage => decode_load_policy_history_page(req)?,
         RemoteOrgWorkflowOperation::ImportVerifiedUser => decode_import_verified_user(req)?,
-        RemoteOrgWorkflowOperation::VerifyRosterRecipient => decode_verify_roster_recipient(req)?,
         RemoteOrgWorkflowOperation::FlushPersonalOrgRotation => {
             decode_flush_personal_org_rotation(req)?
         }

@@ -1,9 +1,9 @@
 //! A person whom another admin has just removed from the organization, while this
 //! device still lists them. The user adds them to a group.
 
+use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::org_read_model::{
-    OrgDirectoryUserStatus, load_org_directory_users, load_org_read_model_state,
-    purge_org_read_model_projection,
+    OrgDirectoryUserStatus, load_org_directory_users, purge_org_read_model_projection,
 };
 
 use super::*;
@@ -237,19 +237,18 @@ impl Installs {
         bob.map(|user| user.status)
     }
 
-    /// Why Bob is taken for who he is, by the Members that the device has listed.
-    fn check_bob(&mut self) -> Value {
-        let storage = &mut HostStoragePort::new(&self.device.host);
-        let listed = load_org_read_model_state(storage, ORG_ID).unwrap();
-        let checked = self.call(&json!({
-            "operation": "verifyRosterRecipient",
-            "organizationId": ORG_ID,
-            "userId": BOB_ID,
-            "membersGroupId": MEMBER_GRP,
-            "membersStateHash": listed.unwrap().member_group_state_hash,
-        }));
-        assert_eq!(checked["ok"], true, "{checked}");
-        checked["data"]["status"].clone()
+    /// As long as Bob is a member, he may join a group, and the device knows him from then
+    /// on. The server does not take the change.
+    fn meet_bob(&mut self) {
+        let commit = self.add_bob(GROUP_ID);
+        assert_eq!(members(&commit, "groupPolicy"), [BOB_ID]);
+        let refusal = json!({ "error": "not now", "code": "forbidden" });
+        let Groups { host, state, .. } = &mut self.device;
+        let refused = deliver_json(host, state, self.sent, 403, &refusal);
+        let outcome = &refused["lastWorkflowResult"]["data"]["outcome"];
+        assert_eq!(outcome, "initial_refusal", "{refused}");
+        let known = get_trusted_user_identity_pin(&mut HostStoragePort::new(host), API, BOB_ID);
+        assert!(known.unwrap().is_some());
     }
 
     /// Loads the newest policies.
@@ -257,7 +256,7 @@ impl Installs {
         let nobody = gen_keys(0xb1);
         for id in [ADMIN_GRP, GROUP_ID, MEMBER_GRP] {
             let server = &self.server.host;
-            let read = load_history(&mut self.device, server, &nobody, id, &Value::Null);
+            let read = load_history(&mut self.device, server, &nobody, id);
             assert_eq!(read["ok"], true, "{read}");
         }
         assert_eq!(newest(&self.device, ORG_ID), newest(&self.server, ORG_ID));
@@ -300,7 +299,7 @@ fn members(commit: &Value, policy: &str) -> Vec<String> {
 fn a_removed_member_does_not_come_back() {
     for (group, has_read) in [(GROUP_ID, false), (MEMBER_GRP, false), (MEMBER_GRP, true)] {
         let mut installs = Installs::new(Some("active"));
-        assert_eq!(installs.check_bob(), "roster_vouched");
+        installs.meet_bob();
         installs.remove_bob();
         if has_read {
             installs.read_list();
@@ -317,7 +316,7 @@ fn a_link_brings_a_removed_member_back_only_on_purpose() {
     for group in [GROUP_ID, MEMBER_GRP] {
         let mut installs = Installs::new(Some("active"));
         installs.link_bob();
-        assert_eq!(installs.check_bob(), "verified");
+        installs.meet_bob();
         installs.remove_bob();
         installs.assert_refused(group);
 

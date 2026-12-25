@@ -1,11 +1,26 @@
 import { describe, expect, test } from "bun:test";
+import { create } from "@bufbuild/protobuf";
 import type { EngineDomainMethods } from "./engineCommandTypes";
+import type {
+  AsyncEngineProtoClients,
+  EngineProtoClients,
+} from "./engineProtoClients";
 import { buildSyncInstallCredentialsRequest } from "./engineProtoSyncMappers";
+import {
+  createAsyncSyncProtoMethods,
+  createSyncProtoMethods,
+} from "./engineProtoSyncMethods";
 import type { EngineSliceMethods } from "./engineSliceTypes";
 import { openMemoryEngineWasmHost } from "./engineWasm.testUtils";
 import { encodeBase64 } from "./engineWasmCodec";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import { createHashServiceClient } from "./generated/tearleads/core/v1/hash_client";
+import {
+  RealtimeState,
+  SessionStanding,
+  SyncLifecycle,
+  SyncStatusSchema,
+} from "./generated/tearleads/engine/v1/sync_types_pb";
 import { openNativeMemoryEngine } from "./native";
 import { createNativeCoreTransport } from "./nativeCore";
 import { createPqcClient } from "./pqcClient";
@@ -62,16 +77,7 @@ function runCredentialsAndReplacementSuite(
     userId: "alice",
   });
 
-  // 1. A group's name is read only from a policy the engine has verified.
-  expect(() =>
-    engine.openGroupName({
-      groupId: "grp-named",
-      organizationId: "org-unwrap",
-      stateHash: "b".repeat(64),
-    }),
-  ).toThrow(/missing or stale/);
-
-  // 2. Empty memberUserIds in groupPolicies must be rejected identically to JSON.
+  // 1. Empty memberUserIds in groupPolicies must be rejected identically to JSON.
   expect(() =>
     engine.syncInstallCredentials({
       author: {
@@ -95,7 +101,7 @@ function runCredentialsAndReplacementSuite(
     }),
   ).toThrow(TearleadsCoreError);
 
-  // 3. Full credentials install (callerKeys, userTargets, groupPolicies + historicalHeads, signerPublicKeys).
+  // 2. Full credentials install (callerKeys, userTargets, groupPolicies + historicalHeads, signerPublicKeys).
   const installed = engine.syncInstallCredentials({
     author: {
       organizationId: "org-unwrap",
@@ -148,7 +154,7 @@ function runCredentialsAndReplacementSuite(
   });
   expect(installed.credentialsInstalled).toBe(true);
 
-  // 4. ClearRemoteSyncState forwards `replacement` over Protobuf (fails closed with enrollment_required when unenrolled).
+  // 3. ClearRemoteSyncState forwards `replacement` over Protobuf (fails closed with enrollment_required when unenrolled).
   engine.bootstrapLocalRootContainer({
     containerId: "root-old-ts",
     organizationId: "org-old-ts",
@@ -167,7 +173,7 @@ function runCredentialsAndReplacementSuite(
   ).toThrow(/enrollment_required/i);
 }
 
-describe("EngineSyncService credentials, group names, and replacement reset", () => {
+describe("EngineSyncService credentials and replacement reset", () => {
   const fixture = buildCredentialKeys();
 
   // Lost on the way, each share would replace the keys that live sync works with.
@@ -192,7 +198,7 @@ describe("EngineSyncService credentials, group names, and replacement reset", ()
     }
   });
 
-  test("WASM host installs credentials, names only verified groups, and handles replacement reset", async () => {
+  test("WASM host installs credentials and handles replacement reset", async () => {
     const { close, host } = await openMemoryEngineWasmHost();
     try {
       runCredentialsAndReplacementSuite(host, fixture);
@@ -201,7 +207,7 @@ describe("EngineSyncService credentials, group names, and replacement reset", ()
     }
   });
 
-  test("Native host installs credentials, names only verified groups, and handles replacement reset", () => {
+  test("Native host installs credentials and handles replacement reset", () => {
     const engine = openNativeMemoryEngine();
     try {
       runCredentialsAndReplacementSuite(engine, fixture);
@@ -209,4 +215,96 @@ describe("EngineSyncService credentials, group names, and replacement reset", ()
       engine.close();
     }
   });
+});
+
+type CredentialsRequest = ReturnType<
+  typeof buildSyncInstallCredentialsRequest
+>["request"];
+
+const SECRETS = ["author", "group", "user", "folder"];
+
+/** Every secret key that `request` carries. */
+function secretsIn({ author, callerKeys, knownKeks }: CredentialsRequest) {
+  return [
+    ...(author.signerSecretKey ? [author.signerSecretKey] : []),
+    ...Object.values(callerKeys?.groupSecretKeysByEpochId ?? {}),
+    ...Object.values(callerKeys?.userSecretKeysByFingerprint ?? {}),
+    ...Object.values(knownKeks),
+  ];
+}
+
+/** Both clients on an engine that notes the secrets as it reads them. */
+function engineThatReadsSecrets(refusal?: Error) {
+  const sent: Uint8Array[] = [];
+  const read: string[] = [];
+  const answer = (request: CredentialsRequest) => {
+    for (const secret of secretsIn(request)) {
+      sent.push(secret);
+      read.push(new TextDecoder().decode(secret));
+    }
+    if (refusal) throw refusal;
+    const status = create(SyncStatusSchema, {
+      credentialsInstalled: true,
+      lifecycle: SyncLifecycle.ACTIVE,
+      realtimeState: RealtimeState.DISCONNECTED,
+      sessionStanding: SessionStanding.USABLE,
+    });
+    return { status };
+  };
+  const answerLater = async (request: CredentialsRequest) => {
+    await Promise.resolve();
+    return answer(request);
+  };
+  const clients = {
+    async: createAsyncSyncProtoMethods(
+      {
+        sync: { syncInstallCredentials: answerLater },
+      } as unknown as AsyncEngineProtoClients,
+      "seed",
+    ),
+    sync: createSyncProtoMethods(
+      { sync: { syncInstallCredentials: answer } } as unknown as Pick<
+        EngineProtoClients,
+        "sync"
+      >,
+      "seed",
+    ),
+  };
+  return { clients, read, sent };
+}
+
+describe("syncInstallCredentials wipes the secret keys once the engine has read them", () => {
+  const credentials = {
+    author: {
+      organizationId: "org-1",
+      signerDeviceId: "dev-1",
+      signerPublicKeyBase64: btoa("public"),
+      signerSecretKeyBase64: btoa("author"),
+      signerUserId: "alice",
+    },
+    callerKeys: {
+      groupSecretKeysByEpochId: { "epoch-1": btoa("group") },
+      userSecretKeysByFingerprint: { "fp-1": btoa("user") },
+    },
+    knownKeks: { "folder-1": btoa("folder") },
+  };
+
+  for (const kind of ["sync", "async"] as const) {
+    for (const refusal of [undefined, new Error("refused")]) {
+      test(`${kind} client, ${refusal ? "refused" : "installed"}`, async () => {
+        const { clients, read, sent } = engineThatReadsSecrets(refusal);
+        const install = async () =>
+          clients[kind].syncInstallCredentials(credentials);
+        if (refusal) {
+          await expect(install()).rejects.toThrow("refused");
+        } else {
+          expect((await install()).credentialsInstalled).toBe(true);
+        }
+        expect(read).toEqual(SECRETS);
+        expect(sent.map((secret) => secret.some((byte) => byte !== 0))).toEqual(
+          SECRETS.map(() => false),
+        );
+      });
+    }
+  }
 });

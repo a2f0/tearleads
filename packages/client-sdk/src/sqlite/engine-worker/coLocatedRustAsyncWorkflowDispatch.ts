@@ -162,20 +162,19 @@ async function dispatchAsyncRemoteWorkflowCommand(
   }
 }
 
-type AsyncPolicyOrKeyCommand = Extract<
+type AsyncPolicyJournalCommand = Extract<
   AsyncProjectionAndRemoteCommand,
   {
     readonly method:
       | "getPolicyJournalStatus"
       | "abandonPolicyJournal"
-      | "discardUnreadablePolicyJournal"
-      | "openGroupName";
+      | "discardUnreadablePolicyJournal";
   }
 >;
 
-async function dispatchAsyncPolicyOrKeyCommand(
+async function dispatchAsyncPolicyJournalCommand(
   engine: AsyncEngineHost,
-  command: AsyncPolicyOrKeyCommand,
+  command: AsyncPolicyJournalCommand,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "getPolicyJournalStatus":
@@ -198,11 +197,6 @@ async function dispatchAsyncPolicyOrKeyCommand(
           .discarded,
         kind: "policyJournalDiscarded",
       };
-    case "openGroupName":
-      return {
-        ...(await engine.openGroupName(command.params)),
-        kind: "groupNameOpened",
-      };
   }
 }
 
@@ -223,8 +217,7 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "getPolicyJournalStatus":
     case "abandonPolicyJournal":
     case "discardUnreadablePolicyJournal":
-    case "openGroupName":
-      return dispatchAsyncPolicyOrKeyCommand(engine, command);
+      return dispatchAsyncPolicyJournalCommand(engine, command);
     case "setContainerPrimaryDocument": {
       const result = await editFolderThenKickAfterWrite(
         () => sync.kickAfterWrite(),

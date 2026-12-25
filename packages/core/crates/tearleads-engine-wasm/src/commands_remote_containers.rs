@@ -106,23 +106,6 @@ pub(crate) fn current_user_targets(
     Ok(current.map(|(id, it)| (id.clone(), it.clone())).collect())
 }
 
-/// Merges fallback trusted signer public keys without overwriting explicit ones.
-pub(crate) fn merge_signer_public_keys(
-    primary: &tearleads_engine::sync::WriterKeyMap,
-    fallback: Option<&tearleads_engine::sync::WriterKeyMap>,
-) -> tearleads_engine::sync::WriterKeyMap {
-    let Some(fb) = fallback else {
-        return primary.clone();
-    };
-    let mut merged = primary.clone();
-    for (k, v) in fb {
-        if !merged.contains_key(k) {
-            let _ = merged.insert(k.clone(), v.clone());
-        }
-    }
-    merged
-}
-
 pub(crate) struct MutationCacheUpdate {
     pub(crate) evict_container_ids: StringSet,
     pub(crate) prime_projection: Option<(String, Value)>,

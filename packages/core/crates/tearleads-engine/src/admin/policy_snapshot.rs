@@ -28,7 +28,7 @@ pub(super) struct CachedPolicy {
     pub(super) snapshot: CurrentPrincipalPolicySnapshot,
 }
 
-/// Loads the policy of a principal that `loadPolicyHistory` verified earlier.
+/// Loads the policy of a principal whose history was verified earlier.
 ///
 /// The next policy copies this one's members, grants and envelopes and is then
 /// signed. The loader has checked each of them against the principal and the state
@@ -266,7 +266,7 @@ pub fn group_policy_ref(summary: &VerifiedPrincipalHistorySummary) -> GroupPrinc
     build_group_policy_ref(summary, None)
 }
 
-/// Loads the group policy that `loadPolicyHistory` or a commit left in the cache.
+/// Loads the group policy that a verified read or a commit left in the cache.
 ///
 /// # Errors
 /// Returns [`SyncError`] if the group's current policy is not cached under

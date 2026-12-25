@@ -197,7 +197,7 @@ fn a_change_whose_place_is_taken_was_not_made() {
     // What somebody else makes of the same state.
     let (id, _, other) = ask_for(&mut groups, "deleteGroup", &json!({}));
     let Groups { host, state, .. } = &mut groups;
-    let _ = deliver_json(host, state, id, 409, &json!({ "error": "no" }));
+    let _ = deliver_json(host, state, id, 403, &json!({ "error": "no" }));
     // This refusal was the first answer, so there is nothing to find out.
     assert_eq!((saved(&groups), told(&groups)), (0, Vec::new()));
     states.push(other["organizationPolicy"].clone());

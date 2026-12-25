@@ -322,7 +322,6 @@ function dispatchExtraCommand(
     case "remoteBillingWorkflow":
     case "remoteRootBillingAdmin":
     case "takeRemoteWorkflowResult":
-    case "openGroupName":
       return dispatchAsyncWorkflowCommand(engine, command, sync);
     case "getOrgReadModel":
     case "listOrgSyncPauses":
