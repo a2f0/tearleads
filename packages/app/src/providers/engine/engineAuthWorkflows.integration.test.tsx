@@ -7,7 +7,6 @@ import {
   approveEngineDevicePairing,
   beginEngineTwoFactorSetup,
   cancelEngineDevicePairing,
-  deriveSeedPhraseRootIdentity,
   disableEngineTwoFactor,
   enableEngineTwoFactor,
   finishEngineDevicePairing,
@@ -35,6 +34,7 @@ import {
   makeBaseSyncStatus,
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
+import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 
 test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy retries, claim tokens, enrolled devices, and auth errors", async () => {
   const tearleads = await createTestTearleads();
@@ -190,7 +190,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     userId: "user-1",
   });
   const seedPhrase = createIdentitySeedPhrase();
-  const rootIdentity = await deriveSeedPhraseRootIdentity(seedPhrase);
+  const rootIdentity = await testEngineIdentityKeys.derivePublic(seedPhrase);
   const expectedRoots: unknown[] = [];
   const harness = createWorkflowTransportHarness({
     onWorkflow: (_kind, operation, input) => {
@@ -418,7 +418,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     expect(await revokeEngineSession(harness.client, "sess-1")).toBe(true);
 
     // The engine recovered another account than the page asked for.
-    const other = await deriveSeedPhraseRootIdentity(
+    const other = await testEngineIdentityKeys.derivePublic(
       createIdentitySeedPhrase(),
     );
     const refused = await recoverEngineWithSeedPhrase(

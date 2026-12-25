@@ -1,6 +1,8 @@
 import {
+  createBrowserEngineIdentityKeys,
   createBrowserRustEngineClient,
   type EngineClient,
+  type EngineIdentityKeys,
 } from "@tearleads/client-sdk";
 import { deleteBrowserRustEngineDatabase } from "@tearleads/client-sdk/sqlite";
 import type {
@@ -22,6 +24,11 @@ function randomHexKey32Bytes(): string {
 /** This build's own worker. The development servers have one fixed name. */
 function releaseWorkerUrl(): string | undefined {
   return process.env.BUN_PUBLIC_ENGINE_WORKER_URL;
+}
+
+/** Creates and derives identity keys in this build's worker, with no database. */
+export function createWebEngineIdentityKeys(): EngineIdentityKeys {
+  return createBrowserEngineIdentityKeys({ workerUrl: releaseWorkerUrl() });
 }
 
 /**

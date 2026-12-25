@@ -36,7 +36,7 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 
 | Step | Callers | Does a secret leave the worker? | Engine RPC |
 | --- | --- | --- | --- |
-| Derives both root key pairs from the seed phrase before a recovery, keeps the public halves and zeroes the rest (`deriveSeedPhraseRootIdentity` in [`engineSeedRecoveryOrchestrator.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineSeedRecoveryOrchestrator.ts)) | [`useDevicePairingAndRecoveryActions.ts`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no, the page has the phrase already | None. The fingerprint names the account's local database, so it is needed before the engine can open that. Step 7 below would move it |
+| Derives both root key pairs from the seed phrase before a recovery, and hands over the public ones (`derivePublic` in [`engineIdentityKeys.ts`](../../../packages/client-sdk/src/engine/engineIdentityKeys.ts)) | [`useDevicePairingAndRecoveryActions.ts`](../../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts) | no, the page has the phrase already | `EngineIdentityService`, in an engine without a database. The fingerprint names the account's local database, so it is needed before the engine can open that |
 
 ### Secrets the page sends to the engine
 
@@ -263,20 +263,21 @@ changing too.
    change uses the enrolled device when there is one, and no root key after a
    removal. The engine
    [decides that](../user-device-pairing.md#changing-the-users-devices).
-6. **Drop the second bundle check.** Done. `importVerifiedUser` returns the bundle
-   fingerprint for a link to somebody else. For a link to the user's own account,
-   `setIdentityAccountBinding` returns it, since that needs no session and works
-   before the sign-in has pinned the user's keys. A user id that no server has
-   confirmed gets neither link nor pin. Only `deriveSeedPhraseRootIdentity` in
-   `engine-workflows/auth` reaches the page's WASM now, until step 7. Still open:
+6. **Drop the second bundle check.** Done. `importVerifiedUser` returns the
+   bundle fingerprint for a link to somebody else. For a link to the user's own
+   account, `setIdentityAccountBinding` returns it, since that needs no session
+   and works before the sign-in has pinned the user's keys. A user id that no
+   server has confirmed gets neither link nor pin. Nothing in
+   `engine-workflows/auth` reaches the page's WASM now. Still open:
    `userIdentities.createLink` in the SDK hashes on the page and under the whole
    API address, so the engine refuses its links where that address has a path.
 7. **An identity service that needs no open database.** It creates an identity,
    derives one from a phrase, and checks and exports a key package. In three PRs.
    The first is done: `EngineIdentityService` has the calls, and the worker
    [answers them without a database](../../../packages/client-sdk/src/sqlite/engine-worker/README.md#calls-without-a-database).
-   The page does not use them yet. The second moves creating and deriving over,
-   the third the key package. A pairing session needs state in the worker, so it
+   The second is done too: the app creates and derives identities with them, on
+   the native shells in an engine over an empty in-memory database. The third
+   moves the key package over. A pairing session needs state in the worker, so it
    waits for step 9.
 8. **Sign-in and removal as single operations.** The engine picks the key (done),
    signs in, enrolls and rotates. Removal includes its rotation and its retry.

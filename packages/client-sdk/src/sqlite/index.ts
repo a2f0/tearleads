@@ -23,7 +23,6 @@ export {
 export {
   type CreateBrowserRustEngineCoordinatorOptions,
   createBrowserRustEngineCoordinator,
-  DEFAULT_RUST_ENGINE_WORKER_URL,
   type DeleteBrowserRustEngineDatabaseOptions,
   deleteBrowserRustEngineDatabase,
 } from "./engine-worker/browserRustEngineCoordinator";
@@ -103,3 +102,4 @@ export type {
   CoLocatedSqliteDatabase,
   CoLocatedSqliteStatement,
 } from "./engine-worker/protocol";
+export { DEFAULT_RUST_ENGINE_WORKER_URL } from "./engine-worker/shortLivedRustEngineWorker";
