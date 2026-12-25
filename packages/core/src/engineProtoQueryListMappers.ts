@@ -5,6 +5,7 @@ import type {
   EngineContactIdentityCandidate,
   EngineFailedTry,
   EngineListContactIdentityCandidatesOptions,
+  EngineListPendingWritesInput,
   EnginePendingLeaver,
   EnginePendingWritesResult,
 } from "./engineQueryTypes";
@@ -78,6 +79,17 @@ export function buildListContactIdentityCandidatesRequest(
       : {}),
     ...(localIds !== undefined ? { localIds } : {}),
     ...(options?.userId !== undefined ? { userId: options.userId } : {}),
+  };
+}
+
+export function buildListPendingWritesRequest(
+  options?: EngineListPendingWritesInput,
+) {
+  return {
+    ...(options?.limit !== undefined
+      ? { limit: toOptionalUint32(options.limit, "limit") }
+      : {}),
+    withLeavers: options?.withLeavers ?? false,
   };
 }
 

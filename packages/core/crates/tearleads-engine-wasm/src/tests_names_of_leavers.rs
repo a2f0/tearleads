@@ -8,12 +8,18 @@ use crate::tests_proto_dispatch::call_proto;
 const LIST: &str = "tearleads.engine.v1.EngineQueryService/ListPendingWrites";
 
 impl Device {
+    fn queue(&mut self, with_leavers: bool) -> ListPendingWritesResponse {
+        let request = ListPendingWritesRequest {
+            with_leavers,
+            ..ListPendingWritesRequest::default()
+        };
+        call_proto(&self.host, &mut self.state, LIST, &request).unwrap()
+    }
+
     /// What the queue says that `folder` waits for: a name, whether it is a folder, and how
     /// many more there are.
     fn waited_for_by(&mut self, folder: &str) -> Option<(Option<String>, bool, u64)> {
-        let request = ListPendingWritesRequest::default();
-        let writes: ListPendingWritesResponse =
-            call_proto(&self.host, &mut self.state, LIST, &request).unwrap();
+        let writes = self.queue(true);
         let mut intents = writes.local_intents.iter();
         let moved = intents.find(|i| i.subject_id == folder).unwrap();
         let leaver = writes.intent_leavers.get(&moved.id)?;
@@ -36,6 +42,53 @@ fn it_names_the_note_that_has_to_leave_until_it_has_left() {
     let mut storage = HostStoragePort::new(&device.host);
     let lane = LocalIntentLane::DocumentPlacement;
     assert!(delete_local_intent_by_lane_subject(&mut storage, lane, OTHER_DOC).unwrap());
+    assert_eq!(device.waited_for_by(CTR_ID), None);
+}
+
+/// The reason takes a while to work out if many notes wait.
+#[test]
+fn it_does_so_only_if_it_is_asked_to() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note(NOTE, CTR_ID, INNER);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_eq!(device.queue(true).intent_leavers.len(), 1);
+    assert!(device.queue(false).intent_leavers.is_empty());
+}
+
+#[test]
+fn it_is_shown_without_the_name_if_that_cannot_be_read() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note(NOTE, CTR_ID, INNER);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    let sql = r#"DROP TABLE "document_intent_link_targets""#;
+    exec_sql(&device.host, sql, Vec::new());
+    let writes = device.queue(true);
+    assert_eq!(writes.local_intents.len(), 2);
+    assert!(writes.intent_leavers.is_empty());
+    // The sync reports it.
+    let sync = device.state.sync.as_ref().unwrap();
+    assert!(select_next_eligible_intent(sync, &device.host).is_err());
+}
+
+/// No folder move can go out here.
+#[test]
+fn it_names_the_note_as_well_if_the_new_folder_is_not_created_yet() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note(NOTE, CTR_ID, INNER);
+    let new = device.create_folder_in(ROOT_ID);
+    device.move_folder_to(CTR_ID, &new);
+    assert!(device.waited_for_by(CTR_ID).is_some());
+}
+
+#[test]
+fn a_refusal_of_the_folder_itself_says_more() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note(NOTE, CTR_ID, INNER);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert!(device.waited_for_by(CTR_ID).is_some());
+    device.set_intent_of(CTR_ID, "failure_code = 'move_access_denied'");
+    // It is tried again, and is still kept back.
+    assert_eq!(device.next_change().unwrap().1, DOC_ID);
     assert_eq!(device.waited_for_by(CTR_ID), None);
 }
 
@@ -81,7 +134,10 @@ fn nor_a_note_that_was_refused() {
     device.take_note(OTHER_NOTE, CTR_ID, INNER);
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.waited_for_by(CTR_ID).unwrap().2, 1);
-    device.set_note_intent("sync_status = 'denied', failure_code = 'move_access_denied'");
+    device.set_intent_of(
+        DOC_ID,
+        "sync_status = 'denied', failure_code = 'move_access_denied'",
+    );
     assert_eq!(device.waited_for_by(CTR_ID).unwrap().2, 0);
 }
 

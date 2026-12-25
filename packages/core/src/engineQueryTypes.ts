@@ -293,6 +293,12 @@ export interface EngineConfirmHeldPlaceResult {
   readonly confirmed: boolean;
 }
 
+export interface EngineListPendingWritesInput {
+  readonly limit?: number;
+  /** Whether to work out what each folder waits for that is not moved yet. */
+  readonly withLeavers?: boolean;
+}
+
 export interface EnginePendingWritesResult {
   readonly queuedUpdates: ReadonlyArray<EnginePendingQueuedUpdateItem>;
   readonly pendingAttachments: ReadonlyArray<EnginePendingAttachmentUploadItem>;
@@ -413,9 +419,9 @@ export interface EngineQueryMethods {
   listCalendarSources(
     options?: EngineListCalendarSourcesInput,
   ): EngineListCalendarSourcesResult;
-  listPendingWrites(options?: {
-    readonly limit?: number;
-  }): EnginePendingWritesResult;
+  listPendingWrites(
+    options?: EngineListPendingWritesInput,
+  ): EnginePendingWritesResult;
   confirmHeldPlace(
     input: EngineConfirmHeldPlaceInput,
   ): EngineConfirmHeldPlaceResult;
