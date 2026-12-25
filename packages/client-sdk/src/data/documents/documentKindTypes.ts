@@ -87,5 +87,4 @@ export interface DocumentProjectorRegistry {
 }
 
 export type DocumentProjectorRegistryInput =
-  | DocumentProjectorRegistry
-  | ReadonlyArray<DocumentProjectorDefinition>;
+  DocumentProjectorRegistry | ReadonlyArray<DocumentProjectorDefinition>;

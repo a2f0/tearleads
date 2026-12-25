@@ -57,7 +57,7 @@ async function verifyCurrent(
     currentState,
     retainedReferences,
     kind,
-    artifactRead,
+    { artifactRead },
   );
   const authority = currentState.externalAuthority;
   if (

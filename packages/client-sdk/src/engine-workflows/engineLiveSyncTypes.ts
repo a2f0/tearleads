@@ -68,7 +68,12 @@ export type EngineLiveSyncEvent =
       readonly target: EngineLiveSyncTarget | null;
       readonly type: "inputs-changed";
     }
-  | { readonly generation: number; readonly type: "start-succeeded" }
+  | {
+      readonly generation: number;
+      /** Whether sync was started online. */
+      readonly online: boolean;
+      readonly type: "start-succeeded";
+    }
   | {
       readonly baseRetryDelayMs?: number | undefined;
       readonly generation: number;

@@ -16,8 +16,7 @@ type GroupNameRetryEvent =
   | { readonly type: "sync-finished" };
 
 type InternalGroupNameRetryEvent =
-  | GroupNameRetryEvent
-  | { readonly type: "stopped" };
+  GroupNameRetryEvent | { readonly type: "stopped" };
 
 const INITIAL_GROUP_NAME_RETRY: GroupNameRetryState = {
   status: "read",

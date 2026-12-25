@@ -82,9 +82,7 @@ export async function verifyTwoFactorSetupRootProof(input: {
 }
 
 export type TwoFactorEnableRootProofOutcome =
-  | "invalid_root_signature"
-  | "setup_mismatch"
-  | "verified";
+  "invalid_root_signature" | "setup_mismatch" | "verified";
 
 /**
  * Verifies a confirmation signature strictly against the user's root signing

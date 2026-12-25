@@ -5,10 +5,7 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 
 export type IdentityBusyState =
-  | "authenticate"
-  | "register"
-  | "transition"
-  | null;
+  "authenticate" | "register" | "transition" | null;
 
 export interface IdentityActionToolbarProps {
   /** Replaces "Login" when signing in adds this install to the account. */

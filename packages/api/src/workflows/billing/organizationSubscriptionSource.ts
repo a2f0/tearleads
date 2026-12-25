@@ -17,10 +17,7 @@ import {
 
 /** Closed classification of an organization's durable Stripe seat row. */
 export type StripeBindingOwnershipState =
-  | "none"
-  | "active"
-  | "quarantined_live"
-  | "quarantined_expired";
+  "none" | "active" | "quarantined_live" | "quarantined_expired";
 
 interface OrganizationSubscriptionOwnership {
   /** Our API may cancel the subscription through Stripe from any surface. */

@@ -2,12 +2,7 @@ import { AccountBootstrapLoadingPanel } from "../../../components/identity/Accou
 import { MiniAppStatePanel } from "../../../components/mini-app/MiniAppLayout";
 
 export type ExplorerFolderState =
-  | "loading"
-  | "syncing"
-  | "offline"
-  | "unavailable"
-  | "empty"
-  | "available";
+  "loading" | "syncing" | "offline" | "unavailable" | "empty" | "available";
 
 /**
  * What the folder pane shows when no folder is selected. Online, it is

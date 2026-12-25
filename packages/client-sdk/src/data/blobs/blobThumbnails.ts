@@ -170,10 +170,7 @@ export type ThumbnailDrawStage = "read" | "render" | "store";
  * SDK could not use (`unusable`), or a renderer that gave no reason.
  */
 export type ThumbnailNotDrawnReason =
-  | BlobThumbnailRefusalReason
-  | "too-large"
-  | "unusable"
-  | "unspecified";
+  BlobThumbnailRefusalReason | "too-large" | "unusable" | "unspecified";
 
 /** What every draw reports, whatever its outcome. */
 export interface ThumbnailDrawFacts {

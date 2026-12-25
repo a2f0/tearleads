@@ -11,6 +11,8 @@ export interface WasmProfileTarget {
   readonly budgetEnv: string;
   readonly triple: string;
   readonly artifact: string;
+  /** Whether the build of this module empties what prints a backtrace. */
+  readonly printsBacktraces: boolean;
   /** How often the build of this module builds its control flow again. */
   readonly reloopRounds: number;
 }
@@ -39,6 +41,7 @@ export const WASM_PROFILE_TARGETS: Readonly<
     budgetEnv: "TEARLEADS_WASM_MAX_GZIP_BYTES",
     triple: "wasm32-unknown-unknown",
     artifact: "tearleads_wasm.wasm",
+    printsBacktraces: false,
     reloopRounds: 0,
   },
   engine: {
@@ -48,6 +51,7 @@ export const WASM_PROFILE_TARGETS: Readonly<
     budgetEnv: "TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES",
     triple: "wasm32-wasip1",
     artifact: "tearleads_engine_wasm.wasm",
+    printsBacktraces: true,
     reloopRounds: 2,
   },
 };

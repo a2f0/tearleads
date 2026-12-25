@@ -79,11 +79,7 @@ export interface ExplorerContainerInfoPanelProps {
 }
 
 export type ContainerInfoTabId =
-  | "general"
-  | "icon"
-  | "sharing"
-  | "security"
-  | "sync";
+  "general" | "icon" | "sharing" | "security" | "sync";
 
 export type ExplorerShareSubjectType =
   ExplorerContainerInfoGrant["subjectType"];

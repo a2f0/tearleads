@@ -19,9 +19,7 @@ export interface BlobByteSource {
 }
 
 export type BlobByteSourceInput =
-  | BlobBytes
-  | BlobByteSource
-  | Pick<Blob, "size" | "slice">;
+  BlobBytes | BlobByteSource | Pick<Blob, "size" | "slice">;
 
 export interface BlobStore {
   /** Optional cleanup hook that releases resources or wipes cached key bytes. */

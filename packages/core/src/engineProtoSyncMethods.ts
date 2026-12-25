@@ -112,14 +112,9 @@ function createSyncQueryMethods(
         "SyncPullDocumentPage",
       );
     },
-    syncQueryContainerProjections(
-      containerIds,
-      includeMetadataDocument,
-      bypassCache,
-    ) {
+    syncQueryContainerProjections(containerIds, includeMetadataDocument) {
       return requireProtoSyncStatus(
         clients.sync.syncQueryContainerProjections({
-          bypassCache: bypassCache === true,
           containerIds: [...containerIds],
           includeMetadataDocument: includeMetadataDocument === true,
         }).status,
@@ -322,13 +317,8 @@ function createAsyncSyncQueryMethods(
       );
       return requireProtoSyncStatus(res.status, "SyncPullDocumentPage");
     },
-    async syncQueryContainerProjections(
-      containerIds,
-      includeMetadataDocument,
-      bypassCache,
-    ) {
+    async syncQueryContainerProjections(containerIds, includeMetadataDocument) {
       const res = await clients.sync.syncQueryContainerProjections({
-        bypassCache: bypassCache === true,
         containerIds: [...containerIds],
         includeMetadataDocument: includeMetadataDocument === true,
       });

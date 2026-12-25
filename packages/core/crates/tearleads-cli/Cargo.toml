@@ -46,4 +46,5 @@ zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-rustix = { workspace = true, features = ["termios"] }
+# `std` lets `std::io::Stdin` be passed as a file descriptor.
+rustix = { workspace = true, features = ["std", "termios"] }

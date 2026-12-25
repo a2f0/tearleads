@@ -27,8 +27,9 @@ use super::{SyncError, WriterKeyMap};
 ///
 /// # Errors
 /// Propagates storage, HTTP transport/replay-pause, keying, rollback,
-/// equivocation, and signature verification errors (skipping only unpinned
-/// users and `404` responses so projection verification fails closed).
+/// equivocation, and signature verification errors. Skips only unpinned users, and
+/// those whom the server does not know (`404`) if this device has verified no chain
+/// of theirs, so that projection verification fails closed.
 pub fn warm_missing_projection_device_signers<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,

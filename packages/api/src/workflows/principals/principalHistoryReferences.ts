@@ -15,6 +15,7 @@ import { canonicalJsonEquals } from "../../utils/canonicalJson";
 import { readBufferedPrincipalHistoryNode } from "./principalHistoryCache";
 import { readPrincipalHistoryProofNodes } from "./principalHistoryProofNodes";
 import {
+  type PrefetchedPrincipalHistoryEntries,
   principalHistoryError,
   principalHistoryHead,
   readPrincipalHistoryEntries,
@@ -51,17 +52,19 @@ export async function selectStoredPrincipalHistoryReferences(
   history: VerifiedPrincipalPolicyHistory,
   requested: readonly ReferencedPrincipalHead[],
   kind: PrincipalHistoryVerificationKind,
+  prefetchedEntries?: PrefetchedPrincipalHistoryEntries,
 ): Promise<VerifiedPrincipalPolicyHistory | null> {
   if (requested.length === 0) return history;
   const references: PrincipalPolicyHistoryReferenceProof[] = [];
   // One selection is bounded to 128 citations. Share repeated proof nodes
   // within it; the crypto verifier still treats every node as untrusted.
-  const prefetched = await readPrincipalHistoryProofNodes(
-    executor,
-    history.indexRootHash,
-    history.currentEntry.state.version,
-    requested.map((reference) => reference.version),
-  );
+  const prefetched = await readPrincipalHistoryProofNodes(executor, [
+    {
+      rootHash: history.indexRootHash,
+      treeSize: history.currentEntry.state.version,
+      versions: requested.map((reference) => reference.version),
+    },
+  ]);
   const nodes = new Map<
     string,
     ReturnType<typeof readBufferedPrincipalHistoryNode>
@@ -84,6 +87,7 @@ export async function selectStoredPrincipalHistoryReferences(
     requested
       .map((reference) => reference.version)
       .filter((version) => version !== headVersion),
+    prefetchedEntries,
   );
   for (const reference of requested) {
     const entry =

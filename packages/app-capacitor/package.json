@@ -70,7 +70,7 @@
     "@capacitor/android": "8.6.0",
     "@capacitor/cli": "8.6.0",
     "@capacitor/ios": "8.6.0",
-    "@sentry/cli": "3.8.2",
+    "@sentry/cli": "3.8.4",
     "@types/bun": "catalog:",
     "@types/react": "catalog:react",
     "@types/react-dom": "catalog:react",
