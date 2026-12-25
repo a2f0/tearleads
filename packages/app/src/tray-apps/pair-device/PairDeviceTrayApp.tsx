@@ -174,15 +174,21 @@ export function PairDeviceTrayApp() {
   } = useIdentity();
   const { isAuthenticated } = useCryptoSession();
   const { isLocked } = useLocalKeyringLock();
-  const { onboarding } = useAutoProvisioningStatus();
+  const { generation, onboarding } = useAutoProvisioningStatus();
   const screensaverActive = useOptionalScreensaver()?.isActive ?? false;
   const { log } = useLog();
 
+  const onboardingBusy =
+    onboarding !== null &&
+    onboarding !== undefined &&
+    ("request" in onboarding.state ||
+      onboarding.state.status === "confirming-backup");
   const blocked =
     isLocked ||
     screensaverActive ||
     !localIdentityRestoreSettled ||
-    onboarding?.state.status === "confirming-backup";
+    generation.status === "running" ||
+    onboardingBusy;
 
   const onApprovedOtherDevice = useCallback(
     (deviceId: string) => {

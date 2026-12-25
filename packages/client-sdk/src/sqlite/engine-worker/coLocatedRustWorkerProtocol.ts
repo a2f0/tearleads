@@ -125,6 +125,18 @@ export function describeBrokenWorker(error: unknown): string {
     : String(error);
 }
 
+/** What to transfer so that `bytes` moves to the other thread, if it can. */
+export function transferableBuffer(
+  bytes: Uint8Array | undefined,
+): Transferable[] {
+  return bytes !== undefined &&
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+    ? [bytes.buffer]
+    : [];
+}
+
 /**
  * Zeroes a frame this thread still holds. A frame that was transferred to the
  * other thread is detached here: it holds no bytes, and `fill` throws on it.

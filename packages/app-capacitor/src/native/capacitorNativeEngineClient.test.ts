@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   createCapacitorNativeEngineClient,
+  createCapacitorNativeEngineIdentityKeys,
+  createCapacitorWebEngineIdentityKeys,
   deleteCapacitorNativeEngineDatabase,
 } from "./capacitorNativeEngineClient";
 import {
@@ -21,13 +23,34 @@ function assert32ByteBlobKeyBase64(paramsJson: string | undefined): void {
   }
 }
 
-test("createCapacitorNativeEngineClient opens persistent native engine, dispatches commands, and closes cleanly", async () => {
-  const rpcCalls: Array<{
-    readonly connectionId: string;
-    readonly method: string;
-    readonly paramsJson?: string;
-  }> = [];
+interface RecordedEngineRpcCall {
+  readonly connectionId: string;
+  readonly method: string;
+  readonly paramsJson?: string;
+}
 
+function createRecordingPlugin(
+  onCall: (call: RecordedEngineRpcCall) => Promise<{ responseJson: string }>,
+): {
+  readonly plugin: Pick<TearleadsEnginePlugin, "engineRpc">;
+  readonly rpcCalls: RecordedEngineRpcCall[];
+} {
+  const rpcCalls: RecordedEngineRpcCall[] = [];
+  const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
+    engineRpc({ connectionId, method, paramsJson }) {
+      const entry: RecordedEngineRpcCall = {
+        connectionId,
+        method,
+        ...(paramsJson !== undefined ? { paramsJson } : {}),
+      };
+      rpcCalls.push(entry);
+      return onCall(entry);
+    },
+  };
+  return { plugin, rpcCalls };
+}
+
+test("createCapacitorNativeEngineClient opens persistent native engine, dispatches commands, and closes cleanly", async () => {
   const pbStr = (field: number, value: string): number[] => {
     const bytes = new TextEncoder().encode(value);
     return [(field << 3) | 2, bytes.length, ...bytes];
@@ -40,13 +63,8 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
   const wrapRpcPayload = (payload: number[]): Uint8Array =>
     new Uint8Array([0x0a, payload.length, ...payload]);
 
-  const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
-    async engineRpc({ connectionId, method, paramsJson }) {
-      rpcCalls.push({
-        connectionId,
-        method,
-        ...(paramsJson !== undefined ? { paramsJson } : {}),
-      });
+  const { plugin, rpcCalls } = createRecordingPlugin(
+    async ({ method, paramsJson }) => {
       if (method === "open") {
         return { responseJson: JSON.stringify({ ok: true }) };
       }
@@ -90,7 +108,7 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
         responseJson: JSON.stringify({ message: "unknown", ok: false }),
       };
     },
-  };
+  );
 
   const client = await createCapacitorNativeEngineClient(plugin, {
     dbName: "mobile-vault",
@@ -211,27 +229,15 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed or missing capa
 });
 
 test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitorNativeEngineDatabase sends keyless params.dbName", async () => {
-  const rpcCalls: Array<{
-    readonly connectionId: string;
-    readonly method: string;
-    readonly paramsJson?: string;
-  }> = [];
   let failDelete = false;
-  const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
-    async engineRpc({ connectionId, method, paramsJson }) {
-      rpcCalls.push({
-        connectionId,
-        method,
-        ...(paramsJson !== undefined ? { paramsJson } : {}),
-      });
-      if (method === "delete" && failDelete) {
-        return {
-          responseJson: JSON.stringify({ message: "delete failed", ok: false }),
-        };
-      }
-      return { responseJson: JSON.stringify({ ok: true }) };
-    },
-  };
+  const { plugin, rpcCalls } = createRecordingPlugin(async ({ method }) => {
+    if (method === "delete" && failDelete) {
+      return {
+        responseJson: JSON.stringify({ message: "delete failed", ok: false }),
+      };
+    }
+    return { responseJson: JSON.stringify({ ok: true }) };
+  });
 
   const client = await createCapacitorNativeEngineClient(plugin, {
     dbName: "mobile-active",
@@ -274,4 +280,75 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
       scopeKey: "mobile-scope-3",
     }),
   ).rejects.toThrow("delete failed");
+});
+
+test("createCapacitorNativeEngineIdentityKeys opens an in-memory engine, calls callProto, and closes it", async () => {
+  const { plugin, rpcCalls } = createRecordingPlugin(async ({ method }) => {
+    if (method === "callProto") {
+      return {
+        responseJson: JSON.stringify({
+          message: "identity bridge failed",
+          ok: false,
+        }),
+      };
+    }
+    return { responseJson: JSON.stringify({ ok: true }) };
+  });
+
+  const identityKeys = createCapacitorNativeEngineIdentityKeys(plugin);
+  await expect(identityKeys.create()).rejects.toThrow("identity bridge failed");
+  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "callProto", "close"]);
+  expect(new Set(rpcCalls.map((c) => c.connectionId)).size).toBe(1);
+  expect(JSON.parse(rpcCalls[0]?.paramsJson ?? "{}")).toMatchObject({
+    blobNamespace: "identity-keys",
+    persistence: "memory",
+  });
+});
+
+test("createCapacitorWebEngineIdentityKeys posts rawProto to /engine-worker.js", async () => {
+  const spawnedUrls: Array<string | URL> = [];
+  const postedMethods: string[] = [];
+  class StubWorker {
+    private onMessage: ((event: MessageEvent) => void) | null = null;
+    constructor(url: string | URL) {
+      spawnedUrls.push(url);
+    }
+    addEventListener(type: string, fn: (event: MessageEvent) => void) {
+      if (type === "message") this.onMessage = fn;
+    }
+    removeEventListener() {
+      this.onMessage = null;
+    }
+    postMessage(raw: unknown) {
+      const id = Reflect.get(raw as object, "id");
+      postedMethods.push(String(Reflect.get(raw as object, "method")));
+      queueMicrotask(() =>
+        this.onMessage?.(
+          new MessageEvent("message", {
+            data: { error: "stub worker refused", id, ok: false },
+          }),
+        ),
+      );
+    }
+    terminate() {}
+  }
+
+  const savedWorker = Object.getOwnPropertyDescriptor(globalThis, "Worker");
+  Object.defineProperty(globalThis, "Worker", {
+    configurable: true,
+    value: StubWorker,
+    writable: true,
+  });
+  try {
+    const identityKeys = createCapacitorWebEngineIdentityKeys();
+    await expect(identityKeys.create()).rejects.toThrow("stub worker refused");
+  } finally {
+    if (savedWorker) {
+      Object.defineProperty(globalThis, "Worker", savedWorker);
+    } else {
+      Reflect.deleteProperty(globalThis, "Worker");
+    }
+  }
+  expect(spawnedUrls).toEqual(["/engine-worker.js"]);
+  expect(postedMethods).toEqual(["rawProto"]);
 });

@@ -85,7 +85,6 @@ export {
   runRustEngineSeedPhraseRecovery,
 } from "./auth/enginePairingAndDevices";
 export { renewSessionViaEngine } from "./auth/engineRenewalSignIn";
-export { deriveSeedPhraseRootIdentity } from "./auth/engineSeedRecoveryOrchestrator";
 export { bindEngineSessionRenewal } from "./auth/engineSessionRenewal";
 export { bindEngineSessionRoot } from "./auth/engineSessionRoot";
 export {
