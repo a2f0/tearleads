@@ -11,9 +11,7 @@ export {
 } from "./auth/engineAuthActions";
 export {
   dispatchEngineLoginWorkflow,
-  type EngineLoginKeyResolution,
   ensureRootLoginDeviceEnrolled,
-  resolveEngineLoginKey,
 } from "./auth/engineAuthLoginHelpers";
 export {
   applyAuthenticatedEngineSession,

@@ -6,7 +6,6 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { LegalTermsOutdatedError } from "../../workflows/registration/legalTermsOutdatedError";
 import {
-  generateEngineClaimToken,
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
@@ -16,7 +15,6 @@ import type { ProvisionedSystemContainerSpec } from "../org/defaultProvisionedSy
 import { DEFAULT_PROVISIONED_SYSTEM_CONTAINERS } from "../org/defaultProvisionedSystemContainers";
 import {
   dispatchEngineLoginWorkflow,
-  resolveEngineLoginKey,
   settleEngineSignIn,
   signInRefusalOf,
 } from "./engineAuthLoginHelpers";
@@ -64,11 +62,10 @@ async function finalizeEngineLogin(
   tearleads: Tearleads,
   apiBaseUrl: string,
   signedIn: Readonly<Record<string, unknown>>,
-  isRootMode: boolean,
   isCurrent: () => boolean,
 ): Promise<boolean> {
   let data = signedIn;
-  if (isRootMode || tearleads.identity.signingKeyPair !== null) {
+  if (tearleads.identity.signingKeyPair !== null) {
     const settled = await settleEngineSignIn({
       apiBaseUrl,
       client,
@@ -112,68 +109,42 @@ export async function loginViaEngine(
   const sameSignIn = tearleads.session.captureSignIn();
   const isCurrent = () =>
     sameSignIn() && tearleads.identity.snapshot === identitySnapshot;
-  const { signingFingerprint, signingKeyPair } = identitySnapshot;
-  const keyResolution = await resolveEngineLoginKey(
-    client,
-    apiBaseUrl,
-    tearleads,
-    options,
-  );
-  if (!isCurrent()) {
-    return false;
-  }
-  if (keyResolution.mode === "refused") {
-    return failEngineLogin(tearleads, keyResolution.reason);
-  }
-
   tearleads.log(
     options.challengeHex
       ? "Authenticating with challenge..."
       : "Authenticating...",
   );
-  let data: Readonly<Record<string, unknown>> | null;
+  let data: Readonly<Record<string, unknown>>;
   try {
     refuseIfKeptOffline(tearleads, "login");
     await ensureUnauthenticatedEngineSyncActive(
       client,
       apiBaseUrl,
-      signingFingerprint,
+      identitySnapshot.signingFingerprint,
     );
+    if (!isCurrent()) {
+      return false;
+    }
     data = await dispatchEngineLoginWorkflow({
+      addDevice: options.addDevice,
       challengeHex: options.challengeHex,
-      claimToken: generateEngineClaimToken(),
       client,
-      signingFingerprint,
-      signingKeyPair,
+      identitySnapshot,
       twoFactor: mapSessionTwoFactorInput(options.twoFactor),
       twoFactorDeviceToken: tearleads.session.snapshot.twoFactorDeviceToken,
-      useEnrolled: keyResolution.mode === "enrolled",
-      userId: keyResolution.userId,
+      userId: tearleads.session.userId,
     });
   } catch (error: unknown) {
     rethrowKnownEngineLoginError(error);
     if (!isCurrent()) {
       return false;
     }
-    return failEngineLogin(
-      tearleads,
-      signInRefusalOf(error, keyResolution.mode),
-    );
+    return failEngineLogin(tearleads, signInRefusalOf(error));
   }
   if (!isCurrent()) {
     return false;
   }
-  if (!data) {
-    return failEngineLogin(tearleads);
-  }
-  return finalizeEngineLogin(
-    client,
-    tearleads,
-    apiBaseUrl,
-    data,
-    keyResolution.mode === "root",
-    isCurrent,
-  );
+  return finalizeEngineLogin(client, tearleads, apiBaseUrl, data, isCurrent);
 }
 
 export interface LogoutRemoteViaEngineOptions {

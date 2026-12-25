@@ -47,7 +47,7 @@ zero afterwards.
 | --- | --- | --- |
 | Both root key pairs | `register`, `enrollDevice` | `buildRootKeysFromIdentity` ([`engineAuthSessionHelpers.ts:83`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)) |
 | Both root key pairs | `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing` and the group rotations, whenever the identity holds them, even on an enrolled install. The engine uses them only where no device was ever enrolled, or past the limits of the device list ([who signs](../user-device-pairing.md#changing-the-users-devices)) | `offerDeviceActor` ([`engineDeviceIdentityHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineDeviceIdentityHelpers.ts)) |
-| Root signing key | `login` while the install is not enrolled | [`engineAuthLoginHelpers.ts:182`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts) |
+| Root signing key | `login`, whenever the identity holds it. The engine uses it only [where no device signs in](../user-device-state.md#sign-in) | `dispatchEngineLoginWorkflow` in [`engineAuthLoginHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts) |
 | Root signing key | `twoFactorSetup`, `twoFactorEnable`, always | [`engineTwoFactorWorkflow.ts:170` and `:214`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) |
 | Root recovery key | `listDevices`, whenever the identity holds it, even on an enrolled install | [`engineDevicesAndTwoFactor.ts:70`](../../../packages/client-sdk/src/engine-workflows/auth/engineDevicesAndTwoFactor.ts) |
 | Seed phrase | `recoverWithSeedPhrase` | `recoverEngineWithSeedPhrase` (`enginePairingAndDevices.ts`) |
@@ -71,7 +71,6 @@ the rest undone.
 
 | Step | What the page decides |
 | --- | --- |
-| `resolveEngineLoginKey` (`engineAuthLoginHelpers.ts:105`) | Whether to sign in with the device key or the root key, or not at all. Every failed lookup refuses |
 | `ensureRootLoginDeviceEnrolled` (`:324`) | Whether to enroll after a sign-in. It skips the engine's chain read when the head in the login answer equals the stored one, then rotates the personal organization when the user has more than one key epoch, and ignores a failure |
 | `removeEngineDevice` (`engineDevicesAndTwoFactor.ts:253`) | Removes the device, then asks for the rotation in a second call |
 | `registerViaEngine` ([`engineAuthActions.ts:362`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthActions.ts)) | Registers, signs in with the returned challenge, then records the account |
@@ -276,9 +275,9 @@ changing too.
    new service in the engine, an exception in the worker's `requireOpen`, and the
    same in the native engine. It can also hold a pairing session, so that new
    device keys stop crossing the page.
-8. **Sign-in and removal as single operations.** The engine picks the key, signs
-   in, enrolls and rotates. Removal includes its rotation and its retry. The page
-   keeps only the outcome. Changes the shared files.
+8. **Sign-in and removal as single operations.** The engine picks the key (done),
+   signs in, enrolls and rotates. Removal includes its rotation and its retry.
+   The page keeps only the outcome. Changes the shared files.
 9. **Keep root keys in the worker.** The service from step 7 holds them for the
    open identity, and calls name that identity instead of carrying keys. One PR
    each for registration and sign-in, for devices, for two-factor, and for the

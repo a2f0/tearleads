@@ -131,17 +131,29 @@ export function createEnrollmentTestEngine(
       },
     },
   });
+  /** As the engine does. `tests_sign_in_key.rs` has the whole rule. */
+  const pickSignInKey = (input: {
+    readonly addDevice?: boolean;
+    readonly challengeHex?: string;
+    readonly userId?: string;
+  }): "device" | "root" | WorkflowError => {
+    if (input.challengeHex || enrollmentStatus === "pending") return "root";
+    if (enrollmentStatus === "enrolled") return "device";
+    const isKnown = options?.knowsAccount || input.userId !== undefined;
+    const errorCode =
+      enrollmentStatus === "removed"
+        ? "device_removed"
+        : isKnown && !input.addDevice
+          ? "device_unknown"
+          : null;
+    return errorCode
+      ? { error: "refused", errorCode, kind: "error" as const }
+      : "root";
+  };
   const client = {
     async dispatch(command: EngineClientCommand) {
       if (command.method !== "remoteAuthWorkflow") {
         await options?.onCommand?.(command.method);
-      }
-      if (command.method === "getBoundUserId") {
-        const known = options?.knowsAccount || enrollmentStatus !== null;
-        return {
-          kind: "boundUserId" as const,
-          userId: known ? ENROLLMENT_USER_ID : null,
-        };
       }
       if (command.method === "getDeviceEnrollment") {
         return {
@@ -169,7 +181,9 @@ export function createEnrollmentTestEngine(
         command.method === "remoteAuthWorkflow" &&
         command.input.operation === "login"
       ) {
-        signInKeys.push(command.input.useEnrolledDeviceKey ? "device" : "root");
+        const picked = pickSignInKey(command.input);
+        if (typeof picked !== "string") return fail("login", picked);
+        signInKeys.push(picked);
         signInTrusts.push(command.input.twoFactorDeviceToken);
         const count = signInKeys.length;
         const answer = options?.onSignIn?.(count) ?? {};
@@ -177,6 +191,7 @@ export function createEnrollmentTestEngine(
           ? fail("login", answer)
           : succeed("login", {
               token: `tok-${count}`,
+              usedEnrolledDeviceKey: picked === "device",
               userId: ENROLLMENT_USER_ID,
               ...answer,
             });

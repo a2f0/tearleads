@@ -20,6 +20,13 @@ use crate::sync::{OwnDeviceFault, SyncError, hex_lower};
 /// The API's answer to a sign-in with a key of no active device. Its tests pin the text.
 const UNKNOWN_KEY: &str = "Unknown fingerprint";
 
+/// Whether the server refused a sign-in because it does not know the key. Any other 404, such as
+/// a proxy's, says nothing about the key.
+#[must_use]
+pub fn is_unknown_sign_in_key(err: &SyncError) -> bool {
+    matches!(err, SyncError::HttpStatus { status: 404, message, .. } if message == UNKNOWN_KEY)
+}
+
 /// What this install stored of its device, unless that one is known to be removed.
 fn stored_device<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -56,11 +63,7 @@ where
     let path = "/auth/challenge";
     match send_unauthenticated_json(api_origin, http, HttpMethod::Post, path, &[], Some(&body)) {
         Ok(_) => Err(OwnDeviceFault::StillRegistered.into()),
-        Err(SyncError::HttpStatus {
-            status: 404,
-            message,
-            ..
-        }) if message == UNKNOWN_KEY => Ok(()),
+        Err(err) if is_unknown_sign_in_key(&err) => Ok(()),
         Err(err) => Err(err),
     }
 }
