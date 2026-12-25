@@ -63,13 +63,13 @@ fn logout_emits_cancelled_workflow_result_and_invalid_limit_rejected() {
     let _ = call_ok(
         &host,
         &mut state,
-        "syncFetchPurgeProof",
-        &json!({ "documentId": "doc-1" }),
+        "syncQueryContainerProjections",
+        &json!({ "containerIds": ["ctr-1"] }),
     );
     let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
     assert_eq!(
         logged_out["result"]["lastWorkflowResult"]["kind"],
-        "purgeProofFetch"
+        "containerProjectionsQuery"
     );
     assert_eq!(logged_out["result"]["lastWorkflowResult"]["ok"], false);
 }

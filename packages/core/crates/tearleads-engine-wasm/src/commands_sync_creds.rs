@@ -390,7 +390,7 @@ pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
 
 /// Refreshes the live sync executor's enrolled user encryption keys, self
 /// encryption target, and device signer identity from SQLite after a device
-/// chain mutation (pairing, removal, key-epoch rotation, or cold recovery).
+/// chain mutation (pairing, removal, or cold recovery).
 ///
 /// If this install may not act any more, the executor goes, with the keys it holds:
 /// live sync would sign with them until the page reacts.

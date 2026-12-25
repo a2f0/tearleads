@@ -4,7 +4,6 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::PortError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
-use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands::{opt_bool, opt_str, req_str};
@@ -312,65 +311,6 @@ pub(crate) fn cmd_sync_request_attachment(
     Ok(runtime.status_json(&[]))
 }
 
-pub(crate) fn cmd_sync_pull_document_page<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = req_str(params, "documentId")?.to_owned();
-    let content_key_epoch = u32::try_from(req_u64(params, "contentKeyEpoch")?).map_err(|_| {
-        (
-            "invalid_params",
-            "'contentKeyEpoch' out of u32 range".to_owned(),
-        )
-    })?;
-    let expected_link_set_manifest_hash =
-        req_str(params, "expectedLinkSetManifestHash")?.to_owned();
-    let expected_target_hash = req_str(params, "expectedTargetHash")?.to_owned();
-    let max_page_updates = match params.get("maxPageUpdates") {
-        None | Some(Value::Null) => None,
-        Some(raw) => Some(
-            raw.as_u64()
-                .and_then(|v| u32::try_from(v).ok())
-                .ok_or_else(|| {
-                    (
-                        "invalid_params",
-                        "'maxPageUpdates' must be a non-negative 32-bit integer".to_owned(),
-                    )
-                })?,
-        ),
-    };
-    let frontier = DocumentPullFrontier {
-        document_id,
-        content_key_epoch,
-        expected_link_set_manifest_hash,
-        expected_target_hash,
-        local_version_vector: opt_str(params, "localVersionVector")?.map(str::to_owned),
-        max_page_updates,
-        min_lsn: opt_str(params, "minLsn")?.map(str::to_owned),
-        processed_through_update_id: opt_str(params, "processedThroughUpdateId")?
-            .map(str::to_owned),
-        pull_cursor: opt_str(params, "pullCursor")?.map(str::to_owned),
-    };
-    let runtime = require_sync(state)?;
-    let effects = runtime.start_document_pull_page(host, frontier)?;
-    Ok(runtime.status_json(&effects))
-}
-
-pub(crate) fn cmd_sync_fetch_purge_proof<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = req_str(params, "documentId")?.to_owned();
-    let checkpoint_manifest_hash = opt_str(params, "checkpointManifestHash")?.map(str::to_owned);
-    let rt = state.sync.as_mut().ok_or_else(|| {
-        crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
-    })?;
-    let effects = rt.start_purge_proof_fetch(host, document_id, checkpoint_manifest_hash)?;
-    Ok(rt.status_json(&effects))
-}
-
 pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -405,17 +345,4 @@ pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
     let (effects, workflow) =
         rt.start_container_projections_query(host, container_ids, include_metadata)?;
     Ok(rt.status_json_with_workflow(&effects, workflow.as_ref()))
-}
-
-pub(crate) fn cmd_sync_list_document_attachments<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let document_id = req_str(params, "documentId")?.to_owned();
-    let rt = state.sync.as_mut().ok_or_else(|| {
-        crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
-    })?;
-    let effects = rt.start_document_attachments_list(host, document_id)?;
-    Ok(rt.status_json(&effects))
 }

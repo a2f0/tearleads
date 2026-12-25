@@ -386,7 +386,7 @@ fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob()
 }
 
 #[test]
-fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_pull_pause() {
+fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_read_pause() {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
@@ -455,18 +455,13 @@ fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_pull_
     assert_eq!(empty_proj["ok"], false);
     assert_eq!(empty_proj["code"], "invalid_params");
 
-    let pull = call_ok(
+    let read = call_ok(
         &host,
         &mut state,
-        "syncPullDocumentPage",
-        &json!({
-            "documentId": "doc-1",
-            "contentKeyEpoch": 1,
-            "expectedLinkSetManifestHash": "a".repeat(64),
-            "expectedTargetHash": "b".repeat(64)
-        }),
+        "syncQueryContainerProjections",
+        &json!({ "containerIds": ["ctr-1"] }),
     );
-    let req_id = pull["result"]["pendingHttpRequestId"].as_u64().unwrap();
+    let req_id = read["result"]["pendingHttpRequestId"].as_u64().unwrap();
     let _ = call_ok(
         &host,
         &mut state,
@@ -484,5 +479,7 @@ fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_pull_
             "bodyBase64": encode_canonical_base64(b"{}")
         }),
     );
-    assert_eq!(done["result"]["lastWorkflowResult"]["ok"], false);
+    let refused = &done["result"]["lastWorkflowResult"];
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["error"], "sync is paused for container 'ctr-1'");
 }

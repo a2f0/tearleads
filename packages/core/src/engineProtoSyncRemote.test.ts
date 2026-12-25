@@ -140,25 +140,6 @@ function runSyncAndRemoteWorkflows(
   expect(creds.credentialsInstalled).toBe(true);
 
   drainPendingHttp(engine);
-  const pull = engine.syncPullDocumentPage({
-    contentKeyEpoch: 1,
-    documentId: "srv-doc-sr",
-    expectedLinkSetManifestHash: "a".repeat(64),
-    expectedTargetHash: "b".repeat(64),
-  });
-  expect(pull.pendingHttpRequestId).not.toBeNull();
-  drainPendingHttp(engine);
-
-  expect(
-    engine.syncFetchPurgeProof("srv-doc-sr").pendingHttpRequestId,
-  ).not.toBeNull();
-  drainPendingHttp(engine);
-
-  expect(
-    engine.syncListDocumentAttachments("srv-doc-sr").pendingHttpRequestId,
-  ).not.toBeNull();
-  drainPendingHttp(engine);
-
   expect(
     engine.syncQueryContainerProjections(["root-sr"], false)
       .pendingHttpRequestId,

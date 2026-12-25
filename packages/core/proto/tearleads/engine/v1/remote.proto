@@ -76,6 +76,9 @@ message RemoteContainerMutationResponse {
 }
 
 enum RemoteAuthWorkflowOperation {
+  reserved 12, 18;
+  reserved "REMOTE_AUTH_WORKFLOW_OPERATION_DEVICE_STATE_READ";
+  reserved "REMOTE_AUTH_WORKFLOW_OPERATION_ROTATE_DEVICE_KEY_EPOCH";
   REMOTE_AUTH_WORKFLOW_OPERATION_UNSPECIFIED = 0;
   REMOTE_AUTH_WORKFLOW_OPERATION_LOGIN = 1;
   REMOTE_AUTH_WORKFLOW_OPERATION_LOGOUT = 2;
@@ -88,13 +91,11 @@ enum RemoteAuthWorkflowOperation {
   REMOTE_AUTH_WORKFLOW_OPERATION_APPROVE_DEVICE_PAIRING = 9;
   REMOTE_AUTH_WORKFLOW_OPERATION_RECOVER_WITH_SEED_PHRASE = 10;
   REMOTE_AUTH_WORKFLOW_OPERATION_REGISTER = 11;
-  REMOTE_AUTH_WORKFLOW_OPERATION_DEVICE_STATE_READ = 12;
   REMOTE_AUTH_WORKFLOW_OPERATION_ENROLL_DEVICE = 13;
   REMOTE_AUTH_WORKFLOW_OPERATION_LIST_DEVICES = 14;
   REMOTE_AUTH_WORKFLOW_OPERATION_RENAME_DEVICE = 15;
   REMOTE_AUTH_WORKFLOW_OPERATION_UPDATE_DEVICE_DESCRIPTOR = 16;
   REMOTE_AUTH_WORKFLOW_OPERATION_REMOVE_DEVICE = 17;
-  REMOTE_AUTH_WORKFLOW_OPERATION_ROTATE_DEVICE_KEY_EPOCH = 18;
   REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_STATUS = 19;
   REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_SETUP = 20;
   REMOTE_AUTH_WORKFLOW_OPERATION_TWO_FACTOR_ENABLE = 21;
@@ -105,8 +106,8 @@ enum RemoteAuthWorkflowOperation {
 }
 
 message RemoteAuthWorkflowRequest {
-  reserved 1, 7;
-  reserved "params_json", "use_enrolled_device_key";
+  reserved 1, 7, 32, 33;
+  reserved "params_json", "use_enrolled_device_key", "self_pin_root", "use_cached_enrollment";
   RemoteAuthWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -153,8 +154,6 @@ message RemoteAuthWorkflowRequest {
   optional string organization_profile_name = 29 [(tearleads.core.v1.require_well_formed) = true];
   optional string roster_profile_nickname = 30 [(tearleads.core.v1.require_well_formed) = true];
   repeated RemoteProvisionedSystemContainer system_containers = 31;
-  bool self_pin_root = 32;
-  bool use_cached_enrollment = 33;
   optional string current_device_id = 34 [(tearleads.core.v1.require_well_formed) = true];
   optional string target_device_id = 35 [(tearleads.core.v1.require_well_formed) = true];
   optional string setup_challenge = 36 [(tearleads.core.v1.require_well_formed) = true];

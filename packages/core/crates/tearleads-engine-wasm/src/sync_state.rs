@@ -418,9 +418,9 @@ impl WasmSyncDriverState {
             .find_map(|flight| flight.op.cancel_live_sync())
     }
 
-    /// Marks an in-flight document pull or attachment-list workflow as cancelled
-    /// if it targets `local_id` or `server_doc_id` so late delivery cannot return
-    /// stale data for a locally deleted document.
+    /// Marks an in-flight document or attachment sync as cancelled if it targets
+    /// `local_id` or `server_doc_id`, so that a late answer cannot bring back a
+    /// locally deleted document.
     pub(crate) fn cancel_inflight_document_op(
         &mut self,
         local_id: &str,
@@ -441,12 +441,6 @@ impl WasmSyncDriverState {
                     if matches(&att_op.local_id) || matches(&att_op.document_id) =>
                 {
                     att_op.cancelled = true;
-                }
-                PendingHttpOp::DocumentPullPage(pull) if matches(&pull.frontier.document_id) => {
-                    pull.cancelled = true;
-                }
-                PendingHttpOp::DocumentAttachmentsList(att) if matches(&att.document_id) => {
-                    att.cancelled = true;
                 }
                 _ => {}
             }

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEngineProtoClients, SyncLifecycle } from "./engineProtoClients";
+import { IdentityPinProvenance } from "./generated/tearleads/engine/v1/org_pb";
 import { RemoteAuthWorkflowOperation } from "./generated/tearleads/engine/v1/remote_pb";
 import { RemoteOrgWorkflowOperation } from "./generated/tearleads/engine/v1/remote_types_pb";
 import type { SyncWorkflowResult } from "./generated/tearleads/engine/v1/sync_types_pb";
@@ -194,18 +195,14 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
         expect(rtStatus.authenticated).toBe(true);
         expect(rtStatus.treeReady).toBe(true);
 
-        parseRemoteWorkflowPayload(
-          await driver.runWorkflow(
-            clients.remote.remoteAuthWorkflow({
-              operation: RemoteAuthWorkflowOperation.DEVICE_STATE_READ,
-              recoveryPublicKey: alice.keys.rootRecoveryPk,
-              selfPinRoot: true,
-              signingPublicKey: alice.keys.rootSigningPk,
-              userId: alice.userId,
-            }).status,
-          ),
-          "deviceStateRead",
-        );
+        // A device list is only read for a root identity that is pinned.
+        clients.org.setIdentityAccountBinding({
+          encapsulationPublicKey: alice.keys.rootRecoveryPk,
+          identityTrustDomain: alice.apiOrigin,
+          provenance: IdentityPinProvenance.SELF,
+          signingPublicKey: alice.keys.rootSigningPk,
+          userId: alice.userId,
+        });
 
         const devOut = parseRemoteWorkflowPayload(
           await driver.runWorkflow(

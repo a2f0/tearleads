@@ -61,17 +61,21 @@ describe.if(hasNative)(
             { headers: { "content-type": "application/json" }, status: 200 },
           );
         }
-        if (url.includes("/documents/srv-doc-1/attachments")) {
-          return new Response(JSON.stringify({ attachments: [] }), {
-            headers: { "content-type": "application/json" },
-            status: 200,
-          });
-        }
-        if (url.endsWith("/containers/projections")) {
-          return new Response(JSON.stringify({ results: [] }), {
-            headers: { "content-type": "application/json" },
-            status: 200,
-          });
+        if (url.endsWith("/containers/writer-projections/query")) {
+          return new Response(
+            JSON.stringify({
+              bundles: {},
+              omittedBundles: [],
+              policyEvidenceByOrganization: {},
+              results: [
+                {
+                  containerId: "srv-ctr-1",
+                  failure: { code: "not_found", error: "missing", status: 404 },
+                },
+              ],
+            }),
+            { headers: { "content-type": "application/json" }, status: 200 },
+          );
         }
         return new Response(JSON.stringify({}), {
           headers: { "content-type": "application/json" },
@@ -229,18 +233,21 @@ describe.if(hasNative)(
           statuses.findLast((s) => s.pendingHttpRequestId === null),
         );
         await client.dispatch({
-          documentId: "srv-doc-1",
-          method: "syncListDocumentAttachments",
+          containerIds: ["srv-ctr-1"],
+          method: "syncQueryContainerProjections",
         });
-        await waitFor(() =>
+        const projections = await waitFor(() =>
           statuses.find(
             (s) =>
-              s.lastWorkflowResult?.kind === "documentAttachmentsList" &&
+              s.lastWorkflowResult?.kind === "containerProjectionsQuery" &&
               s.pendingHttpRequestId === null,
           ),
         );
+        expect(projections.lastWorkflowResult?.ok).toBe(true);
         expect(
-          seenUrls.some((u) => u.includes("/documents/srv-doc-1/attachments")),
+          seenUrls.some((u) =>
+            u.endsWith("/containers/writer-projections/query"),
+          ),
         ).toBe(true);
 
         await client.dispatch({
