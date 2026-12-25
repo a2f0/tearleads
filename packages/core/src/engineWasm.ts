@@ -37,6 +37,8 @@ export {
 export type {
   EngineCancelContainerMoveResult,
   EngineContainerNodeResult,
+  EngineCopyDocumentInput,
+  EngineCopyDocumentResult,
   EngineCreateChildContainerInput,
   EngineCreateChildContainerResult,
   EngineDeleteContainerResult,

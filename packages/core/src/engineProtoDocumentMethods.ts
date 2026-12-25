@@ -4,12 +4,14 @@ import type {
   EngineProtoClients,
 } from "./engineProtoClients";
 import {
+  buildCopyDocumentRequest,
   buildInspectDocumentBlameRequest,
   buildListDocumentHistoryRequest,
   buildRelinkDocumentRequest,
   buildRestoreDocumentContentRequest,
   buildRunIndexBackfillBatchRequest,
   buildSaveDocumentRequest,
+  mapCopyDocumentResponse,
   mapDeleteDocumentResponse,
   mapDocumentHistoryItem,
   mapInspectDocumentBlameResponse,
@@ -26,6 +28,7 @@ import type { AsyncifyMethods } from "./transport";
 
 export type EngineProtoDocumentMethodKey =
   | "saveDocument"
+  | "copyDocument"
   | "readDocument"
   | "deleteDocument"
   | "listDocuments"
@@ -49,6 +52,13 @@ export function createDocumentProtoMethods(
   runtimePeerSeed: string,
 ): EngineDocumentMethods {
   return {
+    copyDocument(params) {
+      return mapCopyDocumentResponse(
+        clients.documents.copyDocument(
+          buildCopyDocumentRequest(params, runtimePeerSeed),
+        ),
+      );
+    },
     deleteDocument(localId, options) {
       return mapDeleteDocumentResponse(
         clients.documents.deleteDocument({
@@ -129,6 +139,13 @@ export function createAsyncDocumentProtoMethods(
   runtimePeerSeed: string,
 ): AsyncDocumentMethods {
   return {
+    async copyDocument(params) {
+      return mapCopyDocumentResponse(
+        await clients.documents.copyDocument(
+          buildCopyDocumentRequest(params, runtimePeerSeed),
+        ),
+      );
+    },
     async deleteDocument(localId, options) {
       return mapDeleteDocumentResponse(
         await clients.documents.deleteDocument({

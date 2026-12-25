@@ -188,6 +188,13 @@ function dispatchMutationShared<M extends "sync" | "async">(
   ops: MutationOps<M>,
 ): ModeVal<M, MutationDispatchResult> {
   switch (request.method) {
+    case "copyDocument":
+      return kickAndWrap(
+        ops,
+        engine.copyDocument(request.params),
+        () => true,
+        (result) => ({ kind: "documentCopied", result }),
+      );
     case "relinkDocument":
       return kickAndWrap(
         ops,
