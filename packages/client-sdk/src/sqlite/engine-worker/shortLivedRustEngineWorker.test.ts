@@ -8,11 +8,47 @@ import {
 import type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerProtocol";
 import { askShortLivedRustEngineWorker } from "./shortLivedRustEngineWorker";
 
+interface StubWorkerHooks {
+  readonly emitError: (event: Event) => void;
+  readonly emitMessage: (data: unknown) => void;
+}
+
+function createStubWorkerClass(options: {
+  readonly onPost: (hooks: StubWorkerHooks) => void;
+  readonly onTerminate?: () => void;
+}) {
+  return class StubWorker implements CoLocatedRustDedicatedWorker {
+    private onMessage: ((event: MessageEvent<unknown>) => void) | null = null;
+    private onError: ((event: Event) => void) | null = null;
+    addEventListener(
+      type: "message" | "error",
+      listener: ((event: MessageEvent<unknown>) => void) | ((e: Event) => void),
+    ): void {
+      if (type === "message") {
+        this.onMessage = listener as (event: MessageEvent<unknown>) => void;
+      } else {
+        this.onError = listener as (event: Event) => void;
+      }
+    }
+    removeEventListener(): void {}
+    postMessage(): void {
+      options.onPost({
+        emitError: (event) => this.onError?.(event),
+        emitMessage: (data) =>
+          this.onMessage?.(new MessageEvent("message", { data })),
+      });
+    }
+    terminate(): void {
+      options.onTerminate?.();
+    }
+  };
+}
+
 describe("short-lived Rust engine worker", () => {
   test("defaults to the cold-open timeout so slow script and WASM loads do not time out at 15s", async () => {
     const scheduledDelays: number[] = [];
     const originalSetTimeout = globalThis.setTimeout;
-    const capturingSetTimeout = ((
+    globalThis.setTimeout = ((
       fn: (...args: unknown[]) => void,
       delay?: number,
       ...args: unknown[]
@@ -20,32 +56,13 @@ describe("short-lived Rust engine worker", () => {
       if (typeof delay === "number") scheduledDelays.push(delay);
       return originalSetTimeout(fn, delay, ...args);
     }) as typeof setTimeout;
-    globalThis.setTimeout = capturingSetTimeout;
 
-    class AnsweringWorker implements CoLocatedRustDedicatedWorker {
-      private onMessage: ((event: MessageEvent<unknown>) => void) | null = null;
-      addEventListener(
-        type: "message" | "error",
-        listener:
-          | ((event: MessageEvent<unknown>) => void)
-          | ((e: Event) => void),
-      ): void {
-        if (type === "message") {
-          this.onMessage = listener as (event: MessageEvent<unknown>) => void;
-        }
-      }
-      removeEventListener(): void {}
-      postMessage(): void {
+    const AnsweringWorker = createStubWorkerClass({
+      onPost: ({ emitMessage }) =>
         queueMicrotask(() =>
-          this.onMessage?.(
-            new MessageEvent("message", {
-              data: { id: 1, ok: true, payload: { kind: "deleted" } },
-            }),
-          ),
-        );
-      }
-      terminate(): void {}
-    }
+          emitMessage({ id: 1, ok: true, payload: { kind: "deleted" } }),
+        ),
+    });
 
     try {
       const payload = await askShortLivedRustEngineWorker(
@@ -66,42 +83,22 @@ describe("short-lived Rust engine worker", () => {
 
   test("wipes non-transferred frames, late responses, and sync error+throw", async () => {
     const lateResponseBytes = new Uint8Array([9, 8, 7, 6]);
-    const backing = new Uint8Array([1, 2, 3, 4, 5, 6]);
-    const slicedFrame = backing.subarray(1, 5);
+    const slicedFrame = new Uint8Array([1, 2, 3, 4, 5, 6]).subarray(1, 5);
     let sawZeroedImmediately = false;
-    class LateAndSliceWorker implements CoLocatedRustDedicatedWorker {
-      private onMessage: ((event: MessageEvent<unknown>) => void) | null = null;
-      private onError: ((event: Event) => void) | null = null;
-      addEventListener(
-        type: "message" | "error",
-        listener:
-          | ((event: MessageEvent<unknown>) => void)
-          | ((e: Event) => void),
-      ): void {
-        if (type === "message") {
-          this.onMessage = listener as (event: MessageEvent<unknown>) => void;
-        } else {
-          this.onError = listener as (event: Event) => void;
-        }
-      }
-      removeEventListener(): void {}
-      postMessage(): void {
-        this.onError?.(new ErrorEvent("error", { message: "boom" }));
-        this.onMessage?.(
-          new MessageEvent("message", {
-            data: {
-              id: 1,
-              ok: true,
-              payload: { bytes: lateResponseBytes, kind: "rawProto" },
-            },
-          }),
-        );
+    const LateAndSliceWorker = createStubWorkerClass({
+      onPost: ({ emitError, emitMessage }) => {
+        emitError(new ErrorEvent("error", { message: "boom" }));
+        emitMessage({
+          id: 1,
+          ok: true,
+          payload: { bytes: lateResponseBytes, kind: "rawProto" },
+        });
         throw new Error("postMessage failed");
-      }
-      terminate(): void {
+      },
+      onTerminate: () => {
         sawZeroedImmediately = slicedFrame.every((byte) => byte === 0);
-      }
-    }
+      },
+    });
 
     await expect(
       askShortLivedRustEngineWorker(
@@ -117,41 +114,19 @@ describe("short-lived Rust engine worker", () => {
   test("unopened delete resolves on deleted and surfaces worker errors", async () => {
     let shouldError = false;
     let terminatedCount = 0;
-    class DeleteWorker implements CoLocatedRustDedicatedWorker {
-      private onMessage: ((event: MessageEvent<unknown>) => void) | null = null;
-      private onError: ((event: Event) => void) | null = null;
-      addEventListener(
-        type: "message" | "error",
-        listener:
-          | ((event: MessageEvent<unknown>) => void)
-          | ((e: Event) => void),
-      ): void {
-        if (type === "message") {
-          this.onMessage = listener as (event: MessageEvent<unknown>) => void;
-        } else {
-          this.onError = listener as (event: Event) => void;
-        }
-      }
-      removeEventListener(): void {}
-      postMessage(): void {
+    const DeleteWorker = createStubWorkerClass({
+      onPost: ({ emitError, emitMessage }) =>
         queueMicrotask(() => {
           if (shouldError) {
-            this.onError?.(
-              new ErrorEvent("error", { message: "worker crashed" }),
-            );
+            emitError(new ErrorEvent("error", { message: "worker crashed" }));
           } else {
-            this.onMessage?.(
-              new MessageEvent("message", {
-                data: { id: 1, ok: true, payload: { kind: "deleted" } },
-              }),
-            );
+            emitMessage({ id: 1, ok: true, payload: { kind: "deleted" } });
           }
-        });
-      }
-      terminate(): void {
+        }),
+      onTerminate: () => {
         terminatedCount += 1;
-      }
-    }
+      },
+    });
 
     const locks = new TestLockManager();
     await deleteBrowserRustEngineDatabase({
