@@ -1,9 +1,13 @@
 //! A folder in the folder that a key change left out. Bob opens the folder above with
 //! the key that it still has, and everything that hangs on that key with it.
 
+use tearleads_client::repos::verified_manifests::{
+    VerifiedAccessManifestBundle, write_verified_manifest_bundles,
+};
 use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
+use tearleads_engine::sync::projections_wire::compute_access_manifest_bundle_digest;
 
 use super::*;
 
@@ -124,6 +128,23 @@ impl SharedFolder {
     }
 }
 
+/// The device has read the folder that `projection` ends at, as sync does.
+fn hold_signed_state(host: &NativeCallbackHost, projection: &Value) {
+    let bundle = &projection["path"].as_array().unwrap().last().unwrap();
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    let row = VerifiedAccessManifestBundle {
+        manifest_hash: text(&bundle["manifestHash"]),
+        organization_id: ORG_ID.to_owned(),
+        object_kind: "container".to_owned(),
+        object_id: text(&bundle["state"]["containerId"]),
+        epoch: bundle["state"]["epoch"].as_i64().unwrap(),
+        bundle_json: bundle.to_string(),
+        bundle_digest: compute_access_manifest_bundle_digest(bundle).unwrap(),
+        verified_at: NOW_ISO.to_owned(),
+    };
+    write_verified_manifest_bundles(&mut HostStoragePort::new(host), &[row], NOW_ISO).unwrap();
+}
+
 /// It was signed for the folder above as that was before.
 #[test]
 fn a_folder_below_is_signed_again_after_a_change_of_the_group() {
@@ -133,6 +154,8 @@ fn a_folder_below_is_signed_again_after_a_change_of_the_group() {
     shared.below = Some(shared.make_folder_below(&alice));
     shared.share_the_folder_below();
     store_folder(&shared.groups.host, HOME_ID, None, None);
+    let home = json!({ "path": [shared.folder["path"][0]] });
+    hold_signed_state(&shared.groups.host, &home);
     store_folder(&shared.groups.host, BELOW_ID, Some(CONTAINER_ID), None);
     assert_eq!(shared.signed_again, 0);
     shared.commit_with_the_folder("removeUserFromGroup", &remove_bob());
