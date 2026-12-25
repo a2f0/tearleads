@@ -103,6 +103,40 @@ fn a_group_of_another_name_gets_nothing_and_the_user_is_told() {
     }
 }
 
+#[test]
+fn what_is_recorded_about_another_name_says_which_folder_was_to_be_shared() {
+    let mut shared = signed_in();
+    let share = share_with(GROUP_ID, OTHER_ID, "Executives");
+    let _ = shared.share_without_a_change(&share);
+    let storage = &mut HostStoragePort::new(&shared.groups.host);
+    let [incident] = &list_security_incidents(storage, 10).unwrap()[..] else {
+        panic!("one incident");
+    };
+    let about = [&incident.code, &incident.operation, &incident.object_kind];
+    assert_eq!(
+        about,
+        ["object_mismatch", "container.share.group", "container"]
+    );
+    assert_eq!(incident.object_id.as_deref(), Some(OTHER_ID));
+    assert_eq!(incident.organization_id.as_deref(), Some(ORG_ID));
+    assert_eq!(
+        incident.trust_domain.as_deref(),
+        Some("https://api.tearleads.test")
+    );
+}
+
+#[test]
+fn the_user_is_told_about_another_name_even_if_nothing_can_be_recorded() {
+    let mut shared = signed_in();
+    let full = r#"CREATE TRIGGER "full" BEFORE INSERT ON "security_incidents"
+        BEGIN SELECT RAISE(ABORT, 'full'); END;"#;
+    run_sql(&shared.groups.host, full);
+    let share = share_with(GROUP_ID, OTHER_ID, "Executives");
+    let done = shared.share_without_a_change(&share);
+    assert_eq!(done["data"]["outcome"], "other_group_name", "{done}");
+    assert_eq!(shared.incidents(), 0);
+}
+
 /// The list of the server can call a group whatever it wants, and so can whoever made it.
 #[test]
 fn a_group_that_is_only_called_admins_gets_nothing() {
