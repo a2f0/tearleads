@@ -118,8 +118,9 @@ pushes.
 
 Platform runtime notes for packaged binaries:
 
-- **Linux (`linux-x64`):** Built on `ubuntu-24.04` against glibc `2.39` and
-  dynamically links system OpenSSL (`libssl.so.3`) via `native-tls`.
+- **Linux (`linux-x64`):** Built on `ubuntu-24.04` against glibc `2.39` using
+  statically linked `rustls` (`ring` + WebPKI roots; no system OpenSSL
+  dependency).
 - **Windows (`windows-x64`):** Statically links the MSVC CRT (no
   `vcruntime140.dll` required). OS credential storage in `tearleads-host`
   currently supports macOS Keychain and Linux Secret Service only, so Windows
