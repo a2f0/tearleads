@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type BuiltArtifactCheckResult,
   DEFAULT_REPO_PACKAGES_DIR,
@@ -58,8 +60,10 @@ export function checkEngineWasmFresh(
   return { status: "fresh" };
 }
 
-/** Fails the test that is about to run an engine file which is missing or outdated. */
-export function assertEngineWasmFresh(wasmPath: string): void {
+/** Reads an engine file for a test. Throws if it is missing or outdated. */
+export function readEngineWasm(wasm: string | URL): Uint8Array<ArrayBuffer> {
+  const wasmPath = typeof wasm === "string" ? wasm : fileURLToPath(wasm);
   const result = checkEngineWasmFresh(wasmPath);
   if (result.status === "failed") throw new Error(result.message);
+  return new Uint8Array(readFileSync(wasmPath));
 }

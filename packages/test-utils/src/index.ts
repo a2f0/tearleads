@@ -33,7 +33,7 @@ export {
 export { createTestUser, type TestUser } from "./createTestUser";
 export { createTransportFaultHarness } from "./createTransportFaultHarness";
 export { createTransportGate, type TransportGate } from "./createTransportGate";
-export { assertEngineWasmFresh } from "./engineWasmGuard";
+export { readEngineWasm } from "./engineWasmGuard";
 export {
   createNoBrickTraceRecorder,
   type NoBrickOutcome,
