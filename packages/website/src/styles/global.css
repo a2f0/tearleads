@@ -63,7 +63,7 @@ html body {
 /* --- Type defaults (zero specificity) --- */
 
 :where(.website-main)
-:where(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, figure, blockquote, pre) {
+  :where(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, figure, blockquote, pre) {
   margin: 0;
 }
 

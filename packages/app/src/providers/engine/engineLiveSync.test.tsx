@@ -42,6 +42,7 @@ test("transitionEngineLiveSyncState drives start, pending updates, session refre
 
   const active = transitionEngineLiveSyncState(queued.state, {
     generation: 1,
+    online: true,
     type: "start-succeeded",
   });
   expect(active.state.status).toBe("active");

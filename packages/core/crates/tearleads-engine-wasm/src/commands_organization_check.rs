@@ -252,18 +252,22 @@ impl WasmSyncRuntime {
                 run.settled += report.settled;
                 push_invalidation_effect(effects, &["org-manager"]);
             }
+            // By another operation, which may have verified something newer than these answers.
+            let is_overtaken = self.trust_epoch() != run.asked_at_epoch;
             if report.names.as_ref().is_some_and(NamesPass::kept_policies) {
                 self.note_trust_commit();
+                if !is_overtaken {
+                    run.asked_at_epoch = self.trust_epoch();
+                }
             }
             if wanted.is_some() {
                 return wanted;
             }
             if let Some((object_id, err)) = &report.refusal {
                 if is_rollback_refusal(err)
-                    && self.trust_epoch() != run.asked_at_epoch
+                    && is_overtaken
                     && run.restarts < MAX_VERIFIED_READ_RESTARTS
                 {
-                    // Another operation verified something newer than these answers.
                     run.restarts += 1;
                     run.answers.clear();
                     run.asked_at_epoch = self.trust_epoch();

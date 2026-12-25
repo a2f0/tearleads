@@ -147,12 +147,13 @@ has read until the look is finished, but drops it when the session ends or the
   After a conflict it reads the folder and its people again and tries once more.
   If there is still no new key, nothing is shared. The app says so if a key may
   come later, for example from a busy server. Any other reason is returned as it
-  is, and the app shows its general message, as it does before live sync has
-  started, when the engine cannot give a new key at all. Only less access than
-  before is granted all the same, under the old key; if the engine refused what
-  the server said of the folder or its people, it records a security incident
-  before it asks for that. Such a folder, and one that was shared again before
-  the engine did this, keeps the old key until something else replaces it.
+  is, and the app shows its general message. Before live sync has started, the
+  engine gets the keys that this takes with the share. Only less access than
+  before is granted all the same, under the old key, if the engine could read
+  that person's devices; if it refused what the server said of the folder or its
+  people, it records a security incident before it asks for that. Such a folder,
+  and one that was shared again before the engine did this, keeps the old key
+  until something else replaces it.
 - **A failed read is an error**, not a look that found nothing. It is tried again
   with the pauses above and counts for no day. An answer that breaks off counts
   as a failed read.

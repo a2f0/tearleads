@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
@@ -56,7 +56,7 @@ function label(prefix: string): string {
 
 test("property: a manifest whose grants differ from its signed event is refused", async () => {
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       containerChainPlanArb,
       fc.integer({ min: 1, max: 3 }),
       async (plan, forgedUser) => {
@@ -117,7 +117,7 @@ test("property: a manifest whose grants differ from its signed event is refused"
 
 test("property: a document key target set missing a linked container is refused", async () => {
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.array(containerChainPlanArb, { minLength: 2, maxLength: 3 }),
       fc.nat(),
       async (plans, pick) => {
@@ -165,7 +165,7 @@ test("property: a document key target set missing a linked container is refused"
 
 test("property: a key wrap addressed to a swapped recipient key is refused", async () => {
   await fc.assert(
-    fc.asyncProperty(containerChainPlanArb, async (plan) => {
+    fc.property(containerChainPlanArb, async (plan) => {
       const chain = await buildContainerChain(plan, label("swap"));
       const head = chain.manifests.at(-1);
       if (!head) throw new Error("chain is never empty");
@@ -202,7 +202,7 @@ test("property: a key wrap addressed to a swapped recipient key is refused", asy
 
 test("property: a manifest below a device checkpoint is a rollback; the head extending it is accepted", async () => {
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       containerChainPlanArb,
       fc.nat(),
       fc.nat(),
@@ -249,7 +249,7 @@ test("property: a manifest below a device checkpoint is a rollback; the head ext
 
 test("property: a same-epoch fork of a checkpointed container head is an equivocation", async () => {
   await fc.assert(
-    fc.asyncProperty(containerChainPlanArb, fc.nat(), async (plan, pick) => {
+    fc.property(containerChainPlanArb, fc.nat(), async (plan, pick) => {
       const chain = await buildContainerChain(plan, label("fork"));
       fc.pre(chain.manifests.length >= 2);
       const forkIndex = 1 + (pick % (chain.manifests.length - 1));
@@ -320,7 +320,7 @@ test("property: a same-epoch fork of a checkpointed container head is an equivoc
 
 test("property: removing a policy member without a new key epoch is refused; with one it is accepted", async () => {
   await fc.assert(
-    fc.asyncProperty(policyChainPlanArb, fc.nat(), async (plan, pick) => {
+    fc.property(policyChainPlanArb, fc.nat(), async (plan, pick) => {
       const chain = await buildPolicyChain(plan, label("shrink"));
       const head = chain.states.at(-1);
       if (!head) throw new Error("chain is never empty");
@@ -379,7 +379,7 @@ test("property: removing a policy member without a new key epoch is refused; wit
 
 test("property: a served projection row the signed policy state does not commit is refused", async () => {
   await fc.assert(
-    fc.asyncProperty(policyChainPlanArb, async (plan) => {
+    fc.property(policyChainPlanArb, async (plan) => {
       const chain = await buildPolicyChain(plan, label("split-row"));
       const bundle = policyBundleAt(chain, chain.states.length - 1);
       const honest = await verifyPrincipalPolicyBundle({
@@ -407,7 +407,7 @@ test("property: a served projection row the signed policy state does not commit 
 
 test("property: a second signed policy state at a checkpointed version is an equivocation; a lower one is a rollback", async () => {
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       policyChainPlanArb,
       fc.nat(),
       fc.nat(),

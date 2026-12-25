@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
   resolveContainerPathUserAccessLevel,
@@ -18,7 +18,7 @@ import {
 
 test("property: inherited creation requires its authorizing root and cited parent", async () => {
   await fc.assert(
-    fc.asyncProperty(containerPathPlanArb, async (plan) => {
+    fc.property(containerPathPlanArb, async (plan) => {
       const path = await buildContainerPath(plan, "inherited-create");
       const leaf = path.at(-1);
       if (!leaf) throw new Error("path is never empty");
@@ -67,7 +67,7 @@ test("property: inherited creation requires its authorizing root and cited paren
 
 test("property: an authentic stale manifest cannot satisfy a requested head hash", async () => {
   await fc.assert(
-    fc.asyncProperty(containerChainPlanArb, fc.nat(), async (plan, pick) => {
+    fc.property(containerChainPlanArb, fc.nat(), async (plan, pick) => {
       // Guarantee a successor without a precondition that discards short plans.
       const chain = await buildContainerChain(
         { ...plan, steps: [...plan.steps, { kind: "rekey" }] },

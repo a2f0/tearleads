@@ -15,8 +15,7 @@ export type PendingWriteQueueOperationKind =
 
 export type PendingWriteQueueOperationStatus = "pending" | "blocked";
 export type PendingWriteQueueItemStatus =
-  | PendingWriteQueueOperationStatus
-  | "error";
+  PendingWriteQueueOperationStatus | "error";
 
 /** Something that has to leave a folder on the server before that folder is moved. */
 interface PendingLeaver {

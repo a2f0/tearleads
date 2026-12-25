@@ -69,7 +69,7 @@
  * tab) so it outranks `.mini-app-button:hover` regardless of import order.
  */
 .mini-app-tabs
-.mini-app-tab:not([aria-selected="true"]):focus-visible:not(:disabled) {
+  .mini-app-tab:not([aria-selected="true"]):focus-visible:not(:disabled) {
   border-color: var(--border-color);
   border-bottom-color: transparent;
   background: var(--color-light);

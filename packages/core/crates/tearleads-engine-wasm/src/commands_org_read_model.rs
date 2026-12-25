@@ -64,6 +64,10 @@ impl OrgReadModelCore {
     /// The name to show for `group`, and whether nobody can read the one in its
     /// current state. While a newer state is unread, the last name stays.
     pub(crate) fn shown_name(&mut self, group: &OrgGroupRow) -> (String, bool) {
+        if group.is_builtin {
+            // The server may have called it a custom one before.
+            return (group.name.clone(), false);
+        }
         let state_hash = group.verified_state.as_ref().map(|it| &it.state_hash);
         match self.group_names.remove(&group.group_id) {
             Some(StoredGroupName {

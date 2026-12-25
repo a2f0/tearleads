@@ -2,9 +2,7 @@ export type BlobAuditRetentionMode = "live_only";
 export type ContainerSyncTombstoneReason = "access_revoked" | "deleted";
 export type OrganizationBillingProvider = "revenuecat";
 export type OrganizationBillingSeatEventSourceType =
-  | "billing_transition"
-  | "principal_state"
-  | "provider_event";
+  "billing_transition" | "principal_state" | "provider_event";
 export type OrganizationBillingSeatEventType =
   | "seat_assigned"
   | "seat_released"
@@ -13,10 +11,5 @@ export type OrganizationBillingSeatEventType =
   | "licensed_seat_count_decreased"
   | "licensed_seat_count_reset";
 export type OrganizationBillingStatus =
-  | "local"
-  | "trialing"
-  | "active"
-  | "disabled"
-  | "deleting"
-  | "purged";
+  "local" | "trialing" | "active" | "disabled" | "deleting" | "purged";
 export type OrganizationRosterStatus = "active" | "disabled";

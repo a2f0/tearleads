@@ -1,13 +1,8 @@
 export type EngineDocumentSessionCommitMode =
-  | "immediate"
-  | "deferRemoteSync"
-  | "stageOnly";
+  "immediate" | "deferRemoteSync" | "stageOnly";
 
 export type EngineDocumentSessionWriteAccess =
-  | "writable"
-  | "read_only"
-  | "relinked_elsewhere"
-  | "remotely_purged";
+  "writable" | "read_only" | "relinked_elsewhere" | "remotely_purged";
 
 export interface EngineDocumentSessionAttachment {
   readonly slotId: string;
