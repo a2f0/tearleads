@@ -68,6 +68,8 @@ export function useExplorerDocumentInfo(input: DocumentInfoGeneration) {
   loadedRef.current = loaded;
   const [loadedError, setLoadedError] =
     useState<LoadedDocumentInfoError | null>(null);
+  const loadedErrorRef = useRef<LoadedDocumentInfoError | null>(null);
+  loadedErrorRef.current = loadedError;
   const [isLoadingDocumentInfo, setIsLoadingDocumentInfo] = useState(false);
 
   const launch = useCallback(function launch(
@@ -145,6 +147,8 @@ export function useExplorerDocumentInfo(input: DocumentInfoGeneration) {
       loadedRef.current?.localId === latestInputRef.current.localId
         ? loadedRef.current.info.local
         : null,
+    hasError: () =>
+      loadedErrorRef.current?.localId === latestInputRef.current.localId,
     localId: input.localId,
     onChange: scheduleEngineRefresh,
   });

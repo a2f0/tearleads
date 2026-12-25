@@ -79,7 +79,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
           this.changeRefreshTimer = setTimeout(() => {
             this.changeRefreshTimer = null;
             if (this.retainCount === 0) return;
-            this.publish({
+            this.publishSearch({
               revision: this.snapshot.search.revision + 1,
               state: this.snapshot.search.state,
             });
@@ -127,8 +127,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
     }
   }
 
-  private publish(next: DocumentIndexSnapshot): void {
-    this.snapshot = { calendar: next, search: next };
+  private notifyListeners(): void {
     for (const listener of Array.from(this.listeners)) {
       try {
         listener();
@@ -136,6 +135,16 @@ class EngineDocumentIndexes implements DocumentIndexes {
         // Subscriber errors must not starve sibling listeners.
       }
     }
+  }
+
+  private publish(next: DocumentIndexSnapshot): void {
+    this.snapshot = { calendar: next, search: next };
+    this.notifyListeners();
+  }
+
+  private publishSearch(next: DocumentIndexSnapshot): void {
+    this.snapshot = { ...this.snapshot, search: next };
+    this.notifyListeners();
   }
 
   private scheduleRun(

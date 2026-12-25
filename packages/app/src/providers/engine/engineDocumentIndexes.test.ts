@@ -80,7 +80,8 @@ test("EngineDocumentIndexes coalesces document/attachment invalidation bursts an
     await waitFor(() => {
       expect(indexes.getSnapshot().search.revision).toBe(settledRevision + 1);
     });
-    expect(indexes.getSnapshot().calendar.revision).toBe(settledRevision + 1);
+    // Non-calendar document/attachment invalidations leave calendar's revision untouched.
+    expect(indexes.getSnapshot().calendar.revision).toBe(settledRevision);
     // Confirm no second trailing publish fires after the coalesced tick.
     await new Promise((resolve) => setTimeout(resolve, 260));
     expect(indexes.getSnapshot().search.revision).toBe(settledRevision + 1);

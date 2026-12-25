@@ -265,3 +265,72 @@ test("useExplorerDocumentSummaryState coalesces workspace-wide refreshes across 
     expect(view.result.current.documentListRevision).toBe(initialRevision + 1);
   });
 });
+
+test("useExplorerDocumentInfo does not retry a failed load on unrelated workspace writes until this document changes", async () => {
+  const summaryRef: { current: SummaryFixture } = {
+    current: { avatar: null, updatedAt: "2026-12-25T00:00:00.000Z" },
+  };
+  const { client, emitSlices } = createPushClient(summaryRef);
+  const clientSpy = spyOn(
+    UseIdentityEngineClient,
+    "useIdentityEngineClient",
+  ).mockReturnValue(client);
+  restorers.push(() => clientSpy.mockRestore());
+
+  let loadCalls = 0;
+  let shouldFail = true;
+  const load = async (_localId: string): Promise<DocumentInfo> => {
+    loadCalls += 1;
+    if (shouldFail) {
+      throw new Error("remote info unavailable");
+    }
+    return makeDocumentInfo(summaryRef.current);
+  };
+
+  const view = renderHook(() =>
+    useExplorerDocumentInfo({ load, localId: "loc-1" }),
+  );
+  await waitFor(() => {
+    expect(view.result.current.documentInfoError).toBe(
+      "remote info unavailable",
+    );
+  });
+  expect(loadCalls).toBe(1);
+
+  // Unrelated writes while errored keep the error without spamming reloads.
+  act(() => {
+    emitSlices(["explorer", "sync-queues"]);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 260));
+  });
+  act(() => {
+    emitSlices(["explorer", "sync-queues"]);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 260));
+  });
+  expect(loadCalls).toBe(1);
+  expect(view.result.current.documentInfoError).toBe("remote info unavailable");
+
+  // Once this document's local summary actually changes, Info retries once.
+  shouldFail = false;
+  summaryRef.current = {
+    avatar: {
+      blobId: "blob-2",
+      byteLength: 1024,
+      mimeType: "image/png",
+      storageKey: "key-recovered",
+    },
+    updatedAt: "2026-12-25T00:00:00.000Z",
+  };
+  act(() => {
+    emitSlices(["explorer", "sync-queues"]);
+  });
+  await waitFor(() => {
+    expect(view.result.current.documentInfo?.local.avatar?.storageKey).toBe(
+      "key-recovered",
+    );
+  });
+  expect(loadCalls).toBe(2);
+});

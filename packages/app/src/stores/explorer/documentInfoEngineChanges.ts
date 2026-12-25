@@ -9,10 +9,23 @@ import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngin
 
 type DocumentInfoLocalDetails = DocumentInfo["local"];
 
+type EngineDocumentSummary = Extract<
+  EngineClientCommandResult,
+  { kind: "documentSummary" }
+>["document"];
+
 const DOCUMENT_INFO_CHANGE_COALESCE_MS = 200;
 
 function sameAvatarSummary(
-  left: DocumentListAvatar | undefined,
+  left:
+    | DocumentListAvatar
+    | {
+        readonly byteLength: number;
+        readonly mimeType: string | null;
+        readonly storageKey: string;
+      }
+    | null
+    | undefined,
   right:
     | {
         readonly byteLength: number;
@@ -32,12 +45,26 @@ function sameAvatarSummary(
   );
 }
 
+function sameEngineSummary(
+  left: EngineDocumentSummary,
+  right: EngineDocumentSummary,
+): boolean {
+  if (!left || !right) {
+    return !left && !right;
+  }
+  return (
+    sameAvatarSummary(left.avatar, right.avatar) &&
+    left.updatedAt === right.updatedAt &&
+    left.documentId === right.documentId &&
+    (left.icon ?? null) === (right.icon ?? null) &&
+    left.title === right.title &&
+    (left.containerId ?? null) === (right.containerId ?? null)
+  );
+}
+
 function didLocalSummaryChangeForInfo(
   current: DocumentInfoLocalDetails,
-  summary: Extract<
-    EngineClientCommandResult,
-    { kind: "documentSummary" }
-  >["document"],
+  summary: EngineDocumentSummary,
 ): boolean {
   if (!summary) {
     return (
@@ -56,6 +83,38 @@ function didLocalSummaryChangeForInfo(
   );
 }
 
+interface ObservedSummaryState {
+  initialized: boolean;
+  summary: EngineDocumentSummary;
+}
+
+function shouldReloadAfterSummaryCheck(input: {
+  readonly hasError: boolean;
+  readonly lastObserved: ObservedSummaryState;
+  readonly latestLocal: DocumentInfoLocalDetails | null;
+  readonly summary: EngineDocumentSummary;
+}): boolean {
+  const { hasError, lastObserved, latestLocal, summary } = input;
+  if (latestLocal) {
+    lastObserved.initialized = true;
+    lastObserved.summary = summary;
+    return didLocalSummaryChangeForInfo(latestLocal, summary);
+  }
+  if (!hasError) {
+    return true;
+  }
+  if (!lastObserved.initialized) {
+    lastObserved.initialized = true;
+    lastObserved.summary = summary;
+    return false;
+  }
+  if (sameEngineSummary(lastObserved.summary, summary)) {
+    return false;
+  }
+  lastObserved.summary = summary;
+  return true;
+}
+
 /**
  * Coalesces workspace-wide engine document/attachment invalidations while a
  * Document Info panel is mounted, checking local SQLite metadata for `localId`
@@ -63,13 +122,14 @@ function didLocalSummaryChangeForInfo(
  */
 export function useExplorerDocumentInfoEngineChanges(input: {
   readonly getLoadedLocal: () => DocumentInfoLocalDetails | null;
+  readonly hasError: () => boolean;
   readonly localId: string;
   readonly onChange: () => void;
 }): void {
-  const { getLoadedLocal, localId, onChange } = input;
+  const { getLoadedLocal, hasError, localId, onChange } = input;
   const engineClient = useIdentityEngineClient();
-  const callbacksRef = useRef({ getLoadedLocal, onChange });
-  callbacksRef.current = { getLoadedLocal, onChange };
+  const callbacksRef = useRef({ getLoadedLocal, hasError, onChange });
+  callbacksRef.current = { getLoadedLocal, hasError, onChange };
 
   useEffect(() => {
     if (!engineClient) {
@@ -77,9 +137,16 @@ export function useExplorerDocumentInfoEngineChanges(input: {
     }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const lastObserved: ObservedSummaryState = {
+      initialized: false,
+      summary: null,
+    };
+
     const inspect = async () => {
-      const currentLocal = callbacksRef.current.getLoadedLocal();
-      if (!currentLocal) {
+      if (
+        !callbacksRef.current.getLoadedLocal() &&
+        !callbacksRef.current.hasError()
+      ) {
         callbacksRef.current.onChange();
         return;
       }
@@ -93,10 +160,13 @@ export function useExplorerDocumentInfoEngineChanges(input: {
       if (cancelled || res?.kind !== "documentSummary") {
         return;
       }
-      const latestLocal = callbacksRef.current.getLoadedLocal();
       if (
-        !latestLocal ||
-        didLocalSummaryChangeForInfo(latestLocal, res.document)
+        shouldReloadAfterSummaryCheck({
+          hasError: callbacksRef.current.hasError(),
+          lastObserved,
+          latestLocal: callbacksRef.current.getLoadedLocal(),
+          summary: res.document,
+        })
       ) {
         callbacksRef.current.onChange();
       }
