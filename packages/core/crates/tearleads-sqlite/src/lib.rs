@@ -54,6 +54,8 @@ mod repo_search_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_security_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_thumbnails_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_tombstone_holds_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_typed_places_tests;

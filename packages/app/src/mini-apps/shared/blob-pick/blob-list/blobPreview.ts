@@ -243,16 +243,20 @@ function useBlobPreviewRetryEffect(input: {
 export function useBlobPreview(params: {
   blob: BlobInfo | null;
   blobStore: BlobStore;
+  deferAudioRead?: boolean | undefined;
   refreshTrigger?: unknown;
 }): BlobPreviewState {
-  const { blob, blobStore, refreshTrigger } = params;
+  const { blob, blobStore, deferAudioRead = false, refreshTrigger } = params;
   // Derive primitive preview inputs so a refreshed BlobInfo object for the same
   // blob (for example during background sync) keeps the live preview and its
   // object URL instead of revoking, flashing "Loading...", and re-reading bytes.
   const isPreviewAllowed = blob !== null && isAutomaticBlobPreviewAllowed(blob);
-  const fallbackByteLength =
-    blob !== null && !isPreviewAllowed ? blob.byteLength : null;
   const mimeType = blob?.mimeType ?? null;
+  const isAudioDeferred =
+    deferAudioRead && getFilePreviewKind(mimeType) === "audio";
+  const shouldReadPreview = isPreviewAllowed && !isAudioDeferred;
+  const fallbackByteLength =
+    blob !== null && !shouldReadPreview ? blob.byteLength : null;
   const storageKey = blob?.storageKey ?? null;
   const [state, setState] = useState<BlobPreviewState>(IDLE_BLOB_PREVIEW);
   const stateRef = useRef<BlobPreviewState>(IDLE_BLOB_PREVIEW);
@@ -279,7 +283,7 @@ export function useBlobPreview(params: {
       return;
     }
 
-    if (!isPreviewAllowed) {
+    if (!shouldReadPreview) {
       const next = readyWithoutPreview(
         stateRef.current,
         fallbackByteLength ?? 0,
@@ -316,15 +320,15 @@ export function useBlobPreview(params: {
     blobStore,
     commitState,
     fallbackByteLength,
-    isPreviewAllowed,
     mimeType,
+    shouldReadPreview,
     storageKey,
   ]);
 
   useBlobPreviewRetryEffect({
     blobStore,
     commitState,
-    isPreviewAllowed,
+    isPreviewAllowed: shouldReadPreview,
     mimeType,
     objectUrlRef,
     refreshTrigger,

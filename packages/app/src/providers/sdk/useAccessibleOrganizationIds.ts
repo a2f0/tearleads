@@ -61,9 +61,8 @@ function useServerMembershipOrganizationIds(
 function useOfflineRootOrganizationIds(params: {
   readonly enabled: boolean;
   readonly engineClient: EngineClient | null;
-  readonly userId: string | null;
 }): ReadonlyArray<string> | null {
-  const { enabled, engineClient, userId } = params;
+  const { enabled, engineClient } = params;
   const [rootOrgIds, setRootOrgIds] = useState<ReadonlyArray<string> | null>(
     null,
   );
@@ -80,7 +79,7 @@ function useOfflineRootOrganizationIds(params: {
 
     const loadRoots = () => {
       const version = ++requestVersion;
-      void listEngineLocalOrganizations(engineClient, userId ?? undefined)
+      void listEngineLocalOrganizations(engineClient)
         .then((organizations) => {
           if (cancelled || version !== requestVersion) return;
           const next = organizations
@@ -113,7 +112,7 @@ function useOfflineRootOrganizationIds(params: {
       if (timer !== null) clearTimeout(timer);
       unsubEngine();
     };
-  }, [enabled, engineClient, userId]);
+  }, [enabled, engineClient]);
 
   return rootOrgIds;
 }
@@ -141,7 +140,6 @@ export function useAccessibleOrganizationIds(input?: {
   const offlineRootIds = useOfflineRootOrganizationIds({
     enabled: ready && dbReady && serverIds === null,
     engineClient,
-    userId: runtime.auth.userId ?? null,
   });
 
   const knownOrganizationIds = serverIds ?? offlineRootIds;

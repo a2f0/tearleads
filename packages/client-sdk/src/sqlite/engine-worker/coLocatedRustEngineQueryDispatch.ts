@@ -135,10 +135,10 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
         kind: "databaseCharacteristics",
       }));
     case "listLocalOrganizations":
-      return finish(
-        engine.listLocalOrganizations(request.requesterUserId),
-        (organizations) => ({ kind: "localOrganizations", organizations }),
-      );
+      return finish(engine.listLocalOrganizations(), (organizations) => ({
+        kind: "localOrganizations",
+        organizations,
+      }));
     case "loadDocumentSummary":
       return finish(
         engine.loadDocumentSummary(
@@ -250,6 +250,9 @@ function dispatchQueueOrThumbnail<M extends DispatchMode>(
       return finish(
         engine.recordBlobThumbnail({
           mimeType: request.mimeType,
+          ...(request.rendererVersion !== undefined
+            ? { rendererVersion: request.rendererVersion }
+            : {}),
           status: request.status,
           storageKey: request.storageKey,
         }),
@@ -261,11 +264,19 @@ function dispatchQueueOrThumbnail<M extends DispatchMode>(
         kind: "blobThumbnailDeleted",
         storageKey: res.storageKey,
       }));
+    case "clearBlobThumbnails":
+      return finish(engine.clearBlobThumbnails(), (res) => ({
+        clearedCount: res.clearedCount,
+        kind: "blobThumbnailsCleared",
+      }));
     case "listBlobsNeedingThumbnails":
       return finish(
         engine.listBlobsNeedingThumbnails({
           ...(request.after !== undefined ? { after: request.after } : {}),
           ...(request.limit !== undefined ? { limit: request.limit } : {}),
+          ...(request.rendererVersion !== undefined
+            ? { rendererVersion: request.rendererVersion }
+            : {}),
         }),
         (result) => ({ kind: "blobsNeedingThumbnails", result }),
       );
@@ -289,6 +300,7 @@ function dispatchLocalQuery<M extends DispatchMode>(
     case "getBlobThumbnail":
     case "recordBlobThumbnail":
     case "deleteBlobThumbnail":
+    case "clearBlobThumbnails":
     case "listBlobsNeedingThumbnails":
     case "listContactIdentityCandidates":
       return dispatchQueueOrThumbnail(engine, request, finish);

@@ -71,6 +71,14 @@ export function getBlobIdentityTitle(
     : BLOB_LIST_LABELS.pickUnavailableHint;
 }
 
+export function blobThumbnailImageClassName(mimeType: string | null): string {
+  const isPdf =
+    mimeType?.split(";", 1)[0]?.trim().toLowerCase() === "application/pdf";
+  return isPdf
+    ? "explorer-blob-browser-thumb-image explorer-blob-browser-thumb-image--pdf"
+    : "explorer-blob-browser-thumb-image";
+}
+
 // A blob's visual: its thumbnail (an image, or a PDF's first page) when it has
 // one, otherwise a file-type icon. Both fill their surrounding
 // `.mini-app-item-thumb` square so CSS tokens stay the one place every view's
@@ -90,7 +98,7 @@ export function BlobThumbnail(params: {
   return thumbnailUrl ? (
     <img
       alt=""
-      className="explorer-blob-browser-thumb-image"
+      className={blobThumbnailImageClassName(blob.mimeType)}
       src={thumbnailUrl}
     />
   ) : (

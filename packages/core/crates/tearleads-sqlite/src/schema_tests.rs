@@ -224,12 +224,25 @@ fn step_15_refusal_and_obsolete_columns_roll_back_cleanly() {
 
 #[test]
 fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
-    // 3. Behind -> incremental upgrade from v14 -> v29.
+    // 3. Behind -> incremental upgrade from v14 -> latest, including v30 blob_thumbnails columns.
     {
         let mut conn = NativeSqliteConnection::open_memory().unwrap();
         let prefix = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..13];
         let first = migrate_local_schema_subset(&mut conn, prefix, 1000, |_| Ok(())).unwrap();
         assert!(matches!(first, LocalSchemaState::Fresh { .. }));
+        exec_plain(
+            &mut conn,
+            r#"CREATE TABLE "blob_thumbnails" (
+                "storage_key" TEXT NOT NULL PRIMARY KEY,
+                "status" TEXT NOT NULL,
+                "mime_type" TEXT
+            )"#,
+        );
+        exec_plain(
+            &mut conn,
+            r#"INSERT INTO "blob_thumbnails" (storage_key, status, mime_type)
+               VALUES ('legacy-key', 'unrenderable', NULL)"#,
+        );
         let second = migrate_local_schema(&mut conn, 2000).unwrap();
         assert!(matches!(
             second,
@@ -237,8 +250,21 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         ));
         assert_eq!(
             migrate_local_schema(&mut conn, 3000).unwrap(),
-            LocalSchemaState::Current { version: 29 }
+            LocalSchemaState::Current {
+                version: LOCAL_SCHEMA_LATEST_VERSION
+            }
         );
+        let thumb_cols = table_columns(&mut conn, "blob_thumbnails");
+        assert!(thumb_cols.contains(&"renderer_version".to_owned()));
+        assert!(thumb_cols.contains(&"attempt_count".to_owned()));
+        assert!(thumb_cols.contains(&"next_retry_at_ms".to_owned()));
+        let migrated =
+            tearleads_client::repos::blob_thumbnails::get_blob_thumbnail(&mut conn, "legacy-key")
+                .unwrap()
+                .unwrap();
+        assert_eq!(migrated.renderer_version, 0);
+        assert_eq!(migrated.attempt_count, 0);
+        assert_eq!(migrated.next_retry_at_ms, None);
     }
 
     // 4. Case-insensitive uppercase "DOCUMENTS" table migrates cleanly.

@@ -33,8 +33,12 @@ export {
   type SyncSubscriptionOption,
 } from "./billing/purchases";
 export {
+  type AttachmentThumbnail,
   type BlobStoreFactory,
   Blobs,
+  type ThumbnailBackend,
+  type ThumbnailBackfillPhase,
+  type ThumbnailBackfillRunContext,
   Thumbnails,
 } from "./blobs";
 export type {

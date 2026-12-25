@@ -1,7 +1,14 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render as renderDom,
+  renderHook,
+  waitFor,
+} from "@testing-library/react";
 import type { CachedThumbnailUrl } from "../../../../providers/sdk/thumbnails/useCachedThumbnailUrl";
+import { BlobThumbnail, blobThumbnailImageClassName } from "./blobInfoCells";
+import * as blobPreview from "./blobPreview";
 import { useBlobThumbnailUrlFrom } from "./blobPreview";
 
 afterEach(cleanup);
@@ -84,4 +91,39 @@ test("without a thumbnail a PDF or a large image keeps its icon", async () => {
   ).toBeNull();
   await Promise.resolve();
   expect(reads).toEqual([]);
+});
+
+test("PDF thumbnails add the top-aligned PDF modifier class while image thumbnails do not", () => {
+  expect(blobThumbnailImageClassName("application/pdf")).toBe(
+    "explorer-blob-browser-thumb-image explorer-blob-browser-thumb-image--pdf",
+  );
+  expect(blobThumbnailImageClassName("application/pdf; charset=utf-8")).toBe(
+    "explorer-blob-browser-thumb-image explorer-blob-browser-thumb-image--pdf",
+  );
+  expect(blobThumbnailImageClassName("image/png")).toBe(
+    "explorer-blob-browser-thumb-image",
+  );
+
+  const spy = spyOn(blobPreview, "useBlobThumbnailUrl").mockReturnValue(
+    "blob:pdf-thumb",
+  );
+  try {
+    const { store } = recordingStore();
+    const pdfView = renderDom(
+      <BlobThumbnail blob={blob("application/pdf")} blobStore={store} />,
+    );
+    expect(pdfView.container.querySelector("img")?.className).toBe(
+      "explorer-blob-browser-thumb-image explorer-blob-browser-thumb-image--pdf",
+    );
+    pdfView.unmount();
+
+    const imgView = renderDom(
+      <BlobThumbnail blob={blob("image/png")} blobStore={store} />,
+    );
+    expect(imgView.container.querySelector("img")?.className).toBe(
+      "explorer-blob-browser-thumb-image",
+    );
+  } finally {
+    spy.mockRestore();
+  }
 });

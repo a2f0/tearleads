@@ -130,6 +130,8 @@ fn step_27_adds_the_stored_chain_column_and_keeps_checkpoints() {
     ensure_full_database_schema(&mut conn, 3000).unwrap();
     assert_eq!(
         migrate_local_schema(&mut conn, 4000).unwrap(),
-        LocalSchemaState::Current { version: 29 }
+        LocalSchemaState::Current {
+            version: tearleads_client::schema::LOCAL_SCHEMA_LATEST_VERSION
+        }
     );
 }

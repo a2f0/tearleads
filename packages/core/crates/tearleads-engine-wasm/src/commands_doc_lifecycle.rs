@@ -20,6 +20,7 @@ use tearleads_client::repos::tombstone_holds::list_shown_document_container_link
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
+use tearleads_engine::sync::attachments::purge_blob_thumbnails;
 use tearleads_proto::engine::v1::LocalCopyCondition;
 
 #[cfg(test)]
@@ -169,9 +170,11 @@ fn delete_document_with_store<H: EngineHostCallbacks>(
     let mut purged_blob_count = 0_u64;
     let mut failed_blob_keys = Vec::new();
     if let Some(ref mut blobs) = blob_store {
+        let mut storage = HostStoragePort::new(host);
         for key in &unreferenced_keys {
             if blobs.delete_blob(key).is_ok() {
                 purged_blob_count = purged_blob_count.saturating_add(1);
+                let _ = purge_blob_thumbnails(&mut storage, blobs, key);
             } else {
                 failed_blob_keys.push(key.clone());
             }

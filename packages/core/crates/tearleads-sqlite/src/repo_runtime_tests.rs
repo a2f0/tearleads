@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::blob_thumbnails::{
     BlobThumbnailRecord, BlobThumbnailStatus, delete_blob_thumbnail, get_blob_thumbnail,
-    record_blob_thumbnail,
+    list_blob_thumbnail_keys, record_blob_thumbnail,
 };
 use tearleads_client::repos::document_runtime::{
     DocumentLoroWindow, IntentLinkOperation, LoroWindowKind, delete_document_loro_state,
@@ -181,6 +181,9 @@ fn blob_thumbnails_record_replace_read_and_delete() {
         storage_key: "photo".to_owned(),
         status: BlobThumbnailStatus::Unrenderable,
         mime_type: None,
+        renderer_version: 1,
+        attempt_count: 0,
+        next_retry_at_ms: None,
     };
     record_blob_thumbnail(&mut db, &unrenderable).unwrap();
     assert_eq!(
@@ -192,10 +195,14 @@ fn blob_thumbnails_record_replace_read_and_delete() {
         storage_key: "photo".to_owned(),
         status: BlobThumbnailStatus::Ready,
         mime_type: Some("image/webp".to_owned()),
+        renderer_version: 1,
+        attempt_count: 0,
+        next_retry_at_ms: None,
     };
     record_blob_thumbnail(&mut db, &ready).unwrap();
     assert_eq!(get_blob_thumbnail(&mut db, "photo").unwrap(), Some(ready));
 
+    assert_eq!(list_blob_thumbnail_keys(&mut db).unwrap(), vec!["photo"]);
     assert!(delete_blob_thumbnail(&mut db, "photo").unwrap());
     assert!(!delete_blob_thumbnail(&mut db, "photo").unwrap());
     assert_eq!(get_blob_thumbnail(&mut db, "photo").unwrap(), None);

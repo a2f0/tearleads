@@ -133,13 +133,22 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
 
       const thumb = host.recordBlobThumbnail({
         mimeType: "image/webp",
+        rendererVersion: 1,
         status: "ready",
         storageKey: "blob-thumb-1",
       });
       expect(thumb.status).toBe("ready");
+      expect(thumb.rendererVersion).toBe(1);
       expect(host.getBlobThumbnail("blob-thumb-1")?.mimeType).toBe(
         "image/webp",
       );
+      expect(host.clearBlobThumbnails()).toEqual({ clearedCount: 1 });
+      expect(host.getBlobThumbnail("blob-thumb-1")).toBeNull();
+      host.recordBlobThumbnail({
+        mimeType: "image/webp",
+        status: "ready",
+        storageKey: "blob-thumb-1",
+      });
       expect(host.deleteBlobThumbnail("blob-thumb-1").deleted).toBe(true);
       expect(host.getBlobThumbnail("blob-thumb-1")).toBeNull();
     } finally {
@@ -226,6 +235,12 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
       "explorer",
       "document-session",
     ]);
+    expect(
+      dirtyEngineSlicesForMethod("clearBlobThumbnails", { cleared: true }),
+    ).toEqual(["explorer", "document-session"]);
+    expect(
+      dirtyEngineSlicesForMethod("clearBlobThumbnails", { cleared: false }),
+    ).toEqual([]);
     expect(dirtyEngineSlicesForMethod("syncWantGroupNames")).toContain(
       "sync-queues",
     );

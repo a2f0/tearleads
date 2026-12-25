@@ -7,6 +7,7 @@ use tearleads_client::repos::identity_pins::{IdentityPinProvenance, TrustedUserI
 use tearleads_client::repos::incidents::SecurityIncidentRecord;
 use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord, LocalSyncNoticeRecord};
 use tearleads_client::repos::org_read_model::OrgContainerGrantSubject;
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::org_usage::OrganizationDocumentUsageCategory;
 use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, DeviceSignerScope, PrincipalMutationJournalScope,
@@ -185,7 +186,6 @@ fn encode_org_directory_user_proto(
     OrgDirectoryUserSummary {
         user_id: u.user_id,
         created_at: u.created_at,
-        sort_order: u.sort_order,
         signing_key_fingerprint: Some(u.signing_key_fingerprint),
         encapsulation_key_fingerprint: Some(u.encapsulation_key_fingerprint),
         is_personal_organization_owner: u.is_personal_organization_owner,
@@ -202,15 +202,19 @@ fn encode_org_directory_user_proto(
 
 fn encode_org_grant_proto(
     g: tearleads_client::repos::org_read_model::OrgContainerGrantRow,
+    folder_names: &StringMap<String>,
+    group_names: &StringMap<String>,
 ) -> OrgContainerGrantSummary {
-    let signing_key_fingerprint = match &g.subject {
+    let (signing_key_fingerprint, group_name) = match &g.subject {
         OrgContainerGrantSubject::User {
             signing_key_fingerprint,
             ..
-        } => signing_key_fingerprint.clone(),
-        OrgContainerGrantSubject::Group { .. } => None,
+        } => (signing_key_fingerprint.clone(), None),
+        OrgContainerGrantSubject::Group { id } => (None, group_names.get(id).cloned()),
     };
     OrgContainerGrantSummary {
+        container_name: folder_names.get(&g.container_id).cloned(),
+        group_name,
         container_id: g.container_id,
         created_at: g.created_at,
         metadata_access_epoch: g.metadata_access_epoch,
@@ -228,6 +232,11 @@ fn encode_org_grant_proto(
 }
 
 pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadModel {
+    let mut group_names = StringMap::new();
+    if let Some(state) = &rm.state {
+        // Somebody who may not list the groups still sees what the members can open.
+        let _ = group_names.insert(state.member_group_id.clone(), "Members".to_owned());
+    }
     let state = rm.state.take().map(|s| OrgStateSummary {
         organization_id: s.organization_id,
         cursor: Some(s.cursor),
@@ -249,9 +258,9 @@ pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadMo
         .into_iter()
         .map(|g| {
             let (name, name_unreadable) = rm.shown_name(&g);
+            let _ = group_names.insert(g.group_id.clone(), name.clone());
             OrgGroupSummary {
                 group_id: g.group_id,
-                sort_order: g.sort_order,
                 name,
                 name_unreadable,
                 is_builtin: g.is_builtin,
@@ -271,12 +280,14 @@ pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadMo
         .map(|m| OrgGroupMemberSummary {
             group_id: m.group_id,
             user_id: m.user_id,
-            sort_order: m.sort_order,
             state_hash: Some(m.state_hash),
             role: m.role.as_str().to_owned(),
         })
         .collect();
-    let grants = rm.grants.into_iter().map(encode_org_grant_proto).collect();
+    let grants = rm.grants.into_iter();
+    let grants = grants
+        .map(|grant| encode_org_grant_proto(grant, &rm.folder_names, &group_names))
+        .collect();
     let data_usage = rm.data_usage.map(|u| OrgDataUsageSummary {
         projection_version: u.projection_version,
         blob_count: u.blob_count,
@@ -298,6 +309,7 @@ pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadMo
         group_members,
         grants,
         data_usage,
+        requester_is_admin: rm.requester_is_admin,
     }
 }
 

@@ -394,7 +394,9 @@ fn restore_upgrades_behind_v24_ledger() {
         .unwrap();
     assert_eq!(
         max_ver.rows[0].columns.get("v"),
-        Some(&SqlValue::Integer(29))
+        Some(&SqlValue::Integer(i64::from(
+            tearleads_client::schema::LOCAL_SCHEMA_LATEST_VERSION
+        )))
     );
 }
 

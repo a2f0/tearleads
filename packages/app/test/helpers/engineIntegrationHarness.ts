@@ -176,7 +176,6 @@ export function makeOrgReadModelUserFixture(
     leaveRequest: null,
     profileDocumentId: null,
     signingKeyFingerprint: "sig-fp-1",
-    sortOrder: 0,
     status: "active",
     twoFactorRequired: false,
     updatedAt: "2026-01-01T00:00:00Z",
