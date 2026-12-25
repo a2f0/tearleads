@@ -223,7 +223,7 @@ fn exec_login<H: EngineHostCallbacks>(
     };
     // The challenge of a registration is for the root key that it registered.
     let key = if challenge_hex.is_some() {
-        offer.root_key(offer.user_id.clone())?
+        offer.pick_for_challenge(ctx.storage, ctx.client.api_origin())?
     } else {
         offer.pick(ctx.storage, ctx.client.api_origin())?
     };

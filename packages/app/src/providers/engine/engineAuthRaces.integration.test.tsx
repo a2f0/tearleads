@@ -283,6 +283,11 @@ test("loginViaEngine asks the engine once, and leaves a refused sign-in refused"
       },
     });
     try {
+      expect(await loginViaEngine(harness.client, tearleads, "")).toBe(false);
+      expect(
+        await loginViaEngine(harness.client, tearleads, "ftp://bad.example"),
+      ).toBe(false);
+      expect(operations).toEqual([]);
       expect(
         await loginViaEngine(
           harness.client,

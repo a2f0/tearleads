@@ -60,6 +60,36 @@ impl SignInOffer {
         }
     }
 
+    /// Picks the root key for a challenge sign-in, while still refusing a removed or unreadable
+    /// device enrollment for the account.
+    #[inline(never)]
+    pub(crate) fn pick_for_challenge<H: EngineHostCallbacks>(
+        &self,
+        storage: &mut HostStoragePort<'_, H>,
+        api_origin: &str,
+    ) -> Result<SignInKey, SyncError> {
+        let unreadable =
+            |err: SyncError| SyncError::from(OwnDeviceFault::Unreadable(err.to_string()));
+        if let Some(user_id) = self.account(storage, api_origin)?
+            && let Some(row) = get_user_device_enrollment(storage, api_origin, &user_id)
+                .map_err(|err| unreadable(err.into()))?
+        {
+            match row.status {
+                DeviceEnrollmentStatus::Removed => {
+                    return Err(OwnDeviceFault::Removed {
+                        user_id: row.user_id,
+                    }
+                    .into());
+                }
+                DeviceEnrollmentStatus::Enrolled => {
+                    let _ = decode_enrollment_keys(&row).map_err(unreadable)?;
+                }
+                DeviceEnrollmentStatus::Pending => {}
+            }
+        }
+        self.root_key(self.user_id.clone())
+    }
+
     /// Picks the key to sign in with, or refuses.
     ///
     /// An install that has a device of the account signs in as that device. One whose device
@@ -77,12 +107,16 @@ impl SignInOffer {
         storage: &mut HostStoragePort<'_, H>,
         api_origin: &str,
     ) -> Result<SignInKey, SyncError> {
+        let unreadable =
+            |err: SyncError| SyncError::from(OwnDeviceFault::Unreadable(err.to_string()));
         let account = self.account(storage, api_origin)?;
         if account.is_none() && self.root_key.is_some() {
             return self.root_key(None);
         }
         let user_id = account.as_deref().unwrap_or_default();
-        let Some(row) = get_user_device_enrollment(storage, api_origin, user_id)? else {
+        let Some(row) = get_user_device_enrollment(storage, api_origin, user_id)
+            .map_err(|err| unreadable(err.into()))?
+        else {
             return if self.root_key.is_some() && !self.add_device {
                 Err(OwnDeviceFault::Unknown.into())
             } else {
@@ -91,7 +125,7 @@ impl SignInOffer {
         };
         match row.status {
             DeviceEnrollmentStatus::Enrolled => {
-                let keys = decode_enrollment_keys(&row)?;
+                let keys = decode_enrollment_keys(&row).map_err(unreadable)?;
                 Ok(SignInKey {
                     public: keys.signing_public_key,
                     secret: keys.signing_secret_key,

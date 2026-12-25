@@ -235,7 +235,7 @@ above. The case with root keys was read in the code, not run.
 | Older, forked or mismatched chains | `auth_device_security_tests.rs:38`, `sync_device_chain_security_tests.rs` | an empty or older chain on an install without a checkpoint |
 | Rotation after a removal | `admin_personal_org_rotation_tests.rs:303` and `:354`, the two scenarios above, `deviceRemovalRotationRetry`, `sharedOrgKeyLook`, and the `admin_shared_org_rotation` and `admin_key_look` tests | a shared organization whose rotation stops halfway, against the real API |
 | Organization changes from a paired install | the `devicePairing` scenario | anything that uses the signer the app supplies |
-| Sign-in, recovery, pairing, two-factor | `engineAuthWorkflows`, `engineAuthRaces`, `engineAuthHooks` and `engineIdentityHooks` integration tests in [`packages/app/src/providers/engine`](../../../packages/app/src/providers/engine/), `deviceSignIn` and `devicePairing` scenarios | a direct test of `resolveEngineLoginKey` for each lookup that fails |
+| Sign-in, recovery, pairing, two-factor | `tests_sign_in_key.rs`, `engineAuthWorkflows`, `engineAuthRaces`, `engineAuthHooks` and `engineIdentityHooks` integration tests in [`packages/app/src/providers/engine`](../../../packages/app/src/providers/engine/), `deviceSignIn` and `devicePairing` scenarios | none for key selection |
 | Interrupted multi-step operations | none found | a fold or a removal that stops between two calls |
 
 ## Proposed order
