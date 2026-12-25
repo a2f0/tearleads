@@ -232,10 +232,13 @@ describe("createEngineDocumentLinks (real engine)", () => {
       });
       expect(cancelLink).toEqual({
         cancelled: true,
-        linkedContainerIds: [draftsId],
-        mode: "reverted",
         restoredContainerId: draftsId,
       });
+      const linkedAfter = await client.dispatch({
+        localId: linkLocalId,
+        method: "listDocumentContainerLinks",
+      });
+      expect(linkedAfter).toMatchObject({ containerIds: [draftsId] });
       const intentsAfterLink = await client.dispatch({
         method: "listLocalIntents",
       });

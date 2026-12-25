@@ -55,49 +55,15 @@ function isSamePromotionScope(a: PromotionScope, b: PromotionScope): boolean {
   );
 }
 
-/**
- * Puts this device's copy on the one slot an install uploads, the current
- * one, and says whether a copy is there to upload. A first launch made its
- * copy on the earlier slot, the only one it could derive; uploaded there, it
- * would sit beside the folder another install uploads on the current slot,
- * and the API, which keeps one folder per slot, would accept both. The copy
- * keeps its id and its documents, so nothing that shows it changes.
- *
- * The copy stays where it is when its create is already queued, or when the
- * device also holds a copy on the current slot, which is then the one to
- * upload (the other drains into it once it is the account's).
- */
-async function moveLocalCopyToUploadSlot(input: {
-  readonly localCopy: ContainerNode;
-  readonly store: ContainerContentsStore;
-  readonly uploadSlot: UserSystemContainer["systemSlot"];
-}): Promise<boolean> {
-  const { localCopy, store, uploadSlot } = input;
-  if (localCopy.systemSlot === uploadSlot) return true;
-  const moved = await store.reslotLocalSystemContainer(
-    localCopy.id,
-    uploadSlot,
-  );
-  // A move that folded the copy into a folder a listing brought meanwhile
-  // leaves nothing to upload.
-  if (moved) return moved.syncState.status === "local-only";
-  return store
-    .getSnapshot()
-    .nodes.some(
-      (node) =>
-        node.systemSlot === uploadSlot &&
-        node.parentId === localCopy.parentId &&
-        node.syncState.status === "local-only",
-    );
-}
-
 // Uploads this device's copy only while the account still has none, and only
 // on the current slot. The account's folders are listed first: a fresh install
 // holds only the root, and the account's folder may sit on a slot this install
 // derives differently (an earlier-version slot, or the current one beside a
 // local earlier-version copy), so a copy uploaded unchecked becomes a second
 // folder. Two installs that both find the account empty then upload the same
-// slot, and the API refuses the second.
+// slot, and the API refuses the second. A first launch made its copy on the
+// earlier slot, the only one it could derive; the engine moves it to the
+// current one, under the same id and with its documents.
 async function promoteLocalSystemContainer(input: {
   readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly isScopeCurrent: () => boolean;
@@ -125,20 +91,14 @@ async function promoteLocalSystemContainer(input: {
   ) {
     return "settled";
   }
-  const uploadSlot = systemContainer.systemSlot;
-  const hasCopyToUpload = await moveLocalCopyToUploadSlot({
-    localCopy: resolved,
-    store: scope.store,
-    uploadSlot,
-  });
-  // The scope moved on during the move: its own run found this folder in
-  // flight and skipped it, so ask again for it.
-  if (!input.isScopeCurrent()) return "unknown";
-  if (!hasCopyToUpload) return "settled";
-  await scope.store.ensureSystemContainer(uploadSlot, systemContainer.name, {
-    icon: systemContainer.icon,
-  });
-  return "settled";
+  await scope.store.ensureSystemContainer(
+    systemContainer.systemSlot,
+    systemContainer.name,
+    { icon: systemContainer.icon, localCopyId: resolved.id },
+  );
+  // If the scope moved on meanwhile, its own run found this folder in flight
+  // and skipped it, so ask again for it.
+  return input.isScopeCurrent() ? "settled" : "unknown";
 }
 
 interface UsePromoteLocalSystemContainersInput {

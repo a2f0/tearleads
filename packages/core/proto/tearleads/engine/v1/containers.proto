@@ -210,6 +210,9 @@ message EnsureSystemContainerRequest {
     (tearleads.core.v1.zeroize) = true
   ];
   optional string user_id = 10 [(tearleads.core.v1.require_well_formed) = true];
+  // A folder that this device made for the role before it knew the account's. It takes the
+  // role if no folder has it, and folds into the one that has it otherwise.
+  optional string local_copy_id = 11 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message EnsureSystemContainerResponse {
@@ -218,6 +221,7 @@ message EnsureSystemContainerResponse {
   bool promoted = 3;
   bool intent_enqueued = 4;
   bool metadata_updated = 5;
+  bool documents_moved = 6;
 }
 
 message RenameContainerRequest {

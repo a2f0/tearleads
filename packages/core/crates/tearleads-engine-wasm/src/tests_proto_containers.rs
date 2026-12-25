@@ -24,6 +24,9 @@ use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_dispatch::ProtoHarness;
 
+#[path = "tests_proto_local_copies.rs"]
+mod local_copies;
+
 const GET_SLICE: &str = "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot";
 
 pub(crate) type TestRes<T = ()> = Result<T, Box<dyn std::error::Error>>;

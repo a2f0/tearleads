@@ -108,20 +108,12 @@ function encodeSessionAction(
 function encodeAttachmentEditInput(att: EngineDocumentSessionAttachmentInput) {
   assertWellFormedString("attachment.slotId", att.slotId);
   assertWellFormedString("attachment.name", att.name);
-  assertWellFormedString("attachment.contentSha256", att.contentSha256);
-  assertWellFormedString("attachment.storageKey", att.storageKey);
-  assertWellFormedString("attachment.blobId", optNonNull(att.blobId));
   assertWellFormedString("attachment.mimeType", optNonNull(att.mimeType));
   return {
-    ...(att.blobId !== undefined && att.blobId !== null
-      ? { blobId: att.blobId }
-      : {}),
-    byteLength: toRequiredBigInt(att.byteLength, "byteLength", true),
-    contentSha256: att.contentSha256,
+    data: att.data,
     ...(att.mimeType !== null ? { mimeType: att.mimeType } : {}),
     name: att.name,
     slotId: att.slotId,
-    ...(att.storageKey !== undefined ? { storageKey: att.storageKey } : {}),
   };
 }
 

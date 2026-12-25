@@ -17,6 +17,7 @@ export const DEVICE_FIRST_ENGINE_METHODS = new Set<string>([
   "purgeContainer",
   "emptyTrash",
   "purgeDocument",
+  "copyDocument",
   "relinkDocument",
   "restoreDocumentContent",
   "syncRefreshRootLane",
@@ -159,6 +160,7 @@ function isValidEnsureSystemParams(params: unknown): boolean {
     isNonEmptyString(prop(params, "parentId")) &&
     (organizationId === undefined || typeof organizationId === "string") &&
     isNonEmptyString(prop(params, "systemSlot")) &&
+    isOptStr(prop(params, "localCopyId")) &&
     isNonEmptyString(prop(params, "name")) &&
     isOptNullableStr(prop(params, "icon")) &&
     isOptBool(prop(params, "deferRemoteSync")) &&
@@ -275,6 +277,18 @@ const MUTATION_METHOD_VALIDATORS: ReadonlyMap<
     (obj) =>
       isNonEmptyString(prop(obj, "localId")) &&
       isOptStr(prop(obj, "documentId")),
+  ],
+  [
+    "copyDocument",
+    (obj) => {
+      const p = prop(obj, "params");
+      return (
+        isPlainRecord(p) &&
+        isNonEmptyString(prop(p, "sourceLocalId")) &&
+        isNonEmptyString(prop(p, "containerId")) &&
+        isOptStr(prop(p, "userId"))
+      );
+    },
   ],
   ["relinkDocument", (obj) => isValidRelinkParams(prop(obj, "params"))],
   [

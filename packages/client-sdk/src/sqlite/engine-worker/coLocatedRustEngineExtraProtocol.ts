@@ -1,9 +1,11 @@
 import type {
   EngineApplyDocumentSessionEditInput,
+  EngineCheckedDocumentFile,
   EngineCloseDocumentSessionResult,
   EngineContactSummary,
   EngineDeleteDocumentResult,
   EngineDeviceEnrollmentSummary,
+  EngineDocumentFileRef,
   EngineDocumentHistoryItem,
   EngineDocumentSessionSnapshot,
   EngineIndexBackfillBatchResult,
@@ -59,6 +61,12 @@ export type CoLocatedRustEngineExtraRequest =
       readonly force?: boolean;
       readonly onlyIf?: EngineLocalCopyCondition;
       readonly purgeBlobs?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly method: "checkDocumentFiles";
+      readonly files: ReadonlyArray<EngineDocumentFileRef>;
+      readonly localId: string;
     }
   | {
       readonly id: number;
@@ -162,6 +170,10 @@ export type CoLocatedRustEngineExtraResultPayload =
   | {
       readonly kind: "documentDeleted";
       readonly result: EngineDeleteDocumentResult;
+    }
+  | {
+      readonly kind: "documentFilesChecked";
+      readonly files: ReadonlyArray<EngineCheckedDocumentFile>;
     }
   | {
       readonly kind: "documentContainerLinks";
