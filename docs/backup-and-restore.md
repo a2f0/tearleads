@@ -105,9 +105,13 @@ by anybody who gets hold of it.
    Backup**.
 3. When the app reports success, select **Reload App** to reopen the restored
    database and rebuild the local views.
-4. Sign in, if the app asks for it. On a device that has never signed in,
-   Explorer opens on a new, empty folder until then. The restored folders are
-   under the other **/** in its sidebar. The app says so after the restore.
+4. Sign in, if the app asks for it. An honest backup carries the user's
+   ML-DSA-87-signed root creation statement (`personal_root_proofs`), so a new
+   device that has unlocked the same identity verifies the personal root offline
+   and opens Explorer directly on the restored folders before its first sign-in.
+   If the backup lacks a verifiable personal-root proof (for example, an older
+   file or a replaced personal organization), Explorer opens on a new, empty
+   folder until sign-in, and the app says so after the restore.
 
 Selecting a file reads only its 56-byte header to check format, version, and
 whether a password is required. During restore, the SDK authenticates every
@@ -132,11 +136,17 @@ it:
   checkpoints. Until then the device opens and edits the notes that it holds,
   but it shares nothing and changes no group.
 - **How far the server had got:** see [below](#how-far-the-server-had-got).
-- **Which root folder is the user's:** new notes go there. The device keeps what
-  it knows itself. If it has never signed in, or if the file lacks the root folder
-  of the user's personal organization, it makes a new folder until the next
-  sign-in. The content then moves to the real one. A note in it is sent when the
-  user has confirmed its new place.
+- **Which root folder is the user's:** new notes go there. Cached
+  `verified_session_roots` bindings are dropped on restore (so exporting and
+  restoring a backup clears any false root binding alongside saved policies) and
+  any `verified_session_roots` rows inside the file are ignored. Instead, a
+  backup carries the user's ML-DSA-87-signed epoch-1 `container.create`
+  statement (`personal_root_proofs`), which the engine cryptographically
+  verifies offline against the unlocked local identity's own root signing public
+  key. If no valid proof matches (or the file lacks the personal root folder),
+  the device opens a new local folder until the next sign-in verifies the root
+  from the server. The content then moves to the real one. A note in it is sent
+  when the user has confirmed its new place.
 - **Whom the user has checked:** a file can bring the identities of other people,
   but not that the user has verified them. On a new device the user opens their
   [identity links](./glossary/principals.md#identity-link) again. The sign-in

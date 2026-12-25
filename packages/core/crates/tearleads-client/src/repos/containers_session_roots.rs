@@ -134,6 +134,96 @@ pub fn record_superseded_container_binding<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Signed epoch-1 `container.create` statement for a personal-organization root
+/// stored in `personal_root_proofs` so backups can carry it for offline
+/// cryptographic verification before first sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonalRootProof {
+    /// Personal organization id derived from `container_id`.
+    pub organization_id: String,
+    /// Root container id.
+    pub container_id: String,
+    /// User id recorded in the signed `container.create` event.
+    pub signer_user_id: String,
+    /// Hex SHA-256 fingerprint of the root signing public key.
+    pub signer_key_fingerprint: String,
+    /// Canonical JSON of the signed epoch-1 `AccessEvent`.
+    pub event_json: String,
+    /// Canonical JSON of the epoch-1 `container.create` body.
+    pub body_json: String,
+    /// ISO-8601 timestamp when stored locally.
+    pub updated_at: String,
+}
+
+/// Upserts a signed personal-root creation proof into `personal_root_proofs`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn upsert_personal_root_proof<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    proof: &PersonalRootProof,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"INSERT INTO "personal_root_proofs" (
+             organization_id, container_id, signer_user_id,
+             signer_key_fingerprint, event_json, body_json, updated_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+           ON CONFLICT (organization_id, container_id) DO UPDATE SET
+             signer_user_id = excluded.signer_user_id,
+             signer_key_fingerprint = excluded.signer_key_fingerprint,
+             event_json = excluded.event_json,
+             body_json = excluded.body_json,
+             updated_at = excluded.updated_at"#,
+        vec![
+            SqlValue::Text(proof.organization_id.clone()),
+            SqlValue::Text(proof.container_id.clone()),
+            SqlValue::Text(proof.signer_user_id.clone()),
+            SqlValue::Text(proof.signer_key_fingerprint.clone()),
+            SqlValue::Text(proof.event_json.clone()),
+            SqlValue::Text(proof.body_json.clone()),
+            SqlValue::Text(proof.updated_at.clone()),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Reads the `personal_root_proofs` row for `(organization_id, container_id)`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_personal_root_proof<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    container_id: &str,
+) -> Result<Option<PersonalRootProof>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT organization_id, container_id, signer_user_id,
+                  signer_key_fingerprint, event_json, body_json, updated_at
+           FROM "personal_root_proofs"
+           WHERE organization_id = ?1 AND container_id = ?2"#,
+        vec![
+            SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(container_id.to_owned()),
+        ],
+    )?;
+    let Some(row) = res.rows.first() else {
+        return Ok(None);
+    };
+    let mut r = super::RowReader::new(row, "personal_root_proofs");
+    let rec = PersonalRootProof {
+        organization_id: r.req_text("organization_id"),
+        container_id: r.req_text("container_id"),
+        signer_user_id: r.req_text("signer_user_id"),
+        signer_key_fingerprint: r.req_text("signer_key_fingerprint"),
+        event_json: r.req_text("event_json"),
+        body_json: r.req_text("body_json"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec).map(Some)
+}
+
 /// Checks whether the container has left the organization, or this device has replaced the
 /// whole organization, which is recorded under its own id.
 ///

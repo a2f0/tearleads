@@ -166,6 +166,7 @@ pub(crate) fn ask_root(
             identity_trust_domain: ORIGIN.to_owned(),
             organization_id: organization_id.to_owned(),
             owner_user_id: owner.map(str::to_owned),
+            ..Default::default()
         },
     )
     .unwrap()

@@ -65,6 +65,9 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "dormant_metadata_sweep_requests",
     "organization_sync_pauses",
     "organization_sync_resume_resets",
+    // Self-verifying ML-DSA-87 epoch-1 personal-root creation proof; every reader
+    // re-verifies the signature against the active user's own root signing key.
+    "personal_root_proofs",
     "refuted_container_roles",
     "superseded_container_bindings",
     // Made from the rows above.

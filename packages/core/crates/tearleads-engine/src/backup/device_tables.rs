@@ -71,8 +71,12 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
 ///   redraws.
 /// - `document_orphan_blob_reclaims`: the history of a restored note can need a file
 ///   that nothing used before.
-/// - What this device has verified: it has to fit the merged checkpoints, so it is
-///   read from the server again and compared with them.
+/// - What this device has verified (including `verified_session_roots`): it has
+///   to fit the merged checkpoints, so it is dropped on restore and verified
+///   again (from the user's self-verifying `personal_root_proofs` offline for
+///   the personal root, or from the server at the next sync). Dropping
+///   `verified_session_roots` ensures exporting and restoring a backup clears
+///   any false root binding alongside saved policies.
 /// - `restored_checkpoints`: the file that is being restored fills it.
 /// - `organization_read_model_*`, `pending_document_discoveries`: the server sends all of
 ///   it again, because a restore also forgets how far the listings were read.
@@ -86,7 +90,6 @@ const KEPT_BY_A_RESTORE: &[&str] = &[
     "principal_mutation_journal",
     "user_device_chain_checkpoints",
     "user_device_enrollments",
-    "verified_session_roots",
 ];
 
 /// Returns `true` when `name` (case-insensitive) is device-local.

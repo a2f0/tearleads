@@ -6349,6 +6349,101 @@
       ]
     },
     {
+      "name": "personal_root_proofs",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
+      "description": "Self-verifying ML-DSA-87-signed epoch-1 `container.create` statements for\npersonal-organization root folders, carried across local backups so a new\ndevice with the user's own root signing key can verify which restored folder\nis the user's personal root offline before its first sign-in.\n\nNothing in the engine trusts a row in this table without re-verifying the\nML-DSA-87 signature, body hash, root topology (`parentContainerId == null`,\n`systemSlot == null`, `previousManifestHash == null`), and personal\norganization binding against the active user's own root signing public key.",
+      "columns": [
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Personal organization id derived from `container_id`."
+        },
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Root container id created at registration."
+        },
+        {
+          "name": "signer_user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "User id recorded in the signed `container.create` event."
+        },
+        {
+          "name": "signer_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 of the root signing public key that signed the event."
+        },
+        {
+          "name": "event_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical JSON of the signed epoch-1 `AccessEvent`."
+        },
+        {
+          "name": "body_json",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Canonical JSON of the epoch-1 `container.create` event body."
+        },
+        {
+          "name": "updated_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "ISO-8601 timestamp when the proof was stored locally."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "personal_root_proofs_organization_id_container_id_pk",
+          "columns": [
+            "organization_id",
+            "container_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"personal_root_proofs\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"container_id\" TEXT NOT NULL,\n  \"signer_user_id\" TEXT NOT NULL,\n  \"signer_key_fingerprint\" TEXT NOT NULL,\n  \"event_json\" TEXT NOT NULL,\n  \"body_json\" TEXT NOT NULL,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"container_id\")\n)"
+      ]
+    },
+    {
       "name": "principal_grant_retirements",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_policies.rs",

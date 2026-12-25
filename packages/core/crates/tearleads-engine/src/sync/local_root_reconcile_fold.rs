@@ -29,6 +29,7 @@ use super::local_root_reconcile::{
     require_personal_root, verify_root_reconciliation_target, verify_system_reconciliation_target,
 };
 use super::projections_wire::HeldProjectionCitations;
+use super::session_root::proof::record_personal_root_proof_if_root;
 use super::session_root::require_own_identity_pin;
 
 #[path = "merged_places.rs"]
@@ -399,7 +400,15 @@ where
         verified: Some(&verified),
         place: place.as_deref(),
     };
-    fold_local_container(storage, local_id, &into, now_iso)
+    fold_local_container(storage, local_id, &into, now_iso)?;
+    record_personal_root_proof_if_root(
+        storage,
+        client.api_origin(),
+        &proj,
+        &verified,
+        &user_id,
+        now_iso,
+    )
 }
 
 /// Fetches & cryptographically verifies `remote_root_id`, enforces that the

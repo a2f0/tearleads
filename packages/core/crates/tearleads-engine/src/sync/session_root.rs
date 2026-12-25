@@ -34,6 +34,13 @@ use super::projections_wire::{
     HeldProjectionCitations, complete_served_access_manifest_bundle,
     compute_access_manifest_bundle_digest,
 };
+#[path = "session_root_proof.rs"]
+pub(crate) mod proof;
+
+pub use self::proof::verify_personal_root_proof;
+use self::proof::{
+    record_personal_root_proof_from_projection, verified_personal_root_proof_creator,
+};
 use super::step_projection_checkpoints::keying_incident_code;
 
 const ROOT_INCIDENT_OPERATION: &str = "session.root.acknowledge";
@@ -159,11 +166,24 @@ fn find_known_root<S: StoragePort + ?Sized>(
         if container.organization_id == organization_id
             && is_root_row(&container)
             && may_be_it(&container.id)
-            && let Some(creator) = root_creator_on_record(storage, organization_id, &container.id)?
-            && owner.is_none_or(|user_id| user_id == creator)
         {
-            let root = organization_root(organization_id, &container.id, &creator);
-            return Ok(Some(KnownRoot::InHistory(root)));
+            let creator = match root_creator_on_record(storage, organization_id, &container.id)? {
+                Some(creator) => Some(creator),
+                None if owner.is_some() => verified_personal_root_proof_creator(
+                    storage,
+                    trust_domain,
+                    organization_id,
+                    &container.id,
+                    None,
+                )?,
+                None => None,
+            };
+            if let Some(creator) = creator
+                && owner.is_none_or(|user_id| user_id == creator)
+            {
+                let root = organization_root(organization_id, &container.id, &creator);
+                return Ok(Some(KnownRoot::InHistory(root)));
+            }
         }
     }
     Ok(None)
@@ -171,16 +191,19 @@ fn find_known_root<S: StoragePort + ?Sized>(
 
 /// The root of the personal organization of this install's own user, for a page
 /// without a session. A returning user finds their documents again before the
-/// next sign-in. Other organizations that the user founded may be shared, so their
-/// roots do not count, even if the server hides the personal one. `None` when
-/// several personal roots are on record: those of two users, or a replaced one that
-/// is not cleared yet.
+/// next sign-in, and a new device that has restored a backup carrying the user's
+/// ML-DSA-87-signed root creation statement verifies it offline against
+/// `root_signing_public_key`. Other organizations that the user founded may be
+/// shared, so their roots do not count, even if the server hides the personal
+/// one. `None` when several personal roots are on record: those of two users, or
+/// a replaced one that is not cleared yet.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the local records cannot be read.
 pub fn own_root_on_record<S: StoragePort + ?Sized>(
     storage: &mut S,
     trust_domain: &str,
+    root_signing_public_key: Option<&[u8]>,
 ) -> Result<Option<String>, SyncError> {
     let mut own_root = None;
     for container in list_all_containers(storage)? {
@@ -193,9 +216,20 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
                 Some(creator) => Some(creator),
                 None => root_creator_on_record(storage, &container.organization_id, &container.id)?,
             };
-        if let Some(creator) = creator
-            && own_identity_is_pinned(storage, trust_domain, &creator)?
-            && own_root.replace(container.id).is_some()
+        let verified_from_local = match creator {
+            Some(creator) => own_identity_is_pinned(storage, trust_domain, &creator)?,
+            None => false,
+        };
+        let verified_from_proof = !verified_from_local
+            && verified_personal_root_proof_creator(
+                storage,
+                trust_domain,
+                &container.organization_id,
+                &container.id,
+                root_signing_public_key,
+            )?
+            .is_some();
+        if (verified_from_local || verified_from_proof) && own_root.replace(container.id).is_some()
         {
             return Ok(None);
         }
@@ -379,6 +413,17 @@ where
         }
     };
     upsert_verified_session_root(storage, &verified)?;
+    if let RootAuthority::Owner(user_id) = authority {
+        record_personal_root_proof_from_projection(
+            storage,
+            client.api_origin(),
+            &projection,
+            organization_id,
+            root_id,
+            user_id,
+            now_iso,
+        )?;
+    }
     Ok(RootCheck::Verified)
 }
 

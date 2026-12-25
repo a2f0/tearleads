@@ -126,9 +126,10 @@ async function expectOneOfEach(install: Install): Promise<void> {
   }, TIMEOUT);
 }
 
-// The restore takes no root folder from the file, which could name somebody else's.
-// The device makes a new one, until the sign-in tells it which one is the user's.
-test("a device that restored a backup has one root and one Contacts after its first sign-in", async () => {
+// An honest backup carries the user's ML-DSA-87-signed root creation statement,
+// so a new device with the user's recovery phrase verifies its personal root
+// offline and opens Explorer directly on the restored folders before first sign-in.
+test("a new device opens directly on restored folders before sign-in using the signed root proof", async () => {
   let isOffline = false;
   useTestApiAppHandlers({
     holdRequest: () =>
@@ -139,25 +140,16 @@ test("a device that restored a backup has one root and one Contacts after its fi
   isOffline = true;
   const { config, install, storage } = await newDevice(hostConfig);
   await restoreOnThePage(install, bytes);
-  expect(within(install.pane).queryByText(ON_A_NEW_FOLDER)).toBeTruthy();
+  expect(within(install.pane).queryByText(ON_A_NEW_FOLDER)).toBeNull();
   await unmountLifecyclePane(install);
 
   const restored = await start(config);
   await openExplorer(restored.pane);
-  await waitFor(() => {
-    expect(getExplorerSidebarItemsByName(restored.pane, "/")).toHaveLength(2);
-    expect(getExplorerSidebarItemsByName(restored.pane, "Plans")).toHaveLength(
-      1,
-    );
-    expect(foldersIn(storage, "Contacts")).toHaveLength(2);
-  }, TIMEOUT);
-  const parents = foldersIn(storage, "Contacts").map((it) => it.parentId);
-  expect(new Set(parents).size).toBe(2);
-  expect(parents).toContain(rootId);
-  const [known] = foldersIn(storage, "Contacts").filter(
-    ({ parentId }) => parentId === rootId,
-  );
+  await expectOneOfEach(restored);
+  expect(foldersIn(storage, "Contacts")).toHaveLength(1);
+  const [known] = foldersIn(storage, "Contacts");
   invariant(known, "Expected the restored Contacts folder.");
+  expect(known.parentId).toBe(rootId);
 
   isOffline = false;
   const manager = await openIdentityManagerForPane(restored.pane);
