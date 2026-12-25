@@ -266,3 +266,64 @@ fn remove_deleted_folder<S: StoragePort + ?Sized>(
     }
     Ok(true)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use serde_json::Value;
+    use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+
+    use super::super::workflows_delete_tests::{SIGNED_AT, World, read, sent};
+    use super::delete_container_on_server;
+    use crate::sync::projections_wire::HeldProjectionCitations;
+    use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+    use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
+
+    /// A single deletion refuses and preserves the local folder when it left its required ancestor.
+    #[test]
+    fn delete_container_on_server_refuses_a_folder_outside_its_required_ancestor() {
+        let mut world = World::new();
+        let root = world.root.writer_projection.clone();
+        let folder = world.folder("ctr-gone", &root);
+        let dir = TempTestDir::new("ctr-delete-ancestor");
+        let mut db = open_chacha_db(&dir, "client.db", 11);
+        let now = SIGNED_AT.to_owned();
+        let row = ContainerRecord {
+            id: "ctr-gone".to_owned(),
+            organization_id: "org-1".to_owned(),
+            parent_id: Some("ctr-trash".to_owned()),
+            metadata_document_id: Some("meta-ctr-gone".to_owned()),
+            system_slot: None,
+            display_name: Some("Gone".to_owned()),
+            icon: None,
+            effective_access_level: "admin".to_owned(),
+            root_lane_member: false,
+            local_created_at: now.clone(),
+            local_updated_at: now.clone(),
+            server_created_at: Some(now.clone()),
+            server_updated_at: Some(now),
+        };
+        upsert_container(&mut db, &row).unwrap();
+        let (mut exec, clock) = (world.alice_executor(), FixedClock(3_000));
+        let mut served = vec![read(&folder)].into_iter();
+        let mut http = DynamicMockHttp::new(|_| served.next().unwrap());
+        let err = delete_container_on_server(
+            &mut exec,
+            &mut db,
+            &mut authed_mock_client(&mut http, &clock),
+            &mut world.rng,
+            &mut HeldProjectionCitations::default(),
+            "ctr-gone",
+            Some("ctr-trash"),
+            SIGNED_AT,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("has left the one it was to be deleted from"),
+            "{err}"
+        );
+        assert_eq!(sent(&http.requests), Vec::<&Value>::new());
+        assert!(get_container(&mut db, "ctr-gone").unwrap().is_some());
+    }
+}

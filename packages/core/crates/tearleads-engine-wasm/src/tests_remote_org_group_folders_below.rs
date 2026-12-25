@@ -7,9 +7,69 @@ use tearleads_client::repos::verified_manifests::{
 use tearleads_engine::sync::crypto_kek::{
     compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
 };
+use tearleads_engine::sync::mutations::{AccessEventSignInput, sign_access_event};
 use tearleads_engine::sync::projections_wire::compute_access_manifest_bundle_digest;
 
 use super::*;
+
+/// The folder `id`, which Alice has made in the folder `above`.
+pub(crate) fn folder_in(
+    host: &NativeCallbackHost,
+    above: (&str, &ContainerFixture),
+    id: &str,
+    alice: &LiveActor,
+) -> Value {
+    let made = container(host, id, Some(above), None, alice);
+    let mut folder = made.proj_wire;
+    let mut path = above.1.above.clone();
+    path.extend([above.1.bundle.clone(), made.bundle]);
+    folder["path"] = Value::Array(path);
+    folder["policyEvidence"] = json!({ "organizationPayloads": [] });
+    folder
+}
+
+/// Signs a `container.delete` proof for `folder` by `deleter` and wraps it as a
+/// server `404 container_not_found` batch item.
+pub(crate) fn deletion_proof(
+    host: &NativeCallbackHost,
+    folder: &Value,
+    deleter: &LiveActor,
+) -> Value {
+    let id = folder["containerId"].as_str().unwrap();
+    let path = folder["path"].as_array().unwrap().iter();
+    let hash_of = |state: &Value| state["manifestHash"].as_str().unwrap().to_owned();
+    let hashes: Vec<String> = path.map(hash_of).collect();
+    let mut sorted = hashes.clone();
+    sorted.sort_unstable();
+    let body = json!({
+        "eventType": "container.delete",
+        "authorizingContainerManifestHashes": hashes,
+    });
+    let input = AccessEventSignInput {
+        object_kind: "container",
+        object_id: id,
+        organization_id: ORG_ID,
+        event_type: "container.delete",
+        previous_manifest_hash: hashes.last().map(String::as_str),
+        dependency_manifest_hashes: &sorted,
+        body: &body,
+        event_id: "00000000-0000-4000-8000-0000000000d1",
+        signed_at: NOW_ISO,
+    };
+    let mut rng = HostRng::new(host);
+    let signed = sign_access_event(&mut rng, &input, &deleter.author).unwrap();
+    let mut answer = served(folder);
+    let folder = answer["results"][0]["projection"].take();
+    let levels = folder["containerKeks"].as_array().unwrap().iter();
+    let earlier = levels.flat_map(|it| it["containerManifestHistory"].as_array().unwrap());
+    let mut gone = failed(id, 404, "container_not_found");
+    answer["results"][0] = gone["results"][0].take();
+    answer["results"][0]["deletion"] = json!({
+        "organizationId": ORG_ID, "event": signed.event, "body": body,
+        "path": folder["path"], "containerManifestHistory": earlier.collect::<Vec<_>>(),
+    });
+    answer
+}
 
 impl SharedFolder {
     /// Alice has a folder in the group's folder and shares it with Members. Then Bob
@@ -31,7 +91,7 @@ impl SharedFolder {
     }
 
     /// The first grant in the folder below, for Members.
-    fn share_the_folder_below(&mut self) {
+    pub(crate) fn share_the_folder_below(&mut self) {
         let commit = self.change_grant("setGrant", "read");
         assert!(commit.url.ends_with("/policy-commit"), "{}", commit.url);
         let state = self.state_below();
@@ -40,7 +100,7 @@ impl SharedFolder {
     }
 
     /// Commits a change of the group's members, which gives the folder a new key as well.
-    pub(super) fn commit_with_the_folder(&mut self, operation: &str, change: &Value) {
+    pub(crate) fn commit_with_the_folder(&mut self, operation: &str, change: &Value) {
         let asked = self.groups.ask(operation, change);
         let commit = self.next_change(asked);
         let [folder, _] = self.states();
@@ -48,7 +108,7 @@ impl SharedFolder {
         let _ = self.change_folder(change_of(CONTAINER_ID, &commit, "groupPolicy"));
     }
 
-    fn make_folder_below(&self, alice: &LiveActor) -> Value {
+    pub(crate) fn make_folder_below(&self, alice: &LiveActor) -> Value {
         let (bundle, kek) = (
             &self.folder["path"][LEVEL],
             &self.folder["containerKeks"][LEVEL],
@@ -93,7 +153,7 @@ impl SharedFolder {
         (asked, renewed)
     }
 
-    fn state_below(&self) -> Value {
+    pub(crate) fn state_below(&self) -> Value {
         self.below.as_ref().unwrap()["path"][LEVEL + 1]["state"].clone()
     }
 

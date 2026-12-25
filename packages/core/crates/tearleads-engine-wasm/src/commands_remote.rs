@@ -281,6 +281,9 @@ impl WasmSyncRuntime {
                 | RemoteTapeSpec::OrgWorkflow(_)
         )
         .then(|| Box::new(self.engine.held_citations_mut().clone()));
+        // ContainerDeletePurge runs in an exclusive slot with no concurrent
+        // workflow, so pinning the cache at start preserves replay stability
+        // while `release_pinned_projections` replays any realtime evictions.
         let pinned_projections = self
             .executor
             .as_ref()

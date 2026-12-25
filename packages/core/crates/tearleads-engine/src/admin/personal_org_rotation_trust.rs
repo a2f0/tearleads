@@ -211,6 +211,25 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let mut trust = ResolvedRotationTrust::new();
+    refresh_own_devices(storage, client, actor, &mut trust, now_iso)?;
+    Ok(trust)
+}
+
+/// Re-reads the rotating user's device chain into `trust` and confirms this
+/// device is still enrolled.
+pub(super) fn refresh_own_devices<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    actor: &PersonalOrgRotationActor<'_>,
+    trust: &mut ResolvedRotationTrust,
+    now_iso: &str,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let own_chain = read_device_chain(
         storage,
         client,
@@ -227,9 +246,7 @@ where
         actor.device_id,
         &own_chain.chain,
     )?;
-    let mut trust = ResolvedRotationTrust::new();
-    trust.register_verified_user_chain(actor.user_id, actor.root_signing_public_key, &own_chain)?;
-    Ok(trust)
+    trust.register_verified_user_chain(actor.user_id, actor.root_signing_public_key, &own_chain)
 }
 
 pub(super) fn ensure_member_targets_resolved<S, H, K>(
