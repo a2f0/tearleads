@@ -215,8 +215,9 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
     engine.getBoundUserId("api.example", bound.signingKeyFingerprint),
   ).toBe("user-grace");
 
-  const localOrgs = engine.listLocalOrganizations("user-grace");
-  expect(localOrgs.map((o) => o.organizationId)).toEqual(["org-qo"]);
+  expect(engine.listLocalOrganizations()).toEqual([
+    { name: null, organizationId: "org-qo", rootContainerId: "root-qo" },
+  ]);
   expect(engine.getOrgReadModel("org-qo", "user-grace").organizationId).toBe(
     "org-qo",
   );

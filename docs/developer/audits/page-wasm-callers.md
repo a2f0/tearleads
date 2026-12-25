@@ -130,7 +130,6 @@ proposes no change to them.
 | `auth/engineSeedRecoveryOrchestrator.ts` | key pairs from a seed phrase, for recovery |
 | `documents/engineDocumentStoreHelpers.ts:140` | SHA-256 of an attachment |
 | `documents/engineDocumentQueries.ts:187`, `:202`, `documents/engineDocumentQueryMappers.ts:226`, `:364`, `documents/engineContainerItemWindow.ts:104`, `:141` | sync refusal class |
-| `org/engineLocalOrganizations.ts:133` | metadata slot |
 | `org/engineOrgMutationEnv.ts:94`, `org/engineOrgPolicyWorkflows.ts:52` | artifact signer name |
 
 The app also calls `createContainerDocumentObjectSyncState`, which can reach the

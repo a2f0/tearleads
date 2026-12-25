@@ -119,16 +119,9 @@ export function mapLocalOrganizationsResponse(
   res: ListLocalOrganizationsResponse,
 ): ReadonlyArray<EngineLocalOrganizationSummary> {
   return res.organizations.map((o) => ({
-    appliedCursor: o.appliedCursor ?? null,
-    containerCount: Number(o.containerCount),
-    memberGroupId: o.memberGroupId ?? null,
+    name: o.name ?? null,
     organizationId: o.organizationId,
-    organizationKeyEpoch: optNum(o.organizationKeyEpoch),
-    organizationMemberCount: optNum(o.organizationMemberCount),
-    organizationStateVersion: optNum(o.organizationStateVersion),
-    paused: o.paused,
-    profileDocumentId: o.profileDocumentId ?? null,
-    updatedAt: o.updatedAt ?? null,
+    rootContainerId: o.rootContainerId ?? null,
   }));
 }
 

@@ -1,9 +1,7 @@
-//! Local organization listing (`listLocalOrganizations`) and organization
-//! read-model query (`getOrgReadModel`) for `tearleads-engine-wasm`.
+//! Organization read-model query (`getOrgReadModel`) for `tearleads-engine-wasm`.
 
 #[cfg(test)]
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::group_names::{StoredGroupName, list_group_names};
 use tearleads_client::repos::org_ops::{
     OrganizationDataUsageSnapshot, load_org_data_usage_snapshot, read_org_sync_pause_state,
@@ -19,32 +17,7 @@ use tearleads_core::canonical::StringMap;
 
 #[cfg(test)]
 use crate::commands::{opt_str, req_str};
-use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-
-#[derive(Default)]
-struct LocalOrgEntry {
-    profile_document_id: Option<String>,
-    member_group_id: Option<String>,
-    organization_state_version: Option<i64>,
-    organization_key_epoch: Option<i64>,
-    organization_member_count: Option<i64>,
-    updated_at: Option<String>,
-    container_count: u64,
-}
-
-pub(crate) struct LocalOrgSummaryCore {
-    pub(crate) organization_id: String,
-    pub(crate) paused: bool,
-    pub(crate) profile_document_id: Option<String>,
-    pub(crate) member_group_id: Option<String>,
-    pub(crate) organization_state_version: Option<i64>,
-    pub(crate) organization_key_epoch: Option<i64>,
-    pub(crate) organization_member_count: Option<i64>,
-    pub(crate) container_count: u64,
-    pub(crate) applied_cursor: Option<String>,
-    pub(crate) updated_at: Option<String>,
-}
 
 pub(crate) struct OrgReadModelCore {
     pub(crate) organization_id: String,
@@ -77,130 +50,6 @@ impl OrgReadModelCore {
             None => (group.name.clone(), false),
         }
     }
-}
-
-/// Lists all organizations visible in local SQLite (`organization_read_model_state`,
-/// `containers`, `organization_founders`, `organization_sync_pauses`).
-#[inline(never)]
-pub(crate) fn list_local_organizations_core<H: EngineHostCallbacks>(
-    host: &H,
-    requester_user_id: Option<&str>,
-) -> Result<Vec<LocalOrgSummaryCore>, (&'static str, String)> {
-    let mut storage = HostStoragePort::new(host);
-    let pauses = read_org_sync_pause_state(&mut storage).map_err(crate::cmd_errors::repo_err)?;
-    let mut orgs: StringMap<LocalOrgEntry> = StringMap::new();
-
-    let rm_rows = storage
-        .exec(&SqlQuery {
-            sql: r#"SELECT organization_id, profile_document_id, member_group_id,
-                           organization_state_version, organization_key_epoch,
-                           organization_member_count, updated_at
-                    FROM "organization_read_model_state""#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .map_err(crate::cmd_errors::repo_err)?;
-    for row in &rm_rows.rows {
-        let Some(org_id) = sql_str(row, "organization_id") else {
-            continue;
-        };
-        let get_i = |k: &str| match row.columns.get(k) {
-            Some(SqlValue::Integer(n)) => Some(*n),
-            _ => None,
-        };
-        if let Some(entry) = orgs.get_or_insert_with(&org_id, LocalOrgEntry::default) {
-            entry.profile_document_id = sql_str(row, "profile_document_id");
-            entry.member_group_id = sql_str(row, "member_group_id");
-            entry.organization_state_version = get_i("organization_state_version");
-            entry.organization_key_epoch = get_i("organization_key_epoch");
-            entry.organization_member_count = get_i("organization_member_count");
-            entry.updated_at = sql_str(row, "updated_at");
-        }
-    }
-
-    let ctr_rows = storage
-        .exec(&SqlQuery {
-            sql: r#"SELECT organization_id, COUNT(*) AS cnt
-                    FROM "containers"
-                    WHERE organization_id <> ''
-                    GROUP BY organization_id"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .map_err(crate::cmd_errors::repo_err)?;
-    for row in &ctr_rows.rows {
-        if let Some(org_id) = sql_str(row, "organization_id")
-            && let Some(entry) = orgs.get_or_insert_with(&org_id, LocalOrgEntry::default)
-        {
-            entry.container_count = sql_u64(row, "cnt");
-        }
-    }
-
-    let founder_rows = storage
-        .exec(&SqlQuery {
-            sql:
-                r#"SELECT organization_id FROM "organization_founders" WHERE organization_id <> ''"#
-                    .to_owned(),
-            bindings: Vec::new(),
-        })
-        .map_err(crate::cmd_errors::repo_err)?;
-    for row in &founder_rows.rows {
-        if let Some(org_id) = sql_str(row, "organization_id") {
-            let _ = orgs.get_or_insert_with(&org_id, LocalOrgEntry::default);
-        }
-    }
-    for paused_org in &pauses.paused {
-        if !paused_org.is_empty() {
-            let _ = orgs.get_or_insert_with(paused_org, LocalOrgEntry::default);
-        }
-    }
-
-    let mut out = Vec::with_capacity(orgs.len());
-    for (org_id, entry) in orgs.into_sorted_vec() {
-        let applied_cursor = if let Some(uid) = requester_user_id {
-            load_applied_org_read_model_cursor(&mut storage, &org_id, uid)
-                .map_err(crate::cmd_errors::repo_err)?
-        } else {
-            None
-        };
-        out.push(LocalOrgSummaryCore {
-            paused: pauses.paused.contains(&org_id),
-            organization_id: org_id,
-            profile_document_id: entry.profile_document_id,
-            member_group_id: entry.member_group_id,
-            organization_state_version: entry.organization_state_version,
-            organization_key_epoch: entry.organization_key_epoch,
-            organization_member_count: entry.organization_member_count,
-            container_count: entry.container_count,
-            applied_cursor,
-            updated_at: entry.updated_at,
-        });
-    }
-    Ok(out)
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let entries = list_local_organizations_core(host, opt_str(params, "requesterUserId")?)?;
-    let out: Vec<Value> = entries
-        .into_iter()
-        .map(|e| {
-            json!({
-                "organizationId": e.organization_id, "paused": e.paused,
-                "profileDocumentId": e.profile_document_id, "memberGroupId": e.member_group_id,
-                "organizationStateVersion": e.organization_state_version,
-                "organizationKeyEpoch": e.organization_key_epoch,
-                "organizationMemberCount": e.organization_member_count,
-                "containerCount": e.container_count, "appliedCursor": e.applied_cursor,
-                "updatedAt": e.updated_at,
-            })
-        })
-        .collect();
-    Ok(json!({ "organizations": out }))
 }
 
 pub(crate) fn get_org_read_model_core<H: EngineHostCallbacks>(

@@ -131,7 +131,6 @@
     "src/engine-workflows/documents/engineDocumentQueries.test.ts": 1,
     "src/engine-workflows/engineLiveSyncMachine.test.ts": 1,
     "src/engine-workflows/org/engineGroupGrantCommit.test.ts": 1,
-    "src/engine-workflows/org/engineLocalOrganizations.test.ts": 1,
     "src/engine-workflows/org/engineOrgGroupCommit.test.ts": 1,
     "src/engine/engineWorkflowPolicy.test.ts": 1,
     "src/sqlite/engine-worker/coLocatedRustEngineProtocol.test.ts": 1,

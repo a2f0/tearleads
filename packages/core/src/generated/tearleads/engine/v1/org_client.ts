@@ -54,7 +54,6 @@ export function createEngineOrgServiceClient(transport: CoreWasmTransport): Engi
       return callCoreRpc(transport, "tearleads.engine.v1.EngineOrgService/GetOrganizationRoot", GetOrganizationRootRequestSchema, GetOrganizationRootResponseSchema, request);
     },
     listLocalOrganizations(request) {
-      assertWellFormedString("requester user id", request?.requesterUserId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineOrgService/ListLocalOrganizations", ListLocalOrganizationsRequestSchema, ListLocalOrganizationsResponseSchema, request);
     },
     getOrgReadModel(request) {
@@ -179,8 +178,7 @@ export function createAsyncEngineOrgServiceClient(transport: CoreAsyncTransport)
       assertWellFormedString("owner user id", request?.ownerUserId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineOrgService/GetOrganizationRoot", GetOrganizationRootRequestSchema, GetOrganizationRootResponseSchema, request);
     },
-    async listLocalOrganizations(request) {
-      assertWellFormedString("requester user id", request?.requesterUserId);
+    listLocalOrganizations(request) {
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineOrgService/ListLocalOrganizations", ListLocalOrganizationsRequestSchema, ListLocalOrganizationsResponseSchema, request);
     },
     async getOrgReadModel(request) {

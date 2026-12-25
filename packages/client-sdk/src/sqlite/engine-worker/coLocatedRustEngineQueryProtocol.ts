@@ -55,11 +55,7 @@ export type CoLocatedRustEngineQueryRequest =
       readonly input: EngineSetIdentityAccountBindingInput;
     }
   | { readonly id: number; readonly method: "getDatabaseCharacteristics" }
-  | {
-      readonly id: number;
-      readonly method: "listLocalOrganizations";
-      readonly requesterUserId?: string;
-    }
+  | { readonly id: number; readonly method: "listLocalOrganizations" }
   | {
       readonly id: number;
       readonly method: "listAllDocuments";

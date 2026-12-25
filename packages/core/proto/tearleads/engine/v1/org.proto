@@ -101,23 +101,24 @@ message SetIdentityAccountBindingResponse {
 }
 
 message ListLocalOrganizationsRequest {
-  optional string requester_user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  reserved 1;
+  reserved "requester_user_id";
 }
 
 message LocalOrganizationSummary {
+  reserved 2 to 10;
+  reserved "paused", "profile_document_id", "member_group_id", "organization_state_version";
+  reserved "organization_key_epoch", "organization_member_count", "container_count";
+  reserved "applied_cursor", "updated_at";
   string organization_id = 1;
-  bool paused = 2;
-  optional string profile_document_id = 3;
-  optional string member_group_id = 4;
-  optional int64 organization_state_version = 5;
-  optional int64 organization_key_epoch = 6;
-  optional int64 organization_member_count = 7;
-  uint64 container_count = 8;
-  optional string applied_cursor = 9;
-  optional string updated_at = 10;
+  // Absent while nothing on this device names the organization.
+  optional string name = 11;
+  // Absent if the user cannot reach the root folder of the organization.
+  optional string root_container_id = 12;
 }
 
 message ListLocalOrganizationsResponse {
+  // Those with a root folder first, and the oldest of each kind first.
   repeated LocalOrganizationSummary organizations = 1;
 }
 
