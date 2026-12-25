@@ -12,8 +12,8 @@ use tearleads_core::canonical::StringSet;
 use super::EngineBackupError;
 pub use super::anchors_reconcile::{merge_all_security_anchors, preflight_security_anchors};
 use super::anchors_reconcile::{rebuild_all_fts5_tables, reconcile_restored_backup_documents};
+use super::device_tables::drop_unkept_tables;
 pub use super::device_tables::{DEVICE_LOCAL_TABLE_NAMES, is_device_local_table_name};
-use super::device_tables::{drop_unkept_tables, forget_doubtful_roots};
 use super::own_definitions::migrate_into_own_tables;
 pub use super::validation::validate_backup_schema;
 use super::waiting_moves::{drop_waiting_moves, take_signed_parents};
@@ -440,7 +440,6 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         // The backup can be older than a table, and the engine keeps running.
         ensure_all_client_tables(storage, schema_ms)?;
         forget_all_listing_marks(storage)?;
-        forget_doubtful_roots(storage)?;
         let dropped_move_count = drop_waiting_moves(storage, &signed_parents, now_iso)?;
         check_waiting_work(storage, restored_files, &own_files)?;
         reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;

@@ -140,6 +140,31 @@ test("one document is loaded with the security values that the engine sent", asy
   });
 });
 
+test("only the write queue asks what each folder waits for", async () => {
+  const dispatched: EngineClientCommand[] = [];
+  const client = {
+    async dispatch(command: EngineClientCommand) {
+      dispatched.push(command);
+      return { kind: "localSyncNotices", notices: [] };
+    },
+  } as unknown as EngineClient;
+  const queries = createEngineDocumentQueries(
+    client,
+    {} as ContainerDocumentQueries,
+  );
+
+  await queries.listPendingWrites();
+  await queries.hasOrphanedDocuments({ currentOrganizationId: null });
+  await queries.loadDocumentSyncState("doc-1");
+
+  const method = "listPendingWrites";
+  expect(dispatched).toEqual([
+    { method, withLeavers: true },
+    { method },
+    { method },
+  ]);
+});
+
 test("retrying a queued item names that item to the engine", async () => {
   const dispatched: EngineClientCommand[] = [];
   const client = {

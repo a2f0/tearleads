@@ -21,7 +21,8 @@ pub(crate) mod signed_updates;
 
 use signed_updates::{note_written_by_peer, sign_remote_update};
 
-pub(crate) const ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
+/// The user's personal organization: a registration derives this id from `ROOT_ID`.
+pub(crate) const ORG_ID: &str = "975f9560-ae64-46f0-be83-ea28af1de58d";
 pub(crate) const CTR_ID: &str = "22222222-3333-4444-8555-666666666666";
 pub(crate) const DOC_ID: &str = "33333333-4444-4555-8666-777777777777";
 pub(crate) const USER_ID: &str = "44444444-5555-4666-8777-888888888888";

@@ -75,7 +75,9 @@ to a change that has not failed yet, and those that have take turns
 What is put into something new or moved still waits for it, because that is read
 from the stored state and not from the order. The device keeps this in memory
 only. The write queue shows the error and the time of the last try, and the
-change stays "Queued", because nothing was refused.
+change stays "Queued", because nothing was refused. New notes that cannot go
+out, such as those that wait for a payment, hold up no other note either,
+however many there are.
 
 One thing does depend on the order. Somebody can take a folder or a note out of
 a folder and then have that one moved to where more people read. Sent the other
@@ -87,7 +89,8 @@ Notes are moved after all folders that can go, and so before a folder that is
 kept back for them. A note that a listing hides in a folder does not count as
 being in there, because the user does not see it when they move that folder.
 The write queue names one of the things that a folder waits for in this way, and
-how many more there are.
+how many more there are. It is the only list of waiting changes that asks for
+this, because it takes a while to work out if many notes wait.
 
 Two things keep no folder back. One is a move that is not tried again until the
 user does something, or that waits for one like that: it was denied, needs

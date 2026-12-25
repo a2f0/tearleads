@@ -30,7 +30,7 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "user_device_chain_checkpoints",
     "user_device_enrollments",
     "verified_access_manifest_bundles",
-    // Where new documents go. See also `forget_doubtful_roots`.
+    // Where new documents go.
     "verified_session_roots",
     // The directory of an organization, and up to where this device has read it. The
     // server sends only what changed after that.
@@ -100,40 +100,6 @@ pub(super) fn drop_unkept_tables<S: StoragePort + ?Sized>(
             let _ = exec_plain(storage, &format!("DROP TABLE IF EXISTS \"{table}\""))?;
         }
     }
-    Ok(())
-}
-
-/// Forgets the user's own root folders that the restore has brought, if this device
-/// knows another one that is not among them.
-///
-/// Without a session, new notes go into the only root folder that the user has signed.
-/// A user who has founded two organizations has two of them, and shares one. A file
-/// without the personal one would leave the shared one alone. The next sign-in names
-/// the right one, and until then there is none.
-///
-/// A key counts as the user's own whichever server it was pinned for. That can only
-/// forget one root too many.
-pub(super) fn forget_doubtful_roots<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<(), EngineBackupError> {
-    let _ = exec_plain(
-        storage,
-        r#"WITH own AS (
-             SELECT r.rowid AS id, EXISTS (
-               SELECT 1 FROM "containers" c
-               WHERE c.id = r.container_id AND c.organization_id = r.organization_id
-                 AND c.parent_id IS NULL AND COALESCE(c.system_slot, '') = ''
-             ) AS restored
-             FROM "verified_session_roots" r
-             WHERE r.parent_id IS NULL AND r.system_slot IS NULL
-               AND r.create_signer_user_id IN (
-                 SELECT user_id FROM "trusted_user_identity_pins" WHERE provenance = 'self'
-               )
-           )
-           DELETE FROM "verified_session_roots"
-           WHERE rowid IN (SELECT id FROM own WHERE restored)
-             AND EXISTS (SELECT 1 FROM own WHERE NOT restored)"#,
-    )?;
     Ok(())
 }
 
