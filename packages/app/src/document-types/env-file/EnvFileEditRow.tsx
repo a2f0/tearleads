@@ -12,8 +12,7 @@ import { EnvFileValueField } from "./EnvFileValueField";
 import type { EnvVariableRow } from "./envFileVariables";
 
 export type EnvVariableField =
-  | typeof ENV_FILE_VARIABLE_KEY_FIELD
-  | typeof ENV_FILE_VARIABLE_VALUE_FIELD;
+  typeof ENV_FILE_VARIABLE_KEY_FIELD | typeof ENV_FILE_VARIABLE_VALUE_FIELD;
 
 export type UpdateEnvVariable = (
   id: string,

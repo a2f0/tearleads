@@ -22,6 +22,7 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::query_single_container_projection;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::root_founders::NEEDS_TWO_FACTORS;
 use crate::sync::step_projection_checkpoints::keying_incident_code;
 use crate::sync::verified_read::run_verified_read;
 
@@ -119,8 +120,12 @@ where
     Ok(report)
 }
 
-const fn miss_of(err: &SyncError) -> NameMiss {
+fn miss_of(err: &SyncError) -> NameMiss {
     match err {
+        // The user can turn that on at any time.
+        SyncError::HttpStatus { code, .. } if code.as_deref() == Some(NEEDS_TWO_FACTORS) => {
+            NameMiss::Missed
+        }
         SyncError::Repo(RepoError::FalseGroupPolicy { .. })
         | SyncError::HttpStatus {
             status: 403 | 404 | 410,

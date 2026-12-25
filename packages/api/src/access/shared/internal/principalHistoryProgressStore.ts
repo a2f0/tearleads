@@ -8,6 +8,7 @@ import {
   type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import { and, asc, desc, eq, getTableColumns, lte, sql } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 import { ByteBudgetCache } from "../../../utils/byteBudgetCache";
 import { sha256Hex } from "../../../utils/sha256";
 
@@ -95,7 +96,7 @@ function scopeFilter(input: PrincipalHistoryProgressScope) {
 /** Drain the oldest hints so a damaged subtree eventually rebuilds from genesis. */
 export async function selectPrincipalHistoryProgressForDiscard(
   executor: DatabaseSession,
-  input: PrincipalHistoryProgressScope & { readonly throughVersion: number },
+  input: ProgressLookup,
 ) {
   return executor
     .select({
@@ -113,74 +114,115 @@ export async function selectPrincipalHistoryProgressForDiscard(
     .limit(32);
 }
 
+type ProgressLookup = PrincipalHistoryProgressScope & {
+  readonly throughVersion: number;
+};
+
+/**
+ * The newest row at or below the bound. When this process holds that row's
+ * ciphertext, the database compares its digest instead of sending it again.
+ */
+function buildProgressRead(
+  executor: DatabaseSession,
+  input: ProgressLookup,
+  cached: CachedProgressValue | undefined,
+) {
+  const { progress: progressColumn, ...otherColumns } = getTableColumns(
+    principalHistoryProgress,
+  );
+  const matched = cached
+    ? sql<boolean>`encode(sha256(convert_to(${progressColumn}, 'UTF8')), 'hex') = ${cached.sha256}`
+    : sql<boolean>`false`;
+  return executor
+    .select({
+      ...otherColumns,
+      progress: sql<
+        string | null
+      >`case when ${matched} then null else ${progressColumn} end`,
+      progressMatched: matched,
+    })
+    .from(principalHistoryProgress)
+    .where(
+      and(
+        scopeFilter(input),
+        lte(principalHistoryProgress.version, input.throughVersion),
+      ),
+    )
+    .orderBy(desc(principalHistoryProgress.version))
+    .limit(1);
+}
+
+function resolveProgressRead(
+  input: ProgressLookup,
+  cached: CachedProgressValue | undefined,
+  row: Awaited<ReturnType<typeof buildProgressRead>>[number] | undefined,
+) {
+  if (!row) {
+    if (cached && input.throughVersion >= cached.version)
+      progressByScope.delete(progressScopeCacheKey(input));
+    return null;
+  }
+  const { progressMatched, progress, ...rest } = row;
+  // Safe even when a bounded `throughVersion` matches an older row whose
+  // ciphertext is byte-for-byte identical: equal SHA-256 implies equal bytes.
+  if (cached && progressMatched && progress === null)
+    return { ...rest, progress: cached.progress };
+  if (progress === null)
+    throw new PrincipalHistoryProgressStoreError(
+      "Stored principal history progress is invalid",
+    );
+  rememberCachedProgress(input, rest.version, progress, input.throughVersion);
+  return { ...rest, progress };
+}
+
 /** Locator columns are untrusted; authenticate the saved verifier before use. */
 export async function selectPrincipalHistoryProgress(
   executor: DatabaseSession,
-  input: PrincipalHistoryProgressScope & { readonly throughVersion: number },
+  input: ProgressLookup,
 ) {
   const cached = progressByScope.get(progressScopeCacheKey(input));
-  const where = and(
-    scopeFilter(input),
-    lte(principalHistoryProgress.version, input.throughVersion),
-  );
-  if (cached) {
-    const { progress: progressColumn, ...otherColumns } = getTableColumns(
-      principalHistoryProgress,
-    );
-    const matchExpr = sql<boolean>`encode(sha256(convert_to(${progressColumn}, 'UTF8')), 'hex') = ${cached.sha256}`;
-    const [row] = await executor
-      .select({
-        ...otherColumns,
-        progress: sql<
-          string | null
-        >`case when ${matchExpr} then null else ${progressColumn} end`,
-        progressMatched: matchExpr,
-      })
-      .from(principalHistoryProgress)
-      .where(where)
-      .orderBy(desc(principalHistoryProgress.version))
-      .limit(1);
-    if (!row) {
-      if (input.throughVersion >= cached.version) {
-        progressByScope.delete(progressScopeCacheKey(input));
-      }
-      return null;
-    }
-    const { progressMatched, progress, ...rest } = row;
-    // Safe even when a bounded `throughVersion` matches an older row whose
-    // ciphertext is byte-for-byte identical: equal SHA-256 implies equal bytes.
-    if (progressMatched && progress === null) {
-      return { ...rest, progress: cached.progress };
-    }
-    if (progress === null) {
-      throw new PrincipalHistoryProgressStoreError(
-        "Stored principal history progress is invalid",
-      );
-    }
-    rememberCachedProgress(input, rest.version, progress, input.throughVersion);
-    return { ...rest, progress };
-  }
-  const [row] = await executor
-    .select()
-    .from(principalHistoryProgress)
-    .where(where)
-    .orderBy(desc(principalHistoryProgress.version))
-    .limit(1);
-  if (row) {
-    rememberCachedProgress(
+  const [row] = await buildProgressRead(executor, input, cached);
+  return resolveProgressRead(input, cached, row);
+}
+
+/**
+ * `selectPrincipalHistoryProgress` for several distinct scopes, at most 100
+ * per statement. Results are in input order.
+ */
+export async function selectPrincipalHistoryProgressRows(
+  executor: DatabaseSession,
+  inputs: readonly ProgressLookup[],
+) {
+  const results: ReturnType<typeof resolveProgressRead>[] = [];
+  for (let start = 0; start < inputs.length; start += 100) {
+    const batch = inputs.slice(start, start + 100).map((input) => ({
       input,
-      row.version,
-      row.progress,
-      input.throughVersion,
+      cached: progressByScope.get(progressScopeCacheKey(input)),
+    }));
+    const [first, second, ...others] = batch.map(({ input, cached }) =>
+      buildProgressRead(executor, input, cached),
     );
+    if (!first) break;
+    const rows = await (second ? unionAll(first, second, ...others) : first);
+    const byScope = new Map(
+      rows.map((row) => [progressScopeCacheKey(row), row]),
+    );
+    for (const { input, cached } of batch)
+      results.push(
+        resolveProgressRead(
+          input,
+          cached,
+          byScope.get(progressScopeCacheKey(input)),
+        ),
+      );
   }
-  return row ?? null;
+  return results;
 }
 
 /** A bounded marker for progress while draining unusable cached prefixes. */
 export async function selectOldestPrincipalHistoryProgressId(
   executor: DatabaseSession,
-  input: PrincipalHistoryProgressScope & { readonly throughVersion: number },
+  input: ProgressLookup,
 ): Promise<string | null> {
   const [row] = await executor
     .select({ id: principalHistoryProgress.id })

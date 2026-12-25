@@ -21,10 +21,7 @@ import {
 // (the user stopped it — the already-imported prefix stays), or failed (the
 // run was refused outright, or some files could not be imported).
 export type ExplorerFileImportRunStatus =
-  | "running"
-  | "done"
-  | "cancelled"
-  | "failed";
+  "running" | "done" | "cancelled" | "failed";
 
 export interface ExplorerFileImportRunState {
   containerId: string;

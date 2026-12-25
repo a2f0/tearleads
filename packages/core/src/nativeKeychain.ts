@@ -11,11 +11,7 @@ import {
 const UTF8_ENCODER = new TextEncoder();
 
 export type NativeKeychainErrorKind =
-  | "locked"
-  | "unavailable"
-  | "invalid"
-  | "keychain"
-  | "panic";
+  "locked" | "unavailable" | "invalid" | "keychain" | "panic";
 
 function normalizeKeychainErrorKind(kind: string): NativeKeychainErrorKind {
   switch (kind) {

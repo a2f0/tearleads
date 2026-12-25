@@ -12,8 +12,7 @@ import { Database } from "bun:sqlite";
 type NativeSqlValue = string | number | null;
 type NativeSqlRow = Record<string, NativeSqlValue>;
 type NativeSqlBind =
-  | Record<string, NativeSqlValue>
-  | ReadonlyArray<NativeSqlValue>;
+  Record<string, NativeSqlValue> | ReadonlyArray<NativeSqlValue>;
 
 export interface NativeTestExecSql {
   (

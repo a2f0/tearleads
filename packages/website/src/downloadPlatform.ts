@@ -6,11 +6,7 @@
  */
 
 export type DownloadPlatform =
-  | "macos"
-  | "linux"
-  | "windows"
-  | "ios"
-  | "android";
+  "macos" | "linux" | "windows" | "ios" | "android";
 
 interface PlatformHints {
   readonly userAgent: string;

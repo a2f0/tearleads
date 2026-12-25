@@ -265,6 +265,14 @@ hints and old protection generations may also remain. Request-level continuation
 does not establish a disk quota
 ([open bounds](../limits-soft.md#open-bounds)).
 
+A request that cites several principals, such as an organization's policy
+history page, reads all their hints, cited entries, and index nodes together
+inside its transaction. One statement covers up to 100 hints, 100 entries, or
+128 nodes, so the number of statements follows the longest cited history rather
+than how many principals are cited. These rows are untrusted like any other
+read: each history is still verified alone, in citation order, reads for itself
+whatever the batch lacked, and raises its own error.
+
 Preparation shares a preferred 32-entry, 2 MiB, five-second budget across a
 policy and its authority dependency. At least one entry can advance even if it
 exceeds the preferred byte/time budget; discovering an unresolved dependency can

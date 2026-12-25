@@ -68,7 +68,7 @@
 
   <rect x="242" y="184" width="147" height="72" rx="4" class="box"/>
   <text x="252" y="204" class="name">tearleads-sqlite</text>
-  <text x="252" y="222" class="meta">sqlite3mc-src 207.1</text>
+  <text x="252" y="222" class="meta">sqlite3mc-src 208.0</text>
   <text x="252" y="238" class="meta">ChaCha20, POSIX VFS</text>
 
   <rect x="401" y="184" width="128" height="72" rx="4" class="box"/>

@@ -18,10 +18,7 @@ import type {
  * - `preempt` signs out and cancels the rest.
  */
 export type EngineWorkflowPolicy =
-  | "concurrent"
-  | "exclusive"
-  | "local"
-  | "preempt";
+  "concurrent" | "exclusive" | "local" | "preempt";
 
 interface OperationsByMethod {
   readonly remoteAuthWorkflow: EngineRemoteAuthWorkflowInput["operation"];

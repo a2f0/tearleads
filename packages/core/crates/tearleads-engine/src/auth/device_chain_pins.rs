@@ -5,7 +5,7 @@
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
+    IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint, device_chain_scope,
     get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
 use tearleads_core::hash::sha256_bytes;
@@ -153,7 +153,7 @@ pub(super) fn verify_against_stored_checkpoint(
     let Some(cp) = stored_cp else {
         return Ok(());
     };
-    let scope = format!("user_device_chain:{api_origin}/{user_id}");
+    let scope = device_chain_scope(api_origin, user_id);
     if head_ver_i64 < cp.version {
         return Err(RepoError::RollbackDetected {
             scope,

@@ -15,9 +15,7 @@ export type { ApiDiagnosticOperation } from "./api/apiVocabulary";
 // logged and swallowed: they produce no HTTP error response, so tagging them as
 // request failures would dilute the 5xx signal.
 export type ServerErrorSource =
-  | "background-error"
-  | "request-error"
-  | "websocket-error";
+  "background-error" | "request-error" | "websocket-error";
 
 // Admitted only for runtime electrobun-main; the sanitizer drops any source
 // foreign to the configured runtime.

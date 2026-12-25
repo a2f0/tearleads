@@ -14,5 +14,4 @@ export interface ExplorerOpenDocumentFindMessage {
 }
 
 export type ExplorerMiniAppMessage =
-  | ExplorerFocusContainerContentsMessage
-  | ExplorerOpenDocumentFindMessage;
+  ExplorerFocusContainerContentsMessage | ExplorerOpenDocumentFindMessage;

@@ -40,9 +40,7 @@ export function ensureTrashSystemContainer(
 
 // A shared Trash may be missing locally until its signed root and child hydrate.
 export type DeleteToTrashUnavailableReason =
-  | "awaiting-sync"
-  | "foreign-trash-unverified"
-  | "trash-not-writable";
+  "awaiting-sync" | "foreign-trash-unverified" | "trash-not-writable";
 
 const DELETE_TO_TRASH_UNAVAILABLE_MESSAGES: Readonly<
   Record<DeleteToTrashUnavailableReason, string>
