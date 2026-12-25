@@ -2,6 +2,7 @@ import type {
   BlobStoreFactory,
   DirectCheckoutCapability,
   EngineClient,
+  EngineIdentityKeys,
   FileSaver,
   LocalKeyring,
   LocalKeyringManifestStore,
@@ -194,6 +195,11 @@ export interface AppHostConfigOptions {
    * local blobs when purging another local identity.
    */
   readonly deleteEngineDatabase?: DeleteEngineDatabaseFn | undefined;
+  /**
+   * Creates the keys of an identity in the engine, and derives them from a
+   * recovery key, before the identity has a database.
+   */
+  readonly engineIdentityKeys: EngineIdentityKeys;
   readonly createLocalKeyring?: CreateLocalKeyringFn | undefined;
   /**
    * Optional manifest persistence backend for the local keyring. When omitted,

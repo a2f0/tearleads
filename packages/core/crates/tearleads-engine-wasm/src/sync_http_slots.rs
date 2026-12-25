@@ -78,9 +78,6 @@ impl PendingHttpOp {
         let operation = match self {
             Self::RemoteWorkflow(op) => return op.foreground_policy(),
             Self::ContainerProjectionsQuery(_) => SyncReadOperation::ContainerProjections,
-            Self::DocumentPullPage(_) => SyncReadOperation::DocumentPullPage,
-            Self::PurgeProofFetch(_) => SyncReadOperation::PurgeProof,
-            Self::DocumentAttachmentsList(_) => SyncReadOperation::DocumentAttachments,
             _ => return None,
         };
         Some(operation.policy())
@@ -131,14 +128,10 @@ impl PendingHttpOp {
     /// Whether this foreground read was sent for a user other than `current`.
     /// Other operations check their own user while they finish.
     pub(crate) fn reads_for_another_user(&self, current: Option<&str>) -> bool {
-        let reader = match self {
-            Self::DocumentPullPage(op) => &op.session_user_id,
-            Self::PurgeProofFetch(op) => &op.session_user_id,
-            Self::ContainerProjectionsQuery(op) => &op.session_user_id,
-            Self::DocumentAttachmentsList(op) => &op.session_user_id,
-            _ => return false,
-        };
-        reader.as_deref() != current
+        match self {
+            Self::ContainerProjectionsQuery(op) => op.session_user_id.as_deref() != current,
+            _ => false,
+        }
     }
 
     /// Whether the operation stops when the session it was sent under is refused.

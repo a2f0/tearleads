@@ -259,13 +259,10 @@ export {
 } from "./engineWasmState";
 export type {
   EngineWasmContainerProjectionItem,
-  EngineWasmDocumentPullResponse,
   EngineWasmHostEffect,
   EngineWasmOrganizationMembership,
   EngineWasmPendingDocumentSync,
   EngineWasmProjectionFailure,
-  EngineWasmPullDocumentPageInput,
-  EngineWasmPullPageSummary,
   EngineWasmRealtimeState,
   EngineWasmRefreshRootLaneOptions,
   EngineWasmRemoteWorkflowKind,

@@ -208,24 +208,18 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
 }
 
 fn verify_devices_and_org_workflows(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice) {
-    let mut ds_req = pb::RemoteAuthWorkflowRequest::default();
-    ds_req.operation = i32::from(pb::RemoteAuthWorkflowOperation::DeviceStateRead);
-    ds_req.user_id = Some(alice.user_id.clone());
-    ds_req.signing_public_key = Some(alice.root_signing_pk.clone());
-    ds_req.recovery_public_key = Some(alice.root_recovery_pk.clone());
-    ds_req.self_pin_root = true;
-    let mut device_state_started: pb::RemoteAuthWorkflowResponse = driver.engine.call(
-        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
-        &ds_req,
+    // A device list is only read for a root identity that is pinned.
+    let _: pb::SetIdentityAccountBindingResponse = driver.engine.call(
+        "tearleads.engine.v1.EngineOrgService/SetIdentityAccountBinding",
+        &pb::SetIdentityAccountBindingRequest {
+            identity_trust_domain: alice.api_origin.clone(),
+            user_id: alice.user_id.clone(),
+            signing_public_key: alice.root_signing_pk.clone(),
+            encapsulation_public_key: alice.root_recovery_pk.clone(),
+            provenance: i32::from(pb::IdentityPinProvenance::Self_),
+            first_seen_at: None,
+        },
     );
-    let ds_wf = driver.run_workflow_status(
-        device_state_started
-            .status
-            .take()
-            .expect("deviceStateRead status"),
-        Duration::from_secs(10),
-    );
-    let _ = extract_remote_workflow_json(&ds_wf, "deviceStateRead");
 
     let mut dev_req = pb::RemoteAuthWorkflowRequest::default();
     dev_req.operation = i32::from(pb::RemoteAuthWorkflowOperation::ListDevices);

@@ -5,7 +5,6 @@ import {
 } from "@tearleads/client-sdk";
 import {
   approveEngineDevicePairing,
-  deriveSeedPhraseRootIdentity,
   finishEngineDevicePairing,
   inspectEngineDevicePairing,
   listEngineDevices,
@@ -30,6 +29,7 @@ import {
   makeBaseSyncStatus,
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
+import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 
 async function switchToFreshIdentity(
   tearleads: Awaited<ReturnType<typeof createTestTearleads>>,
@@ -121,7 +121,7 @@ test("registerViaEngine drops late response and skips binding when identity chan
 test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth tokens after identity switch", async () => {
   const tearleads = await createTestTearleads();
   const seedPhrase = createIdentitySeedPhrase();
-  const rootIdentity = await deriveSeedPhraseRootIdentity(seedPhrase);
+  const rootIdentity = await testEngineIdentityKeys.derivePublic(seedPhrase);
   const pushRef: { current: EngineTransportPushHandlers | null } = {
     current: null,
   };

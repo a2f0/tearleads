@@ -2,8 +2,8 @@
 //!
 //! A tape step undoes its SQLite writes when it sends a request, so that the
 //! next pass can replay cleanly. Certain handoff rows have to outlive that:
-//! - A key-rotation marker (`RemoveDevice` / `RotateDeviceKeyEpoch`), so an app
-//!   that closes before the answer arrives still rotates the user's groups.
+//! - A key-rotation marker (`RemoveDevice`), so an app that closes before the
+//!   answer arrives still rotates the user's groups.
 //! - An organization provisioning attempt (`ProvisionOrganization`), so an app
 //!   that closes while `POST /organizations` is in flight replays the same
 //!   signed request instead of creating a second organization.
@@ -221,8 +221,7 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
 ) -> Result<Option<YieldPrecommit>, SyncError> {
     match spec {
         RemoteTapeSpec::AuthWorkflow(auth) => match &**auth {
-            AuthWorkflowSpec::RemoveDevice { user_id, .. }
-            | AuthWorkflowSpec::RotateDeviceKeyEpoch { user_id, .. } => {
+            AuthWorkflowSpec::RemoveDevice { user_id, .. } => {
                 if !is_mutating_http_request(request) {
                     return Ok(None);
                 }

@@ -418,8 +418,8 @@ fn step_driven_sync_workflows_and_purge_checkpoint_skip() {
     let started = call_state(
         &host,
         &mut state,
-        "syncFetchPurgeProof",
-        &json!({ "documentId": "doc-1" }),
+        "syncQueryContainerProjections",
+        &json!({ "containerIds": ["ctr-1"] }),
     );
     assert_eq!(started["ok"], true);
     let req_id = started["result"]["pendingHttpRequestId"].as_u64().unwrap();
@@ -427,11 +427,19 @@ fn step_driven_sync_workflows_and_purge_checkpoint_skip() {
     assert_eq!(effects[0]["type"], "sendHttp");
     assert_eq!(
         effects[0]["url"],
-        "https://api.example/documents/doc-1/purge"
+        "https://api.example/containers/writer-projections/query"
     );
 
-    let proof_bytes =
-        serde_json::to_vec(&json!({ "documentId": "doc-1", "purged": true })).unwrap();
+    let answer = serde_json::to_vec(&json!({
+        "bundles": {},
+        "omittedBundles": [],
+        "policyEvidenceByOrganization": {},
+        "results": [{
+            "containerId": "ctr-1",
+            "failure": { "status": 404, "code": "not_found", "error": "missing" }
+        }]
+    }))
+    .unwrap();
     let delivered = call_state(
         &host,
         &mut state,
@@ -440,16 +448,16 @@ fn step_driven_sync_workflows_and_purge_checkpoint_skip() {
             "requestId": req_id,
             "status": 200,
             "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&proof_bytes)
+            "bodyBase64": encode_canonical_base64(&answer)
         }),
     );
     assert_eq!(
         delivered["result"]["lastWorkflowResult"]["kind"],
-        "purgeProofFetch"
+        "containerProjectionsQuery"
     );
     assert_eq!(delivered["result"]["lastWorkflowResult"]["ok"], true);
     assert_eq!(
-        delivered["result"]["lastWorkflowResult"]["proof"]["documentId"],
-        "doc-1"
+        delivered["result"]["lastWorkflowResult"]["results"][0]["containerId"],
+        "ctr-1"
     );
 }

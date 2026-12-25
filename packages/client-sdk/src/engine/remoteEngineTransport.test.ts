@@ -11,11 +11,7 @@ import {
   rpcErr,
   rpcOk,
 } from "./engineProtoWire.testUtils";
-import {
-  createEngineClient,
-  createRemoteEngineTransport,
-  deriveRemoteEngineBlobKey,
-} from "./index";
+import { createEngineClient, createRemoteEngineTransport } from "./index";
 
 const hasNative = isNativeLibraryAvailable();
 
@@ -201,17 +197,6 @@ describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
     void client.dispatch({ method: "version" }).catch(() => undefined);
     await client.close();
     expect(channelClosed).toBe(true);
-  });
-});
-
-describe("deriveRemoteEngineBlobKey", () => {
-  test("derives deterministic 32-byte scope-separated HKDF keys", async () => {
-    const keyA1 = await deriveRemoteEngineBlobKey("vault-secret", "scope-a");
-    const keyA2 = await deriveRemoteEngineBlobKey("vault-secret", "scope-a");
-    const keyB = await deriveRemoteEngineBlobKey("vault-secret", "scope-b");
-    expect(keyA1.byteLength).toBe(32);
-    expect(keyA1).toEqual(keyA2);
-    expect(keyA1).not.toEqual(keyB);
   });
 });
 

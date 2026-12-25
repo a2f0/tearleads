@@ -8,7 +8,6 @@
   "remoteAuthWorkflow": {
     "approveDevicePairing": "exclusive",
     "cancelDevicePairing": "concurrent",
-    "deviceStateRead": "concurrent",
     "enrollDevice": "exclusive",
     "exportPairingSession": "local",
     "finishDevicePairing": "exclusive",
@@ -23,7 +22,6 @@
     "removeDevice": "exclusive",
     "renameDevice": "exclusive",
     "revokeSession": "exclusive",
-    "rotateDeviceKeyEpoch": "exclusive",
     "startDevicePairing": "concurrent",
     "twoFactorDisable": "exclusive",
     "twoFactorEnable": "exclusive",
@@ -97,9 +95,6 @@
     "listRevenuecatEventsReport": "concurrent"
   },
   "sync": {
-    "syncFetchPurgeProof": "concurrent",
-    "syncListDocumentAttachments": "concurrent",
-    "syncPullDocumentPage": "concurrent",
     "syncQueryContainerProjections": "concurrent"
   }
 }

@@ -51,9 +51,7 @@ export async function runEngineSyncQueryContainerProjections(
     includeMetadataDocument,
     method: "syncQueryContainerProjections",
   } as const;
-  return (
-    await runSyncRead(client, "containerProjectionsQuery", command, options)
-  ).results;
+  return (await runSyncRead(client, command, options)).results;
 }
 
 /** Deletes a folder, or what is in the Trash, for good. */

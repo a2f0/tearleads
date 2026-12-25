@@ -1,7 +1,6 @@
 import { isRecord } from "./engineWasmCodec";
 import type {
   EngineWasmContainerProjectionItem,
-  EngineWasmDocumentPullResponse,
   EngineWasmHostEffect,
   EngineWasmProjectionFailure,
   EngineWasmRealtimeState,
@@ -14,7 +13,6 @@ import type {
 import {
   type ContainerProjectionFailure,
   type ContainerProjectionResultItem,
-  type DocumentPullResponse,
   type HostEffect,
   RealtimeState,
   RemoteWorkflowKind,
@@ -216,31 +214,6 @@ function mapProjectionItem(
   throw new Error("Missing proto container projection item variant");
 }
 
-function mapPullResponse(
-  res: DocumentPullResponse,
-): EngineWasmDocumentPullResponse {
-  const page = res.pullPage;
-  if (!page) {
-    throw new Error("Missing pullPage in proto DocumentPullResponse");
-  }
-  return {
-    acceptedOutgoingUpdateIds: [...res.acceptedOutgoingUpdateIds],
-    commitLsn: res.commitLsn ?? null,
-    commitLsnTracked: res.commitLsnTracked,
-    contentKeyBundles: res.contentKeyBundlesJson.map((raw) => JSON.parse(raw)),
-    documentId: res.documentId,
-    pullPage: {
-      hasMore: page.hasMore,
-      nextCursor: page.nextCursor ?? null,
-      throughUpdateCount: Number(page.throughUpdateCount),
-      throughUpdateId: page.throughUpdateId ?? null,
-    },
-    updates: res.updatesJson.map((raw) =>
-      parseJsonRecord(raw, "documentPullPage.update"),
-    ),
-  };
-}
-
 function mapRemoteWorkflowResult(
   res: RemoteWorkflowResult,
 ): EngineWasmSyncWorkflowResult {
@@ -281,44 +254,6 @@ function mapSyncWorkflowResult(
   switch (wf.result.case) {
     case "remoteWorkflow":
       return mapRemoteWorkflowResult(wf.result.value);
-    case "documentPullPage": {
-      const v = wf.result.value;
-      const requestId = Number(v.requestId);
-      if (v.ok && v.response) {
-        return {
-          kind: "documentPullPage",
-          ok: true,
-          requestId,
-          response: mapPullResponse(v.response),
-        };
-      }
-      return {
-        error: v.error ?? "document pull failed",
-        kind: "documentPullPage",
-        ok: false,
-        requestId,
-      };
-    }
-    case "purgeProofFetch": {
-      const v = wf.result.value;
-      const requestId = Number(v.requestId);
-      if (v.ok && v.proofJson !== undefined) {
-        return {
-          documentId: v.documentId,
-          kind: "purgeProofFetch",
-          ok: true,
-          proof: parseJsonRecord(v.proofJson, "purgeProofFetch.proof"),
-          requestId,
-        };
-      }
-      return {
-        documentId: v.documentId,
-        error: v.error ?? "purge proof fetch failed",
-        kind: "purgeProofFetch",
-        ok: false,
-        requestId,
-      };
-    }
     case "containerProjectionsQuery": {
       const v = wf.result.value;
       const requestId = Number(v.requestId);
@@ -333,28 +268,6 @@ function mapSyncWorkflowResult(
       return {
         error: v.error ?? "container projections query failed",
         kind: "containerProjectionsQuery",
-        ok: false,
-        requestId,
-      };
-    }
-    case "documentAttachmentsList": {
-      const v = wf.result.value;
-      const requestId = Number(v.requestId);
-      if (v.ok) {
-        return {
-          attachments: v.attachmentsJson.map((raw) =>
-            parseJsonRecord(raw, "documentAttachmentsList.attachment"),
-          ),
-          documentId: v.documentId,
-          kind: "documentAttachmentsList",
-          ok: true,
-          requestId,
-        };
-      }
-      return {
-        documentId: v.documentId,
-        error: v.error ?? "document attachments list failed",
-        kind: "documentAttachmentsList",
         ok: false,
         requestId,
       };

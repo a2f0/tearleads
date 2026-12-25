@@ -115,10 +115,7 @@ pub(crate) fn start_auth_spec_raw<H: EngineHostCallbacks>(
     now_iso: Option<&str>,
     claim_token: Option<&str>,
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
-    if matches!(
-        parsed,
-        AuthWorkflowSpec::DeviceStateRead { .. } | AuthWorkflowSpec::ListDevices { .. }
-    ) {
+    if matches!(parsed, AuthWorkflowSpec::ListDevices { .. }) {
         let resolved_now_iso = resolve_opt_now_iso(now_iso, host.now_ms())?;
         return require_sync(state)?.start_verified_read(
             host,

@@ -12,6 +12,7 @@ import type { TelemetryConsent } from "app/host/telemetryConsent";
 import { createElectrobunFileSaver } from "./electrobunFileSaver";
 import {
   createElectrobunNativeEngineClient,
+  createElectrobunNativeEngineIdentityKeys,
   deleteElectrobunNativeEngineDatabase,
 } from "./electrobunNativeEngineClient";
 import { resolveElectrobunKeyringHostOptions } from "./electrobunNativeKeystore";
@@ -63,6 +64,9 @@ export function createElectrobunHostConfig(
       createElectrobunNativeEngineClient(input.nativeBridgeClient, options),
     deleteEngineDatabase: (options: DeleteEngineDatabaseOptions) =>
       deleteElectrobunNativeEngineDatabase(input.nativeBridgeClient, options),
+    engineIdentityKeys: createElectrobunNativeEngineIdentityKeys(
+      input.nativeBridgeClient,
+    ),
     // Wrapping keys live in the OS Keychain / Credential Manager / Linux Secret
     // Service inside the Bun main process (never crossing into the WebView),
     // while LocalKeyringLockProvider keeps PIN locking enabled. Headless Linux

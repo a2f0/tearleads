@@ -99,7 +99,7 @@ fn has_attempt_key(host: &NativeCallbackHost, key: &str) -> bool {
         .is_some()
 }
 
-fn read_device_state(
+fn list_devices(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     server: &mut MockAuthServer,
@@ -110,13 +110,14 @@ fn read_device_state(
         state,
         "remoteAuthWorkflow",
         &json!({
-            "operation": "deviceStateRead",
+            "operation": "listDevices",
             "userId": TEST_USER_ID,
             "rootSigningPublicKeyBase64": keys.verify,
             "rootRecoveryPublicKeyBase64": keys.encap,
         }),
     );
-    let _ = drive_workflow(host, state, server, started);
+    let listed = drive_workflow(host, state, server, started);
+    assert_eq!(listed["lastWorkflowResult"]["ok"], true, "{listed}");
 }
 
 fn start_provision(host: &NativeCallbackHost, state: &mut WasmEngineState, name: &str) -> Value {
@@ -194,7 +195,7 @@ fn precommits_only_attempt_row_before_org_post_and_replays_cleanly_after_chain_r
 
     // Advance the local device-chain checkpoint without updating the enrollment
     // row so `provisionOrganization` must read the chain and epoch-2 keys first.
-    read_device_state(&host, &mut state, &mut server, &keys);
+    list_devices(&host, &mut state, &mut server, &keys);
     assert_eq!(enrollment(&host).chain_version, 1);
 
     let mut status = start_provision(&host, &mut state, "Book club");
@@ -327,7 +328,7 @@ fn g4_never_resends_precommitted_stale_attempt_when_chain_already_advanced() {
     let _ = remove_from_a_phone(&mut server, &keys, &tablet);
     host.start_rng_at(6_666_666);
     let mut restarted = reopen(&host);
-    read_device_state(&host, &mut restarted, &mut server, &keys);
+    list_devices(&host, &mut restarted, &mut server, &keys);
 
     let retry_started = start_provision(&host, &mut restarted, "Book club");
     let (_, post_id, post_body) =

@@ -28,7 +28,6 @@ import type {
   EngineSearchDocumentsDetailedResult,
   EngineSetIdentityAccountBindingInput,
   EngineWasmDocumentSummary,
-  EngineWasmPullDocumentPageInput,
 } from "@tearleads/core/engine-wasm";
 
 export type CoLocatedRustEngineQueryRequest =
@@ -173,25 +172,9 @@ export type CoLocatedRustEngineQueryRequest =
     }
   | {
       readonly id: number;
-      readonly method: "syncPullDocumentPage";
-      readonly frontier: EngineWasmPullDocumentPageInput;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncFetchPurgeProof";
-      readonly documentId: string;
-      readonly checkpointManifestHash?: string;
-    }
-  | {
-      readonly id: number;
       readonly method: "syncQueryContainerProjections";
       readonly containerIds: ReadonlyArray<string>;
       readonly includeMetadataDocument?: boolean;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncListDocumentAttachments";
-      readonly documentId: string;
     };
 
 type OmitQueryRequestId<T> = T extends { readonly id: number }

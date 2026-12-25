@@ -217,15 +217,6 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
-      readonly operation: "deviceStateRead";
-      readonly userId: string;
-      readonly rootSigningPublicKeyBase64: string;
-      readonly rootRecoveryPublicKeyBase64: string;
-      readonly selfPinRoot?: boolean;
-      readonly useCachedEnrollment?: boolean;
-      readonly nowIso?: string;
-    }
-  | {
       readonly operation: "enrollDevice";
       readonly userId: string;
       readonly rootKeys: EngineRemoteRootKeysInput;
@@ -270,14 +261,6 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly rootRecoveryPublicKeyBase64: string;
       readonly actor: EngineRemoteDeviceActorInput;
       readonly targetDeviceId: string;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "rotateDeviceKeyEpoch";
-      readonly userId: string;
-      readonly rootSigningPublicKeyBase64: string;
-      readonly rootRecoveryPublicKeyBase64: string;
-      readonly actor: EngineRemoteDeviceActorInput;
       readonly nowIso?: string;
     }
   | { readonly operation: "twoFactorStatus"; readonly nowIso?: string }

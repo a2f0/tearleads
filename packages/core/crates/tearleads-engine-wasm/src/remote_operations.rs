@@ -108,13 +108,11 @@ remote_operations! {
         ApproveDevicePairing = "approveDevicePairing" => EXCLUSIVE,
         RecoverWithSeedPhrase = "recoverWithSeedPhrase" => SIGN_IN,
         Register = "register" => SIGN_IN,
-        DeviceStateRead = "deviceStateRead" => READ_AND_STORE,
         EnrollDevice = "enrollDevice" => EXCLUSIVE,
         ListDevices = "listDevices" => READ_AND_STORE,
         RenameDevice = "renameDevice" => EXCLUSIVE,
         UpdateDeviceDescriptor = "updateDeviceDescriptor" => EXCLUSIVE,
         RemoveDevice = "removeDevice" => EXCLUSIVE,
-        RotateDeviceKeyEpoch = "rotateDeviceKeyEpoch" => EXCLUSIVE,
         TwoFactorStatus = "twoFactorStatus" => READ,
         TwoFactorSetup = "twoFactorSetup" => EXCLUSIVE,
         TwoFactorEnable = "twoFactorEnable" => EXCLUSIVE,
@@ -165,9 +163,6 @@ remote_operations! {
     /// Reads with a command of their own.
     SyncReadOperation("sync") {
         ContainerProjections = "syncQueryContainerProjections" => READ,
-        DocumentPullPage = "syncPullDocumentPage" => READ,
-        PurgeProof = "syncFetchPurgeProof" => READ,
-        DocumentAttachments = "syncListDocumentAttachments" => READ,
     }
 }
 
@@ -215,7 +210,6 @@ impl AuthWorkflowSpec {
             Self::ApproveDevicePairing { .. } => AuthOperation::ApproveDevicePairing,
             Self::RecoverWithSeedPhrase { .. } => AuthOperation::RecoverWithSeedPhrase,
             Self::Register { .. } => AuthOperation::Register,
-            Self::DeviceStateRead { .. } => AuthOperation::DeviceStateRead,
             Self::EnrollDevice { .. } => AuthOperation::EnrollDevice,
             Self::ListDevices { .. } => AuthOperation::ListDevices,
             Self::UpdateDeviceField { update, .. } => match update {
@@ -223,7 +217,6 @@ impl AuthWorkflowSpec {
                 DeviceFieldUpdate::Descriptor(_) => AuthOperation::UpdateDeviceDescriptor,
             },
             Self::RemoveDevice { .. } => AuthOperation::RemoveDevice,
-            Self::RotateDeviceKeyEpoch { .. } => AuthOperation::RotateDeviceKeyEpoch,
             Self::TwoFactorStatus => AuthOperation::TwoFactorStatus,
             Self::TwoFactorSetup { .. } => AuthOperation::TwoFactorSetup,
             Self::TwoFactorEnable { .. } => AuthOperation::TwoFactorEnable,

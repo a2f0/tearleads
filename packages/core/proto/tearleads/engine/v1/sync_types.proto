@@ -121,41 +121,6 @@ message HostEffect {
   }
 }
 
-message DocumentPullPageSummary {
-  bool has_more = 1;
-  optional string next_cursor = 2;
-  uint64 through_update_count = 3;
-  optional string through_update_id = 4;
-}
-
-message DocumentPullResponse {
-  string document_id = 1;
-  repeated string accepted_outgoing_update_ids = 2;
-  optional string commit_lsn = 3;
-  bool commit_lsn_tracked = 4;
-  // Opaque server-signed wire content-key bundle JSON objects.
-  repeated string content_key_bundles_json = 5;
-  DocumentPullPageSummary pull_page = 6;
-  // Opaque server-signed wire document update JSON objects.
-  repeated string updates_json = 7;
-}
-
-message DocumentPullPageWorkflowResult {
-  uint64 request_id = 1;
-  bool ok = 2;
-  optional DocumentPullResponse response = 3;
-  optional string error = 4;
-}
-
-message PurgeProofFetchWorkflowResult {
-  uint64 request_id = 1;
-  bool ok = 2;
-  string document_id = 3;
-  // Opaque server-signed purge proof JSON object.
-  optional string proof_json = 4;
-  optional string error = 5;
-}
-
 message ContainerProjectionFailure {
   uint32 status = 1;
   string code = 2;
@@ -185,15 +150,6 @@ message ContainerProjectionsQueryWorkflowResult {
   optional string error = 4;
 }
 
-message DocumentAttachmentsListWorkflowResult {
-  uint64 request_id = 1;
-  bool ok = 2;
-  string document_id = 3;
-  // Opaque server wire attachment descriptor JSON objects.
-  repeated string attachments_json = 4;
-  optional string error = 5;
-}
-
 message RemoteWorkflowResult {
   RemoteWorkflowKind kind = 1;
   string operation = 2;
@@ -208,11 +164,10 @@ message RemoteWorkflowResult {
 }
 
 message SyncWorkflowResult {
+  reserved 1, 2, 4;
+  reserved "document_pull_page", "purge_proof_fetch", "document_attachments_list";
   oneof result {
-    DocumentPullPageWorkflowResult document_pull_page = 1;
-    PurgeProofFetchWorkflowResult purge_proof_fetch = 2;
     ContainerProjectionsQueryWorkflowResult container_projections_query = 3;
-    DocumentAttachmentsListWorkflowResult document_attachments_list = 4;
     RemoteWorkflowResult remote_workflow = 5;
   }
 }

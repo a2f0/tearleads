@@ -85,7 +85,6 @@ export {
   runRustEngineSeedPhraseRecovery,
 } from "./auth/enginePairingAndDevices";
 export { renewSessionViaEngine } from "./auth/engineRenewalSignIn";
-export { deriveSeedPhraseRootIdentity } from "./auth/engineSeedRecoveryOrchestrator";
 export { bindEngineSessionRenewal } from "./auth/engineSessionRenewal";
 export { bindEngineSessionRoot } from "./auth/engineSessionRoot";
 export {
@@ -110,12 +109,9 @@ export {
 export { runEngineCheckHeldAttachments } from "./documents/engineDocumentHeldFiles";
 export {
   type AsyncLoadableDocumentHistory,
-  inspectEngineDocumentBlame,
   listEngineDocumentFinalVoidUpdateIds,
-  listEngineDocumentHistoryEntries,
   openEngineDocumentHistory,
   openEngineDocumentHistoryFromSnapshot,
-  pullEngineDocumentHistoryPage,
 } from "./documents/engineDocumentHistory";
 export {
   createEngineDocumentList,
@@ -242,7 +238,6 @@ export {
   runEngineRemoteOrgWorkflow,
   runEngineRemoteRootAdmin,
   runEngineRemoteRootBillingAdmin,
-  runEngineSyncPullDocumentPage,
   runTypedRemoteWorkflow,
   runWithPolicy,
 } from "./engineRemoteWorkflow";

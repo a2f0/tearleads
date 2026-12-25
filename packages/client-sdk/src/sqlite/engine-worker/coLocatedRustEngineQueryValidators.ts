@@ -29,10 +29,7 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "syncRequestDocumentSync",
   "syncRequestAttachmentSync",
   "syncWantGroupNames",
-  "syncPullDocumentPage",
-  "syncFetchPurgeProof",
   "syncQueryContainerProjections",
-  "syncListDocumentAttachments",
 ]);
 
 function prop(obj: Record<string, unknown>, key: string): unknown {
@@ -157,25 +154,6 @@ function isValidOrganizationRootInput(value: unknown): boolean {
     isNonEmptyString(prop(value, "identityTrustDomain")) &&
     isNullableStr(prop(value, "organizationId")) &&
     isNullableStr(prop(value, "ownerUserId"))
-  );
-}
-
-function isValidPullFrontier(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false;
-  const epoch = prop(value, "contentKeyEpoch");
-  return (
-    isNonEmptyString(prop(value, "documentId")) &&
-    typeof epoch === "number" &&
-    Number.isInteger(epoch) &&
-    epoch >= 0 &&
-    epoch <= 0xffffffff &&
-    isNonEmptyString(prop(value, "expectedLinkSetManifestHash")) &&
-    isNonEmptyString(prop(value, "expectedTargetHash")) &&
-    isOptStr(prop(value, "localVersionVector")) &&
-    isOptNonNegInt(prop(value, "maxPageUpdates")) &&
-    isOptStr(prop(value, "minLsn")) &&
-    isOptStr(prop(value, "processedThroughUpdateId")) &&
-    isOptStr(prop(value, "pullCursor"))
   );
 }
 
@@ -375,13 +353,6 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
     "syncWantGroupNames",
     (obj) => isNonEmptyString(prop(obj, "organizationId")),
   ],
-  ["syncPullDocumentPage", (obj) => isValidPullFrontier(prop(obj, "frontier"))],
-  [
-    "syncFetchPurgeProof",
-    (obj) =>
-      isNonEmptyString(prop(obj, "documentId")) &&
-      isOptStr(prop(obj, "checkpointManifestHash")),
-  ],
   [
     "syncQueryContainerProjections",
     (obj) => {
@@ -394,10 +365,6 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
         isOptBool(prop(obj, "includeMetadataDocument"))
       );
     },
-  ],
-  [
-    "syncListDocumentAttachments",
-    (obj) => isNonEmptyString(prop(obj, "documentId")),
   ],
 ]);
 
