@@ -3,7 +3,6 @@ import type {
   EngineDocumentSessionSnapshot,
   EngineRestoreDocumentPayloadInput,
 } from "@tearleads/core/engine-wasm";
-import { sha256Hex } from "@tearleads/crypto";
 import type { DocumentAttachmentUpload } from "../../client";
 import {
   createBlobByteSource,
@@ -15,13 +14,11 @@ import type {
   StoredDocumentKind,
 } from "../../data/documents/documentKindTypes";
 import type { DocumentRestoreContent } from "../../data/documents/documentRestore";
-import type { EngineClient } from "../../engine";
 import type { DocumentSnapshot } from "../../stores/documents/types";
 import { parseEngineAccessLevel } from "./engineDocumentQueryMappers";
 import { mapEngineDocumentRow } from "./engineDocumentRow";
 
 const LOCAL_ATTACHMENT_BLOB_PREFIX = "blob-local-";
-const SEED_ATTACHMENT_BLOB_PREFIX = "blob-seed-";
 
 export function localAttachmentStorageKey(contentSha256: string): string {
   return `${LOCAL_ATTACHMENT_BLOB_PREFIX}${contentSha256}`;
@@ -120,29 +117,15 @@ export function mapEngineSessionToDocumentSnapshot(
   };
 }
 
-export async function prepareAttachmentUploadPayload(
+export async function readAttachmentUpload(
   upload: DocumentAttachmentUpload,
   slotId: string,
-): Promise<{
-  readonly attachment: EngineDocumentSessionAttachmentInput;
-  readonly bytes: Uint8Array;
-  readonly storageKey: string;
-}> {
-  const source = createBlobByteSource(upload.bytes);
-  const bytes = await readBlobByteSource(source);
-  const contentSha256 = sha256Hex(bytes);
-  const storageKey = localAttachmentStorageKey(contentSha256);
+): Promise<EngineDocumentSessionAttachmentInput> {
   return {
-    attachment: {
-      byteLength: bytes.byteLength,
-      contentSha256,
-      mimeType: upload.mimeType,
-      name: upload.name,
-      slotId,
-      storageKey,
-    },
-    bytes,
-    storageKey,
+    data: await readBlobByteSource(createBlobByteSource(upload.bytes)),
+    mimeType: upload.mimeType,
+    name: upload.name,
+    slotId,
   };
 }
 
@@ -174,39 +157,6 @@ export function buildEngineRestorePayload(
       : {}),
     text: content.text,
   };
-}
-
-export type EngineAttachmentBlobProbeResult =
-  | { readonly status: "found"; readonly storageKey: string }
-  | { readonly status: "missing" }
-  | { readonly status: "failed" };
-
-export async function probeEngineAttachmentBlobKey(
-  client: EngineClient,
-  contentSha256: string,
-  preferredKey?: string | undefined,
-): Promise<EngineAttachmentBlobProbeResult> {
-  const candidates = preferredKey
-    ? [preferredKey]
-    : [
-        localAttachmentStorageKey(contentSha256),
-        `${SEED_ATTACHMENT_BLOB_PREFIX}${contentSha256}`,
-      ];
-  let errored = false;
-  for (const candidate of candidates) {
-    try {
-      const blobRes = await client.dispatch({
-        method: "readBlob",
-        storageKey: candidate,
-      });
-      if (blobRes.kind === "blobRead" && blobRes.bytes !== null) {
-        return { status: "found", storageKey: candidate };
-      }
-    } catch {
-      errored = true;
-    }
-  }
-  return errored ? { status: "failed" } : { status: "missing" };
 }
 
 export function normalizeInitialFields(

@@ -392,16 +392,20 @@ test("a move nobody wants stops waiting while no engine answers", async () => {
   expect(readEngineUnsavedDocuments(engine.client)).toBe("none");
 });
 
-test("a lost-after restore does not repeat when a replaced file is missing or unreadable locally", async () => {
+test("a lost-after restore does not repeat when a replaced file is missing, unreadable, or not under its own key", async () => {
   const oldBytes = new TextEncoder().encode("old-file");
   const newBytes = new TextEncoder().encode("new-file");
   const oldAtt = makeAttachment("slot-1", oldBytes, "old.txt");
   const newAtt = makeAttachment("slot-1", newBytes, "new.txt");
-  for (const blobReadError of [null, new Error("blob decryption failed")]) {
+  for (const fileState of [
+    null,
+    { state: "unreadable" },
+    { state: "held", storageKey: "downloaded" },
+  ] as const) {
     const { engine, store } = await openNote(true, {
       attachments: [{ ...newAtt, storageKey: null }],
     });
-    engine.blobReadError = blobReadError;
+    engine.fileState = fileState;
     engine.nextSteps.push("lost-after");
     expect(
       await store.restoreContent({

@@ -197,10 +197,9 @@ export interface AppHostConfigOptions {
   readonly deleteEngineDatabase?: DeleteEngineDatabaseFn | undefined;
   /**
    * Creates the keys of an identity in the engine, and derives them from a
-   * recovery key, before the identity has a database. Without it this host can
-   * do neither.
+   * recovery key, before the identity has a database.
    */
-  readonly engineIdentityKeys?: EngineIdentityKeys | undefined;
+  readonly engineIdentityKeys: EngineIdentityKeys;
   readonly createLocalKeyring?: CreateLocalKeyringFn | undefined;
   /**
    * Optional manifest persistence backend for the local keyring. When omitted,

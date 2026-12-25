@@ -26,7 +26,10 @@ export {
   type EngineWorkflowPolicy,
   workflowPolicyOf,
 } from "./engineWorkflowPolicy";
-export { remoteEngineOpenParams } from "./remoteEngineOpenParams";
+export {
+  type RemoteEngineOpenOptions,
+  remoteEngineOpenParams,
+} from "./remoteEngineOpenParams";
 export {
   type CreateRemoteEngineTransportOptions,
   createRemoteEngineTransport,

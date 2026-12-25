@@ -15,7 +15,7 @@ import {
 } from "../sqlite/engine-worker/shortLivedRustEngineWorker";
 
 /** The keys of an identity that a seed phrase derives, and its fingerprint. */
-export interface EngineSeedPhraseIdentity extends IdentitySeedPhraseKeyPairs {
+interface EngineSeedPhraseIdentity extends IdentitySeedPhraseKeyPairs {
   readonly signingFingerprint: string;
 }
 
@@ -35,9 +35,7 @@ export interface EngineIdentityKeys {
 }
 
 /** Sends one encoded engine request to an engine that needs no open database. */
-export type EngineIdentityChannel = (
-  requestBytes: Uint8Array,
-) => Promise<Uint8Array>;
+type EngineIdentityChannel = (requestBytes: Uint8Array) => Promise<Uint8Array>;
 
 type IdentityClient = ReturnType<
   typeof createAsyncEngineProtoClients
@@ -160,7 +158,7 @@ export function createEngineIdentityKeys(
 }
 
 /** The engines of a native shell, each under the id that it was opened with. */
-export interface EngineConnections {
+interface EngineConnections {
   call(connectionId: string, requestBytes: Uint8Array): Promise<Uint8Array>;
   close(connectionId: string): Promise<void>;
   open(

@@ -34,6 +34,7 @@ pub mod history_diff;
 mod history_unit_runs;
 /// Founding-update replay and scratch-state history verification.
 pub mod history_verify;
+mod local_copies;
 /// Device-first local projection coordinator (`LocalProjectionStore` semantics).
 pub mod local_projection;
 /// SQLite queries and mutations for container nodes, hydrated summaries, and primary documents.

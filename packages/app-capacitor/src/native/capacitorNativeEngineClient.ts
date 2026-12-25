@@ -6,6 +6,7 @@ import {
   createRemoteEngineTransport,
   type EngineClient,
   type EngineIdentityKeys,
+  type RemoteEngineOpenOptions,
   remoteEngineOpenParams,
 } from "@tearleads/client-sdk";
 import { deleteBrowserRustEngineDatabase } from "@tearleads/client-sdk/sqlite";
@@ -50,7 +51,7 @@ function parseEngineRpcResponse(rawJson: string): {
 async function openCapacitorNativeConnection(
   plugin: Pick<TearleadsEnginePlugin, "engineRpc">,
   connectionId: string,
-  options: Parameters<typeof remoteEngineOpenParams>[0],
+  options: RemoteEngineOpenOptions,
 ): Promise<void> {
   const openResult = await plugin.engineRpc({
     connectionId,

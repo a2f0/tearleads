@@ -331,6 +331,7 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
             },
             created: true,
             intentEnqueued: true,
+            documentsMoved: false,
             metadataUpdated: false,
             promoted: false,
           },

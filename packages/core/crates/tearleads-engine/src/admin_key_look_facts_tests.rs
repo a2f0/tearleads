@@ -10,8 +10,8 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::org_read_model::{
-    ApplyOrgReadModelInput, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole,
-    OrgGroupMemberRow, OrgGroupRow, OrgReadModelMode, OrgReadModelStateRow,
+    ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgDirectoryUserRow, OrgDirectoryUserStatus,
+    OrgGroupMemberRole, OrgGroupMemberRow, OrgGroupRow, OrgReadModelMode, OrgReadModelStateRow,
     ReplacedGroupMembership, apply_org_read_model_response,
 };
 use tearleads_client::repos::principal_policy::{
@@ -144,6 +144,17 @@ impl Install {
             .unwrap();
     }
 
+    /// The server's list of members says that the user's newest key has this epoch.
+    fn name_key_of(&mut self, user_id: &str, key_epoch: i64) {
+        let mut update = directory(&["alice", "bob"], &["alice"]);
+        for user in update.directory_users.as_mut().unwrap() {
+            user.user_key_epoch = (user.user_id == user_id).then_some(key_epoch);
+        }
+        update.requested_cursor = Some(update.state.cursor.clone());
+        let applied = apply_org_read_model_response(&mut self.db, &update).unwrap();
+        assert_eq!(applied, ApplyOrgReadModelOutcome::Applied);
+    }
+
     /// The user opens somebody's link. Everyone has a seed of their own.
     fn verify(&mut self, user_id: &str, seed: u8) {
         let user = RosterUser::create(&mut TestRng(seed), DAVE);
@@ -175,21 +186,24 @@ impl Install {
         }
     }
 
+    fn record(&mut self, facts: KeyLookFacts, state: &KeyLookState, now_ms: i64) {
+        let (db, session) = (&mut self.db, &self.session);
+        record_finished_key_look(db, session, ORIGIN, ORG, "alice", facts, state, now_ms).unwrap();
+    }
+
     /// Looks, finds nothing to do, and records it.
     fn look(&mut self, now_ms: i64) {
         let facts = self.begin(now_ms).unwrap();
-        record_finished_key_look(
-            &mut self.db,
-            &self.session,
-            ORIGIN,
-            ORG,
-            "alice",
-            facts,
-            &KeyLookState::Finished,
-            now_ms,
-        )
-        .unwrap();
+        self.record(facts, &KeyLookState::Finished, now_ms);
     }
+}
+
+fn bob_is_refused(group_id: &str) -> KeyLookState {
+    KeyLookState::Refused(vec![KeyRefusal {
+        holder: KeyHolder::Group(group_id.to_owned()),
+        user_id: Some("bob".to_owned()),
+        error: SyncError::protocol("nobody vouches").into(),
+    }])
 }
 
 fn directory(members: &[&str], admins: &[&str]) -> ApplyOrgReadModelInput {
@@ -260,10 +274,8 @@ fn directory(members: &[&str], admins: &[&str]) -> ApplyOrgReadModelInput {
                 })
                 .collect(),
         ),
-        groups: Some(vec![
-            group("admins", "Admins", 0),
-            group("members", "Members", 1),
-        ]),
+        // The server names the Members group in the state alone.
+        groups: Some(vec![group("admins", "Admins", 0)]),
         replaced_memberships: vec![membership("admins", admins), membership("members", members)],
         deleted_group_ids: Vec::new(),
         grants: Some(Vec::new()),
@@ -314,6 +326,72 @@ fn a_chain_that_was_read_for_another_reason_makes_a_look_due() {
     assert_eq!(install.begin(NOW_MS + 1), None);
 }
 
+/// Bob removed a device, and the server says so. Nobody waits for the look of the day.
+#[test]
+fn a_newer_key_that_the_list_of_members_names_makes_a_look_due() {
+    let mut install = Install::new(&["alice", "bob"], &["alice"]);
+    install.look(NOW_MS);
+    for no_news in [-1, 0, 1] {
+        install.name_key_of("bob", no_news);
+        assert_eq!(install.begin(NOW_MS + 1), None, "{no_news}");
+    }
+
+    install.name_key_of("bob", 2);
+    let facts = install.begin(NOW_MS + 1).unwrap();
+    assert_eq!(Vec::from_iter(facts.reasons), ["bob:named:2"]);
+
+    // Nothing is newer than the wraps once the groups were rotated.
+    install.cache_group("members", &["alice", "bob"], 2);
+    assert_eq!(install.begin(NOW_MS + 1), None);
+}
+
+/// Otherwise a server that names keys which do not exist would keep the install looking.
+#[test]
+fn an_epoch_that_the_server_made_up_costs_one_look() {
+    let mut install = Install::new(&["alice", "bob"], &["alice"]);
+    install.look(NOW_MS);
+    for made_up in [7, 8] {
+        install.name_key_of("bob", made_up);
+        install.look(NOW_MS + 1);
+        assert_eq!(install.begin(NOW_MS + 2), None, "{made_up}");
+    }
+}
+
+/// Else the server could put off the look that locks a removed device out.
+#[test]
+fn an_epoch_that_the_server_made_up_hides_no_key_that_is_known() {
+    for made_up in [2, 99] {
+        for (user_id, known) in [("bob", "bob:2"), ("alice", "alice:2")] {
+            let mut install = Install::new(&["alice", "bob"], &["alice"]);
+            install.name_key_of(user_id, made_up);
+            install.look(NOW_MS);
+            assert_eq!(install.begin(NOW_MS + 1), None);
+            match user_id {
+                "bob" => install.verify_chain_of_bob(2),
+                _ => install.hold_own_keys(2),
+            }
+            let facts = install.begin(NOW_MS + 1).expect("the look is due");
+            assert!(
+                facts.reasons.contains(known),
+                "{made_up} {:?}",
+                facts.reasons
+            );
+        }
+    }
+}
+
+/// The next session knows only what the server names, until it has read Bob's devices.
+#[test]
+fn a_refused_key_that_the_server_names_waits_after_a_restart_too() {
+    let mut install = Install::new(&["alice", "bob"], &["alice"]);
+    install.name_key_of("bob", 2);
+    install.verify_chain_of_bob(2);
+    let facts = install.begin(NOW_MS).expect("the look is due");
+    install.record(facts, &bob_is_refused("members"), NOW_MS);
+    install.session = Install::new(&[], &[]).session;
+    assert_eq!(install.begin(NOW_MS + 1), None);
+}
+
 /// Alice removed a device. Nobody else is there to wait for.
 #[test]
 fn the_only_member_looks_after_getting_a_new_key() {
@@ -333,17 +411,7 @@ fn an_unfinished_look_does_not_count() {
         (KeyLookState::Finished, false),
     ] {
         let facts = install.begin(NOW_MS).expect("the look is due");
-        record_finished_key_look(
-            &mut install.db,
-            &install.session,
-            ORIGIN,
-            ORG,
-            "alice",
-            facts,
-            &state,
-            NOW_MS,
-        )
-        .unwrap();
+        install.record(facts, &state, NOW_MS);
         assert_eq!(install.begin(NOW_MS + 1).is_some(), is_due);
     }
 }
@@ -353,24 +421,10 @@ fn an_unfinished_look_does_not_count() {
 #[test]
 fn a_refused_member_is_tried_again_once_somebody_is_verified_who_can_end_it() {
     let mut install = Install::new(&["alice", "bob", "carol"], &["alice", "carol"]);
-    let refused = KeyLookState::Refused(vec![KeyRefusal {
-        holder: KeyHolder::Group("members".to_owned()),
-        user_id: Some("bob".to_owned()),
-        error: SyncError::protocol("nobody vouches").into(),
-    }]);
+    let refused = bob_is_refused("members");
     let look = |install: &mut Install| {
         let facts = install.begin(NOW_MS).expect("the look is due");
-        record_finished_key_look(
-            &mut install.db,
-            &install.session,
-            ORIGIN,
-            ORG,
-            "alice",
-            facts,
-            &refused,
-            NOW_MS,
-        )
-        .unwrap();
+        install.record(facts, &refused, NOW_MS);
     };
     look(&mut install);
     assert_eq!(install.begin(NOW_MS), None);
@@ -389,25 +443,11 @@ fn a_refused_member_is_tried_again_once_somebody_is_verified_who_can_end_it() {
 fn a_refused_group_is_remembered_and_tried_again() {
     const MINUTE_MS: i64 = 60 * 1000;
     let mut install = Install::new(&["alice", "bob"], &["alice"]);
-    let refused = KeyLookState::Refused(vec![KeyRefusal {
-        holder: KeyHolder::Group("members".to_owned()),
-        user_id: Some("bob".to_owned()),
-        error: SyncError::protocol("nobody vouches").into(),
-    }]);
+    let refused = bob_is_refused("members");
     let mut now_ms = NOW_MS;
     for wait in [10, 20, 40] {
         let facts = install.begin(now_ms).expect("the look is due");
-        record_finished_key_look(
-            &mut install.db,
-            &install.session,
-            ORIGIN,
-            ORG,
-            "alice",
-            facts,
-            &refused,
-            now_ms,
-        )
-        .unwrap();
+        install.record(facts, &refused, now_ms);
         now_ms += wait * MINUTE_MS;
         let KeyLookStart::NotDue { refusals } = install.start(ORG, now_ms - 1) else {
             panic!("it waits for {wait} minutes");
@@ -450,22 +490,8 @@ fn a_refused_first_look_records_newly_cached_newer_keys_before_backing_off() {
     let facts = install.begin(NOW_MS).expect("first look is due");
     install.cache_group("design", &["alice", "bob"], 1);
     install.verify_chain_of_bob(2);
-    let refused = KeyLookState::Refused(vec![KeyRefusal {
-        holder: KeyHolder::Group("design".to_owned()),
-        user_id: Some("bob".to_owned()),
-        error: SyncError::protocol("nobody vouches").into(),
-    }]);
-    record_finished_key_look(
-        &mut install.db,
-        &install.session,
-        ORIGIN,
-        ORG,
-        "alice",
-        facts,
-        &refused,
-        NOW_MS,
-    )
-    .unwrap();
+    let refused = bob_is_refused("design");
+    install.record(facts, &refused, NOW_MS);
 
     // Immediately afterwards, neither `alice:2` nor `bob:2` should bypass backoff.
     assert_eq!(install.begin(NOW_MS + 1), None);

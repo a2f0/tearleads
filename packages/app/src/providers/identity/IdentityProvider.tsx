@@ -49,7 +49,6 @@ import {
   useImportLocalIdentity,
   useSwitchLocalIdentity,
 } from "./localIdentitySwitching";
-import { NO_IDENTITY_KEYS } from "./noIdentityKeys";
 import { useDestroyKey } from "./useDestroyKey";
 import {
   type CompleteDevicePairingOptions,
@@ -389,10 +388,9 @@ export function IdentityProvider({ children }: PropsWithChildren) {
   const [identityTransitionInFlight, setIdentityTransitionInFlight] =
     useState(false);
   const snapshot = useTearleadsStoreSnapshot(tearleads.identity);
-  const identityKeys = hostConfig.engineIdentityKeys ?? NO_IDENTITY_KEYS;
   const localPersistence = useLocalIdentityPersistence({
     createLocalKeyring: localKeyringLock.createLocalKeyring,
-    identityKeys,
+    identityKeys: hostConfig.engineIdentityKeys,
     namespace: localKeyringLock.isLocked
       ? null
       : (hostConfig.localIdentityNamespace ?? null),
@@ -431,7 +429,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     generationIdRef,
     generationInFlight,
     getEngineClient,
-    identityKeys,
+    identityKeys: hostConfig.engineIdentityKeys,
     localPersistence,
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     onIdentitiesChanged: setIdentities,
