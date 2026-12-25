@@ -11,8 +11,12 @@ import type {
   PrincipalStatePayloadResponse,
   PrincipalStateResponse,
 } from "@tearleads/validators/response";
-import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
+import {
+  CONTAINER_MUTATION_ERROR_CODES,
+  USER_KEY_EPOCH_STALE_ERROR_CODE,
+} from "@tearleads/validators/response";
 import type { ContainerMutationError } from "../containers/mutations/errors";
+import { MemberKeysStaleError } from "./memberKeysStaleError";
 
 export class PrincipalPolicyError extends Error {
   constructor(
@@ -21,12 +25,15 @@ export class PrincipalPolicyError extends Error {
     readonly code?:
       | BillingErrorCode
       | typeof CONTAINER_MUTATION_ERROR_CODES.stateStale
-      | typeof CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached,
+      | typeof CONTAINER_MUTATION_ERROR_CODES.carriedRekeyLimitReached
+      | typeof USER_KEY_EPOCH_STALE_ERROR_CODE,
     /**
      * Present when a rematerialized rotation would strand a level above a
      * directly granted container: the descendant rekeys the batch must carry.
      */
     readonly requiredContainerIds?: readonly string[] | undefined,
+    /** Whose keys are newer than those that the policy was wrapped for. */
+    readonly userIds?: readonly string[] | undefined,
   ) {
     super(message);
   }
@@ -81,6 +88,15 @@ export function toPrincipalPolicyError(
 ): PrincipalPolicyError | null {
   if (!(error instanceof PrincipalPolicyValidationError)) {
     return null;
+  }
+  if (error instanceof MemberKeysStaleError) {
+    return new PrincipalPolicyError(
+      error.message,
+      409,
+      USER_KEY_EPOCH_STALE_ERROR_CODE,
+      undefined,
+      error.userIds,
+    );
   }
 
   const message =

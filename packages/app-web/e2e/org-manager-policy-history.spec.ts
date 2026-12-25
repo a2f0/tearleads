@@ -89,3 +89,73 @@ test("policy history folds a version onto two lines on a phone", async ({
   expect(await readOverflow(history)).toEqual(FITS);
   await expectFoundingDetail(page, history);
 });
+
+async function expectUnclippedMissingGroupDetailsRow(row: Locator) {
+  const change = row.locator(
+    ".org-manager-policy-summary > .mini-app-table-text:first-child",
+  );
+  const notice = row.getByText("Group details unavailable");
+  await expect(change).toBeVisible();
+  await expect(notice).toBeVisible();
+  await expect(row.getByText(/\+\d+ more/u)).toHaveCount(0);
+
+  const layout = await row.evaluate((rowEl) => {
+    const cell = rowEl.querySelector("td");
+    const changeEl = rowEl.querySelector(
+      ".org-manager-policy-summary > .mini-app-table-text:first-child",
+    );
+    const noticeEl = rowEl.querySelector(".org-manager-policy-summary-notice");
+    if (!cell || !changeEl || !noticeEl) {
+      throw new Error("Expected change cell, change text, and notice.");
+    }
+    const cellRect = cell.getBoundingClientRect();
+    const changeRect = changeEl.getBoundingClientRect();
+    const noticeRect = noticeEl.getBoundingClientRect();
+    return {
+      cellRight: cellRect.right,
+      cellBottom: cellRect.bottom,
+      changeWidth: changeRect.width,
+      changeHeight: changeRect.height,
+      noticeWidth: noticeRect.width,
+      noticeHeight: noticeRect.height,
+      noticeRight: noticeRect.right,
+      noticeBottom: noticeRect.bottom,
+      noticeOverflowX: noticeEl.scrollWidth - noticeEl.clientWidth,
+      noticeOverflowY: noticeEl.scrollHeight - noticeEl.clientHeight,
+    };
+  });
+  expect(layout.changeWidth).toBeGreaterThan(20);
+  expect(layout.changeHeight).toBeGreaterThan(0);
+  expect(layout.noticeWidth).toBeGreaterThan(0);
+  expect(layout.noticeHeight).toBeGreaterThan(0);
+  expect(layout.noticeRight).toBeLessThanOrEqual(layout.cellRight + 1);
+  expect(layout.noticeBottom).toBeLessThanOrEqual(layout.cellBottom + 1);
+  expect(layout.noticeOverflowX).toBeLessThanOrEqual(0);
+  expect(layout.noticeOverflowY).toBeLessThanOrEqual(0);
+}
+
+test("missing group details stay visible and unclipped alongside membership changes at narrow desktop and phone widths", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.route("**/organizations/*/policy-history*", (route) =>
+    route.abort(),
+  );
+
+  // Right above the 760px tablet breakpoint so the table stays unfolded with
+  // its Change column squeezed near the 10rem minimum width.
+  await page.setViewportSize({ width: 780, height: 800 });
+  const history = await openPolicyHistory(page);
+  await expect(history.getByRole("columnheader")).toHaveCount(4);
+  const desktopRow = foundingRow(history);
+  await expectUnclippedMissingGroupDetailsRow(desktopRow);
+
+  // Folded phone row.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await settleAnimations(page);
+  await expect(desktopRow.locator(".mini-app-compact-table-line")).toHaveCount(
+    2,
+  );
+  await expectUnclippedMissingGroupDetailsRow(desktopRow);
+  expect(await readOverflow(history)).toEqual(FITS);
+});

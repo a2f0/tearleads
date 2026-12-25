@@ -30,6 +30,9 @@ export function toOrganizationManagerErrorResponse(
     const body = {
       error: error.message,
       ...(error.code === undefined ? {} : { code: error.code }),
+      ...("userIds" in error && error.userIds
+        ? { userIds: [...error.userIds] }
+        : {}),
     };
     return new Response(JSON.stringify(body), {
       headers: { "Content-Type": "application/json" },

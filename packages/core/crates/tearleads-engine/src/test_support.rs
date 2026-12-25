@@ -13,7 +13,7 @@ use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, StagedAttachmentUpload, StagedMultipartUpload,
 };
 use tearleads_client::repos::containers::{
-    ContainerRecord, get_verified_organization_root, upsert_container,
+    ContainerRecord, list_verified_organization_roots, upsert_container,
 };
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, find_document_by_server_id,
@@ -391,6 +391,6 @@ pub(crate) fn assert_own_root<S: StoragePort + ?Sized>(
     registered: &RegisteredIdentity,
 ) {
     let (organization, user) = (&registered.organization_id, &registered.user_id);
-    let root = get_verified_organization_root(db, organization, Some(user)).unwrap();
-    assert_eq!(root.unwrap(), registered.root_container_id);
+    let roots = list_verified_organization_roots(db, organization, Some(user)).unwrap();
+    assert_eq!(roots, [registered.root_container_id.as_str()]);
 }
