@@ -80,6 +80,15 @@ pub(crate) struct KeptGroupChange {
     step_index: usize,
 }
 
+/// A fresh pending-rotation marker written by this `RemoveDevice` run, cleared if
+/// every mutating step receives a clear 4xx refusal.
+pub(crate) struct KeptRotationMarker {
+    api_origin: String,
+    user_id: String,
+    target_key_epoch: i64,
+    step_index: usize,
+}
+
 /// Pre-workflow snapshots held on [`crate::remote_tape::TapeRun`] so tape
 /// replays observe the exact pre-workflow SQLite rows and refused pre-commits
 /// can be cleaned up cleanly.
@@ -88,6 +97,7 @@ pub(crate) struct TapePrecommitReplay {
     pub(crate) org_attempt: Option<Box<OrgAttemptReplayState>>,
     pub(crate) device_enrollment: Option<Box<enroll_precommit::DeviceEnrollmentReplayState>>,
     group_change: Option<Box<KeptGroupChange>>,
+    rotation_marker: Option<Box<KeptRotationMarker>>,
     /// Whether the run found that the device that was stored here is removed.
     pub(crate) found_removal: bool,
 }
@@ -134,6 +144,19 @@ pub(crate) fn cleanup_refused_precommit<S: StoragePort + ?Sized>(
                 matches!(&step.response, Ok(answer) if is_initial_refusal_status(answer.status))
             });
         return Ok(is_refused && clear_principal_mutation_journal(storage, &kept.row)?);
+    }
+    if let Some(kept) = replay.rotation_marker.as_deref() {
+        let is_refused = completed.len() > kept.step_index
+            && completed.iter().filter(|step| step.mutating).all(
+                |step| matches!(&step.response, Ok(resp) if (400..500).contains(&resp.status)),
+            );
+        return Ok(is_refused
+            && enroll_repo::clear_pending_personal_org_rotation(
+                storage,
+                &kept.api_origin,
+                &kept.user_id,
+                kept.target_key_epoch,
+            )?);
     }
     let Some(enrollment) = replay.device_enrollment.as_deref() else {
         return Ok(false);
@@ -291,15 +314,29 @@ pub(crate) fn keep_yield_precommit<S: StoragePort + ?Sized>(
         YieldPrecommit::RotationMarker {
             user_id,
             target_key_epoch,
-        } => run_in_commit_savepoint(storage, |tx| {
-            Ok(enroll_repo::mark_pending_personal_org_rotation(
-                tx,
-                api_origin,
-                user_id,
-                *target_key_epoch,
-                now_iso,
-            )?)
-        }),
+        } => {
+            let had_existing =
+                enroll_repo::get_pending_personal_org_rotation(storage, api_origin, user_id)?
+                    .is_some();
+            run_in_commit_savepoint(storage, |tx| {
+                Ok(enroll_repo::mark_pending_personal_org_rotation(
+                    tx,
+                    api_origin,
+                    user_id,
+                    *target_key_epoch,
+                    now_iso,
+                )?)
+            })?;
+            if !had_existing && replay.rotation_marker.is_none() {
+                replay.rotation_marker = Some(Box::new(KeptRotationMarker {
+                    api_origin: api_origin.to_owned(),
+                    user_id: user_id.clone(),
+                    target_key_epoch: *target_key_epoch,
+                    step_index,
+                }));
+            }
+            Ok(())
+        }
         YieldPrecommit::OrgProvisioningAttempt(attempt) => {
             let prior = run_in_commit_savepoint(storage, |tx| {
                 Ok(org_ops::upsert_org_provisioning_attempt(tx, attempt)?)

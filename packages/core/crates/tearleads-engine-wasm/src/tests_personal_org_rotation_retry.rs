@@ -153,6 +153,32 @@ fn transition_covers_settled_unanswered_interrupted_retry_now_and_handover() {
     ended.apply(PersonalOrgRotationEvent::Ended);
     assert_eq!(ended.waiting_at_ms(), None);
     assert_eq!(ended.last_checked, None);
+
+    // LocalCheckWanted resets stale WaitingQuiet across a WebSocket drop/reconnect.
+    ended.apply(PersonalOrgRotationEvent::StampLocalCheck { now_ms: 1_000 });
+    assert_eq!(
+        ended.due_at_ms_for(Some("u-1"), true),
+        Some(1_000 + MAX_QUIET_WAIT_MS)
+    );
+    ended.apply(PersonalOrgRotationEvent::LocalCheckWanted);
+    assert_eq!(ended.due_at_ms_for(Some("u-1"), true), None);
+    ended.apply(PersonalOrgRotationEvent::StampLocalCheck { now_ms: 50_000 });
+    assert_eq!(
+        ended.due_at_ms_for(Some("u-1"), true),
+        Some(50_000 + MAX_QUIET_WAIT_MS)
+    );
+
+    // NeedsLocalCheck arms Pending when RemoveDevice committed without a known org id.
+    ended.apply(PersonalOrgRotationEvent::Skipped);
+    assert_eq!(ended.due_at_ms_for(Some("u-1"), true), None);
+    ended.apply(PersonalOrgRotationEvent::RemovalFinished(
+        RemovalRotationOutcome::NeedsLocalCheck,
+    ));
+    ended.apply(PersonalOrgRotationEvent::StampLocalCheck { now_ms: 60_000 });
+    assert_eq!(
+        ended.due_at_ms_for(Some("u-1"), true),
+        Some(60_000 + MAX_QUIET_WAIT_MS)
+    );
 }
 
 #[test]

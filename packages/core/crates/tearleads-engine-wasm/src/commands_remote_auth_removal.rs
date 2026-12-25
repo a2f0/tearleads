@@ -8,6 +8,7 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, PortError};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::org_read_model::find_personal_organization_id;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::auth::device_management::remove_user_device;
 use tearleads_engine::blobs::PureRustBulkCrypto;
@@ -25,6 +26,7 @@ use crate::commands_remote_org_admission::{
 };
 use crate::commands_remote_rotation_marker::clean_up_unfinished_run;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::remote_operations::incident_operation;
 use crate::remote_secrets::encode_step_limit_result;
 use crate::remote_tape::{
     RecordedHttpStep, RemoteStepOutcome, TapeWorkflowOpState, http_request_digest,
@@ -61,9 +63,11 @@ impl fmt::Debug for OpenPersonalOrgRotation {
 /// How the inline personal-org rotation of `RemoveDevice` ended.
 #[derive(Debug, Default)]
 pub(crate) enum RemovalRotationOutcome {
-    /// No inline personal-org rotation ran (not a removal, self-removal, or no organization).
+    /// No inline personal-org rotation ran (not a removal or self-removal).
     #[default]
     Unchanged,
+    /// Removal committed without a known personal organization id; run local check when known.
+    NeedsLocalCheck,
     /// Inline personal-org rotation completed (rotated or confirmed current).
     Settled {
         user_id: String,
@@ -155,7 +159,7 @@ fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
             record_keying_security_incident(
                 storage,
                 Some(api_origin),
-                "flushPersonalOrgRotation",
+                incident_operation("flushPersonalOrgRotation"),
                 "principal",
                 None,
                 None,
@@ -231,10 +235,15 @@ pub(crate) fn execute_device_removal<H: EngineHostCallbacks>(
             &res.state_hash,
             &res.key_epoch_secrets,
         )?;
-        if let Some(org_id) = organization_id.as_deref() {
+        let resolved_org_id = organization_id.clone().or_else(|| {
+            find_personal_organization_id(storage, user_id)
+                .ok()
+                .flatten()
+        });
+        if let Some(org_id) = resolved_org_id {
             removal_committed.set(true);
             let rot_spec = FlushPersonalOrgRotationSpec {
-                organization_id: org_id.to_owned(),
+                organization_id: org_id,
                 user_id: user_id.clone(),
                 root_signing_public_key: root_signing_public_key.clone(),
                 root_recovery_public_key: root_recovery_public_key.clone(),
@@ -256,6 +265,8 @@ pub(crate) fn execute_device_removal<H: EngineHostCallbacks>(
                 now_iso,
                 &mut slices,
             )?;
+        } else {
+            auth_scratch.personal_org_rotation = RemovalRotationOutcome::NeedsLocalCheck;
         }
     }
     Ok((

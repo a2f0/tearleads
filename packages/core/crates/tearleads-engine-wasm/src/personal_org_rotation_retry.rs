@@ -21,10 +21,11 @@ pub(crate) const MAX_QUIET_WAIT_MS: u64 = 10_000;
 /// The attempt from which a failure that is neither clearly temporary nor final ends retries.
 const MAX_UNCLEAR_ATTEMPTS: u32 = 3;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 enum RotationPhase {
-    #[default]
-    Idle,
+    /// No explicit retry in progress; routine local-SQLite stale-key check state
+    /// lives inside `Idle` so it cannot coexist with `Waiting` or `Sending`.
+    Idle { local_check: LocalCheckState },
     /// Send personal-org rotation again at `at_ms`.
     Waiting {
         target: Box<OpenPersonalOrgRotation>,
@@ -37,6 +38,14 @@ enum RotationPhase {
         attempt: u32,
         workflow_id: u64,
     },
+}
+
+impl Default for RotationPhase {
+    fn default() -> Self {
+        Self::Idle {
+            local_check: LocalCheckState::Idle,
+        }
+    }
 }
 
 /// Whether a routine local-SQLite stale-key check should run once sync is active.
@@ -57,16 +66,16 @@ pub(crate) struct PersonalOrgRotationRetry {
     /// Last `(user_id, organization_id, key_epoch_count)` confirmed clean/rotated
     /// in this runtime lifetime, so reconnects do not re-check the same epoch.
     last_checked: Option<(String, String, usize)>,
-    local_check: LocalCheckState,
 }
 
 impl Default for PersonalOrgRotationRetry {
     fn default() -> Self {
         Self {
-            phase: RotationPhase::Idle,
-            last_checked: None,
             // Check local SQLite once on every fresh runtime start (restart/reload).
-            local_check: LocalCheckState::Pending,
+            phase: RotationPhase::Idle {
+                local_check: LocalCheckState::Pending,
+            },
+            last_checked: None,
         }
     }
 }
@@ -123,19 +132,27 @@ fn apply_removal_outcome(
 ) -> PersonalOrgRotationRetry {
     match outcome {
         RemovalRotationOutcome::Unchanged => state,
+        RemovalRotationOutcome::NeedsLocalCheck => {
+            if let RotationPhase::Idle { local_check } = &mut state.phase {
+                *local_check = LocalCheckState::Pending;
+            }
+            state
+        }
         RemovalRotationOutcome::Settled {
             user_id,
             organization_id,
             key_epoch_count,
         } => {
-            state.phase = RotationPhase::Idle;
+            state.phase = RotationPhase::Idle {
+                local_check: LocalCheckState::Idle,
+            };
             state.last_checked = Some((user_id, organization_id, key_epoch_count));
-            state.local_check = LocalCheckState::Idle;
             state
         }
         RemovalRotationOutcome::Refused => {
-            state.phase = RotationPhase::Idle;
-            state.local_check = LocalCheckState::Idle;
+            state.phase = RotationPhase::Idle {
+                local_check: LocalCheckState::Idle,
+            };
             state
         }
         RemovalRotationOutcome::Open { rotation, now_ms } => {
@@ -144,7 +161,6 @@ fn apply_removal_outcome(
                 attempt: 0,
                 at_ms: now_ms.saturating_add(wait_ms(0)),
             };
-            state.local_check = LocalCheckState::Idle;
             state
         }
     }
@@ -175,9 +191,10 @@ fn apply_rotation_failure(
                     at_ms: now_ms.saturating_add(wait_ms(next)),
                 };
             }
-            state.local_check = LocalCheckState::Idle;
         }
-        RotationPhase::Idle => {}
+        idle @ RotationPhase::Idle { .. } => {
+            state.phase = idle;
+        }
     }
     state
 }
@@ -196,22 +213,21 @@ pub(crate) fn transition_personal_org_rotation(
                 attempt: 0,
                 at_ms: now_ms.saturating_add(UNANSWERED_FIRST_WAIT_MS),
             };
-            state.local_check = LocalCheckState::Idle;
             state
         }
         PersonalOrgRotationEvent::LocalCheckWanted => {
-            if matches!(state.phase, RotationPhase::Idle)
-                && state.local_check == LocalCheckState::Idle
-            {
-                state.local_check = LocalCheckState::Pending;
+            // Reset both `Idle` and stale `WaitingQuiet` (e.g. across a WS drop)
+            // so the next acknowledgement re-stamps a fresh quiet-wait deadline.
+            if let RotationPhase::Idle { local_check } = &mut state.phase {
+                *local_check = LocalCheckState::Pending;
             }
             state
         }
         PersonalOrgRotationEvent::StampLocalCheck { now_ms } => {
-            if matches!(state.phase, RotationPhase::Idle)
-                && state.local_check == LocalCheckState::Pending
+            if let RotationPhase::Idle { local_check } = &mut state.phase
+                && *local_check == LocalCheckState::Pending
             {
-                state.local_check = LocalCheckState::WaitingQuiet { due_since: now_ms };
+                *local_check = LocalCheckState::WaitingQuiet { due_since: now_ms };
             }
             state
         }
@@ -221,7 +237,7 @@ pub(crate) fn transition_personal_org_rotation(
         } => {
             let attempt = match state.phase {
                 RotationPhase::Waiting { attempt, .. } => attempt,
-                RotationPhase::Idle => 0,
+                RotationPhase::Idle { .. } => 0,
                 RotationPhase::Sending { .. } => return state,
             };
             state.phase = RotationPhase::Sending {
@@ -229,7 +245,6 @@ pub(crate) fn transition_personal_org_rotation(
                 attempt,
                 workflow_id,
             };
-            state.local_check = LocalCheckState::Idle;
             state
         }
         PersonalOrgRotationEvent::Finished {
@@ -237,16 +252,17 @@ pub(crate) fn transition_personal_org_rotation(
             organization_id,
             key_epoch_count,
         } => {
-            state.phase = RotationPhase::Idle;
+            state.phase = RotationPhase::Idle {
+                local_check: LocalCheckState::Idle,
+            };
             if let Some(count) = key_epoch_count {
                 state.last_checked = Some((user_id, organization_id, count));
             }
-            state.local_check = LocalCheckState::Idle;
             state
         }
         PersonalOrgRotationEvent::Skipped => {
-            if matches!(state.phase, RotationPhase::Idle) {
-                state.local_check = LocalCheckState::Idle;
+            if let RotationPhase::Idle { local_check } = &mut state.phase {
+                *local_check = LocalCheckState::Idle;
             }
             state
         }
@@ -270,9 +286,7 @@ pub(crate) fn transition_personal_org_rotation(
         PersonalOrgRotationEvent::RetryNow => {
             match &mut state.phase {
                 RotationPhase::Waiting { at_ms, .. } => *at_ms = 0,
-                RotationPhase::Idle => {
-                    state.local_check = LocalCheckState::Pending;
-                }
+                RotationPhase::Idle { local_check } => *local_check = LocalCheckState::Pending,
                 RotationPhase::Sending { .. } => {}
             }
             state
@@ -285,9 +299,8 @@ impl PersonalOrgRotationRetry {
         let prev = std::mem::replace(
             self,
             Self {
-                phase: RotationPhase::Idle,
+                phase: RotationPhase::default(),
                 last_checked: None,
-                local_check: LocalCheckState::Idle,
             },
         );
         *self = transition_personal_org_rotation(prev, event);
@@ -312,14 +325,11 @@ impl PersonalOrgRotationRetry {
             {
                 Some(*at_ms)
             }
-            RotationPhase::Idle => match self.local_check {
-                LocalCheckState::WaitingQuiet { due_since }
-                    if user_id.is_some() && realtime_acknowledged =>
-                {
-                    Some(due_since.saturating_add(MAX_QUIET_WAIT_MS))
-                }
-                _ => None,
-            },
+            RotationPhase::Idle {
+                local_check: LocalCheckState::WaitingQuiet { due_since },
+            } if user_id.is_some() && realtime_acknowledged => {
+                Some(due_since.saturating_add(MAX_QUIET_WAIT_MS))
+            }
             _ => None,
         }
     }
@@ -339,21 +349,17 @@ impl PersonalOrgRotationRetry {
             RotationPhase::Waiting { target, .. } if target.user_id == user_id => {
                 std::mem::take(&mut self.phase)
             }
-            _ => RotationPhase::Idle,
+            _ => RotationPhase::Idle {
+                local_check: LocalCheckState::Pending,
+            },
         };
         let last_checked = self
             .last_checked
             .take()
             .filter(|(uid, _, _)| uid == user_id);
-        let local_check = if matches!(phase, RotationPhase::Idle) {
-            LocalCheckState::Pending
-        } else {
-            LocalCheckState::Idle
-        };
         Self {
             phase,
             last_checked,
-            local_check,
         }
     }
 }

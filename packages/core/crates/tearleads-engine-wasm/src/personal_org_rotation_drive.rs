@@ -101,15 +101,7 @@ impl WasmSyncRuntime {
         else {
             return;
         };
-        let api_origin = self.engine.config().api_origin.clone();
-        let has_marker = {
-            let mut storage = HostStoragePort::new(host);
-            get_pending_personal_org_rotation(&mut storage, &api_origin, user_id)
-                .ok()
-                .flatten()
-                .is_some()
-        };
-        if !may_have_committed && !has_marker {
+        if !may_have_committed {
             return;
         }
         let Some(org_id) = organization_id
@@ -207,8 +199,8 @@ impl WasmSyncRuntime {
                 let target = target.clone();
                 self.start_personal_org_rotation_workflow(host, target, now_ms, effects);
             }
-            RotationPhase::Idle if self.is_realtime_acknowledged() => {
-                match self.personal_org_rotation.local_check {
+            RotationPhase::Idle { local_check } if self.is_realtime_acknowledged() => {
+                match *local_check {
                     LocalCheckState::Pending => {
                         match self.resolve_local_rotation_target(host, &session_user_id) {
                             Ok(Some((target, true))) => {
@@ -239,7 +231,7 @@ impl WasmSyncRuntime {
                     _ => {}
                 }
             }
-            RotationPhase::Idle | RotationPhase::Sending { .. } => {}
+            RotationPhase::Idle { .. } | RotationPhase::Sending { .. } => {}
         }
     }
 
@@ -251,8 +243,12 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         if !self.is_realtime_acknowledged()
-            || !matches!(self.personal_org_rotation.phase, RotationPhase::Idle)
-            || self.personal_org_rotation.local_check == LocalCheckState::Idle
+            || !matches!(
+                self.personal_org_rotation.phase,
+                RotationPhase::Idle {
+                    local_check: LocalCheckState::Pending | LocalCheckState::WaitingQuiet { .. }
+                }
+            )
         {
             return;
         }
@@ -407,3 +403,7 @@ impl WasmSyncRuntime {
 #[cfg(test)]
 #[path = "tests_personal_org_rotation_runtime.rs"]
 mod runtime_tests;
+
+#[cfg(test)]
+#[path = "tests_personal_org_rotation_guards.rs"]
+mod guard_tests;

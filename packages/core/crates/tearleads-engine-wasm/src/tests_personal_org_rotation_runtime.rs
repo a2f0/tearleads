@@ -23,9 +23,9 @@ use crate::tests_remote_unanswered_rotation::{Install, Request, pending};
 use crate::tests_wave8b_runtime::acknowledge_ws;
 
 const ORIGIN: &str = "https://api.tearleads.test";
-const PERSONAL_ORG: &str = "org-personal";
+pub(super) const PERSONAL_ORG: &str = "org-personal";
 
-fn two_devices() -> (RootKeys, MockAuthServer, Install, String) {
+pub(super) fn two_devices() -> (RootKeys, MockAuthServer, Install, String) {
     let keys = RootKeys::new();
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let phone = Install::enroll(&mut server, &keys);
@@ -34,7 +34,7 @@ fn two_devices() -> (RootKeys, MockAuthServer, Install, String) {
     (keys, server, laptop, phone_id)
 }
 
-fn waiting_at_ms(install: &Install) -> Option<u64> {
+pub(super) fn waiting_at_ms(install: &Install) -> Option<u64> {
     install
         .state
         .sync
@@ -44,7 +44,11 @@ fn waiting_at_ms(install: &Install) -> Option<u64> {
         .waiting_at_ms()
 }
 
-fn start_removal_with_org(install: &mut Install, keys: &RootKeys, device_id: &str) -> Value {
+pub(super) fn start_removal_with_org(
+    install: &mut Install,
+    keys: &RootKeys,
+    device_id: &str,
+) -> Value {
     let payload = json!({
         "operation": "removeDevice", "userId": TEST_USER_ID,
         "rootSigningPublicKeyBase64": keys.verify, "rootRecoveryPublicKeyBase64": keys.encap,
@@ -68,7 +72,7 @@ fn latest_timer_id(status: &Value) -> Option<u64> {
         .and_then(|e| e["timerId"].as_u64())
 }
 
-fn advance_to_principal_policy_get(
+pub(super) fn advance_to_principal_policy_get(
     install: &mut Install,
     server: &mut MockAuthServer,
     mut status: Value,
@@ -87,12 +91,12 @@ fn advance_to_principal_policy_get(
     panic!("inline personal-org rotation never requested /principals/");
 }
 
-fn marker_of(install: &Install) -> Option<i64> {
+pub(super) fn marker_of(install: &Install) -> Option<i64> {
     let mut storage = HostStoragePort::new(&install.host);
     get_pending_personal_org_rotation(&mut storage, ORIGIN, TEST_USER_ID).unwrap()
 }
 
-fn held_epochs(install: &Install) -> usize {
+pub(super) fn held_epochs(install: &Install) -> usize {
     let mut storage = HostStoragePort::new(&install.host);
     let row = get_user_device_enrollment(&mut storage, ORIGIN, TEST_USER_ID)
         .unwrap()
