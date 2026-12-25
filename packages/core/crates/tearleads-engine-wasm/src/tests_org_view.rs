@@ -14,6 +14,8 @@ use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const ORG: &str = "org-stored";
+/// The state of the Members group that the stored directory names.
+const MEMBERS_HASH: &str = "members-hash";
 
 fn exec(h: &ProtoHarness, sql: &str, values: &[&str]) -> TestRes<()> {
     let bindings = values.iter().map(|it| SqlValue::Text((*it).to_owned()));
@@ -90,7 +92,7 @@ impl Directory {
                 group_id: (*group_id).to_owned(),
                 user_id: (*user_id).to_owned(),
                 sort_order: 0,
-                state_hash: "state".to_owned(),
+                state_hash: MEMBERS_HASH.to_owned(),
                 role: OrgGroupMemberRole::Admin,
             };
             let of_group = memberships.iter_mut().find(|it| it.group_id == *group_id);
@@ -99,7 +101,7 @@ impl Directory {
             } else {
                 memberships.push(ReplacedGroupMembership {
                     group_id: (*group_id).to_owned(),
-                    state_hash: "state".to_owned(),
+                    state_hash: MEMBERS_HASH.to_owned(),
                     members: vec![member],
                 });
             }
