@@ -7,7 +7,6 @@ import {
   GROUP_COMMIT,
   GROUP_ID,
   HEX64_A,
-  HEX64_B,
   KEM_PUB_B64,
   ORG_ID,
   openAuthedRemoteHost,
@@ -254,18 +253,9 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
             organizationId: ORG_ID,
             signer: SIGNER,
           },
-          {
-            bodyMatch: {
-              membersHead: {
-                keyEpoch: 1,
-                keyFingerprint: HEX64_B,
-                principalId: GROUP_ID,
-              },
-            },
-            kind: "http",
-            method: "PUT",
-            path: `/organization-memberships/${ORG_ID}/leave-request`,
-          },
+          // This engine knows no policy of the organization and none of its
+          // folders, so it says that it is not ready, and asks for nothing.
+          { kind: "local", ok: true },
         ],
         [
           {
