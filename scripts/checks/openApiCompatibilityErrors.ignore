@@ -1,0 +1,13 @@
+# Issue #4060: the 409 of a group change can name the members whose keys are
+# newer (`user_key_epoch_stale` with `userIds`). Each new answer still has the
+# shape of the old one, but oasdiff reports another variant as a break.
+# Remove these exact diagnostics as soon as main contains the new contract.
+POST /organizations/{organizationId}/groups widened 'additionalProperties' of the response body from `schema` to `true` for the status `409`
+POST /organizations/{organizationId}/groups added `#/components/schemas/ErrorResponse, #/components/schemas/MemberKeysStaleErrorResponse` to the response body `anyOf` list for the response status `409`
+POST /organizations/{organizationId}/groups the response's body `type` changed from `object` to `any` for status `409`
+POST /organizations/{organizationId}/groups removed the required property `error` from the response with the `409` status
+DELETE /organizations/{organizationId}/groups/{groupId} widened 'additionalProperties' of the response body from `schema` to `true` for the status `409`
+DELETE /organizations/{organizationId}/groups/{groupId} added `#/components/schemas/ErrorResponse, #/components/schemas/MemberKeysStaleErrorResponse` to the response body `anyOf` list for the response status `409`
+DELETE /organizations/{organizationId}/groups/{groupId} the response's body `type` changed from `object` to `any` for status `409`
+DELETE /organizations/{organizationId}/groups/{groupId} removed the required property `error` from the response with the `409` status
+PUT /organizations/{organizationId}/groups/{groupId}/policy-commit added `#/components/schemas/MemberKeysStaleErrorResponse` to the response body `anyOf` list for the response status `409`

@@ -2327,7 +2327,7 @@ export type components = {
             error: string;
         } & {
             [key: string]: unknown;
-        });
+        }) | components["schemas"]["MemberKeysStaleErrorResponse"];
         /** @description A group's next policy state committed together with the organization policy successor that records its new head. */
         CommitOrganizationGroupPolicyRequest: {
             /** @description The group's next signed state. */
@@ -3970,6 +3970,16 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description A 409 because a new policy state wraps its key for a key that a member no longer uses. Nothing was committed. */
+        MemberKeysStaleErrorResponse: {
+            /** @constant */
+            code: "user_key_epoch_stale";
+            error: string;
+            /** @description The members of that policy whose keys are newer. The refused request names all of them. */
+            userIds: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** @description One encrypted part as the client will send it. */
         MultipartBlobPartDescriptor: {
             byteLength: number;
@@ -4171,6 +4181,8 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description A group was not created or deleted, because something has changed since the request was signed. */
+        OrganizationGroupConflictResponse: components["schemas"]["ErrorResponse"] | components["schemas"]["MemberKeysStaleErrorResponse"];
         /** @description A group's current policy head. */
         OrganizationGroupCurrentStateResponse: {
             keyEpoch: number;
@@ -12755,7 +12767,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["OrganizationGroupConflictResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -12863,7 +12875,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["OrganizationGroupConflictResponse"];
                 };
             };
             /** @description Internal Server Error */
