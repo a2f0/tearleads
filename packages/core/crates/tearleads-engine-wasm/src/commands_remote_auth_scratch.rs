@@ -14,6 +14,8 @@ use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_enroll::SignInEnrollment;
 use crate::enrollment_retry::EnrollmentRetryEvent;
+use crate::host_bridge::EngineHostCallbacks;
+use crate::session_renewal::SessionEvent;
 use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) const MAX_ACTIVE_PAIRINGS: usize = 8;
@@ -65,6 +67,8 @@ pub(crate) struct AuthRuntimeScratch {
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
     /// The user whose device was stored here, if a recovery found that it was removed.
     pub(crate) removed_for: Option<String>,
+    /// Whether the server has opened a session, which ends the one held here.
+    pub(crate) has_signed_in: bool,
     /// How the enrollment ended that belongs to a sign-in with the root key.
     pub(crate) enrollment: SignInEnrollment,
 }
@@ -157,6 +161,7 @@ impl AuthRuntimeScratch {
             authenticated_root: None,
             primed_bootstrap: None,
             removed_for: None,
+            has_signed_in: false,
             enrollment: SignInEnrollment::Settled,
         }
     }
@@ -247,6 +252,21 @@ impl AuthRuntimeScratch {
             AuthSessionTransition::Unchanged | AuthSessionTransition::Clear => {
                 SessionInstallOutcome::NotRequested
             }
+        }
+    }
+}
+
+impl WasmSyncRuntime {
+    /// Stops using the held session if a workflow has failed after it signed in: the server
+    /// ended that session, and none has taken its place.
+    pub(crate) fn end_old_session<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        auth: Option<&AuthRuntimeScratch>,
+    ) {
+        if auth.is_some_and(|auth| auth.has_signed_in) && self.engine.session().is_some() {
+            let now_ms = host.now_ms();
+            self.session_renewal.apply(SessionEvent::Refused { now_ms });
         }
     }
 }

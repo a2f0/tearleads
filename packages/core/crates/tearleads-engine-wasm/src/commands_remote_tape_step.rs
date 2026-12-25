@@ -404,6 +404,7 @@ impl WasmSyncRuntime {
                 self.finalize_remote_logout();
                 *invalidate_slices = vec!["runtime", "sync-queues", "system-monitor"];
             }
+            RemoteStepOutcome::Finished { .. } => self.end_old_session(host, auth_scratch.as_ref()),
             _ => {}
         }
     }

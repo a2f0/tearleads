@@ -247,6 +247,7 @@ fn exec_login<H: EngineHostCallbacks>(
             err
         }
     })?;
+    scratch.has_signed_in = true;
     let trusted_device = two_factor_device_token.as_deref().map(String::as_str);
     let (authed, enrollment_error) = if is_device {
         follow_device_head(ctx, &authed);

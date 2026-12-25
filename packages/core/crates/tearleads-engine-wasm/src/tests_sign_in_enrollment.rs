@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
+use tearleads_core::keying::base64::decode_canonical_base64;
 
 use crate::enrollment_retry::EnrollmentRetry;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json};
@@ -29,6 +30,10 @@ enum Fault {
     Answer(u16),
     /// The server acts on it, but its answer does not arrive.
     Lost,
+    /// The server does not know the key.
+    UnknownKey,
+    /// The server trusts this install from then on, if it does not do so already.
+    Trusts,
 }
 
 /// A phone of the account, and an install that nobody has signed in on yet.
@@ -39,6 +44,8 @@ struct World {
     laptop: Install,
     /// How many requests a fault spares before it strikes.
     spared: usize,
+    /// How many times the server has begun to trust the laptop.
+    trusted: usize,
 }
 
 struct Ended {
@@ -64,6 +71,7 @@ impl World {
             phone,
             laptop,
             spared: 0,
+            trusted: 0,
         }
     }
 
@@ -120,6 +128,18 @@ impl World {
                     let _ = serve_request(&mut self.server, &status, request.id);
                     deliver_network_drop(host, state, request.id)
                 }
+                Some((_, Fault::UnknownKey)) => {
+                    let unknown = json!({ "error": "Unknown fingerprint" });
+                    deliver_json(host, state, request.id, 404, &unknown)
+                }
+                Some((_, Fault::Trusts)) => {
+                    let (code, mut answer) = serve_request(&mut self.server, &status, request.id);
+                    if sent_body(&status, request.id)["twoFactorDeviceToken"].is_null() {
+                        self.trusted += 1;
+                        answer["twoFactorDeviceToken"] = json!(format!("trust-{}", self.trusted));
+                    }
+                    deliver_json(host, state, request.id, code, &answer)
+                }
                 None => answer_request(host, state, &mut self.server, &status, request.id),
             };
         }
@@ -164,6 +184,13 @@ impl World {
         let done = drive_workflow(host, state, &mut self.server, started);
         assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
     }
+}
+
+fn sent_body(status: &Value, request_id: u64) -> Value {
+    let effects = status["effects"].as_array().unwrap();
+    let sent = effects.iter().find(|it| it["requestId"] == request_id);
+    let body = decode_canonical_base64(sent.unwrap()["bodyBase64"].as_str().unwrap());
+    serde_json::from_slice(&body.unwrap()).unwrap()
 }
 
 fn changes(paths: &[String]) -> usize {
@@ -277,6 +304,49 @@ fn a_sign_in_that_finds_its_device_on_the_list_goes_on_as_that_device() {
     world.expect_added();
 }
 
+/// The registration has added the install, and brings the challenge for this sign-in.
+#[test]
+fn a_sign_in_after_a_registration_does_not_look_for_its_device() {
+    let mut world = World::new();
+    let _ = world.sign_in(None);
+    world.expect_added();
+    let mut asked = world.offer();
+    asked["challengeHex"] = json!("a".repeat(64));
+    let started = world.call("remoteAuthWorkflow", &asked);
+    let done = world.run(started, None);
+    assert_eq!(done.result["ok"], true, "{}", done.result);
+    let listed = done.paths.iter().filter(|path| at(path, LIST)).count();
+    assert_eq!((listed, changes(&done.paths)), (0, 0), "{:?}", done.paths);
+}
+
+/// Its device was removed after the root key had looked at the list.
+#[test]
+fn a_sign_in_whose_device_the_server_does_not_know_keeps_no_session() {
+    let mut world = World::new();
+    let _ = world.sign_in(Some((CHANGE, Fault::Lost)));
+    world.spared = 1;
+    let done = world.sign_in(Some(("/auth/challenge", Fault::UnknownKey)));
+    assert_eq!(done.result["ok"], false, "{}", done.result);
+    assert_eq!(done.result["errorCode"], "device_unregistered");
+    assert_eq!(done.status["sessionStanding"], "sign_in_required");
+}
+
+/// Otherwise the account would ask for a code again, or trust one install twice.
+#[test]
+fn a_sign_in_as_the_device_keeps_the_trust_that_the_root_key_got() {
+    let mut world = World::new();
+    let _ = world.sign_in(Some((CHANGE, Fault::Lost)));
+    let done = world.sign_in(Some(("/auth/verify", Fault::Trusts)));
+    assert_eq!(done.result["ok"], true, "{}", done.result);
+    let request = json!({
+        "workflowId": done.result["requestId"],
+        "claimToken": world.offer()["claimToken"],
+    });
+    let claimed = world.call("takeRemoteWorkflowResult", &request);
+    assert_eq!(claimed["data"]["twoFactorDeviceToken"], "trust-1");
+    assert_eq!(world.trusted, 1);
+}
+
 /// The session of the root key is better than none.
 #[test]
 fn a_sign_in_stands_if_the_one_as_the_device_fails() {
@@ -303,7 +373,7 @@ fn a_sign_in_that_finds_its_device_removed_keeps_no_session() {
     assert_eq!(world.stored(), Some(DeviceEnrollmentStatus::Removed));
     // The session that this sign-in replaces, and its own.
     assert_eq!(world.server.logouts, ended + 2, "{:?}", done.paths);
-    assert_eq!(done.status["authenticated"], false);
+    assert_eq!(done.status["sessionStanding"], "sign_in_required");
     assert_eq!(changes(&done.paths), 0);
 }
 
@@ -342,6 +412,20 @@ fn an_open_enrollment_follows_its_user_into_the_engine_that_syncs() {
             world.expect_added();
         }
     }
+}
+
+/// Neither the session of that user nor the devices of the account change.
+#[test]
+fn a_sign_in_while_the_engine_syncs_for_somebody_else_is_refused() {
+    let mut world = World::new();
+    let Install { host, state } = &mut world.laptop;
+    start_sync(host, state, "someone-else", "dev-test", true);
+    let done = world.sign_in(None);
+    assert_eq!(done.result["ok"], false, "{}", done.result);
+    assert_eq!(changes(&done.paths), 0);
+    assert_eq!(done.status["sessionStanding"], "usable");
+    assert_eq!(world.stored(), None);
+    assert!(!world.is_open());
 }
 
 #[test]
