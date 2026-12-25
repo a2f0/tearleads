@@ -45,8 +45,7 @@ export interface EngineRemoteEnrolledAuthorInput {
 }
 
 export type EngineRemoteAuthorInput =
-  | EngineRemoteContainerMutationAuthorInput
-  | EngineRemoteEnrolledAuthorInput;
+  EngineRemoteContainerMutationAuthorInput | EngineRemoteEnrolledAuthorInput;
 
 /** Who signs a change of a folder, and whose access it is about. */
 interface EngineRemoteFolderAccessInput {
