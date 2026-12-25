@@ -190,3 +190,32 @@ test("Windows x64 releases define their own renderer and main-process target", (
     environment: "staging",
   });
 });
+
+test("the renderer build resolves @tearleads/core/wasm to the slim page WASM", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "renderer-page-wasm-"));
+  try {
+    const entrypoint = join(directory, "renderer.ts");
+    await writeFile(
+      entrypoint,
+      `import { defaultCoreTransport } from "@tearleads/core/wasm";
+       export const version = defaultCoreTransport.coreVersion();`,
+    );
+    const config = createRendererBuildConfig({}, entrypoint);
+    const bundle = await Bun.build({
+      ...config,
+      metafile: true,
+    });
+    expect(bundle.success).toBe(true);
+    const inputs = Object.keys(bundle.metafile?.inputs ?? {});
+    expect(
+      inputs.some((input) =>
+        input.endsWith("packages/core/pkg/page/inline.js"),
+      ),
+    ).toBe(true);
+    expect(
+      inputs.some((input) => input.endsWith("packages/core/pkg/inline.js")),
+    ).toBe(false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

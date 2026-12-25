@@ -110,15 +110,7 @@ build_engine() {
       "$wasm_file" -o "$wasm_file"
   done
 
-  local name="${wasm_file#"$PKG_ROOT/pkg/"}" raw_bytes gzip_bytes
-  raw_bytes=$(wc -c < "$wasm_file" | tr -d ' ')
-  gzip_bytes=$(gzip -c "$wasm_file" | wc -c | tr -d ' ')
-  if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
-    rm -f "$wasm_file"
-    echo "error: $name gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2
-    exit 1
-  fi
-  echo "Built $name: raw=${raw_bytes}B gzip=${gzip_bytes}B (budget=${max_gzip_bytes}B)"
+  check_wasm_gzip_budget "$wasm_file" "$max_gzip_bytes"
 }
 
 # Engine WASM budget (2,445,000B): raised from 2,430,000B (#3959, combined with

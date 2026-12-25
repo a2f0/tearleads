@@ -29,7 +29,7 @@ const engineAsset = await prepareEngineAsset({
 const pageCoreAsset = await preparePageCoreAsset({
   distDir,
   wasmPath: fileURLToPath(
-    import.meta.resolve("@tearleads/core/pkg/tearleads_wasm_bg.wasm"),
+    import.meta.resolve("@tearleads/core/pkg/page/tearleads_page_wasm_bg.wasm"),
   ),
 });
 

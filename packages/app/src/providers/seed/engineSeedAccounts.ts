@@ -10,6 +10,7 @@ import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "@tearleads/app-domain/provis
 import {
   createDocumentSignerDeviceId,
   type EngineClient,
+  type EngineIdentityKeys,
   type UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
 import {
@@ -20,19 +21,18 @@ import {
   resolveCanonicalApiOrigin,
   runEngineRemoteAuthWorkflow,
 } from "@tearleads/client-sdk/engine-workflows";
-import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-} from "@tearleads/crypto";
 import { encodeSecretBytesZeroizingCopy } from "./engineSeedRunner";
 
 const SEED_LOGOUT_REVOCATION_ERROR =
   "Could not revoke a seed account's session on the API; it stays valid until it expires.";
 
+type DerivedSeedIdentity = Awaited<ReturnType<EngineIdentityKeys["derive"]>>;
+
 export interface EngineBrowserSeedAccountsOptions {
   readonly acceptedLegalTermsVersion: string;
   readonly apiBaseUrl: string;
   readonly createEngineClient: () => Promise<EngineClient>;
+  readonly deriveIdentityKeys: EngineIdentityKeys["derive"];
   readonly detectDeviceDescriptor: () => Promise<UserDeviceDescriptor>;
   readonly identityLinkUrl: string;
   readonly log?: ((message: string) => void) | undefined;
@@ -53,11 +53,8 @@ async function openEphemeralSeedEngine(
   options: EngineBrowserSeedAccountsOptions,
   recoveryKey: string,
 ) {
-  const { encapsulationKeyPair, signingKeyPair } =
-    generateIdentityKeyPairsFromSeedPhrase(recoveryKey);
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
+  const { encapsulationKeyPair, signingFingerprint, signingKeyPair } =
+    await options.deriveIdentityKeys(recoveryKey);
   const client = await options.createEngineClient();
   try {
     await client.dispatch({ method: "migrateSchema" });
@@ -85,13 +82,9 @@ async function loginSeedAccountWithEngine(
 ): Promise<{
   readonly authToken: string;
   readonly client: EngineClient;
-  readonly encapsulationKeyPair: ReturnType<
-    typeof generateIdentityKeyPairsFromSeedPhrase
-  >["encapsulationKeyPair"];
+  readonly encapsulationKeyPair: DerivedSeedIdentity["encapsulationKeyPair"];
   readonly organizationId: string | null;
-  readonly signingKeyPair: ReturnType<
-    typeof generateIdentityKeyPairsFromSeedPhrase
-  >["signingKeyPair"];
+  readonly signingKeyPair: DerivedSeedIdentity["signingKeyPair"];
   readonly userId: string;
 } | null> {
   const opened = await openEphemeralSeedEngine(options, recoveryKey);

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { hutchBuildTarget } from "./diagnostics/sentryTarget";
 
 const publicEnvironmentNames = [
@@ -64,6 +65,15 @@ export function createRendererEnvironmentDefines(
   );
 }
 
+const pageCoreWasmPlugin: Bun.BunPlugin = {
+  name: "tearleads-page-core-wasm",
+  setup(build) {
+    build.onResolve({ filter: /^@tearleads\/core\/wasm$/u }, () => ({
+      path: fileURLToPath(import.meta.resolve("@tearleads/core/page-wasm")),
+    }));
+  },
+};
+
 export function createRendererBuildConfig(
   environment: Readonly<Record<string, string | undefined>>,
   entrypoint: string,
@@ -74,6 +84,7 @@ export function createRendererBuildConfig(
     define: createRendererEnvironmentDefines(environment),
     entrypoints: [entrypoint],
     format: "esm",
+    plugins: [pageCoreWasmPlugin],
     target: "browser",
   };
 }

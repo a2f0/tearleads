@@ -10,8 +10,8 @@ mod subsystems_identity;
 mod sync;
 mod sync_codec;
 
-use tearleads_proto::DecodeError;
 use tearleads_proto::client::v1 as proto;
+use tearleads_proto::{DecodeError, dispatch_unary_rpc, require_rpc_method};
 
 use crate::ClientError;
 
@@ -28,11 +28,7 @@ macro_rules! route_client_services {
 
 /// Routes one `tearleads.client.v1.*` RPC method.
 pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ClientError> {
-    if method.is_empty() {
-        return Err(ClientError::InvalidArgument(
-            "RPC method must not be empty".to_owned(),
-        ));
-    }
+    require_rpc_method(method, ClientError::InvalidArgument)?;
 
     route_client_services!(method, payload;
         dispatch_client_backup_service => backup::ClientBackupHandler,
@@ -44,4 +40,36 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ClientE
     );
 
     Err(ClientError::Unimplemented(method.to_owned()))
+}
+
+/// Routes only the browser/renderer page-helper subset of
+/// `tearleads.client.v1.*`.
+pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ClientError> {
+    use proto::{
+        ClientBackupServiceHandler as _, ClientPersistenceServiceHandler as _,
+        ClientSyncServiceHandler as _,
+    };
+
+    require_rpc_method(method, ClientError::InvalidArgument)?;
+
+    match method {
+        "tearleads.client.v1.ClientPersistenceService/ClassifyDatabaseErrorChain" => {
+            dispatch_unary_rpc(
+                payload,
+                |req| persistence::ClientPersistenceHandler.classify_database_error_chain(req),
+                ClientError::Decode,
+            )
+        }
+        "tearleads.client.v1.ClientBackupService/ParseBackupFileHeader" => dispatch_unary_rpc(
+            payload,
+            |req| backup::ClientBackupHandler.parse_backup_file_header(req),
+            ClientError::Decode,
+        ),
+        "tearleads.client.v1.ClientSyncService/ClassifySyncRefusal" => dispatch_unary_rpc(
+            payload,
+            |req| sync::ClientSyncHandler.classify_sync_refusal(req),
+            ClientError::Decode,
+        ),
+        _ => Err(ClientError::Unimplemented(method.to_owned())),
+    }
 }

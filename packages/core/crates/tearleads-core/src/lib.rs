@@ -21,7 +21,7 @@ pub mod transparency;
 pub mod verification;
 
 use tearleads_proto::Message;
-use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse};
 use thiserror::Error;
 
 /// Semantic version of this core crate.
@@ -74,12 +74,20 @@ pub fn encode_lower_hex(bytes: &[u8]) -> String {
 /// always receive structured, deterministic error responses instead of panics.
 #[must_use]
 pub fn dispatch_request(request: &RpcRequest) -> RpcResponse {
-    match handlers::route_rpc(&request.method, &request.payload) {
-        Ok(payload) => RpcResponse {
-            result: Some(rpc_response::Result::Payload(payload)),
-        },
-        Err(err) => error_response(&err),
-    }
+    tearleads_proto::encode_rpc_result(
+        handlers::route_rpc(&request.method, &request.payload),
+        CoreError::code,
+    )
+}
+
+/// Dispatches only the browser/renderer page-helper subset of
+/// `tearleads.core.v1.*`.
+#[must_use]
+pub fn dispatch_page_request(request: &RpcRequest) -> RpcResponse {
+    tearleads_proto::encode_rpc_result(
+        handlers::route_page_rpc(&request.method, &request.payload),
+        CoreError::code,
+    )
 }
 
 /// Decodes a Protobuf [`RpcRequest`] from `request_bytes`, executes it, and
@@ -88,22 +96,18 @@ pub fn dispatch_request(request: &RpcRequest) -> RpcResponse {
 pub fn dispatch_bytes(request_bytes: &[u8]) -> Vec<u8> {
     let response = match RpcRequest::decode(request_bytes) {
         Ok(request) => dispatch_request(&request),
-        Err(err) => error_response(&CoreError::Decode(err.to_string())),
+        Err(err) => tearleads_proto::encode_rpc_result(
+            Err(CoreError::Decode(err.to_string())),
+            CoreError::code,
+        ),
     };
     response.encode_to_vec()
 }
 
-fn error_response(err: &CoreError) -> RpcResponse {
-    RpcResponse {
-        result: Some(rpc_response::Result::Error(ErrorResponse {
-            code: err.code().into(),
-            message: err.to_string(),
-        })),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use tearleads_proto::v1::rpc_response;
+
     use super::*;
 
     #[test]

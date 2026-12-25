@@ -136,6 +136,7 @@ function buildFaultModule(
 describe("@tearleads/core RPC secret isolation and sync glue", () => {
   test("wasmRuntime matches the published src/wasmBindgen.d.ts contract and transitions explicitly", () => {
     const contract: typeof SyncGlueContract = wasmRuntime;
+    expect(typeof contract.createIsolatedWasmTransport).toBe("function");
     expect(typeof contract.createWasmTransport).toBe("function");
     expect(typeof contract.initSync).toBe("function");
     expect(typeof contract.resetSync).toBe("function");
