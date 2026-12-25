@@ -19,8 +19,9 @@ import type {
   EngineDeviceStorage,
 } from "./engineDeviceTypes";
 
-// Shorten idle key-rotation timers in bob-and-alice while keeping `repeatMs`
-// long so periodic polling cannot mask event-driven triggers.
+// Shorten idle key-rotation timers in bob-and-alice while keeping personal
+// `repeatMs` disabled (`null`) and shared `repeatMs` long (10 min) so periodic
+// polling cannot mask event-driven triggers.
 const TEST_KEY_ROTATION_TIMING = {
   afterConnectMs: 0,
   maxQuietWaitMs: 500,

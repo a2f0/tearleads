@@ -80,11 +80,19 @@ test("an administrator who did not found the organization rotates it, after an o
   await admin.idle();
 
   // The look counts for a day. A start before that reads nobody's keys.
-  // 400 ms is 8x the harness's 50 ms shared afterConnectMs delay.
   const before = chainReads(admin).length;
   const settled = await world.restartDevice(bob, admin);
+  await until(async () => {
+    const status = await settled.engine.dispatch({ method: "syncStatus" });
+    return (
+      status.kind === "syncStatus" &&
+      status.status.realtimeState === "acknowledged"
+    );
+  }, "restarted admin realtime connection to be acknowledged");
   await settled.idle();
-  await Bun.sleep(400);
+  // Exceeds afterConnectMs (50 ms) + maxQuietWaitMs (500 ms) so a due look
+  // would have run and read Carol's device chain.
+  await Bun.sleep(800);
   await settled.idle();
   expect(
     chainReads(settled)

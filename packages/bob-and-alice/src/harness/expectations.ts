@@ -102,7 +102,19 @@ export async function expectAccess(
       );
     }
   }
-  await Promise.all(checks);
+  const results = await Promise.allSettled(checks);
+  const failures = results
+    .filter(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    )
+    .map((result) => result.reason);
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) {
+    throw new AggregateError(
+      failures,
+      `${failures.length} devices failed access expectations`,
+    );
+  }
 }
 
 /** An honest API must never trip a device's trust-boundary checks. */
