@@ -1,15 +1,20 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { createEngineWasmWorkerHost } from "@tearleads/core/engine-wasm";
 import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
 } from "@tearleads/crypto";
 import { createInMemoryEngineBlobStore } from "../sqlite/engine-worker/coLocatedRustEngineWorker";
-import type { CoLocatedRustWorkerRequest } from "../sqlite/engine-worker/coLocatedRustWorkerProtocol";
+import type {
+  CoLocatedRustDedicatedWorker,
+  CoLocatedRustWorkerRequest,
+} from "../sqlite/engine-worker/coLocatedRustWorkerProtocol";
 import {
   compileEngineWasm,
   createSharedDatabaseBackend,
   InProcessRustEngineWorker,
 } from "../sqlite/engine-worker/inProcessRustEngineWorker.testUtils";
+import { askShortLivedRustEngineWorker } from "../sqlite/engine-worker/shortLivedRustEngineWorker";
 import {
   createBrowserEngineIdentityKeys,
   createNativeEngineIdentityKeys,
@@ -112,21 +117,77 @@ describe("identity keys from an engine without a database", () => {
     workers[0]?.crash();
     await expect(created).rejects.toThrow("worker crashed");
   });
+
+  test("short-lived worker wipes non-transferred frames, late responses, and sync error+throw", async () => {
+    const lateResponseBytes = new Uint8Array([9, 8, 7, 6]);
+    const backing = new Uint8Array([1, 2, 3, 4, 5, 6]);
+    const slicedFrame = backing.subarray(1, 5);
+    let sawZeroedImmediately = false;
+    class LateAndSliceWorker implements CoLocatedRustDedicatedWorker {
+      private onMessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      private onError: ((event: Event) => void) | null = null;
+      addEventListener(
+        type: "message" | "error",
+        listener:
+          | ((event: MessageEvent<unknown>) => void)
+          | ((e: Event) => void),
+      ): void {
+        if (type === "message") {
+          this.onMessage = listener as (event: MessageEvent<unknown>) => void;
+        } else {
+          this.onError = listener as (event: Event) => void;
+        }
+      }
+      removeEventListener(): void {}
+      postMessage(): void {
+        // Trigger an error synchronously, then deliver a late rawProto response
+        // on the same listener before returning.
+        this.onError?.(new ErrorEvent("error", { message: "boom" }));
+        this.onMessage?.(
+          new MessageEvent("message", {
+            data: {
+              id: 1,
+              ok: true,
+              payload: { bytes: lateResponseBytes, kind: "rawProto" },
+            },
+          }),
+        );
+        throw new Error("postMessage failed");
+      }
+      terminate(): void {
+        sawZeroedImmediately = slicedFrame.every((byte) => byte === 0);
+      }
+    }
+
+    await expect(
+      askShortLivedRustEngineWorker(
+        { workerConstructor: LateAndSliceWorker },
+        { bytes: slicedFrame, id: 1, method: "rawProto" },
+        "short-lived test",
+      ),
+    ).rejects.toThrow("postMessage failed");
+    expect(sawZeroedImmediately).toBe(true);
+    expect(lateResponseBytes.every((byte) => byte === 0)).toBe(true);
+  });
 });
 
 describe("identity keys from a native shell's engine", () => {
-  function nativeShell(call: () => Promise<Uint8Array>) {
+  function nativeShell(
+    call: (requestBytes: Uint8Array) => Promise<Uint8Array>,
+    close: () => Promise<void> = async () => undefined,
+  ) {
     const steps: string[] = [];
     const ids = new Set<string>();
     const keys = createNativeEngineIdentityKeys({
-      call(connectionId) {
+      call(connectionId, requestBytes) {
         ids.add(connectionId);
         steps.push("call");
-        return call();
+        return call(requestBytes);
       },
       async close(connectionId) {
         ids.add(connectionId);
         steps.push("close");
+        await close();
       },
       async open(connectionId, { persistence }) {
         ids.add(connectionId);
@@ -136,12 +197,48 @@ describe("identity keys from a native shell's engine", () => {
     return { ids, keys, steps };
   }
 
-  test("the engine is closed after a call that failed", async () => {
-    const { ids, keys, steps } = nativeShell(async () => {
-      throw new Error("the bridge broke");
-    });
+  test("the engine is closed after a call that failed, without masking its error", async () => {
+    const { ids, keys, steps } = nativeShell(
+      async () => {
+        throw new Error("the bridge broke");
+      },
+      async () => {
+        throw new Error("close also failed");
+      },
+    );
     await expect(keys.create()).rejects.toThrow("the bridge broke");
     expect(steps).toEqual(["open in memory", "call", "close"]);
     expect(ids.size).toBe(1);
+  });
+
+  test("a close failure after a valid call still returns the identity and zeroes the response frame", async () => {
+    const responseFrames: Uint8Array[] = [];
+    const { keys, steps } = nativeShell(
+      async (requestBytes) => {
+        const refuse = (): never => {
+          throw new Error("no storage");
+        };
+        const engine = createEngineWasmWorkerHost({
+          blobs: { deleteBlob: refuse, readBlob: refuse, writeBlob: refuse },
+          database: { changes: refuse, exec: refuse },
+          wasmModule,
+        });
+        try {
+          const frame = engine.callRawProto(requestBytes);
+          responseFrames.push(frame);
+          return frame;
+        } finally {
+          engine.dispose();
+        }
+      },
+      async () => {
+        throw new Error("close failed");
+      },
+    );
+    const derived = await keys.derive(PHRASE);
+    expect(derived.seedPhrase).toBe(PHRASE);
+    expect(steps).toEqual(["open in memory", "call", "close"]);
+    expect(responseFrames).toHaveLength(1);
+    expect(responseFrames[0]?.every((byte) => byte === 0)).toBe(true);
   });
 });

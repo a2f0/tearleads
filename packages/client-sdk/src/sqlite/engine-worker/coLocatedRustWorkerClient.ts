@@ -64,7 +64,6 @@ interface PendingWorkerRequest {
   readonly timeoutId: ReturnType<typeof setTimeout>;
 }
 
-/** The whole buffer of `bytes`, when posting can move it instead of copying. */
 /**
  * Owns the active Dedicated Worker running `tearleads-engine-wasm` +
  * `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) + synchronous OPFS blob pack

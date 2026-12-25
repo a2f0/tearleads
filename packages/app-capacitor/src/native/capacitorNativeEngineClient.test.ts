@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   createCapacitorNativeEngineClient,
+  createCapacitorNativeEngineIdentityKeys,
+  createCapacitorWebEngineIdentityKeys,
   deleteCapacitorNativeEngineDatabase,
 } from "./capacitorNativeEngineClient";
 import {
@@ -274,4 +276,89 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
       scopeKey: "mobile-scope-3",
     }),
   ).rejects.toThrow("delete failed");
+});
+
+test("createCapacitorNativeEngineIdentityKeys opens an in-memory engine, calls callProto, and closes it", async () => {
+  const rpcCalls: Array<{
+    readonly connectionId: string;
+    readonly method: string;
+    readonly paramsJson?: string;
+  }> = [];
+  const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
+    async engineRpc({ connectionId, method, paramsJson }) {
+      rpcCalls.push({
+        connectionId,
+        method,
+        ...(paramsJson !== undefined ? { paramsJson } : {}),
+      });
+      if (method === "callProto") {
+        return {
+          responseJson: JSON.stringify({
+            message: "identity bridge failed",
+            ok: false,
+          }),
+        };
+      }
+      return { responseJson: JSON.stringify({ ok: true }) };
+    },
+  };
+
+  const identityKeys = createCapacitorNativeEngineIdentityKeys(plugin);
+  await expect(identityKeys.create()).rejects.toThrow("identity bridge failed");
+  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "callProto", "close"]);
+  expect(new Set(rpcCalls.map((c) => c.connectionId)).size).toBe(1);
+  expect(JSON.parse(rpcCalls[0]?.paramsJson ?? "{}")).toMatchObject({
+    blobNamespace: "identity-keys",
+    persistence: "memory",
+  });
+});
+
+test("createCapacitorWebEngineIdentityKeys posts rawProto to /engine-worker.js", async () => {
+  const spawnedUrls: Array<string | URL> = [];
+  const postedMethods: string[] = [];
+  class StubWorker {
+    private readonly listeners = new Set<(event: MessageEvent) => void>();
+    constructor(url: string | URL) {
+      spawnedUrls.push(url);
+    }
+    addEventListener(type: string, fn: (event: MessageEvent) => void) {
+      if (type === "message") this.listeners.add(fn);
+    }
+    removeEventListener(type: string, fn: (event: MessageEvent) => void) {
+      if (type === "message") this.listeners.delete(fn);
+    }
+    postMessage(raw: unknown) {
+      const id = Reflect.get(raw as object, "id");
+      postedMethods.push(String(Reflect.get(raw as object, "method")));
+      queueMicrotask(() => {
+        for (const fn of this.listeners) {
+          fn(
+            new MessageEvent("message", {
+              data: { error: "stub worker refused", id, ok: false },
+            }),
+          );
+        }
+      });
+    }
+    terminate() {}
+  }
+
+  const savedWorker = Object.getOwnPropertyDescriptor(globalThis, "Worker");
+  Object.defineProperty(globalThis, "Worker", {
+    configurable: true,
+    value: StubWorker,
+    writable: true,
+  });
+  try {
+    const identityKeys = createCapacitorWebEngineIdentityKeys();
+    await expect(identityKeys.create()).rejects.toThrow("stub worker refused");
+  } finally {
+    if (savedWorker) {
+      Object.defineProperty(globalThis, "Worker", savedWorker);
+    } else {
+      Reflect.deleteProperty(globalThis, "Worker");
+    }
+  }
+  expect(spawnedUrls).toEqual(["/engine-worker.js"]);
+  expect(postedMethods).toEqual(["rawProto"]);
 });
