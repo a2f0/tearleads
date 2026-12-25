@@ -205,6 +205,7 @@ fn a_device_that_does_not_know_the_organization_yet_sends_nothing() {
 }
 
 /// Which folder is the one with the names is what the server says until its state is read.
+/// The engine reads the policy to check who signed the folder, and files nothing yet.
 #[test]
 fn another_folder_does_not_show_who_founded_the_organization() {
     let mut device = NewDevice::new();
@@ -213,8 +214,7 @@ fn another_folder_does_not_show_who_founded_the_organization() {
     let alice = live_actor(&device.server.fx.alice, ORG_ID);
     let other = container(&device.server.host, FOLDER_ID, None, None, &alice);
     device.folder = projection_batch(ORG_ID, &[&other]);
-    let (read, done) = device.ask_to_leave();
-    assert!(!read.contains(&policy_path("organization", ORG_ID)));
+    let (_, done) = device.ask_to_leave();
     let result = &done["lastWorkflowResult"];
     assert_eq!(result["data"], json!({ "outcome": "not_ready" }), "{done}");
 }

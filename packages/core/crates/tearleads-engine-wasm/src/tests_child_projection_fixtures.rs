@@ -170,6 +170,30 @@ pub(crate) fn build_shared_container_fixture(
     } else {
         ROOT_CONTAINER_KEK
     };
+    build_container_with_key(
+        rng,
+        kek,
+        org_id,
+        container_id,
+        parent,
+        system_slot,
+        author,
+        readers,
+    )
+}
+
+/// As [`build_shared_container_fixture`], with the key `kek`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_container_with_key(
+    rng: &mut HostRng<'_, NativeCallbackHost>,
+    kek: [u8; 32],
+    org_id: &str,
+    container_id: &str,
+    parent: Option<(&str, &ContainerFixture)>,
+    system_slot: Option<&str>,
+    author: &ContainerMutationAuthor,
+    readers: &[Reader<'_>],
+) -> ContainerFixture {
     let pair = derive_container_kek_wrapping_key_pair(container_id, &kek).unwrap();
     let key_pk_b64 = encode_canonical_base64(&pair.public_key);
     let key_epoch_id = compute_container_kek_material_id(container_id, 1, &kek).unwrap();
