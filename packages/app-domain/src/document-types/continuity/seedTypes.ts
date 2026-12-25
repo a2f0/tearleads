@@ -98,21 +98,10 @@ export interface SeedFolderFile extends SeedFile {
 export type SeedFolderAccess = "read" | "write";
 
 export type SeedCalendarColor =
-  | "blue"
-  | "green"
-  | "amber"
-  | "red"
-  | "purple"
-  | "teal"
-  | "pink"
-  | "slate";
+  "blue" | "green" | "amber" | "red" | "purple" | "teal" | "pink" | "slate";
 
 export type SeedCalendarRepeat =
-  | "daily"
-  | "weekdays"
-  | "weekly"
-  | "monthly"
-  | "yearly";
+  "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
 
 /**
  * A date resolved relative to the seed date so seeded calendars populate the

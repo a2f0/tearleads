@@ -243,7 +243,6 @@ impl WasmSyncRuntime {
         host: &H,
         container_ids: Vec<String>,
         include_metadata_document: bool,
-        bypass_cache: bool,
     ) -> Result<crate::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
         self.ensure_read_session(host)?;
         {
@@ -262,7 +261,6 @@ impl WasmSyncRuntime {
             }
         }
         if !include_metadata_document
-            && !bypass_cache
             && let Some(cached) = self
                 .try_cached_container_projections_raw(host, &container_ids)
                 .map_err(crate::cmd_errors::sync_err)?

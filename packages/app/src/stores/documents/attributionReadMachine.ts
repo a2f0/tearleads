@@ -31,8 +31,7 @@ export interface AttributionReadRequest {
  *   latest result read, or null when none was (the first read failed).
  */
 export type AttributionReadPrior<Result> =
-  | { kind: "first" }
-  | { kind: "settled"; previous: Result | null };
+  { kind: "first" } | { kind: "settled"; previous: Result | null };
 
 const FIRST_READ: AttributionReadPrior<never> = { kind: "first" };
 

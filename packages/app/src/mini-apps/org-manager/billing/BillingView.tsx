@@ -31,10 +31,7 @@ import { BILLING_STATUS_COPY } from "./checkoutCopy";
 
 /** Which action is currently in flight (`subscribe:<packageId>` while purchasing). */
 export type BillingBusyAction =
-  | "trial"
-  | "restore"
-  | "checkout"
-  | `subscribe:${string}`;
+  "trial" | "restore" | "checkout" | `subscribe:${string}`;
 
 export function BillingRecoveryStatus({
   error,

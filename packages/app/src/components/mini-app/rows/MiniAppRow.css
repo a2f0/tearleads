@@ -61,7 +61,7 @@
 /* When keyboard focus moves onto another row in the same list, soften the
    currently open row so only the focused target wears the solid highlight. */
 [data-keyboard-composite="true"]:has(.mini-app-row--button:focus-visible)
-.mini-app-row--selected:not(:focus-visible) {
+  .mini-app-row--selected:not(:focus-visible) {
   border-color: var(--color-hairline);
   background: var(--app-hover-surface);
   color: inherit;

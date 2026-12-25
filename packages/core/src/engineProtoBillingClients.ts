@@ -42,9 +42,7 @@ export {
 };
 
 export type EngineNativeSubscriptionStore =
-  | "app_store"
-  | "play_store"
-  | "test_store";
+  "app_store" | "play_store" | "test_store";
 
 export type EngineRemoteBillingWorkflowInput = {
   readonly claimToken?: string;

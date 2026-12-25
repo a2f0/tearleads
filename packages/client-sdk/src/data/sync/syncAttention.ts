@@ -127,9 +127,7 @@ function readCategoryPriority(category: SyncAttentionCategory): number {
  *   not to have been made.
  */
 export type LocalSyncNoticeKind =
-  | "container_move_reverted"
-  | "folders_left_out"
-  | "group_change_not_made";
+  "container_move_reverted" | "folders_left_out" | "group_change_not_made";
 
 const LOCAL_SYNC_NOTICE_KINDS: Readonly<Record<LocalSyncNoticeKind, true>> = {
   container_move_reverted: true,

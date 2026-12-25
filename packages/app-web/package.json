@@ -40,7 +40,7 @@
     "@a2f0/continuity": "catalog:",
     "@playwright/test": "1.66.1",
     "@sentry/browser": "11.29.0",
-    "@sentry/cli": "3.8.2",
+    "@sentry/cli": "3.8.4",
     "@tearleads/app-domain": "workspace:*",
     "@tearleads/crypto": "workspace:*",
     "@types/bun": "catalog:",

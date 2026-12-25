@@ -20,6 +20,7 @@ const DEFAULT_APP_TEST_RUNTIME_TIMEOUT_MS = 500;
 // React defers renders scheduled inside an async act scope until the scope
 // exits, so one long scope can withhold a commit the runtime is waiting on.
 const APP_TEST_RUNTIME_ACT_SLICE_MS = 250;
+const APP_TEST_RUNTIME_QUIET_SLICE_MS = 50;
 
 interface ActiveEngineObservation {
   mountCount: number;
@@ -133,35 +134,67 @@ async function waitForObservedEnginesToSettle(
   return false;
 }
 
-async function waitForAppTestRuntimeFinalDrain(input: {
-  deadline: number;
-  intervalMs: number;
-  quietMs: number;
-}): Promise<boolean> {
-  const { deadline, intervalMs, quietMs } = input;
+/**
+ * Returns a function that tells whether no request and no sync work has been
+ * seen for `quietMs`.
+ */
+function observeAppTestRuntimeQuiet(quietMs: number): () => boolean {
   let lastCompletedRequestCount =
     getProxiedApiNetworkActivitySnapshot().completedRequestCount;
   let quietStartedAt = Date.now();
-
-  while (Date.now() <= deadline) {
+  return () => {
     const activity = getProxiedApiNetworkActivitySnapshot();
     if (
       activity.activeRequestCount === 0 &&
       activity.completedRequestCount === lastCompletedRequestCount &&
       !hasObservedEnginePendingWork()
     ) {
-      if (Date.now() - quietStartedAt >= quietMs) {
-        return true;
-      }
-    } else {
-      lastCompletedRequestCount = activity.completedRequestCount;
-      quietStartedAt = Date.now();
+      return Date.now() - quietStartedAt >= quietMs;
     }
+    lastCompletedRequestCount = activity.completedRequestCount;
+    quietStartedAt = Date.now();
+    return false;
+  };
+}
 
+async function waitForAppTestRuntimeFinalDrain(input: {
+  deadline: number;
+  intervalMs: number;
+  quietMs: number;
+}): Promise<boolean> {
+  const { deadline, intervalMs, quietMs } = input;
+  const isQuiet = observeAppTestRuntimeQuiet(quietMs);
+
+  while (Date.now() <= deadline) {
+    if (isQuiet()) return true;
     await delay(intervalMs);
   }
 
   return false;
+}
+
+/**
+ * Waits until there has been no request and no sync work for `quietMs`. The act
+ * scopes are short, so what React commits meanwhile starts its work at once,
+ * and the span is waited for once and not again after each commit.
+ */
+export async function waitForAppTestRuntimeQuiet(input: {
+  readonly quietMs: number;
+  readonly timeoutMs: number;
+}): Promise<boolean> {
+  const deadline = Date.now() + input.timeoutMs;
+  const isQuiet = observeAppTestRuntimeQuiet(input.quietMs);
+  while (Date.now() <= deadline) {
+    await act(async () => {
+      const sliceEnd = Date.now() + APP_TEST_RUNTIME_QUIET_SLICE_MS;
+      while (Date.now() < sliceEnd && !isQuiet()) {
+        await delay(DEFAULT_APP_TEST_RUNTIME_INTERVAL_MS);
+      }
+    });
+    // Leaving the scope commits, which can start a request.
+    if (isQuiet()) return true;
+  }
+  return reportSettleTimeout("quiet");
 }
 
 export function AppTestRuntimeScopeProbe() {

@@ -43,10 +43,7 @@ type BillingStatus = OrganizationBillingView["status"];
  * different version of the app, or the database engine stopped.
  */
 export type SyncUnavailableReason =
-  | "no-identity"
-  | "locked"
-  | "other-version"
-  | "stopped";
+  "no-identity" | "locked" | "other-version" | "stopped";
 
 export function resolveSyncUnavailableReason(input: {
   readonly databaseStatus: DatabaseStatus;
