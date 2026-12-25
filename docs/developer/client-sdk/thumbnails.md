@@ -241,7 +241,8 @@ through its thumbnail. Full-size previews and zoom still read the original.
 
 ## Clearing the cache
 
-Thumbnails live in their own blob namespace,
-`blobThumbnailNamespace(fingerprint)`, and the device-local `blob_thumbnails`
-table. Nothing else refers to them, so deleting the namespace and the table's
-rows loses no data, and the next backfill draws them again. Backups skip both.
+`EngineThumbnailService/ClearBlobThumbnails` (`clearBlobThumbnails`) removes
+every tracked thumbnail blob (`@small` and `@large`) and clears the device-local
+`blob_thumbnails` table; committing a backup restore does the same. Nothing else
+refers to them, so clearing the cache loses no data, and the next backfill draws
+them again. Backups skip both.

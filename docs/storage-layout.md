@@ -161,10 +161,10 @@ The device-local `blob_thumbnails` table records, per source key, whether its
 thumbnails are `ready` (with their encoding), `retryable` (a transient failure
 with `attempt_count` and cooldown `next_retry_at_ms`, promoted to
 `unrenderable` after three attempts), or `unrenderable` (refused by the
-renderer or retries exhausted under `renderer_version`), so neither `ready` nor
-settled `unrenderable` entries are redrawn until the renderer version bumps or
-the cache is cleared. Backups skip the table and thumbnails; committing a
-backup restore clears `blob_thumbnails` and removes prior thumbnail files so
+renderer or retries exhausted under `renderer_version`). `ready` entries stay
+cached until cleared, and `unrenderable` entries wait until `renderer_version`
+bumps or the cache is cleared. Backups skip the table and thumbnails; committing
+a backup restore clears `blob_thumbnails` and removes prior thumbnail files so
 restored attachments are redrawn fresh. Reclaiming an orphaned source or
 purging a document's unreferenced blobs removes its thumbnail files and row
 ([`blob_thumbnails.rs`](../packages/core/crates/tearleads-client/src/repos/blob_thumbnails.rs)).
