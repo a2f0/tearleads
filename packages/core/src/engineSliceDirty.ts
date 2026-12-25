@@ -293,6 +293,7 @@ export function dirtyEngineSlicesForMethod(
     return saveHints?.[entry.flag] === false ? [] : entry.slices;
   }
   switch (method) {
+    case "copyDocument":
     case "saveDocument":
       return dirtySlicesForSaveDocument(saveHints);
     case "restoreDocumentContent":

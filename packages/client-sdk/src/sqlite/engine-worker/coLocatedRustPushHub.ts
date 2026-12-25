@@ -70,6 +70,8 @@ function extractPayloadDirtyHints(
       return { confirmed: payload.result.confirmed };
     case "downloadHistoryCleared":
       return { cleared: payload.cleared };
+    case "documentCopied":
+      return payload.result.saved;
     case "documentContentRestored":
       return {
         calendarChanged: payload.result.calendarChanged,

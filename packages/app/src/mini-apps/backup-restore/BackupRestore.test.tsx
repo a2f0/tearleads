@@ -42,8 +42,10 @@ afterAll(() => {
 });
 afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-/** The engine says that `count` moves of the file were left out. */
-function withDroppedMoves(hostConfig: AppHostConfig, count: number) {
+type LeftOut = Partial<Record<"droppedFileCount" | "droppedMoveCount", number>>;
+
+/** The engine says that this much of the waiting work was left out. */
+function leavingOut(hostConfig: AppHostConfig, leftOut: LeftOut) {
   const { createEngineClient } = hostConfig;
   if (!createEngineClient) throw new Error("This host has no engine.");
   return hostConfig.withOverrides({
@@ -52,7 +54,7 @@ function withDroppedMoves(hostConfig: AppHostConfig, count: number) {
       const dispatch: typeof client.dispatch = async (...command) => {
         const answer = await client.dispatch(...command);
         return answer.kind === "backupRestored"
-          ? { ...answer, result: { ...answer.result, droppedMoveCount: count } }
+          ? { ...answer, result: { ...answer.result, ...leftOut } }
           : answer;
       };
       return new Proxy(client, {
@@ -257,7 +259,7 @@ test("exports without a password despite stale mismatched fields and restores wi
   );
   expect(view.queryByRole("button", { name: "Reload App" })).toBeTruthy();
   // Nothing waited in this backup to be synced.
-  expect(view.queryByText(/not synced yet/)).toBeNull();
+  expect(view.queryByText(/not (synced|uploaded) yet/)).toBeNull();
   // This backup has the root that the install made itself.
   expect(view.queryByText(/opens on a new, empty folder/)).toBeNull();
   expect(view.queryByLabelText("Password")).toBeTruthy();
@@ -265,15 +267,28 @@ test("exports without a password despite stale mismatched fields and restores wi
 });
 
 test.each([
-  [1, "This backup had 1 move or link that was not synced yet."],
-  [3, "This backup had 3 moves or links that were not synced yet."],
-])(
-  "says how many waiting moves a restore left out: %d",
-  async (count, text) => {
+  [
+    { droppedMoveCount: 1 },
+    ["This backup had 1 move or link that was not synced yet."],
+  ],
+  [
+    { droppedFileCount: 1 },
+    ["1 attached file was not uploaded yet, and this backup does not have it."],
+  ],
+  [
+    { droppedFileCount: 2, droppedMoveCount: 3 },
+    [
+      "This backup had 3 moves or links that were not synced yet.",
+      "2 attached files were not uploaded yet, and this backup does not have them.",
+    ],
+  ],
+] satisfies [LeftOut, string[]][])(
+  "says how much waiting work a restore left out: %j",
+  async (leftOut, texts) => {
     const hostConfig = createIdentityManagerHostConfig();
     const view = await renderBackupRestore(
       undefined,
-      withDroppedMoves(hostConfig, count),
+      leavingOut(hostConfig, leftOut),
     );
     const bytes = await exportBackup(view);
     fireEvent.click(view.getByRole("tab", { name: "Restore" }));
@@ -282,8 +297,13 @@ test.each([
       view.getByRole("button", { name: "Restore Unencrypted Backup" }),
     );
     await waitFor(() =>
-      expect(view.queryByText(text, { exact: false })).toBeTruthy(),
+      expect(view.queryByText(/Backup restored:/)).toBeTruthy(),
     );
+    const shown = view.queryAllByText(/not (synced|uploaded) yet/);
+    expect(shown).toHaveLength(texts.length);
+    for (const text of texts) {
+      expect(view.queryByText(text, { exact: false })).toBeTruthy();
+    }
   },
 );
 

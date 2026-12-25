@@ -7,7 +7,7 @@ use tearleads_client::repos::intents::LocalIntentLane;
 
 use super::error::EditingError;
 use super::session_types::can_write_effective_access_level;
-use crate::sync::local_root_reconcile::fold_local_container;
+use crate::sync::local_root_reconcile::{FoldTarget, fold_local_container};
 
 /// A system folder that only this device has.
 pub(super) struct LocalCopy {
@@ -83,15 +83,13 @@ impl LocalCopy {
         {
             return Ok(false);
         }
-        let organization_id = &owner.organization_id;
-        fold_local_container(
-            storage,
-            None,
-            &self.record.id,
-            &owner.id,
-            organization_id,
-            now_iso,
-        )?;
+        let into = FoldTarget {
+            container_id: &owner.id,
+            organization_id: &owner.organization_id,
+            verified: None,
+            place: None,
+        };
+        fold_local_container(storage, &self.record.id, &into, now_iso)?;
         Ok(true)
     }
 }

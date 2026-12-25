@@ -15,10 +15,16 @@ wrapped for an old one.
 | When | Requests |
 | --- | --- |
 | Once in 24 hours, also across restarts, and at the first start after an update | 1 for the user's own device states, 1 for the organization's policy, and 1 for each other member |
-| 10 minutes after the organization changed, or when a member's new key is known from another read | The same |
+| 10 minutes after the organization changed | The same |
+| At once when a member's new key is known from another read, or the server's list of members names one; once as long as it names the same number | The same |
 | After a look that left a refused group or folder: 10 minutes later, then after 20, 40 and so on, up to once in 24 hours | The same, and 1 for each attempt to commit the new key |
 | After such a look, when the organization changed, a newer key is known, or the user verified the member through a link | The first 2, and 1 for each refused member and each member not read in the last 10 minutes |
 | Any other start, and any other user | None |
+
+Every administrator's install that is online looks when a new key is named, so one
+removed device costs as many looks as there are such installs. The first to finish
+gives the new keys. The others find nothing left to change, or lose the race to
+commit and read again.
 
 A run stops after about 24 requests and begins with the first two again, so a
 look costs about 6 requests for 5 members, 55 for 50, and 550 for 500. They go

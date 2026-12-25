@@ -445,12 +445,16 @@ fn reconcile_local_container_rolls_back_atomically_on_mid_fold_storage_error() {
         inner: conn,
         needle: r#"UPDATE "document_projection""#,
     };
+    let into = super::local_root_reconcile_fold::FoldTarget {
+        container_id: &verified.container_id,
+        organization_id: &verified.organization_id,
+        verified: Some(&verified),
+        place: None,
+    };
     let err = super::local_root_reconcile_fold::fold_local_container(
         &mut failing,
-        Some(&verified),
         "local-root",
-        "remote-root",
-        "org-1",
+        &into,
         now,
     )
     .expect_err("injected mid-fold failure must abort reconciliation");

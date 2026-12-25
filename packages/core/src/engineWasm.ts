@@ -37,6 +37,8 @@ export {
 export type {
   EngineCancelContainerMoveResult,
   EngineContainerNodeResult,
+  EngineCopyDocumentInput,
+  EngineCopyDocumentResult,
   EngineCreateChildContainerInput,
   EngineCreateChildContainerResult,
   EngineDeleteContainerResult,
@@ -142,7 +144,6 @@ export type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
   EngineRemoteOrgWorkflowInput,
-  EngineRemotePolicyHistorySignerInput,
   EngineRemotePrincipalSignerInput,
 } from "./engineRemoteOrgWorkflowTypes";
 export type {

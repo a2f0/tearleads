@@ -101,9 +101,9 @@ export class Device {
     return device;
   }
 
-  /** A blank unauthenticated install with its own empty local database. */
-  static openBlank(origin: string, label: string) {
-    return Device.open(origin, label, null);
+  /** An install that has not signed in, with its own empty local database. */
+  static openBlank(origin: string, label: string, keys?: DeviceKeys) {
+    return Device.open(origin, label, keys ?? null);
   }
 
   private static async open(

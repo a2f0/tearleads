@@ -17,6 +17,7 @@ export const DEVICE_FIRST_ENGINE_METHODS = new Set<string>([
   "purgeContainer",
   "emptyTrash",
   "purgeDocument",
+  "copyDocument",
   "relinkDocument",
   "restoreDocumentContent",
   "syncRefreshRootLane",
@@ -276,6 +277,18 @@ const MUTATION_METHOD_VALIDATORS: ReadonlyMap<
     (obj) =>
       isNonEmptyString(prop(obj, "localId")) &&
       isOptStr(prop(obj, "documentId")),
+  ],
+  [
+    "copyDocument",
+    (obj) => {
+      const p = prop(obj, "params");
+      return (
+        isPlainRecord(p) &&
+        isNonEmptyString(prop(p, "sourceLocalId")) &&
+        isNonEmptyString(prop(p, "containerId")) &&
+        isOptStr(prop(p, "userId"))
+      );
+    },
   ],
   ["relinkDocument", (obj) => isValidRelinkParams(prop(obj, "params"))],
   [

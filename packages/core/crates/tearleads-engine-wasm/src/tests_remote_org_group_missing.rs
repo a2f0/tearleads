@@ -16,13 +16,12 @@ pub(super) fn hash_again(state: &mut Value) -> String {
 /// An earlier version stored a state of them from outside.
 #[test]
 fn a_false_state_of_admins_vouches_for_no_group() {
-    let nobody = gen_keys(0xa1);
     let mut server = Groups::live();
     let _ = server.create();
     let mut device = with_groups(&server, &[ADMIN_GRP]);
     accept_from_outside(&device.host, &server.host, ADMIN_GRP);
 
-    let refused = load_history(&mut device, &server.host, &nobody, GROUP_ID);
+    let refused = load_history(&mut device, &server.host, GROUP_ID);
     assert_eq!(refused["errorCode"], "false_group_policy", "{refused}");
     assert_reported(&device.host, ADMIN_GRP);
 }
