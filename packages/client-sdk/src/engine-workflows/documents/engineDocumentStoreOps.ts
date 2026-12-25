@@ -1,8 +1,8 @@
 import type {
+  EngineCheckedDocumentFile,
   EngineDocumentSessionSnapshot,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
-import { sha256Hex } from "@tearleads/crypto";
 import type {
   DocumentAttachmentStatus,
   DocumentAttachmentUpload,
@@ -21,15 +21,13 @@ import { isEngineDocumentSyncSettled } from "../engineSyncStatus";
 import { runEngineRemoteContainerMutation } from "../org/engineContainerRemoteWorkflow";
 import { relinkDocumentAcrossEngineLoss } from "./engineDocumentEngineLoss";
 import {
+  checkEngineDocumentFiles,
   requestEngineAttachmentSync,
   runEngineCheckHeldAttachments,
 } from "./engineDocumentHeldFiles";
 import { loadEngineDocumentSummary } from "./engineDocumentQueries";
 import { restoreContentAcrossEngineLoss } from "./engineDocumentRestoreLoss";
-import {
-  prepareAttachmentUploadPayload,
-  probeEngineAttachmentBlobKey,
-} from "./engineDocumentStoreHelpers";
+import { readAttachmentUpload } from "./engineDocumentStoreHelpers";
 import type { EngineDocumentOpenOutcome } from "./engineDocumentStoreState";
 import type { EngineDocumentFieldPatch } from "./engineDocumentTypedFields";
 import type { EngineDocumentWriter } from "./engineDocumentWrites";
@@ -52,7 +50,6 @@ export interface EngineDocumentOpsContext {
   readonly getDocumentId: () => string | null;
   readonly getDomainScope: () => DomainScope;
   readonly getEngineSession: () => EngineDocumentSessionSnapshot | null;
-  readonly getRecordedStorageKey: (slotId: string) => string | undefined;
   readonly getSnapshot: () => DocumentSnapshot;
   readonly getStorageKeysBySlot: () => Readonly<Record<string, string>>;
   readonly getStatusBySlot: () => Readonly<
@@ -87,97 +84,31 @@ export interface EngineDocumentOpsContext {
   readonly writeTypedText: EngineDocumentWriter["writeTypedText"];
 }
 
-type PreparedAttachment = Awaited<
-  ReturnType<typeof prepareAttachmentUploadPayload>
->;
-
-async function writeAttachmentFile(
-  client: EngineClient,
-  file: PreparedAttachment,
-): Promise<void> {
-  await client.dispatch({
-    bytes: file.bytes,
-    method: "writeBlob",
-    storageKey: file.storageKey,
-  });
-}
-
-/** Whether the stored file holds exactly the content that its name promises. */
-async function attachmentFileIsStored(
-  client: EngineClient,
-  file: PreparedAttachment,
-): Promise<boolean> {
-  const read = await client.dispatch({
-    method: "readBlob",
-    storageKey: file.storageKey,
-  });
-  return (
-    read.kind === "blobRead" &&
-    read.bytes !== null &&
-    sha256Hex(read.bytes) === file.attachment.contentSha256
-  );
-}
-
 const FILES_NOT_TAKEN = "The document did not take the attached files.";
 
-/** Stores lost files again. False: none was lost, or one cannot be kept. */
-async function storeLostFiles(
-  client: EngineClient,
-  files: ReadonlyArray<PreparedAttachment>,
-): Promise<boolean> {
-  let lostFile = false;
-  for (const file of files) {
-    if (await attachmentFileIsStored(client, file)) continue;
-    lostFile = true;
-    await writeAttachmentFile(client, file);
-    if (!(await attachmentFileIsStored(client, file))) return false;
-  }
-  return lostFile;
-}
-
 /**
- * Stores `files` and applies the edit that names them. The slots get their new
- * storage keys with the edit, so a refused one leaves them with their old files.
- *
- * Notes with the same file share it, so a sync pass or a deleted note can give up
- * the last row that names it in between, and the file goes. The engine then
- * refuses the edit without storing anything: store the lost files again and
- * repeat it once.
- *
- * Throws when the files are not attached in the end, so the caller can say so.
+ * Applies the edit that attaches files to `slotIds`. The engine stores the files
+ * in the same step. Throws when they are not attached in the end, so the caller
+ * can say so.
  */
-async function storeFilesAndApplyEdit(
+async function attachFiles(
   ctx: EngineDocumentOpsContext,
-  files: ReadonlyArray<PreparedAttachment>,
+  slotIds: ReadonlyArray<string>,
   edit: Parameters<EngineDocumentOpsContext["applyEdit"]>[0],
 ): Promise<void> {
-  const slotIds = new Set(files.map((file) => file.attachment.slotId));
-  const options = {
+  const isTaken = await ctx.applyEdit(edit, {
+    // The slots have a file again, also if it is the one that was lost.
     onBeforeApplySnapshot: () =>
       ctx.setAttachmentMeta(
-        {
-          ...ctx.getStorageKeysBySlot(),
-          ...Object.fromEntries(
-            files.map((file) => [file.attachment.slotId, file.storageKey]),
-          ),
-        },
+        ctx.getStorageKeysBySlot(),
         Object.fromEntries(
           Object.entries(ctx.getStatusBySlot()).filter(
-            ([slotId]) => !slotIds.has(slotId),
+            ([slotId]) => !slotIds.includes(slotId),
           ),
         ),
       ),
-  };
-  for (const file of files) await writeAttachmentFile(ctx.client, file);
-  let taken: boolean;
-  try {
-    taken = await ctx.applyEdit(edit, options);
-  } catch (error) {
-    const restored = await storeLostFiles(ctx.client, files).catch(() => false);
-    if (!restored) throw error;
-    taken = await ctx.applyEdit(edit, options);
-  }
-  if (!taken) throw new Error(FILES_NOT_TAKEN);
+  });
+  if (!isTaken) throw new Error(FILES_NOT_TAKEN);
 }
 
 export async function runEngineAttachFiles(
@@ -186,10 +117,8 @@ export async function runEngineAttachFiles(
 ): Promise<void> {
   // Opening it stores a document that is still blank, so a file that cannot be
   // read has to fail before that.
-  const prepared = await Promise.all(
-    files.map((file) =>
-      prepareAttachmentUploadPayload(file, crypto.randomUUID()),
-    ),
+  const attachments = await Promise.all(
+    files.map((file) => readAttachmentUpload(file, crypto.randomUUID())),
   );
   const canWrite = await ctx.openForWriting(() => true);
   if (files.length === 0) {
@@ -197,8 +126,9 @@ export async function runEngineAttachFiles(
     return;
   }
   if (!canWrite) throw new Error(FILES_NOT_TAKEN);
-  await storeFilesAndApplyEdit(ctx, prepared, {
-    attachments: prepared.map((item) => item.attachment),
+  const slotIds = attachments.map((attachment) => attachment.slotId);
+  await attachFiles(ctx, slotIds, {
+    attachments,
     kind: "addAttachments",
     settleDeferredInitialUpdate: true,
   });
@@ -210,35 +140,36 @@ export async function runEngineReplaceAttachment(
   file: DocumentAttachmentUpload,
 ): Promise<void> {
   // First, as in `runEngineAttachFiles`.
-  const prepared = await prepareAttachmentUploadPayload(file, slotId);
+  const attachment = await readAttachmentUpload(file, slotId);
   if (!(await ctx.openForWriting(() => true))) {
     throw new Error(FILES_NOT_TAKEN);
   }
-  await storeFilesAndApplyEdit(ctx, [prepared], {
-    attachment: prepared.attachment,
+  await attachFiles(ctx, [slotId], {
+    attachment,
     kind: "replaceAttachment",
     settleDeferredInitialUpdate: true,
   });
 }
 
-async function countRestoredAttachmentBlobs(
-  client: EngineClient,
+/** What became of the files of a restored version. */
+async function countRestoredFiles(
+  ctx: EngineDocumentOpsContext,
   attachments: NonNullable<DocumentRestoreContent["attachments"]>,
 ): Promise<{
   readonly failedCount: number;
   readonly missingCount: number;
   readonly recoveredCount: number;
 }> {
-  let recoveredCount = 0;
-  let missingCount = 0;
-  let failedCount = 0;
-  for (const att of attachments) {
-    const probe = await probeEngineAttachmentBlobKey(client, att.contentSha256);
-    if (probe.status === "found") recoveredCount += 1;
-    else if (probe.status === "failed") failedCount += 1;
-    else missingCount += 1;
-  }
-  return { failedCount, missingCount, recoveredCount };
+  const files = await checkEngineDocumentFiles(ctx, attachments).catch(
+    () => null,
+  );
+  const count = (states: ReadonlyArray<EngineCheckedDocumentFile["state"]>) =>
+    files?.filter(({ state }) => states.includes(state)).length ?? 0;
+  return {
+    failedCount: files ? count(["unreadable"]) : attachments.length,
+    missingCount: count(["lost", "not-yet-here"]),
+    recoveredCount: count(["held"]),
+  };
 }
 
 type RestoredAttachment = NonNullable<
@@ -349,7 +280,7 @@ export async function runEngineRestoreDocumentContent(
     await recoverReturnedFiles(ctx, returned, restored.documentId);
     if (content.attachments && options?.onAttachmentsRestored) {
       options.onAttachmentsRestored(
-        await countRestoredAttachmentBlobs(ctx.client, content.attachments),
+        await countRestoredFiles(ctx, content.attachments),
       );
     }
     return true;

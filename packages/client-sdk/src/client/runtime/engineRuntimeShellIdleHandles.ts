@@ -147,7 +147,6 @@ export function createIdleDeviceFirstContainerContents(): DeviceFirstContainerCo
     refreshRootLane: RESOLVE_FALSE,
     renameContainer: RESOLVE_NULL,
     requestSync: NOOP,
-    reslotLocalSystemContainer: RESOLVE_NULL,
     setContainerIcon: RESOLVE_NULL,
     setContainerPrimaryDocument: RESOLVE_NULL,
     shareWithGroup: RESOLVE_FALSE,

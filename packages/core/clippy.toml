@@ -6,4 +6,8 @@ allow-print-in-tests = true
 allow-dbg-in-tests = true
 cognitive-complexity-threshold = 15
 too-many-arguments-threshold = 7
+disallowed-methods = [
+  { path = "loro::LoroDoc::apply_diff", reason = "it brings Loro's undo, tree and movable list code into the engine's download; use `crdt::carry_edits`" },
+  { path = "loro::LoroDoc::revert_to", reason = "it calls `apply_diff`" },
+]
 msrv = "1.99.1"

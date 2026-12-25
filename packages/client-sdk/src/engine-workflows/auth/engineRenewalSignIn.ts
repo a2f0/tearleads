@@ -1,8 +1,8 @@
 import type { EngineShellSessionRenewalResult } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { readRecordField } from "../engineRemoteWorkflow";
 import {
-  resolveEngineLoginKey,
   runEngineRenewalLogin,
   settleEngineSignIn,
 } from "./engineAuthLoginHelpers";
@@ -40,34 +40,23 @@ export async function renewSessionViaEngine(
   if (settledByEngine) {
     return settledByEngine;
   }
-  const keyResolution = await resolveEngineLoginKey(
-    client,
-    apiBaseUrl,
-    tearleads,
-  );
-  if (!needsSignIn()) {
-    return null;
-  }
-  if (keyResolution.mode === "refused") {
-    return { signInRefusal: keyResolution.reason, status: "refused" };
-  }
   // The engine may still renew before this sign-in gets its turn. Both work:
   // the later one replaces the other, at the cost of one more sign-in.
   const login = await runEngineRenewalLogin({
     apiBaseUrl,
     client,
     identitySnapshot,
-    keyResolution,
     twoFactorDeviceToken: previous.twoFactorDeviceToken,
+    userId: previous.userId,
   });
   if (!isCurrent()) {
     return null;
   }
   if (!login.ok) {
-    return { signInRefusal: login.signInRefusal ?? null, status: "refused" };
+    return { signInRefusal: login.signInRefusal, status: "refused" };
   }
   const settled =
-    keyResolution.mode === "root"
+    readRecordField(login.data, "usedEnrolledDeviceKey") !== true
       ? await settleEngineSignIn({
           apiBaseUrl,
           client,

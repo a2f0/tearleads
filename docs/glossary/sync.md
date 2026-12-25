@@ -5,19 +5,23 @@
 A client's durable, monotonic local record of the newest verified signed
 [head](#head) it has accepted for an object or principal, used to refuse
 rollback. Production keeps a principal policy checkpoint (`principalType`,
-`principalId`, `version`, `stateHash`), an
-[access manifest](./access.md#access-manifest) checkpoint (`objectKind`,
-`organizationId`, `objectId`, `epoch`, `manifestHash`), and a
-[user device chain](../developer/user-device-state.md) checkpoint
+`principalId`, `version`, `stateHash`), an [access
+manifest](./access.md#access-manifest) checkpoint (`objectKind`,
+`organizationId`, `objectId`, `epoch`, `manifestHash`), and a [user device
+chain](../developer/user-device-state.md) checkpoint
 (`user_device_chain_checkpoints`, keyed by `identity_trust_domain`, `user_id`,
 and both root key fingerprints, recording `version` and `state_hash`). A served
 head below the checkpoint is rollback, the same version or epoch with a
 different hash is equivocation, and a newer head is accepted only when its
-signed chain extends the checkpoint. An
-[identity pin](./principals.md#identity-pin) is separate: it fixes one user's
-exact keys rather than tracking advancing signed state, and backup restore
-merges both monotonically. The word also names unrelated objects: local
-document-history Loro snapshots and transparency tree checkpoints.
+signed chain extends the checkpoint. An [identity
+pin](./principals.md#identity-pin) is separate: it fixes one user's exact keys
+rather than tracking advancing signed state. A backup restore changes no
+checkpoint of the device. What the file says beyond them is kept in
+`restored_checkpoints` and compared with the next state that the device
+verifies, but [refuses
+nothing](../backup-and-restore.md#how-far-the-server-had-got). The word also
+names unrelated objects: local document-history Loro snapshots and transparency
+tree checkpoints.
 
 Related docs:
 

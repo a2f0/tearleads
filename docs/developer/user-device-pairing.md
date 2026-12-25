@@ -125,7 +125,7 @@ reload or restart in two ways:
   a sign-in. No key the reloaded client holds opened that session, and the
   install has no root key to sign with instead, so the SDK gives the restored
   session the device key of the install's stored enrollment
-  ([`engineAuthLoginHelpers.ts`](../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts)):
+  ([`engineLiveSyncCredentials.ts`](../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)):
   the API accepts an artifact from any active device of the session's user.
 - **Device sign-in:** when a reload restores no session, the identity
   autopilot signs the install in with its device key

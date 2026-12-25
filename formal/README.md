@@ -31,7 +31,7 @@ cryptographic verification, database constraints, or integration tests.
   arbitrary sizes and histories—every Merkle tree size for transparency
   inclusion and consistency, arbitrary container path lengths, checkpoint
   chains, and KEK epoch histories, canonical UTF-16 ordering across all Unicode
-  scalars, monotonic `.tbu` v19 security-anchor restore merges, sync
+  scalars, `.tbu` v19 security-anchor restore merges, sync
   create-adoption, reconciliation-target, and system-slot fold rules, and HTTP
   slot admission for any set of operations in flight—with zero Lake
   dependencies, zero proof escapes, and an independent

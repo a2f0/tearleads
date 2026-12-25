@@ -112,6 +112,7 @@ fn remote_auth_login_with_two_factor_and_install_session_false() {
         "remoteAuthWorkflow",
         &json!({
             "operation": "login",
+            "addDevice": true,
             "userId": "u-1",
             "signingPublicKeyBase64": encode_canonical_base64(&pk),
             "signingSecretKeyBase64": encode_canonical_base64(&sk),
@@ -263,6 +264,7 @@ fn login_reports_session_install_skipped_on_user_id_mismatch() {
         "remoteAuthWorkflow",
         &json!({
             "operation": "login",
+            "addDevice": true,
             "userId": "usr-different-account",
             "signingPublicKeyBase64": encode_canonical_base64(&pk),
             "signingSecretKeyBase64": encode_canonical_base64(&sk),

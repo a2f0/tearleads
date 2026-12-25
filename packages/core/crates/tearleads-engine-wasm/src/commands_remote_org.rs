@@ -18,7 +18,6 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::verified_read::is_rollback_refusal;
 
-use crate::commands_remote_org_identity::merge_trusted_signers;
 pub(crate) use crate::commands_remote_org_local::OrgWorkflowSpec;
 #[cfg(test)]
 pub(crate) use crate::commands_remote_org_local::parse_org_workflow_spec;
@@ -35,7 +34,7 @@ use crate::sync_runtime::WasmSyncRuntime;
 #[path = "commands_remote_org_founder.rs"]
 pub(crate) mod founder;
 #[path = "commands_remote_org_unanswered.rs"]
-mod unanswered;
+pub(crate) mod unanswered;
 
 use unanswered::recover_saved_change;
 
@@ -326,20 +325,14 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             scope,
             signing_public_key,
             read_model_cursor,
-            signers,
-        } => {
-            let signers = merge_trusted_signers(signers.clone(), executor.as_deref());
-            recover_saved_change(
-                storage,
-                client,
-                scope,
-                signing_public_key,
-                read_model_cursor.as_deref(),
-                &signers,
-                now_ms,
-                now_iso,
-            )
-        }
+        } => recover_saved_change(
+            storage,
+            client,
+            scope,
+            signing_public_key,
+            read_model_cursor.as_deref(),
+            now_iso,
+        ),
         other => crate::commands_remote_org_mutations::execute_extended_org_workflow(
             storage, client, rng, held, executor, other, now_ms, now_iso,
         ),

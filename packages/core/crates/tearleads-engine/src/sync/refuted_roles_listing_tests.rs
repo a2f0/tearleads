@@ -95,6 +95,7 @@ fn answer(
 /// Looks the system folder up as the app does, and returns what it finds.
 fn look_up(db: &mut NativeSqliteConnection) -> Result<String, String> {
     let input = EnsureSystemContainerInput {
+        local_copy_id: None,
         organization_id: "org-1",
         parent_id: "root",
         system_slot: ROLE,

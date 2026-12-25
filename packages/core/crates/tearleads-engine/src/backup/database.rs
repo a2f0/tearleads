@@ -5,6 +5,7 @@ use tearleads_client::backup::table::{
     BackupIndex, BackupRow, BackupSqlValue, BackupTable, is_security_anchor_table_name,
 };
 use tearleads_client::ports::{SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
+use tearleads_client::repos::restored_checkpoints::replace_restored_checkpoints;
 use tearleads_client::repos::watermarks::forget_all_listing_marks;
 use tearleads_client::schema::{ensure_all_client_tables, run_local_repairs};
 use tearleads_core::canonical::StringSet;
@@ -340,6 +341,8 @@ pub struct RestoredDatabase {
     pub rebuilt_fts_tables: usize,
     /// Number of moves and links of the file that waited to be sent, and were left out.
     pub dropped_move_count: usize,
+    /// Number of attachments that waited to be uploaded, and were left out without their file.
+    pub dropped_file_count: usize,
 }
 
 /// Atomically replaces the rows of all non-device-local SQLite tables with those of
@@ -414,7 +417,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
             .filter(|t| !is_device_local_table_name(&t.name))
             .cloned()
             .collect();
-        let merged_tables =
+        let merged =
             merge_all_security_anchors(&current_anchors, &filtered_restored, now_ms as f64)?;
 
         for vt in virtual_tables.iter().rev() {
@@ -429,23 +432,25 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
                 &format!("DROP TABLE IF EXISTS {}", quote_sql_identifier(&tbl.name)),
             )?;
         }
-        for tbl in &merged_tables {
+        for tbl in &merged.tables {
             let _ = exec_plain(storage, &tbl.sql)?;
         }
-        for tbl in &merged_tables {
+        for tbl in &merged.tables {
             insert_backup_table(storage, tbl)?;
         }
         drop_unkept_tables(storage)?;
         migrate_into_own_tables(storage, schema_ms)?;
         // The backup can be older than a table, and the engine keeps running.
         ensure_all_client_tables(storage, schema_ms)?;
+        replace_restored_checkpoints(storage, &merged.restored_checkpoints)?;
         forget_all_listing_marks(storage)?;
         let dropped_move_count = drop_waiting_moves(storage, &signed_parents, now_iso)?;
-        check_waiting_work(storage, restored_files, &own_files)?;
+        let dropped_file_count = check_waiting_work(storage, restored_files, &own_files)?;
         reconcile_restored_backup_documents(storage, peer_salt, now_iso)?;
         Ok(RestoredDatabase {
             rebuilt_fts_tables: rebuild_all_fts5_tables(storage)?,
             dropped_move_count,
+            dropped_file_count,
         })
     })();
 

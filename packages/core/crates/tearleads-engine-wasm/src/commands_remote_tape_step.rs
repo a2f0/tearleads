@@ -361,9 +361,6 @@ impl WasmSyncRuntime {
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::ApproveDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::FinishDevicePairing { .. }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }
-                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::Login {
-                                    use_enrolled_device_key: true, ..
-                                }
                                 | crate::commands_remote_auth_parse::AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
                         )
                 ) || matches!(
@@ -377,7 +374,8 @@ impl WasmSyncRuntime {
                             OrgWorkflowSpec::FlushPersonalOrgRotation(ref flush)
                                 if !flush.include_all_members
                         )
-                ) {
+                ) || payload["usedEnrolledDeviceKey"] == true
+                {
                     crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
                     self.note_trust_commit();
                 } else if matches!(

@@ -1,9 +1,7 @@
 //! Local writes of an app device, made the way the app's editors make them:
 //! through the engine's own commands, each followed by a sync step.
 
-use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::document_write::random_uuid_v4;
-use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::engine::v1::apply_document_session_edit_request::Operation;
 use tearleads_proto::engine::v1::document_session_edit::Edit;
@@ -86,24 +84,11 @@ impl AppDevice {
         name: &str,
         bytes: &[u8],
     ) -> Result<(), SimError> {
-        let content_sha256 = hex_lower(&sha256_bytes(bytes));
-        let storage_key = format!("blob-local-{content_sha256}");
-        let _: pb::WriteBlobResponse = self.call(
-            rpc!(Blob, WriteBlob),
-            &pb::WriteBlobRequest {
-                storage_key: storage_key.clone(),
-                data: bytes.to_vec(),
-                encryption: None,
-            },
-        )?;
         let attachment = pb::DocumentAttachmentEditInput {
             slot_id: random_uuid_v4(&mut self.rng)?,
-            storage_key: Some(storage_key),
-            blob_id: None,
             name: name.to_owned(),
             mime_type: None,
-            byte_length: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-            content_sha256,
+            data: bytes.to_vec(),
         };
         self.edit_document(
             local_id,

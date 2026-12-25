@@ -124,7 +124,7 @@ test("DocumentsProvider full interactive CRDT, attachments, relink, restore, and
     });
     expect(captured.doc?.rows).toHaveLength(0);
 
-    // 3. attachFiles -> encrypted writeBlob + replaceAttachment + removeAttachment
+    // 3. attachFiles, which stores the encrypted file, replaceAttachment, and removeAttachment
     const payloadV1 = new TextEncoder().encode("hello-attachment-v1");
     act(() => {
       captured.doc?.attachFiles([

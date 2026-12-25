@@ -239,10 +239,11 @@ export async function lockContainerDeletion(
  */
 export async function commitContainerDeletion(input: {
   readonly executor: DatabaseTransaction;
+  readonly storeEvent: () => Promise<void>;
   readonly userId: string;
   readonly verifiedPath: readonly VerifiedContainerAccessManifest[];
 }): Promise<DeleteContainerOutcome> {
-  const { executor, userId, verifiedPath } = input;
+  const { executor, storeEvent, userId, verifiedPath } = input;
   const target = verifiedPath.at(-1);
   if (!target) {
     throw new DeleteContainerError("Container not found", 404);
@@ -270,11 +271,10 @@ export async function commitContainerDeletion(input: {
   });
   await lockMetadataDeletion(executor, metadataDocumentId);
   // deleteLeafContainerRow throws on a non-empty container (child or other
-  // linked document), so the teardown below only runs once the container is
-  // genuinely gone; the whole delete is one transaction, so a thrown 409 rolls
-  // back cleanly. There is no FK from the metadata document's rows to the
-  // container, so deleting the container row first is referentially safe.
+  // linked document), so the event and teardown below only run once the
+  // container is genuinely gone; any failure rolls the transaction back.
   await deleteLeafContainerRow({ containerId, executor, metadataDocumentId });
+  await storeEvent();
   await teardownContainerMetadataDocument({
     containerId,
     documentId: metadataDocumentId,

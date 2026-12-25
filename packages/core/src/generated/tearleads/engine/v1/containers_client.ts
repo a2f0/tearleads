@@ -106,6 +106,7 @@ export function createEngineContainerServiceClient(transport: CoreWasmTransport)
       assertWellFormedString("icon", request?.icon);
       assertWellFormedString("runtime peer seed", request?.runtimePeerSeed);
       assertWellFormedString("user id", request?.userId);
+      assertWellFormedString("local copy id", request?.localCopyId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineContainerService/EnsureSystemContainer", EnsureSystemContainerRequestSchema, EnsureSystemContainerResponseSchema, request);
     },
     renameContainer(request) {
@@ -251,6 +252,7 @@ export function createAsyncEngineContainerServiceClient(transport: CoreAsyncTran
       assertWellFormedString("icon", request?.icon);
       assertWellFormedString("runtime peer seed", request?.runtimePeerSeed);
       assertWellFormedString("user id", request?.userId);
+      assertWellFormedString("local copy id", request?.localCopyId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineContainerService/EnsureSystemContainer", EnsureSystemContainerRequestSchema, EnsureSystemContainerResponseSchema, request);
     },
     async renameContainer(request) {

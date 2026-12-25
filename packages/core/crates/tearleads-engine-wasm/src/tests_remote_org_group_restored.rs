@@ -1,7 +1,8 @@
 //! The policies of an organization after a backup is restored. The restore takes none
 //! of them from the file, so that a file cannot name the keys of a group.
 
-use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
+use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use tearleads_client::repos::restored_checkpoints::RESTORED_CHECKPOINT_CONTRADICTED;
 
 use super::*;
 use crate::tests_session_root_answers::restored_backup::BackupFile;
@@ -34,10 +35,10 @@ fn a_group_change_right_after_a_restore_reads_the_policies() {
     assert_eq!(incidents.unwrap(), []);
 }
 
-/// A device that has met nobody yet takes over how far the file has read. A server that
-/// tells it something else is refused, whichever of the two is wrong.
+/// Anybody can have written the file. If the server tells a new device something else,
+/// the device follows the server, and records that the two disagree.
 #[test]
-fn a_new_device_accepts_only_a_history_that_continues_the_file() {
+fn a_new_device_follows_the_server_if_a_file_says_something_else() {
     let (_, server) = with_a_custom_group();
     let honest = served_policy(&server, MEMBER_GRP)["currentState"]["stateHash"].clone();
     let honest = honest.as_str().unwrap().to_owned();
@@ -55,16 +56,18 @@ fn a_new_device_accepts_only_a_history_that_continues_the_file() {
         BackupFile::of(&elsewhere).restore_onto(&device.host);
         let storage = &mut HostStoragePort::new(&device.host);
         let restored = get_principal_policy_checkpoint(storage, "group", MEMBER_GRP);
-        let pin = restored.unwrap().unwrap().pin;
-        assert!(matches!(pin, PrincipalPolicyPin::Pinned { state_hash, .. } if state_hash == hash));
+        assert_eq!(restored.unwrap(), None);
 
-        let nobody = gen_keys(0xb1);
-        let read = load_history(&mut device, &server, &nobody, MEMBER_GRP);
-        assert_eq!(read["ok"], fits, "{read}");
+        let read = load_history(&mut device, &server, MEMBER_GRP);
+        assert_eq!(read["ok"], true, "{read}");
         let storage = &mut HostStoragePort::new(&device.host);
         let kept = get_current_principal_policy_bundle(storage, "group", MEMBER_GRP);
-        assert_eq!(kept.unwrap().is_some(), fits);
+        assert!(kept.unwrap().is_some());
         let incidents = list_security_incidents(storage, 10).unwrap();
         assert_eq!(incidents.len(), usize::from(!fits), "{incidents:?}");
+        for incident in incidents {
+            assert_eq!(incident.operation, RESTORED_CHECKPOINT_CONTRADICTED);
+            assert_eq!(incident.object_id.as_deref(), Some(MEMBER_GRP));
+        }
     }
 }

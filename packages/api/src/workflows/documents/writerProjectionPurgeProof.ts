@@ -68,10 +68,11 @@ async function loadDocumentPurgeAuthorizationMaterialWithCache(input: {
 export function loadDocumentPurgeAuthorizationMaterial(input: {
   readonly authorizingContainerManifestHashes: readonly string[];
   readonly executor: DatabaseSession;
+  readonly manifestCache?: Map<string, LoadedProjectionManifestBundle>;
 }): Promise<DocumentPurgeAuthorizationMaterial> {
   return loadDocumentPurgeAuthorizationMaterialWithCache({
     ...input,
-    manifestCache: new Map(),
+    manifestCache: input.manifestCache ?? new Map(),
   });
 }
 

@@ -13,13 +13,15 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  * - `restore`: the server served state behind what this device verified,
  *   which an honest server does only after a restore from a backup. The device
  *   is stranded until its local database is purged.
+ * - `followed`: a backup that was restored here says something else than the
+ *   server. Anybody can have written the file, so this device follows the server.
  * - `report`: data failed verification and was refused. The device kept its
  *   verified copy and continues once the server's data is repaired, unless it
  *   remembers wrong keys for somebody ({@link WRONG_KEYS_GUIDANCE}).
  * - `update`: a newer app version recorded a code this version does not know.
  */
 export type SecurityIncidentRecovery =
-  "copy" | "disclosed" | "report" | "restore" | "update";
+  "copy" | "disclosed" | "followed" | "report" | "restore" | "update";
 
 /** What tells incidents apart that need different guidance. */
 type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation"> &
@@ -114,26 +116,31 @@ const INCIDENT_GUIDANCE: Readonly<
   },
 };
 
+const guidanceFor =
+  (recovery: SecurityIncidentRecovery) =>
+  (title: string, explanation: string): SecurityIncidentGuidance => ({
+    explanation,
+    recovery,
+    title,
+  });
+
 /** What to say if this device used something false for a while. */
-function acceptedFalseData(
-  title: string,
-  explanation: string,
-): SecurityIncidentGuidance {
-  return { explanation, recovery: "disclosed", title };
-}
+const acceptedFalseData = guidanceFor("disclosed");
 
 /** What to say if this device refused data and kept its copy. */
-function refusedData(
-  title: string,
-  explanation: string,
-): SecurityIncidentGuidance {
-  return { explanation, recovery: "report", title };
-}
+const refusedData = guidanceFor("report");
+
+/** What to say if a restored backup and the server disagree. */
+const followedServer = guidanceFor("followed");
 
 /** The operations that the engine names when the code alone does not tell what to do. */
 const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
   new Map(
     Object.entries<SecurityIncidentGuidance>({
+      "backup.checkpoint": followedServer(
+        "Server and backup disagree",
+        "A backup that was restored on this device had another state of this item, or a later one, than the server shows. This device uses what the server shows.",
+      ),
       "container.deletion.verify": refusedData(
         "False deletion refused",
         "The server says that this folder was deleted, but its proof is not valid. This device did not accept it, so the change that it was making to a group was not made.",
@@ -144,7 +151,7 @@ const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
       ),
       "group.accepted": acceptedFalseData(
         "False group accepted",
-        "This device had accepted a false version of this group and no longer uses it. Changes you made here in folders shared with the group may not have been sent. First copy them somewhere else. Then remove this identity in Identity Manager and restore it from your recovery key. Do not restore a backup made on this device. It would bring the false version back.",
+        "This device had accepted a false version of this group and no longer uses it. Changes you made here in folders shared with the group may not have been sent. First copy them somewhere else. Then remove this identity in Identity Manager and restore it from your recovery key.",
       ),
       "organization.accepted": acceptedFalseData(
         "False organization accepted",
@@ -233,6 +240,11 @@ const RECOVERY_GUIDANCE: Readonly<
       "This device refused the data and kept the copy it had verified. The server's storage may be damaged or tampered with, so report it to whoever runs your server. Once the data is repaired there, this device continues on its own, unless it remembers wrong keys for somebody. If it reports that the server state went backwards instead, it had accepted the false data earlier: follow the steps shown for that.",
     title: "Data failed verification",
   },
+  followed: {
+    description:
+      "Nothing is blocked, and your edits are sent. If somebody else gave you the backup, the file may be wrong. If you made it yourself, the server may show an older state: either it was restored from a backup, or it is hiding later changes, such as the removal of a person from a group. Ask whoever runs your server. Until you know, check who is in a group before you share something new with it.",
+    title: "A restored backup says something else",
+  },
   restore: {
     description:
       "An honest server serves this only after it was restored from a backup, or if this device accepted false data earlier that has since been repaired, so ask whoever runs your server whether either happened. This device will not write over what it verified, so edits to the affected items stay here. If they confirm one, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key. That clears this device's checkpoints, unsent edits, and incident history. If they confirm neither, report it as possible tampering and keep this device as it is: its checkpoints are what detected it.",
@@ -256,11 +268,12 @@ export const WRONG_KEYS_GUIDANCE: SecurityIncidentRecoveryGuidance = {
   title: "If changes to a group keep failing",
 };
 
-/** Most urgent first: what got out, an item to save, a stranded device, then refused data. */
+/** Most urgent first: what got out, an item to save, a stranded device, a doubt, refused data. */
 const RECOVERY_ORDER: ReadonlyArray<SecurityIncidentRecovery> = [
   "disclosed",
   "copy",
   "restore",
+  "followed",
   "report",
   "update",
 ];
@@ -276,6 +289,7 @@ const RECOVERY_TONES: Readonly<
 > = {
   copy: "error",
   disclosed: "error",
+  followed: "warning",
   report: "warning",
   restore: "error",
   update: "info",
