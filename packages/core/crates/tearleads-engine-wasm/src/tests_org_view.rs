@@ -31,8 +31,9 @@ fn folder(h: &ProtoHarness, id: &str, organization_id: &str, name: &str) -> Test
     exec(
         h,
         r#"INSERT INTO "containers"
-             (id, organization_id, display_name, local_created_at, local_updated_at)
-           VALUES (?1, ?2, NULLIF(?3, ''), '2026-01-01', '2026-01-01')"#,
+             (id, organization_id, display_name, local_created_at, local_updated_at,
+              server_created_at)
+           VALUES (?1, ?2, NULLIF(?3, ''), '2026-01-01', '2026-01-01', '2026-01-01')"#,
         &[id, organization_id, name],
     )
 }
