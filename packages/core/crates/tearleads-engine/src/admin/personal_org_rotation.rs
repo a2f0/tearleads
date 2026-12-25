@@ -15,14 +15,14 @@ use crate::sync::SyncError;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::http::AdminHttpClient;
-use super::personal_org_rotation_rekey::{rotate_one_personal_group, should_rotate_group};
+use super::personal_org_rotation_rekey::rotate_one_personal_group;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, find_group_head_hash, load_group_summary,
     load_org_and_descriptor, trust_own_devices,
 };
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal_settlement::resend_before_rotation;
-use super::policy_mutations::OrganizationAuthorityDescriptor;
+use super::policy_mutations::{OrganizationAuthorityDescriptor, PrincipalMemberEnvelope};
 use super::policy_snapshot::parse_snapshot_from_summary;
 
 /// Authenticated signing & unwrap credentials for rotating a personal organization.
@@ -445,4 +445,17 @@ where
         )?
     };
     Ok((cur_org, cur_desc, cur_admins, members_summary))
+}
+
+fn should_rotate_group(
+    envelopes: &[PrincipalMemberEnvelope],
+    user_id: &str,
+    min_user_key_epoch: Option<u64>,
+) -> bool {
+    min_user_key_epoch.is_none_or(|min_ep| {
+        envelopes
+            .iter()
+            .find(|e| e.user_id == user_id)
+            .is_some_and(|e| e.user_key_epoch < min_ep)
+    })
 }

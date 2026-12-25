@@ -14,12 +14,15 @@ use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotation
 use super::personal_org_rotation_remat::{
     collect_member_targets, commit_rotated_group_with_rekeys, load_org_group_maps,
 };
-use super::personal_org_rotation_trust::{ResolvedRotationTrust, ensure_member_targets_resolved};
+use super::personal_org_rotation_trust::{
+    ResolvedRotationTrust, ensure_member_targets_resolved, refresh_own_devices,
+};
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_mutations::{
-    GroupPolicyUpdateContext, OrgDirectorySuccessorInput, OrganizationAuthorityDescriptor,
-    PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalSigner,
-    build_organization_directory_successor_policy, build_rotate_group_key_policy,
+    CurrentPrincipalPolicySnapshot, GroupPolicyUpdateContext, MemberEncryptionTarget,
+    OrgDirectorySuccessorInput, OrganizationAuthorityDescriptor, PrincipalHeadRef, PrincipalSigner,
+    SignedPrincipalPolicyOutput, build_organization_directory_successor_policy,
+    build_rotate_group_key_policy,
 };
 use super::policy_snapshot::{build_group_policy_ref, parse_snapshot_from_summary};
 use crate::sync::SyncError;
@@ -30,7 +33,7 @@ use crate::sync::mutations::{
 };
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
 pub(super) struct RekeyPlanState {
     pub(super) projections_by_id: BTreeMap<String, Value>,
@@ -257,19 +260,6 @@ where
     Ok(())
 }
 
-pub(super) fn should_rotate_group(
-    envelopes: &[PrincipalMemberEnvelope],
-    user_id: &str,
-    min_user_key_epoch: Option<u64>,
-) -> bool {
-    min_user_key_epoch.is_none_or(|min_ep| {
-        envelopes
-            .iter()
-            .find(|e| e.user_id == user_id)
-            .is_some_and(|e| e.user_key_epoch < min_ep)
-    })
-}
-
 /// The directory of the organization once one of its groups is at `head`.
 fn with_new_head(
     descriptor: &OrganizationAuthorityDescriptor,
@@ -280,6 +270,112 @@ fn with_new_head(
         .retain(|other| other.principal_id != head.principal_id);
     next.group_heads.push(head.clone());
     next
+}
+
+/// How many times one group rotation refreshes behind recipients after reading
+/// its folders before returning [`SyncError::RecipientBehind`].
+const MAX_BEHIND_RETRIES: usize = 2;
+
+/// Refreshes any user whose cached device target in `trust` is behind
+/// `checkpoints` (for example after a deletion proof warmed a newer device
+/// chain), then reloads `checkpoints`.
+fn refresh_behind_members<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    actor: &PersonalOrgRotationActor<'_>,
+    trust: &mut ResolvedRotationTrust,
+    checkpoints: &mut RecipientCheckpoints,
+    now_iso: &str,
+) -> Result<bool, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let mut behind: Vec<String> = trust
+        .user_targets
+        .iter()
+        .filter(|(_, target)| {
+            matches!(
+                checkpoints.check_target(target),
+                Err(SyncError::RecipientBehind(_))
+            )
+        })
+        .map(|(uid, _)| uid.clone())
+        .collect();
+    if behind.is_empty() {
+        return Ok(false);
+    }
+    if behind.iter().any(|uid| uid == actor.user_id) {
+        refresh_own_devices(storage, client, actor, trust, now_iso)?;
+    }
+    behind.retain(|uid| uid != actor.user_id);
+    for uid in &behind {
+        let _ = trust.member_targets.remove(uid);
+    }
+    ensure_member_targets_resolved(storage, client, trust, &behind, now_iso)?;
+    *checkpoints = RecipientCheckpoints::load_with_identities(storage)?;
+    Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sign_rotated_policies<R: RngPort + ?Sized>(
+    rng: &mut R,
+    actor: &PersonalOrgRotationActor<'_>,
+    checkpoints: RecipientCheckpoints,
+    org_snap: &CurrentPrincipalPolicySnapshot,
+    admins_snap: &CurrentPrincipalPolicySnapshot,
+    target_snap: &CurrentPrincipalPolicySnapshot,
+    descriptor: &OrganizationAuthorityDescriptor,
+    external_authority: Option<&PrincipalHeadRef>,
+    target_member_targets: &[MemberEncryptionTarget],
+    admin_targets: &[MemberEncryptionTarget],
+    now_iso: &str,
+) -> Result<
+    (
+        SignedPrincipalPolicyOutput,
+        String,
+        SignedPrincipalPolicyOutput,
+    ),
+    SyncError,
+> {
+    let signer = PrincipalSigner {
+        user_id: actor.user_id,
+        device_id: actor.signer_device_id,
+        signing_public_key: actor.signer_signing_public_key,
+        signing_secret_key: actor.signer_signing_secret_key,
+        checkpoints,
+    };
+    let rotated = build_rotate_group_key_policy(
+        rng,
+        &signer,
+        &GroupPolicyUpdateContext {
+            current: target_snap,
+            external_authority,
+            signed_at: now_iso,
+            container_mutations: None,
+        },
+        target_member_targets,
+    )?;
+    let next_enc_pk = rotated
+        .request_json
+        .pointer("/state/encapsulationPublicKey")
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::protocol("rotated group policy missing encapsulationPublicKey"))?
+        .to_owned();
+    let org_policy = build_organization_directory_successor_policy(
+        rng,
+        &signer,
+        &OrgDirectorySuccessorInput {
+            current: org_snap,
+            next_descriptor: &with_new_head(descriptor, &rotated.head),
+            admin_projection: &admins_snap.projection,
+            admin_targets,
+            signer_encryption_secret_key: None,
+            signed_at: now_iso,
+        },
+    )?;
+    Ok((rotated, next_enc_pk, org_policy))
 }
 
 /// Gives one group a new key. The policy is signed a second time if the group can give up
@@ -323,47 +419,28 @@ where
     member_ids.dedup();
     ensure_member_targets_resolved(storage, client, trust, &member_ids, now_iso)?;
 
-    let target_member_targets = collect_member_targets(trust, &target_snap.projection)?;
-    let admin_targets = collect_member_targets(trust, &admins_snap.projection)?;
+    let mut target_member_targets = collect_member_targets(trust, &target_snap.projection)?;
+    let mut admin_targets = collect_member_targets(trust, &admins_snap.projection)?;
+    let mut behind_retries = 0_usize;
     loop {
-        // The pass before may have verified newer devices of a member.
-        let signer = PrincipalSigner {
-            user_id: actor.user_id,
-            device_id: actor.signer_device_id,
-            signing_public_key: actor.signer_signing_public_key,
-            signing_secret_key: actor.signer_signing_secret_key,
-            checkpoints: RecipientCheckpoints::load_with_identities(storage)?,
-        };
-        let rotated = build_rotate_group_key_policy(
+        // An earlier pass or group may have verified newer devices of a member.
+        let mut checkpoints = RecipientCheckpoints::load_with_identities(storage)?;
+        if refresh_behind_members(storage, client, actor, trust, &mut checkpoints, now_iso)? {
+            target_member_targets = collect_member_targets(trust, &target_snap.projection)?;
+            admin_targets = collect_member_targets(trust, &admins_snap.projection)?;
+        }
+        let (rotated, next_enc_pk, org_policy) = sign_rotated_policies(
             rng,
-            &signer,
-            &GroupPolicyUpdateContext {
-                current: &target_snap,
-                external_authority: external_authority_head,
-                signed_at: now_iso,
-                container_mutations: None,
-            },
+            actor,
+            checkpoints,
+            &org_snap,
+            &admins_snap,
+            &target_snap,
+            descriptor,
+            external_authority_head,
             &target_member_targets,
-        )?;
-        let next_enc_pk = rotated
-            .request_json
-            .pointer("/state/encapsulationPublicKey")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                SyncError::protocol("rotated group policy missing encapsulationPublicKey")
-            })?
-            .to_owned();
-        let org_policy = build_organization_directory_successor_policy(
-            rng,
-            &signer,
-            &OrgDirectorySuccessorInput {
-                current: &org_snap,
-                next_descriptor: &with_new_head(descriptor, &rotated.head),
-                admin_projection: &admins_snap.projection,
-                admin_targets: &admin_targets,
-                signer_encryption_secret_key: None,
-                signed_at: now_iso,
-            },
+            &admin_targets,
+            now_iso,
         )?;
         let (caller_keys, group_policies) = load_org_group_maps(
             storage,
@@ -381,7 +458,7 @@ where
             now_epoch_ms,
         )?;
         let target_policy_before = build_group_policy_ref(target_summary, None);
-        let without_grant = commit_rotated_group_with_rekeys(
+        match commit_rotated_group_with_rekeys(
             storage,
             client,
             crypto,
@@ -400,12 +477,19 @@ where
             trust,
             now_iso,
             effects,
-        )?;
-        if without_grant.is_empty() {
-            return Ok(());
+        ) {
+            Ok(without_grant) if without_grant.is_empty() => return Ok(()),
+            Ok(without_grant) => {
+                // Nothing was sent. The group gives up these grants, so its policy is signed again.
+                let grants = &mut target_snap.grants;
+                grants.retain(|grant| !without_grant.contains(&grant.container_id));
+            }
+            Err(SyncError::RecipientBehind(Recipient::User(_)))
+                if behind_retries < MAX_BEHIND_RETRIES =>
+            {
+                behind_retries += 1;
+            }
+            Err(err) => return Err(err),
         }
-        // Nothing was sent. The group gives up these grants, so its policy is signed again.
-        let grants = &mut target_snap.grants;
-        grants.retain(|grant| !without_grant.contains(&grant.container_id));
     }
 }

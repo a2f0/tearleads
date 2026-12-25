@@ -47,6 +47,9 @@ pub(crate) struct StatefulPersonalOrgHttp {
     pub(crate) container: Value,
     /// The proof that it was, if there is one.
     pub(crate) deletion: Value,
+    /// Optional newer device chain installed when a container query arrives,
+    /// modeling another device advancing the chain mid-rotation.
+    pub(crate) next_chain: Option<StatefulDeviceChainHttp>,
 }
 
 impl StatefulPersonalOrgHttp {
@@ -66,6 +69,7 @@ impl StatefulPersonalOrgHttp {
             commit_count: 0,
             container: Value::Null,
             deletion: Value::Null,
+            next_chain: None,
         }
     }
 
@@ -150,6 +154,9 @@ impl HttpPort for StatefulPersonalOrgHttp {
             }
         }
         if base == "/containers/writer-projections/query" {
+            if let Some(next_chain) = self.next_chain.take() {
+                self.chain = next_chain;
+            }
             if !self.container.is_null() {
                 return Ok(encode_container_query_response(&[&self.container]));
             }

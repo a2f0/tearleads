@@ -81,9 +81,17 @@ where
                 exec.remove_verified_container_projection(container_id);
                 return Ok(Some(deleted_at));
             }
-            Err(ref err) if reads < MAX_READS && is_outdated_state_error(err) => {}
+            Err(ref err) if reads < MAX_READS && is_outdated_state_error(err) => {
+                exec.remove_verified_container_projection(container_id);
+            }
             // What this device knew may be older than what the user was shown.
-            Ok(None) | Err(SyncError::ContainerAuthorAccess(_)) if reads == 0 => {}
+            Ok(None) | Err(SyncError::ContainerAuthorAccess(_)) if reads == 0 => {
+                exec.remove_verified_container_projection(container_id);
+            }
+            Err(ref err) if is_outdated_state_error(err) => {
+                exec.remove_verified_container_projection(container_id);
+                return outcome;
+            }
             outcome => return outcome,
         }
     }
