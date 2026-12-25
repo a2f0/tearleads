@@ -65,10 +65,10 @@ use crate::{
     commands_slices::{cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command},
     commands_sync::{
         cmd_clear_session, cmd_install_blob_key, cmd_sync_http_error, cmd_sync_http_response,
-        cmd_sync_init, cmd_sync_logout, cmd_sync_query_container_projections,
-        cmd_sync_refresh_root_lane, cmd_sync_request_attachment, cmd_sync_request_crawl,
-        cmd_sync_request_document, cmd_sync_set_online, cmd_sync_set_session, cmd_sync_status,
-        cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
+        cmd_sync_init, cmd_sync_logout, cmd_sync_refresh_root_lane, cmd_sync_request_attachment,
+        cmd_sync_request_crawl, cmd_sync_request_document, cmd_sync_set_online,
+        cmd_sync_set_session, cmd_sync_status, cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close,
+        cmd_sync_ws_frame, cmd_sync_ws_open,
     },
     commands_sync_creds::cmd_sync_install_credentials,
     commands_thumbnails::{
@@ -286,9 +286,6 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncRefreshRootLane" => cmd_sync_refresh_root_lane(host, state, params),
         "syncRequestDocumentSync" => cmd_sync_request_document(host, state, params),
         "syncRequestAttachmentSync" => cmd_sync_request_attachment(state, params),
-        "syncQueryContainerProjections" => {
-            cmd_sync_query_container_projections(host, state, params)
-        }
         "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),

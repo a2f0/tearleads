@@ -418,28 +418,16 @@ fn step_driven_sync_workflows_and_purge_checkpoint_skip() {
     let started = call_state(
         &host,
         &mut state,
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": ["ctr-1"] }),
+        "remoteAuthWorkflow",
+        &json!({ "operation": "listSessions" }),
     );
     assert_eq!(started["ok"], true);
     let req_id = started["result"]["pendingHttpRequestId"].as_u64().unwrap();
     let effects = started["result"]["effects"].as_array().unwrap();
     assert_eq!(effects[0]["type"], "sendHttp");
-    assert_eq!(
-        effects[0]["url"],
-        "https://api.example/containers/writer-projections/query"
-    );
+    assert_eq!(effects[0]["url"], "https://api.example/auth/sessions");
 
-    let answer = serde_json::to_vec(&json!({
-        "bundles": {},
-        "omittedBundles": [],
-        "policyEvidenceByOrganization": {},
-        "results": [{
-            "containerId": "ctr-1",
-            "failure": { "status": 404, "code": "not_found", "error": "missing" }
-        }]
-    }))
-    .unwrap();
+    let answer = serde_json::to_vec(&json!({ "sessions": [] })).unwrap();
     let delivered = call_state(
         &host,
         &mut state,
@@ -451,13 +439,8 @@ fn step_driven_sync_workflows_and_purge_checkpoint_skip() {
             "bodyBase64": encode_canonical_base64(&answer)
         }),
     );
-    assert_eq!(
-        delivered["result"]["lastWorkflowResult"]["kind"],
-        "containerProjectionsQuery"
-    );
-    assert_eq!(delivered["result"]["lastWorkflowResult"]["ok"], true);
-    assert_eq!(
-        delivered["result"]["lastWorkflowResult"]["results"][0]["containerId"],
-        "ctr-1"
-    );
+    let result = &delivered["result"]["lastWorkflowResult"];
+    assert_eq!(result["kind"], "remoteAuthWorkflow");
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["data"]["sessions"], json!([]));
 }

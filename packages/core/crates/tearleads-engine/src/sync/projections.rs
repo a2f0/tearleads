@@ -47,18 +47,12 @@ pub const MAX_CONTAINER_KEK_WRAPS_PER_EPOCH: usize = 16;
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid input, HTTP error, or malformed response.
-pub fn query_container_writer_projections<H, K>(
-    client: &mut SyncHttpClient<'_, H, K>,
+pub fn query_container_writer_projections(
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     container_ids: &[String],
-    include_metadata_document: bool,
     held: &mut HeldProjectionCitations,
-) -> Result<DecodedContainerProjectionBatch, SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let extra = include_metadata_document.then_some("includeMetadataDocument");
-    query_containers(client, container_ids, extra, held)
+) -> Result<DecodedContainerProjectionBatch, SyncError> {
+    query_containers(client, container_ids, None, held)
 }
 
 /// As [`query_container_writer_projections`], and asks for the proof of every container

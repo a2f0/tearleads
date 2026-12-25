@@ -100,6 +100,16 @@ lists the documents that the device holds. Choose by what the caller shows:
   propagate session lifetime checks (`captureSignIn`) before mutating local or
   remote state.
 
+## Who Can Open A Folder
+
+[`runEngineReadFolderAccess`](../../../packages/client-sdk/src/engine-workflows/org/engineFolderAccess.ts)
+returns the grants of a folder and of the folders above it, and the signed state
+and key epoch of each. All of it is what the engine has checked
+([forged grant views](../../security-guarantees/boundaries.md#forged-object-grant-view)).
+A folder that the server does not hand out is `unavailable`, and any other
+failure is thrown. So a caller never mistakes a missing answer for a folder that
+nobody can open.
+
 ## Failed Shares
 
 A container store's `shareWithUser` and `shareWithGroup` throw a failure that

@@ -9,7 +9,6 @@ import {
 } from "./engineRemoteWorkflow";
 import { WorkflowNotStartedError } from "./engineRemoteWorkflowError";
 import { fakeWorkflowEngine } from "./engineWorkflowFake.testFixtures";
-import { runEngineSyncQueryContainerProjections } from "./org/engineContainerRemoteWorkflow";
 
 const BUSY = new Error(
   "[sync_http_busy] another sync HTTP operation is already in flight",
@@ -327,10 +326,9 @@ test("an attempt never begins for a caller that already gave up", async () => {
 
 test("a read that may not start any more never reaches the engine", async () => {
   const engine = syncingEngine();
-  const read = runEngineSyncQueryContainerProjections(
+  const read = runEngineRemoteAuthWorkflow(
     engine.client,
-    ["ctr-1"],
-    false,
+    { operation: "listSessions" },
     { mayStart: () => false },
   );
   await expect(read).rejects.toBeInstanceOf(WorkflowNotStartedError);

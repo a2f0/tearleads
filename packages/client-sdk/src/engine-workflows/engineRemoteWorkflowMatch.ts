@@ -10,7 +10,7 @@ import { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 const BUSY_RETRY_FALLBACK_MS = 25;
 /** A renewal can back off for a minute, and a status announces its end. */
 const RENEWAL_RETRY_FALLBACK_MS = 1_000;
-/** What the engine says of work it refused or cut short to renew its session. */
+/** What the engine says of work that it refuses while it renews its session. */
 const SESSION_RENEWING = "the session is being renewed";
 /** What the engine adds for a read whose read model another request reads. */
 const READ_MODEL_BUSY = "for the same read model";
@@ -32,20 +32,14 @@ export interface EngineRemoteWorkflowOptions {
  * Whether the engine ended a workflow without its answer because the server
  * refused the session, and nothing it sent can have changed the server. The
  * engine renews the session by itself, so the same workflow can then succeed.
- * Only a remote workflow's result has an error code; a cancelled sync read has
- * the engine's message alone.
  */
 export function wasCutShortByRenewal(
   result: EngineWasmSyncWorkflowResult,
 ): boolean {
-  if (result.ok) return false;
-  if ("serverMayHaveCommitted" in result && result.serverMayHaveCommitted) {
-    return false;
-  }
-  const errorCode = "errorCode" in result ? result.errorCode : null;
   return (
-    errorCode === "session_refresh_required" ||
-    result.error === SESSION_RENEWING
+    !result.ok &&
+    !result.serverMayHaveCommitted &&
+    result.errorCode === "session_refresh_required"
   );
 }
 

@@ -141,36 +141,37 @@ describe("waitForHttpSlotFree", () => {
   });
 });
 
-type QueryResult = Extract<
-  EngineWasmSyncWorkflowResult,
-  { readonly kind: "containerProjectionsQuery" }
->;
+const READ = {
+  kind: "remoteAuthWorkflow",
+  operation: "listSessions",
+} as const;
 
-function queryResult(requestId: number, ok: boolean): QueryResult {
+function readResult(
+  requestId: number,
+  ok: boolean,
+): EngineWasmSyncWorkflowResult {
   return ok
-    ? { kind: "containerProjectionsQuery", ok, requestId, results: [] }
+    ? { ...READ, data: {}, ok, requestId }
     : {
+        ...READ,
         error: "sync logged out while request was in flight",
-        kind: "containerProjectionsQuery",
         ok,
         requestId,
       };
 }
 
-function awaitQuery(
+function awaitRead(
   client: EngineClient,
   signal?: AbortSignal,
-): Promise<QueryResult> {
-  return dispatchAndAwaitWorkflowResult<QueryResult>({
+): Promise<EngineWasmSyncWorkflowResult> {
+  return dispatchAndAwaitWorkflowResult<EngineWasmSyncWorkflowResult>({
     client,
-    command: {
-      containerIds: ["ctr-1"],
-      method: "syncQueryContainerProjections",
-    },
-    match: (workflow, expectedId): workflow is QueryResult =>
-      workflow.kind === "containerProjectionsQuery" &&
+    command: { input: { operation: READ.operation }, method: READ.kind },
+    match: (workflow, expectedId): workflow is EngineWasmSyncWorkflowResult =>
+      workflow.kind === READ.kind &&
+      workflow.operation === READ.operation &&
       (expectedId === null || workflow.requestId === expectedId),
-    operationLabel: "syncQueryContainerProjections",
+    operationLabel: READ.operation,
     signal,
     timeoutMs: 200,
   });
@@ -224,11 +225,11 @@ describe("wasDroppedWhileStarting", () => {
 
 describe("dispatchAndAwaitWorkflowResult", () => {
   test("takes a cached answer while background sync has a request in flight", async () => {
-    const answer = queryResult(9, true);
+    const answer = readResult(9, true);
     const { client } = scriptedClient([
       { lastWorkflowResult: answer, pendingHttpRequestId: 7 },
     ]);
-    expect(await awaitQuery(client)).toEqual(answer);
+    expect(await awaitRead(client)).toEqual(answer);
   });
 
   test("answers every caller whose workflow was cancelled", async () => {
@@ -236,33 +237,33 @@ describe("dispatchAndAwaitWorkflowResult", () => {
       { pendingHttpRequestId: 5 },
       { pendingHttpRequestId: 6 },
     ]);
-    const waiting = [awaitQuery(client), awaitQuery(client)];
+    const waiting = [awaitRead(client), awaitRead(client)];
     await Bun.sleep(5);
-    const cancelled = [queryResult(5, false), queryResult(6, false)];
+    const cancelled = [readResult(5, false), readResult(6, false)];
     emit({
       cancelledWorkflowResults: cancelled,
-      lastWorkflowResult: queryResult(5, false),
+      lastWorkflowResult: readResult(5, false),
     });
     expect(await Promise.all(waiting)).toEqual(cancelled);
   });
 
   test("a workflow that ends too late is told apart from one that failed", async () => {
     const { client } = scriptedClient([{ pendingHttpRequestId: 5 }]);
-    await expect(awaitQuery(client)).rejects.toThrow(WorkflowTimeoutError);
+    await expect(awaitRead(client)).rejects.toThrow(WorkflowTimeoutError);
   });
 
   test("a caller that gave up takes no result", async () => {
     const unnamed = { pendingHttpRequestId: null };
     const { client, emit } = scriptedClient([unnamed, unnamed]);
     const gaveUp = new AbortController();
-    const first = awaitQuery(client, gaveUp.signal);
+    const first = awaitRead(client, gaveUp.signal);
     first.catch(() => undefined);
-    const second = awaitQuery(client);
+    const second = awaitRead(client);
     await Bun.sleep(5);
     // The result arrives before the first caller's rejection is delivered.
     gaveUp.abort();
-    emit({ lastWorkflowResult: queryResult(5, true) });
-    expect(await second).toEqual(queryResult(5, true));
+    emit({ lastWorkflowResult: readResult(5, true) });
+    expect(await second).toEqual(readResult(5, true));
     await expect(first).rejects.toThrow("aborted");
   });
 
@@ -270,16 +271,16 @@ describe("dispatchAndAwaitWorkflowResult", () => {
     // Neither start names its workflow, so each caller takes any result.
     const unnamed = { pendingHttpRequestId: null };
     const { client, emit } = scriptedClient([unnamed, unnamed]);
-    const taken: QueryResult[] = [];
-    const callers = [awaitQuery(client), awaitQuery(client)].map((caller) =>
+    const taken: EngineWasmSyncWorkflowResult[] = [];
+    const callers = [awaitRead(client), awaitRead(client)].map((caller) =>
       caller.then((result) => taken.push(result)),
     );
     await Bun.sleep(5);
-    emit({ lastWorkflowResult: queryResult(5, true) });
+    emit({ lastWorkflowResult: readResult(5, true) });
     await Bun.sleep(5);
-    expect(taken).toEqual([queryResult(5, true)]);
-    emit({ lastWorkflowResult: queryResult(6, true) });
+    expect(taken).toEqual([readResult(5, true)]);
+    emit({ lastWorkflowResult: readResult(6, true) });
     await Promise.all(callers);
-    expect(taken).toEqual([queryResult(5, true), queryResult(6, true)]);
+    expect(taken).toEqual([readResult(5, true), readResult(6, true)]);
   });
 });

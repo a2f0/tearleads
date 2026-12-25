@@ -255,11 +255,9 @@ export {
   transitionEngineWasmHostState,
 } from "./engineWasmState";
 export type {
-  EngineWasmContainerProjectionItem,
   EngineWasmHostEffect,
   EngineWasmOrganizationMembership,
   EngineWasmPendingDocumentSync,
-  EngineWasmProjectionFailure,
   EngineWasmRealtimeState,
   EngineWasmRefreshRootLaneOptions,
   EngineWasmRemoteWorkflowKind,

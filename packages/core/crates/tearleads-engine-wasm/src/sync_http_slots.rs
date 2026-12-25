@@ -13,7 +13,7 @@ use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 
 use crate::commands_remote_org::OrgWorkflowSpec;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::remote_operations::{ContainerOperation, OrgOperation, SyncReadOperation};
+use crate::remote_operations::{ContainerOperation, OrgOperation};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState};
 use crate::session_renewal::SessionStanding;
 use crate::sync_effects::PendingHttpOp;
@@ -47,9 +47,7 @@ impl RemoteWorkflowOpState {
             Self::OrgReadModel(st) => {
                 (!st.background).then(|| OrgOperation::SyncReadModel.policy())
             }
-            Self::VerifyDocumentHistory(_) => {
-                Some(ContainerOperation::VerifyDocumentHistory.policy())
-            }
+            Self::SteppedRead(st) => Some(st.read.operation().policy()),
             Self::RecoverDetachedAttachments(_) => {
                 Some(ContainerOperation::RecoverDetachedAttachments.policy())
             }
@@ -75,12 +73,10 @@ impl RemoteWorkflowOpState {
 impl PendingHttpOp {
     /// Policy of an operation that a caller waits for, unless it replays.
     pub(crate) fn foreground_policy(&self) -> Option<WorkflowExecutionPolicy> {
-        let operation = match self {
-            Self::RemoteWorkflow(op) => return op.foreground_policy(),
-            Self::ContainerProjectionsQuery(_) => SyncReadOperation::ContainerProjections,
-            _ => return None,
-        };
-        Some(operation.policy())
+        match self {
+            Self::RemoteWorkflow(op) => op.foreground_policy(),
+            _ => None,
+        }
     }
 
     pub(crate) fn slot_use(&self) -> HttpSlotUse<'_> {
@@ -120,18 +116,8 @@ impl PendingHttpOp {
         }
         Some(match self {
             Self::RemoteWorkflow(op) => op.workflow_id(),
-            Self::ContainerProjectionsQuery(op) => op.workflow_request_id,
             other => other.request_id(),
         })
-    }
-
-    /// Whether this foreground read was sent for a user other than `current`.
-    /// Other operations check their own user while they finish.
-    pub(crate) fn reads_for_another_user(&self, current: Option<&str>) -> bool {
-        match self {
-            Self::ContainerProjectionsQuery(op) => op.session_user_id.as_deref() != current,
-            _ => false,
-        }
     }
 
     /// Whether the operation stops when the session it was sent under is refused.

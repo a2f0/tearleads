@@ -1,5 +1,4 @@
 const MAX_QUERY_ID_LIST_ITEMS = 10_000;
-const MAX_PROJECTION_QUERY_CONTAINERS = 1_000;
 
 export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "bootstrapLocalRootContainer",
@@ -28,7 +27,6 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "syncRequestDocumentSync",
   "syncRequestAttachmentSync",
   "syncWantGroupNames",
-  "syncQueryContainerProjections",
 ]);
 
 function prop(obj: Record<string, unknown>, key: string): unknown {
@@ -343,19 +341,6 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
   [
     "syncWantGroupNames",
     (obj) => isNonEmptyString(prop(obj, "organizationId")),
-  ],
-  [
-    "syncQueryContainerProjections",
-    (obj) => {
-      const ids = prop(obj, "containerIds");
-      return (
-        Array.isArray(ids) &&
-        ids.length > 0 &&
-        ids.length <= MAX_PROJECTION_QUERY_CONTAINERS &&
-        ids.every(isNonEmptyString) &&
-        isOptBool(prop(obj, "includeMetadataDocument"))
-      );
-    },
   ],
 ]);
 

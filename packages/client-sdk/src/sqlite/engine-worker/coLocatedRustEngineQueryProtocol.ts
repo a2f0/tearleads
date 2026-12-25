@@ -163,12 +163,6 @@ export type CoLocatedRustEngineQueryRequest =
       readonly id: number;
       readonly method: "syncWantGroupNames";
       readonly organizationId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncQueryContainerProjections";
-      readonly containerIds: ReadonlyArray<string>;
-      readonly includeMetadataDocument?: boolean;
     };
 
 type OmitQueryRequestId<T> = T extends { readonly id: number }
