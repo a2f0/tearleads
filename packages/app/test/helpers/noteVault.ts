@@ -16,7 +16,7 @@ const FOLDER_ID = "folder-note-vault";
 type Dispatch = EngineClient["dispatch"];
 
 /** The engine `client` with some of its methods replaced. */
-export function engineWith(
+function engineWith(
   client: EngineClient,
   replaced: Partial<EngineClient>,
 ): EngineClient {
