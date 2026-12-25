@@ -22,7 +22,7 @@ use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::step_projection::ProjectionTarget;
 use super::step_projection_checkpoints::record_keying_security_incident;
 use super::step_projection_codec::{VerifiedServedBatch, is_served_document};
-use super::vouched_users::{VouchedUsers, accept_served};
+use super::vouched_users::{VouchedUsers, accept_served, older_devices};
 use super::{SyncError, WriterKeyMap};
 
 /// Reads the signers of `projection` and `extras` whose keys the executor lacks. Those
@@ -218,7 +218,7 @@ pub(super) fn retain_staged_for_group_refs(
     staged.policy_signers.retain_users(&kept_signers);
 }
 
-/// Records `err`, refused while verifying `target`, as a security incident.
+/// Records `err`, refused for good while verifying `target`, as a security incident.
 pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
     target: &ProjectionTarget,
@@ -246,7 +246,7 @@ pub(super) fn record_projection_incident<S: StoragePort + ?Sized>(
         object_kind,
         Some(object_id),
         None,
-        err,
+        older_devices(err).as_ref().unwrap_or(err),
         now_iso,
     );
 }

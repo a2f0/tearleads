@@ -7,6 +7,8 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::identity_pins::user_of_device_chain_scope;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
@@ -347,6 +349,18 @@ pub(crate) fn of_devices(user_id: &str, err: SyncError) -> SyncError {
         }
         err => err,
     }
+}
+
+/// `err` as a refusal that names the user, if the server showed older devices of somebody than
+/// this device has verified. Only for a caller that has looked for an excuse: another operation
+/// can have read further meanwhile.
+pub(super) fn older_devices(err: &SyncError) -> Option<SyncError> {
+    let SyncError::Repo(RepoError::RollbackDetected { scope, .. }) = err else {
+        return None;
+    };
+    let user_id = user_of_device_chain_scope(scope)?;
+    let refusal = KeyingRefusal::verification(KeyingVerificationCode::Rollback, err.to_string());
+    Some(of_devices(user_id, SyncError::Keying(refusal)))
 }
 
 /// The user whose devices `err` refuses, if it says so.

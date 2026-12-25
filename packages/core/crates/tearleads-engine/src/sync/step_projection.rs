@@ -337,7 +337,7 @@ impl FetchVerifiedProjectionStep {
                     }
                     Err(err) => self
                         .refetch_unless_final(err, true, warmed_users)
-                        .inspect_err(|err| sub.record_refusal(deps, err))?,
+                        .inspect_err(|err| sub.record_final_refusal(deps, err))?,
                 },
             }
         }

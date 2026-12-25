@@ -4,8 +4,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::repos::identity_pins::{
+    advance_user_device_chain_checkpoint, get_user_device_chain_checkpoint,
+};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::admin_roster_vouching_fixtures::{NOW_ISO, ORIGIN, RosterUser};
@@ -15,6 +19,7 @@ use crate::test_support::TestRng;
 
 use super::content_key_signer_fixture::DOC;
 use super::coordinator_types::classify_sync_error;
+use super::hex_lower;
 use super::mutations::ContainerShareRecipient;
 use super::purge_world::{ALICE_, CAROL_, DAVE_, EVE_, Person, ROOT, TRASH, World};
 use super::purge_world_people::carol_adds_dave;
@@ -238,6 +243,32 @@ fn a_second_history_of_a_signers_devices_deletes_nothing_and_is_recorded_once() 
     }
 }
 
+/// The same if the list is only older than the one that this device has verified. Nobody can
+/// have read further meanwhile, as nothing else runs.
+#[test]
+fn an_older_history_of_a_signers_devices_is_recorded_for_them() {
+    let mut world = deleted_by_dave(true);
+    verify_longer_list_of(&mut world, &DAVE_);
+    let expected = ("rollback", "container.recipient.verify");
+    keeps_the_note(&mut world, expected, ("user", DAVE_.user.user_id));
+}
+
+/// This device has verified one more change of the person's devices than the server shows.
+fn verify_longer_list_of(world: &mut World, person: &Person) {
+    let fingerprint = |key: &[u8]| hex_lower(&sha256_bytes(key));
+    let known = get_user_device_chain_checkpoint(
+        &mut world.db,
+        ORIGIN,
+        person.user.user_id,
+        &fingerprint(&person.actor.author.signer_public_key),
+        &fingerprint(&person.actor.target.public_key),
+    );
+    let mut longer = known.unwrap().unwrap();
+    longer.version += 1;
+    longer.state_hash = "e".repeat(64);
+    let _ = advance_user_device_chain_checkpoint(&mut world.db, &longer).unwrap();
+}
+
 fn other_list_of(person: &Person) -> RosterUser {
     person.user.with_another_list(&mut TestRng(98))
 }
@@ -278,23 +309,6 @@ fn keeps_the_note(world: &mut World, expected: (&str, &str), subject: (&str, &st
 /// the other list of her devices while it reads the folder, before it can check the deletion.
 #[test]
 fn a_second_history_of_who_signed_a_groups_policy_is_recorded() {
-    let changed_by_carol = |is_known: bool| {
-        let mut world = World::new();
-        world.move_note(&ALICE_, TRASH);
-        world.delete_note(&ALICE_);
-        world.rekey(TRASH);
-        if is_known {
-            world.trust(&CAROL_);
-            carol_adds_dave(&mut world.people);
-            world.sync_note();
-        } else {
-            world.sync_note();
-            carol_adds_dave(&mut world.people);
-        }
-        world.restart();
-        assert_eq!(world.trusts(&CAROL_), is_known);
-        world
-    };
     let id = CAROL_.user.user_id;
     let theirs = EVE_.user.user_id;
     for (is_known, code) in [(true, "equivocation"), (false, "object_mismatch")] {
@@ -313,4 +327,32 @@ fn a_second_history_of_who_signed_a_groups_policy_is_recorded() {
         let expected = (code, "container.recipient.verify");
         keeps_the_note(&mut world, expected, ("user", id));
     }
+}
+
+/// The same if her list is only older.
+#[test]
+fn an_older_history_of_who_signed_a_groups_policy_is_recorded() {
+    let mut world = changed_by_carol(true);
+    verify_longer_list_of(&mut world, &CAROL_);
+    let expected = ("rollback", "container.recipient.verify");
+    keeps_the_note(&mut world, expected, ("user", CAROL_.user.user_id));
+}
+
+/// Alice deleted the note, and Carol changed the group afterwards.
+fn changed_by_carol(is_known: bool) -> World {
+    let mut world = World::new();
+    world.move_note(&ALICE_, TRASH);
+    world.delete_note(&ALICE_);
+    world.rekey(TRASH);
+    if is_known {
+        world.trust(&CAROL_);
+        carol_adds_dave(&mut world.people);
+        world.sync_note();
+    } else {
+        world.sync_note();
+        carol_adds_dave(&mut world.people);
+    }
+    world.restart();
+    assert_eq!(world.trusts(&CAROL_), is_known);
+    world
 }

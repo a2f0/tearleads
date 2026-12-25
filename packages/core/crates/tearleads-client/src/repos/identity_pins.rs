@@ -411,6 +411,13 @@ pub fn is_device_chain_scope(scope: &str) -> bool {
     scope.starts_with(DEVICE_CHAIN_SCOPE)
 }
 
+/// The user of a [`device_chain_scope`].
+#[must_use]
+pub fn user_of_device_chain_scope(scope: &str) -> Option<&str> {
+    let named = scope.strip_prefix(DEVICE_CHAIN_SCOPE)?;
+    Some(named.rsplit_once('/')?.1)
+}
+
 /// Monotonically advances a `user_device_chain_checkpoints` pin, rejecting
 /// rollbacks and same-version equivocation.
 ///
