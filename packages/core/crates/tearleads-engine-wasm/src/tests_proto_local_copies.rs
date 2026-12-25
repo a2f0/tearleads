@@ -121,13 +121,14 @@ fn a_fold_is_told_to_every_view_that_shows_its_documents() -> TestRes {
     assert_eq!(folder_of_note(&h)?, Some(copy.clone()));
 
     seed_read_name(&h.host, "account", "meta-account");
+    init_authed_sync(&h.host, &mut h.state);
+    let _ = take_due_lanes(&mut h)?;
+    // The start of a sync tells every view, so this comes after it.
     let views = ["explorer", "contacts", "document-session", "favorites"];
     let mut before = Vec::new();
     for view in views {
         before.push(h.slice_rev(view)?);
     }
-    init_authed_sync(&h.host, &mut h.state);
-    let _ = take_due_lanes(&mut h)?;
     let folded = ensure(&mut h, CURRENT, Some(&copy))?;
     assert!(folded.documents_moved && !folded.promoted && !folded.created);
     assert_eq!(folded.container.ok_or("no folder")?.id, "account");
