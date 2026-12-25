@@ -71,17 +71,21 @@ test("a member keeps access while any of its groups still grants it", async () =
   await expectAccess(world, document);
 
   // The names of groups hang on the key of the root folder. A device that comes after
-  // that key was renewed names a new group.
+  // that key was renewed names a new group, and another one reads the name.
   const root = world.root(alice);
   await world.shareWithGroup(alice, root, readers, "read");
   await expectAccess(world, document);
   const before = await world.keyEpoch(alice, root);
   await world.removeFromGroup(alice, readers, carol);
+  expect(await world.keyEpoch(alice, root)).toBeGreaterThan(before);
   const fresh = await world.newDevice(alice);
   await fresh.holdFolder(root.id);
   const later = await fresh.sdk.organizations.createGroup("Later");
-  expect(later.name).toBe("Later");
-  expect(await world.keyEpoch(alice, root)).toBeGreaterThan(before);
+  await laptop.sdk.organizations.loadDirectoryAndGroups();
+  await laptop.idle();
+  const listed = await laptop.sdk.organizations.loadDirectoryAndGroups();
+  const names = listed?.groups.map(({ groupId, name }) => [groupId, name]);
+  expect(names).toContainEqual([later.groupId, "Later"]);
   await expectAccess(world, document);
 
   for (let index = 1; index < epochs.length; index += 1) {
