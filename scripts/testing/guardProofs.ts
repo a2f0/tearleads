@@ -133,7 +133,8 @@ function runTests(args: string[]): TestRun {
     stdout: "pipe",
     stderr: "pipe",
   });
-  const output = `${run.stdout}\n${run.stderr}`;
+  // The tests come last, because only the end is shown when they fail.
+  const output = `${run.stderr}\n${run.stdout}`;
   const named = (end: string) =>
     [
       ...output.matchAll(new RegExp(`^test (\\S+).* \\.\\.\\. ${end}$`, "gm")),
@@ -211,7 +212,9 @@ function prove(part: number, parts: number): void {
     const run = runTests(removal.test);
     if (run.exitCode !== 0 || run.passed.size === 0) {
       console.log(tail(run.output));
-      throw new Error(`with every guard in place: ${key(removal)}`);
+      throw new Error(
+        `with every guard in place, ${key(removal)}: ${run.failed.join(", ") || "no test ran"}`,
+      );
     }
     console.log(`${run.passed.size} tests pass: ${key(removal)}`);
     passed.set(key(removal), run.passed);
