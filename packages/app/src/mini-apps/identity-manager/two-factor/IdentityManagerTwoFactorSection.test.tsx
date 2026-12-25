@@ -279,27 +279,27 @@ test("when the local engine is unavailable, shows an explicit error and never fa
 test("useTwoFactorPanel actions fail closed without calling legacy page signing when engineClient is null", async () => {
   const legacyCalls: string[] = [];
   const restore = mockTwoFactorDependencies(null, SIGNED_IN, legacyCalls);
-  let panel: TwoFactorPanel | null = null;
+  const panelRef: { current: TwoFactorPanel | null } = { current: null };
   function Probe() {
-    panel = useTwoFactorPanel();
+    panelRef.current = useTwoFactorPanel();
     return null;
   }
   try {
     render(<Probe />);
-    await waitFor(() => expect(panel?.state.status).toBe("failed"));
+    await waitFor(() => expect(panelRef.current?.state.status).toBe("failed"));
 
     for (const runAction of [
-      () => panel?.beginSetup(),
-      () => panel?.enable("123456", true),
-      () => panel?.disable({ code: "123456", method: "totp" }),
-      () => panel?.regenerate({ code: "123456", method: "totp" }),
+      () => panelRef.current?.beginSetup(),
+      () => panelRef.current?.enable("123456", true),
+      () => panelRef.current?.disable({ code: "123456", method: "totp" }),
+      () => panelRef.current?.regenerate({ code: "123456", method: "totp" }),
     ]) {
       let ok: boolean | undefined;
       await act(async () => {
         ok = await runAction();
       });
       expect(ok).toBe(false);
-      expect(panel?.error).toBe(
+      expect(panelRef.current?.error).toBe(
         "Two-factor authentication requires the local engine. Try again once the engine is ready.",
       );
     }
