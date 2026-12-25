@@ -16,17 +16,15 @@ use crate::admin::personal_org_rotation::PersonalOrgRotationActor;
 use crate::admin::policy_types::PrincipalGrantEntry;
 use crate::admin::shared_org_rotation::rotate_stale_shared_org_groups;
 use crate::admin_personal_org_rotation_fixtures::{
-    ADMIN_GRP, ALICE, NOW_ISO, NOW_MS, ORG_ID, ORIGIN, StatefulPersonalOrgHttp,
+    ADMIN_GRP, ALICE, NOW_ISO, NOW_MS, ORG_ID, StatefulPersonalOrgHttp, container_owner,
+    enroll_dev4,
 };
 use crate::admin_personal_org_rotation_tests::{
     DeviceActorMaterial, admin_client, build_user_keys_map, remove_device, run_flush,
     setup_with_admin_grants,
 };
-use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
-};
+use crate::auth::device_enrollment::RootKeyMaterial;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{
     ContainerShareRecipient, GroupPrincipalPolicyRef, rebase_container_writer_projection,
 };
@@ -36,21 +34,11 @@ use crate::sync_container_query_helpers::share_container_to;
 use crate::sync_container_stale_projection_helpers::{assert_refused, folder_in};
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
 use crate::sync_folder_deletion_helpers::sign_deletion;
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng};
 
 const CONTAINER_ID: &str = "55555555-5555-4555-8555-555555555555";
+const LIVE_ID: &str = "55555555-5555-4555-8555-555555555556";
 const HOME_ID: &str = "66666666-6666-4666-8666-666666666666";
-
-/// Alice, whose device `mat` makes containers that she holds a grant to.
-fn container_owner(rng: &mut TestRng, mat: &mut DeviceActorMaterial) -> UserActor {
-    let mut alice = UserActor::new(rng, ORG_ID, ALICE, &mat.signer_device_id);
-    let author = &mut alice.author;
-    author.signer_public_key.clone_from(&mat.signing_public_key);
-    author.signer_secret_key.clone_from(&mat.signing_secret_key);
-    let key = (alice.target.key_fingerprint.clone(), alice.kem_sk.clone());
-    let _ = mat.user_keys.insert(key.0, key.1);
-    alice
-}
 
 #[test]
 fn a_rotation_gives_no_key_to_a_container_older_than_the_one_verified() {
@@ -254,12 +242,20 @@ struct SharedAdminContainer {
     shared: Value,
 }
 
-fn setup_shared_admin_container(rng: &mut TestRng, share_seed: u64) -> SharedAdminContainer {
-    let grant = PrincipalGrantEntry {
+fn setup_shared_admin_container(
+    rng: &mut TestRng,
+    share_seed: u64,
+    extra_ids: &[&str],
+) -> SharedAdminContainer {
+    let mut grants = vec![PrincipalGrantEntry {
         container_id: CONTAINER_ID.to_owned(),
         access_level: "admin".to_owned(),
-    };
-    let (root, dir1, mut db, dir3, db3, http) = setup_with_admin_grants(rng, &[grant]);
+    }];
+    grants.extend(extra_ids.iter().map(|id| PrincipalGrantEntry {
+        container_id: (*id).to_owned(),
+        access_level: "admin".to_owned(),
+    }));
+    let (root, dir1, mut db, dir3, db3, http) = setup_with_admin_grants(rng, &grants);
     let mut mat = build_user_keys_map(&mut db);
     let alice = container_owner(rng, &mut mat);
     let home = make_root_plan(rng, ORG_ID, HOME_ID, &alice).writer_projection;
@@ -302,7 +298,7 @@ fn rotate_past_a_deleted_container(is_home_changed: bool) {
         alice,
         home,
         shared,
-    } = setup_shared_admin_container(&mut rng, 9);
+    } = setup_shared_admin_container(&mut rng, 9, &[]);
     let bob = UserActor::new(&mut rng, ORG_ID, "bob", "bob-device").target;
     let as_reader = ContainerShareRecipient::User {
         target: &bob,
@@ -390,52 +386,13 @@ fn a_rotation_that_signs_again_reloads_a_members_newer_devices() {
             mat,
             shared,
             ..
-        } = setup_shared_admin_container(&mut rng, 19);
-
-        // Advance Alice's device chain on a cloned server by enrolling dev4.
-        let mut later_chain = http.chain.clone();
-        let dir4 = TempTestDir::new("pers-rot-dev4");
-        let mut db4 = open_chacha_db(&dir4, "d4.db", 0x44);
-        let clock = FixedClock(NOW_MS);
-        let mut dev4_client = SyncHttpClient::new(ORIGIN, &mut later_chain, &clock).unwrap();
-        dev4_client
-            .set_session(SessionContext {
-                user_id: ALICE.to_owned(),
-                token: "tok".to_owned(),
-                issued_at_ms: clock.0,
-                login_ws_ticket: None,
-            })
-            .unwrap();
-        let DeviceEnrollmentOutcome::Enrolled { .. } = enroll_user_device(
-            &mut db4,
-            &mut dev4_client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            ALICE,
+        } = setup_shared_admin_container(&mut rng, 19, &[]);
+        let (later_chain, dev4_alice, newer_head_hash) = enroll_dev4(
+            &http.chain,
             &root,
-            Some("dev4"),
-            None,
-            NOW_ISO,
-        )
-        .unwrap() else {
-            panic!("expected dev4 enrolled");
-        };
-        drop(dev4_client);
-        let mut dev4_mat = build_user_keys_map(&mut db4);
-        let dev4_alice = container_owner(&mut rng, &mut dev4_mat);
-        if remove_self {
-            let _ = remove_device(&mut db4, &mut later_chain, &mut rng, &root, &mat.device_id);
-        }
-        let newer_head_hash = later_chain
-            .head
-            .as_ref()
-            .unwrap()
-            .get("stateHash")
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_owned();
-
+            &mut rng,
+            remove_self.then_some(mat.device_id.as_str()),
+        );
         // dev4 signs the deletion proof; pass 1 must fetch `later_chain` to verify it.
         http.deletion = sign_deletion(&mut SplitMixRng(20), &shared, &dev4_alice.author);
         http.next_chain = Some(later_chain);
@@ -457,4 +414,60 @@ fn a_rotation_that_signs_again_reloads_a_members_newer_devices() {
             );
         }
     }
+}
+
+/// Pass 1 verifies a newer device chain via a deleted folder whose grant must stay
+/// (its parent changed and is unreadable), so `plan_rekeys_for_ids` for a live root
+/// folder fails with `RecipientBehind`. The rotation refreshes Alice's devices and
+/// commits wrapped to the newer state instead of aborting.
+#[test]
+fn a_rotation_refreshes_a_behind_recipient_before_rekeying_live_folders() {
+    let mut rng = TestRng(83);
+    let SharedAdminContainer {
+        root,
+        dir1: _dir1,
+        mut db,
+        dir3: _dir3,
+        db3: _,
+        mut http,
+        mat,
+        alice,
+        shared,
+        ..
+    } = setup_shared_admin_container(&mut rng, 21, &[LIVE_ID]);
+    let admins = ContainerShareRecipient::Group {
+        policy: &first_admins(&http),
+        access_level: "admin",
+    };
+    let live_root = make_root_plan(&mut rng, ORG_ID, LIVE_ID, &alice).writer_projection;
+    let (live_shared, _) =
+        share_container_to(&mut SplitMixRng(22), &live_root, &alice, &admins, NOW_ISO);
+    // Advance `HOME_ID` locally so the deleted folder's grant is kept (`without_grant` empty).
+    let _ = advance_access_manifest_checkpoint(
+        &mut db,
+        &AccessManifestCheckpoint {
+            object_kind: "container".to_owned(),
+            organization_id: ORG_ID.to_owned(),
+            object_id: HOME_ID.to_owned(),
+            epoch: 2,
+            manifest_hash: hex_lower(&[9; 32]),
+            updated_at: NOW_ISO.to_owned(),
+        },
+    )
+    .unwrap();
+    let (later_chain, dev4_alice, newer_head_hash) =
+        enroll_dev4(&http.chain, &root, &mut rng, None);
+    http.container = live_shared;
+    http.deletion = sign_deletion(&mut SplitMixRng(23), &shared, &dev4_alice.author);
+    http.next_chain = Some(later_chain);
+
+    let mut held = HeldProjectionCitations::default();
+    let outcome = run_flush(&mut db, &mut http, &mut rng, &mut held, &mat.actor(&root));
+    // Mock server returns empty containerMutations acks after accepting the Admins commit.
+    assert_eq!(http.commit_count, 1, "{outcome:?}");
+    let latest_admins = http.admins_entries.last().unwrap();
+    assert_eq!(
+        latest_admins.4[0]["userDeviceStateHash"],
+        json!(newer_head_hash)
+    );
 }

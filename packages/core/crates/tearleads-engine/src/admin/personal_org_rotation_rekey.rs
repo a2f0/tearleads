@@ -458,6 +458,7 @@ where
             now_epoch_ms,
         )?;
         let target_policy_before = build_group_policy_ref(target_summary, None);
+        let committed_before = effects.committed_requests.len();
         match commit_rotated_group_with_rekeys(
             storage,
             client,
@@ -485,7 +486,8 @@ where
                 grants.retain(|grant| !without_grant.contains(&grant.container_id));
             }
             Err(SyncError::RecipientBehind(Recipient::User(_)))
-                if behind_retries < MAX_BEHIND_RETRIES =>
+                if effects.committed_requests.len() == committed_before
+                    && behind_retries < MAX_BEHIND_RETRIES =>
             {
                 behind_retries += 1;
             }

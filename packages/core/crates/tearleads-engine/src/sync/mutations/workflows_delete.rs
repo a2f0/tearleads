@@ -76,22 +76,19 @@ where
             Err(ref err) if is_already_deleted_container_error(err) => Ok(Some(now_iso.to_owned())),
             outcome => outcome,
         };
+        let outdated = matches!(&outcome, Err(err) if is_outdated_state_error(err));
+        // What this device knew may be older than what the user was shown.
+        let retry_cached = reads == 0
+            && matches!(
+                &outcome,
+                Ok(None) | Err(SyncError::ContainerAuthorAccess(_))
+            );
+        if outdated || retry_cached || matches!(outcome, Ok(Some(_))) {
+            exec.remove_verified_container_projection(container_id);
+        }
         match outcome {
-            Ok(Some(deleted_at)) => {
-                exec.remove_verified_container_projection(container_id);
-                return Ok(Some(deleted_at));
-            }
-            Err(ref err) if reads < MAX_READS && is_outdated_state_error(err) => {
-                exec.remove_verified_container_projection(container_id);
-            }
-            // What this device knew may be older than what the user was shown.
-            Ok(None) | Err(SyncError::ContainerAuthorAccess(_)) if reads == 0 => {
-                exec.remove_verified_container_projection(container_id);
-            }
-            Err(ref err) if is_outdated_state_error(err) => {
-                exec.remove_verified_container_projection(container_id);
-                return outcome;
-            }
+            Err(_) if outdated && reads < MAX_READS => {}
+            _ if retry_cached => {}
             outcome => return outcome,
         }
     }
