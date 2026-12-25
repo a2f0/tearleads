@@ -264,9 +264,12 @@ impl WasmSyncRuntime {
         host: &H,
         auth: Option<&AuthRuntimeScratch>,
     ) {
-        if auth.is_some_and(|auth| auth.has_signed_in) && self.engine.session().is_some() {
-            let now_ms = host.now_ms();
-            self.session_renewal.apply(SessionEvent::Refused { now_ms });
+        if auth.is_some_and(|auth| auth.has_signed_in) {
+            self.end_enrollment_retry();
+            if self.engine.session().is_some() {
+                let now_ms = host.now_ms();
+                self.session_renewal.apply(SessionEvent::Refused { now_ms });
+            }
         }
     }
 }

@@ -350,3 +350,57 @@ fn never_adds_a_device_again_that_was_found_to_be_removed_meanwhile() {
     assert!(!world.is_open());
     assert_eq!(later.status["sessionStanding"], "sign_in_required");
 }
+
+#[test]
+fn ending_enrollment_retry_during_sending_drops_inflight_workflow() {
+    let mut world = World::new();
+    let _ = world.sign_in(Some((LIST, Fault::Answer(503))));
+    assert!(world.is_open());
+
+    world.laptop.host.advance_ms(5_000);
+    let sending = world.call("syncStep", &json!({}));
+    let req = crate::tests_remote_unanswered_rotation::pending(&sending)
+        .unwrap_or_else(|| panic!("expected in-flight enrollment retry request: {sending}"));
+    assert!(req.url.contains(LIST), "{}", req.url);
+
+    // Live syncSetSession enforces SessionActorChanged on user switches; directly
+    // ending the retry while Sending must still drop the in-flight workflow so it
+    // neither holds TapeSlot::Exclusive nor emits a spurious failed lastWorkflowResult.
+    world
+        .laptop
+        .state
+        .require_sync_mut()
+        .unwrap_or_else(|err| panic!("sync runtime missing: {err:?}"))
+        .end_enrollment_retry();
+    assert!(!world.is_open());
+    let after = world.call("syncStatus", &json!({}));
+    assert!(after["pendingHttpRequestId"].is_null(), "{after}");
+
+    let late = crate::tests_remote_auth_ops::deliver_json(
+        &world.laptop.host,
+        &mut world.laptop.state,
+        req.id,
+        401,
+        &json!({ "error": "unauthorized" }),
+    );
+    assert!(
+        late["lastWorkflowResult"].is_null(),
+        "dropped retry must not emit spurious lastWorkflowResult: {late}"
+    );
+}
+
+#[test]
+fn failed_subsequent_sign_in_clears_prior_open_enrollment() {
+    let mut world = World::new();
+    let _ = world.sign_in(Some((CHANGE, Fault::Lost)));
+    assert!(world.is_open());
+    world.remove_laptop();
+
+    let done = world.sign_in(None);
+    assert_eq!(done.result["ok"], false, "{}", done.result);
+    assert_eq!(done.result["errorCode"], "device_removed");
+    assert!(
+        !world.is_open(),
+        "failed sign-in after authenticating must clear prior OpenEnrollment"
+    );
+}

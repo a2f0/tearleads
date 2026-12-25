@@ -389,6 +389,14 @@ impl WasmSyncRuntime {
         self.finish_open_enrollment_result(&result, http_failure, host.now_ms());
     }
 
+    /// Drops any in-flight retry workflow and ends further enrollment retries.
+    pub(crate) fn end_enrollment_retry(&mut self) {
+        if let Some(workflow_id) = self.enrollment_retry.in_flight_workflow_id() {
+            self.driver.drop_remote_workflow(workflow_id);
+        }
+        self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
+    }
+
     /// Drops the engine's own workflows, which no caller waits for.
     pub(crate) fn drop_own_workflows(&mut self) {
         let own = [
