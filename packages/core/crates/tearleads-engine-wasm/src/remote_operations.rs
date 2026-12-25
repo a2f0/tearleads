@@ -154,15 +154,10 @@ remote_operations! {
         Share = "share" => EXCLUSIVE,
         Revoke = "revoke" => EXCLUSIVE,
         VerifyDocumentHistory = "verifyDocumentHistory" => READ_AND_STORE,
+        // Who signed the folder, and the groups that it names, stay checked.
+        ReadFolderAccess = "readFolderAccess" => READ_AND_STORE,
         // Queues files for upload as it goes, which attachment sync may be doing.
         RecoverDetachedAttachments = "recoverDetachedAttachments" => EXCLUSIVE,
-    }
-}
-
-remote_operations! {
-    /// Reads with a command of their own.
-    SyncReadOperation("sync") {
-        ContainerProjections = "syncQueryContainerProjections" => READ,
     }
 }
 

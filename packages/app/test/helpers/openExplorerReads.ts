@@ -13,6 +13,7 @@ const LOCAL_READS: ReadonlySet<EngineMethod> = new Set<EngineMethod>([
   "listBlobsNeedingThumbnails",
   "listContactIdentityCandidates",
   "listContainers",
+  "listItemWindow",
   "listLocalIntents",
   "listLocalOrganizations",
   "listLocalSyncNotices",

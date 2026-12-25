@@ -117,12 +117,16 @@ test("useExplorerContainerInfoLoader keeps callback identity when auth/state obj
   expect(offlineInfo.remoteInfo).toBeNull();
 });
 
+const FAILED = { error: "[sync_error] refused", ok: false } as const;
+
 /**
- * Renders the loader over a synced container whose projection is missing and
- * whose organization read model never answers, as on a freshly paired device.
- * `methods` has every command the loader sent.
+ * Renders the loader over a synced container, for which the engine answers the
+ * read of its access with `answer`. The organization read model never answers, as
+ * on a freshly paired device. `methods` has every command the loader sent.
  */
-function renderLoaderWhileReadModelSyncs() {
+function renderLoaderWhileReadModelSyncs(
+  answer: Readonly<Record<string, unknown>> = FAILED,
+) {
   const methods: Array<string | undefined> = [];
   const engineClient = {
     dispatch: async (command: { readonly method?: string }) => {
@@ -138,16 +142,16 @@ function renderLoaderWhileReadModelSyncs() {
           kind: "container",
         };
       }
-      if (command.method === "syncQueryContainerProjections") {
+      if (command.method === "remoteContainerMutation") {
         return {
           kind: "syncStatus",
           status: {
             effects: [],
             lastWorkflowResult: {
-              kind: "containerProjectionsQuery",
-              ok: true,
+              kind: "remoteContainerMutation",
+              operation: "readFolderAccess",
               requestId: 1,
-              results: [],
+              ...answer,
             },
           },
         };
@@ -184,7 +188,7 @@ function renderLoaderWhileReadModelSyncs() {
   const load = (onGroupsLoading: Parameters<typeof view.result.current>[1]) =>
     Promise.race([
       view.result.current("container-1", onGroupsLoading).then(
-        () => "loaded",
+        (info) => info.remoteInfo,
         (error: unknown) => (error as Error).message,
       ),
       Bun.sleep(1_000).then(() => "still waiting"),
@@ -194,7 +198,7 @@ function renderLoaderWhileReadModelSyncs() {
 
 test("useExplorerContainerInfoLoader never waits for the organization's groups", async () => {
   const { load, methods } = renderLoaderWhileReadModelSyncs();
-  // It answers, here with the missing projection, while the groups still load.
+  // It answers, here with the refused folder, while the groups still load.
   const loadingGroups: Array<Promise<unknown>> = [];
   const answer = await load((groups) => {
     loadingGroups.push(groups);
@@ -207,5 +211,77 @@ test("useExplorerContainerInfoLoader never waits for the organization's groups",
 test("useExplorerContainerInfoLoader loads no groups for a caller that has them", async () => {
   const { load, methods } = renderLoaderWhileReadModelSyncs();
   expect(await load(null)).toBe("Container info could not be loaded.");
-  expect(methods).toEqual(["getContainer", "syncQueryContainerProjections"]);
+  expect(methods).toEqual(["getContainer", "remoteContainerMutation"]);
+});
+
+function level(containerId: string, parentContainerId: string | null) {
+  return {
+    containerId,
+    containerKeyEpoch: 3,
+    containerKeyEpochId: `${containerId}-epoch`,
+    directGrantCount: 1,
+    eventHash: `${containerId}-event`,
+    keyEpochHash: `${containerId}-key-epoch`,
+    keyTargetHash: `${containerId}-key-target`,
+    manifestHash: `${containerId}-manifest`,
+    manifestHistoryCount: 2,
+    parentContainerId,
+    parentContainerKeyEpochId: parentContainerId && "root-epoch",
+    parentManifestHash: parentContainerId && "root-manifest",
+    recipientTargetCount: 4,
+    referencedPrincipalCount: 5,
+    wrapCount: 6,
+  };
+}
+
+test("useExplorerContainerInfoLoader shows who has access as the engine has checked it", async () => {
+  // By name the engine's order is not the locale's: capitals come first.
+  const grants = [
+    {
+      accessLevel: "admin",
+      inherited: true,
+      sourceContainerId: "root",
+      subjectId: "Zoe",
+      subjectType: "user",
+    },
+    {
+      accessLevel: "read",
+      inherited: false,
+      sourceContainerId: "container-1",
+      subjectId: "adam",
+      subjectType: "user",
+    },
+  ];
+  const levels = [level("root", null), level("container-1", "root")];
+  const { load } = renderLoaderWhileReadModelSyncs({
+    data: { grants, levels, status: "read" },
+    ok: true,
+  });
+  expect(await load(null)).toEqual({
+    grantRows: grants,
+    grants: [{ accessLevel: "read", subjectId: "adam", subjectType: "user" }],
+    groups: [],
+    security: {
+      currentContainerKeyEpoch: 3,
+      currentContainerKeyEpochId: "container-1-epoch",
+      currentManifestHash: "container-1-manifest",
+      currentManifestHistoryCount: 2,
+      currentParentContainerKeyEpochId: "root-epoch",
+      currentReferencedPrincipalCount: 5,
+      path: levels,
+      pathLength: 2,
+    },
+    syncCursors: expect.any(Array),
+  } as unknown as Awaited<ReturnType<typeof load>>);
+});
+
+test("useExplorerContainerInfoLoader never shows a folder that it did not get as one without access", async () => {
+  const unavailable = { data: { status: "unavailable" }, ok: true };
+  expect(await renderLoaderWhileReadModelSyncs(unavailable).load(null)).toBe(
+    "This folder no longer exists, or you no longer have access to it.",
+  );
+  const noFolder = { data: { grants: [], levels: [], status: "read" } };
+  expect(
+    await renderLoaderWhileReadModelSyncs({ ...noFolder, ok: true }).load(null),
+  ).toBe("The folder's own state is missing.");
 });

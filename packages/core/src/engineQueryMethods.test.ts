@@ -241,8 +241,8 @@ describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
     expect(
       dirtyEngineSlicesForMethod("clearBlobThumbnails", { cleared: false }),
     ).toEqual([]);
-    expect(
-      dirtyEngineSlicesForMethod("syncQueryContainerProjections"),
-    ).toContain("sync-queues");
+    expect(dirtyEngineSlicesForMethod("syncWantGroupNames")).toContain(
+      "sync-queues",
+    );
   });
 });

@@ -1,6 +1,8 @@
 //! Container KEK rematerialization, journaled compound policy submission, and
 //! ack persistence for [`super::personal_org_rotation`].
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -12,7 +14,7 @@ use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_acks::persist_committed_acks;
 use super::personal_org_rotation_rekey::{
-    RekeyPlanState, fetch_verified_projections, plan_rekeys_for_ids, renew_returned_ancestors,
+    fetch_verified_projections, plan_rekeys_for_ids, renew_returned_ancestors,
 };
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, build_ext_auth_json, load_group_summary,
@@ -33,8 +35,8 @@ use super::policy_snapshot::{
 };
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, GroupPrincipalPolicyRef,
-    MAX_ROTATION_CONTAINER_REKEYS, parse_descendant_rekeys_required,
+    CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
+    GroupPrincipalPolicyRef, MAX_ROTATION_CONTAINER_REKEYS, parse_descendant_rekeys_required,
 };
 use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -42,6 +44,26 @@ use crate::sync::recipient_checkpoints::extract_member_identities;
 use crate::sync::{SyncError, hex_lower};
 
 const MAX_CARRIED_REKEY_ROUNDS: usize = 4;
+
+pub(super) struct RekeyPlanState {
+    pub(super) projections_by_id: BTreeMap<String, Value>,
+    pub(super) authored_paths: Vec<Value>,
+    pub(super) temp_keks: StringMap<Zeroizing<[u8; 32]>>,
+    pub(super) heads: Vec<ContainerMutationPlanHead>,
+    pub(super) requests: Vec<Value>,
+}
+
+/// The directory of the organization once one of its groups is at `head`.
+pub(super) fn with_new_head(
+    descriptor: &OrganizationAuthorityDescriptor,
+    head: &PrincipalHeadRef,
+) -> OrganizationAuthorityDescriptor {
+    let mut next = descriptor.clone();
+    next.group_heads
+        .retain(|other| other.principal_id != head.principal_id);
+    next.group_heads.push(head.clone());
+    next
+}
 
 pub(super) fn collect_member_targets(
     trust: &ResolvedRotationTrust,

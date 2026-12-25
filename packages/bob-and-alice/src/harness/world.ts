@@ -6,6 +6,7 @@ import {
 import { startApiServer } from "./apiServer";
 import { Device } from "./device";
 import { readDocument } from "./documentReads";
+import { readServedKeyEpoch } from "./servedFolder";
 import { trace } from "./trace";
 import type { Folder, Group, SharedDocument, User } from "./worldTypes";
 
@@ -423,22 +424,10 @@ export class World {
     this.model.revoke(folder.id, grant);
   }
 
-  /** The container's current key epoch, as `actor` verifies it. */
-  async keyEpoch(actor: User, folder: Folder): Promise<number> {
+  /** The folder's current key epoch, as the API serves it to `actor`. */
+  keyEpoch(actor: User, folder: Folder): Promise<number> {
     trace(`keyEpoch`);
-    const { containerContents } = primary(actor).sdk;
-    // Read what the API holds now: without realtime hints, nothing evicts a
-    // projection this device cached before another device rotated the folder.
-    containerContents
-      .workflowRuntime()
-      .apiClient.evictContainerWriterProjection(folder.id);
-    const info = await containerContents.loadContainerInfo({
-      containerId: folder.id,
-      remoteInfoMode: "always",
-    });
-    const epoch = info.remoteInfo?.security?.currentContainerKeyEpoch;
-    if (epoch === undefined) throw new Error(`No key epoch for ${folder.name}`);
-    return epoch;
+    return readServedKeyEpoch(primary(actor), folder);
   }
 
   /** The document's current content-key epoch, as `actor` verifies it. */

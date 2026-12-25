@@ -16,7 +16,6 @@ service EngineSyncService {
   rpc SyncRequestDocumentSync(SyncRequestDocumentSyncRequest) returns (SyncRequestDocumentSyncResponse);
   rpc SyncRequestAttachmentSync(SyncRequestAttachmentSyncRequest) returns (SyncRequestAttachmentSyncResponse);
   rpc SyncWantGroupNames(SyncWantGroupNamesRequest) returns (SyncWantGroupNamesResponse);
-  rpc SyncQueryContainerProjections(SyncQueryContainerProjectionsRequest) returns (SyncQueryContainerProjectionsResponse);
   rpc SyncSetOnline(SyncSetOnlineRequest) returns (SyncSetOnlineResponse);
   rpc GetSyncStatus(GetSyncStatusRequest) returns (GetSyncStatusResponse);
   rpc SyncStep(SyncStepRequest) returns (SyncStepResponse);
@@ -185,17 +184,6 @@ message SyncWantGroupNamesRequest {
 }
 
 message SyncWantGroupNamesResponse {
-  SyncStatus status = 1;
-}
-
-message SyncQueryContainerProjectionsRequest {
-  repeated string container_ids = 1 [(tearleads.core.v1.require_well_formed) = true];
-  bool include_metadata_document = 2;
-  reserved 3;
-  reserved "bypass_cache";
-}
-
-message SyncQueryContainerProjectionsResponse {
   SyncStatus status = 1;
 }
 

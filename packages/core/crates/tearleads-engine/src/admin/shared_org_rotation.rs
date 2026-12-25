@@ -171,6 +171,7 @@ where
                 self.look.lose_race();
                 Ok(RotateGroupOutcome::LostRace)
             }
+            Err(err @ SyncError::OwnDevice(_)) => Err(err),
             Err(err) if err.is_temporary() => Err(err),
             Err(err) => {
                 let api_origin = self.client.as_sync_client().api_origin().to_owned();

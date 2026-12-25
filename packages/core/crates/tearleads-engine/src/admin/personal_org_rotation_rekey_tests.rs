@@ -27,7 +27,8 @@ use crate::sync_container_test_helpers::{RecordedRequest, SplitMixRng, make_ctx,
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use super::http::AdminHttpClient;
-use super::personal_org_rotation_rekey::{RekeyPlanState, plan_rekeys_for_ids};
+use super::personal_org_rotation_rekey::plan_rekeys_for_ids;
+use super::personal_org_rotation_remat::RekeyPlanState;
 use super::personal_org_rotation_trust::{
     ResolvedRotationTrust, ensure_member_targets_resolved, read_device_chain,
 };

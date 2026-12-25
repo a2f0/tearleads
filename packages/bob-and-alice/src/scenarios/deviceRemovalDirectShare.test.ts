@@ -8,6 +8,7 @@ import {
   loadBuiltinGroupIds,
   readMemberKeyEpoch,
 } from "../harness/groupKeyEpochs";
+import { readServedFolder } from "../harness/servedFolder";
 import { letADayPassSinceKeyLooks } from "../harness/sharedRotationRuns";
 import { until } from "../harness/until";
 import type { Folder, SharedDocument, User } from "../harness/world";
@@ -41,10 +42,8 @@ function newestUserKey(device: Device): Uint8Array {
 
 /** The folder key wrapped directly for `user`, as the API serves it now. */
 async function readDirectWrap(device: Device, folder: Folder, user: User) {
-  const { apiClient } = device.sdk.containerContents.workflowRuntime();
-  apiClient.evictContainerWriterProjection(folder.id);
-  const projection = await apiClient.getContainerWriterProjection(folder.id);
-  const wrap = projection?.containerKeks
+  const served = await readServedFolder(device, folder);
+  const wrap = served.containerKeks
     .at(-1)
     ?.wraps.find(
       ({ recipientId, recipientKind }) =>

@@ -99,7 +99,7 @@ where
     let mut below = list_synced_containers_below(storage, &deleted)?;
     below.retain(|id| !ids.contains(id));
     if !below.is_empty() {
-        let batch = query_container_writer_projections(client, &below, false, held)?;
+        let batch = query_container_writer_projections(client, &below, held)?;
         for item in &batch.results {
             if let DecodedContainerProjectionItem::Projection { projection, .. } = item {
                 assert_not_inside(projection, &deleted)?;

@@ -30,6 +30,11 @@ export function buildRemoteContainerMutationRequest(
       if (payload.appKind != null) target.appKind = payload.appKind;
       return;
     }
+    if (payload.operation === "readFolderAccess") {
+      target.operation = RemoteContainerMutationOperation.READ_FOLDER_ACCESS;
+      target.containerId = payload.containerId;
+      return;
+    }
     if (payload.operation === "recoverDetachedAttachments") {
       target.operation =
         RemoteContainerMutationOperation.RECOVER_DETACHED_ATTACHMENTS;

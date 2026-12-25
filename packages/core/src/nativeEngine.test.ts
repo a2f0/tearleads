@@ -82,32 +82,26 @@ describe("@tearleads/core/native unified Rust engine", () => {
         token: "tok-1",
         userId: "user-1",
       });
-      expect(() => engine.syncQueryContainerProjections(["root-1"])).toThrow(
-        /org_sync_paused/,
-      );
+      expect(() =>
+        engine.remoteContainerMutation({
+          containerId: "root-1",
+          operation: "readFolderAccess",
+        }),
+      ).toThrow(/org_sync_paused/);
       expect(engine.setOrgSyncPause("org-1", false).paused).toBe(false);
-      const fetchStart = engine.syncQueryContainerProjections(["root-1"]);
+      const fetchStart = engine.remoteAuthWorkflow({
+        operation: "listSessions",
+      });
       expect(fetchStart.pendingHttpRequestId).not.toBeNull();
       const reqId = fetchStart.pendingHttpRequestId ?? 0;
       const delivered = engine.syncDeliverHttpResponse(reqId, {
-        body: new TextEncoder().encode(
-          JSON.stringify({
-            bundles: {},
-            omittedBundles: [],
-            policyEvidenceByOrganization: {},
-            results: [
-              {
-                containerId: "root-1",
-                failure: { code: "not_found", error: "missing", status: 404 },
-              },
-            ],
-          }),
-        ),
+        body: new TextEncoder().encode(JSON.stringify({ sessions: [] })),
         headers: [{ name: "content-type", value: "application/json" }],
         status: 200,
       });
       expect(delivered.lastWorkflowResult).toMatchObject({
-        kind: "containerProjectionsQuery",
+        data: { sessions: [] },
+        kind: "remoteAuthWorkflow",
         ok: true,
       });
       // Workflow result is one-shot (not re-sent on subsequent syncStatus ticks).

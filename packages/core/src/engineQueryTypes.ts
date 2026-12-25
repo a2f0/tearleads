@@ -1,4 +1,8 @@
 import type {
+  EngineListItemWindowInput,
+  EngineListItemWindowResult,
+} from "./engineItemWindow";
+import type {
   EngineLocalIntentSummary,
   EngineWasmCalendarItem,
   EngineWasmDocumentSummary,
@@ -419,6 +423,8 @@ export interface EngineQueryMethods {
   listAllDocuments(
     options?: EngineListAllDocumentsOptions,
   ): EngineListAllDocumentsResult;
+  /** One page of what a folder shows, sorted and counted by the engine. */
+  listItemWindow(input: EngineListItemWindowInput): EngineListItemWindowResult;
   digestDocuments(
     options?: EngineDigestDocumentsOptions,
   ): ReadonlyArray<EngineDocumentShardDigest>;

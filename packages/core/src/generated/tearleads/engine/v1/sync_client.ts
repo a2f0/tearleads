@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ClearRemoteSyncStateResponse, GetSyncStatusResponse, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseResponse, SyncInitResponse, SyncInstallCredentialsResponse, SyncLogoutResponse, SyncOnTimerResponse, SyncOnWsCloseResponse, SyncOnWsFrameResponse, SyncOnWsOpenResponse, SyncQueryContainerProjectionsResponse, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncResponse, SyncRequestCrawlResponse, SyncRequestDocumentSyncResponse, SyncSetOnlineResponse, SyncSetSessionResponse, SyncStepResponse, SyncWantGroupNamesResponse } from "./sync_pb";
-import { ClearRemoteSyncStateRequestSchema, ClearRemoteSyncStateResponseSchema, GetSyncStatusRequestSchema, GetSyncStatusResponseSchema, SyncDeliverHttpErrorRequestSchema, SyncDeliverHttpErrorResponseSchema, SyncDeliverHttpResponseRequestSchema, SyncDeliverHttpResponseResponseSchema, SyncInitRequestSchema, SyncInitResponseSchema, SyncInstallCredentialsRequestSchema, SyncInstallCredentialsResponseSchema, SyncLogoutRequestSchema, SyncLogoutResponseSchema, SyncOnTimerRequestSchema, SyncOnTimerResponseSchema, SyncOnWsCloseRequestSchema, SyncOnWsCloseResponseSchema, SyncOnWsFrameRequestSchema, SyncOnWsFrameResponseSchema, SyncOnWsOpenRequestSchema, SyncOnWsOpenResponseSchema, SyncQueryContainerProjectionsRequestSchema, SyncQueryContainerProjectionsResponseSchema, SyncRefreshRootLaneRequestSchema, SyncRefreshRootLaneResponseSchema, SyncRequestAttachmentSyncRequestSchema, SyncRequestAttachmentSyncResponseSchema, SyncRequestCrawlRequestSchema, SyncRequestCrawlResponseSchema, SyncRequestDocumentSyncRequestSchema, SyncRequestDocumentSyncResponseSchema, SyncSetOnlineRequestSchema, SyncSetOnlineResponseSchema, SyncSetSessionRequestSchema, SyncSetSessionResponseSchema, SyncStepRequestSchema, SyncStepResponseSchema, SyncWantGroupNamesRequestSchema, SyncWantGroupNamesResponseSchema } from "./sync_pb";
+import type { ClearRemoteSyncStateResponse, GetSyncStatusResponse, SyncDeliverHttpErrorResponse, SyncDeliverHttpResponseResponse, SyncInitResponse, SyncInstallCredentialsResponse, SyncLogoutResponse, SyncOnTimerResponse, SyncOnWsCloseResponse, SyncOnWsFrameResponse, SyncOnWsOpenResponse, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncResponse, SyncRequestCrawlResponse, SyncRequestDocumentSyncResponse, SyncSetOnlineResponse, SyncSetSessionResponse, SyncStepResponse, SyncWantGroupNamesResponse } from "./sync_pb";
+import { ClearRemoteSyncStateRequestSchema, ClearRemoteSyncStateResponseSchema, GetSyncStatusRequestSchema, GetSyncStatusResponseSchema, SyncDeliverHttpErrorRequestSchema, SyncDeliverHttpErrorResponseSchema, SyncDeliverHttpResponseRequestSchema, SyncDeliverHttpResponseResponseSchema, SyncInitRequestSchema, SyncInitResponseSchema, SyncInstallCredentialsRequestSchema, SyncInstallCredentialsResponseSchema, SyncLogoutRequestSchema, SyncLogoutResponseSchema, SyncOnTimerRequestSchema, SyncOnTimerResponseSchema, SyncOnWsCloseRequestSchema, SyncOnWsCloseResponseSchema, SyncOnWsFrameRequestSchema, SyncOnWsFrameResponseSchema, SyncOnWsOpenRequestSchema, SyncOnWsOpenResponseSchema, SyncRefreshRootLaneRequestSchema, SyncRefreshRootLaneResponseSchema, SyncRequestAttachmentSyncRequestSchema, SyncRequestAttachmentSyncResponseSchema, SyncRequestCrawlRequestSchema, SyncRequestCrawlResponseSchema, SyncRequestDocumentSyncRequestSchema, SyncRequestDocumentSyncResponseSchema, SyncSetOnlineRequestSchema, SyncSetOnlineResponseSchema, SyncSetSessionRequestSchema, SyncSetSessionResponseSchema, SyncStepRequestSchema, SyncStepResponseSchema, SyncWantGroupNamesRequestSchema, SyncWantGroupNamesResponseSchema } from "./sync_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -23,7 +23,6 @@ export interface EngineSyncServiceClient {
   readonly syncRequestDocumentSync: (request?: MessageInitShape<typeof SyncRequestDocumentSyncRequestSchema>) => SyncRequestDocumentSyncResponse;
   readonly syncRequestAttachmentSync: (request?: MessageInitShape<typeof SyncRequestAttachmentSyncRequestSchema>) => SyncRequestAttachmentSyncResponse;
   readonly syncWantGroupNames: (request?: MessageInitShape<typeof SyncWantGroupNamesRequestSchema>) => SyncWantGroupNamesResponse;
-  readonly syncQueryContainerProjections: (request?: MessageInitShape<typeof SyncQueryContainerProjectionsRequestSchema>) => SyncQueryContainerProjectionsResponse;
   readonly syncSetOnline: (request?: MessageInitShape<typeof SyncSetOnlineRequestSchema>) => SyncSetOnlineResponse;
   readonly getSyncStatus: (request?: MessageInitShape<typeof GetSyncStatusRequestSchema>) => GetSyncStatusResponse;
   readonly syncStep: (request?: MessageInitShape<typeof SyncStepRequestSchema>) => SyncStepResponse;
@@ -132,12 +131,6 @@ export function createEngineSyncServiceClient(transport: CoreWasmTransport): Eng
       assertWellFormedString("organization id", request?.organizationId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSyncService/SyncWantGroupNames", SyncWantGroupNamesRequestSchema, SyncWantGroupNamesResponseSchema, request);
     },
-    syncQueryContainerProjections(request) {
-      for (const item of request?.containerIds ?? []) {
-        assertWellFormedString("container ids", item);
-      }
-      return callCoreRpc(transport, "tearleads.engine.v1.EngineSyncService/SyncQueryContainerProjections", SyncQueryContainerProjectionsRequestSchema, SyncQueryContainerProjectionsResponseSchema, request);
-    },
     syncSetOnline(request) {
       return callCoreRpc(transport, "tearleads.engine.v1.EngineSyncService/SyncSetOnline", SyncSetOnlineRequestSchema, SyncSetOnlineResponseSchema, request);
     },
@@ -197,7 +190,6 @@ export interface AsyncEngineSyncServiceClient {
   readonly syncRequestDocumentSync: (request?: MessageInitShape<typeof SyncRequestDocumentSyncRequestSchema>) => Promise<SyncRequestDocumentSyncResponse>;
   readonly syncRequestAttachmentSync: (request?: MessageInitShape<typeof SyncRequestAttachmentSyncRequestSchema>) => Promise<SyncRequestAttachmentSyncResponse>;
   readonly syncWantGroupNames: (request?: MessageInitShape<typeof SyncWantGroupNamesRequestSchema>) => Promise<SyncWantGroupNamesResponse>;
-  readonly syncQueryContainerProjections: (request?: MessageInitShape<typeof SyncQueryContainerProjectionsRequestSchema>) => Promise<SyncQueryContainerProjectionsResponse>;
   readonly syncSetOnline: (request?: MessageInitShape<typeof SyncSetOnlineRequestSchema>) => Promise<SyncSetOnlineResponse>;
   readonly getSyncStatus: (request?: MessageInitShape<typeof GetSyncStatusRequestSchema>) => Promise<GetSyncStatusResponse>;
   readonly syncStep: (request?: MessageInitShape<typeof SyncStepRequestSchema>) => Promise<SyncStepResponse>;
@@ -305,12 +297,6 @@ export function createAsyncEngineSyncServiceClient(transport: CoreAsyncTransport
     async syncWantGroupNames(request) {
       assertWellFormedString("organization id", request?.organizationId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSyncService/SyncWantGroupNames", SyncWantGroupNamesRequestSchema, SyncWantGroupNamesResponseSchema, request);
-    },
-    async syncQueryContainerProjections(request) {
-      for (const item of request?.containerIds ?? []) {
-        assertWellFormedString("container ids", item);
-      }
-      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSyncService/SyncQueryContainerProjections", SyncQueryContainerProjectionsRequestSchema, SyncQueryContainerProjectionsResponseSchema, request);
     },
     syncSetOnline(request) {
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineSyncService/SyncSetOnline", SyncSetOnlineRequestSchema, SyncSetOnlineResponseSchema, request);

@@ -32,6 +32,8 @@ enum RemoteContainerMutationOperation {
   REMOTE_CONTAINER_MUTATION_OPERATION_REVOKE = 5;
   REMOTE_CONTAINER_MUTATION_OPERATION_VERIFY_DOCUMENT_HISTORY = 6;
   REMOTE_CONTAINER_MUTATION_OPERATION_RECOVER_DETACHED_ATTACHMENTS = 7;
+  // Who can open a folder, and the state of each folder above it. All of it is checked.
+  REMOTE_CONTAINER_MUTATION_OPERATION_READ_FOLDER_ACCESS = 8;
 }
 
 message RemoteDetachedAttachmentTarget {

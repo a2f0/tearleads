@@ -10,9 +10,8 @@ use tearleads_proto::engine::v1::{
     SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
     SyncInstallCredentialsResponse, SyncLogoutRequest, SyncLogoutResponse, SyncOnTimerRequest,
     SyncOnTimerResponse, SyncOnWsCloseRequest, SyncOnWsCloseResponse, SyncOnWsFrameRequest,
-    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse,
-    SyncQueryContainerProjectionsRequest, SyncQueryContainerProjectionsResponse,
-    SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
+    SyncOnWsFrameResponse, SyncOnWsOpenRequest, SyncOnWsOpenResponse, SyncRefreshRootLaneRequest,
+    SyncRefreshRootLaneResponse, SyncRequestAttachmentSyncRequest,
     SyncRequestAttachmentSyncResponse, SyncRequestCrawlRequest, SyncRequestCrawlResponse,
     SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncSetOnlineRequest,
     SyncSetOnlineResponse, SyncSetSessionRequest, SyncSetSessionResponse, SyncStepRequest,
@@ -27,8 +26,8 @@ use crate::proto_sync_creds::handle_install_credentials;
 pub(crate) use crate::proto_sync_helpers::{
     SYNC_LIFECYCLE_SLICES, decode_http_response_proto, encode_current_status,
     finalize_sync_delta_slices, finalize_sync_workflow_slices, handle_clear_remote_sync_state,
-    init_sync_runtime_core, request_crawl_core, require_sync, require_sync_started,
-    set_sync_session_core, split_sync, status_after_change,
+    init_sync_runtime_core, request_crawl_core, require_sync, set_sync_session_core, split_sync,
+    status_after_change,
 };
 use crate::proto_sync_status::encode_sync_status_proto;
 use crate::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
@@ -169,32 +168,6 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
         request: SyncWantGroupNamesRequest,
     ) -> Result<SyncWantGroupNamesResponse, Self::Error> {
         handle_want_group_names(self, &request)
-    }
-
-    fn sync_query_container_projections(
-        &mut self,
-        request: SyncQueryContainerProjectionsRequest,
-    ) -> Result<SyncQueryContainerProjectionsResponse, Self::Error> {
-        if request.container_ids.is_empty() {
-            return Err(EngineProtoError::invalid_argument(
-                "'containerIds' must not be empty",
-            ));
-        }
-        if request.container_ids.iter().any(String::is_empty) {
-            return Err(EngineProtoError::invalid_argument(
-                "every entry in 'containerIds' must be a non-empty string",
-            ));
-        }
-        let (effects, workflow) = require_sync_started(self.state)?
-            .start_container_projections_query(
-                self.host,
-                request.container_ids,
-                request.include_metadata_document,
-            )
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let status = encode_current_status(self.state, &effects, workflow.as_ref())?;
-        finalize_sync_workflow_slices(self, &effects, false);
-        Ok(SyncQueryContainerProjectionsResponse { status })
     }
 
     fn sync_set_online(

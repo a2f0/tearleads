@@ -18,6 +18,8 @@ import type {
   EngineListCalendarSourcesInput,
   EngineListCalendarSourcesResult,
   EngineListContactIdentityCandidatesOptions,
+  EngineListItemWindowInput,
+  EngineListItemWindowResult,
   EngineLocalOrganizationSummary,
   EngineOrganizationRootInput,
   EngineOrganizationRootResult,
@@ -63,6 +65,11 @@ export type CoLocatedRustEngineQueryRequest =
       readonly id: number;
       readonly method: "listAllDocuments";
       readonly options?: EngineListAllDocumentsOptions;
+    }
+  | {
+      readonly id: number;
+      readonly method: "listItemWindow";
+      readonly input: EngineListItemWindowInput;
     }
   | {
       readonly id: number;
@@ -169,12 +176,6 @@ export type CoLocatedRustEngineQueryRequest =
       readonly id: number;
       readonly method: "syncWantGroupNames";
       readonly organizationId: string;
-    }
-  | {
-      readonly id: number;
-      readonly method: "syncQueryContainerProjections";
-      readonly containerIds: ReadonlyArray<string>;
-      readonly includeMetadataDocument?: boolean;
     };
 
 type OmitQueryRequestId<T> = T extends { readonly id: number }
@@ -212,6 +213,10 @@ export type CoLocatedRustEngineQueryResultPayload =
   | {
       readonly kind: "allDocuments";
       readonly result: EngineListAllDocumentsResult;
+    }
+  | {
+      readonly kind: "itemWindow";
+      readonly result: EngineListItemWindowResult;
     }
   | {
       readonly kind: "documentDigests";

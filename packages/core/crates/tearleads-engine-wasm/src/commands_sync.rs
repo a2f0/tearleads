@@ -310,39 +310,3 @@ pub(crate) fn cmd_sync_request_attachment(
     runtime.retry_attachment_sync(local_id, document_id);
     Ok(runtime.status_json(&[]))
 }
-
-pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "missing required 'containerIds' array",
-        ));
-    };
-    if arr.is_empty() {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "'containerIds' must not be empty",
-        ));
-    }
-    let mut container_ids = Vec::with_capacity(arr.len());
-    for raw in arr {
-        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "every entry in 'containerIds' must be a non-empty string",
-            ));
-        };
-        container_ids.push(cid.to_owned());
-    }
-    let include_metadata = opt_bool(params, "includeMetadataDocument", false)?;
-    let rt = state.sync.as_mut().ok_or_else(|| {
-        crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
-    })?;
-    let (effects, workflow) =
-        rt.start_container_projections_query(host, container_ids, include_metadata)?;
-    Ok(rt.status_json_with_workflow(&effects, workflow.as_ref()))
-}

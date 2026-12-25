@@ -5,6 +5,7 @@
 //! `EngineRemoteWorkflowService` over typed Protobuf requests directly.
 
 use serde_json::Value;
+use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote::{
@@ -25,12 +26,18 @@ pub(crate) fn start_remote_container_mutation_raw<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
-    match opt_str(params, "operation")? {
+    let read = match opt_str(params, "operation")? {
         Some("verifyDocumentHistory") => {
-            return state
-                .require_sync_mut()?
-                .start_verify_document_history(host, params);
+            let app_kind = opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
+            Some(DecodedRemoteContainerMutation::VerifyDocumentHistory {
+                local_id: req_str(params, "localId")?.to_owned(),
+                document_id: req_str(params, "documentId")?.to_owned(),
+                app_kind: app_kind.to_owned(),
+            })
         }
+        Some("readFolderAccess") => Some(DecodedRemoteContainerMutation::ReadFolderAccess {
+            container_id: req_str(params, "containerId")?.to_owned(),
+        }),
         Some("recoverDetachedAttachments") => {
             let WasmEngineState {
                 ref blob_encryption,
@@ -49,10 +56,14 @@ pub(crate) fn start_remote_container_mutation_raw<H: EngineHostCallbacks>(
                 params,
             );
         }
-        _ => {}
-    }
-    let decoded =
-        DecodedRemoteContainerMutation::Mutation(Box::new(parse_container_mutation_spec(params)?));
+        _ => None,
+    };
+    let decoded = match read {
+        Some(read) => read,
+        None => DecodedRemoteContainerMutation::Mutation(Box::new(parse_container_mutation_spec(
+            params,
+        )?)),
+    };
     start_container_mutation_decoded_raw(
         host,
         state,

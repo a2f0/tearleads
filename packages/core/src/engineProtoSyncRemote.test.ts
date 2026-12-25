@@ -141,8 +141,10 @@ function runSyncAndRemoteWorkflows(
 
   drainPendingHttp(engine);
   expect(
-    engine.syncQueryContainerProjections(["root-sr"], false)
-      .pendingHttpRequestId,
+    engine.remoteContainerMutation({
+      containerId: "root-sr",
+      operation: "readFolderAccess",
+    }).pendingHttpRequestId,
   ).not.toBeNull();
   drainPendingHttp(engine);
 
