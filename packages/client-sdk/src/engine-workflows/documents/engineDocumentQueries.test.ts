@@ -169,13 +169,14 @@ test("only the write queue asks what each folder waits for", async () => {
 
 test("logs when working out folder move blockers fails without failing the list", async () => {
   const logged: Array<readonly [string, unknown]> = [];
+  let currentError: string | null = "sqlite: no such table";
   const client = {
     async dispatch() {
       return {
         kind: "pendingWrites",
         result: {
           heldPlaces: [],
-          leaversError: "sqlite: no such table",
+          leaversError: currentError,
           localIntents: [],
           orphanedDocumentCount: 0,
           orphanedDocumentIds: [],
@@ -194,8 +195,20 @@ test("logs when working out folder move blockers fails without failing the list"
     (message, cause) => logged.push([message, cause]),
   );
 
+  // Persistent identical errors log once; a non-detailed read does not clear
+  // the suppression; recovery clears it so a later recurrence logs again.
+  expect(await queries.listPendingWrites({ withLeavers: true })).toEqual([]);
+  expect(await queries.listPendingWrites({ withLeavers: true })).toEqual([]);
+  currentError = null;
+  expect(await queries.listPendingWrites()).toEqual([]);
+  currentError = "sqlite: no such table";
+  expect(await queries.listPendingWrites({ withLeavers: true })).toEqual([]);
+  currentError = null;
+  expect(await queries.listPendingWrites({ withLeavers: true })).toEqual([]);
+  currentError = "sqlite: no such table";
   expect(await queries.listPendingWrites({ withLeavers: true })).toEqual([]);
   expect(logged).toEqual([
+    ["Failed to resolve pending folder move blockers", "sqlite: no such table"],
     ["Failed to resolve pending folder move blockers", "sqlite: no such table"],
   ]);
 });

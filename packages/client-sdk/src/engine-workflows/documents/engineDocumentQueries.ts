@@ -260,6 +260,9 @@ function createEngineRecoveryQueryMethods(
   | "listRecoveryFolders"
   | "retryPendingWriteItem"
 > {
+  // Deduplicate identical persistent leaver-lookup failures so repeated
+  // write-queue refreshes do not flood the app's bounded diagnostic log.
+  let lastLoggedLeaversError: string | null = null;
   return {
     confirmHeldPlace: (input) => confirmEngineHeldPlace(client, input),
     async discardRecoveryFolder(input) {
@@ -310,16 +313,23 @@ function createEngineRecoveryQueryMethods(
         : [];
     },
     async listPendingWrites(options) {
+      const withLeavers = options?.withLeavers === true;
       const response = await client.dispatch({
         method: "listPendingWrites",
-        ...(options?.withLeavers ? { withLeavers: true } : {}),
+        ...(withLeavers ? { withLeavers: true } : {}),
       });
       if (response.kind !== "pendingWrites") return [];
-      if (response.result.leaversError) {
-        (logError ?? console.error)(
-          "Failed to resolve pending folder move blockers",
-          response.result.leaversError,
-        );
+      const leaversError = response.result.leaversError ?? null;
+      if (leaversError) {
+        if (leaversError !== lastLoggedLeaversError) {
+          lastLoggedLeaversError = leaversError;
+          (logError ?? console.error)(
+            "Failed to resolve pending folder move blockers",
+            leaversError,
+          );
+        }
+      } else if (withLeavers) {
+        lastLoggedLeaversError = null;
       }
       return mapEnginePendingWrites(response.result);
     },

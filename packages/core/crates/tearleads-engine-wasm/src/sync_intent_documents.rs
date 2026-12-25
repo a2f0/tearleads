@@ -28,8 +28,9 @@ fn create<S: StoragePort + ?Sized>(
     })
 }
 
-/// How many notes one bounded page reads at most.
-const FIRST_NOTES: usize = 64;
+/// How many notes each bounded unfailed page reads, and the target batch size
+/// when checking failed notes (extended to keep equal `failed_at_ms` ties together).
+const NOTE_PAGE_SIZE: usize = 64;
 
 #[derive(Clone)]
 struct NewNote {
@@ -167,7 +168,7 @@ fn list_unfailed_new_notes<S: StoragePort + ?Sized>(
             after_updated_at,
             after_local_id,
             failed_ids.clone(),
-            SqlValue::Integer(i64::try_from(FIRST_NOTES).unwrap_or(i64::MAX)),
+            SqlValue::Integer(i64::try_from(NOTE_PAGE_SIZE).unwrap_or(i64::MAX)),
         ],
     })?;
     Ok(decode_notes(&res.rows))
@@ -218,7 +219,7 @@ fn select_earliest_failed_new_note<S: StoragePort + ?Sized>(
     candidates.sort_unstable();
     let mut start = 0;
     while start < candidates.len() {
-        let mut end = (start + FIRST_NOTES).min(candidates.len());
+        let mut end = (start + NOTE_PAGE_SIZE).min(candidates.len());
         // Keep ties on `failed_at_ms` in the same batch so the oldest `(updated_at, local_id)` wins.
         if let Some(&(boundary_ms, _)) = candidates.get(end.saturating_sub(1)) {
             while candidates
@@ -276,7 +277,7 @@ pub(crate) fn select_local_document_create<S: StoragePort + ?Sized>(
     let mut last: Option<NewNote> = None;
     loop {
         let notes = list_unfailed_new_notes(storage, &filters, last.as_ref(), &failed_ids)?;
-        let exhausted = notes.len() < FIRST_NOTES;
+        let exhausted = notes.len() < NOTE_PAGE_SIZE;
         last = notes.last().cloned();
         for note in notes {
             if filters.folder_takes_notes(storage, &note.container_id)? {

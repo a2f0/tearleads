@@ -204,6 +204,13 @@ export interface ContainerDocumentQueries {
     documentIds: ReadonlyArray<string>,
   ): Promise<ReadonlyMap<string, ReadonlyArray<string>>>;
   listPendingDownloads(): Promise<ReadonlyArray<PendingDownloadQueueItem>>;
+  /**
+   * Lists unflushed local writes across organizations. Pass
+   * `{ withLeavers: true }` only for views that display why a folder move is
+   * held back (for example, the write queue); omitting it defaults to `false`
+   * so status indicators and contact checks skip that extra scan and receive
+   * `leaver: null`.
+   */
   listPendingWrites(options?: {
     readonly withLeavers?: boolean;
   }): Promise<ReadonlyArray<PendingWriteQueueItem>>;
