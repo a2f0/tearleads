@@ -150,7 +150,7 @@ impl HandleSyncState {
             }
         );
         if close_requested {
-            *guard = HandleSyncMode::Idle;
+            *guard = HandleSyncMode::Closing { pending_bg: None };
             self.wake.notify_all();
             return Err((
                 "Native engine handle closed during native sync reconfiguration.".to_owned(),
@@ -168,12 +168,17 @@ impl HandleSyncState {
         Ok(())
     }
 
-    /// Restores `Transitioning` back to `Idle` when driver startup fails.
+    /// Restores `Transitioning` back to `Idle` (or `Closing` when a close
+    /// arrived concurrently) if driver startup fails.
     pub(crate) fn abort_driver_reconfigure(&self) {
         if let Ok(mut guard) = self.mode.lock()
-            && matches!(&*guard, HandleSyncMode::Transitioning { .. })
+            && let HandleSyncMode::Transitioning { close_requested } = *guard
         {
-            *guard = HandleSyncMode::Idle;
+            *guard = if close_requested {
+                HandleSyncMode::Closing { pending_bg: None }
+            } else {
+                HandleSyncMode::Idle
+            };
             self.wake.notify_all();
         }
     }

@@ -99,6 +99,14 @@ pub(crate) fn encode_rpc_request<M: tearleads_proto::Message>(method: &str, req:
     .encode_to_vec()
 }
 
+/// Returns `true` when `response_bytes` decodes to a non-error
+/// `RpcResponse::Payload`.
+#[must_use]
+pub(crate) fn is_rpc_response_ok(response_bytes: &[u8]) -> bool {
+    RpcResponse::decode(response_bytes)
+        .is_ok_and(|env| matches!(env.result, Some(rpc_response::Result::Payload(_))))
+}
+
 /// Decodes the payload of a successful `tearleads.core.v1.RpcResponse`.
 pub(crate) fn decode_rpc_payload<M: tearleads_proto::Message + Default>(
     response_bytes: &[u8],
@@ -341,6 +349,50 @@ pub(crate) fn index_slice_revisions(
         .iter()
         .map(|entry| (entry.slice.clone(), entry.revision))
         .collect()
+}
+
+fn normalize_authority(authority: &str, default_port: u16) -> String {
+    let lower = authority.to_ascii_lowercase();
+    let suffix = format!(":{default_port}");
+    if let Some(stripped) = lower.strip_suffix(&suffix)
+        && (stripped.ends_with(']') || !stripped.contains(':'))
+    {
+        return stripped.to_owned();
+    }
+    lower
+}
+
+/// Verifies `ws_url` matches the pinned `api_origin` (`http` -> `ws`,
+/// `https` -> `wss`, exact host and effective port) so one-time WebSocket
+/// tickets cannot be dialed against an unpinned or cross-origin endpoint.
+pub(crate) fn validate_ws_url_for_origin(ws_url: &str, api_origin: &str) -> Result<(), String> {
+    let normalized_api =
+        tearleads_host::targets::validate_api_origin(api_origin).map_err(|e| e.to_string())?;
+    let (api_scheme, api_auth) = normalized_api
+        .split_once("://")
+        .ok_or_else(|| "Pinned api_origin missing scheme.".to_owned())?;
+    let expected_ws_scheme = match api_scheme {
+        "https" => "wss",
+        "http" => "ws",
+        other => return Err(format!("Unsupported pinned API scheme '{other}'.")),
+    };
+    let (ws_origin, _) =
+        tearleads_host::targets::extract_url_origin(ws_url).map_err(|e| e.to_string())?;
+    let (ws_scheme, ws_auth) = ws_origin
+        .split_once("://")
+        .ok_or_else(|| "WebSocket URL missing scheme.".to_owned())?;
+    if ws_scheme != expected_ws_scheme {
+        return Err(format!(
+            "WebSocket scheme '{ws_scheme}' does not match pinned origin '{normalized_api}'."
+        ));
+    }
+    let default_port = if expected_ws_scheme == "wss" { 443 } else { 80 };
+    if normalize_authority(ws_auth, default_port) != normalize_authority(api_auth, default_port) {
+        return Err(format!(
+            "WebSocket origin '{ws_origin}' does not match pinned API origin '{normalized_api}'."
+        ));
+    }
+    Ok(())
 }
 
 /// Computes the sorted list of slice names whose revision increased between

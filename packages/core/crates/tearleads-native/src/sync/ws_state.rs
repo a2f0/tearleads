@@ -1,13 +1,17 @@
-//! Explicit closed WebSocket transport state machine shared by the foreground
-//! [`super::worker`] loop and headless [`super::cold_start`] runner.
+//! Explicit closed WebSocket transport state machine and foreground dial
+//! helper shared by [`super::worker`] and [`super::cold_start`].
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
 use std::time::Instant;
 
-use tearleads_client::ports::{WebSocketPort as _, WebSocketState};
+use tearleads_client::ports::{PortError, WebSocketPort as _, WebSocketState};
 use tearleads_host::ws_port::NativeWebSocketPort;
+
+use super::proto::validate_ws_url_for_origin;
+use super::runtime::{CompletedWsDial, DriverShared};
 
 /// Closed transport state for a native sync WebSocket connection.
 pub(crate) enum WsTransportState {
@@ -23,8 +27,8 @@ impl WsTransportState {
 
     pub(crate) fn open_port_mut(&mut self) -> Option<&mut NativeWebSocketPort> {
         match self {
-            Self::Open(port) => Some(port.as_mut()),
-            Self::Disconnected | Self::Dialing { .. } => None,
+            Self::Open(port) if port.state() == WebSocketState::Open => Some(port.as_mut()),
+            Self::Open(_) | Self::Disconnected | Self::Dialing { .. } => None,
         }
     }
 
@@ -57,5 +61,102 @@ impl DriverLoopState {
     pub(crate) fn reset_transport(&mut self) {
         self.timers.clear();
         self.close_socket_local(Some(1000), Some("driver_reset"));
+    }
+}
+
+pub(crate) fn spawn_ws_dial(
+    state: &mut DriverLoopState,
+    shared: &Arc<Mutex<DriverShared>>,
+    wake: &Arc<Condvar>,
+    generation: u64,
+    url: String,
+) {
+    state.close_socket_local(Some(1000), Some("reconnect"));
+    let (ws_gen, timeout, pinned_origin) = {
+        let Ok(mut guard) = shared.lock() else {
+            return;
+        };
+        if guard.shutdown || guard.generation != generation {
+            return;
+        }
+        let next_ws_gen = guard.bump_ws_generation();
+        (
+            next_ws_gen,
+            guard.ws_connect_timeout,
+            guard.pinned_origin.clone(),
+        )
+    };
+    state.ws = WsTransportState::Dialing { ws_gen };
+    let origin_check = match pinned_origin.as_deref() {
+        Some(origin) => validate_ws_url_for_origin(&url, origin),
+        None => Err(
+            "Native sync WebSocket origin is not configured; call SyncInit or pass apiOrigin."
+                .to_owned(),
+        ),
+    };
+    if let Err(msg) = origin_check {
+        enqueue_ws_dial_error(
+            shared,
+            wake,
+            generation,
+            ws_gen,
+            PortError::InvalidInput(msg),
+        );
+        return;
+    }
+    let worker_shared = Arc::clone(shared);
+    let worker_wake = Arc::clone(wake);
+    let spawn_res = thread::Builder::new()
+        .name("tearleads-ws-dial".to_owned())
+        .spawn(move || {
+            let mut port = NativeWebSocketPort::with_timeout(timeout);
+            let result = port.connect(&url).map(|()| port);
+            if let Ok(mut guard) = worker_shared.lock() {
+                if guard.shutdown || guard.generation != generation || guard.ws_generation != ws_gen
+                {
+                    if let Ok(mut open_port) = result {
+                        open_port.close(Some(1000), Some("stale_dial"));
+                    }
+                    return;
+                }
+                guard.completed_ws_dial.push_back(CompletedWsDial {
+                    generation,
+                    ws_generation: ws_gen,
+                    result,
+                });
+                worker_wake.notify_all();
+            } else if let Ok(mut open_port) = result {
+                open_port.close(Some(1000), Some("driver_gone"));
+            }
+        });
+    if let Err(err) = spawn_res {
+        enqueue_ws_dial_error(
+            shared,
+            wake,
+            generation,
+            ws_gen,
+            PortError::Network(format!("Failed to spawn WebSocket dial thread: {err}")),
+        );
+    }
+}
+
+fn enqueue_ws_dial_error(
+    shared: &Arc<Mutex<DriverShared>>,
+    wake: &Arc<Condvar>,
+    generation: u64,
+    ws_gen: u64,
+    err: PortError,
+) {
+    if let Ok(mut guard) = shared.lock()
+        && !guard.shutdown
+        && guard.generation == generation
+        && guard.ws_generation == ws_gen
+    {
+        guard.completed_ws_dial.push_back(CompletedWsDial {
+            generation,
+            ws_generation: ws_gen,
+            result: Err(err),
+        });
+        wake.notify_all();
     }
 }

@@ -15,7 +15,7 @@ use super::events::{
 };
 use super::proto::{
     MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, extract_and_strip_sync_status,
-    max_sync_http_body_bytes, organizations_refused_for_payment,
+    max_sync_http_body_bytes, organizations_refused_for_payment, validate_ws_url_for_origin,
 };
 
 fn wrap_payload<M: tearleads_proto::Message>(msg: &M) -> Vec<u8> {
@@ -200,4 +200,43 @@ fn push_event_queue_wakes_blocked_poller_immediately_on_close() {
         serde_json::from_slice(&encode_poll_response_json(&events, closed)).unwrap();
     assert_eq!(json["closed"], serde_json::Value::Bool(true));
     assert_eq!(json["events"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn validate_ws_url_for_origin_enforces_matching_scheme_and_authority() {
+    assert!(
+        validate_ws_url_for_origin(
+            "wss://api.tearleads.com/events?ticket=abc",
+            "https://api.tearleads.com",
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_ws_url_for_origin(
+            "wss://API.TEARLEADS.COM:443/events?ticket=abc",
+            "https://api.tearleads.com",
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_ws_url_for_origin(
+            "ws://127.0.0.1:8080/events?ticket=abc",
+            "http://127.0.0.1:8080",
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_ws_url_for_origin(
+            "ws://api.tearleads.com/events?ticket=abc",
+            "https://api.tearleads.com",
+        )
+        .is_err()
+    );
+    assert!(
+        validate_ws_url_for_origin(
+            "wss://evil.example/events?ticket=abc",
+            "https://api.tearleads.com",
+        )
+        .is_err()
+    );
 }

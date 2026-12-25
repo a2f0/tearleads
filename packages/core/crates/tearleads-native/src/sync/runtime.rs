@@ -17,8 +17,9 @@ use tearleads_host::ws_port::{DEFAULT_WS_CONNECT_TIMEOUT_SECS, NativeWebSocketPo
 use tearleads_proto::engine::v1 as pb;
 
 use super::events::{NativePushEvent, PushEventQueue};
+use super::http::emit_cancelled_metric;
 use super::proto::{
-    decode_rpc_request, extract_and_strip_sync_status, parse_sync_init_origin,
+    decode_rpc_request, extract_and_strip_sync_status, is_rpc_response_ok, parse_sync_init_origin,
     parse_sync_set_online,
 };
 use super::worker::run_driver_loop;
@@ -102,6 +103,7 @@ pub(crate) struct DriverShared {
     pub(crate) shutdown: bool,
     pub(crate) http_timeout: Duration,
     pub(crate) ws_connect_timeout: Duration,
+    pub(crate) pinned_origin: Option<String>,
     pub(crate) http_port: Option<Arc<NativeHttpPort>>,
     pub(crate) in_flight_http: BTreeMap<u64, Arc<AtomicBool>>,
     pub(crate) commands: VecDeque<DriverCommand>,
@@ -110,10 +112,13 @@ pub(crate) struct DriverShared {
 }
 
 impl DriverShared {
-    fn new(config: &NativeSyncDriverConfig) -> Result<Self, String> {
-        let http_port = match config.api_origin.as_deref() {
-            Some(origin) => Some(build_http_port(origin, config.http_timeout)?),
-            None => None,
+    pub(crate) fn new(config: &NativeSyncDriverConfig) -> Result<Self, String> {
+        let (pinned_origin, http_port) = match config.api_origin.as_deref() {
+            Some(origin) => {
+                let port = build_http_port(origin, config.http_timeout)?;
+                (Some(origin.to_owned()), Some(port))
+            }
+            None => (None, None),
         };
         Ok(Self {
             generation: 1,
@@ -121,6 +126,7 @@ impl DriverShared {
             shutdown: false,
             http_timeout: config.http_timeout,
             ws_connect_timeout: config.ws_connect_timeout,
+            pinned_origin,
             http_port,
             in_flight_http: BTreeMap::new(),
             commands: VecDeque::new(),
@@ -142,12 +148,19 @@ impl DriverShared {
         self.ws_generation
     }
 
-    fn bump_generation_and_reset(&mut self) -> u64 {
+    fn bump_generation_and_reset(&mut self, events: &PushEventQueue) -> u64 {
         self.generation = self.generation.saturating_add(1);
         self.ws_generation = self.ws_generation.saturating_add(1);
         self.cancel_in_flight_http();
         self.commands.clear();
-        self.completed_http.clear();
+        for dropped in self.completed_http.drain(..) {
+            emit_cancelled_metric(
+                events,
+                dropped.request_id,
+                dropped.method_label,
+                dropped.url,
+            );
+        }
         self.completed_ws_dial.clear();
         self.commands.push_back(DriverCommand::ResetTransport);
         self.generation
@@ -177,20 +190,25 @@ impl NativeSyncDriver {
     pub(crate) fn start(
         entry: Weak<NativeEngineEntry>,
         events: Arc<PushEventQueue>,
-        config: &NativeSyncDriverConfig,
+        initial_shared: DriverShared,
     ) -> Result<Self, String> {
-        events.reopen();
-        let shared = Arc::new(Mutex::new(DriverShared::new(config)?));
+        let shared = Arc::new(Mutex::new(initial_shared));
         let wake = Arc::new(Condvar::new());
         let worker_shared = Arc::clone(&shared);
         let worker_wake = Arc::clone(&wake);
         let worker_events = Arc::clone(&events);
-        let handle = thread::Builder::new()
+        events.reopen();
+        let handle = match thread::Builder::new()
             .name("tearleads-native-sync".to_owned())
             .spawn(move || {
                 run_driver_loop(&entry, &worker_shared, &worker_wake, &worker_events);
-            })
-            .map_err(|err| format!("Failed to spawn native sync driver thread: {err}"))?;
+            }) {
+            Ok(h) => h,
+            Err(err) => {
+                events.close();
+                return Err(format!("Failed to spawn native sync driver thread: {err}"));
+            }
+        };
         Ok(Self {
             shared,
             wake,
@@ -201,9 +219,9 @@ impl NativeSyncDriver {
 
     /// Atomically processes a completed `proto_call` while the caller still
     /// holds `entry.instance.lock()`, ensuring lifecycle transitions (`SyncInit`,
-    /// `SyncSetOnline(false)`, `SyncLogout`) and effect scheduling are strictly
-    /// serialized with engine execution and skipped whenever the RPC returned
-    /// an error.
+    /// `SyncSetOnline(false)`, `SyncLogout`, `ClearSession`) and effect
+    /// scheduling are strictly serialized with engine execution and skipped
+    /// whenever the RPC returned an error.
     pub(crate) fn on_proto_call_completed(
         &self,
         request_bytes: &[u8],
@@ -211,6 +229,18 @@ impl NativeSyncDriver {
     ) -> Option<Vec<u8>> {
         let decoded = decode_rpc_request(request_bytes)?;
         let method = decoded.method.as_str();
+        if method == "tearleads.engine.v1.EngineSystemService/ClearSession" {
+            if is_rpc_response_ok(response_bytes)
+                && let Ok(mut guard) = self.shared.lock()
+                && !guard.shutdown
+            {
+                guard.pinned_origin = None;
+                guard.http_port = None;
+                let _ = guard.bump_generation_and_reset(&self.events);
+                self.wake.notify_all();
+            }
+            return None;
+        }
         let (status, stripped_bytes) = extract_and_strip_sync_status(method, response_bytes)?;
 
         let mut transport_effects = Vec::with_capacity(status.effects.len());
@@ -232,9 +262,15 @@ impl NativeSyncDriver {
             match method {
                 "tearleads.engine.v1.EngineSyncService/SyncInit" => {
                     if let Some(origin) = parse_sync_init_origin(&decoded.payload) {
-                        guard.http_port = build_http_port(&origin, guard.http_timeout).ok();
+                        if let Ok(port) = build_http_port(&origin, guard.http_timeout) {
+                            guard.pinned_origin = Some(origin);
+                            guard.http_port = Some(port);
+                        } else {
+                            guard.pinned_origin = None;
+                            guard.http_port = None;
+                        }
                     }
-                    let _ = guard.bump_generation_and_reset();
+                    let _ = guard.bump_generation_and_reset(&self.events);
                     should_wake = true;
                 }
                 "tearleads.engine.v1.EngineSyncService/SyncSetOnline" => {
@@ -245,7 +281,7 @@ impl NativeSyncDriver {
                     }
                 }
                 "tearleads.engine.v1.EngineSyncService/SyncLogout" => {
-                    let _ = guard.bump_generation_and_reset();
+                    let _ = guard.bump_generation_and_reset(&self.events);
                     should_wake = true;
                 }
                 _ => {}
@@ -275,7 +311,7 @@ impl NativeSyncDriver {
     pub(crate) fn shutdown(&self) {
         if let Ok(mut guard) = self.shared.lock() {
             guard.shutdown = true;
-            let _ = guard.bump_generation_and_reset();
+            let _ = guard.bump_generation_and_reset(&self.events);
             self.wake.notify_all();
         }
         self.events.close();

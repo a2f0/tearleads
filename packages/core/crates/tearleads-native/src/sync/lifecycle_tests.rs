@@ -27,7 +27,10 @@ use super::tests::{
 };
 use crate::engine_entry::lookup_engine;
 use crate::engine_tests::{call_proto, take_bytes};
-use crate::{tearleads_native_engine_close, tearleads_native_engine_proto_call};
+use crate::{
+    tearleads_native_engine_cancel_background_sync, tearleads_native_engine_close,
+    tearleads_native_engine_proto_call,
+};
 
 fn enroll_test_device(handle: u64, trust_domain: &str, user_id: &str, device_id: &str) {
     let (dev_pub, dev_priv) = ml_dsa87_keygen(&[0x41_u8; 32]).unwrap();
@@ -122,6 +125,18 @@ fn enable_native_sync_disable_and_reenable_restarts_cleanly() {
     stop.store(true, Ordering::Release);
 }
 
+fn start_sync_session(handle: u64, origin: &str, user_id: &str, device_id: &str, token: &str) {
+    let _ = sync_init(handle, origin, user_id, device_id);
+    let _ = sync_set_session(handle, user_id, token);
+    let _ = sync_step(handle);
+}
+
+#[allow(unsafe_code)]
+fn close_and_stop(handle: u64, stop: &AtomicBool) {
+    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
+    stop.store(true, Ordering::Release);
+}
+
 #[test]
 #[allow(unsafe_code)]
 fn sync_set_online_false_cancels_in_flight_http_and_emits_cancelled_metric() {
@@ -135,9 +150,13 @@ fn sync_set_online_false_cancels_in_flight_http_and_emits_cancelled_metric() {
     .to_string();
     assert_eq!(enable_native_sync(handle, &cfg), 0);
 
-    let _ = sync_init(handle, &origin, "u-offline", "d-offline");
-    let _ = sync_set_session(handle, "u-offline", "tok-offline-0123456789");
-    let _ = sync_step(handle);
+    start_sync_session(
+        handle,
+        &origin,
+        "u-offline",
+        "d-offline",
+        "tok-offline-0123456789",
+    );
 
     assert!(
         poll_until(handle, Duration::from_secs(3), |ev| {
@@ -160,8 +179,7 @@ fn sync_set_online_false_cancels_in_flight_http_and_emits_cancelled_metric() {
         }),
         "expected cancelled httpMetric finish"
     );
-    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
-    stop.store(true, Ordering::Release);
+    close_and_stop(handle, &stop);
 }
 
 #[test]
@@ -247,6 +265,131 @@ fn http_effect_fails_closed_when_origin_is_not_pinned() {
         }),
         "expected fail-closed HTTP rejection when origin was never pinned"
     );
-    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
-    stop.store(true, Ordering::Release);
+    close_and_stop(handle, &stop);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn clear_session_resets_driver_and_invalid_origin_preserves_active_driver() {
+    let (origin, stop) = spawn_stalling_tcp_server();
+    let handle = open_seeded_handle();
+    let cfg = json!({
+        "enabled": true,
+        "apiOrigin": origin,
+        "httpTimeoutMs": 1500
+    })
+    .to_string();
+    assert_eq!(enable_native_sync(handle, &cfg), 0);
+
+    // Invalid apiOrigin must fail without tearing down the active driver or queue.
+    assert_ne!(
+        enable_native_sync(
+            handle,
+            r#"{"enabled":true,"apiOrigin":"http://remote.example"}"#
+        ),
+        0
+    );
+    assert_eq!(poll_events(handle, 10)["closed"], Value::Bool(false));
+
+    // Active driver still runs after rejected reconfigure.
+    start_sync_session(
+        handle,
+        &origin,
+        "u-clear",
+        "d-clear",
+        "tok-clear-0123456789",
+    );
+    assert!(poll_until(handle, Duration::from_secs(3), |ev| {
+        ev["type"] == "httpMetric" && ev["event"]["phase"] == "start"
+    }));
+
+    // ClearSession must cancel in-flight work, reset transport, and wipe pinned origin.
+    let cleared: pb::ClearSessionResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSystemService/ClearSession",
+        &pb::ClearSessionRequest {},
+    );
+    assert!(cleared.cleared);
+    assert!(poll_until(handle, Duration::from_secs(4), |ev| {
+        ev["type"] == "httpMetric"
+            && ev["event"]["phase"] == "finish"
+            && ev["event"]["outcome"] == "cancelled"
+    }));
+    close_and_stop(handle, &stop);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn drain_mode_cancels_promptly_under_active_stalled_work() {
+    let (origin, stop) = spawn_stalling_tcp_server();
+    let handle = open_seeded_handle();
+    let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
+    assert_eq!(enable_native_sync(handle, &cfg), 0);
+    start_sync_session(
+        handle,
+        &origin,
+        "u-drain-cancel",
+        "d-drain-cancel",
+        "tok-drain-0123456789",
+    );
+    assert!(poll_until(handle, Duration::from_secs(3), |ev| {
+        ev["type"] == "httpMetric" && ev["event"]["phase"] == "start"
+    }));
+
+    let runner = thread::spawn(move || run_bg_sync(handle, r#"{"mode":"drain","budgetMs":15000}"#));
+    thread::sleep(Duration::from_millis(80));
+    let t0 = Instant::now();
+    assert_eq!(
+        unsafe { tearleads_native_engine_cancel_background_sync(handle) },
+        0
+    );
+    let (rc, res) = runner.join().unwrap();
+    assert_eq!(rc, 0);
+    assert_eq!(res["outcome"], "cancelled");
+    assert!(t0.elapsed() < Duration::from_secs(1));
+    close_and_stop(handle, &stop);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn cold_start_installs_credentials_proto_before_stepping() {
+    const DEVICE_UUID: &str = "00000000-0000-4000-8000-000000000001";
+    let (origin, stop) = spawn_mock_api_server(MockServerMode::HealthyRealtime);
+    let handle = open_seeded_handle();
+    enroll_test_device(handle, &origin, "u-bg-cred", DEVICE_UUID);
+    let creds = pb::SyncInstallCredentialsRequest {
+        author: Some(pb::SyncAuthorCredentials {
+            organization_id: "org-bg-cred".to_owned(),
+            signer_user_id: "u-bg-cred".to_owned(),
+            signer_device_id: Some(DEVICE_UUID.to_owned()),
+            use_enrolled_device_signer: true,
+            signer_public_key: None,
+            signer_secret_key: None,
+        }),
+        caller_keys: None,
+        user_targets: Vec::new(),
+        group_policies: Vec::new(),
+        signer_public_keys: Vec::new(),
+        known_keks: std::collections::HashMap::new(),
+        runtime_peer_seed: "peer-seed-bg-cred".to_owned(),
+        only_if_missing: true,
+    };
+    let req = json!({
+        "mode": "cold_start",
+        "apiOrigin": origin,
+        "appKind": "documents",
+        "userId": "u-bg-cred",
+        "deviceId": DEVICE_UUID,
+        "authToken": "tok-bg-cred-0123456789",
+        "issuedAtMs": 1_775_044_800_000_u64,
+        "credentialsProtoBase64": encode_canonical_base64(&creds.encode_to_vec()),
+        "budgetMs": 8000,
+        "initialCrawl": true,
+        "waitForRealtimeAck": true
+    })
+    .to_string();
+    let (rc, res) = run_bg_sync(handle, &req);
+    assert_eq!(rc, 0, "cold_start with credentials failed: {res}");
+    assert_eq!(res["outcome"], "settled");
+    close_and_stop(handle, &stop);
 }

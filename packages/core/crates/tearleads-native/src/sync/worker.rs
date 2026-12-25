@@ -4,32 +4,35 @@
 //! the driver's generation is still current under `entry.instance.lock()`.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort as _};
+use tearleads_client::ports::{WebSocketFrame, WebSocketPort as _};
 use tearleads_host::ws_port::WebSocketPoll;
 use tearleads_proto::engine::v1 as pb;
 
 use super::events::{NativePushEvent, PushEventQueue};
-use super::http::{handle_completed_http, spawn_http_effect, spawn_ws_dial};
+use super::http::{handle_completed_http, spawn_http_effect};
 use super::proto::{
     decode_rpc_payload, diff_slice_revisions, encode_rpc_request, extract_and_strip_sync_status,
     index_slice_revisions,
 };
 use super::runtime::{CompletedHttp, CompletedWsDial, DriverCommand, DriverShared};
-use super::ws_state::{DriverLoopState, WsTransportState};
+use super::ws_state::{DriverLoopState, WsTransportState, spawn_ws_dial};
 use crate::engine_entry::NativeEngineEntry;
 
 const WS_POLL_INTERVAL_MS: u64 = 15;
 const MAX_IDLE_TIMER_WAIT_MS: u64 = 500;
 
 /// Dispatches one engine sync callback while checking under `entry.instance`
-/// that `shared` is neither shut down nor moved to a newer generation.
-pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
+/// that `shared` is neither shut down nor moved to a newer generation (and, if
+/// provided, that `cancel` was not asserted).
+pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
     entry: &Arc<NativeEngineEntry>,
     shared: &Arc<Mutex<DriverShared>>,
     expected_generation: u64,
+    cancel: Option<&AtomicBool>,
     method: &str,
     req: &Req,
 ) -> Option<(pb::SyncStatus, Vec<String>)> {
@@ -42,6 +45,9 @@ pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
         let Ok(mut inst) = entry.instance.lock() else {
             return None;
         };
+        if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return None;
+        }
         let still_valid = shared
             .lock()
             .is_ok_and(|g| !g.shutdown && g.generation == expected_generation);
@@ -62,6 +68,16 @@ pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
         .unwrap_or_default();
     let dirty_slices = diff_slice_revisions(&before_map, &after_map);
     Some((status, dirty_slices))
+}
+
+pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
+    entry: &Arc<NativeEngineEntry>,
+    shared: &Arc<Mutex<DriverShared>>,
+    expected_generation: u64,
+    method: &str,
+    req: &Req,
+) -> Option<(pb::SyncStatus, Vec<String>)> {
+    dispatch_engine_callback_checked(entry, shared, expected_generation, None, method, req)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -131,10 +147,8 @@ fn execute_effects(
                             WebSocketFrame::Binary(b.clone())
                         }
                     };
-                    if let Err(err) = ws.send(port_frame)
-                        && !matches!(err, PortError::Busy(_))
-                    {
-                        disconnect_ws_and_bump(state, shared, None, None);
+                    if let Err(err) = ws.send(port_frame) {
+                        let _ = disconnect_ws_and_bump(state, shared, None, None);
                         events.push(NativePushEvent::SyncTrace {
                             message: format!("WebSocket send failed: {err}"),
                         });
@@ -145,7 +159,7 @@ fn execute_effects(
             pb::host_effect::Effect::CloseWebSocket(close_eff) => {
                 ws_send_failed = false;
                 let code = close_eff.code.and_then(|c| u16::try_from(c).ok());
-                disconnect_ws_and_bump(state, shared, code, close_eff.reason.as_deref());
+                let _ = disconnect_ws_and_bump(state, shared, code, close_eff.reason.as_deref());
             }
             pb::host_effect::Effect::ScheduleTimer(t) => {
                 state.timers.insert(
@@ -185,11 +199,17 @@ fn disconnect_ws_and_bump(
     shared: &Arc<Mutex<DriverShared>>,
     code: Option<u16>,
     reason: Option<&str>,
-) {
+) -> u64 {
     state.close_socket_local(code, reason);
-    if let Ok(mut guard) = shared.lock() {
-        let _ = guard.bump_ws_generation();
-    }
+    shared
+        .lock()
+        .map_or(0, |mut guard| guard.bump_ws_generation())
+}
+
+fn is_ws_gen_current(shared: &Arc<Mutex<DriverShared>>, generation: u64, ws_gen: u64) -> bool {
+    shared
+        .lock()
+        .is_ok_and(|g| !g.shutdown && g.generation == generation && g.ws_generation == ws_gen)
 }
 
 fn poll_active_websocket(
@@ -200,6 +220,7 @@ fn poll_active_websocket(
     events: &Arc<PushEventQueue>,
     generation: u64,
 ) {
+    let mut expected_ws_gen = shared.lock().map_or(0, |g| g.ws_generation);
     let mut incoming_text = Vec::new();
     let mut closed_code: Option<u32> = None;
     let mut close_trace: Option<String> = None;
@@ -231,7 +252,14 @@ fn poll_active_websocket(
         }
     }
 
+    if closed_code.is_some() {
+        expected_ws_gen = disconnect_ws_and_bump(state, shared, None, None);
+    }
+
     for text in incoming_text {
+        if !is_ws_gen_current(shared, generation, expected_ws_gen) {
+            break;
+        }
         if let Some((status, dirty)) = dispatch_engine_callback(
             entry,
             shared,
@@ -245,8 +273,9 @@ fn poll_active_websocket(
         }
     }
 
-    if let Some(code) = closed_code {
-        disconnect_ws_and_bump(state, shared, None, None);
+    if let Some(code) = closed_code
+        && is_ws_gen_current(shared, generation, expected_ws_gen)
+    {
         if let Some(trace) = close_trace {
             events.push(NativePushEvent::SyncTrace { message: trace });
         }

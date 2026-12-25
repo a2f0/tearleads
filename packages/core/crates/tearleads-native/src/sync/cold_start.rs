@@ -20,7 +20,7 @@ use super::background::{
 };
 use super::cold_start_pump::{bootstrap_cold_start, deliver_simple_status, pump_cold_start_events};
 use super::handle_mode::BackgroundRunGuard;
-use super::proto::{build_http_request, diff_slice_revisions};
+use super::proto::{build_http_request, diff_slice_revisions, validate_ws_url_for_origin};
 use super::runtime::build_http_port;
 use super::ws_state::WsTransportState;
 use crate::engine_entry::NativeEngineEntry;
@@ -60,6 +60,7 @@ pub(crate) struct BgInbox {
 
 pub(crate) struct ColdStartRunner {
     pub(crate) entry: Arc<NativeEngineEntry>,
+    api_origin: String,
     http_port: Arc<NativeHttpPort>,
     ws_timeout: Duration,
     cancel: Arc<AtomicBool>,
@@ -167,9 +168,7 @@ impl ColdStartRunner {
                                 WebSocketFrame::Binary(b.clone())
                             }
                         };
-                        if let Err(err) = port.send(port_frame)
-                            && !matches!(err, PortError::Busy(_))
-                        {
+                        if port.send(port_frame).is_err() {
                             self.close_ws_and_bump(None, None);
                             ws_send_failed = true;
                         }
@@ -254,6 +253,16 @@ impl ColdStartRunner {
         self.close_ws_and_bump(Some(1000), Some("reconnect"));
         let ws_gen = self.ws_gen;
         self.ws = WsTransportState::Dialing { ws_gen };
+        if let Err(msg) = validate_ws_url_for_origin(&url, &self.api_origin) {
+            if let Ok(mut guard) = self.inbox.lock() {
+                guard.ws_done.push_back(BgWsDialDone {
+                    ws_gen,
+                    result: Err(PortError::InvalidInput(msg)),
+                });
+                self.wake.notify_all();
+            }
+            return;
+        }
         let timeout = self.ws_timeout;
         let cancel = Arc::clone(&self.cancel);
         let inbox = Arc::clone(&self.inbox);
@@ -318,6 +327,7 @@ pub(crate) fn run_cold_start_mode(
 
     let mut runner = ColdStartRunner {
         entry: Arc::clone(entry),
+        api_origin: params.api_origin.clone(),
         http_port,
         ws_timeout,
         cancel: Arc::clone(&run_guard.cancel),

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::background::run_background_sync;
 use super::events::{MAX_POLL_TIMEOUT_MS, encode_poll_response_json};
-use super::runtime::{NativeSyncDriver, NativeSyncDriverConfig};
+use super::runtime::{DriverShared, NativeSyncDriver, NativeSyncDriverConfig};
 use crate::buffer::{
     STATUS_ERROR, STATUS_OK, ffi_guard, read_input_slice, write_error_json, write_output_buffer,
 };
@@ -14,20 +14,25 @@ use crate::engine_entry::lookup_engine;
 
 fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
     let config = NativeSyncDriverConfig::parse_json(raw)?;
+    let initial_shared = if config.enabled {
+        Some(DriverShared::new(&config)?)
+    } else {
+        None
+    };
     let entry = lookup_engine(handle)?;
     if let Some(prev) = entry.sync_state.begin_driver_reconfigure()? {
         prev.shutdown();
     }
-    if !config.enabled {
+    let Some(shared) = initial_shared else {
         entry.events.close();
         entry
             .sync_state
             .finish_driver_reconfigure(None)
             .map_err(|(msg, _)| msg)?;
         return Ok(());
-    }
+    };
     let weak = Arc::downgrade(&entry);
-    let driver = match NativeSyncDriver::start(weak, Arc::clone(&entry.events), &config) {
+    let driver = match NativeSyncDriver::start(weak, Arc::clone(&entry.events), shared) {
         Ok(d) => Arc::new(d),
         Err(msg) => {
             entry.sync_state.abort_driver_reconfigure();

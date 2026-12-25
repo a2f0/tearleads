@@ -203,6 +203,7 @@ pub(crate) fn deliver_simple_status<Req: tearleads_proto::Message>(
 }
 
 fn pump_cold_start_ws_frames(runner: &mut ColdStartRunner) -> bool {
+    let mut expected_ws_gen = runner.ws_gen;
     let mut incoming_text = Vec::new();
     let mut closed_code = None;
     if let Some(port) = runner.ws.open_port_mut()
@@ -229,7 +230,15 @@ fn pump_cold_start_ws_frames(runner: &mut ColdStartRunner) -> bool {
         }
     }
     let mut activity = false;
+    if closed_code.is_some() {
+        activity = true;
+        runner.close_ws_and_bump(None, None);
+        expected_ws_gen = runner.ws_gen;
+    }
     for text in incoming_text {
+        if runner.ws_gen != expected_ws_gen {
+            break;
+        }
         activity = true;
         deliver_simple_status(
             runner,
@@ -237,9 +246,10 @@ fn pump_cold_start_ws_frames(runner: &mut ColdStartRunner) -> bool {
             &pb::SyncOnWsFrameRequest { text },
         );
     }
-    if let Some(code) = closed_code {
+    if let Some(code) = closed_code
+        && runner.ws_gen == expected_ws_gen
+    {
         activity = true;
-        runner.close_ws_and_bump(None, None);
         deliver_simple_status(
             runner,
             "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
