@@ -21,7 +21,10 @@ import {
 } from "../principals/shared";
 import { storeVerifiedPrincipalPolicyInTransaction } from "../principals/storeVerifiedPrincipalPolicy";
 import { requireDirectOrganizationAccess } from "./access";
-import { OrganizationManagerError } from "./errors";
+import {
+  OrganizationManagerError,
+  organizationManagerErrorFromPolicy,
+} from "./errors";
 import {
   assertCreatedGroupPolicyName,
   assertCreatedGroupPolicyNameKey,
@@ -45,9 +48,7 @@ function toPrincipalWriteError(
     error instanceof PrincipalPolicyError
       ? error
       : toPrincipalPolicyError(error);
-  return policyError
-    ? new OrganizationManagerError(policyError.message, policyError.status)
-    : null;
+  return policyError ? organizationManagerErrorFromPolicy(policyError) : null;
 }
 
 function assertOrganizationPolicyRouteBinding(input: {

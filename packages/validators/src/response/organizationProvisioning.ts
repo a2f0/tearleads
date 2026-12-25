@@ -108,9 +108,8 @@ export type CreateOrganizationResponse = z.infer<
 >;
 
 /**
- * Error `code` returned with HTTP 409 from `POST /organizations` when the
- * caller's initial principal envelopes target an older `userKeyEpoch` than
- * their current device chain head. Certifies that the request did not commit.
+ * Error `code` of a 409 for a new policy state that wraps its key for a key that a
+ * member no longer uses. Certifies that nothing was committed.
  */
 export const USER_KEY_EPOCH_STALE_ERROR_CODE = "user_key_epoch_stale";
 

@@ -19,7 +19,6 @@ import {
   getPolicyGroupName,
   getPolicyMembershipChanges,
   getPolicyUserIdentityLabel,
-  getPolicyUserLabel,
   isPolicyKeyRotated,
   type PolicyHistoryNames,
   type PolicyHistoryRow,
@@ -205,8 +204,11 @@ export function PolicyHistoryDetail({
         >
           {formatMiniAppDateTimeSeconds(entry.signedAt)}
         </MiniAppKeyValueRow>
-        <MiniAppKeyValueRow label={POLICY_HISTORY_LABELS.signedBy}>
-          {getPolicyUserLabel(entry.signerUserId, names)}
+        <MiniAppKeyValueRow
+          label={POLICY_HISTORY_LABELS.signedBy}
+          title={entry.signerUserId}
+        >
+          {getPolicyUserIdentityLabel(entry.signerUserId, names)}
         </MiniAppKeyValueRow>
         <MiniAppKeyValueRow label={POLICY_HISTORY_LABELS.keyEpoch}>
           {previousKeyEpoch !== null && previousKeyEpoch !== entry.keyEpoch

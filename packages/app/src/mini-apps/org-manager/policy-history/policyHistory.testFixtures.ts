@@ -17,6 +17,13 @@ export const ALICE_ADDED: PolicyMemberChange = {
   userId: "member-user",
 };
 
+export const ADA_REMOVED: PolicyMemberChange = {
+  changeType: "removed",
+  nextRole: null,
+  previousRole: "member",
+  userId: "admin-user",
+};
+
 /** The support group gaining Alice, unless `fields` say otherwise. */
 export function groupChange(
   fields: Partial<OrganizationPolicyGroupChange> = {},

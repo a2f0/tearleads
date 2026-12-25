@@ -15,6 +15,7 @@ import {
   type StoredUserDeviceStateRef,
   userDeviceStateRefKey,
 } from "../../access/read/userDeviceHeads";
+import { MemberKeysStaleError } from "./memberKeysStaleError";
 
 function envelopeMatchesCarriedOver(
   envelope: PrincipalStateMemberEnvelope,
@@ -31,13 +32,17 @@ function envelopeMatchesCarriedOver(
   );
 }
 
-async function assertMemberEnvelopeMatchesUserDeviceHead(input: {
+/**
+ * Refuses an envelope that does not match the device state which it cites.
+ * Returns whether it matches, but wraps for a key that the member no longer uses.
+ */
+async function isEnvelopeForOlderKey(input: {
   readonly carriedOverEnvelope?: PrincipalStateMemberEnvelope | undefined;
   readonly userId: string;
   readonly envelope: PrincipalStateMemberEnvelope | undefined;
   readonly deviceHead: CurrentUserDeviceHead | undefined;
   readonly citedUserStates: ReadonlyMap<string, StoredUserDeviceStateRef>;
-}): Promise<void> {
+}): Promise<boolean> {
   const { carriedOverEnvelope, userId, envelope, deviceHead, citedUserStates } =
     input;
   if (!envelope || !deviceHead) {
@@ -72,19 +77,54 @@ async function assertMemberEnvelopeMatchesUserDeviceHead(input: {
     );
   }
   if (envelopeMatchesCarriedOver(envelope, carriedOverEnvelope)) {
-    return;
+    return false;
   }
   const currentEncryptionFingerprint = await toFingerprint(
     base64ToBytes(deviceHead.userEncryptionPublicKey),
   );
-  if (
+  return (
     deviceHead.keyEpoch !== envelope.userKeyEpoch ||
     deviceHead.userEncryptionKeyFingerprint !== currentEncryptionFingerprint ||
     envelope.memberKeyFingerprint !== currentEncryptionFingerprint
+  );
+}
+
+type RegisteredIdentity = Awaited<
+  ReturnType<typeof listRegisteredUserIdentityKeys>
+>[number];
+
+async function assertRegisteredIdentity(
+  member: PrincipalProjectionMember,
+  identity: RegisteredIdentity | undefined,
+  identityTrustDomain: string,
+): Promise<void> {
+  if (!identity) {
+    throwPrincipalPolicyValidationError(
+      "invalid_artifact",
+      `Missing registered principal member identity ${member.userId}`,
+    );
+  }
+  const signingPublicKey = base64ToBytes(identity.signingPublicKey);
+  const encapsulationPublicKey = base64ToBytes(identity.encapsulationPublicKey);
+  const [bundleFingerprint, signingFingerprint, encapsulationFingerprint] =
+    await Promise.all([
+      computeUserIdentityBundleFingerprint({
+        identityTrustDomain,
+        userId: member.userId,
+        signingPublicKey,
+        encapsulationPublicKey,
+      }),
+      toFingerprint(signingPublicKey),
+      toFingerprint(encapsulationPublicKey),
+    ]);
+  if (
+    member.identityBundleFingerprint !== bundleFingerprint ||
+    identity.signingKeyFingerprint !== signingFingerprint ||
+    identity.encapsulationKeyFingerprint !== encapsulationFingerprint
   ) {
     throwPrincipalPolicyValidationError(
-      "state_conflict",
-      `Principal member envelope user key epoch is stale for ${userId}`,
+      "invalid_artifact",
+      `Principal member identity bundle mismatch for ${member.userId}`,
     );
   }
 }
@@ -140,45 +180,21 @@ export async function assertPrincipalIdentityBundles(input: {
   const envelopes = new Map(
     input.memberEnvelopes.map((envelope) => [envelope.userId, envelope]),
   );
+  const withNewerKeys: string[] = [];
   for (const member of input.projection) {
-    const identity = identities.get(member.userId);
-    if (!identity) {
-      throwPrincipalPolicyValidationError(
-        "invalid_artifact",
-        `Missing registered principal member identity ${member.userId}`,
-      );
-    }
-    const signingPublicKey = base64ToBytes(identity.signingPublicKey);
-    const encapsulationPublicKey = base64ToBytes(
-      identity.encapsulationPublicKey,
+    await assertRegisteredIdentity(
+      member,
+      identities.get(member.userId),
+      input.identityTrustDomain,
     );
-    const [bundleFingerprint, signingFingerprint, encapsulationFingerprint] =
-      await Promise.all([
-        computeUserIdentityBundleFingerprint({
-          identityTrustDomain: input.identityTrustDomain,
-          userId: member.userId,
-          signingPublicKey,
-          encapsulationPublicKey,
-        }),
-        toFingerprint(signingPublicKey),
-        toFingerprint(encapsulationPublicKey),
-      ]);
-    if (
-      member.identityBundleFingerprint !== bundleFingerprint ||
-      identity.signingKeyFingerprint !== signingFingerprint ||
-      identity.encapsulationKeyFingerprint !== encapsulationFingerprint
-    ) {
-      throwPrincipalPolicyValidationError(
-        "invalid_artifact",
-        `Principal member identity bundle mismatch for ${member.userId}`,
-      );
-    }
-    await assertMemberEnvelopeMatchesUserDeviceHead({
+    const isForOlderKey = await isEnvelopeForOlderKey({
       carriedOverEnvelope: carriedOverEnvelopes?.get(member.userId),
       citedUserStates,
       deviceHead: currentUserDeviceHeads.get(member.userId),
       envelope: envelopes.get(member.userId),
       userId: member.userId,
     });
+    if (isForOlderKey) withNewerKeys.push(member.userId);
   }
+  if (withNewerKeys.length > 0) throw new MemberKeysStaleError(withNewerKeys);
 }

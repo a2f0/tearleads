@@ -7,6 +7,7 @@ import "./schemaDescriptions/devicePairing";
 import "./schemaDescriptions/documentPullQueries";
 import "./schemaDescriptions/documentContentKeys";
 import "./schemaDescriptions/documents";
+import "./schemaDescriptions/organizationGroupConflicts";
 import "./schemaDescriptions/organizations";
 import "./schemaDescriptions/root";
 import "./schemaDescriptions/rootJobs";
