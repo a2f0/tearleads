@@ -183,6 +183,27 @@ fn a_later_state_shows_whether_the_file_was_right() {
     }
 }
 
+/// `3.0` is the same number as `3` to the signature, so a server can write either. Sync
+/// refuses such a history. The command line accepts it.
+#[test]
+fn a_server_hides_no_contradiction_by_how_it_writes_a_version() {
+    let mut install = Install::new("group-restored-number", MEMBER_GRP);
+    let fourth = install.add(&[CAROL, DAVE, EVE]);
+    let path = format!("/principals/group/{MEMBER_GRP}/policy");
+    let served = install.server.policies.get_mut(&path).unwrap();
+    let third = &mut served["previousStates"][2]["state"]["version"];
+    assert_eq!(*third, json!(3));
+    *third = json!(3.0);
+    install.name_in_the_directory(&fourth);
+    install.on_a_new_device();
+    install.restored_with(2, &"ab".repeat(32));
+
+    install.read_group_with(Reader::Alone);
+    assert_eq!(install.checkpoint(MEMBER_GRP), Some(4));
+    assert_eq!(install.contradictions(MEMBER_GRP), ["equivocation"]);
+    assert_eq!(install.open_claims(), 0);
+}
+
 /// The history of an organization names older states of its groups as well. That says
 /// nothing about how far the server is. Its newest directory does.
 #[test]

@@ -118,16 +118,19 @@ where
 
 /// The version and the hash of each state before the current one of `policy`, which is
 /// verified. The state after each of them names it.
+///
+/// A verified history is whole, so the place of a state is its version. What the server
+/// wrote there can be `3.0`, which is the same number to the signature.
 pub(super) fn earlier_states(policy: &Value) -> Vec<(i64, String)> {
     let previous = policy.get("previousStates").and_then(Value::as_array);
     let previous = previous.into_iter().flatten();
-    let states = previous.filter_map(|entry| entry.get("state"));
-    let states = states.chain(policy.get("currentState"));
-    states
-        .filter_map(|state| {
-            let version = state.get("version")?.as_i64()?;
-            let before = state.get("prevStateHash")?.as_str()?;
-            Some((version - 1, before.to_owned()))
+    let states = previous.map(|entry| entry.get("state"));
+    let states = states.chain([policy.get("currentState")]);
+    (0..)
+        .zip(states)
+        .filter_map(|(version, state)| {
+            let before = state?.get("prevStateHash")?.as_str()?;
+            Some((version, before.to_owned()))
         })
         .collect()
 }
