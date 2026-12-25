@@ -384,11 +384,11 @@ fn auth_cases_two_factor_and_sessions() -> Vec<(&'static str, bool, RemoteAuthWo
 }
 
 #[test]
-fn typed_remote_auth_decoder_covers_all_25_operations_and_rejects_malformed_inputs() {
+fn typed_remote_auth_decoder_covers_all_23_operations_and_rejects_malformed_inputs() {
     let mut cases = auth_cases_login_pairing();
     cases.extend(auth_cases_recovery_register_and_devices());
     cases.extend(auth_cases_two_factor_and_sessions());
-    assert_eq!(cases.len(), 25);
+    assert_eq!(cases.len(), 23);
     for (expected_op, expected_session, req) in cases {
         let spec = decode_remote_auth_workflow_request(&req).unwrap();
         assert_eq!(spec.operation_name(), expected_op);

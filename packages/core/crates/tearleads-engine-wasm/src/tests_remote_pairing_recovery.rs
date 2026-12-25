@@ -11,7 +11,7 @@ use crate::test_host::NativeCallbackHost;
 use crate::tests_remote_auth_ops::{call_ok, call_raw};
 use crate::tests_remote_org_removed_device::enrollment;
 use crate::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_root, setup_host,
+    MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_root, new_install,
 };
 
 pub(crate) const CLAIM_TOKEN: &str = "claim-pair-rec-0123456789abcdef";
@@ -41,7 +41,7 @@ fn pair_new_device(
     server: &mut MockAuthServer,
     spec: &PairingApprovalSpec<'_>,
 ) -> (NativeCallbackHost, WasmEngineState) {
-    let (init_host, mut init_state) = setup_host(TEST_USER_ID, false);
+    let (init_host, mut init_state) = new_install(server, false);
     pair_device(
         &init_host,
         &mut init_state,
@@ -243,14 +243,21 @@ fn remote_auth_device_pairing_full_round_trip_root_and_enrolled_device_approvers
         });
         let started = call_ok(&root_host, state, "remoteAuthWorkflow", &asked);
         let listed = drive_workflow(&root_host, state, server, started);
-        let devices = listed["lastWorkflowResult"]["data"]["devices"].clone();
-        let labels = devices.as_array().unwrap().iter();
+        let devices = listed["lastWorkflowResult"]["data"]["devices"].as_array();
+        let mut labels: Vec<String> = devices
+            .unwrap()
+            .iter()
+            .map(|device| device["label"].as_str().unwrap().to_owned())
+            .collect();
+        labels.sort();
         labels
-            .map(|device| device["label"].clone())
-            .collect::<Vec<_>>()
     };
-    let labels = list(&mut root_state, &mut server);
-    assert_eq!(labels[1..], ["First Paired Device", "Second Paired Device"]);
+    let [first, root, second] = [
+        "First Paired Device",
+        "Founder Root",
+        "Second Paired Device",
+    ];
+    assert_eq!(list(&mut root_state, &mut server), [first, root, second]);
 
     let started = call_ok(
         &root_host,
@@ -264,6 +271,5 @@ fn remote_auth_device_pairing_full_round_trip_root_and_enrolled_device_approvers
     );
     let removed = drive_workflow(&root_host, &mut root_state, &mut server, started);
     assert_eq!(removed["lastWorkflowResult"]["data"]["keyEpoch"], 2);
-    let labels = list(&mut root_state, &mut server);
-    assert_eq!(labels[1..], ["First Paired Device"]);
+    assert_eq!(list(&mut root_state, &mut server), [first, root]);
 }

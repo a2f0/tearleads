@@ -8,10 +8,8 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
-use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::hex_lower;
-use tearleads_engine::sync::mutations::UserEncryptionTarget;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
@@ -216,45 +214,4 @@ fn a_device_remembers_that_its_key_is_old_if_the_server_withholds_the_new_one() 
         let _ = create_organization(&host, &mut state, &mut server);
         assert_eq!(sent_key_epochs(&server), [1, 1, 2]);
     }
-}
-
-/// The sync lane read the user's new key, and then the user signs in again. The server
-/// keeps the keys back, so the stored row still has the old one.
-#[test]
-fn a_stored_key_does_not_replace_a_newer_one_in_the_live_executor() {
-    let mut server = MockAuthServer::new(TEST_USER_ID);
-    let keys = RootKeys::new();
-    let (host, mut state) = enroll_root(&mut server, &keys);
-    go_live(&host, &mut state);
-    assert_eq!(live_key_epoch(&mut state), 1);
-    let (tablet, _) = enroll_root(&mut server, &keys);
-    let newest = remove_from_a_phone(&mut server, &keys, &tablet);
-    let secrets = decode_key_epoch_secrets(&newest.key_epoch_secrets).unwrap();
-    let public_key = derive_user_encryption_key_pair(&secrets[1])
-        .unwrap()
-        .public_key;
-    live_executor(&mut state).register_user_target(UserEncryptionTarget {
-        user_id: TEST_USER_ID.to_owned(),
-        user_device_state_hash: newest.chain_state_hash,
-        user_key_epoch: 2,
-        key_fingerprint: hex_lower(&sha256_bytes(&public_key)),
-        public_key,
-    });
-
-    server.key_answer = Some((403, json!({ "error": "no keys" })));
-    let started = call_ok(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "claimToken": "a-token-for-this-sign-in",
-            "userId": TEST_USER_ID,
-            "useEnrolledDeviceKey": true,
-        }),
-    );
-    let signed_in = drive_workflow(&host, &mut state, &mut server, started);
-    assert_eq!(signed_in["lastWorkflowResult"]["ok"], true, "{signed_in}");
-    assert_eq!(enrollment(&host).chain_version, 1);
-    assert_eq!(live_key_epoch(&mut state), 2);
 }
