@@ -4,8 +4,8 @@ import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
-import androidx.activity.EdgeToEdge;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.view.WindowCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -15,7 +15,10 @@ public class MainActivity extends BridgeActivity {
     registerPlugin(PasswordKeychainPlugin.class);
     registerPlugin(TearleadsEnginePlugin.class);
     super.onCreate(savedInstanceState);
-    EdgeToEdge.enable(this);
+    // Unlike androidx.activity's EdgeToEdge, this only configures layout so
+    // it does not reset status-bar icon colors back to the system theme on
+    // configuration changes against src/device/statusBar.ts.
+    WindowCompat.enableEdgeToEdge(getWindow());
     AndroidImeInsetsCoordinator.install(this, getBridge());
     requestDebugLocalNetworkAccess();
   }

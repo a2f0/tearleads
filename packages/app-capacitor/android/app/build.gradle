@@ -154,6 +154,7 @@ dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:${rootProject.ext.androidxAppCompatVersion}"
     implementation "androidx.coordinatorlayout:coordinatorlayout:${rootProject.ext.androidxCoordinatorLayoutVersion}"
+    implementation "androidx.core:core:${rootProject.ext.androidxCoreVersion}"
     implementation "androidx.core:core-splashscreen:${rootProject.ext.coreSplashScreenVersion}"
     implementation "androidx.credentials:credentials:${rootProject.ext.androidxCredentialsVersion}"
     implementation "androidx.credentials:credentials-play-services-auth:${rootProject.ext.androidxCredentialsVersion}"
