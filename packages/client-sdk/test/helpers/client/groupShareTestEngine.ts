@@ -70,7 +70,7 @@ export type GroupShareAnswer =
 /** An engine that gives `answers`, one after the other, to shares with a group. */
 export function createGroupShareEngine(
   answers: ReadonlyArray<GroupShareAnswer>,
-  options: { readonly savedChange?: boolean } = {},
+  options: { readonly savedChange?: "recovered" | "unanswered" } = {},
 ) {
   const inputs: WorkflowInput[] = [];
   const listeners = new Set<(status: SyncStatus) => void>();
@@ -78,7 +78,9 @@ export function createGroupShareEngine(
 
   const answerTo = (input: WorkflowInput) => {
     if (input.operation === "policyJournalRecover") {
-      return { error: "offline" };
+      return options.savedChange === "recovered"
+        ? { data: { outcome: "recovered" } }
+        : { error: "offline" };
     }
     if (!isShare(input)) return { data: {} };
     const answer = answers[inputs.filter(isShare).length - 1];

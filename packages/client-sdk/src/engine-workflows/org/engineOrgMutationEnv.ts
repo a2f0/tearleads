@@ -17,6 +17,7 @@ import {
   type SyncInstallCredentialsPayload,
 } from "../engineLiveSyncCredentials";
 import {
+  EngineRemoteWorkflowError,
   isPlainRecord,
   readNonEmptyString,
   readRecordField,
@@ -74,7 +75,7 @@ export async function findOrSyncOrgReadModel(
 /**
  * Finds out what became of the change that is saved under `scope`, so that the next one
  * can be made: the same request goes out again, and the organization's signed history
- * settles it if the server refuses it.
+ * settles it if the server refuses it. Returns whether there was one.
  */
 export async function settleSavedGroupChange(
   client: EngineClient,
@@ -85,13 +86,13 @@ export async function settleSavedGroupChange(
   readSigners: () => Promise<
     ReadonlyArray<EngineRemotePolicyHistorySignerInput>
   >,
-): Promise<void> {
+): Promise<boolean> {
   const saved = await client.dispatch({
     method: "getPolicyJournalStatus",
     ...journal,
   });
   if (saved.kind !== "policyJournalStatus" || saved.status.status === "empty") {
-    return;
+    return false;
   }
   try {
     const outcome = await runEngineRemoteOrgWorkflow(client, {
@@ -99,7 +100,7 @@ export async function settleSavedGroupChange(
       ...journal,
       signers: await readSigners(),
     });
-    if (readRecordField(outcome, "outcome") !== "outcome_unknown") return;
+    if (readRecordField(outcome, "outcome") !== "outcome_unknown") return true;
     throw new Error(
       readNonEmptyString(readRecordField(outcome, "error")) ??
         "The server gave no answer",
@@ -132,7 +133,7 @@ export async function prepareOrgMutationEnv(
     organizationId,
     userId,
   });
-  await settleSavedGroupChange(
+  const settled = await settleSavedGroupChange(
     client,
     {
       scope: journalScope,
@@ -140,6 +141,12 @@ export async function prepareOrgMutationEnv(
     },
     () => resolvePolicyReaderSigners({ ...reader, apiBaseUrl, client }),
   );
+  if (settled && tearleads.network.online) {
+    // The user sees what became of it, even if the next change is refused.
+    await syncEngineOrgReadModelOnce(client, organizationId, userId).catch(
+      () => undefined,
+    );
+  }
   const readModel = await findOrSyncOrgReadModel(
     client,
     organizationId,
@@ -161,8 +168,10 @@ export async function prepareOrgMutationEnv(
   };
 }
 
+/** The server's answer to a change, or the reason why there is none, as an error. */
 export function assertJournalCommitted(
   outcome: Readonly<Record<string, unknown>>,
+  operation: string,
   fallbackMessage: string,
 ): Readonly<Record<string, unknown>> {
   if (readRecordField(outcome, "outcome") === "committed") {
@@ -178,10 +187,15 @@ export function assertJournalCommitted(
       errMsg ? { cause: new Error(errMsg) } : undefined,
     );
   }
-  throw new Error(errMsg ?? fallbackMessage);
+  const status = readRecordField(outcome, "status");
+  throw new EngineRemoteWorkflowError(errMsg ?? fallbackMessage, {
+    errorCode: readNonEmptyString(readRecordField(outcome, "errorCode")),
+    operation,
+    status: typeof status === "number" ? status : null,
+  });
 }
 
-export async function reconcileAfterOrgMutation(
+async function readOrganizationAgain(
   env: OrgMutationEnv,
   readModelApplied: boolean,
 ): Promise<OrganizationDirectoryAndGroups | null> {
@@ -209,4 +223,24 @@ export async function reconcileAfterOrgMutation(
     ...env,
     readModel: nextRes.readModel,
   });
+}
+
+/**
+ * The organization after a change that the server has already made. If it cannot be read,
+ * that is only logged, or the change would look as if it had failed. The result is
+ * `undefined` then, and the page reads the organization itself.
+ */
+export async function reconcileAfterOrgMutation(
+  env: OrgMutationEnv,
+  readModelApplied: boolean,
+): Promise<OrganizationDirectoryAndGroups | null | undefined> {
+  try {
+    return await readOrganizationAgain(env, readModelApplied);
+  } catch (error: unknown) {
+    env.tearleads.logError(
+      "Failed to refresh organization read model after a change",
+      error,
+    );
+    return undefined;
+  }
 }

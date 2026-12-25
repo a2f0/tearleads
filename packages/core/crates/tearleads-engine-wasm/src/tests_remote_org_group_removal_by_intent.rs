@@ -48,7 +48,7 @@ fn with_bob_in(group_id: &str) -> SharedFolder {
 }
 
 /// Bob was made an admin on the phone, and this device has not read his keys.
-fn with_bob_in_admins() -> SharedFolder {
+pub(super) fn with_bob_in_admins() -> SharedFolder {
     let mut joining = add_bob();
     joining["groupId"] = json!(ADMIN_GRP);
     let mut phone = SharedFolder::new();

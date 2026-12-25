@@ -54,12 +54,7 @@ const VALID_GROUP_POLICY_ACK = {
 const AUTHOR = { organizationId: "org-1", signerUserId: "user-alice" };
 
 function setupEnv() {
-  const logged: Array<[string | Error, unknown]> = [];
-  const tearleads = {
-    logError: (message: string | Error, cause?: unknown) => {
-      logged.push([message, cause]);
-    },
-  } as unknown as Tearleads;
+  const tearleads = {} as unknown as Tearleads;
   const env = {
     apiBaseUrl: "https://api.example.test",
     client: {} as EngineClient,
@@ -74,7 +69,6 @@ function setupEnv() {
   spyOn(syncCredentials, "installMissingSyncCredentials").mockResolvedValue();
   spyOn(mutationEnv, "prepareOrgMutationEnv").mockResolvedValue(env);
   return {
-    logged,
     revoke: (subjectType: "group" | "user") =>
       revokeEngineOrganizationGrant({
         apiBaseUrl: "https://api.example.test",
@@ -157,30 +151,6 @@ for (const failure of [
   });
 }
 
-test("a user's revoke resolves even if post-commit reconcile fails", async () => {
-  const { logged, revoke } = setupEnv();
-  const mutate = spyOn(
-    containerWorkflow,
-    "runEngineRemoteContainerMutation",
-  ).mockResolvedValue({ primaryAck: VALID_CONTAINER_ACK });
-  const reconcileFailure = new Error("read-model sync offline");
-  const reconcile = spyOn(
-    mutationEnv,
-    "reconcileAfterOrgMutation",
-  ).mockRejectedValue(reconcileFailure);
-
-  const result = await revoke("user");
-  expect(result).toEqual(VALID_CONTAINER_ACK);
-  expect(mutate).toHaveBeenCalledTimes(1);
-  expect(reconcile).toHaveBeenCalledTimes(1);
-  expect(logged).toEqual([
-    [
-      "Failed to refresh organization read model after grant revocation",
-      reconcileFailure,
-    ],
-  ]);
-});
-
 test("user grant revoke reconciles, does not retry, and marks outcome ambiguous when receipt parsing fails", async () => {
   const { revoke } = setupEnv();
   const mutate = spyOn(
@@ -235,8 +205,8 @@ test("a group's revoke names only the folder and the group", async () => {
   ]);
 });
 
-test("a group's revoke leaves another try to the engine, and resolves even if post-commit reconcile fails", async () => {
-  const { logged, revoke } = setupEnv();
+test("a group's revoke leaves another try to the engine", async () => {
+  const { revoke } = setupEnv();
   const commit = spyOn(groupCommit, "runEngineGroupChange");
 
   for (const failure of [
@@ -261,20 +231,7 @@ test("a group's revoke leaves another try to the engine, and resolves even if po
     readModelApplied: false,
     response: { groupPolicy: VALID_GROUP_POLICY_ACK },
   });
-  const reconcileFailure = new Error("read-model refresh failed");
-  const reconcile = spyOn(
-    mutationEnv,
-    "reconcileAfterOrgMutation",
-  ).mockRejectedValue(reconcileFailure);
-
-  const result = await revoke("group");
-  expect(result).toEqual(VALID_GROUP_POLICY_ACK);
+  spyOn(mutationEnv, "reconcileAfterOrgMutation").mockResolvedValue(null);
+  expect(await revoke("group")).toEqual(VALID_GROUP_POLICY_ACK);
   expect(commit).toHaveBeenCalledTimes(1);
-  expect(reconcile).toHaveBeenCalledTimes(1);
-  expect(logged).toEqual([
-    [
-      "Failed to refresh organization read model after grant revocation",
-      reconcileFailure,
-    ],
-  ]);
 });

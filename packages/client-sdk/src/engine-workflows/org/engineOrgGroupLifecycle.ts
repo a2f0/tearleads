@@ -38,7 +38,10 @@ export async function createEngineOrganizationGroup(input: {
   readonly tearleads: Tearleads;
 }): Promise<
   OrganizationGroupSummary & {
-    readonly directoryAndGroups: OrganizationDirectoryAndGroups | null;
+    readonly directoryAndGroups:
+      | OrganizationDirectoryAndGroups
+      | null
+      | undefined;
   }
 > {
   const env = await prepareOrgMutationEnv(

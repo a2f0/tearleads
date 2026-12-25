@@ -5,15 +5,18 @@ use std::cell::Cell;
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::current_folder::access_by_name;
 use tearleads_engine::sync::folder_key_currency::FolderForShare;
+use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     ContainerMutationContext, ContainerShareRecipient, path_container_ids,
     recite_held_pinned_descendants, share_container,
 };
+use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
 
 use crate::commands_remote_containers::{
     ContainerExecEnv, HostMutationPorts, MUTATION_SLICES, MutationCacheUpdate,
@@ -22,7 +25,8 @@ use crate::commands_remote_containers::{
 use crate::commands_remote_containers_parse::{ContainerMutationOp, ContainerMutationSpec};
 use crate::commands_remote_containers_rotate::{already_so, encode_mutation_ack};
 use crate::commands_remote_org_admission::refuse_unless_vouched_for;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::step_http_port::lacks_an_answer;
 use crate::sync_effects::StepHttpPort;
 
 type Answer = (Value, Vec<&'static str>);
@@ -178,6 +182,46 @@ fn recipient_of<'a>(
     }
 }
 
+/// Signs the folders below `changed` again, and returns them. The server has that change by
+/// then, so it stands. If this fails, nothing of it is stored: the folders are then as if
+/// another device had signed them again. An incident tells what this device refused.
+pub(crate) fn recite_below<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    organization_id: &str,
+    changed: &[String],
+    ctx: &ContainerMutationContext<'_>,
+) -> Result<Vec<String>, SyncError> {
+    let mut failure = None;
+    let recited = run_in_savepoint(storage, "recite_below_change", |tx| {
+        recite_held_pinned_descendants(tx, client, rng, organization_id, changed, ctx).map_err(
+            |err| {
+                let undone = RepoError::InvalidInput(err.to_string());
+                failure = Some(err);
+                undone
+            },
+        )
+    });
+    match (recited, failure) {
+        (Err(RepoError::InvalidInput(_)), Some(err)) if lacks_an_answer(&err) => Err(err),
+        (Err(RepoError::InvalidInput(_)), Some(err)) => {
+            record_keying_security_incident(
+                storage,
+                Some(client.api_origin()),
+                "container.recite",
+                "container",
+                changed.first().map(String::as_str),
+                Some(organization_id),
+                &err,
+                ctx.now_iso,
+            );
+            Ok(Vec::new())
+        }
+        (recited, _) => Ok(recited?),
+    }
+}
+
 /// Plans and sends a share of the folder of `projection` once.
 pub(crate) fn execute_share<H: EngineHostCallbacks>(
     env: &mut ContainerExecEnv<'_, '_, '_, '_, H>,
@@ -200,7 +244,7 @@ pub(crate) fn execute_share<H: EngineHostCallbacks>(
         ctx,
         env.known_keks,
     )?;
-    let recited_ids = recite_held_pinned_descendants(
+    let recited_ids = recite_below(
         env.storage,
         env.client,
         env.rng,
