@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { projectDocumentWithRust } from "../../utils/rustDocumentProjector";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
 import { getVisibleVariantFields } from "../shared/variantDocumentFieldModel";
 import {
   INSURANCE_POLICY_DOCUMENT_KIND,

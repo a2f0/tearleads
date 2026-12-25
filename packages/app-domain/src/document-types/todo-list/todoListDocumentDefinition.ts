@@ -1,10 +1,5 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import {
-  extractDocumentCalendarWithRust,
-  extractDocumentSearchWithRust,
-  projectDocumentWithRust,
-  readStringFieldValues,
-} from "../../utils/rustDocumentProjector";
+import { readStringFieldValues } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const TODO_LIST_DOCUMENT_KIND = "todo_list" satisfies StoredDocumentKind;
@@ -35,11 +30,9 @@ export function readTodoListFieldValues(
 
 export const todoListDocumentProjectorDefinition = {
   createLabel: "To-Do List",
-  extractCalendarItems: extractDocumentCalendarWithRust,
-  extractSearchText: extractDocumentSearchWithRust,
+  hasCalendarItems: true,
   kind: TODO_LIST_DOCUMENT_KIND,
   label: "to-do list",
-  project: projectDocumentWithRust,
   searchAliases: ["todo list", "todos", "lists"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

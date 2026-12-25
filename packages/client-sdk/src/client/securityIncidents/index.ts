@@ -2,7 +2,7 @@ import {
   compareCanonicalStrings,
   isKeyingVerificationCode,
   type KeyingVerificationError,
-  sha256Hex,
+  toFingerprint,
 } from "@tearleads/crypto";
 import { createListenerSet } from "../../data/shared/listenerSet";
 import {
@@ -114,8 +114,8 @@ function incidentIdentityKey(
   ]);
 }
 
-function computeIncidentId(key: string): string {
-  return sha256Hex(new TextEncoder().encode(key));
+function computeIncidentId(key: string): Promise<string> {
+  return toFingerprint(new TextEncoder().encode(key));
 }
 
 function upsertIncident(
@@ -123,8 +123,9 @@ function upsertIncident(
   options: SecurityIncidentServiceOptions,
   code: SecurityIncident["code"],
   redacted: ReturnType<typeof redactIncidentContext>,
+  key: string,
+  id: string,
 ): SecurityIncident | null {
-  const key = incidentIdentityKey(options.trustDomain, code, redacted);
   const now = new Date().toISOString();
   const existing = incidentsByKey.get(key);
   if (existing) {
@@ -146,7 +147,7 @@ function upsertIncident(
     code,
     detectedAt: now,
     evidenceHashes: redacted.evidenceHashes ?? {},
-    id: computeIncidentId(key),
+    id,
     lastDetectedAt: now,
     objectId: redacted.objectId,
     objectKind: redacted.objectKind,
@@ -166,6 +167,7 @@ export function createSecurityIncidentService(
   const recordedErrors = new WeakMap<object, SecurityIncidentRecordingStatus>();
   const incidentsByKey = new Map<string, SecurityIncident>();
   let disposed = false;
+  let scopeGeneration = 0;
 
   const notify = (incident: SecurityIncident): void => {
     if (disposed) return;
@@ -175,6 +177,38 @@ export function createSecurityIncidentService(
     } catch (callbackError) {
       options.logError("Security incident callback failed", callbackError);
     }
+  };
+
+  const commitIncident = (
+    error: object,
+    code: SecurityIncident["code"],
+    redacted: ReturnType<typeof redactIncidentContext>,
+    key: string,
+    id: string,
+    generation: number,
+  ): SecurityIncidentRecordingStatus => {
+    if (disposed || generation !== scopeGeneration) {
+      return "failed";
+    }
+    const alreadyRecorded = recordedErrors.get(error);
+    if (alreadyRecorded) return alreadyRecorded;
+    if (code === "unrecognized_verification_code") {
+      options.logError(
+        "Security incident used the fallback code because its verification code is unrecognized",
+      );
+    }
+    const incident = upsertIncident(
+      incidentsByKey,
+      options,
+      code,
+      redacted,
+      key,
+      id,
+    );
+    if (!incident) return "failed";
+    recordedErrors.set(error, "recorded");
+    notify(incident);
+    return "recorded";
   };
 
   const record = async (
@@ -188,21 +222,11 @@ export function createSecurityIncidentService(
     if (recorded) return recorded;
     const code = verificationCode(error);
     if (!code) return "failed";
-    if (code === "unrecognized_verification_code") {
-      options.logError(
-        "Security incident used the fallback code because its verification code is unrecognized",
-      );
-    }
-    const incident = upsertIncident(
-      incidentsByKey,
-      options,
-      code,
-      redactIncidentContext(context),
-    );
-    if (!incident) return "failed";
-    recordedErrors.set(error, "recorded");
-    notify(incident);
-    return "recorded";
+    const generation = scopeGeneration;
+    const redacted = redactIncidentContext(context);
+    const key = incidentIdentityKey(options.trustDomain, code, redacted);
+    const id = await computeIncidentId(key);
+    return commitIncident(error, code, redacted, key, id, generation);
   };
 
   const report: SecurityIncidentReporter = async (error, context) => {
@@ -212,6 +236,7 @@ export function createSecurityIncidentService(
   return {
     dispose: () => {
       disposed = true;
+      scopeGeneration += 1;
       incidentsByKey.clear();
     },
     incidents: {
@@ -223,6 +248,7 @@ export function createSecurityIncidentService(
     },
     report,
     retireScope: () => {
+      scopeGeneration += 1;
       incidentsByKey.clear();
     },
   };

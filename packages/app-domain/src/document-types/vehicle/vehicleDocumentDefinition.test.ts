@@ -3,16 +3,14 @@ import type {
   DocumentProjection,
   DocumentRowSummary,
 } from "@tearleads/client-sdk";
-import {
-  VEHICLE_DOCUMENT_KIND,
-  vehicleDocumentProjectorDefinition,
-} from "./vehicleDocumentDefinition";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
+import { VEHICLE_DOCUMENT_KIND } from "./vehicleDocumentDefinition";
 
 function project(
   structuredFields: Record<string, string>,
   rows: DocumentRowSummary[] = [],
 ): DocumentProjection {
-  return vehicleDocumentProjectorDefinition.project({
+  return projectDocumentWithRust({
     documentKind: VEHICLE_DOCUMENT_KIND,
     rows,
     structuredFields,

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "../document-projectors/appDocumentProjectors";
-import { projectDocumentWithRust } from "../utils/rustDocumentProjector";
+import { projectDocumentWithRust } from "../utils/rustDocumentProjector.testUtils";
 
 test("every gallery kind records its avatar", () => {
   const galleries = APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS.flatMap(

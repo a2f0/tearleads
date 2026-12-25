@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { projectDocumentWithRust } from "../../utils/rustDocumentProjector";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
 import type { EquipmentDocumentFields } from "../shared/equipmentDocumentDefinition";
 import {
   TOOL_DOCUMENT_KIND,

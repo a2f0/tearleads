@@ -3,20 +3,14 @@ import type {
   DocumentProjection,
   DocumentRowSummary,
 } from "@tearleads/client-sdk";
-import {
-  bloodPressureDocumentProjectorDefinition,
-  isValidBloodPressureMeasurement,
-} from "./bloodPressureDocumentDefinition";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
+import { isValidBloodPressureMeasurement } from "./bloodPressureDocumentDefinition";
 
 function project(
   structuredFields: Record<string, string>,
   rows: DocumentRowSummary[],
 ): DocumentProjection {
-  const projector = bloodPressureDocumentProjectorDefinition.project;
-  if (!projector) {
-    throw new Error("blood pressure projector is not defined");
-  }
-  return projector({
+  return projectDocumentWithRust({
     documentKind: "blood_pressure",
     structuredFields,
     text: "",

@@ -2,12 +2,7 @@ import type {
   StoredDocumentKind,
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import {
-  extractDocumentCalendarWithRust,
-  extractDocumentSearchWithRust,
-  projectDocumentWithRust,
-  readProjectedFieldsWithRust,
-} from "../../utils/rustDocumentProjector";
+import { readProjectedFieldsWithRust } from "../../utils/rustDocumentProjector";
 import type { DocumentPhotoSlotCapability } from "../shared/documentPhotos";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -52,11 +47,9 @@ export const contactDocumentProjectorDefinition: AppDocumentProjectorDefinition 
   {
     photos: CONTACT_PHOTOS,
     createLabel: "Contact",
-    extractCalendarItems: extractDocumentCalendarWithRust,
-    extractSearchText: extractDocumentSearchWithRust,
+    hasCalendarItems: true,
     kind: CONTACT_DOCUMENT_KIND,
     label: "contact",
-    project: projectDocumentWithRust,
     searchAliases: ["contacts"],
     untitledTitle: "Untitled contact",
   };

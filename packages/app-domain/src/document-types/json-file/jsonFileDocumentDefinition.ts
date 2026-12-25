@@ -1,7 +1,4 @@
-import {
-  projectDocumentWithRust,
-  readStringFieldValues,
-} from "../../utils/rustDocumentProjector";
+import { readStringFieldValues } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const JSON_FILE_DOCUMENT_KIND = "json_file";
@@ -24,7 +21,6 @@ export const jsonFileDocumentProjectorDefinition: AppDocumentProjectorDefinition
     createLabel: "JSON File",
     kind: JSON_FILE_DOCUMENT_KIND,
     label: "JSON file",
-    project: projectDocumentWithRust,
     searchAliases: ["files"],
     untitledTitle: JSON_FILE_UNTITLED_TITLE,
   };

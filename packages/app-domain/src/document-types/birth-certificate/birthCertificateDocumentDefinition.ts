@@ -2,11 +2,7 @@ import type {
   StoredDocumentKind,
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import {
-  extractDocumentCalendarWithRust,
-  projectDocumentWithRust,
-  readProjectedFieldsWithRust,
-} from "../../utils/rustDocumentProjector";
+import { readProjectedFieldsWithRust } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const BIRTH_CERTIFICATE_DOCUMENT_KIND =
@@ -43,10 +39,9 @@ export function readBirthCertificateFieldsFromRecord(
 export const birthCertificateDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Birth Certificate",
-    extractCalendarItems: extractDocumentCalendarWithRust,
+    hasCalendarItems: true,
     kind: BIRTH_CERTIFICATE_DOCUMENT_KIND,
     label: "birth certificate",
-    project: projectDocumentWithRust,
     searchAliases: ["certificates"],
     untitledTitle: "Untitled birth certificate",
   };

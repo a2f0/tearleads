@@ -27,7 +27,7 @@ import {
 
 export const APP_CALENDAR_DOCUMENT_KINDS: ReadonlyArray<string> =
   APP_DOCUMENT_PROJECTOR_DEFINITIONS.filter(
-    (definition) => definition.extractCalendarItems !== undefined,
+    (definition) => definition.hasCalendarItems === true,
   ).map((definition) => definition.kind);
 
 interface CalendarDataQueryParams {

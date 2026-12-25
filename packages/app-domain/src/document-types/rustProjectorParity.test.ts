@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { projectDocumentWithRust } from "../utils/rustDocumentProjector";
+import { projectDocumentWithRust } from "../utils/rustDocumentProjector.testUtils";
 import {
   APPLIANCE_DOCUMENT_KIND,
   APPLIANCE_TYPE_OPTIONS,

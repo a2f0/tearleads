@@ -13,7 +13,7 @@ own avatar code.
    Add the gallery's slot ID to `avatar_gallery_slot` in
    [`avatar.rs`](../../../../../core/crates/tearleads-client/src/projectors/avatar.rs)
    so Rust both preserves `avatarPhotoSlotId` during projection (reached through
-   [`projectDocumentWithRust`](../../../../../app-domain/src/utils/rustDocumentProjector.ts))
+   [`readProjectedFieldsWithRust`](../../../../../app-domain/src/utils/rustDocumentProjector.ts))
    and records which attachment lists show as the avatar (adding `photos` in
    TypeScript alone does not enable passthrough or avatar projection).
    Equipment kinds get their capability from

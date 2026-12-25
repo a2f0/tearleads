@@ -5,7 +5,7 @@ import {
   findAvatarCrop,
   findDocumentAvatar,
 } from "../document-types/shared/documentPhotos";
-import { projectDocumentWithRust } from "./rustDocumentProjector";
+import { projectDocumentWithRust } from "./rustDocumentProjector.testUtils";
 
 const photoSha = "a".repeat(64);
 const photo: DocumentAttachment = {

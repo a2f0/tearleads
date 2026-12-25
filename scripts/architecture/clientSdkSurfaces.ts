@@ -4,6 +4,10 @@ import { packageSourcePath } from "./dependencySourceRoots";
 // `subsystem-imports-use-declared-surface` in subsystemSurfaces.ts.
 const sdk = packageSourcePath.clientSdk;
 
+function sdkFiles(...relativePaths: readonly string[]): string[] {
+  return relativePaths.map((relativePath) => `${sdk}/${relativePath}`);
+}
+
 export const documentStoreClientSurface = [`${sdk}/client/documents/index.ts`];
 
 export const documentProjectionContractsSurface = [
@@ -88,16 +92,15 @@ export const rootConsoleSurface = [
   `${sdk}/workflows/root/index.ts`,
 ];
 
-export const principalPolicySurface = [
-  `${sdk}/data/principals/principalMutationJournalRecord.ts`,
-  `${sdk}/data/principals/principalMutationJournalShape.ts`,
-  `${sdk}/data/principals/principalPolicyRequest.ts`,
-];
+export const principalPolicySurface = sdkFiles(
+  "data/principals/principalMutationJournalRecord.ts",
+  "data/principals/principalMutationJournalShape.ts",
+);
 
-export const registrationSurface = [
-  `${sdk}/workflows/registration/legalTermsOutdatedError.ts`,
-  `${sdk}/workflows/registration/registrationIds.ts`,
-];
+export const registrationSurface = sdkFiles(
+  "workflows/registration/legalTermsOutdatedError.ts",
+  "workflows/registration/registrationIds.ts",
+);
 
 export const deviceFirstClientSurface = [`${sdk}/client/deviceFirst/index.ts`];
 

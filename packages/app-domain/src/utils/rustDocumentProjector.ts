@@ -1,15 +1,7 @@
 import type {
   DocumentAttachment,
-  DocumentCalendarCategory,
-  DocumentCalendarProjection,
-  DocumentCalendarProjectionInput,
-  DocumentCalendarRecurrence,
   DocumentFieldValidationIssue,
-  DocumentProjection,
-  DocumentProjectorInput,
   DocumentRowSummary,
-  DocumentSearchContentProjection,
-  DocumentSearchProjectionInput,
   StoredDocumentKind,
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
@@ -33,40 +25,6 @@ type CachedValueValidationResult = {
 // A bounded LRU keeps sorting (`compareOrderKeys`) and per-render form
 // validation fast without duplicating Rust validation rules in TypeScript.
 const valueValidationCache = new Map<string, CachedValueValidationResult>();
-
-const CALENDAR_CATEGORIES: ReadonlyArray<DocumentCalendarCategory> = [
-  "event",
-  "expiration",
-  "birthday",
-  "todo_due",
-];
-
-const CALENDAR_RECURRENCES: ReadonlyArray<DocumentCalendarRecurrence> = [
-  "",
-  "daily",
-  "weekdays",
-  "weekly",
-  "monthly",
-  "yearly",
-];
-
-function parseCalendarCategory(value: string): DocumentCalendarCategory {
-  for (const category of CALENDAR_CATEGORIES) {
-    if (category === value) return category;
-  }
-  throw new Error(
-    `@tearleads/core returned unknown calendar category: ${value}`,
-  );
-}
-
-function parseCalendarRecurrence(value: string): DocumentCalendarRecurrence {
-  for (const recurrence of CALENDAR_RECURRENCES) {
-    if (recurrence === value) return recurrence;
-  }
-  throw new Error(
-    `@tearleads/core returned unknown calendar recurrence: ${value}`,
-  );
-}
 
 function encodeRawFields(
   source: Readonly<Record<string, unknown>>,
@@ -95,19 +53,7 @@ function encodeRawFields(
   return entries;
 }
 
-function encodeStringFields(
-  source: Readonly<Record<string, unknown>>,
-): Array<{ key: string; value: string }> {
-  const entries: Array<{ key: string; value: string }> = [];
-  for (const [key, value] of Object.entries(source)) {
-    if (typeof value === "string") {
-      entries.push({ key, value });
-    }
-  }
-  return entries;
-}
-
-function encodeRows(
+export function encodeDocumentRows(
   rows: ReadonlyArray<DocumentRowSummary> | undefined,
 ): Array<{ id: string; fields: Array<{ key: string; value: string }> }> {
   return (rows ?? []).map((row) => ({
@@ -156,7 +102,7 @@ function mapValidationIssues(
   });
 }
 
-function projectRawDocumentState(
+export function projectRawDocumentState(
   documentKind: StoredDocumentKind,
   text: string,
   source: Readonly<Record<string, unknown>>,
@@ -174,7 +120,7 @@ function projectRawDocumentState(
     documentKind,
     mode: DocumentProjectionMode.STATE,
     rawFields: encodeRawFields(source, skipAvatarPhotoField),
-    rows: encodeRows(rows),
+    rows: encodeDocumentRows(rows),
     text,
   });
   const structuredFields: Record<string, string> = {};
@@ -194,23 +140,6 @@ function projectRawDocumentState(
     structuredFields,
     title: response.title,
   };
-}
-
-/**
- * Projects any structured or plain document through the single-source Rust
- * document projector in `tearleads-client` / `tearleads-viewmodels`.
- */
-export function projectDocumentWithRust(
-  input: DocumentProjectorInput,
-): DocumentProjection {
-  return projectRawDocumentState(
-    input.documentKind,
-    input.text,
-    input.structuredFields,
-    input.rows,
-    false,
-    input.attachments,
-  );
 }
 
 /**
@@ -256,77 +185,6 @@ export function readProjectedFieldsWithRust<TFields>(
     fields: mapFields(get, projected.structuredFields),
     issues: projected.fieldValidationIssues,
   };
-}
-
-/**
- * Extracts secret-filtered, capped search text for a document via Rust.
- */
-export function extractDocumentSearchWithRust(
-  input: DocumentSearchProjectionInput,
-): DocumentSearchContentProjection {
-  const response = getRustDocumentProjectorClient().projectDocument({
-    attachmentNames: input.attachments.map((attachment) => attachment.name),
-    documentKind: input.documentKind,
-    mode: DocumentProjectionMode.SEARCH,
-    rows: encodeRows(input.rows),
-    structuredFields: encodeStringFields(input.structuredFields),
-    text: input.text,
-    title: input.title,
-  });
-  return {
-    attachmentText: response.attachmentText,
-    bodyText: response.bodyText,
-    structuredText: response.structuredText,
-    title: response.title,
-  };
-}
-
-/**
- * Extracts normalized calendar items and optional source metadata for a
- * document via Rust.
- */
-export function extractDocumentCalendarWithRust(
-  input: DocumentCalendarProjectionInput,
-): DocumentCalendarProjection {
-  const response = getRustDocumentProjectorClient().projectDocument({
-    documentKind: input.documentKind,
-    mode: DocumentProjectionMode.CALENDAR,
-    rows: encodeRows(input.rows),
-    structuredFields: encodeStringFields(input.structuredFields),
-    title: input.title,
-  });
-  if (!response.hasCalendarProjection) {
-    return { items: [] };
-  }
-  const items = response.calendarItems.map((item) => ({
-    allDay: item.allDay,
-    category: parseCalendarCategory(item.category),
-    endDate: item.endDate,
-    endTime: item.endTime ?? null,
-    exdates: [...item.exdates],
-    itemKey: item.itemKey,
-    location: item.location,
-    notes: item.notes,
-    repeat: parseCalendarRecurrence(item.repeat),
-    repeatInterval: item.repeatInterval,
-    repeatUntil: item.repeatUntil ?? null,
-    rowId: item.rowId ?? null,
-    startDate: item.startDate,
-    startTime: item.startTime ?? null,
-    timeZone: item.timeZone ?? null,
-    title: item.title,
-  }));
-  if (response.calendarSource !== undefined) {
-    return {
-      items,
-      source: {
-        color: response.calendarSource.color ?? null,
-        description: response.calendarSource.description ?? null,
-        timeZone: response.calendarSource.timeZone ?? null,
-      },
-    };
-  }
-  return { items };
 }
 
 /**

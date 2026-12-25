@@ -1,8 +1,5 @@
 import { DocumentValueKind } from "@tearleads/core";
-import {
-  projectDocumentWithRust,
-  validateDocumentValueWithRust,
-} from "../../utils/rustDocumentProjector";
+import { validateDocumentValueWithRust } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const WEIGHT_DOCUMENT_KIND = "weight";
@@ -55,7 +52,6 @@ export const weightDocumentProjectorDefinition: AppDocumentProjectorDefinition =
     createLabel: "Weight",
     kind: WEIGHT_DOCUMENT_KIND,
     label: "weight tracker",
-    project: projectDocumentWithRust,
     searchAliases: ["trackers"],
     untitledTitle: WEIGHT_DEFAULT_TITLE,
   };

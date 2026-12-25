@@ -3,7 +3,7 @@ import {
   deriveStoredDocumentTitle,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import { projectDocumentWithRust } from "../utils/rustDocumentProjector";
+import { projectDocumentWithRust } from "../utils/rustDocumentProjector.testUtils";
 import { readContactFieldsFromRecord } from "./contact/contactDocumentDefinition";
 import { readCreditCardFieldsFromRecord } from "./credit-card/creditCardDocumentDefinition";
 import { readDriverLicenseFieldsFromRecord } from "./drivers-license/driverLicenseDocumentDefinition";

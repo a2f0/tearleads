@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { projectDocumentWithRust } from "../../utils/rustDocumentProjector";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
 import {
   EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
   readPrescriptionFields,
