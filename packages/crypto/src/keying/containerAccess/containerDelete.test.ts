@@ -138,6 +138,7 @@ test("a path too long to cross whole still says who may delete", async () => {
   expectVerificationError(
     await verifyContainerDeleteEvent(missingEvent),
     "invalid_shape",
+    "container.delete event body must be a plain object",
   );
 });
 
