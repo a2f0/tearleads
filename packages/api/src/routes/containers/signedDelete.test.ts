@@ -409,13 +409,15 @@ test("billing refusal and duplicate event IDs keep container and events intact",
 
   const altered = { eventId: existingEvent.eventId };
   // A duplicate eventId on a live empty folder fails with 409 and rolls back.
-  await refuseSignedDelete({
-    altered,
-    containerId: second.containerId,
-    path: [root.bundle, second.accessManifest],
-    status: 409,
-    user: owner,
-  });
+  expect(
+    await refuseSignedDelete({
+      altered,
+      containerId: second.containerId,
+      path: [root.bundle, second.accessManifest],
+      status: 409,
+      user: owner,
+    }),
+  ).toMatchObject({ error: "Container state changed concurrently" });
 
   // Billing refusal (402) takes precedence over a reused eventId.
   await setTestOrganizationBillingLocal(organizationId);

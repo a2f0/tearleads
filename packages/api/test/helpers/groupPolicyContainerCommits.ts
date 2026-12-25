@@ -283,7 +283,8 @@ export async function firstCompoundMutation(
 
 /**
  * Creates a group of `members` (the signer alone by default) and grants it
- * read access on the head in the group's next policy commit.
+ * `accessLevel` (`read` by default) on the head in the group's next policy
+ * commit.
  */
 export async function shareWithNewGroup(
   input: ContainerHead & {
