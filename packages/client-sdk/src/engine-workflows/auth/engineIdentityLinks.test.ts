@@ -194,3 +194,12 @@ test("a link to other keys says what to do, and its user stays unknown", async (
   ).rejects.toThrow("The identity keys do not match this link.");
   expect(await linkFor(BOB_ID)).toBeNull();
 });
+
+test("a user id that no server has confirmed gets no link and no pin", async () => {
+  const { bindings, imports, linkFor, sdk } = await openShell();
+  sdk.session.setUserId(BOB_ID);
+  expect(sdk.session.userIdAcknowledged).toBe(false);
+  expect(await linkFor(BOB_ID)).toBeNull();
+  expect(bindings).toEqual([]);
+  expect(imports).toEqual([]);
+});

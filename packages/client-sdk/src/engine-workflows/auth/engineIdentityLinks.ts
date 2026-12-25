@@ -251,6 +251,10 @@ async function resolvePinnedIdentity(input: {
   }
 }
 
+/**
+ * A link to `userId`, or null if this install cannot vouch for that user's keys.
+ * The first link to the signed-in user also pins their own keys in the engine.
+ */
 export async function createEngineIdentityLinkForUser(input: {
   readonly apiBaseUrl: string;
   readonly appUrl: string;
@@ -261,6 +265,8 @@ export async function createEngineIdentityLinkForUser(input: {
   const { client, userId } = input;
   const identityTrustDomain = canonicalIdentityTrustDomain(input.apiBaseUrl);
   const keys = ownIdentityKeys(input.sdk, userId);
+  // A pin is for good, so a user id that only this device has chosen gets none.
+  if (keys && !input.sdk.session.userIdAcknowledged) return null;
   const fingerprint = keys
     ? await readOwnBundleFingerprint({
         apiBaseUrl: input.apiBaseUrl,

@@ -266,9 +266,11 @@ changing too.
 6. **Drop the second bundle check.** Done. `importVerifiedUser` returns the bundle
    fingerprint for a link to somebody else. For a link to the user's own account,
    `setIdentityAccountBinding` returns it, since that needs no session and works
-   before the sign-in has pinned the user's keys. Only
-   `deriveSeedPhraseRootIdentity` in `engine-workflows/auth` reaches the page's
-   WASM now, until step 7.
+   before the sign-in has pinned the user's keys. A user id that no server has
+   confirmed gets neither link nor pin. Only `deriveSeedPhraseRootIdentity` in
+   `engine-workflows/auth` reaches the page's WASM now, until step 7. Still open:
+   `userIdentities.createLink` in the SDK hashes on the page and under the whole
+   API address, so the engine refuses its links where that address has a path.
 7. **An identity service that needs no open database.** It creates an identity,
    derives one from a phrase, and checks and exports a key package. It needs a
    new service in the engine, an exception in the worker's `requireOpen`, and the
