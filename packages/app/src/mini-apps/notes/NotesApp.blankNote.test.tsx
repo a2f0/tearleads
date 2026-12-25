@@ -248,14 +248,17 @@ test.each(["slow", "refused"] as const)(
     await waitFor(() => expect(rowTitles(window)).toEqual(both), TIMEOUT);
     await waitForPaneRuntimeToSettle();
 
+    const opened = Promise.withResolvers<void>();
     const answered = Promise.withResolvers<void>();
     beforeOpening(install, milk?.localId ?? "", async () => {
+      opened.resolve();
       if (fate === "refused") throw new Error("disk failure");
       await answered.promise;
     });
     await interact(() => {
       fireEvent.click(within(window).getByRole("button", { name: "Milk" }));
     });
+    await opened.promise;
     await waitFor(() => expect(hasNoteEditor(window)).toBe(false), TIMEOUT);
     await moveToTrash(window, "Milk");
     await waitFor(() => expect(rowTitles(window)).toEqual(["Bread"]), TIMEOUT);
@@ -282,6 +285,10 @@ async function openUnstoredNote(fate: "refused" | "slow") {
     if (creates && fate === "slow") await works.promise;
   });
   await typeNote(window, "Bread");
+  await waitFor(
+    () => expect(hasPendingEngineDocumentWrites(engineOf(install))).toBe(true),
+    TIMEOUT,
+  );
   const repairDisk = () => {
     disk.full = false;
     works.resolve();

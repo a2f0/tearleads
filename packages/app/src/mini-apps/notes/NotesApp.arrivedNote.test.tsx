@@ -239,13 +239,16 @@ test.each(["slow", "refused"] as const)(
     const arrivedId = await deriveStableDocumentId(noteId);
     await deliverLocalNote(phone, arrivedId, "From the laptop.");
 
+    const opened = Promise.withResolvers<void>();
     const answered = Promise.withResolvers<void>();
     beforeOpening(phone, noteId, async () => {
+      opened.resolve();
       if (fate === "refused") throw new Error("disk failure");
       await answered.promise;
     });
     const address = `/app/notes/note/${noteId}`;
     await goTo(address);
+    await opened.promise;
     expect(hasNoteEditor(phone.pane)).toBe(false);
     // Nobody knows yet whether a note is stored under this address.
     expect(window.location.pathname).toBe(address);
@@ -324,10 +327,14 @@ test(
     const folder = `/app/notes/containers/${documentContainerId}`;
     await goTo(`${folder}/documents/${noteId}/remote/${documentId}`);
     await typeNote(phone.pane, "Typed here.");
+    await waitFor(() => expect(createdAs).toEqual([documentId]), TIMEOUT);
     await goTo(address);
     const name = "Untitled note";
-    const rows = within(phone.pane).getAllByRole("button", { name });
-    expect(rows).toHaveLength(2);
+    const rows = await waitFor(() => {
+      const found = within(phone.pane).getAllByRole("button", { name });
+      expect(found).toHaveLength(2);
+      return found;
+    }, TIMEOUT);
     await interact(() => {
       fireEvent.click(rows[1] as HTMLElement);
     });
@@ -375,6 +382,10 @@ test.each(["laptop", "phone"] as const)(
     await goOnline(laptop, false);
     await writeAtHome(laptop, noteId, "From the laptop.");
     await typeNote(phone.pane, "Typed here.");
+    await waitFor(
+      async () => expect(await storedNoteTexts(phone)).toEqual(["Typed here."]),
+      TIMEOUT,
+    );
     const order = first === "laptop" ? [laptop, phone] : [phone, laptop];
     for (const install of order) await goOnline(install, true);
 
