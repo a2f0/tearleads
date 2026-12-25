@@ -21,7 +21,6 @@ use tearleads_engine::admin::{
     },
 };
 use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
-use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 #[cfg(test)]
 use tearleads_viewmodels::slice::SliceId;
 

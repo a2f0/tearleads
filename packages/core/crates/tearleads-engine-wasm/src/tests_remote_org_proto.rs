@@ -9,8 +9,7 @@ use serde_json::json;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_proto::engine::v1::{
     IdentityPinProvenance as ProtoPinProvenance, PolicyJournalScope, RemoteOrgWorkflowOperation,
-    RemoteOrgWorkflowRequest, RemotePolicyHistorySigner, RemotePrincipalSigner,
-    RemoteProvisionedSystemContainer,
+    RemoteOrgWorkflowRequest, RemotePrincipalSigner, RemoteProvisionedSystemContainer,
 };
 
 use crate::commands_remote_org_local::OrgWorkflowSpec;
