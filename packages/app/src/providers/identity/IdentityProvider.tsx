@@ -153,7 +153,10 @@ function useLocalIdentitySwitcherActions(
     transitionInFlightRef: input.transitionInFlightRef,
   };
   const switchIdentity = useSwitchLocalIdentity(identityTransitionInput);
-  const importIdentityPackage = useImportLocalIdentity(identityTransitionInput);
+  const importIdentityPackage = useImportLocalIdentity({
+    ...identityTransitionInput,
+    identityKeys: input.identityKeys,
+  });
   const createIdentity = useCreateLocalIdentity({
     clearDatabase: input.clearDatabaseForIdentitySwitch,
     generateKey: input.generateKey,

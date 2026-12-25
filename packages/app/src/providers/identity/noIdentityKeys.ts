@@ -6,6 +6,7 @@ async function refuse(): Promise<never> {
 
 /** For a host that gives the app no engine to create or derive keys with. */
 export const NO_IDENTITY_KEYS: EngineIdentityKeys = {
+  checkPackage: refuse,
   create: refuse,
   derive: refuse,
   derivePublic: refuse,

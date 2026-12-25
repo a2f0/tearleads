@@ -192,7 +192,6 @@ export {
   PurchasesUnavailableError,
   type PurgeDocumentResult,
   PurgedOrganizationRecoveryBillingRequiredError,
-  parseIdentityKeyPackage,
   parseLocalKeyringManifest,
   type ReconciliationService,
   type RecoverWithSeedPhraseOptions,

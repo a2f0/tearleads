@@ -1,8 +1,7 @@
-import {
-  createIdentityKeyPackage,
-  type IdentityKeyPackage,
-  parseIdentityKeyPackage,
-  type Tearleads,
+import type {
+  EngineIdentityKeys,
+  IdentityKeyPackage,
+  Tearleads,
 } from "@tearleads/client-sdk";
 import { bootstrapEngineLocalRootContainer } from "@tearleads/client-sdk/engine-workflows";
 import { type MutableRefObject, useCallback, useMemo } from "react";
@@ -240,19 +239,6 @@ export function useSwitchLocalIdentity(
   );
 }
 
-async function validateIdentityKeyPackage(
-  keyPackage: unknown,
-): Promise<IdentityKeyPackage> {
-  const parsed = await parseIdentityKeyPackage(keyPackage);
-  return createIdentityKeyPackage({
-    encapsulationKeyPair: parsed.encapsulationKeyPair,
-    rootIdentity: parsed.rootIdentity,
-    seedPhrase: parsed.package.version === 1 ? parsed.package.seedPhrase : null,
-    signingFingerprint: parsed.rootIdentity.signingFingerprint,
-    signingKeyPair: parsed.signingKeyPair,
-  });
-}
-
 async function bootstrapImportedIdentityRoot(
   dependencies: IdentitySwitchDependencies,
   signingFingerprint: string,
@@ -274,8 +260,11 @@ async function bootstrapImportedIdentityRoot(
 }
 
 export function useImportLocalIdentity(
-  input: IdentitySwitchDependencies,
+  input: IdentitySwitchDependencies & {
+    readonly identityKeys: Pick<EngineIdentityKeys, "checkPackage">;
+  },
 ): (keyPackage: unknown) => Promise<boolean> {
+  const { identityKeys } = input;
   const dependencies = useIdentitySwitchDependencies(input);
   const {
     generationIdRef,
@@ -299,7 +288,7 @@ export function useImportLocalIdentity(
       generationInFlight.current = true;
       logIdentityTransitionPhase(tearleads, generationId, "import", "started");
       try {
-        const target = await validateIdentityKeyPackage(keyPackage);
+        const target = await identityKeys.checkPackage(keyPackage);
         const operation: IdentitySwitchOperation = {
           ...dependencies,
           generationId,
@@ -352,6 +341,7 @@ export function useImportLocalIdentity(
       dependencies,
       generationIdRef,
       generationInFlight,
+      identityKeys,
       localPersistence,
       setTransitionInFlight,
       tearleads,

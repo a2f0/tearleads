@@ -1,25 +1,16 @@
 import {
-  decryptAsRecipient,
   type EncapsulationKeyPair,
-  encryptForRecipients,
-  generateIdentityKeyPairsFromSeedPhrase,
   ML_DSA87_PUBLIC_KEY_BYTES,
   ML_DSA87_SECRET_KEY_BYTES,
   ML_KEM1024_PUBLIC_KEY_BYTES,
   ML_KEM1024_SECRET_KEY_BYTES,
   type SigningKeyPair,
-  sign,
   toFingerprint,
-  verify,
 } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 
 export const IDENTITY_KEY_PACKAGE_FORMAT = "tearleads.identity-key-package";
-
-const KEY_PACKAGE_PROBE_MESSAGE = new TextEncoder().encode(
-  "tearleads.identity-key-package.probe",
-);
 
 export interface RootPublicIdentity {
   readonly encapsulationPublicKey: Uint8Array;
@@ -135,62 +126,6 @@ function readBase64Bytes(input: {
   return bytes;
 }
 
-function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-
-  let result = 0;
-  for (let index = 0; index < left.length; index += 1) {
-    result |= (left[index] ?? 0) ^ (right[index] ?? 0);
-  }
-  return result === 0;
-}
-
-function readMatchingSeedPhrase(input: {
-  encapsulationKeyPair: EncapsulationKeyPair;
-  seedPhrase: string | null;
-  signingKeyPair: SigningKeyPair;
-}): string | undefined {
-  if (!input.seedPhrase) {
-    return undefined;
-  }
-
-  let derived: ReturnType<typeof generateIdentityKeyPairsFromSeedPhrase>;
-  try {
-    derived = generateIdentityKeyPairsFromSeedPhrase(input.seedPhrase);
-  } catch (error) {
-    throw new Error("Invalid identity key package: seed phrase is invalid.", {
-      cause: error,
-    });
-  }
-
-  if (
-    !bytesEqual(
-      derived.signingKeyPair.signingPrivateKey,
-      input.signingKeyPair.signingPrivateKey,
-    ) ||
-    !bytesEqual(
-      derived.signingKeyPair.signingPublicKey,
-      input.signingKeyPair.signingPublicKey,
-    ) ||
-    !bytesEqual(
-      derived.encapsulationKeyPair.secretKey,
-      input.encapsulationKeyPair.secretKey,
-    ) ||
-    !bytesEqual(
-      derived.encapsulationKeyPair.publicKey,
-      input.encapsulationKeyPair.publicKey,
-    )
-  ) {
-    throw new Error(
-      "Invalid identity key package: seed phrase does not match the key pairs.",
-    );
-  }
-
-  return derived.seedPhrase;
-}
-
 function readSigningKeyPair(value: unknown): SigningKeyPair {
   if (!isPlainObject(value)) {
     throw new Error(
@@ -241,59 +176,10 @@ function readEncapsulationKeyPair(value: unknown): EncapsulationKeyPair {
   };
 }
 
-function assertSigningKeyPairMatches(signingKeyPair: SigningKeyPair): void {
-  let signature: Uint8Array;
-  try {
-    signature = sign(
-      KEY_PACKAGE_PROBE_MESSAGE,
-      signingKeyPair.signingPrivateKey,
-    );
-  } catch (error) {
-    throw new Error(
-      "Invalid identity key package: signing private key could not sign.",
-      { cause: error },
-    );
-  }
-
-  if (
-    !verify(
-      signature,
-      KEY_PACKAGE_PROBE_MESSAGE,
-      signingKeyPair.signingPublicKey,
-    )
-  ) {
-    throw new Error(
-      "Invalid identity key package: signing private key does not match the public key.",
-    );
-  }
-}
-
-async function assertEncapsulationKeyPairMatches(
-  encapsulationKeyPair: EncapsulationKeyPair,
-): Promise<void> {
-  try {
-    const envelope = await encryptForRecipients(KEY_PACKAGE_PROBE_MESSAGE, [
-      encapsulationKeyPair.publicKey,
-    ]);
-    const decrypted = await decryptAsRecipient(
-      envelope,
-      encapsulationKeyPair.secretKey,
-    );
-
-    if (
-      decrypted.length !== KEY_PACKAGE_PROBE_MESSAGE.length ||
-      decrypted.some((byte, index) => byte !== KEY_PACKAGE_PROBE_MESSAGE[index])
-    ) {
-      throw new Error("probe plaintext mismatch");
-    }
-  } catch (error) {
-    throw new Error(
-      "Invalid identity key package: encapsulation secret key does not match the public key.",
-      { cause: error },
-    );
-  }
-}
-
+/**
+ * Writes an identity as a package. The keys must belong together, and to the
+ * phrase: nothing is derived again here.
+ */
 export async function createIdentityKeyPackage(input: {
   encapsulationKeyPair: EncapsulationKeyPair | null;
   rootIdentity?: RootPublicIdentity | null | undefined;
@@ -305,11 +191,6 @@ export async function createIdentityKeyPackage(input: {
     const signingFingerprint =
       input.signingFingerprint ??
       (await toFingerprint(input.signingKeyPair.signingPublicKey));
-    const seedPhrase = readMatchingSeedPhrase({
-      encapsulationKeyPair: input.encapsulationKeyPair,
-      seedPhrase: input.seedPhrase ?? null,
-      signingKeyPair: input.signingKeyPair,
-    });
 
     return {
       createdAt: new Date().toISOString(),
@@ -318,7 +199,7 @@ export async function createIdentityKeyPackage(input: {
         secretKey: bytesToBase64(input.encapsulationKeyPair.secretKey),
       },
       format: IDENTITY_KEY_PACKAGE_FORMAT,
-      ...(seedPhrase ? { seedPhrase } : {}),
+      ...(input.seedPhrase ? { seedPhrase: input.seedPhrase } : {}),
       signingFingerprint,
       signingKeyPair: {
         signingPrivateKey: bytesToBase64(
@@ -402,6 +283,11 @@ async function parseDeviceBackedIdentityKeyPackage(
   };
 }
 
+/**
+ * Reads a package and checks its fingerprint. It does not check that the keys
+ * belong together: `EngineIdentityKeys.checkPackage` does, and a package from
+ * outside this device must pass that first.
+ */
 export async function parseIdentityKeyPackage(
   value: unknown,
 ): Promise<ParsedIdentityKeyPackage> {
@@ -438,17 +324,15 @@ export async function parseIdentityKeyPackage(
       "Invalid identity key package: signing fingerprint does not match the public key.",
     );
   }
-  assertSigningKeyPairMatches(signingKeyPair);
 
   const encapsulationKeyPair = readEncapsulationKeyPair(
     Reflect.get(value, "encapsulationKeyPair"),
   );
-  await assertEncapsulationKeyPairMatches(encapsulationKeyPair);
-  const seedPhrase = readMatchingSeedPhrase({
-    encapsulationKeyPair,
-    seedPhrase: readOptionalStringProperty(value, "seedPhrase", "seed phrase"),
-    signingKeyPair,
-  });
+  const seedPhrase = readOptionalStringProperty(
+    value,
+    "seedPhrase",
+    "seed phrase",
+  );
 
   return {
     encapsulationKeyPair,

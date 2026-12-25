@@ -1,8 +1,10 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import {
+  createIdentitySeedPhraseFromEntropy,
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
 } from "@tearleads/crypto";
+import { createIdentityKeyPackage } from "../client/identity/keyPackage";
 import { createInMemoryEngineBlobStore } from "../sqlite/engine-worker/coLocatedRustEngineWorker";
 import type { CoLocatedRustWorkerRequest } from "../sqlite/engine-worker/coLocatedRustWorkerProtocol";
 import {
@@ -143,5 +145,85 @@ describe("identity keys from a native shell's engine", () => {
     await expect(keys.create()).rejects.toThrow("the bridge broke");
     expect(steps).toEqual(["open in memory", "call", "close"]);
     expect(ids.size).toBe(1);
+  });
+});
+
+describe("checking a key package from outside", () => {
+  const OTHER_PHRASE = createIdentitySeedPhraseFromEntropy(
+    new Uint8Array(32).fill(0xcd),
+  );
+
+  async function rootPackage(phrase = PHRASE) {
+    const created = await createIdentityKeyPackage({
+      ...generateIdentityKeyPairsFromSeedPhrase(phrase),
+      signingFingerprint: null,
+    });
+    if (created.version !== 1) throw new Error("Expected a root-key package.");
+    return created;
+  }
+
+  test("accepts keys that belong together and tidies the phrase", async () => {
+    const { keys } = identityKeys();
+    const saved = await rootPackage();
+    expect(
+      await keys.checkPackage({ ...saved, seedPhrase: PHRASE.toUpperCase() }),
+    ).toEqual(saved);
+    const { seedPhrase: _, ...withoutPhrase } = saved;
+    expect(await keys.checkPackage(withoutPhrase)).toEqual(withoutPhrase);
+  });
+
+  test("refuses keys and phrases that do not belong together", async () => {
+    const { keys } = identityKeys();
+    const saved = await rootPackage();
+    const other = await rootPackage(OTHER_PHRASE);
+    const refused: readonly [object, string][] = [
+      [
+        {
+          signingKeyPair: {
+            ...saved.signingKeyPair,
+            signingPrivateKey: other.signingKeyPair.signingPrivateKey,
+          },
+        },
+        "signing private key does not match the public key",
+      ],
+      [
+        {
+          encapsulationKeyPair: {
+            ...saved.encapsulationKeyPair,
+            secretKey: other.encapsulationKeyPair.secretKey,
+          },
+        },
+        "encapsulation secret key does not match the public key",
+      ],
+      [{ seedPhrase: "not a phrase" }, "seed phrase is invalid"],
+      [
+        { seedPhrase: OTHER_PHRASE },
+        "seed phrase does not match the key pairs",
+      ],
+      [
+        { signingFingerprint: other.signingFingerprint },
+        "signing fingerprint does not match the public key",
+      ],
+    ];
+    for (const [change, fault] of refused) {
+      await expect(keys.checkPackage({ ...saved, ...change })).rejects.toThrow(
+        `Invalid identity key package: ${fault}`,
+      );
+    }
+  });
+
+  test("a package without secret keys needs no engine", async () => {
+    const { keys, workers } = identityKeys();
+    const saved = await rootPackage();
+    const deviceBacked = {
+      createdAt: saved.createdAt,
+      format: saved.format,
+      rootRecoveryPublicKey: saved.encapsulationKeyPair.publicKey,
+      rootSigningPublicKey: saved.signingKeyPair.signingPublicKey,
+      signingFingerprint: saved.signingFingerprint,
+      version: 2 as const,
+    };
+    expect(await keys.checkPackage(deviceBacked)).toEqual(deviceBacked);
+    expect(workers).toHaveLength(0);
   });
 });

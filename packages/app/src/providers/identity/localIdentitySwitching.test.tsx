@@ -9,6 +9,7 @@ import {
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import { renderHook } from "@testing-library/react";
+import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 import type { LocalIdentityRepository } from "./localIdentityRegistry";
 import {
   useCreateLocalIdentity,
@@ -237,6 +238,7 @@ test("failed key-package import startup leaves the restored identity uncommitted
       },
       generationIdRef,
       generationInFlight,
+      identityKeys: testEngineIdentityKeys,
       localPersistence: repository,
       onIdentitiesChanged: () => undefined,
       persistSessionBeforeIdentityTransition: async () => undefined,
@@ -253,6 +255,39 @@ test("failed key-package import startup leaves the restored identity uncommitted
   expect(tearleads.session.snapshot).toEqual(identityASession);
   expect(importedIdentityCommitCount).toBe(0);
   expect(activeSelections).toEqual([identityA.signingFingerprint]);
+});
+
+test("a package whose phrase derives other keys is refused before anything changes", async () => {
+  const identityA = await createKeyPackage();
+  const identityB = await createKeyPackage();
+  if (identityA.version !== 1) throw new Error("Expected a root-key package.");
+  const tearleads = createQuietTearleads();
+  await tearleads.identity.importKeyPackage(identityA);
+  const changes: string[] = [];
+  const view = renderHook(() =>
+    useImportLocalIdentity({
+      clearDatabase: () => changes.push("clear"),
+      ensureIdentityDatabaseReady: async () => {
+        changes.push("ready");
+      },
+      generationIdRef: { current: 0 },
+      generationInFlight: { current: false },
+      identityKeys: testEngineIdentityKeys,
+      localPersistence: null,
+      onIdentitiesChanged: () => changes.push("listed"),
+      persistSessionBeforeIdentityTransition: async () => undefined,
+      setTransitionInFlight: () => undefined,
+      tearleads,
+      transitionInFlightRef: { current: false },
+    }),
+  );
+
+  const forged = { ...identityB, seedPhrase: identityA.seedPhrase };
+  expect(await view.result.current(forged)).toBe(false);
+  expect(tearleads.identity.signingFingerprint).toBe(
+    identityA.signingFingerprint,
+  );
+  expect(changes).toEqual([]);
 });
 
 test("key-package import commits only after database readiness and bootstrap", async () => {
@@ -280,6 +315,7 @@ test("key-package import commits only after database readiness and bootstrap", a
       },
       generationIdRef: { current: 0 },
       generationInFlight: { current: false },
+      identityKeys: testEngineIdentityKeys,
       localPersistence: repository,
       onIdentitiesChanged: () => undefined,
       persistSessionBeforeIdentityTransition: async () => undefined,

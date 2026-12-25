@@ -53,6 +53,10 @@ export interface Identity {
   discardRootSecrets(): Promise<IdentitySnapshot>;
   exportKeyPackage(): Promise<IdentityKeyPackage>;
   generate(): Promise<IdentityGenerationResult>;
+  /**
+   * Takes over a package that this device saved, or that
+   * `EngineIdentityKeys.checkPackage` accepted. Only its fingerprint is checked.
+   */
   importKeyPackage(keyPackage: unknown): Promise<IdentitySnapshot>;
   importSeedPhrase(seedPhrase: string): Promise<IdentitySnapshot>;
   requireSigningKeyPair(operation?: string): SigningKeyPair;

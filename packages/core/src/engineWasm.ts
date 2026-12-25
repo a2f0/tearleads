@@ -338,6 +338,7 @@ export type {
   EngineSetContainerPrimaryDocumentResult,
   EngineWorkflowMethods,
 } from "./engineWorkflowTypes";
+export { IdentityCheckStatus } from "./generated/tearleads/engine/v1/identity_pb";
 export type { CoreAsyncTransport } from "./transport";
 
 /**
