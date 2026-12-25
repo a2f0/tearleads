@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
@@ -12,13 +12,7 @@ use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_rep
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
-use tearleads_engine::sync::crypto_kek::{
-    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
-};
-use tearleads_engine::sync::crypto_kek_wrap::{
-    derive_principal_recipient_key_epoch_id, derive_user_recipient_key_epoch_id,
-    wrap_container_kek_for_recipient,
-};
+use tearleads_engine::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     BootstrapLocalRootContainerRequest, BootstrapLocalRootContainerResponse,
@@ -31,20 +25,17 @@ use tearleads_proto::engine::v1::{
 };
 use tearleads_proto::v1::ErrorCode;
 
-use crate::host_bridge::{HostRng, HostStoragePort};
-use crate::test_host::NativeCallbackHost;
+use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_containers::TestRes;
 use crate::tests_proto_dispatch::ProtoHarness;
-use crate::tests_remote_org_groups::ORG_ID;
 
 pub(crate) fn sync_rpc(name: &str) -> String {
     format!("tearleads.engine.v1.EngineSyncService/{name}")
 }
 
-pub(crate) const CONTAINER_ID: &str = "ctr-unwrap-1";
-pub(crate) const ENROLLED_DEV_ID: &str = "44444444-4444-4444-8444-444444444444";
+const ENROLLED_DEV_ID: &str = "44444444-4444-4444-8444-444444444444";
 
-pub(crate) fn init_sync(h: &mut ProtoHarness) -> TestRes<()> {
+fn init_sync(h: &mut ProtoHarness) -> TestRes<()> {
     let _: SyncInitResponse = h.call(
         &sync_rpc("SyncInit"),
         &SyncInitRequest {
@@ -66,87 +57,38 @@ pub(crate) fn init_sync(h: &mut ProtoHarness) -> TestRes<()> {
     Ok(())
 }
 
-pub(crate) struct KekFixture {
-    pub(crate) epoch_id: String,
-    pub(crate) kek: [u8; 32],
-    pub(crate) user_fp: String,
-    pub(crate) user_pk: Vec<u8>,
-    pub(crate) user_sk: Vec<u8>,
-    pub(crate) group_epoch_id: String,
-    pub(crate) group_fp: String,
-    pub(crate) group_pk: Vec<u8>,
-    pub(crate) group_sk: Vec<u8>,
-    pub(crate) projection: Value,
+/// The key pairs of a user, and of a group that the user is in.
+struct CallerKeyPairs {
+    user_fp: String,
+    user_pk: Vec<u8>,
+    user_sk: Vec<u8>,
+    group_epoch_id: String,
+    group_fp: String,
+    group_pk: Vec<u8>,
+    group_sk: Vec<u8>,
 }
 
-pub(crate) fn build_kek_fixture(host: &NativeCallbackHost) -> TestRes<KekFixture> {
-    let container_id = CONTAINER_ID;
-    let kek = [0x4Au8; 32];
-    let epoch_id = compute_container_kek_material_id(container_id, 1, &kek)?;
-    let container_pair = derive_container_kek_wrapping_key_pair(container_id, &kek)?;
-    let (user_pub, user_secret) = ml_kem1024_keygen(&[0x51; 64])?;
-    let (group_pub, group_secret) = ml_kem1024_keygen(&[0x52; 64])?;
-    let user_fp = hex_lower(&sha256_bytes(&user_pub));
-    let group_fp = hex_lower(&sha256_bytes(&group_pub));
-    let user_epoch_id = derive_user_recipient_key_epoch_id("alice", 1, &"a".repeat(64));
-    let group_epoch_id =
-        derive_principal_recipient_key_epoch_id("group", "grp-1", 1, &"b".repeat(64));
-    let mut rng = HostRng::new(host);
-    let user_wrap = wrap_container_kek_for_recipient(&mut rng, &user_pub, &kek)?;
-    let group_wrap = wrap_container_kek_for_recipient(&mut rng, &group_pub, &kek)?;
-    let projection = json!({
-        "organizationId": ORG_ID,
-        "path": [{
-            "state": {
-                "containerId": container_id,
-                "containerKeyEpochId": epoch_id,
-                "containerKeyPublicKey": encode_canonical_base64(&container_pair.public_key),
-            }
-        }],
-        "containerKeks": [{
-            "containerId": container_id,
-            "containerKeyEpoch": 1,
-            "containerKeyEpochId": epoch_id,
-            "wraps": [
-                {
-                    "containerKeyEpochId": epoch_id,
-                    "recipientKind": "user",
-                    "recipientId": "alice",
-                    "recipientKeyEpochId": user_epoch_id,
-                    "recipientKeyFingerprint": user_fp,
-                    "kemCipherText": user_wrap.kem_ciphertext_b64,
-                    "wrappedKey": user_wrap.wrapped_key_b64,
-                    "wrapManifestHash": "c".repeat(64),
-                },
-                {
-                    "containerKeyEpochId": epoch_id,
-                    "recipientKind": "group",
-                    "recipientId": "grp-1",
-                    "recipientKeyEpochId": group_epoch_id,
-                    "recipientKeyFingerprint": group_fp,
-                    "kemCipherText": group_wrap.kem_ciphertext_b64,
-                    "wrappedKey": group_wrap.wrapped_key_b64,
-                    "wrapManifestHash": "c".repeat(64),
-                },
-            ],
-        }],
-    });
-    Ok(KekFixture {
-        epoch_id,
-        kek,
-        user_fp,
-        user_pk: user_pub,
+fn caller_key_pairs() -> TestRes<CallerKeyPairs> {
+    let (user_public, user_secret) = ml_kem1024_keygen(&[0x51; 64])?;
+    let (group_public, group_secret) = ml_kem1024_keygen(&[0x52; 64])?;
+    Ok(CallerKeyPairs {
+        user_fp: hex_lower(&sha256_bytes(&user_public)),
+        user_pk: user_public,
         user_sk: user_secret,
-        group_epoch_id,
-        group_fp,
-        group_pk: group_pub,
+        group_epoch_id: derive_principal_recipient_key_epoch_id(
+            "group",
+            "grp-1",
+            1,
+            &"b".repeat(64),
+        ),
+        group_fp: hex_lower(&sha256_bytes(&group_public)),
+        group_pk: group_public,
         group_sk: group_secret,
-        projection,
     })
 }
 
-pub(crate) fn full_credentials_request(
-    fx: &KekFixture,
+fn full_credentials_request(
+    fx: &CallerKeyPairs,
     author: SyncAuthorCredentials,
     member_user_ids: Vec<String>,
     hist_members: Vec<String>,
@@ -200,7 +142,7 @@ fn sync_install_credentials_exercises_caller_keys_group_policies_enrolled_signer
 -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     init_sync(&mut h)?;
-    let fx = build_kek_fixture(&h.host)?;
+    let fx = caller_key_pairs()?;
     let (sign_pub, sign_secret) = ml_dsa87_keygen(&[0x53; 32])?;
 
     let explicit_author = SyncAuthorCredentials {
@@ -310,7 +252,7 @@ fn sync_install_credentials_exercises_caller_keys_group_policies_enrolled_signer
 fn credentials_that_are_sent_for_want_of_others_replace_none() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     init_sync(&mut h)?;
-    let fx = build_kek_fixture(&h.host)?;
+    let fx = caller_key_pairs()?;
     let (public_key, secret_key) = ml_dsa87_keygen(&[0x53; 32])?;
     for (organization, only_if_missing, installed) in [
         ("org-1", true, "org-1"),

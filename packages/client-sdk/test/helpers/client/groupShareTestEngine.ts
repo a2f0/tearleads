@@ -1,18 +1,60 @@
+import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import {
+  generateKemSeedAndKeyPair,
+  generateSigningSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
+import type { ContainerContentsStoreRuntime } from "../../../src/client";
 import type {
   EngineClient,
   EngineClientCommand,
   EngineClientCommandResult,
 } from "../../../src/engine";
-import { makeSyncStatus } from "./signedGroupTestEngine";
 
-export {
-  API_BASE_URL,
-  AUTHOR_RUNTIME,
-  CANONICAL_ORIGIN,
-  FOLDER_ID,
-  GROUP_ID,
-  ORG_ID,
-} from "./signedGroupTestEngine";
+export const ORG_ID = "11111111-2222-4333-8444-555555555555";
+export const FOLDER_ID = "folder-1";
+export const GROUP_ID = "group-1";
+export const API_BASE_URL = "https://api.tearleads.test/v1/extra";
+export const CANONICAL_ORIGIN = "https://api.tearleads.test";
+
+async function makeAuthorRuntime() {
+  const signingKeyPair = generateSigningSeedAndKeyPair();
+  const encapsulationKeyPair = generateKemSeedAndKeyPair();
+  const signingFingerprint = await toFingerprint(
+    signingKeyPair.signingPublicKey,
+  );
+  return {
+    auth: {
+      isAuthenticated: true,
+      organizationId: ORG_ID,
+      rootContainerId: "root-1",
+      userId: "user-alice",
+    },
+    crypto: {
+      encapsulationKeyPair,
+      signingFingerprint,
+      signingKeyPair,
+      userEncryptionSecretKeys: [],
+    },
+  } satisfies Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
+}
+
+export const AUTHOR_RUNTIME = await makeAuthorRuntime();
+
+function makeSyncStatus(
+  lastWorkflowResult: EngineWasmSyncStatus["lastWorkflowResult"],
+  pendingHttpRequestId: number | null,
+): EngineWasmSyncStatus {
+  return {
+    activeForegroundWorkflowIds: [],
+    activeHttpRequestIds: [],
+    authenticated: true,
+    effects: [],
+    lastWorkflowResult,
+    lifecycle: "active",
+    pendingHttpRequestId,
+  } as unknown as EngineWasmSyncStatus;
+}
 
 type SyncStatus = ReturnType<typeof makeSyncStatus>;
 

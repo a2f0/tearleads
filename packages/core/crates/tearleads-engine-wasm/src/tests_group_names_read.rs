@@ -298,8 +298,8 @@ fn a_group_keeps_its_name_until_the_one_in_its_new_state_is_read() {
     assert_eq!(names.shown(), family(), "not read again yet");
     let sync = names.device.state.sync.as_mut().unwrap();
     sync.plan_organization_checks(&names.device.host);
-    let asked = names.step();
-    assert!(asked.iter().any(|it| it == GROUP_ID), "{asked:?}");
+    // The signed states say that the sealed name is the same, so no key is needed for it.
+    assert_eq!(names.step(), [ORG_ID, GROUP_ID]);
     assert_eq!(names.shown(), family());
     assert_eq!(names.step(), NOTHING);
 }

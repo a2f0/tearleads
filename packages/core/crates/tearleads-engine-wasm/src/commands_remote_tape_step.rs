@@ -4,7 +4,6 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
-use tearleads_engine::admin::shared_org_rotation::ROTATION_OPERATION;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
@@ -19,6 +18,7 @@ use crate::commands_remote_rotation_marker::{
     restore_precommit_for_replay,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::remote_operations::incident_operation;
 use crate::remote_secrets::{
     RemoteResultMeta, apply_held_citations_delta, encode_step_limit_result,
 };
@@ -476,17 +476,10 @@ pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
     err: &SyncError,
     now_iso: &str,
 ) {
-    let operation = match spec.operation_name() {
-        "revokeGrant" | "revoke" => "principal.grant.revoke",
-        "createGrant" => "principal.grant.create",
-        "flushPersonalOrgRotation" => ROTATION_OPERATION,
-        "commitGroupPolicy" | "loadPolicyHistory" | "syncReadModel" => "principal.policy.recover",
-        other => other,
-    };
     tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
         storage,
         Some(api_origin),
-        operation,
+        incident_operation(spec.operation_name()),
         "principal",
         None,
         None,

@@ -275,6 +275,11 @@ fn the_name_in_a_policy_opens_with_the_key_it_was_sealed_under() {
     // The container's key has moved on since; its readers hold both.
     let held = keks(&[(EPOCH, KEY), ("epoch-3", [7; 32])]);
     assert_eq!(open(ORG, &held).unwrap(), "Family");
+    // A key of the right epoch, but not the one that the name was sealed under.
+    assert!(matches!(
+        open(ORG, &keks(&[(EPOCH, [0x99; 32])])),
+        Err(GroupNameFailure::Unreadable(SyncError::Crypto(_)))
+    ));
 
     assert!(matches!(
         open(ORG, &keks(&[("epoch-3", [7; 32])])),

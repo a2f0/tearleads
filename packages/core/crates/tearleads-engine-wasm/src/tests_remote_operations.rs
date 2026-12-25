@@ -17,7 +17,6 @@ use tearleads_engine::admin::root::{
 
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
-use crate::commands_remote_org_admission::VerifyRosterRecipientSpec;
 #[cfg(feature = "billing")]
 use crate::commands_remote_org_billing::{
     OrgBillingOp, OrgBillingSpec, RootBillingAdminOp, RootBillingAdminSpec,
@@ -160,15 +159,6 @@ fn concurrent_reads() -> Vec<RemoteTapeSpec> {
             query: PendingBlobDeletionsQuery::default(),
         }),
         org(OrgWorkflowSpec::ListUserOrganizations),
-        org(OrgWorkflowSpec::VerifyRosterRecipient(Box::new(
-            VerifyRosterRecipientSpec {
-                organization_id: org_id(),
-                user_id: "u-2".to_owned(),
-                members_group_id: None,
-                members_state_hash: None,
-                signers: Vec::new(),
-            },
-        ))),
     ];
     specs.extend(root_reads().into_iter().map(|op| root(true, op)));
     #[cfg(feature = "billing")]
@@ -229,14 +219,13 @@ const fn table_row(spec: &RemoteTapeSpec) -> (&'static str, &'static str) {
 
 /// Concurrent operations that have a step machine or their own command, and
 /// pairing steps, which the tests below and in the sibling modules run.
-const COVERED_ELSEWHERE: [(&str, &str); 14] = [
+const COVERED_ELSEWHERE: [(&str, &str); 13] = [
     ("remoteAuthWorkflow", "pollDevicePairingStatus"),
     ("remoteAuthWorkflow", "cancelDevicePairing"),
     ("remoteAuthWorkflow", "inspectDevicePairing"),
     ("remoteAuthWorkflow", "deviceStateRead"),
     ("remoteAuthWorkflow", "listDevices"),
     ("remoteOrgWorkflow", "syncReadModel"),
-    ("remoteOrgWorkflow", "loadPolicyHistory"),
     ("remoteOrgWorkflow", "loadPolicyHistoryPage"),
     ("remoteOrgWorkflow", "importVerifiedUser"),
     ("remoteContainerMutation", "verifyDocumentHistory"),
@@ -405,6 +394,24 @@ fn a_signed_in_device_can_pair_another_while_it_syncs() {
     assert_eq!(gone["result"]["lastWorkflowResult"]["ok"], false, "{gone}");
 }
 
+/// Another device asks to be paired. Returns the token that it shows.
+pub(crate) fn token_of_another_device(server: &mut MockAuthServer) -> Value {
+    let (mut other, _) = Sync::with_background_request();
+    let begun = other.call(
+        "remoteAuthWorkflow",
+        &json!({ "operation": "startDevicePairing", "claimToken": CLAIM_TOKEN }),
+    );
+    let request = first_http(&begun).0;
+    let Sync { host, state } = &mut other;
+    let begun = answer_request(host, state, server, &begun, request);
+    let workflow_id = begun["lastWorkflowResult"]["requestId"].clone();
+    let claimed = other.call(
+        "takeRemoteWorkflowResult",
+        &json!({ "workflowId": workflow_id, "claimToken": CLAIM_TOKEN }),
+    );
+    claimed["data"]["pairingToken"].clone()
+}
+
 #[test]
 fn overlapping_pairing_workflows_keep_each_others_pairings() {
     let mut server = MockAuthServer::new(TEST_USER_ID);
@@ -413,22 +420,13 @@ fn overlapping_pairing_workflows_keep_each_others_pairings() {
     let mut sync = Sync { host, state };
     let start_pairing = json!({ "operation": "startDevicePairing", "claimToken": CLAIM_TOKEN });
 
-    // Another device's token, which this device inspects while it starts its own.
-    let (mut other, _) = Sync::with_background_request();
-    let begun = other.call("remoteAuthWorkflow", &start_pairing);
-    let request = first_http(&begun).0;
-    let Sync { host, state } = &mut other;
-    let begun = answer_request(host, state, &mut server, &begun, request);
-    let workflow_id = begun["lastWorkflowResult"]["requestId"].clone();
-    let claimed = other.call(
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": workflow_id, "claimToken": CLAIM_TOKEN }),
-    );
+    // This device inspects another one while it starts a pairing of its own.
+    let token = token_of_another_device(&mut server);
     let inspecting = sync.call(
         "remoteAuthWorkflow",
         &json!({
             "operation": "inspectDevicePairing",
-            "pairingToken": claimed["data"]["pairingToken"],
+            "pairingToken": token,
         }),
     );
     let starting = sync.call("remoteAuthWorkflow", &start_pairing);

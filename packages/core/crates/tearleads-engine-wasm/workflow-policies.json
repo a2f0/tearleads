@@ -61,7 +61,6 @@
     "leaveOrganization": "exclusive",
     "listPendingBlobDeletions": "concurrent",
     "listUserOrganizations": "concurrent",
-    "loadPolicyHistory": "concurrent",
     "loadPolicyHistoryPage": "concurrent",
     "policyJournalRecover": "exclusive",
     "provisionOrganization": "exclusive",
@@ -73,8 +72,7 @@
     "syncReadModel": "concurrent",
     "updateOrgProfile": "exclusive",
     "updateOrganizationMembership": "exclusive",
-    "updateRosterEntry": "exclusive",
-    "verifyRosterRecipient": "concurrent"
+    "updateRosterEntry": "exclusive"
   },
   "remoteRootAdmin": {
     "getIdentity": "concurrent",

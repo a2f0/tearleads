@@ -1,6 +1,5 @@
 //! Typed Protobuf decoder for `RemoteContainerMutationRequest`.
 
-use serde_json::Value;
 use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::sync::step_attach_recover::RecoverDetachedTargetSlot;
 use tearleads_proto::engine::v1::{
@@ -26,25 +25,6 @@ pub(crate) enum DecodedRemoteContainerMutation {
         targets: Vec<RecoverDetachedTargetSlot>,
     },
     Mutation(Box<ContainerMutationSpec>),
-}
-
-pub(crate) fn decode_json_object_str(raw: &str, field: &str) -> Result<Value, EngineProtoError> {
-    let parsed: Value = serde_json::from_str(raw)
-        .map_err(|err| EngineProtoError::invalid_argument(format!("invalid '{field}': {err}")))?;
-    if !parsed.is_object() {
-        return Err(EngineProtoError::invalid_argument(format!(
-            "'{field}' must encode a JSON object"
-        )));
-    }
-    Ok(parsed)
-}
-
-pub(crate) fn decode_opt_json_object(
-    raw: Option<&str>,
-    field: &str,
-) -> Result<Option<Value>, EngineProtoError> {
-    raw.map(|text| decode_json_object_str(text, field))
-        .transpose()
 }
 
 fn decode_mutation_op(

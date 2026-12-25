@@ -202,7 +202,7 @@ pub(crate) fn targets_of(users: &[&User]) -> StringMap<UserEncryptionTarget> {
     )
 }
 
-/// An organization whose verified policies are cached, as `loadPolicyHistory`
+/// An organization whose verified policies are cached, as a read of their histories
 /// leaves them.
 pub(crate) struct Organization {
     pub(crate) storage: NativeSqliteConnection,

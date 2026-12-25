@@ -133,8 +133,6 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
       assertWellFormedString("expected bundle fingerprint", request?.expectedBundleFingerprint);
-      assertWellFormedString("members group id", request?.membersGroupId);
-      assertWellFormedString("members state hash", request?.membersStateHash);
       assertWellFormedString("actor.device id", request?.actor?.deviceId);
       assertWellFormedString("group commit.scope.identity trust domain", request?.groupCommit?.scope?.identityTrustDomain);
       assertWellFormedString("group commit.scope.organization id", request?.groupCommit?.scope?.organizationId);
@@ -320,8 +318,6 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("expected signing key fingerprint", request?.expectedSigningKeyFingerprint);
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
       assertWellFormedString("expected bundle fingerprint", request?.expectedBundleFingerprint);
-      assertWellFormedString("members group id", request?.membersGroupId);
-      assertWellFormedString("members state hash", request?.membersStateHash);
       assertWellFormedString("actor.device id", request?.actor?.deviceId);
       assertWellFormedString("group commit.scope.identity trust domain", request?.groupCommit?.scope?.identityTrustDomain);
       assertWellFormedString("group commit.scope.organization id", request?.groupCommit?.scope?.organizationId);
