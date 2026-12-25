@@ -55,9 +55,14 @@ export async function askShortLivedRustEngineWorker(
   // `postMessage` throws or another error settles first.
   answer.promise.catch(() => undefined);
   let settled = false;
+  const wipeRawProto = (payload: CoLocatedRustWorkerResultPayload) => {
+    if (payload.kind === "rawProto" && payload.bytes instanceof Uint8Array) {
+      zeroFrame(payload.bytes);
+    }
+  };
   const resolveOnce = (payload: CoLocatedRustWorkerResultPayload) => {
     if (settled) {
-      if (payload.kind === "rawProto") zeroFrame(payload.bytes);
+      wipeRawProto(payload);
       return;
     }
     settled = true;
@@ -71,9 +76,7 @@ export async function askShortLivedRustEngineWorker(
   const onMessage = ({ data }: MessageEvent<unknown>) => {
     if (!isCoLocatedRustWorkerResponse(data)) return;
     if (data.id !== request.id) {
-      if (data.ok && data.payload.kind === "rawProto") {
-        zeroFrame(data.payload.bytes);
-      }
+      if (data.ok) wipeRawProto(data.payload);
       return;
     }
     if (data.ok) resolveOnce(data.payload);
