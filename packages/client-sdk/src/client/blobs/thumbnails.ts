@@ -1,16 +1,16 @@
-import type { BlobBytes, BlobStore } from "../../data/blobs/blobContracts";
+import type { BlobBytes } from "../../data/blobs/blobContracts";
 import type {
   BlobThumbnailRenderer,
-  BlobThumbnailRuntime,
   BlobThumbnailSize,
   ThumbnailDraw,
+  ThumbnailDrawRun,
+  ThumbnailDrawTrigger,
 } from "../../data/blobs/blobThumbnails";
 import { createListenerSet } from "../../data/shared/listenerSet";
 import {
   createThumbnailDrawRun,
   type ThumbnailDrawSink,
 } from "../../workflows/documents/attachments/thumbnailDrawLog";
-import type { WorkflowRuntimeGroups } from "../../workflows/shared/runtimeInput";
 import {
   initialThumbnailBackfillState,
   type ThumbnailBackfillEffect,
@@ -25,54 +25,77 @@ export interface AttachmentThumbnail {
   readonly mimeType: string;
 }
 
-/** What the facade reads from the workflow runtime, bound once it exists. */
-export interface ThumbnailRuntimeAccess {
+export interface ThumbnailBackfillRunContext {
+  readonly onProgress: (done: number, total: number) => void;
+  readonly renderer: BlobThumbnailRenderer;
+  readonly signal: AbortSignal;
+  readonly startDraws: (trigger: ThumbnailDrawTrigger) => ThumbnailDrawRun;
+}
+
+/** Active engine-backed storage and backfill runner bound to `Thumbnails`. */
+export interface ThumbnailBackend {
+  readonly clear: () => Promise<number>;
+  readonly read: (
+    storageKey: string,
+    size: BlobThumbnailSize,
+  ) => Promise<AttachmentThumbnail | null>;
+  readonly runBackfillPass: (
+    context: ThumbnailBackfillRunContext,
+  ) => Promise<void>;
+  readonly subscribeChanges: (
+    listener: (storageKey: string | null) => void,
+  ) => () => void;
+}
+
+interface ThumbnailLogger {
   readonly log: (message: string) => void;
   readonly logError: (message: string) => void;
-  readonly workflowInput: () => Pick<WorkflowRuntimeGroups, "infra">;
 }
 
 /**
  * `tearleads.thumbnails`: the device setting that draws thumbnails as
  * attachments are written or downloaded, the backfill that catches up when
- * the setting is turned on, and reads for display. Turning the setting off
- * stops drawing; thumbnails already drawn are still read.
+ * the setting is turned on, cache clearing, and reads for display. Turning the
+ * setting off stops drawing; thumbnails already drawn are still read.
  */
 export class Thumbnails {
   private setting: boolean;
   private state: ThumbnailBackfillState;
-  private access: ThumbnailRuntimeAccess | null = null;
-  // Aborted when the setting or the open database changes, or on dispose, so
-  // draws queued before then stop.
-  private scope = new AbortController();
+  private backend: ThumbnailBackend | null = null;
+  private unsubscribeBackendChanges: (() => void) | null = null;
+  private nextBackendToken = 1;
   private readonly controllers = new Map<number, AbortController>();
   private readonly backfillListeners = createListenerSet();
   private readonly changeListeners = createListenerSet<[string | null]>();
   private readonly drawListeners = createListenerSet<[ThumbnailDraw]>();
-  private readonly runtimes = new WeakMap<BlobStore, BlobThumbnailRuntime>();
-  // Lines go to the host's log once the runtime is bound; none are drawn before.
-  private readonly drawSink: ThumbnailDrawSink = {
-    log: (message) => this.access?.log(message),
-    logError: (message) => this.access?.logError(message),
-    notify: (draw) => this.drawListeners.notify(draw),
-  };
+  private readonly drawSink: ThumbnailDrawSink;
 
   constructor(
     private readonly renderer: BlobThumbnailRenderer | null,
     enabled = true,
+    logger?: ThumbnailLogger | undefined,
   ) {
     this.setting = enabled;
     this.state = initialThumbnailBackfillState(this.drawing);
+    this.drawSink = {
+      log: (message) => logger?.log(message),
+      logError: (message) => logger?.logError(message),
+      notify: (draw) => this.drawListeners.notify(draw),
+    };
   }
 
   /** @internal The client's thumbnails, from its construction options. */
-  static fromOptions(options: {
-    readonly thumbnailRenderer?: BlobThumbnailRenderer | undefined;
-    readonly thumbnailsEnabled?: boolean | undefined;
-  }): Thumbnails {
+  static fromOptions(
+    options: {
+      readonly thumbnailRenderer?: BlobThumbnailRenderer | undefined;
+      readonly thumbnailsEnabled?: boolean | undefined;
+    },
+    logger?: ThumbnailLogger | undefined,
+  ): Thumbnails {
     return new Thumbnails(
       options.thumbnailRenderer ?? null,
       options.thumbnailsEnabled ?? true,
+      logger,
     );
   }
 
@@ -89,7 +112,6 @@ export class Thumbnails {
   setEnabled(enabled: boolean): void {
     if (enabled === this.setting) return;
     this.setting = enabled;
-    this.resetScope();
     const phase = this.state.phase;
     this.send({ enabled: this.drawing, type: "settingChanged" });
     // The setting changed even when the backfill phase did not.
@@ -111,7 +133,8 @@ export class Thumbnails {
   /**
    * Subscribe to a source's thumbnails being written or removed. The listener
    * gets null when every source's may have changed: another database opened,
-   * or none is open, so a read made before then is out of date.
+   * the cache was cleared, or none is open, so a read made before then is out
+   * of date.
    */
   subscribeChanges = (
     listener: (storageKey: string | null) => void,
@@ -131,56 +154,78 @@ export class Thumbnails {
 
   /** A source attachment's thumbnail at one size, or null when it has none. */
   async read(
-    _storageKey: string,
-    _size: BlobThumbnailSize,
+    storageKey: string,
+    size: BlobThumbnailSize,
   ): Promise<AttachmentThumbnail | null> {
-    return null;
-  }
-
-  /** @internal The workflow runtime's view of one bound thumbnail store. */
-  runtimeFor(store: BlobStore): BlobThumbnailRuntime {
-    let runtime = this.runtimes.get(store);
-    if (!runtime) {
-      runtime = {
-        isEnabled: () => this.drawing,
-        notifyChanged: (storageKey) => this.changeListeners.notify(storageKey),
-        renderer: this.renderer,
-        scopeSignal: () => this.scope.signal,
-        startDraws: (trigger) => createThumbnailDrawRun(trigger, this.drawSink),
-        store,
-      };
-      this.runtimes.set(store, runtime);
-    }
-    return runtime;
-  }
-
-  /** @internal Bound by the composition root once the runtime exists. */
-  bindRuntime(access: ThumbnailRuntimeAccess): void {
-    this.access = access;
-  }
-
-  /** @internal The open database and identity, or null while none is ready. */
-  databaseChanged(databaseKey: string | null): void {
-    const changed = databaseKey !== this.state.databaseKey;
-    if (changed) this.resetScope();
-    this.send({ databaseKey, type: "databaseChanged" });
-    if (changed) this.changeListeners.notify(null);
+    if (!this.backend) return null;
+    return this.backend.read(storageKey, size);
   }
 
   /**
-   * @internal Ends the current scope's drawing: queued draws and any pass
-   * stop. Like `Tearleads.dispose()`, which the app calls at every identity
-   * change, it leaves the facade usable: the next identity's database starts
-   * a pass, and should the change fail, a request still runs one here.
+   * Removes every cached thumbnail for the open database, announces a cache
+   * reset (`null`), and starts a fresh backfill pass when generation is on.
+   */
+  async clear(): Promise<number> {
+    const target = this.backend;
+    if (!target) return 0;
+    this.send({ type: "stopped" });
+    let notifiedReset = false;
+    const stopWatching = this.changeListeners.subscribe((storageKey) => {
+      if (storageKey === null) notifiedReset = true;
+    });
+    try {
+      return await target.clear();
+    } finally {
+      stopWatching();
+      if (this.backend === target) {
+        if (!notifiedReset) {
+          this.changeListeners.notify(null);
+        }
+        if (this.drawing) {
+          this.requestBackfill();
+        }
+      }
+    }
+  }
+
+  /**
+   * Binds the active engine thumbnail backend for an open database and returns
+   * a cleanup handle that unbinds only if this backend is still current.
+   */
+  bindBackend(databaseKey: string, backend: ThumbnailBackend): () => void {
+    this.unsubscribeBackendChanges?.();
+    this.backend = backend;
+    this.unsubscribeBackendChanges = backend.subscribeChanges((storageKey) => {
+      if (this.backend === backend) {
+        this.changeListeners.notify(storageKey);
+      }
+    });
+    const boundKey = `${databaseKey}#${this.nextBackendToken}`;
+    this.nextBackendToken += 1;
+    this.send({ databaseKey: boundKey, type: "databaseChanged" });
+    this.changeListeners.notify(null);
+    return () => {
+      if (this.backend !== backend) return;
+      this.unbindBackend();
+    };
+  }
+
+  /**
+   * @internal Ends the current scope's drawing: any pass stops. Like
+   * `Tearleads.dispose()`, which the app calls at every identity change, it
+   * leaves the facade usable: the next identity's database starts a pass, and
+   * should the change fail, a request still runs one here.
    */
   dispose(): void {
-    this.resetScope();
     this.send({ type: "stopped" });
   }
 
-  private resetScope(): void {
-    this.scope.abort();
-    this.scope = new AbortController();
+  private unbindBackend(): void {
+    this.unsubscribeBackendChanges?.();
+    this.unsubscribeBackendChanges = null;
+    this.backend = null;
+    this.send({ databaseKey: null, type: "databaseChanged" });
+    this.changeListeners.notify(null);
   }
 
   private get drawing(): boolean {
@@ -210,10 +255,23 @@ export class Thumbnails {
     });
   }
 
-  private async backfillPass(
-    _run: number,
-    _signal: AbortSignal,
-  ): Promise<void> {
-    // Rust engine drives attachment thumbnail backfill via EngineClient.
+  private async backfillPass(run: number, signal: AbortSignal): Promise<void> {
+    const backend = this.backend;
+    const renderer = this.renderer;
+    if (!backend || !renderer || signal.aborted) return;
+    try {
+      await backend.runBackfillPass({
+        onProgress: (done, total) => {
+          if (!signal.aborted) {
+            this.send({ done, run, total, type: "progressed" });
+          }
+        },
+        renderer,
+        signal,
+        startDraws: (trigger) => createThumbnailDrawRun(trigger, this.drawSink),
+      });
+    } catch {
+      // Closed engine or transient query errors settle quietly until the next trigger.
+    }
   }
 }

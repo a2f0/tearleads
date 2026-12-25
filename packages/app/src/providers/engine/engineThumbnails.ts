@@ -1,4 +1,5 @@
 import type {
+  AttachmentThumbnail,
   BlobByteSource,
   BlobBytes,
   BlobInfoInput,
@@ -13,13 +14,16 @@ import type {
   EngineBlobThumbnailRecord,
 } from "@tearleads/core/engine-wasm";
 
+const MAX_CONCURRENT_THUMBNAIL_READS = 6;
+
 export interface EngineThumbnailService
-  extends Pick<Thumbnails, "read" | "subscribeChanges"> {
+  extends Pick<Thumbnails, "clear" | "read" | "subscribeChanges"> {
   delete(storageKey: string): Promise<boolean>;
   getMetadata(storageKey: string): Promise<EngineBlobThumbnailRecord | null>;
   listCandidates(options?: {
     readonly after?: string | null;
     readonly limit?: number;
+    readonly rendererVersion?: number;
   }): Promise<EngineBlobsNeedingThumbnailsResult>;
   record(input: {
     readonly images?: ReadonlyArray<{
@@ -27,6 +31,7 @@ export interface EngineThumbnailService
       readonly size: BlobThumbnailSize;
     }>;
     readonly mimeType: string | null;
+    readonly rendererVersion?: number;
     readonly status: EngineBlobThumbnailRecord["status"];
     readonly storageKey: string;
   }): Promise<EngineBlobThumbnailRecord | null>;
@@ -108,6 +113,16 @@ class EngineBackedBlobStore implements BlobStore {
 
 class EngineBackedThumbnails implements EngineThumbnailService {
   private readonly listeners = new Set<(storageKey: string | null) => void>();
+  private readonly inFlightReads = new Map<
+    string,
+    {
+      readonly generation: number;
+      readonly promise: Promise<AttachmentThumbnail | null>;
+    }
+  >();
+  private readonly readQueue: Array<() => void> = [];
+  private activeReads = 0;
+  private readGeneration = 0;
 
   constructor(private readonly client: EngineClient) {}
 
@@ -121,6 +136,27 @@ class EngineBackedThumbnails implements EngineThumbnailService {
     }
   }
 
+  private bumpReadGeneration(): void {
+    this.readGeneration += 1;
+    this.inFlightReads.clear();
+  }
+
+  private async runQueuedRead<T>(task: () => Promise<T>): Promise<T> {
+    if (this.activeReads >= MAX_CONCURRENT_THUMBNAIL_READS) {
+      await new Promise<void>((resolve) => {
+        this.readQueue.push(resolve);
+      });
+    }
+    this.activeReads += 1;
+    try {
+      return await task();
+    } finally {
+      this.activeReads -= 1;
+      const next = this.readQueue.shift();
+      next?.();
+    }
+  }
+
   async getMetadata(
     storageKey: string,
   ): Promise<EngineBlobThumbnailRecord | null> {
@@ -131,10 +167,10 @@ class EngineBackedThumbnails implements EngineThumbnailService {
     return response.kind === "blobThumbnail" ? response.thumbnail : null;
   }
 
-  async read(
+  private async performRead(
     storageKey: string,
     size: BlobThumbnailSize,
-  ): Promise<{ readonly bytes: BlobBytes; readonly mimeType: string } | null> {
+  ): Promise<AttachmentThumbnail | null> {
     const metadata = await this.getMetadata(storageKey);
     if (metadata?.status !== "ready" || !metadata.mimeType) {
       return null;
@@ -152,12 +188,35 @@ class EngineBackedThumbnails implements EngineThumbnailService {
     };
   }
 
+  read(
+    storageKey: string,
+    size: BlobThumbnailSize,
+  ): Promise<AttachmentThumbnail | null> {
+    const cacheKey = engineBlobThumbnailStorageKey(storageKey, size);
+    const generation = this.readGeneration;
+    const existing = this.inFlightReads.get(cacheKey);
+    if (existing && existing.generation === generation) {
+      return existing.promise;
+    }
+    const promise = this.runQueuedRead(() =>
+      this.performRead(storageKey, size),
+    ).finally(() => {
+      const current = this.inFlightReads.get(cacheKey);
+      if (current?.promise === promise) {
+        this.inFlightReads.delete(cacheKey);
+      }
+    });
+    this.inFlightReads.set(cacheKey, { generation, promise });
+    return promise;
+  }
+
   async record(input: {
     readonly images?: ReadonlyArray<{
       readonly bytes: Uint8Array;
       readonly size: BlobThumbnailSize;
     }>;
     readonly mimeType: string | null;
+    readonly rendererVersion?: number;
     readonly status: EngineBlobThumbnailRecord["status"];
     readonly storageKey: string;
   }): Promise<EngineBlobThumbnailRecord | null> {
@@ -176,39 +235,57 @@ class EngineBackedThumbnails implements EngineThumbnailService {
     const response = await this.client.dispatch({
       method: "recordBlobThumbnail",
       mimeType: input.mimeType,
+      ...(input.rendererVersion !== undefined
+        ? { rendererVersion: input.rendererVersion }
+        : {}),
       status: input.status,
       storageKey: input.storageKey,
     });
+    this.bumpReadGeneration();
     this.notify(input.storageKey);
     return response.kind === "blobThumbnail" ? response.thumbnail : null;
   }
 
   async delete(storageKey: string): Promise<boolean> {
-    await Promise.all([
-      this.client.dispatch({
-        method: "deleteBlob",
-        storageKey: engineBlobThumbnailStorageKey(storageKey, "small"),
-      }),
-      this.client.dispatch({
-        method: "deleteBlob",
-        storageKey: engineBlobThumbnailStorageKey(storageKey, "large"),
-      }),
-    ]).catch(() => undefined);
-    const response = await this.client.dispatch({
-      method: "deleteBlobThumbnail",
-      storageKey,
-    });
-    this.notify(storageKey);
-    return response.kind === "blobThumbnailDeleted" ? response.deleted : false;
+    try {
+      const response = await this.client.dispatch({
+        method: "deleteBlobThumbnail",
+        storageKey,
+      });
+      return response.kind === "blobThumbnailDeleted"
+        ? response.deleted
+        : false;
+    } finally {
+      this.bumpReadGeneration();
+      this.notify(storageKey);
+    }
+  }
+
+  async clear(): Promise<number> {
+    try {
+      const response = await this.client.dispatch({
+        method: "clearBlobThumbnails",
+      });
+      return response.kind === "blobThumbnailsCleared"
+        ? response.clearedCount
+        : 0;
+    } finally {
+      this.bumpReadGeneration();
+      this.notify(null);
+    }
   }
 
   async listCandidates(options?: {
     readonly after?: string | null;
     readonly limit?: number;
+    readonly rendererVersion?: number;
   }): Promise<EngineBlobsNeedingThumbnailsResult> {
     const response = await this.client.dispatch({
       ...(options?.after !== undefined ? { after: options.after } : {}),
       ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+      ...(options?.rendererVersion !== undefined
+        ? { rendererVersion: options.rendererVersion }
+        : {}),
       method: "listBlobsNeedingThumbnails",
     });
     return response.kind === "blobsNeedingThumbnails"

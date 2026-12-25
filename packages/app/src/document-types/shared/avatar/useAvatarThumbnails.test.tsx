@@ -105,3 +105,29 @@ test("a drawn thumbnail replaces a shown image, and fills one too large to show"
   }
   expect(reads).toEqual(["key-1"]);
 });
+
+test("a large avatar without a thumbnail does not re-read on repeated list refreshes", async () => {
+  const thumbnails = new FakeThumbnails();
+  const { reads, store } = recordingStore();
+  let entries = [photo("large", "key-big", 50 * 1024 * 1024)];
+  const view = renderHook(() => useAvatarUrlsFrom(entries, store, thumbnails));
+
+  await waitFor(() => expect(thumbnails.reads).toEqual(["key-big@small"]));
+  expect(view.result.current).toEqual({});
+
+  // Re-render with a fresh entries array referencing the same storage key.
+  entries = [photo("large", "key-big", 50 * 1024 * 1024)];
+  view.rerender();
+  await Promise.resolve();
+  expect(thumbnails.reads).toEqual(["key-big@small"]);
+  expect(reads).toEqual([]);
+
+  // Drawing its thumbnail loads and publishes it.
+  act(() => thumbnails.draw("key-big"));
+  await waitFor(() =>
+    expect(view.result.current).toEqual({
+      large: expect.stringMatching(/^blob:/u),
+    }),
+  );
+  expect(thumbnails.reads).toEqual(["key-big@small", "key-big@small"]);
+});

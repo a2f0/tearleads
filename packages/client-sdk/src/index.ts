@@ -17,6 +17,7 @@ export {
 } from "@tearleads/validators/legalTerms";
 export {
   type ApproveDevicePairingOutcome,
+  type AttachmentThumbnail,
   type BlobInfo,
   type BlobInfoDocumentReference,
   type BlobInfoInput,
@@ -222,6 +223,9 @@ export {
   type SyncSubscriptionOption,
   serializeLocalKeyringManifest,
   syncedContainerDocumentObjectSyncState,
+  type ThumbnailBackend,
+  type ThumbnailBackfillPhase,
+  type ThumbnailBackfillRunContext,
   Thumbnails,
   type TwoFactor,
   type TwoFactorAnswer,
@@ -266,14 +270,23 @@ export {
 } from "./data/blobs/blobContracts";
 export {
   BLOB_THUMBNAIL_EDGES,
+  BLOB_THUMBNAIL_MAX_SOURCE_BYTES,
   type BlobThumbnailRefusal,
   type BlobThumbnailRenderer,
   type BlobThumbnailRenderRequest,
   type BlobThumbnailSize,
   blobThumbnailNamespace,
+  blobThumbnailSourceType,
   isBlobThumbnailSourceType,
   type RenderedBlobThumbnails,
+  reportedThumbnailRefusal,
+  reportedThumbnailSourceType,
   type ThumbnailDraw,
+  type ThumbnailDrawMeasurement,
+  type ThumbnailDrawRun,
+  type ThumbnailDrawStage,
+  type ThumbnailDrawTrigger,
+  type ThumbnailNotDrawnReason,
 } from "./data/blobs/blobThumbnails";
 export {
   type CoLocatedRustBlobExecutor,

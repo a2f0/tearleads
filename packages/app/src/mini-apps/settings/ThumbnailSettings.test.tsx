@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Thumbnails } from "@tearleads/client-sdk";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { THUMBNAILS_STORAGE_KEY } from "../../providers/sdk/thumbnails/thumbnailPreference";
 import {
   ThumbnailSettingsPanel,
@@ -15,7 +21,14 @@ afterEach(() => {
 class FakeThumbnails implements ThumbnailSettingsSource {
   enabled = true;
   backfill: Thumbnails["backfill"] = { status: "idle" };
+  clearCalls = 0;
+  clearImpl: () => Promise<number> = async () => 3;
   private readonly listeners = new Set<() => void>();
+
+  clear = async () => {
+    this.clearCalls += 1;
+    return this.clearImpl();
+  };
 
   setEnabled = (enabled: boolean) => {
     this.enabled = enabled;
@@ -59,7 +72,6 @@ test("a running backfill shows its progress, never past its total", () => {
 
   const running = (done: number, total: number): Thumbnails["backfill"] => ({
     done,
-    run: 1,
     status: "running",
     total,
   });
@@ -77,4 +89,54 @@ test("a running backfill shows its progress, never past its total", () => {
   );
   act(() => thumbnails.progress({ status: "idle" }));
   expect(view.queryByRole("status")).toBeNull();
+});
+
+test("clearing the thumbnail cache disables while running and reports outcome", async () => {
+  const thumbnails = new FakeThumbnails();
+  let finishClear: ((count: number) => void) | null = null;
+  thumbnails.clearImpl = () =>
+    new Promise<number>((resolve) => {
+      finishClear = resolve;
+    });
+
+  const view = render(<ThumbnailSettingsPanel thumbnails={thumbnails} />);
+  const button = view.getByRole("button", { name: "Clear thumbnail cache" });
+  expect(button).toHaveProperty("disabled", false);
+
+  fireEvent.click(button);
+  expect(thumbnails.clearCalls).toBe(1);
+  expect(button).toHaveProperty("disabled", true);
+  expect(view.getByRole("status").textContent).toBe(
+    "Clearing thumbnail cache…",
+  );
+
+  act(() => finishClear?.(4));
+  await waitFor(() =>
+    expect(view.getByRole("status").textContent).toBe(
+      "Cleared cached thumbnails.",
+    ),
+  );
+  expect(button).toHaveProperty("disabled", false);
+
+  thumbnails.clearImpl = async () => 0;
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(view.getByRole("status").textContent).toBe(
+      "Thumbnail cache is already empty.",
+    ),
+  );
+
+  thumbnails.clearImpl = async () => {
+    throw new Error("disk busy");
+  };
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(view.getByRole("status").textContent).toBe(
+      "Could not clear thumbnail cache.",
+    ),
+  );
+
+  // Disabled while waiting for an open database.
+  act(() => thumbnails.progress({ status: "waiting" }));
+  expect(button).toHaveProperty("disabled", true);
 });

@@ -49,7 +49,7 @@ const renderFailing = (error: Error) =>
 
 const input = { bytes: new Uint8Array([1]), edges: [192, 640] };
 
-test("only what pdf.js 6 raises for a file it cannot read is unreadable", () => {
+test("only unambiguous unreadable pdf.js 6 errors are immediately refused", () => {
   for (const [error, refusal] of [
     [
       named("InvalidPDFException"),
@@ -59,11 +59,6 @@ test("only what pdf.js 6 raises for a file it cannot read is unreadable", () => 
       named("PasswordException"),
       { errorName: "PasswordException", refused: "password-pdf" },
     ],
-    // The worker wraps other parse failures, such as a FormatError, so.
-    [
-      named("UnknownErrorException", "Bad FCHECK in flate stream"),
-      { errorName: "UnknownErrorException", refused: "unreadable-pdf" },
-    ],
     [new Error("Invalid page request."), { refused: "no-pages" }],
   ] as const) {
     expect([error.message, unreadablePdfRefusal(error)]).toEqual([
@@ -71,9 +66,12 @@ test("only what pdf.js 6 raises for a file it cannot read is unreadable", () => 
       refusal,
     ]);
   }
-  // Names pdf.js no longer raises, a worker that failed to load, and a
-  // canvas the browser would not give.
+  // UnknownErrorException (which can wrap transient worker faults as well as
+  // parse errors), names pdf.js no longer raises, a worker that failed to load,
+  // and a canvas the browser would not give all reject into the bounded retry
+  // budget.
   for (const error of [
+    named("UnknownErrorException", "Bad FCHECK in flate stream"),
     named("MissingPDFException"),
     named("UnexpectedResponseException"),
     new Error("Setting up fake worker failed"),
@@ -89,12 +87,9 @@ test("only what pdf.js 6 raises for a file it cannot read is unreadable", () => 
 
 test("a damaged, locked, or empty PDF is refused, saying why", async () => {
   for (const [unreadable, refused] of [
+    [failingOpen(named("InvalidPDFException")), "unreadable-pdf"],
     [failingOpen(named("PasswordException")), "password-pdf"],
     [pageFailing(new Error("Invalid page request.")), "no-pages"],
-    [
-      pageFailing(named("UnknownErrorException", "Pages tree is broken")),
-      "unreadable-pdf",
-    ],
   ] as const) {
     expect(await renderPdfThumbnails(input, unreadable.open)).toEqual(
       expect.objectContaining({ refused }),
@@ -103,7 +98,15 @@ test("a damaged, locked, or empty PDF is refused, saying why", async () => {
   }
 });
 
-test("pdf.js or the browser failing rejects so a later pass retries", async () => {
+test("UnknownErrorException, worker, and canvas failures reject into bounded retry", async () => {
+  const unknownError = pageFailing(
+    named("UnknownErrorException", "Pages tree is broken"),
+  );
+  await expect(renderPdfThumbnails(input, unknownError.open)).rejects.toThrow(
+    "Pages tree is broken",
+  );
+  expect(unknownError.destroyed()).toBeGreaterThan(0);
+
   const broken = failingOpen(new Error("Setting up fake worker failed"));
   await expect(renderPdfThumbnails(input, broken.open)).rejects.toThrow(
     "Setting up fake worker failed",
@@ -120,6 +123,33 @@ test("pdf.js or the browser failing rejects so a later pass retries", async () =
       error.message,
     );
     expect(drawing.destroyed()).toBeGreaterThan(0);
+  }
+});
+
+test("failing to allocate a canvas throws before opening the PDF task", async () => {
+  let opened = 0;
+  const originalCreateElement = window.document.createElement.bind(
+    window.document,
+  );
+  window.document.createElement = ((tagName: string) => {
+    if (tagName === "canvas") {
+      throw new Error("canvas allocation failed");
+    }
+    return originalCreateElement(tagName);
+  }) as typeof window.document.createElement;
+  try {
+    await expect(
+      renderPdfThumbnails(input, () => {
+        opened += 1;
+        return {
+          destroy: async () => undefined,
+          promise: Promise.reject(new Error("should not open")),
+        };
+      }),
+    ).rejects.toThrow("canvas allocation failed");
+    expect(opened).toBe(0);
+  } finally {
+    window.document.createElement = originalCreateElement;
   }
 });
 

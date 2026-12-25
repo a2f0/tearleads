@@ -173,7 +173,6 @@ function createShellWorkflowRuntimeBuilder(input: {
   readonly session: EngineShellSession;
   readonly syncBillingGate: SyncBillingGate;
   readonly syncDomainScope: () => DomainScope;
-  readonly thumbnails: Thumbnails;
 }): (containerId?: string | null | undefined) => WorkflowRuntimeInput {
   let cachedAuth: WorkflowRuntimeAuthInput | undefined;
   let cachedCrypto: WorkflowRuntimeCryptoInput | undefined;
@@ -215,7 +214,6 @@ function createShellWorkflowRuntimeBuilder(input: {
       dbStatus: databaseSnapshot.status,
       documentProjectors: input.documentProjectors,
       execSql: databaseSnapshot.execSql ?? unavailableExecSql,
-      thumbnails: input.thumbnails.runtimeFor(input.blobs.store),
     });
     const nextState: WorkflowRuntimeStateInput = {
       containerId:
@@ -268,15 +266,15 @@ function createShellCoreServices(options: EngineRuntimeShellOptions) {
   const apiVersion = new ApiVersion();
   const apiNetworkFailures = createListenerSet<[ApiNetworkFailureDetails]>();
   const apiRequests = options.apiRequestMetrics ?? new ApiRequestMetrics();
+  const log = (message: string): void => options.logger?.log?.(message);
+  const logError = (message: string | Error, cause?: unknown): void =>
+    (options.logger?.logError ?? logErrorToConsole)(message, cause);
   const blobs = new Blobs(options.blobStore, options.blobStoreFactory);
-  const thumbnails = Thumbnails.fromOptions(options);
+  const thumbnails = Thumbnails.fromOptions(options, { log, logError });
   const database = new Database(options.database);
   const documentProjectors = resolveDocumentProjectorRegistry(
     options.documentProjectors,
   );
-  const log = (message: string): void => options.logger?.log?.(message);
-  const logError = (message: string | Error, cause?: unknown): void =>
-    (options.logger?.logError ?? logErrorToConsole)(message, cause);
   const network = new Network(options.online);
   const syncBillingGate = new SyncBillingGate();
   const identityTrustDomain = resolveIdentityTrustDomain({

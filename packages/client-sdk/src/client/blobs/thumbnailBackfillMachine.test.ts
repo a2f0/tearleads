@@ -39,10 +39,10 @@ describe("thumbnail backfill machine", () => {
     ]);
     expect(state.phase).toEqual({
       done: 1,
-      run: 1,
       status: "running",
       total: 4,
     });
+    expect(state.activeRun).toBe(1);
   });
 
   test("turning the setting off aborts the pass; turning it on starts another", () => {
@@ -57,7 +57,8 @@ describe("thumbnail backfill machine", () => {
       { run: 1, type: "abort" },
       { run: 2, type: "start" },
     ]);
-    expect(state.phase).toMatchObject({ run: 2, status: "running" });
+    expect(state.phase).toEqual({ done: 0, status: "running", total: 0 });
+    expect(state.activeRun).toBe(2);
   });
 
   test("a new database ends the old pass and starts one for it", () => {
@@ -72,7 +73,8 @@ describe("thumbnail backfill machine", () => {
       { run: 1, type: "abort" },
       { run: 2, type: "start" },
     ]);
-    expect(state.phase).toMatchObject({ run: 2, status: "running" });
+    expect(state.phase).toEqual({ done: 0, status: "running", total: 0 });
+    expect(state.activeRun).toBe(2);
   });
 
   test("a closed database aborts the pass and waits", () => {

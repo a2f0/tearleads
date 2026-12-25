@@ -4,13 +4,14 @@ export type ThumbnailBackfillPhase =
   | { readonly status: "waiting" }
   | {
       readonly status: "running";
-      readonly run: number;
       readonly done: number;
       readonly total: number;
     }
   | { readonly status: "idle" };
 
 export interface ThumbnailBackfillState {
+  /** Internal identifier of the in-flight pass; null when not running. */
+  readonly activeRun: number | null;
   /** The open database and identity; null while none is ready. */
   readonly databaseKey: string | null;
   /** The device setting, and false when the host draws no thumbnails. */
@@ -48,6 +49,7 @@ export function initialThumbnailBackfillState(
   enabled: boolean,
 ): ThumbnailBackfillState {
   return {
+    activeRun: null,
     databaseKey: null,
     enabled,
     nextRun: 1,
@@ -75,8 +77,9 @@ function start(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
     effects: [{ run, type: "start" }],
     state: {
       ...state,
+      activeRun: run,
       nextRun: run + 1,
-      phase: { done: 0, run, status: "running", total: 0 },
+      phase: { done: 0, status: "running", total: 0 },
       rerunRequested: false,
     },
   };
@@ -88,19 +91,23 @@ function start(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
  */
 function restart(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
   const aborted: ThumbnailBackfillEffect[] =
-    state.phase.status === "running"
-      ? [{ run: state.phase.run, type: "abort" }]
-      : [];
+    state.activeRun !== null ? [{ run: state.activeRun, type: "abort" }] : [];
   if (!state.enabled)
     return {
       effects: aborted,
-      state: { ...state, phase: resting(state, "off"), rerunRequested: false },
+      state: {
+        ...state,
+        activeRun: null,
+        phase: resting(state, "off"),
+        rerunRequested: false,
+      },
     };
   if (state.databaseKey === null)
     return {
       effects: aborted,
       state: {
         ...state,
+        activeRun: null,
         phase: resting(state, "waiting"),
         rerunRequested: false,
       },
@@ -124,7 +131,7 @@ function requested(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
 }
 
 function isCurrentRun(state: ThumbnailBackfillState, run: number): boolean {
-  return state.phase.status === "running" && state.phase.run === run;
+  return state.phase.status === "running" && state.activeRun === run;
 }
 
 /**
@@ -132,18 +139,23 @@ function isCurrentRun(state: ThumbnailBackfillState, run: number): boolean {
  * or the next database starts afresh.
  */
 function stopped(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
-  if (state.phase.status !== "running")
+  if (state.activeRun === null)
     return unchanged({ ...state, rerunRequested: false });
   return {
-    effects: [{ run: state.phase.run, type: "abort" }],
-    state: { ...state, phase: { status: "idle" }, rerunRequested: false },
+    effects: [{ run: state.activeRun, type: "abort" }],
+    state: {
+      ...state,
+      activeRun: null,
+      phase: { status: "idle" },
+      rerunRequested: false,
+    },
   };
 }
 
 function finished(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
   return state.rerunRequested
     ? start(state)
-    : unchanged({ ...state, phase: { status: "idle" } });
+    : unchanged({ ...state, activeRun: null, phase: { status: "idle" } });
 }
 
 export function transitionThumbnailBackfill(
@@ -165,7 +177,7 @@ export function transitionThumbnailBackfill(
       return isCurrentRun(state, event.run) && state.phase.status === "running"
         ? unchanged({
             ...state,
-            phase: { ...state.phase, done: event.done, total: event.total },
+            phase: { done: event.done, status: "running", total: event.total },
           })
         : unchanged(state);
     case "finished":
