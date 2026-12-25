@@ -36,7 +36,6 @@ export interface DocumentProjectorDefinition {
   schemaVersion?: number | undefined;
   untitledTitle?: string | undefined;
   hasCalendarItems?: boolean | undefined;
-  readsAttachments?: boolean | undefined;
 }
 
 export interface DocumentProjectorRegistry {

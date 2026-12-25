@@ -118,18 +118,14 @@ function computeIncidentId(key: string): Promise<string> {
   return toFingerprint(new TextEncoder().encode(key));
 }
 
-async function upsertIncident(
+function upsertIncident(
   incidentsByKey: Map<string, SecurityIncident>,
   options: SecurityIncidentServiceOptions,
   code: SecurityIncident["code"],
   redacted: ReturnType<typeof redactIncidentContext>,
-  isCurrent: () => boolean,
-): Promise<SecurityIncident | null> {
-  const key = incidentIdentityKey(options.trustDomain, code, redacted);
-  const id = await computeIncidentId(key);
-  if (!isCurrent()) {
-    return null;
-  }
+  key: string,
+  id: string,
+): SecurityIncident | null {
   const now = new Date().toISOString();
   const existing = incidentsByKey.get(key);
   if (existing) {
@@ -183,6 +179,38 @@ export function createSecurityIncidentService(
     }
   };
 
+  const commitIncident = (
+    error: object,
+    code: SecurityIncident["code"],
+    redacted: ReturnType<typeof redactIncidentContext>,
+    key: string,
+    id: string,
+    generation: number,
+  ): SecurityIncidentRecordingStatus => {
+    if (disposed || generation !== scopeGeneration) {
+      return "failed";
+    }
+    const alreadyRecorded = recordedErrors.get(error);
+    if (alreadyRecorded) return alreadyRecorded;
+    if (code === "unrecognized_verification_code") {
+      options.logError(
+        "Security incident used the fallback code because its verification code is unrecognized",
+      );
+    }
+    const incident = upsertIncident(
+      incidentsByKey,
+      options,
+      code,
+      redacted,
+      key,
+      id,
+    );
+    if (!incident) return "failed";
+    recordedErrors.set(error, "recorded");
+    notify(incident);
+    return "recorded";
+  };
+
   const record = async (
     error: unknown,
     context: SecurityIncidentContext,
@@ -194,25 +222,11 @@ export function createSecurityIncidentService(
     if (recorded) return recorded;
     const code = verificationCode(error);
     if (!code) return "failed";
-    if (code === "unrecognized_verification_code") {
-      options.logError(
-        "Security incident used the fallback code because its verification code is unrecognized",
-      );
-    }
     const generation = scopeGeneration;
-    const incident = await upsertIncident(
-      incidentsByKey,
-      options,
-      code,
-      redactIncidentContext(context),
-      () => !disposed && generation === scopeGeneration,
-    );
-    if (!incident) return "failed";
-    const alreadyRecorded = recordedErrors.get(error);
-    if (alreadyRecorded) return alreadyRecorded;
-    recordedErrors.set(error, "recorded");
-    notify(incident);
-    return "recorded";
+    const redacted = redactIncidentContext(context);
+    const key = incidentIdentityKey(options.trustDomain, code, redacted);
+    const id = await computeIncidentId(key);
+    return commitIncident(error, code, redacted, key, id, generation);
   };
 
   const report: SecurityIncidentReporter = async (error, context) => {

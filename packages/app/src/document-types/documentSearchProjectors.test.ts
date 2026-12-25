@@ -249,7 +249,7 @@ function parseParityFixtureEntry(
 }
 
 describe("documentSearchProjectors parity fixtures", () => {
-  test("extractStoredDocumentSearchProjection typeText matches all Rust parity fixtures across every app document kind", () => {
+  test("registry labels and searchAliases typeText match all Rust parity fixtures across every app document kind", () => {
     const repoRoot = resolve(
       dirname(fileURLToPath(import.meta.url)),
       "../../../..",

@@ -142,3 +142,52 @@ test("retiring scope during async incident id hashing drops the stale incident",
     await close();
   }
 });
+
+test("concurrent record calls for the same error deduplicate incident count and notifications", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "security-incidents-concurrent-dedup",
+  );
+  const service = createSecurityIncidentService({
+    database: new Database({ execSql, status: "ready" }),
+    logError: () => undefined,
+    trustDomain: "https://api.example.test",
+  });
+  const notifications: string[] = [];
+  const unsubscribe = service.incidents.subscribe((incident) => {
+    notifications.push(incident.id);
+  });
+
+  try {
+    const sharedError = new KeyingVerificationError("rollback", "stale head");
+    const statuses = await Promise.all([
+      service.incidents.record(sharedError, {
+        objectId: "doc-1",
+        objectKind: "document",
+        operation: "document.sync",
+        organizationId: "org-1",
+      }),
+      service.incidents.record(sharedError, {
+        objectId: "doc-1",
+        objectKind: "document",
+        operation: "document.sync",
+        organizationId: "org-1",
+      }),
+      service.incidents.record(sharedError, {
+        objectId: "doc-2",
+        objectKind: "document",
+        operation: "document.read",
+        organizationId: "org-1",
+      }),
+    ]);
+
+    expect(statuses).toEqual(["recorded", "recorded", "recorded"]);
+    const incidents = (await service.incidents.list()) ?? [];
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]?.occurrenceCount).toBe(1);
+    expect(notifications).toHaveLength(1);
+  } finally {
+    unsubscribe();
+    service.dispose();
+    await close();
+  }
+});
