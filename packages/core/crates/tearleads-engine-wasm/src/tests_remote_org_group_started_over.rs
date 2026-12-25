@@ -18,7 +18,7 @@ fn a_share_by_intent_refused_over_another_group_starts_over() {
     let commit_url = format!("{MEMBER_GRP}/policy-commit");
     assert!(url.ends_with(&commit_url), "{url}");
 
-    let next = shared.refuse(id);
+    let next = shared.refuse_as_stale(id);
     let Shared { groups, server, .. } = &mut shared;
     let (step, _) = groups.serve_policies(server, next);
     let (_, _, url, commit) = first_http(&shared.serve(&folders[1], &step));
