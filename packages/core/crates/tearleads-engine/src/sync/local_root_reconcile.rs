@@ -18,6 +18,7 @@ pub use super::local_root_reconcile_fold::{
     reconcile_local_container_in_tx, reconcile_local_root_container,
     reconcile_local_system_container,
 };
+use crate::auth::derive_registration_organization_id;
 
 const MAX_CREATE_LINEAGE_STEPS: usize = 2048;
 
@@ -221,6 +222,26 @@ pub fn verify_root_reconciliation_target(
         )));
     }
     Ok(verified)
+}
+
+/// Whether `root_id` is the root of a personal organization. A registration derives
+/// the organization's id from it. The user has signed the roots of other organizations
+/// that they founded too, and those may be shared.
+pub(super) fn is_personal_root(organization_id: &str, root_id: &str) -> bool {
+    organization_id == derive_registration_organization_id(root_id)
+}
+
+/// Refuses a root folder that is not the one of a personal organization.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] for the root of another organization.
+pub(super) fn require_personal_root(organization_id: &str, root_id: &str) -> Result<(), SyncError> {
+    if is_personal_root(organization_id, root_id) {
+        return Ok(());
+    }
+    Err(SyncError::Crypto(format!(
+        "root {root_id} does not belong to a personal organization"
+    )))
 }
 
 /// Who signed the epoch-1 `container.create` of the root that `head` belongs

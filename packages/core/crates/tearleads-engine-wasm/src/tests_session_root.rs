@@ -259,7 +259,7 @@ fn an_honest_shared_folder_is_not_a_root() {
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     name_root(&mut state, SHARED_ID);
 
-    // The user made the folder too, so only its place in the tree tells.
+    // The user made the folder too. Its place in the tree tells, and so does its id.
     let mut rng = HostRng::new(&host);
     let root = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, &actor);
     let parent = Some((ROOT_ID, &root));

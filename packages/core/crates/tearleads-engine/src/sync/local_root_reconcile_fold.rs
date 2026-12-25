@@ -24,7 +24,7 @@ use super::executor_doc_adopt_cleanup::discard_unedited_auto_self_contact_duplic
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::local_root_reconcile::{
-    verify_root_reconciliation_target, verify_system_reconciliation_target,
+    require_personal_root, verify_root_reconciliation_target, verify_system_reconciliation_target,
 };
 use super::projections_wire::HeldProjectionCitations;
 use super::session_root::require_own_identity_pin;
@@ -377,8 +377,8 @@ where
 }
 
 /// Fetches & cryptographically verifies `remote_root_id`, enforces that the
-/// session user signed its epoch-1 `container.create`, records
-/// `verified_session_roots`, and folds `local_root_id` into `remote_root_id`
+/// session user signed its epoch-1 `container.create` and that it is the root of
+/// their personal organization, records `verified_session_roots`, and folds `local_root_id` into `remote_root_id`
 /// atomically inside a SQLite `SAVEPOINT`.
 ///
 /// # Errors
@@ -410,6 +410,7 @@ where
         remote_org_id,
         now_iso,
         |proj, user_id| {
+            require_personal_root(remote_org_id, remote_root_id)?;
             verify_root_reconciliation_target(proj, remote_root_id, remote_org_id, user_id)
         },
     )
@@ -452,6 +453,7 @@ where
         remote_org_id,
         now_iso,
         |proj, user_id| {
+            require_personal_root(remote_org_id, remote_root_id)?;
             verify_system_reconciliation_target(
                 proj,
                 remote_container_id,
