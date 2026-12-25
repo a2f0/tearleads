@@ -94,14 +94,17 @@ These run after the database opens and can wait for an answer.
 
 | Caller | Reached from | RPC |
 | --- | --- | --- |
-| Two-factor setup and enable signatures | [`useTwoFactorPanel.ts:93` and `:119`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts), only when there is no engine client | `RemoteAuthWorkflow`, two-factor setup and enable; the panel already prefers it |
 | Backup file header | [`BackupRestoreController.ts:261`](../../../packages/app/src/mini-apps/backup-restore/BackupRestoreController.ts) | `InspectBackup`, but it takes the whole archive; the page wants one flag from the header |
 | Seeding digests and ids (demo and development) | [`engineSeedRunner.ts:116` and `:319`](../../../packages/app/src/providers/seed/engineSeedRunner.ts) | none; SHA-256 and HMAC only |
 
-Security incident ids in
+Two-factor setup and enable in
+[`useTwoFactorPanel.ts`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts)
+now require `EngineClient` (failing closed when the local engine is offline
+instead of falling back to page-WASM `PqcService/MlDsa87Sign`), and security
+incident ids in
 [`securityIncidents/index.ts`](../../../packages/client-sdk/src/client/securityIncidents/index.ts)
-now use WebCrypto (`toFingerprint`). The last two rows above need only a hash or
-a few header bytes. WebCrypto covers the hashes without an RPC.
+now use WebCrypto (`toFingerprint`). The two rows above need only a hash or a
+few header bytes. WebCrypto covers the hashes without an RPC.
 
 ### Small UI helpers
 
@@ -201,14 +204,14 @@ engine also uses. Deleting the Rust copies would be Team A's work.
    framing must match the vector in
    [`identity.rs`](../../../packages/core/crates/tearleads-core/src/handlers/identity.rs).
    Blocked only by the callers becoming asynchronous where they are not.
-7. **Two-factor fallback.** Let the panel use only the engine client, and delete
-   the signing in the SDK's
-   [`twoFactor/index.ts`](../../../packages/client-sdk/src/client/twoFactor/index.ts),
-   which no other production code calls. That changes the exported `TwoFactor`
-   type, so it changes the [public API](../client-sdk/public-api.md). Scenarios
-   in `bob-and-alice` and `chaos-monkey` call `beginSetup` and `enable` too and
-   have to keep working. Safe once the step has shown that the panel never needs
-   to work without an engine client.
+7. **Two-factor fallback.** [`useTwoFactorPanel.ts`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts)
+   is now engine-only (failing explicitly when no `EngineClient` is open), so
+   no production page code calls `PqcService/MlDsa87Sign`. Deleting the legacy
+   signing in the SDK's
+   [`twoFactor/index.ts`](../../../packages/client-sdk/src/client/twoFactor/index.ts)
+   remains follow-up work once `bob-and-alice` and `chaos-monkey` scenarios
+   stop calling `beginSetup` and `enable` directly (which changes the exported
+   `TwoFactor` type in the [public API](../client-sdk/public-api.md)).
 8. **Unlock paths for root-key identities.** Blocked. They need an engine RPC
    that derives and checks identity keys and, for all but the exports, a worker
    that answers it before a database is open. The RPC changes the engine's WASM

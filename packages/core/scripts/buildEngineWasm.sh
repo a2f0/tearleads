@@ -99,16 +99,7 @@ build_engine() {
   # The levels run no pass: they let the writer keep values on the stack that
   # reading the module back spilled into locals. A second round gains ~1.3 KB:
   # calls hold function numbers, so the first changes the bytes that it compared.
-  for _ in 1 2; do
-    bun "$PKG_ROOT/scripts/wasmFunctionOrder.ts" "$wasm_file"
-    wasm-opt \
-      --optimize-level=2 \
-      --shrink-level=2 \
-      --reorder-functions-by-name \
-      --strip-debug \
-      "${features[@]}" \
-      "$wasm_file" -o "$wasm_file"
-  done
+  order_wasm_functions "$wasm_file" "${features[@]}"
 
   check_wasm_gzip_budget "$wasm_file" "$max_gzip_bytes"
 }
