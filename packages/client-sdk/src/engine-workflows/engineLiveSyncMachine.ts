@@ -194,9 +194,9 @@ function transitionInputsChanged(
 
 function transitionStartSucceeded(
   state: EngineLiveSyncState,
-  generation: number,
+  event: Extract<EngineLiveSyncEvent, { readonly type: "start-succeeded" }>,
 ): EngineLiveSyncTransition {
-  if (state.status !== "starting" || state.generation !== generation) {
+  if (state.status !== "starting" || state.generation !== event.generation) {
     return { effects: [], state };
   }
   const effective = state.pendingTarget ?? state.target;
@@ -220,7 +220,7 @@ function transitionStartSucceeded(
       type: "install-credentials",
     });
   }
-  if (!canConnect(effective)) {
+  if (canConnect(effective) !== event.online) {
     effects.push(setOnlineEffect(state.generation, effective));
   }
   return {
@@ -337,7 +337,7 @@ export function transitionEngineLiveSyncState(
     case "inputs-changed":
       return transitionInputsChanged(state, event.target);
     case "start-succeeded":
-      return transitionStartSucceeded(state, event.generation);
+      return transitionStartSucceeded(state, event);
     case "start-failed": {
       if (
         state.status !== "starting" ||

@@ -1,7 +1,7 @@
 //! When a group name that was not read is asked for again.
 
 use tearleads_client::repos::group_names::UnreadGroupName;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, sort_stable_by_key};
 
 const FIRST_RETRY_MS: u64 = 10_000;
 const LONGEST_RETRY_MS: u64 = 60_000;
@@ -53,7 +53,7 @@ impl GroupNameSchedule {
                 wait.key_states != key_states || wait.retry_at_ms.is_some_and(|at| at <= now_ms)
             })
         });
-        unread.sort_by_key(|name| self.attempts(name));
+        sort_stable_by_key(&mut unread, |name| self.attempts(name));
         unread
     }
 

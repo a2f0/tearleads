@@ -6,10 +6,7 @@ import type { ScenarioHttpSummary } from "./httpCapture";
 import type { ScenarioSummary } from "./summary";
 
 export type ScenarioRunStatus =
-  | "passed"
-  | "failed"
-  | "timed-out"
-  | "unprofiled";
+  "passed" | "failed" | "timed-out" | "unprofiled";
 
 export type RunScenarioStatements =
   | { readonly status: "off" }

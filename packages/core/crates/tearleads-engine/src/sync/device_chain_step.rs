@@ -3,7 +3,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
+use tearleads_client::repos::identity_pins::{UserDeviceChainCheckpoint, device_chain_scope};
 use tearleads_core::keying::device::progress::UserDeviceChain;
 
 use super::SyncError;
@@ -144,7 +144,7 @@ fn refuse_no_chain(prep: &PreparedDeviceChainSync) -> Result<(), SyncError> {
     } = verified;
     Err(as_certain_contradiction(SyncError::Repo(
         RepoError::RollbackDetected {
-            scope: format!("user_device_chain:{origin}/{user_id}"),
+            scope: device_chain_scope(origin, user_id),
             stored_version: verified.version,
             candidate_version: 0,
         },

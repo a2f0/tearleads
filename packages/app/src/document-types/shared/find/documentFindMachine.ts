@@ -239,7 +239,7 @@ function transitionMatchesSynced(
   }
   const matchCount = Math.max(0, event.matchCount);
   const activeIndex = clampFindMatchIndex(
-    event.activeIndex ?? (state.activeIndex >= 0 ? state.activeIndex : 0),
+    event.activeIndex ?? Math.max(0, state.activeIndex),
     matchCount,
   );
   const pending = state.query.length > 0 && event.pending === true;

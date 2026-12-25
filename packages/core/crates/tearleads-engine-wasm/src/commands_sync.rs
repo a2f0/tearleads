@@ -399,12 +399,11 @@ pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
         container_ids.push(cid.to_owned());
     }
     let include_metadata = opt_bool(params, "includeMetadataDocument", false)?;
-    let bypass_cache = opt_bool(params, "bypassCache", false)?;
     let rt = state.sync.as_mut().ok_or_else(|| {
         crate::cmd_errors::err_msg("sync_not_started", "sync runtime has not been started")
     })?;
     let (effects, workflow) =
-        rt.start_container_projections_query(host, container_ids, include_metadata, bypass_cache)?;
+        rt.start_container_projections_query(host, container_ids, include_metadata)?;
     Ok(rt.status_json_with_workflow(&effects, workflow.as_ref()))
 }
 

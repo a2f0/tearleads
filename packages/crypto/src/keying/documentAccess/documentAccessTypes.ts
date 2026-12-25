@@ -45,8 +45,7 @@ export interface DocumentUnlinkAccessEventBody {
 }
 
 export type DocumentAccessEventBody =
-  | DocumentLinkAccessEventBody
-  | DocumentUnlinkAccessEventBody;
+  DocumentLinkAccessEventBody | DocumentUnlinkAccessEventBody;
 
 const verifiedDocumentLinkSetManifestBrand: unique symbol = Symbol(
   "verifiedDocumentLinkSetManifest",

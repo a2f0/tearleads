@@ -45,8 +45,7 @@ type TestSqlRowValue = string | number | null;
 type TestSqlRow = Record<string, TestSqlRowValue>;
 type TestSqlArrayRow = TestSqlRowValue[];
 type TestSqlBind =
-  | Record<string, TestSqlRowValue>
-  | ReadonlyArray<TestSqlRowValue>;
+  Record<string, TestSqlRowValue> | ReadonlyArray<TestSqlRowValue>;
 type TestSqlRowMode = "object" | "array";
 
 export interface TestExecSql {

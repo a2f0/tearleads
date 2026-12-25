@@ -76,6 +76,13 @@ export function cacheEngineCustomGroupName(
   }
 }
 
+/** Whether the group has its name already, or the engine says that nobody can read it. */
+function isNameSettled(
+  group: OrganizationDirectoryAndGroups["groups"][number],
+): boolean {
+  return group.isBuiltin || group.name.length > 0 || group.nameUnreadable;
+}
+
 function applyCachedGroupNames(
   directory: OrganizationDirectoryAndGroups,
   cache: ReadonlyMap<string, GroupNameState>,
@@ -83,7 +90,7 @@ function applyCachedGroupNames(
   return {
     ...directory,
     groups: directory.groups.map((group) => {
-      if (group.isBuiltin || group.name.length > 0) return group;
+      if (isNameSettled(group)) return group;
       const hash = group.currentState?.stateHash;
       const cached = hash
         ? cache.get(groupNameCacheKey(group.groupId, hash))
@@ -142,7 +149,7 @@ async function hydrateDueGroupNames(
   const keyStates = keyStatesOf(input.directory);
   const now = Date.now();
   const unresolved = input.directory.groups.filter((group) => {
-    if (group.isBuiltin || group.name.length > 0) return false;
+    if (isNameSettled(group)) return false;
     const hash = group.currentState?.stateHash;
     return (
       typeof hash === "string" &&

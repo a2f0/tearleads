@@ -81,6 +81,8 @@ pub(crate) mod policy_history_persist;
 /// Merkle inclusion-proof resolution and entry verification against persisted history.
 pub mod policy_history_proof;
 mod policy_history_signers;
+#[cfg(test)]
+mod policy_history_signers_tests;
 mod policy_history_step;
 mod policy_history_walk;
 /// Durable write-ahead journal for principal policy mutations with fail-closed recovery.

@@ -10,8 +10,7 @@ export type CheckNativePurchaseEligibility = (
 ) => Promise<OrganizationNativePurchaseEligibilityResponse | null>;
 
 type EligibilityFailure =
-  | OrganizationNativePurchaseIneligibilityReason
-  | "unavailable";
+  OrganizationNativePurchaseIneligibilityReason | "unavailable";
 
 export class NativePurchaseEligibilityError extends Error {
   readonly reason: EligibilityFailure;

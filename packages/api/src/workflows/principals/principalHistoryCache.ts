@@ -11,6 +11,7 @@ import {
 import {
   selectPrincipalHistoryProgress,
   selectPrincipalHistoryProgressForDiscard,
+  selectPrincipalHistoryProgressRows,
 } from "../../access/read/principalHistoryProgress";
 import { upsertPrincipalHistoryIndexNodes } from "../../access/write/principalHistoryIndex";
 import {
@@ -135,14 +136,12 @@ export async function saveBufferedPrincipalHistoryNodes(
   for (const node of nodes) buffer.nodes.set(node.hash, { ...node });
 }
 
-export async function selectBufferedPrincipalHistoryProgress(
-  executor: DatabaseSession,
+function latestSavedProgress(
+  buffer: ProgressBuffer,
   input: Selection,
-): Promise<ProgressRow | null> {
-  const buffer = transactionBuffer(executor);
-  if (!buffer) return selectPrincipalHistoryProgress(executor, input);
-  let latest: ProgressRow | null = null;
+): ProgressRow | null {
   const key = scopeKey(input);
+  let latest: ProgressRow | null = null;
   for (const row of buffer.saved.values())
     if (
       scopeKey(row) === key &&
@@ -150,9 +149,45 @@ export async function selectBufferedPrincipalHistoryProgress(
       (!latest || row.version > latest.version)
     )
       latest = row;
+  return latest;
+}
+
+function storedProgressKey(input: Selection): string {
+  return JSON.stringify([scopeKey(input), input.throughVersion]);
+}
+
+/**
+ * Read the stored hints these lookups, of distinct scopes, will want in one
+ * statement, so each finds its own already read. Only a transaction keeps
+ * hints it has read.
+ */
+export async function prefetchBufferedPrincipalHistoryProgress(
+  executor: DatabaseSession,
+  inputs: readonly Selection[],
+): Promise<void> {
+  const buffer = transactionBuffer(executor);
+  if (!buffer) return;
+  const wanted = inputs.filter(
+    (input) =>
+      latestSavedProgress(buffer, input)?.version !== input.throughVersion &&
+      !buffer.resets.has(scopeKey(input)) &&
+      !buffer.stored.has(storedProgressKey(input)),
+  );
+  const rows = await selectPrincipalHistoryProgressRows(executor, wanted);
+  for (const [index, input] of wanted.entries())
+    buffer.stored.set(storedProgressKey(input), rows[index] ?? null);
+}
+
+export async function selectBufferedPrincipalHistoryProgress(
+  executor: DatabaseSession,
+  input: Selection,
+): Promise<ProgressRow | null> {
+  const buffer = transactionBuffer(executor);
+  if (!buffer) return selectPrincipalHistoryProgress(executor, input);
+  const latest = latestSavedProgress(buffer, input);
   if (latest?.version === input.throughVersion) return latest;
-  if (buffer.resets.has(key)) return latest;
-  const stored = await readStoredProgressOnce(executor, buffer, key, input);
+  if (buffer.resets.has(scopeKey(input))) return latest;
+  const stored = await readStoredProgressOnce(executor, buffer, input);
   if (
     stored &&
     buffer.discarded.get(stored.id) !== stored.progress &&
@@ -165,10 +200,9 @@ export async function selectBufferedPrincipalHistoryProgress(
 async function readStoredProgressOnce(
   executor: DatabaseSession,
   buffer: ProgressBuffer,
-  key: string,
   input: Selection,
 ): Promise<ProgressRow | null> {
-  const storedKey = JSON.stringify([key, input.throughVersion]);
+  const storedKey = storedProgressKey(input);
   const cached = buffer.stored.get(storedKey);
   if (cached !== undefined) return cached;
   const stored = await selectPrincipalHistoryProgress(executor, input);

@@ -396,6 +396,21 @@ pub fn list_verified_user_identities<S: StoragePort + ?Sized>(
     res.rows.iter().map(identity).collect()
 }
 
+/// What starts the scope of every refusal about somebody's device chain.
+const DEVICE_CHAIN_SCOPE: &str = "user_device_chain:";
+
+/// The scope of a refusal about the device chain of `user_id`.
+#[must_use]
+pub fn device_chain_scope(origin: &str, user_id: &str) -> String {
+    format!("{DEVICE_CHAIN_SCOPE}{origin}/{user_id}")
+}
+
+/// Whether a refusal with this `scope` is about somebody's device chain.
+#[must_use]
+pub fn is_device_chain_scope(scope: &str) -> bool {
+    scope.starts_with(DEVICE_CHAIN_SCOPE)
+}
+
 /// Monotonically advances a `user_device_chain_checkpoints` pin, rejecting
 /// rollbacks and same-version equivocation.
 ///
@@ -415,10 +430,7 @@ pub fn advance_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
             "user device chain checkpoint version must be >= 1",
         ));
     }
-    let scope = format!(
-        "user_device_chain:{}/{}",
-        candidate.identity_trust_domain, candidate.user_id
-    );
+    let scope = device_chain_scope(&candidate.identity_trust_domain, &candidate.user_id);
     run_in_savepoint(storage, "advance_device_chain_cp", |tx| {
         if let Some(existing) = get_user_device_chain_checkpoint(
             tx,
