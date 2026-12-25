@@ -24,6 +24,11 @@ export interface EngineEnsureSystemContainerInput {
   readonly parentId: string;
   readonly organizationId: string;
   readonly systemSlot: string;
+  /**
+   * A folder that this device made for the role before it knew the account's. It takes the role
+   * if no folder has it, and folds into the one that has it otherwise.
+   */
+  readonly localCopyId?: string;
   readonly name: string;
   readonly icon?: string | null;
   readonly deferRemoteSync?: boolean;
@@ -40,6 +45,8 @@ export interface EngineEnsureSystemContainerResult {
   readonly promoted: boolean;
   readonly intentEnqueued: boolean;
   readonly metadataUpdated: boolean;
+  /** Documents moved into the folder: those of the local copy, or those that waited for it. */
+  readonly documentsMoved: boolean;
 }
 
 export interface EngineRenameContainerInput {

@@ -150,8 +150,6 @@ function storeOperations(client: EngineClient) {
     getReady: () => true,
     getRuntime: () =>
       AUTHOR_RUNTIME as unknown as ContainerContentsStoreRuntime,
-    getSummary: () => undefined,
-    listSummaries: () => [],
     logError: (message) => {
       logged.push(message);
     },

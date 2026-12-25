@@ -313,9 +313,14 @@ fn delete_folded_local_container_records<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-pub(crate) fn commit_verified_reconciliation<S: StoragePort + ?Sized>(
+/// Folds `local_container_id` into `remote_container_id` in one step, and records what was
+/// `verified` for it.
+///
+/// # Errors
+/// Returns [`SyncError`] on SQLite failure. Nothing has changed then.
+pub(crate) fn fold_local_container<S: StoragePort + ?Sized>(
     storage: &mut S,
-    verified: &VerifiedSessionRoot,
+    verified: Option<&VerifiedSessionRoot>,
     local_container_id: &str,
     remote_container_id: &str,
     remote_org_id: &str,
@@ -323,7 +328,9 @@ pub(crate) fn commit_verified_reconciliation<S: StoragePort + ?Sized>(
 ) -> Result<(), SyncError> {
     let mut inner_err: Option<SyncError> = None;
     let sp = run_in_savepoint(storage, "reconcile_local_container", |tx| {
-        upsert_verified_session_root(tx, verified)?;
+        if let Some(verified) = verified {
+            upsert_verified_session_root(tx, verified)?;
+        }
         if let Err(err) = reconcile_local_container_in_tx(
             tx,
             local_container_id,
@@ -366,9 +373,9 @@ where
     let proj =
         fetch_and_verify_container_projection(exec, storage, client, held, remote_id, now_iso)?;
     let verified = verify(&proj, &user_id)?;
-    commit_verified_reconciliation(
+    fold_local_container(
         storage,
-        &verified,
+        Some(&verified),
         local_id,
         remote_id,
         remote_org_id,

@@ -123,7 +123,11 @@ function dispatchContainerMutation<M extends "sync" | "async">(
       return kickAndWrap(
         ops,
         engine.ensureSystemContainer(request.params),
-        (r) => r.intentEnqueued || r.promoted || r.metadataUpdated,
+        (r) =>
+          r.intentEnqueued ||
+          r.promoted ||
+          r.metadataUpdated ||
+          r.documentsMoved,
         (result) => ({ kind: "systemContainerEnsured", result }),
       );
     case "renameContainer":

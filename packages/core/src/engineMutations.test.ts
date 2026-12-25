@@ -152,6 +152,27 @@ describe("@tearleads/core device-first mutations and local seed", () => {
         expect(promoted.promoted).toBe(true);
         expect(promoted.intentEnqueued).toBe(true);
 
+        const earlier = engine.ensureSystemContainer({
+          deferRemoteSync: true,
+          name: "Plans",
+          organizationId: orgId,
+          parentId: rootId,
+          systemSlot: "plans-earlier",
+        });
+        const taken = engine.ensureSystemContainer({
+          localCopyId: earlier.container.id,
+          name: "Plans",
+          organizationId: orgId,
+          parentId: rootId,
+          promoteLocalOnly: true,
+          systemSlot: "plans",
+        });
+        expect(taken.container).toMatchObject({
+          id: earlier.container.id,
+          systemSlot: "plans",
+        });
+        expect(taken.documentsMoved).toBe(false);
+
         const renamed = engine.renameContainer({
           containerId: created.container.id,
           name: "Alpha Renamed",

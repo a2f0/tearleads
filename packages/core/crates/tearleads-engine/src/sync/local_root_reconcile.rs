@@ -16,6 +16,7 @@ use tearleads_client::repos::containers::VerifiedSessionRoot;
 use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
+pub(crate) use super::local_root_reconcile_fold::fold_local_container;
 pub use super::local_root_reconcile_fold::{
     reconcile_local_container_in_tx, reconcile_local_root_container,
     reconcile_local_system_container,

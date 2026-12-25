@@ -41,11 +41,11 @@ use crate::sync_container_test_helpers::UserActor;
 use crate::test_support::{TestRng, seed_container, seed_document_stub};
 
 pub(super) const NOW: &str = "2026-12-19T00:00:00.000Z";
-pub(super) const LATER: &str = "2026-12-19T00:00:01.000Z";
-pub(super) const ROLE: &str = "sys_v1_role";
+pub(crate) const LATER: &str = "2026-12-19T00:00:01.000Z";
+pub(crate) const ROLE: &str = "sys_v1_role";
 
 /// A device that stored a false role for `looks-real`, as an older version did.
-pub(super) fn open_db() -> NativeSqliteConnection {
+pub(crate) fn open_db() -> NativeSqliteConnection {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1_775_520_000_000).unwrap();
     seed_container(&mut db, "root", "org-1", None, true);
@@ -62,7 +62,7 @@ fn set_role(db: &mut NativeSqliteConnection, slot: Option<&str>) {
     upsert_container(db, &folder).unwrap();
 }
 
-pub(super) fn add_note(
+pub(crate) fn add_note(
     db: &mut NativeSqliteConnection,
     server_id: Option<&str>,
     container_id: &str,
@@ -251,6 +251,7 @@ fn a_new_contact_waits_for_the_real_folder_and_then_moves_there() {
     let mut rng = TestRng(9);
     let mut ensure = |slot: &str| {
         let input = EnsureSystemContainerInput {
+            local_copy_id: None,
             parent_id: "root",
             organization_id: "org-1",
             system_slot: slot,
@@ -265,10 +266,10 @@ fn a_new_contact_waits_for_the_real_folder_and_then_moves_there() {
         };
         ensure_system_container(&mut db, &mut rng, &input).unwrap()
     };
-    assert!(!ensure("sys_v1_other").released_documents);
+    assert!(!ensure("sys_v1_other").documents_moved);
     let made = ensure(ROLE);
-    assert!(made.released_documents);
-    assert!(!ensure(ROLE).released_documents, "only once");
+    assert!(made.documents_moved);
+    assert!(!ensure(ROLE).documents_moved, "only once");
     assert_eq!(
         shown_in(&mut db).as_deref(),
         Some(made.container.id.as_str())

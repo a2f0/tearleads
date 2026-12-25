@@ -159,6 +159,7 @@ function isValidEnsureSystemParams(params: unknown): boolean {
     isNonEmptyString(prop(params, "parentId")) &&
     (organizationId === undefined || typeof organizationId === "string") &&
     isNonEmptyString(prop(params, "systemSlot")) &&
+    isOptStr(prop(params, "localCopyId")) &&
     isNonEmptyString(prop(params, "name")) &&
     isOptNullableStr(prop(params, "icon")) &&
     isOptBool(prop(params, "deferRemoteSync")) &&
