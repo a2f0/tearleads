@@ -61,6 +61,18 @@ pub(crate) enum Settled {
     Refused,
 }
 
+/// The server refused a change and gave no code for the reason.
+const fn is_unexplained(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus {
+            status: 409,
+            code: None,
+            ..
+        }
+    )
+}
+
 /// Everyone whom the change wraps a new key for. Whoever leaves the group is not among them,
 /// so nothing that the server says about them can keep them in it.
 fn who_gets_a_key(
@@ -132,14 +144,7 @@ impl ChangeBasis {
             return false;
         };
         let conflicts = *conflicts + 1;
-        let is_unexplained = matches!(
-            err,
-            SyncError::HttpStatus {
-                status: 409,
-                code: None,
-                ..
-            }
-        );
+        let is_unexplained = is_unexplained(err);
         // Whoever reads a group that was out of date reads the organization with it.
         let is_behind = matches!(err, SyncError::RecipientBehind(Recipient::Organization(_)));
         if !(is_unexplained || is_behind || is_overtaken(err)) || conflicts > MAX_CONFLICTS {
@@ -151,6 +156,17 @@ impl ChangeBasis {
             refused_on,
         };
         true
+    }
+
+    /// Whether to read everything again after `err`, with which [`Self::settle`] ended. The
+    /// server refuses to share a folder alone once the policy of the group does not list it
+    /// any more.
+    pub(crate) fn read_again_after(&mut self, err: &SyncError) -> bool {
+        let Self::Unread { conflicts, .. } = self else {
+            return false;
+        };
+        *conflicts += 1;
+        is_unexplained(err) && *conflicts <= MAX_CONFLICTS
     }
 
     /// Reads what the change builds on, if the engine has to and has not yet.
