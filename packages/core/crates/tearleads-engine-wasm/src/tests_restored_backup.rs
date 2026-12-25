@@ -295,6 +295,8 @@ fn a_backup_does_not_turn_somebody_elses_root_into_the_users() {
         let (elsewhere, _, _) = device_with_root(None);
         hold_root(&elsewhere, BOBS_ORG, BOBS_ROOT, BOB);
         pin_identity(&elsewhere, &bob, IdentityPinProvenance::SelfPin);
+        let bobs = root_without_a_session(&elsewhere);
+        assert_eq!(bobs.as_deref(), Some(BOBS_ROOT), "only the mark is false");
         let file = BackupFile::of(&elsewhere).without_folder(ROOT_ID);
         file.restore_onto(&host);
         assert_eq!(root_without_a_session(&host), None, "{own_root:?}");
