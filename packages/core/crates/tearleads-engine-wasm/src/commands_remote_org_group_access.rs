@@ -102,7 +102,7 @@ pub(super) fn answer_without_commit<H: EngineHostCallbacks>(
         RequestedGroupChange::AddUser { user_id } => {
             if !is_the_chosen_one(ports, spec, group)? {
                 let about = (ADD_USER, "group", &spec.group_id);
-                return refuse_other_name(ports, spec, about, now_iso).map(Some);
+                return Ok(Some(refuse_other_name(ports, spec, about, now_iso)));
             }
             Ok(is_in(group, user_id).then(already_so))
         }
