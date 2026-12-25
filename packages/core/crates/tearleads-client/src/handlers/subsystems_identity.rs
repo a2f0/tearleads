@@ -2,13 +2,10 @@
 //! `tearleads.client.v1.ClientSubsystemsService`.
 
 use tearleads_proto::client::v1::{
-    DeferredEnrollmentRetryEventKind as ProtoRetryEvent,
-    DeferredEnrollmentRetryStatus as ProtoRetryStatus, EncryptionKeyScopeMessage,
-    HeldHeadEventKind as ProtoHeldHeadEvent, HeldHeadStatus as ProtoHeldHeadStatus,
-    OrganizationCreationStatus as ProtoOrgStatus, PairingSessionEventKind as ProtoPairingEvent,
-    PairingSessionStatus as ProtoPairingStatus, TransitionDeferredEnrollmentRetryRequest,
-    TransitionDeferredEnrollmentRetryResponse, TransitionHeldHeadRequest,
-    TransitionHeldHeadResponse, TransitionOrganizationCreationRequest,
+    EncryptionKeyScopeMessage, HeldHeadEventKind as ProtoHeldHeadEvent,
+    HeldHeadStatus as ProtoHeldHeadStatus, OrganizationCreationStatus as ProtoOrgStatus,
+    PairingSessionEventKind as ProtoPairingEvent, PairingSessionStatus as ProtoPairingStatus,
+    TransitionHeldHeadRequest, TransitionHeldHeadResponse, TransitionOrganizationCreationRequest,
     TransitionOrganizationCreationResponse, TransitionPairingSessionRequest,
     TransitionPairingSessionResponse, TransitionUserEncryptionKeysRequest,
     TransitionUserEncryptionKeysResponse, UserEncryptionKeysEventKind as ProtoKeysEvent,
@@ -17,10 +14,9 @@ use tearleads_proto::client::v1::{
 
 use crate::ClientError;
 use crate::subsystems::identity::{
-    DeferredEnrollmentRetryEvent, DeferredEnrollmentRetryState, HeldHeadStatus,
-    OrganizationCreationOutcome, OrganizationCreationStatus, PairingSessionEvent,
-    PairingSessionState, transition_deferred_enrollment_retry, transition_held_head,
-    transition_organization_creation, transition_pairing_session,
+    HeldHeadStatus, OrganizationCreationOutcome, OrganizationCreationStatus, PairingSessionEvent,
+    PairingSessionState, transition_held_head, transition_organization_creation,
+    transition_pairing_session,
 };
 use crate::subsystems::keyring::{
     EncryptionKeyScope, UserEncryptionKeysEventKind, UserEncryptionKeysStatus,
@@ -95,69 +91,6 @@ pub(crate) fn handle_organization_creation(
     };
     Ok(TransitionOrganizationCreationResponse {
         status: status.into(),
-        changed,
-    })
-}
-
-pub(crate) fn handle_deferred_enrollment_retry(
-    req: TransitionDeferredEnrollmentRetryRequest,
-) -> Result<TransitionDeferredEnrollmentRetryResponse, ClientError> {
-    let current = match ProtoRetryStatus::try_from(req.status) {
-        Ok(ProtoRetryStatus::Idle) => DeferredEnrollmentRetryState::Idle,
-        Ok(ProtoRetryStatus::Waiting) => DeferredEnrollmentRetryState::Waiting {
-            attempt: req.current_attempt,
-            request_id: req.current_request_id,
-            scope_key: req.current_scope_key,
-        },
-        Ok(ProtoRetryStatus::Retrying) => DeferredEnrollmentRetryState::Retrying {
-            attempt: req.current_attempt,
-            request_id: req.current_request_id,
-            scope_key: req.current_scope_key,
-        },
-        Ok(ProtoRetryStatus::Disposed) => DeferredEnrollmentRetryState::Disposed,
-        _ => return Err(invalid("invalid DeferredEnrollmentRetryStatus")),
-    };
-    let event = match ProtoRetryEvent::try_from(req.event_kind) {
-        Ok(ProtoRetryEvent::Schedule) => DeferredEnrollmentRetryEvent::Schedule {
-            max_attempts: req.max_attempts,
-            next_request_id: req.next_request_id,
-            scope_key: req.event_scope_key,
-        },
-        Ok(ProtoRetryEvent::TimerFired) => DeferredEnrollmentRetryEvent::TimerFired {
-            request_id: req.event_request_id,
-        },
-        Ok(ProtoRetryEvent::RetrySettled) => DeferredEnrollmentRetryEvent::RetrySettled {
-            max_attempts: req.max_attempts,
-            next_request_id: req.next_request_id,
-            request_id: req.event_request_id,
-            retry_again: req.retry_again,
-        },
-        Ok(ProtoRetryEvent::Reset) => DeferredEnrollmentRetryEvent::Reset,
-        Ok(ProtoRetryEvent::Dispose) => DeferredEnrollmentRetryEvent::Dispose,
-        _ => return Err(invalid("invalid DeferredEnrollmentRetryEventKind")),
-    };
-    let (next, changed) = transition_deferred_enrollment_retry(current, event);
-    let (status, attempt, request_id, scope_key) = match next {
-        DeferredEnrollmentRetryState::Idle => (ProtoRetryStatus::Idle, 0, 0.0, String::new()),
-        DeferredEnrollmentRetryState::Waiting {
-            attempt,
-            request_id,
-            scope_key,
-        } => (ProtoRetryStatus::Waiting, attempt, request_id, scope_key),
-        DeferredEnrollmentRetryState::Retrying {
-            attempt,
-            request_id,
-            scope_key,
-        } => (ProtoRetryStatus::Retrying, attempt, request_id, scope_key),
-        DeferredEnrollmentRetryState::Disposed => {
-            (ProtoRetryStatus::Disposed, 0, 0.0, String::new())
-        }
-    };
-    Ok(TransitionDeferredEnrollmentRetryResponse {
-        status: status.into(),
-        attempt,
-        request_id,
-        scope_key,
         changed,
     })
 }
