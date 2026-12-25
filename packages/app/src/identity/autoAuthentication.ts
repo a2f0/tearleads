@@ -19,9 +19,7 @@ import { autoRegisterFailureMessage } from "./registrationRecoveryError";
  *   a paired device does not (see {@link holdsDeviceKeyOnly}).
  */
 export type AutoAuthentication =
-  | "register"
-  | "initial-sign-in"
-  | "device-sign-in";
+  "register" | "initial-sign-in" | "device-sign-in";
 
 /** The identity an install holds: its fingerprint, and its root key if any. */
 interface InstallIdentity {

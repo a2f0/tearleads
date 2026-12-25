@@ -30,8 +30,7 @@ import { StoredDocumentManifestError } from "../storedDocumentManifestVerificati
 type DocumentMutationStatus = 400 | 403 | 404 | 409 | 503;
 
 export type DocumentRouteErrorCode =
-  | DocumentMutationErrorCode
-  | DocumentSyncContentKeyEpochAheadErrorCode;
+  DocumentMutationErrorCode | DocumentSyncContentKeyEpochAheadErrorCode;
 
 /**
  * Strips sync-only 400 codes before encoding a non-sync document or container

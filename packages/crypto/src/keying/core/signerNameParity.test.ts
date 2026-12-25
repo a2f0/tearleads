@@ -4,7 +4,7 @@ import {
   MAX_ACCESS_EVENT_NAME_LENGTH,
   MAX_WRITE_HEADER_WRITER_DEVICE_ID_LENGTH,
 } from "@tearleads/validators/util";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   deviceSignerName,
   parseArtifactSigner,
@@ -117,8 +117,8 @@ function legacyRead(value: unknown, maxLength: number, label: string): unknown {
 }
 
 describe("signed name parity with the TypeScript reader", () => {
-  test("the core judges a well-formed name as the reader did", () => {
-    fc.assert(
+  test("the core judges a well-formed name as the reader did", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           wellFormedText,
@@ -151,7 +151,7 @@ describe("signed name parity with the TypeScript reader", () => {
     );
   });
 
-  test("each reader accepts and refuses the names it did", () => {
+  test("each reader accepts and refuses the names it did", async () => {
     const readers = [
       {
         read: (name: unknown) => readWriterDeviceId({ writerDeviceId: name }),
@@ -177,7 +177,7 @@ describe("signed name parity with the TypeScript reader", () => {
         maxLength: MAX_ACCESS_EVENT_NAME_LENGTH,
       },
     ];
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom(...readers),
         fc.oneof(
@@ -217,8 +217,8 @@ describe("signed name parity with the TypeScript reader", () => {
 });
 
 describe("artifact signer parity with the TypeScript parser", () => {
-  test("a name designates the key it did", () => {
-    fc.assert(
+  test("a name designates the key it did", async () => {
+    await fc.assert(
       fc.property(signerName, (name) => {
         expect(parseArtifactSigner(name)).toEqual(
           legacyParseArtifactSigner(name),
@@ -228,8 +228,8 @@ describe("artifact signer parity with the TypeScript parser", () => {
     );
   });
 
-  test("two names designate the same authority when they did", () => {
-    fc.assert(
+  test("two names designate the same authority when they did", async () => {
+    await fc.assert(
       fc.property(signerName, signerName, fc.boolean(), (left, other, same) => {
         const right = same ? left : other;
         expect(sameArtifactSignerDevice(left, right)).toBe(
@@ -240,7 +240,7 @@ describe("artifact signer parity with the TypeScript parser", () => {
     );
   });
 
-  test("a device is named, or refused, as it was", () => {
+  test("a device is named, or refused, as it was", async () => {
     const part = fc.oneof(
       deviceId,
       hex(64),
@@ -250,7 +250,7 @@ describe("artifact signer parity with the TypeScript parser", () => {
       hex(63),
       hex(65),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(part, part, (id, stateHash) => {
         expect(
           outcomeOf(() => deviceSignerName({ deviceId: id, stateHash })),
@@ -258,7 +258,7 @@ describe("artifact signer parity with the TypeScript parser", () => {
       }),
       { numRuns: PROPERTY_RUNS },
     );
-    fc.assert(
+    await fc.assert(
       fc.property(deviceId, hex(64), (id, stateHash) => {
         const name = deviceSignerName({ deviceId: id, stateHash });
         expect(name).toBe(legacyDeviceSignerName(id, stateHash));

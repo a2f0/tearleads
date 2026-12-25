@@ -3,12 +3,16 @@
 use tearleads_client::repos::group_names::list_group_names;
 use tearleads_client::repos::incidents::list_security_incidents;
 
+use tearleads_proto::engine::v1::{SyncWantGroupNamesRequest, SyncWantGroupNamesResponse};
+
 use super::*;
 use crate::commands_org_read_model::get_org_read_model_core;
 use crate::proto_org_encode::encode_org_read_model_proto;
+use crate::tests_proto_dispatch::call_proto;
 use crate::tests_sync_credentials_device::run_sql;
 
 const NOTHING: [&str; 0] = [];
+const WANT: &str = "tearleads.engine.v1.EngineSyncService/SyncWantGroupNames";
 const QUERY: &str = "/writer-projections/query";
 
 /// Alice's organization on the server, and an app that has only listed its groups.
@@ -115,8 +119,26 @@ impl Names {
     }
 
     fn want(&mut self) {
-        let sync = self.device.state.sync.as_mut().unwrap();
-        sync.checks.group_names.want(ORG_ID);
+        self.ask_for_names_of(ORG_ID).unwrap();
+    }
+
+    fn ask_for_names_of(&mut self, organization_id: &str) -> Result<(), String> {
+        let request = SyncWantGroupNamesRequest {
+            organization_id: organization_id.to_owned(),
+        };
+        let Groups { host, state, .. } = &mut self.device;
+        let answer = call_proto::<_, SyncWantGroupNamesResponse>(host, state, WANT, &request);
+        let answer = answer.map_err(|err| err.to_string())?;
+        assert!(answer.status.is_some());
+        Ok(())
+    }
+
+    /// The name that `group_id` is shown with, and whether nobody can read it.
+    fn shown_for(&self, group_id: &str) -> (String, bool) {
+        let read = get_org_read_model_core(&self.device.host, ORG_ID, None).unwrap();
+        let mut groups = encode_org_read_model_proto(read).groups.into_iter();
+        let group = groups.find(|it| it.group_id == group_id).unwrap();
+        (group.name, group.name_unreadable)
     }
 
     /// The answer to what the names need, or `None` for the rest of sync.
@@ -164,12 +186,9 @@ impl Names {
         }
     }
 
-    /// The name that the group is shown with, and whether nobody can read it.
+    /// As [`Self::shown_for`], of the custom group.
     fn shown(&self) -> (String, bool) {
-        let read = get_org_read_model_core(&self.device.host, ORG_ID, None).unwrap();
-        let mut groups = encode_org_read_model_proto(read).groups.into_iter();
-        let group = groups.find(|it| it.group_id == GROUP_ID).unwrap();
-        (group.name, group.name_unreadable)
+        self.shown_for(GROUP_ID)
     }
 
     fn incidents(&self) -> Vec<String> {
@@ -277,19 +296,24 @@ fn a_group_keeps_its_name_until_the_one_in_its_new_state_is_read() {
 
 #[test]
 fn a_name_that_was_missed_is_asked_for_again_after_a_while() {
-    for (status, returns) in [(503, true), (404, false)] {
+    for (status, code, returns) in [
+        (503, "unavailable", true),
+        (403, "organization_two_factor_required", true),
+        (403, "forbidden", false),
+        (404, "group_not_found", false),
+    ] {
         let mut names = Names::of(USER_ID);
-        let refusal = json!({ "error": "no", "code": "group_not_found" });
+        let refusal = json!({ "error": "no", "code": code });
         names.refusal = Some((status, refusal));
         names.want();
         assert_ne!(names.step(), NOTHING);
-        assert_eq!(names.shown(), unread(), "{status}");
+        assert_eq!(names.shown(), unread(), "{code}");
         names.refusal = None;
         names.want();
-        assert_eq!(names.step(), NOTHING, "{status}: not at once");
+        assert_eq!(names.step(), NOTHING, "{code}: not at once");
 
         names.device.host.advance_ms(3_600_000);
-        assert_eq!(names.step() != NOTHING, returns, "{status}: later");
+        assert_eq!(names.step() != NOTHING, returns, "{code}: later");
         // Whoever holds the key may have changed what the server gives out.
         let mut join = add_bob();
         join["groupId"] = json!(MEMBER_GRP);
@@ -297,7 +321,7 @@ fn a_name_that_was_missed_is_asked_for_again_after_a_while() {
         names.list_groups();
         names.want();
         let _ = names.step();
-        assert_eq!(names.shown(), family(), "{status}");
+        assert_eq!(names.shown(), family(), "{code}");
     }
 }
 
@@ -308,7 +332,12 @@ fn the_wait_begins_when_the_answer_has_come() {
     names.refusal = Some((503, json!({ "error": "no" })));
     names.answers_after_ms = 30_000;
     names.want();
-    assert_ne!(names.step(), NOTHING);
+    let mut asked = names.step();
+    asked.sort_unstable();
+    let requests = asked.len();
+    asked.dedup();
+    assert_ne!(asked, NOTHING);
+    assert_eq!(requests, asked.len(), "it asked again at once: {asked:?}");
     names.want();
     assert_eq!(names.step(), NOTHING);
     names.device.host.advance_ms(10_000);
@@ -342,14 +371,52 @@ fn a_name_that_nobody_can_read_is_not_asked_for_again() {
     );
     names.want();
     let _ = names.step();
-    let read = get_org_read_model_core(&names.device.host, ORG_ID, None).unwrap();
-    let groups = encode_org_read_model_proto(read).groups;
-    let members = groups.iter().find(|it| it.group_id == MEMBER_GRP).unwrap();
-    assert_eq!((members.name.as_str(), members.name_unreadable), ("", true));
+    assert_eq!(names.shown_for(MEMBER_GRP), (String::new(), true));
     assert_eq!(names.shown(), family(), "the others are read");
     names.device.host.advance_ms(3_600_000);
     names.want();
     assert_eq!(names.step(), NOTHING);
+
+    // The server takes it back.
+    names.list_groups();
+    let members = ("Members".to_owned(), false);
+    assert_eq!(names.shown_for(MEMBER_GRP), members);
+}
+
+#[test]
+fn the_host_asks_for_the_names_of_one_organization() {
+    let mut names = Names::of(USER_ID);
+    let changes = |names: &mut Names| names.call("listSliceRevisions", &json!({}));
+    let before = changes(&mut names);
+    let refusal = names.ask_for_names_of("").unwrap_err();
+    assert!(refusal.contains("organizationId"), "{refusal}");
+    assert_eq!(changes(&mut names), before);
+    names.want();
+    assert_ne!(
+        changes(&mut names),
+        before,
+        "the host reads the status again"
+    );
+}
+
+/// Nothing else has verified anything meanwhile, so asking again would bring the same.
+#[test]
+fn an_older_state_is_recorded_without_asking_again() {
+    let mut names = Names::of(USER_ID);
+    let old = served_policy(&names.server.host, ORG_ID);
+    let _ = names.server.commit("addUserToGroup", &add_bob());
+    names.list_groups();
+    names.want();
+    let _ = names.step();
+    assert_eq!(names.shown(), family());
+
+    let leave = json!({ "groupId": GROUP_ID, "userId": BOB_ID, "signerPublicKeys": [] });
+    let _ = names.server.commit("removeUserFromGroup", &leave);
+    names.list_groups();
+    names.refusal = Some((200, old));
+    names.want();
+    assert_eq!(names.step(), [ORG_ID]);
+    assert_eq!(names.incidents(), ["principal.policy.recover"]);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { defaultCoreTransport } from "@tearleads/core/wasm";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { sha256Hex } from "../../primitives/seedDerivation";
 import {
   computeKeyingDomainHash,
@@ -152,9 +152,9 @@ describe("a value too long to hand to the core whole", () => {
     }
   });
 
-  test("is written to the same bytes at any limit", () => {
+  test("is written to the same bytes at any limit", async () => {
     // A small limit splits ordinary values everywhere a long one can split.
-    fc.assert(
+    await fc.assert(
       fc.property(
         canonicalJson,
         fc.integer({ min: 2, max: 200 }),
@@ -199,8 +199,8 @@ describe("a value too long to hand to the core whole", () => {
     }
   });
 
-  test("no number is spelled longer than the longest one known", () => {
-    fc.assert(
+  test("no number is spelled longer than the longest one known", async () => {
+    await fc.assert(
       fc.property(canonicalNumber, (number) => {
         const { canonicalize } = countingCore();
         const spelled = JSON.stringify(number);

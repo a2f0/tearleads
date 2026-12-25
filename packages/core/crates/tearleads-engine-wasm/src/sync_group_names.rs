@@ -21,7 +21,7 @@ use crate::commands_remote_org_group_keys::open_container_keys;
 use crate::commands_remote_org_identity::merge_trusted_signers;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError, require_non_empty};
-use crate::proto_sync::require_sync;
+use crate::proto_sync::{SYNC_LIFECYCLE_SLICES, require_sync};
 use crate::proto_sync_status::encode_sync_status_proto;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -245,6 +245,7 @@ pub(crate) fn handle_want_group_names<H: EngineHostCallbacks>(
     let sync = require_sync(ctx.state)?;
     sync.checks.group_names.want(organization_id);
     let status = Some(encode_sync_status_proto(sync, &[], None));
+    ctx.state.bump_slices(SYNC_LIFECYCLE_SLICES);
     Ok(SyncWantGroupNamesResponse { status })
 }
 

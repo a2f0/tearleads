@@ -17,7 +17,7 @@
     "test": "bun test src"
   },
   "dependencies": {
-    "@electric-sql/pglite": "0.5.15",
+    "@electric-sql/pglite": "0.5.17",
     "@tearleads/crypto": "workspace:*",
     "@tearleads/loro": "workspace:*",
     "drizzle-orm": "0.45.4",

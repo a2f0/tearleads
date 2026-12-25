@@ -17,7 +17,7 @@
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::org_read_model::load_directory_key_epochs;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, sort_stable, sort_stable_by_key};
 use tearleads_core::keying::container::grants::container_access_level_rank;
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
@@ -258,7 +258,7 @@ impl DefaultSyncLaneExecutor {
                 .map(|(user_id, _)| user_id)
                 .filter(|&user_id| user_id != own_id)
                 .collect();
-            others.sort_unstable();
+            sort_stable(&mut others);
             others.dedup();
             let Some(organization_id) = organization_id.filter(|_| !others.is_empty()) else {
                 continue;
@@ -294,7 +294,7 @@ impl DefaultSyncLaneExecutor {
                 }
             }
         }
-        found.sort_by_key(|person| person.named_epoch.is_none());
+        sort_stable_by_key(&mut found, |person| person.named_epoch.is_none());
         Ok(found)
     }
 

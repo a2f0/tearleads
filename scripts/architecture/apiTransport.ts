@@ -86,6 +86,10 @@ export const nonApiNetworkSourceFiles: ReadonlyMap<string, string> = new Map([
       "installer metadata from the downloads bucket",
     ],
   ),
+  [
+    `${packageSourcePath.website}/worker/missingFileWorker.ts`,
+    "the website Worker's request handler and its static assets binding",
+  ],
 ]);
 
 export async function listApiTransportSourceFiles(

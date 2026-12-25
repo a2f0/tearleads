@@ -3,9 +3,7 @@ import { verifiedBrandValue } from "../core/keyingVerifiedBrand";
 import type { ManagedPrincipalKind } from "../principalPolicy/principalPolicyTypes";
 
 export type TransparencyLeafKind =
-  | "access_manifest_head"
-  | "identity_state_head"
-  | "principal_policy_head";
+  "access_manifest_head" | "identity_state_head" | "principal_policy_head";
 
 export interface IdentityStateTransparencyLeaf {
   version: 1;

@@ -32,7 +32,7 @@ use super::served_organization::hold_to_known_organization;
 const REFUSAL: &str = "a root folder is not by the founder of its organization: ";
 
 /// The server's code for an organization that wants two factors of this user.
-pub(super) const NEEDS_TWO_FACTORS: &str = "organization_two_factor_required";
+pub(crate) const NEEDS_TWO_FACTORS: &str = "organization_two_factor_required";
 
 /// What came of asking for an organization's policy.
 #[derive(Debug, Clone)]

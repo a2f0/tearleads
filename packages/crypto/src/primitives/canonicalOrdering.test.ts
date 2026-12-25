@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { compareDocumentPeerIds } from "@tearleads/validators/documentPeerSpans";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { compareCanonicalStrings } from "./canonicalOrdering";
 
 describe("canonical string ordering parity", () => {
@@ -32,8 +32,8 @@ describe("canonical string ordering parity", () => {
     }
   });
 
-  test("validators peer comparator agrees with compareCanonicalStrings across arbitrary strings", () => {
-    fc.assert(
+  test("validators peer comparator agrees with compareCanonicalStrings across arbitrary strings", async () => {
+    await fc.assert(
       fc.property(fc.string(), fc.string(), (left, right) => {
         expect(compareDocumentPeerIds(left, right)).toBe(
           compareCanonicalStrings(left, right),

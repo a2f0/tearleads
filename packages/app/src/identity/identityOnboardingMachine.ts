@@ -22,10 +22,7 @@ export type IdentityOnboardingState =
   | { readonly status: "confirming-backup" };
 
 export type OnboardingNavigation =
-  | OnboardingForm
-  | "accepting-terms"
-  | "choosing-identity"
-  | "pairing-device";
+  OnboardingForm | "accepting-terms" | "choosing-identity" | "pairing-device";
 
 export type OnboardingEvent =
   | { type: "navigate"; phase: OnboardingNavigation }

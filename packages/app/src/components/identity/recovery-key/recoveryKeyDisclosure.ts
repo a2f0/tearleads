@@ -6,12 +6,7 @@
 export const RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE = "I understand";
 
 export type RecoveryKeyDisclosure =
-  | "copy"
-  | "download"
-  | "keychain"
-  | "print"
-  | "reveal"
-  | "qr";
+  "copy" | "download" | "keychain" | "print" | "reveal" | "qr";
 
 /**
  * One backup action offered in a recovery-key menu and whether invoking it

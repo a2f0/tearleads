@@ -1,16 +1,8 @@
 export type SyncLanePhase = "structural" | "document" | "blob";
 export type SyncLaneStatus =
-  | "idle"
-  | "queued"
-  | "running"
-  | "complete"
-  | "error";
+  "idle" | "queued" | "running" | "complete" | "error";
 export type SyncLaneLastAction =
-  | "registered"
-  | "requested"
-  | "started"
-  | "completed"
-  | "failed";
+  "registered" | "requested" | "started" | "completed" | "failed";
 
 /**
  * Fine-grained progress for lanes that expose it (currently multipart blob

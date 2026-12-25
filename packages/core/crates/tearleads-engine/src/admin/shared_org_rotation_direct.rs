@@ -13,7 +13,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::org_read_model::{
     OrgContainerGrantSubject, load_org_container_grants,
 };
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringSet, sort_stable_by_key};
 
 use super::member_key_look::UnfinishedKeyLook;
 use super::personal_org_rotation_trust::ResolvedRotationTrust;
@@ -232,7 +232,7 @@ where
         }
         // The server may answer in another order.
         let place = |id: &String| batch.iter().position(|asked| asked == id);
-        outdated.sort_by_key(|(id, _)| place(id));
+        sort_stable_by_key(&mut outdated, |(id, _)| place(id));
         Ok(outdated)
     }
 }

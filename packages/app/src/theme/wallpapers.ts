@@ -14,13 +14,7 @@ import {
 
 // Host-designed artwork leads; existing saved choices keep their ids and art.
 export type WallpaperId =
-  | "tidal"
-  | "facet"
-  | "loom"
-  | "blocks"
-  | "honeycomb"
-  | "triangles"
-  | "plain";
+  "tidal" | "facet" | "loom" | "blocks" | "honeycomb" | "triangles" | "plain";
 
 export const APP_WALLPAPERS: readonly WallpaperDefinition<WallpaperId>[] = [
   TIDAL_WALLPAPER,
