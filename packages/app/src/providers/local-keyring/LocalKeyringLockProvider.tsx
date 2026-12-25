@@ -191,8 +191,17 @@ function useLocalKeyringLockRuntime(
 }
 
 export function LocalKeyringLockProvider({ children }: PropsWithChildren) {
+  const { backgroundAudioPlayer } = useAppHostConfig();
   const environment = useLocalKeyringLockEnvironment();
   const runtime = useLocalKeyringLockRuntime(environment);
+
+  // Locking the vault must stop background audio, clear lock-screen metadata,
+  // and remove any staged decrypted audio copy immediately.
+  useEffect(() => {
+    if (runtime.lockState.status === "locked") {
+      void backgroundAudioPlayer?.stop().catch(() => undefined);
+    }
+  }, [backgroundAudioPlayer, runtime.lockState.status]);
   const verifyPinCode = useVerifyPinCodeAction(environment);
   const createLocalKeyring = useDynamicLocalKeyringFactory({
     environment,
