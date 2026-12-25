@@ -59,10 +59,10 @@ fn is_note_sent(
     for _ in 0..4 {
         let mut step = replay_step(host, state);
         for _ in 0..12 {
-            let Some((request, _, url, _)) = find_http_effect(&step) else {
+            let Some((request, method, url, _)) = find_http_effect(&step) else {
                 break;
             };
-            if url.ends_with("/documents") {
+            if method == "POST" && url.ends_with("/documents") {
                 return true;
             }
             let known = url.contains("/containers/writer-projections/query");
